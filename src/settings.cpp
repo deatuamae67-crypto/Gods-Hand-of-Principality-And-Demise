@@ -97,6 +97,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "scoreZoom") scoreZoom = b;
         else if (k == "botplayText") botplayText = b;
         else if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        else if (k == "wrMode") wrMode = b;
         else if (k == "comboStacking") comboStacking = b;
         else if (k == "opponentNotes") opponentNotes = b;
         else if (k == "pauseMusic") pauseMusic = clampv(int(d), 0, 2);
@@ -185,7 +186,7 @@ bool Settings::save(const std::string& path) const {
       << "\nrenderEncoder=" << renderEncoder << "\nrenderBitrate=" << renderBitrate << "\nrenderAudio=" << renderAudio
       << "\nluaErrors=" << luaErrors << "\nluaWarnings=" << luaWarnings << "\nhitPopups=" << hitPopups
       << "\ntimeBar=" << timeBar << "\nhealthBarAlpha=" << healthBarAlpha << "\nhideHud=" << hideHud << "\nwatermark=" << watermark  << "\nmenuBlur=" << menuBlur << "\nautoChart=" << autoChart << "\nautoChartTrained=" << autoChartTrained << "\njsonMerging=" << jsonMerging << "\nautoUpdate=" << autoUpdate << "\nvisualizer=" << visualizer << "\nscoreZoom=" << scoreZoom
-      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
+      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]

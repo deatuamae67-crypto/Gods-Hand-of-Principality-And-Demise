@@ -122,6 +122,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             p.error = err;
             return false;
         }
+        p.chartPath = chartFile;
         if (p.chart.title.empty()) p.chart.title = e.title;
         p.chart.difficulty = diff;
         return true;
@@ -172,6 +173,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (e.diffs[i] == diff && !e.chartPaths[i].empty() && !forceAutoChart) saved = e.chartPaths[i];
         if (!chartFile.empty() || !saved.empty()) {
             std::string err;
+            p.chartPath = chartFile.empty() ? saved : chartFile;
             if (!loadChartFile(chartFile.empty() ? saved : chartFile, diff, p.chart, err, {}, 0, extraKeys)) {
                 p.error = err;
                 return p;
@@ -197,6 +199,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         std::string meta;
         if (!e.metaPath.empty() && chartFile.empty()) readTextFile(e.metaPath, meta);
         std::string err;
+        p.chartPath = chartFile.empty() ? e.chartPaths[idx] : chartFile;
         if (!loadChartFile(chartFile.empty() ? e.chartPaths[idx] : chartFile, diff, p.chart, err, meta, 0, extraKeys)) {
             p.error = err;
             return p;

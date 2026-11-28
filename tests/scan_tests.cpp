@@ -1406,6 +1406,50 @@ void testGhnCharts() {
     fs::remove_all(base);
 }
 
+// JS Engine's compressed JSON (issue #36): its "Save Compressed" writes the
+// chart with no spaces or line breaks - all of it one line, millions of notes
+// long. Read whole or streamed, it is the same chart as the indented one.
+void testCompressedJson() {
+    const fs::path base = fs::temp_directory_path() / "gh_compressed_json";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string pretty = "{\n  \"song\": {\n    \"song\": \"Packed\",\n    \"bpm\": 150,\n    \"speed\": 2.5,\n    \"player1\": \"bf\",\n"
+                         "    \"player2\": \"dad\",\n    \"events\": [[1000, [[\"Hey!\", \"BF\", \"0.6\"]]]],\n    \"notes\": [\n";
+    const int sections = 400;
+    for (int sct = 0; sct < sections; ++sct) {
+        pretty += std::string(sct ? ",\n" : "") + "      {\"mustHitSection\": " + (sct % 2 ? "true" : "false") +
+                  ", \"lengthInSteps\": 16, \"sectionNotes\": [";
+        for (int k = 0; k < 64; ++k)
+            pretty += std::string(k ? ", " : "") + "[" + std::to_string(sct * 1600 + k * 25) + ", " + std::to_string(k % 8) + ", " +
+                      (k % 16 == 0 ? "100" : "0") + "]";
+        pretty += "]}";
+    }
+    pretty += "\n    ]\n  }\n}\n";
+    // As Haxe's Json.stringify(json) writes it: the same tokens, nothing between them.
+    std::string packed;
+    bool inStr = false;
+    for (char ch : pretty) {
+        if (ch == '"') inStr = !inStr;
+        if (inStr || (ch != ' ' && ch != '\n')) packed += ch;
+    }
+    SCHECK(packed.find('\n') == std::string::npos && packed.size() < pretty.size());
+    put(base / "packed.json", packed);
+    put(base / "pretty.json", pretty);
+    std::string err;
+    Chart a, b, c;
+    SCHECK(loadChartFile(str(base / "pretty.json"), "Normal", a, err));
+    SCHECK(loadChartFile(str(base / "packed.json"), "Normal", b, err));
+    SCHECK(loadChartFile(str(base / "packed.json"), "Normal", c, err, {}, 1));  // streamed
+    SCHECK(a.notes.size() == size_t(sections) * 64 && a.title == "Packed" && a.events.size() == 1);
+    bool same = b.notes.size() == a.notes.size() && c.notes.size() == a.notes.size() && b.playerNotes == a.playerNotes &&
+                c.playerNotes == a.playerNotes && c.events.size() == 1 && std::fabs(c.speed - 2.5) < 1e-9;
+    for (size_t i = 0; same && i < a.notes.size(); ++i)
+        same = a.notes[i].time == c.notes[i].time && a.notes[i].lane == c.notes[i].lane && a.notes[i].side == c.notes[i].side &&
+               a.notes[i].length == c.notes[i].length;
+    SCHECK(same);
+    fs::remove_all(base);
+}
+
 // Issue #36's max-notes charts: 2^65,536 - 1 notes, the player's alone, a
 // note a millisecond on each lane, through every format that holds them.
 void testMaxNotesCharts() {
@@ -1838,6 +1882,7 @@ void runScanTests() {
     testFlpSong();
     testFlpWholeSong();
     testMaxNotesCharts();
+    testCompressedJson();
     testPulseForgeCharts();
     testSongIcons();
     testIutkCharts();

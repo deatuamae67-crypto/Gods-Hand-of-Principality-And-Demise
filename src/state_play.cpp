@@ -6,6 +6,9 @@
 #include "state_play.hpp"
 
 #include "autochart.hpp"
+#include "bigit_chart.hpp"
+#include "chart_binary.hpp"
+#include "count_charts.hpp"
 #include "psych_menus.hpp"
 #include "psych_ui.hpp"
 
@@ -28,6 +31,28 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
+// WR mode (issue #36): a chart that packs notes into counts - iutk's .bin,
+// R-Slice's .raid, God's Hand's count charts, or a .ghc/.ghb whose notes carry
+// counts - is a compressed chart, which world-record runs leave out. JSON, JS
+// Engine's compressed JSON included, lists every note and always plays.
+bool packedChart(const Prepared& p) {
+    switch (countChartKind(p.chartPath)) {
+        case CountChartKind::Fnc1:
+        case CountChartKind::Raid:
+        case CountChartKind::Ghn: return true;
+        default: break;
+    }
+    if (endsWithI(p.chartPath, kBinaryChartExt) || endsWithI(p.chartPath, kBigitChartExt))
+        for (const Note& n : p.chart.notes)
+            if ((n.flags & kFlagBigCount) || n.count32() > 1) return true;
+    return false;
+}
+
+std::string fileNameOf(const std::string& path) {
+    const size_t s = path.find_last_of("/\\");
+    return s == std::string::npos ? path : path.substr(s + 1);
+}
+
 // A HUD line too wide for the screen goes on to more lines at the same size
 // (issue #36: a count is never shrunk to fit): it breaks after a space or
 // between a number's groups of digits; a run with neither is cut where the
@@ -177,7 +202,11 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Loading) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
-            if (!prep_.ok) {
+            if (prep_.ok && a.settings.wrMode && !req_.preview && packedChart(prep_)) {
+                phase_ = Phase::Error;
+                error_ = "WR mode: this chart packs its notes into counts (" + fileNameOf(prep_.chartPath) +
+                         "), which world-record runs do not play. Options > WR mode turns it off.";
+            } else if (!prep_.ok) {
                 phase_ = Phase::Error;
                 error_ = prep_.error;
             } else {
@@ -2174,7 +2203,8 @@ void PlayState::drawWatermark() {
     const Settings& s = app().settings;
     if (!s.watermark || s.hideHud) return;
     // As the issue asked: "Gods Hand engine v.(version) (platform) edition".
-    static const std::string text = std::string("God's Hand Engine v." GH_VERSION " ") + platform::kName + " Edition";
+    static const std::string plain = std::string("God's Hand Engine v." GH_VERSION " ") + platform::kName + " Edition";
+    const std::string text = s.wrMode ? plain + "  |  WR mode" : plain;
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);
     else gfx::text(FontId::Ui, text, 8, gfx::H - 26, 18, fade(kIvory, 0.75f), Align::Left, 1.2f);

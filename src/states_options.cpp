@@ -181,6 +181,9 @@ public:
              &s.visualizer},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
+            {Row::Bool, "WR mode", "For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, "
+                                   "count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.",
+             &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},

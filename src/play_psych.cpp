@@ -1349,6 +1349,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         }
         return true;
     }
+    if (n == "Change Note Multiplier" && app().settings.wrMode) return true;  // WR mode: every hit counts its own notes
     if (n == "Change Note Multiplier") {
         const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
         if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m);

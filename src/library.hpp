@@ -24,6 +24,7 @@ struct Prepared {
     bool ok = false;
     std::string error;
     Chart chart;
+    std::string chartPath;  // the file the chart came from ("" for a built-in song or an AutoChart)
     PcmPtr inst, voiceP, voiceO;
 };
 

@@ -77,6 +77,9 @@ struct Settings {
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
+    // WR mode (world-record runs): note multiplier events do nothing and charts
+    // that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb cells) do not play.
+    bool wrMode = false;
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
     bool opponentNotes = true;  // OFF: the opponent's receptors and notes are hidden
     int pauseMusic = 2;         // Psych interface's pause menu song: 0 none, 1 Breakfast, 2 Tea Time
