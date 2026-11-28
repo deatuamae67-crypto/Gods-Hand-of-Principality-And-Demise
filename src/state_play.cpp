@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 #include "audio_decode.hpp"
 #include "common.hpp"
@@ -2197,6 +2198,24 @@ void PlayState::drawVisualizer() const {
     float alpha = 1;
     if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
     vis_.draw(visualizerArea(), alpha);
+}
+
+// Discord status (Options): the song, its difficulty, the score so far and
+// the time left, as Psych Engine shows its own.
+void PlayState::presence(discord::Activity& a) const {
+    if (!entry_ || phase_ == Phase::Loading || phase_ == Phase::Error) {
+        a.details = "Loading a song";
+        return;
+    }
+    const std::string title = chart_.title.empty() ? entry_->title : chart_.title;
+    a.details = (req_.preview ? "Testing a chart: " : rendering_ ? "Recording: " : "") + title + (req_.diff.empty() ? "" : " [" + req_.diff + "]");
+    a.state = std::string(phase_ == Phase::Paused ? "Paused | " : "") + "Score " + session_.score.shown(24) + " | Misses " +
+              session_.misses.shown(24) + TextFormat(" | %.2f%%", session_.accuracy() * 100.0);
+    if (phase_ == Phase::Playing && songStarted_ && rate_ > 0) {
+        const int64_t end = int64_t(std::time(nullptr)) + int64_t(std::max(0.0, (songEndMs() - songMs_) / 1000.0 / rate_));
+        if (std::llabs(end - presenceEnd_) > 2) presenceEnd_ = end;
+        a.endEpoch = presenceEnd_;
+    }
 }
 
 void PlayState::drawWatermark() {

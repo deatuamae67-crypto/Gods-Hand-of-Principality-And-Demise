@@ -142,6 +142,7 @@ add_library(gh_core STATIC
   src/mod_sync.cpp
   src/sha256.cpp
   src/updater.cpp
+  src/discord_rpc.cpp
   src/autochart.cpp
   src/note_raster.cpp
   src/frame_pacer.cpp

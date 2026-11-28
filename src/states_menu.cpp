@@ -455,6 +455,7 @@ private:
 
 class StoryState : public State {
 public:
+    void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
     void update(double) override {
         App& a = app();
         static const char* diffs[3] = {"Easy", "Normal", "Hard"};
@@ -576,6 +577,7 @@ private:
 
 class FreeplayState : public State {
 public:
+    void presence(discord::Activity& a) const override { a.details = "Choosing a song (Freeplay)"; }
     void enter() override {
         rebuild();
         anim_ = float(app().freeplaySel);

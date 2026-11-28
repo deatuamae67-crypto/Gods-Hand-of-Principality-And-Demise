@@ -151,6 +151,10 @@ bool writeWav(const std::string& path, const Pcm& p) { return writeWavFile(path,
 
 class ChartEditorState : public State {
 public:
+    void presence(discord::Activity& a) const override {
+        a.details = "Charting";
+        a.state = title_.empty() ? std::string() : title_ + (diff_.empty() ? "" : " [" + diff_ + "]");
+    }
     ChartEditorState(std::string songId, std::string diff) : songId_(std::move(songId)), diff_(std::move(diff)) {
         const Settings& s = app().settings;
         previewMode_ = s.editorPreview;

@@ -80,6 +80,8 @@ struct Settings {
     // WR mode (world-record runs): note multiplier events do nothing and charts
     // that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb cells) do not play.
     bool wrMode = false;
+    bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
+    std::string discordAppId;   // the Discord application to show as (empty: the game's own)
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
     bool opponentNotes = true;  // OFF: the opponent's receptors and notes are hidden
     int pauseMusic = 2;         // Psych interface's pause menu song: 0 none, 1 Breakfast, 2 Tea Time

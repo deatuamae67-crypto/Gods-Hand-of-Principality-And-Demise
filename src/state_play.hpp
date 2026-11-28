@@ -208,6 +208,8 @@ private:
     void drawBotEnergy();
     // The song's length: its audio's (Psych's FlxG.sound.music.length), or
     // the end of the last note when it has no audio.
+    void presence(discord::Activity& a) const override;
+    mutable int64_t presenceEnd_ = 0;  // Discord's "left": kept still while the song runs on time
     double songEndMs() const {
         return audioLenMs_ > 0 ? audioLenMs_ : chart_.lengthMs;
     }

@@ -17,6 +17,7 @@
 #include "common.hpp"
 #include "gfx.hpp"
 #include "input.hpp"
+#include "platform.hpp"
 #include "raylib.h"
 
 namespace gh::edui {
@@ -136,6 +137,22 @@ struct Ui {
             focus = numId = id;
             numText.clear();
             used = true;
+            // Phones: the system's text box, with its keyboard (issue #36).
+            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
+        }
+        if (askId == id) {
+            std::string t;
+            const platform::TextAsk st = platform::textStatus(&t);
+            if (st != platform::TextAsk::Asking) {
+                if (st == platform::TextAsk::Done) {
+                    numText = t;
+                    changed = commitNumber(v) || changed;
+                }
+                focus.clear();
+                numId.clear();
+                askId.clear();
+                platform::resetText();
+            }
         }
         const bool typing = focus == id;
         if (typing && in) {
@@ -163,6 +180,7 @@ struct Ui {
         return changed;
     }
     std::string numId, numText;  // the number box being typed into, and what was typed
+    std::string askId;           // phones: the field whose system text box is open
     bool commitNumber(double& v) {
         char* end = nullptr;
         const double d = std::strtod(numText.c_str(), &end);
@@ -179,13 +197,28 @@ struct Ui {
         }
         const Rectangle f{fx, r.y, r.x + r.width - fx, r.height};
         const bool h = hover(f);
+        bool changed = false;
         if (h && click) {
             focus = id;
             used = true;
+            // Phones: the system's text box, with its keyboard (issue #36).
+            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
+        }
+        if (askId == id) {
+            std::string t;
+            const platform::TextAsk st = platform::textStatus(&t);
+            if (st != platform::TextAsk::Asking) {
+                if (st == platform::TextAsk::Done && t != s) {
+                    s = t;
+                    changed = true;
+                }
+                focus.clear();
+                askId.clear();
+                platform::resetText();
+            }
         }
         const bool on = focus == id;
         box(f, on, h);
-        bool changed = false;
         if (on && in) {
             for (char32_t c : in->typed())
                 if (c >= 32 && c != 127) {

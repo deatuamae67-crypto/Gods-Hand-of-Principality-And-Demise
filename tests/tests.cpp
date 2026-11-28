@@ -12,10 +12,17 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
+#if !defined(_WIN32)
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
+#include "discord_rpc.hpp"
 #include "common.hpp"
 #include "composer.hpp"
 #include "json.hpp"
@@ -591,6 +598,74 @@ static Chart simpleChart() {
     return c;
 }
 
+// Discord status (issue #36): Discord's IPC frames, and a whole exchange
+// with a stand-in for Discord on a Unix socket (hello, then the activity).
+static void testDiscord() {
+    using namespace gh::discord;
+    const std::string f = frame(1, "{}");
+    CHECK(f.size() == 10 && f[0] == 1 && f[4] == 2 && f.substr(8) == "{}");
+    CHECK(jsonString("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"" && jsonString(std::string(300, 'x')).size() == 129);
+    CHECK(jsonString("\xC3\xA9\xC3\xA9", 3) == "\"\xC3\xA9\"");  // never half a character
+    Activity a;
+    a.details = "Demise [Hard]";
+    a.state = "Score 1,234";
+    a.endEpoch = 2000000000;
+    a.largeText = "God's Hand";
+    const std::string cmd = activityCommand(a, 42, "7");
+    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
+                 "\"timestamps\":{\"end\":2000000000},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"God's Hand\"},"
+                 "\"instance\":false}},\"nonce\":\"7\"}");
+#if !defined(_WIN32)
+    char dirTmpl[] = "/tmp/gh_discord_XXXXXX";
+    const char* dir = mkdtemp(dirTmpl);
+    CHECK(dir != nullptr);
+    if (!dir) return;
+    const std::string path = std::string(dir) + "/discord-ipc-0";
+    const int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    CHECK(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 && listen(srv, 1) == 0);
+    std::string hello, activity;
+    std::thread fake([&] {
+        const int c = accept(srv, nullptr, nullptr);
+        if (c < 0) return;
+        auto readFrame = [&](std::string& out) {
+            unsigned char h[8];
+            size_t got = 0;
+            while (got < 8) {
+                const ssize_t r = recv(c, h + got, 8 - got, 0);
+                if (r <= 0) return false;
+                got += size_t(r);
+            }
+            const uint32_t len = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+            out.assign(len, '\0');
+            got = 0;
+            while (got < len) {
+                const ssize_t r = recv(c, out.data() + got, len - got, 0);
+                if (r <= 0) return false;
+                got += size_t(r);
+            }
+            return true;
+        };
+        const std::string ready = frame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+        if (readFrame(hello)) (void)!send(c, ready.data(), ready.size(), 0);
+        if (readFrame(activity)) (void)!send(c, ready.data(), ready.size(), 0);
+        close(c);
+    });
+    setenv("XDG_RUNTIME_DIR", dir, 1);
+    start("123456789");
+    set(a);
+    fake.join();
+    stop();
+    close(srv);
+    unlink(path.c_str());
+    rmdir(dir);
+    CHECK(hello == "{\"v\":1,\"client_id\":\"123456789\"}");
+    CHECK(activity.find("\"details\":\"Demise [Hard]\"") != std::string::npos && activity.find("SET_ACTIVITY") != std::string::npos);
+#endif
+}
+
 // Note counts of any size (issue #36): exact up to 2^65,536 - 1, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
@@ -983,6 +1058,7 @@ int main(int argc, char** argv) {
     testSpectrum();
     testVSlice();
     testCounts();
+    testDiscord();
     testSession();
     runPsychTests();
     runScanTests();

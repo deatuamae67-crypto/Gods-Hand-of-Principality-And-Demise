@@ -594,6 +594,7 @@ int App::run(int argc, char** argv) {
     }
 
     device::stopGame();
+    discord::stop();
     stopRender();  // closing the game mid-song keeps what was recorded
     VideoRenderer::waitIdle(120);
     state_.reset();
@@ -648,6 +649,24 @@ void App::frame() {
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
     if (state_->wantsMenuMusic() && !fadeDir_) startMenuMusic();
+
+    // Discord status, once a second: what the screen says it is.
+    if (now - presenceAt_ >= 1.0 || now < presenceAt_) {
+        presenceAt_ = now;
+        const std::string id = settings.discord ? (settings.discordAppId.empty() ? std::string(discord::kDefaultAppId) : settings.discordAppId)
+                                                : std::string();
+        if (id != presenceId_) {
+            presenceId_ = id;
+            discord::start(id);
+        }
+        if (!id.empty()) {
+            discord::Activity act;
+            act.details = "In the menus";
+            act.largeText = "God's Hand Engine v" GH_VERSION;
+            state_->presence(act);
+            discord::set(act);
+        }
+    }
 
     const double tUpdate = nowSec();
     if (fadeDir_ == 0) state_->update(dt);

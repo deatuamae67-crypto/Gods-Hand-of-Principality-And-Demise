@@ -181,6 +181,10 @@ public:
              &s.visualizer},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
+            {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
+                                          "and Psych Engine show it). The game's Discord application id goes in the settings file "
+                                          "(discordAppId) until it is built in.",
+             &s.discord},
             {Row::Bool, "WR mode", "For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, "
                                    "count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.",
              &s.wrMode},
