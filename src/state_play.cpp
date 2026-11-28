@@ -196,12 +196,18 @@ void PlayState::update(double dt) {
         return;
     }
     if (phase_ == Phase::Waiting) {
-        // A script stopped the countdown (cutscene, dialogue): keep scripts
-        // running, start anyway if nothing resumes it.
+        // A script stopped the countdown (cutscene, dialogue, a character
+        // selector): keep the scripts running. One that reads keys (a selector,
+        // a menu) waits as long as Psych would, until it starts the countdown
+        // itself; any other starts after 6 s, or with ENTER, in case the game
+        // cannot play what it waits for.
         if (psych_) psychUpdate(dt);
+        if (phase_ != Phase::Waiting) return;  // a script started it
         if (req_.preview) { startPreview(); return; }
-        if (a.input.back()) { exitToMenu(); return; }
-        if (now - waitStart_ > 6.0 || a.input.accept()) beginCountdown();
+        const auto asked = [&](int code) { return std::find(scriptKeys_.begin(), scriptKeys_.end(), code) != scriptKeys_.end(); };
+        if (a.input.back() && !asked(KEY_ESCAPE) && !asked(KEY_BACKSPACE)) { exitToMenu(); return; }
+        if (scriptKeys_.empty() ? now - waitStart_ > 6.0 || a.input.accept() : a.input.pressed(KEY_ENTER) && !asked(KEY_ENTER))
+            beginCountdown();
         return;
     }
     if (phase_ == Phase::Ending) {
@@ -225,6 +231,9 @@ void PlayState::update(double dt) {
     if (!songStarted_ && songMs_ >= 0) {
         songStarted_ = true;
         songStartAt_ = now;
+        // Psych's song takes the place of the music a script played before it
+        // (FlxG.sound.music): a character selector's tune stops here.
+        if (psych_) soundCommand("__music", "stop", 0, 0, 0);
         if (scripts_) scripts_->call("onSongStart");
     }
     session_.update(songMs_);
@@ -599,6 +608,7 @@ void PlayState::restart() {
     left_.singUntil = right_.singUntil = -10;
     left_.dead = right_.dead = false;
     finished_ = songStarted_ = countdownStarted_ = endRequested_ = false;
+    scriptKeys_.clear();
     if (!req_.preview) a.input.clear();
     if (psych_ && scripts_ && scripts_->callStops("onStartCountdown")) {
         if (!req_.preview) mixer().stop();
@@ -731,6 +741,22 @@ void PlayState::laneUp(int lane, double t) {
 // player's lanes, with a PAUSE button in the corner.
 TouchLayout PlayState::touchLayout() const {
     TouchLayout t;
+    // A script holding the countdown that reads keys (EZ Edition's character
+    // selector: LEFT, RIGHT, SPACE to choose, X to skip): a button for each.
+    if (phase_ == Phase::Waiting && !scriptKeys_.empty() && !(substate_.active && substate_.pausesGame)) {
+        t.pad = false;
+        t.keys = {{"PAUSE", KEY_ESCAPE}};
+        std::vector<int> order = scriptKeys_;  // the arrows first, then the others as the script asks for them
+        std::stable_partition(order.begin(), order.end(),
+                              [](int c) { return c == KEY_LEFT || c == KEY_DOWN || c == KEY_UP || c == KEY_RIGHT; });
+        for (int code : order)
+            if (code != KEY_ESCAPE) {
+                std::string label = keyName(code);
+                for (char& ch : label) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+                t.keys.push_back({label, code});
+            }
+        return t;
+    }
     if (phase_ != Phase::Playing || (substate_.active && substate_.pausesGame)) return t;  // menus: arrows, OK, BACK
     t.pad = false;
     t.keysLeft = true;
@@ -1257,6 +1283,8 @@ void PlayState::adaptNoteGap() {
 }
 
 void PlayState::drawLanes() {
+    // Psych makes the strums when the countdown starts: none while a script holds it.
+    if (phase_ == Phase::Waiting && !countdownStarted_) return;
     App& a = app();
     const Settings& s = a.settings;
     const PsychUi& ui = psychUi();

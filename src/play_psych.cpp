@@ -2338,6 +2338,8 @@ bool PlayState::keyboardState(std::string_view key, int mode) {
     if (!key.empty() && std::isdigit((unsigned char)key[0]) && key.size() > 1) code = std::atoi(std::string(key).c_str());
     else code = keyCodeFromName(key);
     if (code <= 0) return false;
+    if (phase_ == Phase::Waiting && scriptKeys_.size() < 8 && std::find(scriptKeys_.begin(), scriptKeys_.end(), code) == scriptKeys_.end())
+        scriptKeys_.push_back(code);
     if (mode == 0) return a.input.isDown(code) || (code == KEY_LEFT_SHIFT && a.input.isDown(KEY_RIGHT_SHIFT));
     if (mode == 1) return a.input.pressed(code);
     for (const InputEvent& e : a.input.events())
