@@ -1406,8 +1406,8 @@ void testGhnCharts() {
     fs::remove_all(base);
 }
 
-// Issue #36's max-notes charts: 2^256 - 1 notes, the player's alone, a note
-// a millisecond on each lane, through every format that holds them.
+// Issue #36's max-notes charts: 2^65,536 - 1 notes, the player's alone, a
+// note a millisecond on each lane, through every format that holds them.
 void testMaxNotesCharts() {
     const fs::path base = fs::temp_directory_path() / "gh_maxnotes";
     fs::remove_all(base);
@@ -1421,15 +1421,15 @@ void testMaxNotesCharts() {
     Chart c;
     SCHECK(makeMaxNotesChart(spec, c, err));
     SCHECK(c.notes.size() == 40 && c.playerNotes == Count::max() && c.opponentNotes.isZero() && c.keys == 4 && c.title == "Max");
-    SCHECK(c.playerNotes.str() == "115792089237316195423570985008687907853269984665640564039457584007913129639935");
-    // Even shares: some notes one more than the others, never further apart.
-    Count lo = Count::max(), hi;
-    for (const Note& n : c.notes) {
-        const Count k = c.countOf(n);
-        if (k < lo) lo = k;
-        if (k > hi) hi = k;
-    }
-    SCHECK(hi == lo + Count(1));  // 2^256 - 1 = 15 (mod 40)
+    SCHECK(c.playerNotes.bits() == 65536 && c.playerNotes.str().size() == 19729);
+    // Equal shares, the first cell also counting what is left over (2^65,536 - 1 = 15 mod 40),
+    // two counts in all, each kept once.
+    Count share = Count::max();
+    const uint32_t rem = share.divSmall(40);
+    SCHECK(rem == 15 && c.countOf(c.notes.front()) == share + Count(15) && c.bigCounts.size() == 2);
+    bool equal = true;
+    for (size_t i = 1; i < c.notes.size(); ++i) equal = equal && c.countOf(c.notes[i]) == share;
+    SCHECK(equal);
     SCHECK(std::fabs(c.notes.front().time - 1001) < 1e-9 && std::fabs(c.notes.back().time - 1010) < 1e-9 && c.notes.back().lane == 3);
     SCHECK(c.focusAt(5000) == 1 && !c.sections.empty() && c.sections[0].mustHit);
     for (const char* ext : {".ghn", ".ghc", ".ghb"}) {
@@ -1437,7 +1437,10 @@ void testMaxNotesCharts() {
         SCHECK(makeMaxNotesChartFile(out, spec) == 0);
         Chart back;
         SCHECK(loadChartFile(out, "Normal", back, err) && back.playerNotes == Count::max() && back.opponentNotes.isZero() &&
-               back.notes.size() == 40);
+               back.notes.size() == 40 && back.bigCounts.size() == 2);
+        // One byte for each count like the one before: the 39 cells after the
+        // first take next to nothing, though each counts some 2^65,531.
+        SCHECK(fs::file_size(out) < 40000);
     }
     // The formats of 64-bit counts at most say so, and write nothing.
     SCHECK(makeMaxNotesChartFile(str(base / "max.bin"), spec) != 0 && !fs::exists(base / "max.bin"));
@@ -1445,8 +1448,8 @@ void testMaxNotesCharts() {
     SCHECK(convertChartFile(str(base / "max.ghn"), str(base / "max2.thr")) != 0 && !fs::exists(base / "max2.thr"));
     spec.toMs = 10;  // before it starts
     SCHECK(!makeMaxNotesChart(spec, c, err) && !err.empty());
-    // A count past 2^256 - 1 in a .ghc's table is refused, as .ghn refuses
-    // one, not read as no count: 2^256 written over 2^256 - 1 (37 bytes each).
+    // A count past 2^65,536 - 1 in a .ghc's table is refused, as .ghn refuses
+    // one, not read as no count: 2^65,536 written over 2^65,536 - 1 (9,363 bytes each).
     {
         Chart one;
         Note n;
@@ -1458,27 +1461,28 @@ void testMaxNotesCharts() {
         SCHECK(writeChartAsGhc(str(base / "one.ghc"), one, err));
         std::ifstream in(base / "one.ghc", std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        // The table: u64 1 (notes), u64 38 (bytes: an index gap and the count), u64 packed, the packed bytes.
+        // The table: u64 1 (notes), u64 9,364 (bytes: an index gap and the count), u64 packed, the packed bytes.
+        const uint64_t tableLen = 9364;
         std::string key(16, '\0');
         key[0] = 1;
-        key[8] = 38;
+        std::memcpy(key.data() + 8, &tableLen, 8);
         const size_t at = bytes.find(key);
         SCHECK(at != std::string::npos && at + 24 <= bytes.size());
         if (at != std::string::npos && at + 24 <= bytes.size()) {
             uint64_t packed = 0;
             std::memcpy(&packed, bytes.data() + at + 16, 8);
-            std::string raw(38, '\0');
-            mz_ulong rawLen = 38;
+            std::string raw(size_t(tableLen), '\0');
+            mz_ulong rawLen = mz_ulong(tableLen);
             SCHECK(packed <= bytes.size() - at - 24 &&
                    mz_uncompress(reinterpret_cast<unsigned char*>(raw.data()), &rawLen,
                                  reinterpret_cast<const unsigned char*>(bytes.data() + at + 24), mz_ulong(packed)) == MZ_OK &&
-                   rawLen == 38 && uint8_t(raw[1]) == 0xFF && uint8_t(raw[37]) == 0x0F);
-            for (size_t k = 1; k < 37; ++k) raw[k] = char(0x80);
-            raw[37] = char(0x10);
-            mz_ulong zLen = mz_compressBound(38);
+                   rawLen == tableLen && uint8_t(raw[1]) == 0xFF && uint8_t(raw[9363]) == 0x03);
+            for (size_t k = 1; k < 9363; ++k) raw[k] = char(0x80);
+            raw[9363] = char(0x04);
+            mz_ulong zLen = mz_compressBound(mz_ulong(tableLen));
             std::string z(size_t(zLen), '\0');
-            SCHECK(mz_compress(reinterpret_cast<unsigned char*>(z.data()), &zLen, reinterpret_cast<const unsigned char*>(raw.data()), 38) ==
-                   MZ_OK);
+            SCHECK(mz_compress(reinterpret_cast<unsigned char*>(z.data()), &zLen, reinterpret_cast<const unsigned char*>(raw.data()),
+                               mz_ulong(tableLen)) == MZ_OK);
             z.resize(size_t(zLen));
             const uint64_t zl = z.size();
             std::string patched = bytes.substr(0, at + 16);
@@ -1486,7 +1490,7 @@ void testMaxNotesCharts() {
             patched += z + bytes.substr(at + 24 + size_t(std::min<uint64_t>(packed, bytes.size() - at - 24)));
             put(base / "past.ghc", patched);
             Chart past;
-            SCHECK(!loadChartFile(str(base / "past.ghc"), "Normal", past, err) && err.find("2^256") != std::string::npos);
+            SCHECK(!loadChartFile(str(base / "past.ghc"), "Normal", past, err) && err.find("2^65,536") != std::string::npos);
         }
     }
     fs::remove_all(base);

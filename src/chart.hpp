@@ -82,13 +82,23 @@ struct Chart {
     double lengthMs = 0;       // end of the last note
     Count playerNotes, opponentNotes;  // stacked notes included, exact at any size
     Count rawNoteCount;  // notes in the file, before stacked notes were merged
-    // Counts too large for a note (kFlagBigCount), up to 2^256 - 1 each.
-    std::vector<Count> bigCounts;
+    // Counts too large for a note (kFlagBigCount), up to Count::max() each,
+    // every different one kept once.
+    CountTable bigCounts;
     Count countOf(const Note& n) const {
         if (!(n.flags & kFlagBigCount)) return Count(n.count32() ? n.count32() : 1);
         return n.count32() < bigCounts.size() ? bigCounts[n.count32()] : Count(1);
     }
+    void addCountOf(const Note& n, Count& sum) const {  // sum += countOf(n), with no copy of a big count
+        if (!(n.flags & kFlagBigCount)) sum += Count(n.count32() ? n.count32() : 1);
+        else if (n.count32() < bigCounts.size()) sum += bigCounts[n.count32()];
+        else sum += Count(1);
+    }
     void setCount(Note& n, const Count& c);  // in the note when it fits, else in bigCounts
+    void setBigCount(Note& n, uint32_t index) {  // bigCounts[index], already in the table
+        n.flags = uint8_t(n.flags | kFlagBigCount);
+        n.setCount32(index);
+    }
 
     double bpmAt(double ms) const;
     double beatAt(double ms) const;

@@ -486,7 +486,20 @@ bool PlayState::setupPsych() {
     if (roots.empty() && !entry_->modRoot.empty()) roots.push_back(entry_->modRoot);
     roots.push_back(a.base + "mods/");
     sc.files.setRoots(roots);
-    sc.files.setSharedRoots(a.library.sharedAssetRootsFor(*entry_));  // what this mod lacks, from the other mods
+    {
+        // What this mod lacks, from the other mods; with the Psych Engine
+        // interface on, then from the Psych copy it comes from, so a song with
+        // no stage of its own gets Psych's (stageback, stagefront, curtains)
+        // and its characters instead of the game's own stage.
+        std::vector<std::string> shared = a.library.sharedAssetRootsFor(*entry_);
+        if (a.settings.psychUi && !a.psychFolderInUse.empty()) {
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""})
+                if (DirectoryExists((base + sub).c_str())) shared.push_back(base + sub);
+        }
+        sc.files.setSharedRoots(shared);
+    }
     // The Psych interface: this song's own mod first, as Psych's Paths does.
     {
         std::vector<std::string> own = entry_->assetRoots;

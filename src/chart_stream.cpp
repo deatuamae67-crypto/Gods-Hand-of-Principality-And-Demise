@@ -1058,7 +1058,7 @@ void StreamedNotesBuilder::addCount(double time, int noteData, double length, co
         n.stack = uint8_t(count.w[0]);
     } else {
         n.stack = 0;
-        out_.big.push_back({uint64_t(out_.notes.size()), count});
+        out_.addBig(uint64_t(out_.notes.size()), count);
     }
     lastT_[size_t(noteData)] = -1e300;  // the next note of this value is not stacked on it
     out_.notes.push_back(n);
@@ -1066,12 +1066,17 @@ void StreamedNotesBuilder::addCount(double time, int noteData, double length, co
 
 void StreamedNotesBuilder::finish() { out_.rangeStart.push_back(uint32_t(out_.notes.size())); }
 
+const Count* StreamedNotes::bigAt(size_t i) const {
+    const auto it = std::lower_bound(big.begin(), big.end(), uint64_t(i),
+                                     [](const std::pair<uint64_t, uint32_t>& b, uint64_t k) { return b.first < k; });
+    return it != big.end() && it->first == i && it->second < bigValues.size() ? &bigValues[it->second] : nullptr;
+}
+
 Count StreamedNotes::countAt(size_t i) const {
     if (i >= notes.size()) return Count(0);
     if (notes[i].stack) return Count(notes[i].stack);
-    const auto it = std::lower_bound(big.begin(), big.end(), uint64_t(i),
-                                     [](const std::pair<uint64_t, Count>& b, uint64_t k) { return b.first < k; });
-    return it != big.end() && it->first == i ? it->second : Count(1);
+    const Count* c = bigAt(i);
+    return c ? *c : Count(1);
 }
 
 uint16_t StreamedNotes::typeIndex(const std::string& name) {

@@ -24,7 +24,7 @@
 // chart of as many notes as it has cells.
 //
 // .ghn, God's Hand Notes (all integers little-endian; varints LEB128):
-//   [0]  "GHN1", u32 version (1), u32 flags (0), u32 blocks,
+//   [0]  "GHN1", u32 version (1 or 2), u32 flags (0), u32 blocks,
 //   [16] u64 meta offset, u32 meta packed size (0: stored as it is),
 //        u32 meta size, u32 meta CRC-32,
 //   [36] u64 directory offset, u32 directory size, u32 directory CRC-32,
@@ -41,7 +41,11 @@
 //        moved to start + j * shift.
 //   A notes block (deflated), in columns: zigzag time steps (ns), varint
 //   lane * 2 + side, varint kind + flags * 128, varint type, varint length
-//   (ns), and the count minus 1 as a varint of any length.
+//   (ns), and the counts as varints of any length: version 1 each count
+//   minus 1; version 2 each count, or 0 for the count of the note before
+//   (the block's first: 1), so notes that all count the same huge number
+//   take a byte each. Version 2 is written when a count passes 2^256 - 1
+//   (what versions before 2.4.0 read); version 1 otherwise.
 // Times in nanoseconds (292 years either way), 2048 lanes, sustains, note
 // types and events; blocks decode on every core; copies that fall in the
 // same millisecond of a lane fold into one note of all of them (the game

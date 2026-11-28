@@ -125,6 +125,12 @@ public:
         if (!(n.flags & kFlagBigCount)) return Count(n.stack ? n.stack : 1);
         return n.stack < bigCounts_.size() ? bigCounts_[n.stack] : Count(1);
     }
+    // countOf(n) with no copy of a big count: small counts go in small.
+    const Count& countRef(const LaneNote& n, Count& small) const {
+        if ((n.flags & kFlagBigCount) && n.stack < bigCounts_.size()) return bigCounts_[n.stack];
+        small = Count((n.flags & kFlagBigCount) || !n.stack ? 1 : n.stack);
+        return small;
+    }
     bool allResolved() const;
 
 private:
@@ -140,7 +146,6 @@ private:
     double maxSus_[2][kMaxKeys]{};
     bool held_[kMaxKeys]{};
     double lastMs_ = -1e18;
-    double accSum_ = 0;
     LaneMask autoLanes_;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
     long long mult_[2] = {1, 1};

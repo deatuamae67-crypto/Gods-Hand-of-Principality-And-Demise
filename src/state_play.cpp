@@ -28,6 +28,48 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
+// A HUD line too wide for the screen goes on to more lines at the same size
+// (issue #36: a count is never shrunk to fit): it breaks after a space or
+// between a number's groups of digits; a run with neither is cut where the
+// width ends.
+template <class Width>
+std::vector<std::string> wrapHud(const std::string& line, float maxW, Width width) {
+    std::vector<std::string> out;
+    if (line.empty() || width(line) <= maxW) {
+        out.push_back(line);
+        return out;
+    }
+    std::string cur;
+    auto flush = [&] {
+        while (!cur.empty() && cur.back() == ' ') cur.pop_back();
+        if (!cur.empty()) out.push_back(cur);
+        cur.clear();
+    };
+    for (size_t i = 0; i < line.size();) {
+        size_t j = i;
+        while (j < line.size() && line[j] != ' ' && line[j] != ',') ++j;
+        if (j < line.size()) ++j;  // the space or comma ends the piece
+        while (j < line.size() && line[j] == ' ') ++j;
+        std::string piece = line.substr(i, j - i);
+        i = j;
+        if (!cur.empty() && width(cur + piece) > maxW) flush();
+        if (cur.empty()) piece.erase(0, piece.find_first_not_of(' ') == std::string::npos ? piece.size() : piece.find_first_not_of(' '));
+        while (cur.empty() && !piece.empty() && width(piece) > maxW) {  // longer than a line on its own
+            size_t lo = 1, hi = piece.size();
+            while (lo < hi) {
+                const size_t mid = (lo + hi + 1) / 2;
+                if (width(piece.substr(0, mid)) <= maxW) lo = mid;
+                else hi = mid - 1;
+            }
+            out.push_back(piece.substr(0, lo));
+            piece.erase(0, lo);
+        }
+        cur += piece;
+    }
+    flush();
+    return out;
+}
+
 const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
 const Color kIvory{242, 244, 255, 255};  // text: a cool white
 const Color kMissColor{255, 70, 80, 255};
@@ -1228,8 +1270,8 @@ void PlayState::finish() {
     }
     if (a.autoRun.enabled)
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
-                    r.diff.c_str(), r.score.str().c_str(), r.acc * 100.0, r.misses.str().c_str(), r.maxCombo.str().c_str(),
-                    session_.totalPlayerNotes.str().c_str(), psych_ ? " [psych scene]" : "");
+                    r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),
+                    session_.totalPlayerNotes.shown(80, 0).c_str(), psych_ ? " [psych scene]" : "");
     a.change(makeResults(r));
 }
 
@@ -1580,7 +1622,7 @@ void PlayState::updateHudObjects(double dt) {
 std::string PlayState::psychScoreLine() const {
     // Psych 0.7.3's updateScore: "Score: 1200 | Misses: 0 | Rating: Sick! (98.5%) - SFC".
     const Count judged = session_.judged() + session_.misses;
-    std::string line = "Score: " + session_.score.str() + " | Misses: " + session_.misses.str() + " | Rating: " +
+    std::string line = "Score: " + session_.score.shown(80, 0) + " | Misses: " + session_.misses.shown(80, 0) + " | Rating: " +
                        (ratingNameOverride_.empty() ? psychRatingName(session_.accuracy(), judged.isZero() ? 0 : 1) : ratingNameOverride_);
     if (!judged.isZero()) {
         // CoolUtil.floorDecimal(percent, 2), written as Haxe writes a Float.
@@ -1748,46 +1790,13 @@ void PlayState::drawHud() {
     const Vector2 scoreMoved = hudMoved("scoreTxt");
     const float scoreTop = home.y + (psychBar && !ui.barOnTop() ? 36.0f : 40.0f) + scoreMoved.y;
     const float scoreX = gfx::W * 0.5f + scoreMoved.x;
-    if (scoreShown) {
-        std::string line = "Score " + fmtThousands(session_.score) + "   |   Misses " + fmtThousands(session_.misses) +
-                           "   |   " + TextFormat("%.2f%%", session_.accuracy() * 100.0) + " (" +
-                           (ratingNameOverride_.empty() ? session_.rank() : ratingNameOverride_) + ")";
-        const std::string cl = ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_;
-        if (!cl.empty()) line += "   |   " + cl;
-        // Not while an updateScore is pending or a script stopped the last one.
-        if (look && so && scoreStale_ && !scoreDirty_ && !scoreVetoed_) refreshScoreLine();
-        if (look) line = so ? scoreEngineText_ : psychScoreLine();  // Psych Engine's own score line
-        if (so && !so->text.text.empty() && so->text.text != scoreEngineText_) line = so->text.text;  // a script wrote it
-        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-        // Long numbers (spam charts) shrink the line to fit instead of running off screen.
-        constexpr float kMaxLineW = gfx::W - 40.0f;
-        if (psychText) {
-            // vcr.ttf 20 with a black outline, turned and scaled as the object
-            // is (scale.x and scale.y apart) around the middle of its box, as
-            // Flixel does; the box is two lines high (Psych ends the text with
-            // a line break). "Score text zoom on hit" grows it to 1.075 on each
-            // note you hit and eases it back in 0.2 s (the object's scale in
-            // Psych songs).
-            float size = 20;
-            const float w = ui.textWidth(line, size);
-            if (w > kMaxLineW) size *= kMaxLineW / w;
-            float sx = so ? so->scaleX : 1.0f, sy = so ? so->scaleY : 1.0f;
-            if (!so && s.scoreZoom && now - scoreBopAt_ < 0.2) sx = sy = 1.075f - 0.075f * float((now - scoreBopAt_) / 0.2);
-            const float mid = scoreTop + ui.lineHeight(size) + 2;
-            turned({scoreX, mid}, so ? so->angle : 0.0f, sx, sy,
-                   [&] { ui.text(line, scoreX, scoreTop, size, fade(WHITE, scoreAlpha), 0, 1.25f); });
-        } else {
-            turned({scoreX, scoreTop + 12}, so ? so->angle : 0.0f, 1, 1, [&] {
-                float size = 24;
-                const float w = gfx::measure(FontId::Ui, line, size).x;
-                if (w > kMaxLineW) size *= kMaxLineW / w;
-                gfx::text(FontId::Ui, line, scoreX, home.y + 5 + 36 + scoreMoved.y, size, fade(WHITE, scoreAlpha), Align::Center, 2.0f);
-            });
-        }
-    }
-    // Note counter (Options, Note counter): notes hit so far out of the chart's
-    // total, for your side, or both sides added up the way H-Slice shows them
-    // ("opponent + yours = both"); it follows the score line.
+    float scoreExtraY = 0;  // the score line's lines past its first
+    float liftY = 0;        // how far the score and the counter go up so their last line stays on screen
+    // The note counter (Options, Note counter): notes hit so far out of the
+    // chart's total, for your side, or both sides added up the way H-Slice
+    // shows them ("opponent + yours = both"); it follows the score line.
+    std::vector<std::string> counterLines;
+    const float counterSize = psychText ? 16.0f : 18.0f, counterLh = psychText ? ui.lineHeight(16) : 21.0f;
     if (s.noteCounter > 0 && scoreShown) {
         std::string line;
         if (s.noteCounter == 2) {
@@ -1802,18 +1811,67 @@ void PlayState::drawHud() {
                     fmtThousands(maxNps_) + ")";
         else
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
+        if (s.renderedNotes) line += "   |   Rendered " + fmtThousands((long long)drawnNotes_);
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
+        counterLines = wrapHud(line, gfx::W - 40.0f, [&](const std::string& t) {
+            return psychText ? ui.textWidth(t, counterSize) : gfx::measure(FontId::Ui, t, counterSize).x;
+        });
+    }
+    if (scoreShown) {
+        std::string line = "Score " + fmtThousands(session_.score) + "   |   Misses " + fmtThousands(session_.misses) +
+                           "   |   " + TextFormat("%.2f%%", session_.accuracy() * 100.0) + " (" +
+                           (ratingNameOverride_.empty() ? session_.rank() : ratingNameOverride_) + ")";
+        const std::string cl = ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_;
+        if (!cl.empty()) line += "   |   " + cl;
+        // Not while an updateScore is pending or a script stopped the last one.
+        if (look && so && scoreStale_ && !scoreDirty_ && !scoreVetoed_) refreshScoreLine();
+        if (look) line = so ? scoreEngineText_ : psychScoreLine();  // Psych Engine's own score line
+        if (so && !so->text.text.empty() && so->text.text != scoreEngineText_) line = so->text.text;  // a script wrote it
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+        // Long numbers (spam charts) go on to a second line, and more, at the
+        // same size: never shrunk to where nobody can read them.
+        constexpr float kMaxLineW = gfx::W - 40.0f;
         if (psychText) {
-            float size = 16;
-            const float w = ui.textWidth(line, size);
-            if (w > gfx::W - 40.0f) size *= (gfx::W - 40.0f) / w;
-            ui.text(line, scoreX, scoreTop + 22, size, fade(WHITE, scoreAlpha), 0, 1.0f);
+            // vcr.ttf 20 with a black outline, turned and scaled as the object
+            // is (scale.x and scale.y apart) around the middle of its box, as
+            // Flixel does; the box is two lines high (Psych ends the text with
+            // a line break). "Score text zoom on hit" grows it to 1.075 on each
+            // note you hit and eases it back in 0.2 s (the object's scale in
+            // Psych songs).
+            const float size = 20, lh = ui.lineHeight(size);
+            const std::vector<std::string> lines = wrapHud(line, kMaxLineW, [&](const std::string& t) { return ui.textWidth(t, size); });
+            float sx = so ? so->scaleX : 1.0f, sy = so ? so->scaleY : 1.0f;
+            if (!so && s.scoreZoom && now - scoreBopAt_ < 0.2) sx = sy = 1.075f - 0.075f * float((now - scoreBopAt_) / 0.2);
+            scoreExtraY = lh * float(lines.size() - 1);
+            const float bottom = std::max(scoreTop + lh * float(lines.size()), scoreTop + 22 + scoreExtraY + counterLh * float(counterLines.size()));
+            liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
+            const float top = scoreTop - liftY;
+            const float mid = top + lh * 0.5f * float(lines.size() + 1) + 2;
+            turned({scoreX, mid}, so ? so->angle : 0.0f, sx, sy, [&] {
+                for (size_t i = 0; i < lines.size(); ++i)
+                    ui.text(lines[i], scoreX, top + lh * float(i), size, fade(WHITE, scoreAlpha), 0, 1.25f);
+            });
         } else {
-            float size = 18;
-            const float w = gfx::measure(FontId::Ui, line, size).x;
-            if (w > gfx::W - 40.0f) size *= (gfx::W - 40.0f) / w;
-            gfx::text(FontId::Ui, line, scoreX, home.y + 5 + 60 + scoreMoved.y, size, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
+            const float size = 24, lh = size + 4;
+            const std::vector<std::string> lines =
+                wrapHud(line, kMaxLineW, [&](const std::string& t) { return gfx::measure(FontId::Ui, t, size).x; });
+            scoreExtraY = lh * float(lines.size() - 1);
+            const float y0 = home.y + 5 + 36 + scoreMoved.y;
+            const float bottom = std::max(y0 + lh * float(lines.size()), y0 + 24 + scoreExtraY + counterLh * float(counterLines.size()));
+            liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
+            turned({scoreX, scoreTop + 12 - liftY}, so ? so->angle : 0.0f, 1, 1, [&] {
+                for (size_t i = 0; i < lines.size(); ++i)
+                    gfx::text(FontId::Ui, lines[i], scoreX, y0 - liftY + lh * float(i), size, fade(WHITE, scoreAlpha), Align::Center, 2.0f);
+            });
         }
+    }
+    for (size_t i = 0; i < counterLines.size(); ++i) {
+        if (psychText)
+            ui.text(counterLines[i], scoreX, scoreTop + 22 + scoreExtraY - liftY + counterLh * float(i), counterSize, fade(WHITE, scoreAlpha), 0,
+                    1.0f);
+        else
+            gfx::text(FontId::Ui, counterLines[i], scoreX, home.y + 5 + 60 + scoreMoved.y + scoreExtraY - liftY + counterLh * float(i),
+                      counterSize, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);
@@ -1938,22 +1996,32 @@ void PlayState::drawUnderNotes() {
                 const float ry = (gfx::H - rs.y) * 0.5f - 60.0f - off[1] + rvy * tau + 0.5f * 550.0f * tau * tau;
                 const float ra = tau < p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - p.beat) / 0.2f);
                 if (ra > 0.002f) ui.ratingAt(std::min(p.rating, 3), rx, ry, rk, ra * comboAlpha);
-                std::string digits = p.combo.str();
-                while (digits.size() < 3) digits.insert(digits.begin(), '0');
                 const float da = tau < 2.0f * p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - 2.0f * p.beat) / 0.2f);
-                // A combo too long for the screen (count charts reach 78 digits)
-                // shrinks to fit from where Psych starts it to the right edge.
+                // A combo too long for the screen (count charts reach thousands
+                // of digits) goes on to more lines at the same size, from where
+                // Psych starts it to the right edge; past 80 digits, its first
+                // digits and its power of ten, in the HUD's font.
                 const float room = gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]);
-                const float fit = std::clamp(room / (43.0f * float(digits.size())), 0.05f, 1.0f);
-                for (size_t i = 0; i < digits.size(); ++i) {
-                    const int d = digits[i] - '0';
-                    const float ay = irange(200, 300), vy = -irange(140, 160), vx = rnd() * 10.0f - 5.0f;
-                    const Vector2 ns = ui.numSize(d);
-                    if (ns.x <= 0 || da <= 0.002f) continue;
-                    const float nk = std::floor(ns.x * 0.5f) / ns.x * fit;
-                    const float x = gfx::W * 0.35f + 43.0f * fit * float(i) - 90.0f + off[2] + vx * tau;
-                    const float y = (gfx::H - ns.y) * 0.5f + 80.0f - off[3] + vy * tau + 0.5f * ay * tau * tau;
-                    ui.numAt(d, x, y, nk, da * comboAlpha);
+                const size_t perLine = std::max<size_t>(3, size_t(room / 43.0f));
+                const std::string shown = p.combo.shown();
+                if (shown.find('e') != std::string::npos) {
+                    if (da > 0.002f)
+                        ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
+                                40, fade(WHITE, da * comboAlpha), -1, 2.0f);
+                } else {
+                    std::string digits = p.combo.str();
+                    while (digits.size() < 3) digits.insert(digits.begin(), '0');
+                    for (size_t i = 0; i < digits.size(); ++i) {
+                        const int d = digits[i] - '0';
+                        const float ay = irange(200, 300), vy = -irange(140, 160), vx = rnd() * 10.0f - 5.0f;
+                        const Vector2 ns = ui.numSize(d);
+                        if (ns.x <= 0 || da <= 0.002f) continue;
+                        const float nk = std::floor(ns.x * 0.5f) / ns.x;
+                        const float x = gfx::W * 0.35f + 43.0f * float(i % perLine) - 90.0f + off[2] + vx * tau;
+                        const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(i / perLine) - off[3] + vy * tau +
+                                        0.5f * ay * tau * tau;
+                        ui.numAt(d, x, y, nk, da * comboAlpha);
+                    }
                 }
                 if (!p.timing.empty() && ra > 0.002f)
                     ui.text(p.timing, rx + rs.x * rk * 0.5f, ry - 22.0f, 20, fade(WHITE, ra * comboAlpha), 0, 1.25f);
@@ -1969,10 +2037,12 @@ void PlayState::drawUnderNotes() {
                 const float y = py - age * 26.0f;
                 gfx::text(FontId::Title, p.text, px, y, 46 * pop, fade(p.c, al), Align::Center, 2.5f);
                 if (p.combo >= Count(3) && p.text != "MISS") {
-                    const std::string combo = "x" + p.combo.str();
-                    const float w = gfx::measure(FontId::Ui, combo, 34 * pop).x;
-                    const float size = 34 * pop * std::min(1.0f, (gfx::W - 40.0f) / std::max(1.0f, w));  // the longest fit
-                    gfx::text(FontId::Ui, combo, px, y + 52, size, fade(WHITE, al), Align::Center, 2.0f);
+                    // The same size however long: more lines when it does not fit.
+                    const float size = 34 * pop;
+                    const std::vector<std::string> lines = wrapHud("x" + p.combo.shown(), gfx::W - 40.0f,
+                                                                   [&](const std::string& t) { return gfx::measure(FontId::Ui, t, size).x; });
+                    for (size_t i = 0; i < lines.size(); ++i)
+                        gfx::text(FontId::Ui, lines[i], px, y + 52 + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
                 }
                 if (!p.timing.empty()) gfx::text(FontId::Ui, p.timing, px, y - 26, 22, fade(kIvory, al * 0.9f), Align::Center, 1.5f);
             }
@@ -2145,8 +2215,8 @@ void PlayState::drawDebugOverlay() {
     };
     rows.push_back({"CHART", chart_.title + " - " + chart_.difficulty + TextFormat("  |  %dK  |  speed %.2f  |  BPM %.1f", chart_.keys,
                                                                                     scrollSpeed(), chart_.bpmAt(std::max(0.0, songMs_)))});
-    rows.push_back({"", "notes P " + num(chart_.playerNotes.toDouble()) + "  O " + num(chart_.opponentNotes.toDouble()) + "  (in the file " +
-                            num(chart_.rawNoteCount.toDouble()) + ")  sections " + num(double(chart_.sections.size()))});
+    rows.push_back({"", "notes P " + chart_.playerNotes.shown() + "  O " + chart_.opponentNotes.shown() + "  (in the file " +
+                            chart_.rawNoteCount.shown() + ")  sections " + num(double(chart_.sections.size()))});
     rows.push_back({"CLOCK", TextFormat("%.3f s / %.1f s  |  beat %.2f  |  step %d  |  section %d  |  rate %.2fx", songMs_ / 1000.0,
                                         chart_.lengthMs / 1000.0, chart_.beatAt(songMs_), lastStep_, lastSection_, rate_)});
     auto track = [](const char* name, const PcmPtr& p) -> std::string {
@@ -2168,9 +2238,9 @@ void PlayState::drawDebugOverlay() {
                             (noteRaster_.cpu() ? TextFormat("  |  %d notes, %.2f Mpx, %.2f ms", noteRaster_.lastNotes(),
                                                             double(noteRaster_.lastPixels()) / 1e6, noteRaster_.lastMs())
                                                : "")});
-    rows.push_back({"", "judged " + num(session_.judged().toDouble()) + "  combo " + num(session_.combo.toDouble()) + "  misses " +
-                            num(session_.misses.toDouble()) + "  opponent " + num(session_.opponentHits.toDouble()) + "  NPS " +
-                            num(nps_.toDouble())});
+    rows.push_back({"", "judged " + session_.judged().shown() + "  combo " + session_.combo.shown() + "  misses " +
+                            session_.misses.shown() + "  opponent " + session_.opponentHits.shown() + "  NPS " +
+                            nps_.shown()});
     rows.push_back({"FRAME", TextFormat("%d fps  |  update %.2f ms  |  draw %.2f ms  |  worst %.1f ms", int(a.fps + 0.5f), a.updateMs,
                                         a.drawMs, a.worstFrameMs)});
     if (scripts_) rows.push_back({"SCRIPTS", TextFormat("%zu loaded  |  note callbacks %s", scripts_->count(),

@@ -740,26 +740,40 @@ std::string metaOf(const Chart& c) {
 
 // A note's columns, all but its time: two notes alike in these are the same
 // note moved (what a repeat is made of).
+// A note's count as the chart keeps it: in the note, or the index of a count
+// the chart's table keeps once - so equal counts are equal here, with no copy.
 struct Shape {
     uint64_t laneSide = 0, kindFlags = 0, type = 0, length = 0;
-    Count count;
+    uint32_t count = 1;
+    bool big = false;
     bool operator==(const Shape& o) const {
-        return laneSide == o.laneSide && kindFlags == o.kindFlags && type == o.type && length == o.length && count == o.count;
+        return laneSide == o.laneSide && kindFlags == o.kindFlags && type == o.type && length == o.length && count == o.count &&
+               big == o.big;
     }
 };
 Shape shapeOf(const Chart& c, const Note& n) {
+    (void)c;
     Shape s;
     s.laneSide = uint64_t(n.lane) << 1 | n.side;
     s.kindFlags = uint64_t(n.kind) | uint64_t(n.flags & ~kFlagBigCount) << 7;
     s.type = n.type;
     s.length = uint64_t(std::max<int64_t>(0, toNs(double(n.length))));
-    s.count = c.countOf(n);
+    s.big = (n.flags & kFlagBigCount) != 0;
+    s.count = s.big ? n.count32() : std::max<uint32_t>(1, n.count32());
     return s;
 }
 
-std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first) {
+// Version 2 when a count passes 2^256 - 1 (versions before 2.4.0 read none of those anyway).
+uint32_t ghnVersionFor(const Chart& c) {
+    for (const Count& k : c.bigCounts.values())
+        if (!k.hi.empty()) return 2;
+    return 1;
+}
+
+std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first, uint32_t version) {
     std::string t, ls, kf, ty, ln, ct;
     int64_t prev = first;
+    Shape before;  // version 2: the count of the note before (the first: 1)
     for (size_t i = 0; i < cnt; ++i) {
         const int64_t at = toNs(n[i].time);
         putZig(t, at - prev);
@@ -769,17 +783,27 @@ std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first
         putVar(kf, s.kindFlags);
         putVar(ty, s.type);
         putVar(ln, s.length);
-        (s.count - Count(1)).appendVarint(ct);
+        if (version >= 2) {
+            if (s.count == before.count && s.big == before.big) ct += '\0';
+            else if (s.big) c.bigCounts[s.count].appendVarint(ct);
+            else putVar(ct, s.count);
+            before = s;
+        } else if (s.big) {
+            (c.bigCounts[s.count] - Count(1)).appendVarint(ct);
+        } else {
+            putVar(ct, uint64_t(s.count) - 1);
+        }
     }
     return t + ls + kf + ty + ln + ct;
 }
 
 struct Decoded {
     std::vector<Note> notes;
-    std::vector<Count> big;  // counts too large for a note, by the notes' indexes
+    CountTable big;  // counts too large for a note, by the notes' indexes (each different one once)
 };
 
-bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, int64_t first, Decoded& out, std::string& err) {
+bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, int64_t first, uint32_t version, Decoded& out,
+                 std::string& err) {
     out.notes.assign(cnt, Note{});
     Cur c{p, end};
     int64_t at = first;
@@ -806,22 +830,32 @@ bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, i
     }
     for (Note& n : out.notes) n.length = float(double(c.var()) / 1e6);
     if (!c.ok) { err = "cut short"; return false; }
+    uint32_t beforeCount = 1;  // version 2: the note before's count (the first: 1)
+    bool beforeBig = false;
     for (Note& n : out.notes) {
         Count k;
         switch (Count::readVarint(c.p, c.end, k)) {
             case Count::Read::Truncated: err = "cut short"; return false;
-            case Count::Read::TooLarge: err = "a note counts for more than 2^256 notes, more than this game counts"; return false;
+            case Count::Read::TooLarge: err = kCountTooLarge; return false;
             case Count::Read::Ok: break;
         }
-        if (k.isMax()) { err = "a note counts for more than 2^256 notes, more than this game counts"; return false; }
-        k += Count(1);
+        if (version >= 2 && k.isZero()) {  // the count of the note before
+            if (beforeBig) n.flags = uint8_t(n.flags | kFlagBigCount);
+            n.setCount32(beforeCount);
+            continue;
+        }
+        if (version < 2) {
+            if (k.isMax()) { err = kCountTooLarge; return false; }
+            k += Count(1);
+        }
         if (k.fits64() && k.w[0] <= kMaxStack) {
             n.setCount32(uint32_t(k.w[0]));
         } else {
             n.flags = uint8_t(n.flags | kFlagBigCount);
-            n.setCount32(uint32_t(out.big.size()));
-            out.big.push_back(k);
+            n.setCount32(out.big.intern(k));
         }
+        beforeBig = (n.flags & kFlagBigCount) != 0;
+        beforeCount = n.count32();
     }
     if (c.p != end) { err = "a block holds more than it says"; return false; }
     return true;
@@ -861,7 +895,7 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         if (few || e.shift == 0) {
             if (e.shift == 0) {
                 const Count all = k.times(e.copies);
-                if (all.isMax()) { err = "a note counts for more than 2^256 notes, more than this game counts"; return false; }
+                if (all.isMax()) { err = kCountTooLarge; return false; }
                 addNote(n, double(t0) / 1e6, all);
             } else {
                 for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, k);
@@ -910,7 +944,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     const uint64_t dirOff = c.u64();
     const uint32_t dirSize = c.u32(), dirCrc = c.u32();
     const uint64_t dataOff = c.u64();
-    if (version != 1) { err = ".ghn version " + std::to_string(version) + " is newer than this game"; return false; }
+    if (version < 1 || version > 2) { err = ".ghn version " + std::to_string(version) + " is newer than this game"; return false; }
     // Meta.
     std::vector<unsigned char> meta;
     if (!raidfmt::readSection(f, metaOff, metaPacked, metaRaw, meta, err)) return false;
@@ -985,7 +1019,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
                 for (uint32_t i; (i = next++) < blocks;) {
                     const Entry& e = entries[i];
                     if (e.kind != 0) continue;
-                    decodeBlock(raw[i].data(), raw[i].data() + raw[i].size(), size_t(e.notes), e.first, dec[i], errs[i]);
+                    decodeBlock(raw[i].data(), raw[i].data() + raw[i].size(), size_t(e.notes), e.first, version, dec[i], errs[i]);
                 }
             });
         for (std::thread& t : pool) t.join();
@@ -996,11 +1030,17 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
         const Entry& e = entries[i];
         if (e.kind == 0) {
             const Decoded& b = dec[i];
+            std::vector<uint32_t> remap(b.big.size(), UINT32_MAX);  // the block's counts in the chart's table
             for (Note n : b.notes) {
-                Count k = (n.flags & kFlagBigCount) ? b.big[n.count32()] : Count(n.count32());
-                n.flags = uint8_t(n.flags & ~kFlagBigCount);
-                out.notes.push_back(n);
-                out.setCount(out.notes.back(), k);
+                if ((n.flags & kFlagBigCount) && n.count32() < b.big.size()) {
+                    uint32_t& r = remap[n.count32()];
+                    if (r == UINT32_MAX) r = out.bigCounts.intern(b.big[n.count32()]);
+                    out.notes.push_back(n);
+                    out.setBigCount(out.notes.back(), r);
+                } else {
+                    n.flags = uint8_t(n.flags & ~kFlagBigCount);
+                    out.notes.push_back(n);
+                }
             }
             foldIfLarge(out, foldedAt);
         } else if (!addCopies(out, dec[size_t(e.source)], entries[size_t(e.source)].first, e, foldedAt, err)) {
@@ -1013,8 +1053,8 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);
     if (totals) {
         if (out.playerNotes != wantP || out.opponentNotes != wantO) {
-            err = ".ghn: its notes do not add up (" + (out.playerNotes + out.opponentNotes).grouped() + " instead of " +
-                  (wantP + wantO).grouped() + ")";
+            err = ".ghn: its notes do not add up (" + (out.playerNotes + out.opponentNotes).shown() + " instead of " +
+                  (wantP + wantO).shown() + ")";
             return false;
         }
         out.rawNoteCount = wantRaw;
@@ -1051,6 +1091,7 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
     using namespace ghnfmt;
     const std::string meta = metaOf(chart);
     const size_t n = chart.notes.size();
+    const uint32_t version = ghnVersionFor(chart);
     // Blocks of notes, a whole number of periods each when the chart repeats.
     size_t blockNotes = kBlockNotes;
     if (const size_t p = periodOf(chart)) blockNotes = p * std::max<size_t>(1, kBlockNotes / p);
@@ -1095,7 +1136,7 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
         lit.e.kind = 0;
         lit.e.notes = cnt;
         lit.e.first = toNs(chart.notes[from].time);
-        const std::string raw = encodeBlock(chart, chart.notes.data() + from, cnt, lit.e.first);
+        const std::string raw = encodeBlock(chart, chart.notes.data() + from, cnt, lit.e.first, version);
         lit.e.rawSize = raw.size();
         lit.e.crc = crc32Of(raw.data(), raw.size());
         std::string packed = deflateOf(raw, 6);
@@ -1132,7 +1173,7 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
     const bool metaPacked = !metaStored.empty() && metaStored.size() < meta.size();
     if (!metaPacked) metaStored = meta;
     std::string head = chart.autoCharted ? "GHAC" : "GHN1";
-    put32(head, 1);
+    put32(head, version);
     put32(head, 0);
     put32(head, uint32_t(outs.size()));
     const uint64_t metaOff = kHeader, dirOff = metaOff + metaStored.size(), dataOff = dirOff + dir.size();
@@ -1379,24 +1420,6 @@ bool writeChartAsGhb(const std::string& path, const Chart& c, std::string& err, 
     return chartToStreamed(c, j, sn, err, notesOut) && writeBigitChart(path, j, sn, err);
 }
 
-namespace {
-// v / d, and v % d in rem, for a divisor of 32 bits (in halves of the words:
-// 32-bit builds have no 128-bit integers).
-Count divide(const Count& v, uint32_t d, uint32_t& rem) {
-    Count q;
-    uint64_t r = 0;
-    for (size_t i = 4; i-- > 0;) {
-        const uint64_t hi = (r << 32) | (v.w[i] >> 32);
-        r = hi % d;
-        const uint64_t lo = (r << 32) | (v.w[i] & 0xFFFFFFFFu);
-        r = lo % d;
-        q.w[i] = (hi / d) << 32 | (lo / d);
-    }
-    rem = uint32_t(r);
-    return q;
-}
-}  // namespace
-
 bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
     const double from = std::ceil(spec.fromMs), to = std::floor(spec.toMs);
     if (!std::isfinite(from) || !std::isfinite(to) || from < 0 || to < from || spec.lanes < 1 || spec.lanes > kMaxKeys ||
@@ -1410,8 +1433,16 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
         return false;
     }
     const uint32_t cells = uint32_t(ms * uint64_t(spec.lanes));
-    uint32_t rem = 0;
-    const Count share = divide(Count::max(), cells, rem), more = share + Count(1);
+    // An equal share each; the first cell also counts what is left over.
+    Count share = Count::max();
+    const uint32_t rem = share.divSmall(cells);
+    const Count first = share + Count(rem);
+    uint32_t shareIdx = UINT32_MAX, firstIdx = UINT32_MAX;
+    auto put = [&](Note& n, const Count& c, uint32_t& idx) {
+        if (c.fits64() && c.w[0] <= kMaxStack) return out.setCount(n, c);
+        if (idx == UINT32_MAX) idx = out.bigCounts.intern(c);
+        out.setBigCount(n, idx);
+    };
     out = Chart();
     out.title = spec.title;
     out.keys = spec.lanes;
@@ -1430,7 +1461,8 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
             n.lane = uint16_t(l);
             n.side = 1;
             out.notes.push_back(n);
-            out.setCount(out.notes.back(), k < rem ? more : share);
+            if (k == 0) put(out.notes.back(), first, firstIdx);
+            else put(out.notes.back(), share, shareIdx);
         }
     // Bars of four beats, every one the player's.
     const double bar = 4 * 60000.0 / spec.bpm;
@@ -1439,7 +1471,7 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
     out.rawNoteCount = cells;
     out.finalize(spec.bpm);
     if (out.notes.size() != cells || out.playerNotes != Count::max() || !out.opponentNotes.isZero()) {
-        err = "the notes did not add up to 2^256 - 1";  // never: each millisecond is a note of its own
+        err = "the notes did not add up to 2^65,536 - 1";  // never: each millisecond is a note of its own
         return false;
     }
     return true;
@@ -1465,7 +1497,7 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
         std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
         return 1;
     }
-    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", out.c_str(), c.playerNotes.grouped().c_str(), Count(c.notes.size()).grouped().c_str(),
+    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", out.c_str(), c.playerNotes.shown().c_str(), Count(c.notes.size()).grouped().c_str(),
                 Count(fileSize(out)).grouped().c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return 0;
 }
@@ -1494,7 +1526,7 @@ int convertChartFile(const std::string& in, const std::string& out) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
             return 1;
         }
-        std::printf("%s -> %s: %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).grouped().c_str(),
+        std::printf("%s -> %s: %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).shown().c_str(),
                     Count(fileSize(out)).grouped().c_str(), seconds());
         return 0;
     }
@@ -1528,7 +1560,7 @@ int convertChartFile(const std::string& in, const std::string& out) {
             return 1;
         }
         std::printf("%s -> %s: %s notes in %s (%u blocks, %u repeated), %s bytes, %.2f s\n", in.c_str(), out.c_str(),
-                    st.total.grouped().c_str(), Count(st.notes).grouped().c_str(), st.blocks, st.repeats, Count(st.bytes).grouped().c_str(),
+                    st.total.shown().c_str(), Count(st.notes).grouped().c_str(), st.blocks, st.repeats, Count(st.bytes).grouped().c_str(),
                     seconds());
         return 0;
     }
@@ -1538,7 +1570,7 @@ int convertChartFile(const std::string& in, const std::string& out) {
             return 1;
         }
         std::printf("%s -> %s (threadripper .thr): %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(),
-                    (c.playerNotes + c.opponentNotes).grouped().c_str(), Count(fileSize(out)).grouped().c_str(), seconds());
+                    (c.playerNotes + c.opponentNotes).shown().c_str(), Count(fileSize(out)).grouped().c_str(), seconds());
         return 0;
     }
     if (endsWithI(out, ".bin")) {
@@ -1546,7 +1578,7 @@ int convertChartFile(const std::string& in, const std::string& out) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
             return 1;
         }
-        std::printf("%s -> %s (iutk FNC1): %s notes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).grouped().c_str(),
+        std::printf("%s -> %s (iutk FNC1): %s notes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).shown().c_str(),
                     seconds());
         return 0;
     }

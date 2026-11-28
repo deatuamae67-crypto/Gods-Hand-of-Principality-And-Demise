@@ -46,10 +46,14 @@ struct StreamedNote {
 struct StreamedNotes {
     std::vector<StreamedNote> notes;
     // Notes that stand for more notes of the file than their stack byte
-    // holds (a count chart's cells: their stack is 0): how many each counts,
-    // any size, by index in `notes`, in order. .ghc 4 and .ghb 2 keep them.
-    std::vector<std::pair<uint64_t, Count>> big;
+    // holds (a count chart's cells: their stack is 0): by index in `notes`,
+    // in order, the index in bigValues of how many each counts (any size,
+    // each different count kept once). .ghc 4 and .ghb 2 keep them.
+    std::vector<std::pair<uint64_t, uint32_t>> big;
+    CountTable bigValues;
+    void addBig(uint64_t note, const Count& c) { big.push_back({note, bigValues.intern(c)}); }
     Count countAt(size_t i) const;  // the notes of the file note i stands for
+    const Count* bigAt(size_t i) const;  // note i's count when it is one of `big`
     std::vector<uint32_t> rangeStart;  // per sectionNotes array, plus a final end marker
     std::vector<std::string> types;
     int maxData = -1;

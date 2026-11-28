@@ -334,7 +334,7 @@ int App::run(int argc, char** argv) {
                     Chart c;
                     std::string err;
                     if (loadChartFile(path, e.diffs[i], c, err, meta, 0, true))
-                        std::printf("  -> ok %dK, %s notes", c.keys, (c.playerNotes + c.opponentNotes).str().c_str());
+                        std::printf("  -> ok %dK, %s notes", c.keys, (c.playerNotes + c.opponentNotes).shown(80, 0).c_str());
                     else
                         std::printf("  -> ERROR %s", err.c_str());
                 }
@@ -823,7 +823,8 @@ void App::frame() {
 
 void App::drawFpsPanel() {
     const Settings& s = settings;
-    if (!s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
+    const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
+    if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
     if ((s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
@@ -851,7 +852,8 @@ void App::drawFpsPanel() {
     // picture put on the screen every frame (issue #36): its text, outlines
     // and graph cost nothing per frame, however many lines it shows.
     const float cs = gfx::canvasScale();
-    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4;
+    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
+                      int(rec) << 5;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -892,6 +894,10 @@ void App::refreshFpsPanel() {
     const Settings& s = settings;
     std::vector<std::pair<std::string, Color>> lines;
     const Color dim{205, 205, 215, 255};
+    if (renderer.active()) {  // recording: the video's resolution and frame rate
+        const RenderOptions& o = renderer.options();
+        lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
+    }
     if (s.showFps) {
         // Red at half the frame limit or under, as Psych's counter.
         const int f = int(fps + 0.5f);

@@ -24,7 +24,7 @@ struct Settings {
     bool noteSplashes = true;
     bool flashing = true;
     bool camZoom = true;
-    bool showFps = false;
+    bool showFps = true;  // on from 2.4.0 (issue #36): the plain counter, no extras
     // More in the FPS counter (JS Engine's RAM and debug info, and more):
     bool fpsMemory = false;      // the game's memory and its peak
     bool fpsFrameTimes = false;  // update, draw and worst frame times, with a graph
@@ -76,6 +76,7 @@ struct Settings {
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
+    bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
     bool opponentNotes = true;  // OFF: the opponent's receptors and notes are hidden
     int pauseMusic = 2;         // Psych interface's pause menu song: 0 none, 1 Breakfast, 2 Tea Time

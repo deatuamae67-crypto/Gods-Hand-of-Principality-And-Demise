@@ -4,121 +4,257 @@
 #include "count.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cfloat>
 #include <climits>
 #include <cmath>
+#include <cstdio>
 
 namespace gh {
 
 namespace {
 
-// a * b as a 128-bit (hi, lo) pair, without compiler extensions (MSVC has no __int128).
-void mul64(uint64_t a, uint64_t b, uint64_t& hi, uint64_t& lo) {
+// a * b as a 128-bit (hi, lo) pair.
+inline void mul64(uint64_t a, uint64_t b, uint64_t& hi, uint64_t& lo) {
+#if defined(__SIZEOF_INT128__)
+    const unsigned __int128 p = static_cast<unsigned __int128>(a) * b;
+    lo = uint64_t(p);
+    hi = uint64_t(p >> 64);
+#else  // MSVC and 32-bit builds: in 32-bit halves
     const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
     const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
     const uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
     lo = (mid << 32) | (p00 & 0xFFFFFFFFu);
     hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+#endif
 }
 
-// x = x * m + a; false when the result does not fit (x is then left as it was).
-bool mulAdd(Count& x, uint64_t m, uint64_t a) {
-    Count r;
-    uint64_t carry = a;
-    for (size_t i = 0; i < 4; ++i) {
-        uint64_t hi = 0, lo = 0;
-        mul64(x.w[i], m, hi, lo);
-        lo += carry;
-        hi += lo < carry ? 1 : 0;
-        r.w[i] = lo;
-        carry = hi;
-    }
-    if (carry) return false;
-    x = r;
-    return true;
+// a + b + carry, the carry out in carry.
+inline uint64_t addc(uint64_t a, uint64_t b, uint64_t& carry) {
+    const uint64_t s = a + b;
+    const uint64_t c1 = s < a ? 1 : 0;
+    const uint64_t r = s + carry;
+    carry = c1 | (r < s ? 1 : 0);
+    return r;
 }
 
-// x / d (d < 2^32) in place; returns the remainder.
-uint32_t divSmall(Count& x, uint32_t d) {
-    uint64_t rem = 0;
-    for (size_t i = 4; i-- > 0;) {
-        const uint64_t hiPart = (rem << 32) | (x.w[i] >> 32);
-        const uint64_t qh = hiPart / d;
-        rem = hiPart % d;
-        const uint64_t loPart = (rem << 32) | (x.w[i] & 0xFFFFFFFFu);
-        const uint64_t ql = loPart / d;
-        rem = loPart % d;
-        x.w[i] = (qh << 32) | ql;
-    }
-    return uint32_t(rem);
+// a - b - borrow, the borrow out in borrow.
+inline uint64_t subb(uint64_t a, uint64_t b, uint64_t& borrow) {
+    const uint64_t d = a - b;
+    const uint64_t b1 = a < b ? 1 : 0;
+    const uint64_t r = d - borrow;
+    borrow = b1 | (d < borrow ? 1 : 0);
+    return r;
 }
+
+constexpr double kLog10Of2 = 0.30102999566398119521;
 
 }  // namespace
 
-Count Count::fromDouble(double v) {
-    if (!(v >= 1.0)) return Count();
-    if (v >= std::ldexp(1.0, 256)) return Count::max();
-    Count c;
-    for (int i = 3; i >= 0; --i) {
-        const double unit = std::ldexp(1.0, 64 * i);
-        const double q = std::floor(v / unit);
-        if (q >= 1.0) {
-            c.w[size_t(i)] = q >= 18446744073709551615.0 ? UINT64_MAX : uint64_t(q);
-            v -= double(c.w[size_t(i)]) * unit;
-            if (v < 0) v = 0;
-        }
-    }
-    return c;
+const Count& Count::max() {
+    static const Count m = [] {
+        Count c;
+        c.w.fill(UINT64_MAX);
+        c.hi.assign(kMaxWords - kInline, UINT64_MAX);
+        return c;
+    }();
+    return m;
 }
 
-Count Count::max() {
-    Count c;
-    c.w.fill(UINT64_MAX);
-    return c;
+size_t Count::bits() const {
+    if (!hi.empty()) return (kInline + hi.size() - 1) * 64 + size_t(64 - std::countl_zero(hi.back()));
+    for (size_t i = kInline; i-- > 0;)
+        if (w[i]) return i * 64 + size_t(64 - std::countl_zero(w[i]));
+    return 0;
 }
 
-bool Count::isMax() const { return w[0] == UINT64_MAX && w[1] == UINT64_MAX && w[2] == UINT64_MAX && w[3] == UINT64_MAX; }
+bool Count::isMax() const {
+    if (hi.size() != kMaxWords - kInline) return false;
+    for (uint64_t v : w)
+        if (v != UINT64_MAX) return false;
+    for (uint64_t v : hi)
+        if (v != UINT64_MAX) return false;
+    return true;
+}
 
 long long Count::satLL() const { return fits64() && w[0] <= uint64_t(LLONG_MAX) ? (long long)w[0] : LLONG_MAX; }
 
+uint64_t Count::bitsFrom(size_t pos) const {
+    const size_t i = pos / 64, off = pos % 64;
+    const uint64_t lo = word(i) >> off;
+    return off ? lo | word(i + 1) << (64 - off) : lo;
+}
+
 double Count::toDouble() const {
-    double d = 0;
-    for (size_t i = 4; i-- > 0;) d += std::ldexp(double(w[i]), int(64 * i));
-    return d;
+    const size_t b = bits();
+    if (b <= 64) return double(w[0]);
+    if (b > 1024) return DBL_MAX;
+    const size_t shift = b - 64;
+    const double v = std::ldexp(double(bitsFrom(shift)), int(shift));
+    return std::isinf(v) ? DBL_MAX : v;
+}
+
+Count Count::fromDouble(double v) {
+    if (!(v >= 1.0)) return Count();
+    if (std::isinf(v)) return max();
+    if (v < 18446744073709551616.0) return Count(uint64_t(v));
+    int e = 0;
+    const double m = std::frexp(v, &e);  // v = m * 2^e, m in [0.5, 1)
+    Count c(uint64_t(std::ldexp(m, 53)));
+    c.shiftLeft(size_t(e - 53));
+    return c;
+}
+
+double Count::ratio(const Count& a, const Count& b) {
+    if (b.isZero()) return a.isZero() ? 0.0 : HUGE_VAL;
+    const size_t ab = a.bits(), bb = b.bits();
+    const size_t sa = ab > 64 ? ab - 64 : 0, sb = bb > 64 ? bb - 64 : 0;
+    const double ma = double(sa ? a.bitsFrom(sa) : a.w[0]), mb = double(sb ? b.bitsFrom(sb) : b.w[0]);
+    return std::ldexp(ma / mb, int(sa) - int(sb));
+}
+
+double Count::log10() const {
+    const size_t b = bits();
+    if (b == 0) return -HUGE_VAL;
+    if (b <= 64) return std::log10(double(w[0]));
+    const size_t shift = b - 64;
+    return std::log10(double(bitsFrom(shift))) + double(shift) * kLog10Of2;
+}
+
+uint64_t Count::hash() const {
+    uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+        h ^= h >> 29;
+    };
+    for (uint64_t v : w) mix(v);
+    for (uint64_t v : hi) mix(v);
+    return h;
 }
 
 Count& Count::operator+=(const Count& o) {
     uint64_t carry = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        const uint64_t s = w[i] + o.w[i];
-        const uint64_t c1 = s < w[i] ? 1 : 0;
-        w[i] = s + carry;
-        carry = c1 | (w[i] < s ? 1 : 0);
+    for (size_t i = 0; i < kInline; ++i) w[i] = addc(w[i], o.w[i], carry);
+    if (o.hi.empty() && hi.empty()) {
+        if (carry) hi.push_back(1);
+        return *this;
     }
-    if (carry) *this = max();
+    if (o.hi.size() > hi.size()) hi.resize(o.hi.size(), 0);
+    size_t j = 0;
+    for (; j < o.hi.size(); ++j) hi[j] = addc(hi[j], o.hi[j], carry);
+    for (; carry && j < hi.size(); ++j) carry = ++hi[j] == 0 ? 1 : 0;
+    if (carry) {
+        if (words() >= kMaxWords) return *this = max();
+        hi.push_back(1);
+    }
     return *this;
 }
 
 Count& Count::operator-=(const Count& o) {
     if (*this < o) return *this = Count();
     uint64_t borrow = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        const uint64_t d = w[i] - o.w[i];
-        const uint64_t b1 = w[i] < o.w[i] ? 1 : 0;
-        const uint64_t r = d - borrow;
-        borrow = b1 | (d < borrow ? 1 : 0);
-        w[i] = r;
+    for (size_t i = 0; i < kInline; ++i) w[i] = subb(w[i], o.w[i], borrow);
+    size_t j = 0;
+    for (; j < o.hi.size(); ++j) hi[j] = subb(hi[j], o.hi[j], borrow);
+    for (; borrow && j < hi.size(); ++j) borrow = hi[j]-- == 0 ? 1 : 0;
+    trim();
+    return *this;
+}
+
+Count& Count::addTimes(const Count& k, uint64_t m) {
+    if (m == 0 || k.isZero()) return *this;
+    if (m == 1) return *this += k;
+    const size_t kn = k.words();
+    grow(kn);
+    uint64_t carry = 0;
+    for (size_t i = 0; i < kn; ++i) {
+        uint64_t ph = 0, pl = 0;
+        mul64(i < kInline ? k.w[i] : k.hi[i - kInline], m, ph, pl);
+        uint64_t& x = at(i);
+        const uint64_t s = pl + carry;
+        ph += s < pl ? 1 : 0;
+        const uint64_t t = s + x;
+        ph += t < s ? 1 : 0;
+        x = t;
+        carry = ph;
     }
+    for (size_t i = kn; carry; ++i) {
+        if (i >= words()) {
+            if (words() >= kMaxWords) return *this = max();
+            hi.push_back(carry);
+            break;
+        }
+        uint64_t& x = at(i);
+        x += carry;
+        carry = x < carry ? 1 : 0;
+    }
+    trim();
     return *this;
 }
 
 Count Count::times(uint64_t m) const {
-    Count r = *this;
-    if (!mulAdd(r, m, 0)) return max();
+    if (m == 1) return *this;
+    Count r;
+    r.addTimes(*this, m);
     return r;
 }
 
+Count& Count::shiftLeft(size_t n) {
+    if (n == 0 || isZero()) return *this;
+    const size_t b = bits();
+    if (n > kMaxBits || b + n > kMaxBits) return *this = max();
+    const size_t ws = n / 64, bs = n % 64;
+    grow(std::max(kInline, (b + n + 63) / 64));
+    for (size_t i = words(); i-- > 0;) {
+        const uint64_t lo = i >= ws ? word(i - ws) : 0;
+        const uint64_t below = bs && i >= ws + 1 ? word(i - ws - 1) : 0;
+        at(i) = bs ? (lo << bs) | (below >> (64 - bs)) : lo;
+    }
+    trim();
+    return *this;
+}
+
+uint32_t Count::divSmall(uint32_t d) {
+    uint64_t rem = 0;
+    for (size_t i = words(); i-- > 0;) {
+        uint64_t& x = at(i);
+        const uint64_t hiPart = (rem << 32) | (x >> 32);
+        const uint64_t qh = hiPart / d;
+        rem = hiPart % d;
+        const uint64_t loPart = (rem << 32) | (x & 0xFFFFFFFFu);
+        const uint64_t ql = loPart / d;
+        rem = loPart % d;
+        x = (qh << 32) | ql;
+    }
+    trim();
+    return uint32_t(rem);
+}
+
+bool Count::mulAddSmall(uint64_t m, uint64_t a) {
+    uint64_t carry = a;
+    const size_t n = words();
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t ph = 0, pl = 0;
+        mul64(at(i), m, ph, pl);
+        pl += carry;
+        ph += pl < carry ? 1 : 0;
+        at(i) = pl;
+        carry = ph;
+    }
+    if (carry) {
+        if (n >= kMaxWords) return false;
+        hi.push_back(carry);
+    }
+    trim();
+    return true;
+}
+
 bool operator<(const Count& a, const Count& b) {
-    for (size_t i = 4; i-- > 0;)
+    if (a.hi.size() != b.hi.size()) return a.hi.size() < b.hi.size();
+    for (size_t j = a.hi.size(); j-- > 0;)
+        if (a.hi[j] != b.hi[j]) return a.hi[j] < b.hi[j];
+    for (size_t i = Count::kInline; i-- > 0;)
         if (a.w[i] != b.w[i]) return a.w[i] < b.w[i];
     return false;
 }
@@ -127,8 +263,9 @@ std::string Count::str() const {
     if (fits64()) return std::to_string(w[0]);
     Count x = *this;
     std::string out;
+    out.reserve(size_t(double(bits()) * kLog10Of2) + 12);
     while (!x.isZero()) {
-        uint32_t chunk = divSmall(x, 1000000000u);  // nine digits at a time
+        uint32_t chunk = x.divSmall(1000000000u);  // nine digits at a time
         for (int k = 0; k < 9; ++k) {
             out += char('0' + chunk % 10);
             chunk /= 10;
@@ -151,52 +288,87 @@ std::string Count::grouped(char sep) const {
     return out;
 }
 
+std::string Count::shown(size_t maxDigits, char sep) const {
+    // A number of b bits has at most floor(b log10 2) + 1 digits.
+    if (double(bits()) * kLog10Of2 < double(maxDigits)) return sep ? grouped(sep) : str();
+    const double l = log10();
+    double e = std::floor(l);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.5f", std::pow(10.0, l - e));
+    if (buf[0] == '1' && buf[1] == '0') {  // 9.999996 rounds up to the next power of ten
+        e += 1;
+        std::snprintf(buf, sizeof buf, "%.5f", 1.0);
+    }
+    return std::string(buf) + "e" + std::to_string((long long)e);
+}
+
 bool Count::parse(std::string_view s, Count& out) {
     if (s.empty()) return false;
-    Count x;
-    for (char c : s) {
+    for (char c : s)
         if (c < '0' || c > '9') return false;
-        if (!mulAdd(x, 10, uint64_t(c - '0'))) return false;
+    Count x;
+    // Eighteen digits at a time (10^18 < 2^63).
+    size_t i = 0;
+    const size_t first = s.size() % 18 ? s.size() % 18 : 18;
+    for (size_t len = first; i < s.size(); i += len, len = 18) {
+        uint64_t v = 0, p = 1;
+        for (size_t k = 0; k < len; ++k) {
+            v = v * 10 + uint64_t(s[i + k] - '0');
+            p *= 10;
+        }
+        if (!x.mulAddSmall(p, v)) return false;
     }
-    out = x;
+    out = std::move(x);
     return true;
 }
 
 void Count::appendVarint(std::string& out) const {
-    Count x = *this;
-    for (;;) {
-        const unsigned char low = uint8_t(x.w[0] & 0x7F);
-        // x >>= 7
-        for (size_t i = 0; i < 4; ++i) x.w[i] = (x.w[i] >> 7) | (i + 1 < 4 ? x.w[i + 1] << 57 : 0);
-        if (x.isZero()) {
-            out += char(low);
-            return;
-        }
-        out += char(low | 0x80);
+    const size_t b = bits();
+    if (b == 0) {
+        out += '\0';
+        return;
+    }
+    out.reserve(out.size() + (b + 6) / 7);
+    for (size_t pos = 0; pos < b; pos += 7) {
+        const uint64_t g = bitsFrom(pos) & 0x7F;
+        out += char(pos + 7 < b ? g | 0x80 : g);
     }
 }
 
 Count::Read Count::readVarint(const unsigned char*& p, const unsigned char* end, Count& out) {
     Count x;
     bool tooLarge = false;
-    for (unsigned shift = 0;; shift += 7) {
+    for (size_t shift = 0;; shift += 7) {
         if (p >= end) return Read::Truncated;
         const unsigned char b = *p++;
         const uint64_t bits = b & 0x7F;
-        if (bits) {
-            if (shift >= 256 || (shift > 249 && (bits >> (256 - shift)) != 0)) {
+        if (bits && !tooLarge) {
+            if (shift >= kMaxBits || (shift + 7 > kMaxBits && (bits >> (kMaxBits - shift)) != 0)) {
                 tooLarge = true;
             } else {
                 const size_t word = shift / 64, off = shift % 64;
-                x.w[word] |= bits << off;
-                if (off > 57 && word + 1 < 4) x.w[word + 1] |= bits >> (64 - off);
+                const uint64_t up = off > 57 ? bits >> (64 - off) : 0;
+                x.grow(word + (up ? 2 : 1));
+                x.at(word) |= bits << off;
+                if (up) x.at(word + 1) |= up;
             }
         }
         if (!(b & 0x80)) break;
     }
     if (tooLarge) return Read::TooLarge;
-    out = x;
+    x.trim();
+    out = std::move(x);
     return Read::Ok;
+}
+
+uint32_t CountTable::intern(const Count& c) {
+    const uint64_t h = c.hash();
+    for (auto [a, b] = index_.equal_range(h); a != b; ++a)
+        if (values_[a->second] == c) return a->second;
+    const uint32_t i = uint32_t(values_.size());
+    values_.push_back(c);
+    index_.emplace(h, i);
+    return i;
 }
 
 long long ScoreCount::satLL() const {

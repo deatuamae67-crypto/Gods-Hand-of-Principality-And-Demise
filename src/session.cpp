@@ -32,7 +32,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
         }
     for (bool& h : held_) h = false;
     totalPlayerNotes = totalOpponentNotes = Count();
-    bigCounts_ = chart.bigCounts;  // the notes' indexes into it stay as they are
+    bigCounts_ = chart.bigCounts.values();  // the notes' indexes into it stay as they are
     for (size_t i = 0; i < chart.notes.size(); ++i) {
         const Note& n = chart.notes[i];
         if (n.lane >= keys_) continue;
@@ -46,7 +46,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
         ln.stack = (n.flags & kFlagBigCount) ? n.count32() : std::max<uint32_t>(1, n.count32());
         lanes_[n.side][n.lane].push_back(ln);
         maxSus_[n.side][n.lane] = std::max(maxSus_[n.side][n.lane], double(n.length));
-        if (n.kind == kNormal) (n.side == 1 ? totalPlayerNotes : totalOpponentNotes) += countOf(ln);
+        if (n.kind == kNormal) chart.addCountOf(n, n.side == 1 ? totalPlayerNotes : totalOpponentNotes);
     }
     events.clear();
     score = ScoreCount();
@@ -62,7 +62,6 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     errStride_ = 1;
     errTick_ = 0;
     lastMs_ = -1e18;
-    accSum_ = 0;
 }
 
 void Session::addHealth(double v) {
@@ -89,12 +88,13 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
 
     // A stack of notes is one press but every note in it counts.
     const RatingInfo& info = kRatings[r];
-    const Count k = countOf(n).times(uint64_t(mult_[1]));
-    score.add(k.times(uint64_t(info.score)));
+    Count small, scaled;
+    const Count& base = countRef(n, small);
+    const Count& k = mult_[1] == 1 ? base : (scaled = base.times(uint64_t(mult_[1])));
+    score.addTimes(k, uint64_t(info.score));
     combo += k;
-    maxCombo = std::max(maxCombo, combo);
+    if (maxCombo < combo) maxCombo = combo;
     counts[r] += k;
-    accSum_ += info.accuracy * k.toDouble();
     addHealth(info.health);
     // Timing errors for the results graph: past kMaxHitErrors hits only every
     // other one is kept (then every fourth...), so memory stays bounded.
@@ -118,17 +118,18 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
     e.flags = n.flags;
     e.noteType = n.type;
     e.id = n.id;
-    e.stack = uint32_t(std::min<uint64_t>(countOf(n).sat64(), UINT32_MAX));
+    e.stack = uint32_t(std::min<uint64_t>(base.sat64(), UINT32_MAX));
     events.push_back(e);
 }
 
 void Session::missNote(int lane, size_t idx) {
     LaneNote& n = lanes_[1][lane][idx];
     n.state = kMissed;
-    const Count c = countOf(n);
+    Count small;
+    const Count& c = countRef(n, small);
     misses += c;
     combo = Count();
-    score.sub(c.times(10));
+    score.subTimes(c, 10);
     addHealth(-0.0475);  // once per stack, like Psych removing the stacked duplicates
     GameEvent e{};
     e.type = GameEvent::PlayerMiss;
@@ -266,7 +267,9 @@ void Session::update(double songMs) {
                 } else {
                     if (oh >= 0) o[size_t(oh)].state = kHeldDone;
                     oh = -1;
-                    opponentHits += countOf(n).times(uint64_t(mult_[0]));
+                    Count small;
+                    const Count& c = countRef(n, small);
+                    opponentHits.addTimes(c, uint64_t(mult_[0]));
                     n.state = n.len > 0 ? kHolding : kHit;
                     if (n.len > 0) oh = (long long)oc;
                     GameEvent e{};
@@ -277,7 +280,7 @@ void Session::update(double songMs) {
                     e.flags = n.flags;
                     e.noteType = n.type;
                     e.id = n.id;
-                    e.stack = uint32_t(std::min<uint64_t>(countOf(n).sat64(), UINT32_MAX));
+                    e.stack = uint32_t(std::min<uint64_t>(c.sat64(), UINT32_MAX));
                     events.push_back(e);
                 }
             }
@@ -322,9 +325,16 @@ Count Session::judged() const {
     return n;
 }
 
+// Psych's accuracy: each judged note's rating worth (1, 0.7, 0.35, 0) over
+// every note judged or missed - from the counts themselves, so it stays exact
+// to a double's precision at any size.
 double Session::accuracy() const {
     const Count total = judged() + misses;
-    return total.isZero() ? 1.0 : accSum_ / total.toDouble();
+    if (total.isZero()) return 1.0;
+    double a = 0;
+    for (int r = 0; r < kRatingCount; ++r)
+        if (kRatings[r].accuracy > 0) a += kRatings[r].accuracy * Count::ratio(counts[size_t(r)], total);
+    return a;
 }
 
 std::string Session::rank() const {

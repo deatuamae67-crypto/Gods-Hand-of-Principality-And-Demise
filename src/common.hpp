@@ -103,8 +103,10 @@ inline std::string fmtTime(double sec) {
     std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
     return buf;
 }
-inline std::string fmtThousands(const Count& v) { return v.grouped(); }
-inline std::string fmtThousands(const ScoreCount& v) { return v.grouped(); }
+// Counts for the screen: every digit up to 80 of them, the first digits and
+// the power of ten past that (Count::shown).
+inline std::string fmtThousands(const Count& v) { return v.shown(); }
+inline std::string fmtThousands(const ScoreCount& v) { return v.shown(); }
 inline std::string fmtThousands(long long v) {
     bool neg = v < 0;
     unsigned long long u = neg ? (unsigned long long)(-v) : (unsigned long long)v;

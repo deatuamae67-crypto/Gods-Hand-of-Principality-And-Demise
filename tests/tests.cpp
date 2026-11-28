@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -590,7 +591,7 @@ static Chart simpleChart() {
     return c;
 }
 
-// Note counts of any size (issue #36): 256-bit, exact, never wrapping around.
+// Note counts of any size (issue #36): exact up to 2^65,536 - 1, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
     a += Count(1);
@@ -598,11 +599,37 @@ static void testCounts() {
     CHECK(a.str() == "18446744073709551616" && a.grouped() == "18,446,744,073,709,551,616");
     Count top;
     const char* kTop = "115792089237316195423570985008687907853269984665640564039457584007913129639935";  // 2^256 - 1
-    CHECK(Count::parse(kTop, top) && top.isMax() && top.str() == kTop);
-    CHECK(!Count::parse("115792089237316195423570985008687907853269984665640564039457584007913129639936", top));  // 2^256
+    CHECK(Count::parse(kTop, top) && !top.isMax() && top.hi.empty() && top.str() == kTop && top.bits() == 256);
+    Count p256;
+    CHECK(Count::parse("115792089237316195423570985008687907853269984665640564039457584007913129639936", p256));  // 2^256
+    CHECK(p256 == top + Count(1) && p256.hi.size() == 1 && p256.hi[0] == 1 && p256.bits() == 257 && p256 > top);
+    CHECK((p256 - Count(1)) == top && (p256 - top) == Count(1) && (p256 - top).hi.empty());
     CHECK(!Count::parse("12a", top) && !Count::parse("", top));
-    CHECK(Count::max() + Count(1) == Count::max() && Count::max().times(2) == Count::max());  // saturates
-    CHECK((Count(5) - Count(7)).isZero() && Count(7) - Count(5) == Count(2));
+    // The top: 2^65,536 - 1, 19,729 digits; past it, sums stay there.
+    const Count& mx = Count::max();
+    CHECK(mx.isMax() && mx.bits() == Count::kMaxBits && mx.words() == Count::kMaxWords);
+    const std::string mxs = mx.str();
+    CHECK(mxs.size() == 19729 && mxs.compare(0, 40, "2003529930406846464979072351560255750447") == 0 &&
+          mxs.compare(mxs.size() - 20, 20, "45587895905719156735") == 0);
+    Count back256;
+    CHECK(Count::parse(mxs, back256) && back256 == mx);
+    std::string past = mxs;
+    past.back() = char(past.back() + 1);  // 2^65,536 (...735 + 1)
+    CHECK(!Count::parse(past, back256));
+    CHECK(mx + Count(1) == mx && mx.times(2) == mx && Count(1).shiftLeft(Count::kMaxBits) == mx);
+    CHECK(mx.shown() == "2.00353e19728" && Count(1234567).shown() == "1,234,567" && Count().shown() == "0");
+    CHECK(top.shown() == top.grouped() && p256.shown().find('e') == std::string::npos);  // 78 digits: every one
+    // Sums and products carry through every word, and back.
+    Count big = Count(1).shiftLeft(5000);  // 2^5000
+    CHECK(big.bits() == 5001 && (big - Count(1)).bits() == 5000 && (big - Count(1)) + Count(1) == big);
+    CHECK(big.times(3) == big + big + big && big.times(3).divSmall(3) == 0);
+    Count third = big.times(3);
+    third.divSmall(3);
+    CHECK(third == big);
+    Count acc;
+    acc.addTimes(big, 350);
+    CHECK(acc == big.times(350) && acc > big && Count(5) < big && !(big < big));
+    CHECK((Count(5) - Count(7)).isZero() && Count(7) - Count(5) == Count(2) && (Count(3) - big).isZero());
     CHECK(Count(3560023825730ull).times(350).str() == "1246008339005500");
     Count p128;
     p128.w[2] = 1;  // 2^128
@@ -610,24 +637,41 @@ static void testCounts() {
     CHECK((p128 - Count(1)).str() == "340282366920938463463374607431768211455");
     CHECK(Count(10) < p128 && p128 > Count(UINT64_MAX) && Count(4) <= Count(4));
     CHECK(near(Count(1000).toDouble(), 1000.0) && near(p128.toDouble() / 3.4028236692093846e38, 1.0));
-    CHECK(Count::fromDouble(1e30).str().size() == 31 && Count::fromDouble(-5).isZero());
-    // Variable-length numbers of any size: 2^256 - 1 takes 37 bytes; 2^256 is refused, not cut.
+    CHECK(near(Count(1).shiftLeft(1000).toDouble() / std::ldexp(1.0, 1000), 1.0) && mx.toDouble() == DBL_MAX);
+    CHECK(Count::fromDouble(1e30).str().size() == 31 && Count::fromDouble(-5).isZero() &&
+          Count::fromDouble(1e300).bits() == 997 && near(Count::fromDouble(1e300).toDouble() / 1e300, 1.0));
+    // Ratios and powers of ten at any size (accuracy, the screen).
+    CHECK(near(Count::ratio(Count(1), Count(4)), 0.25) && near(Count::ratio(mx, mx), 1.0) &&
+          near(Count::ratio(big, big.times(4)), 0.25) && Count::ratio(Count(), Count()) == 0.0);
+    CHECK(near(mx.log10(), 19728.30179583467, 1e-8) && near(Count(1000).log10(), 3.0));
+    // Variable-length numbers of any size: 2^65,536 - 1 takes 9,363 bytes; 2^65,536 is refused, not cut.
     std::string v;
-    Count::max().appendVarint(v);
-    CHECK(v.size() == 37);
+    mx.appendVarint(v);
+    CHECK(v.size() == 9363 && uint8_t(v.back()) == 0x03);
     const unsigned char* q = reinterpret_cast<const unsigned char*>(v.data());
     Count back;
     CHECK(Count::readVarint(q, q + v.size(), back) == Count::Read::Ok && back.isMax() && q == reinterpret_cast<const unsigned char*>(v.data()) + v.size());
-    std::string over(36, char(0x80));
-    over += char(0x10);  // bit 256
+    std::string over(9362, char(0x80));
+    over += char(0x04);  // bit 65,536
     q = reinterpret_cast<const unsigned char*>(over.data());
-    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::TooLarge);
+    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::TooLarge && q == reinterpret_cast<const unsigned char*>(over.data()) + over.size());
+    std::string v256;
+    top.appendVarint(v256);
+    q = reinterpret_cast<const unsigned char*>(v256.data());
+    CHECK(v256.size() == 37 && Count::readVarint(q, q + v256.size(), back) == Count::Read::Ok && back == top);
     std::string cut = v.substr(0, 10);
     q = reinterpret_cast<const unsigned char*>(cut.data());
     CHECK(Count::readVarint(q, q + cut.size(), back) == Count::Read::Truncated);
     std::string small;
     Count(300).appendVarint(small);
     CHECK(small == std::string("\xAC\x02", 2));  // LEB128, as iutk and protobuf write it
+    std::string zeros("\x80\x80\x00", 3);  // a long way of writing 0
+    q = reinterpret_cast<const unsigned char*>(zeros.data());
+    CHECK(Count::readVarint(q, q + zeros.size(), back) == Count::Read::Ok && back.isZero() && back.hi.empty());
+    // A table keeps each different count once.
+    CountTable table;
+    const uint32_t i0 = table.intern(big), i1 = table.intern(mx), i2 = table.intern(Count(1).shiftLeft(5000));
+    CHECK(i0 == 0 && i1 == 1 && i2 == 0 && table.size() == 2 && table[1] == mx);
     // A score below zero.
     ScoreCount sc;
     sc.add(5);
@@ -662,6 +706,35 @@ static void testCounts() {
     s.init(c, SessionConfig{});
     s.update(2000);
     CHECK(s.misses == c.playerNotes && s.score.negative() && s.score.magnitude() == c.playerNotes.times(10));
+
+    // Counts near the top: a stack of 2^65,535 and 2^65,535 - 1 is exactly
+    // 2^65,536 - 1; the notes after it keep the totals at the top; the
+    // stack's sums along the way are not kept, and equal counts share one copy.
+    const Count half = Count(1).shiftLeft(Count::kMaxBits - 1);
+    Chart h;
+    h.keys = 4;
+    Note hn;
+    hn.side = 1;
+    hn.time = 100;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half);
+    hn.time = 100.5;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half - Count(1));
+    hn.time = 400;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half);
+    CHECK(h.bigCounts.size() == 2 && h.notes[2].count32() == h.notes[0].count32());
+    h.finalize(120);
+    CHECK(h.notes.size() == 2 && h.countOf(h.notes[0]).isMax() && h.countOf(h.notes[1]) == half && h.playerNotes.isMax() &&
+          h.bigCounts.size() == 3);
+    s.init(h, bot);
+    for (double t = 0; t <= 1000; t += 16) s.update(t);
+    CHECK(s.totalPlayerNotes.isMax() && s.judged().isMax() && s.combo.isMax() && s.maxCombo.isMax() && s.score.gained.isMax() &&
+          near(s.accuracy(), 1.0) && s.rank() == "S+");
+    s.init(h, SessionConfig{});
+    s.update(2000);
+    CHECK(s.misses.isMax() && near(s.accuracy(), 0.0) && s.score.negative());
 }
 
 static void testSession() {

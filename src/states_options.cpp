@@ -147,6 +147,8 @@ public:
             {Row::Header, "INTERFACE", ""},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
+            {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
+             &s.renderedNotes},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
@@ -461,8 +463,29 @@ public:
                       1100, y, 34, fade(on ? kGold : kIvory, alpha), Align::Right, 1.5f);
         }
         const Row& r = rows_[size_t(sel_)];
-        DrawRectangleRec({0, gfx::H - 84, gfx::W, 44}, Color{0, 0, 0, 120});
-        gfx::text(FontId::Ui, r.help, gfx::W / 2, gfx::H - 76, 24, kIvory, Align::Center);
+        // The description: a long one goes on to more lines, upwards, at the same size.
+        std::vector<std::string> helpLines;
+        {
+            std::string cur;
+            for (size_t p = 0; p <= r.help.size();) {
+                size_t q = r.help.find(' ', p);
+                if (q == std::string::npos) q = r.help.size();
+                const std::string word = r.help.substr(p, q - p);
+                const std::string tryLine = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && gfx::measure(FontId::Ui, tryLine, 24).x > gfx::W - 60) {
+                    helpLines.push_back(cur);
+                    cur = word;
+                } else {
+                    cur = tryLine;
+                }
+                p = q + 1;
+            }
+            if (!cur.empty()) helpLines.push_back(cur);
+        }
+        const float helpLh = 28, helpTop = gfx::H - 84 - helpLh * float(std::max<size_t>(1, helpLines.size()) - 1);
+        DrawRectangleRec({0, helpTop, gfx::W, 44 + helpLh * float(std::max<size_t>(1, helpLines.size()) - 1)}, Color{0, 0, 0, 120});
+        for (size_t k = 0; k < helpLines.size(); ++k)
+            gfx::text(FontId::Ui, helpLines[k], gfx::W / 2, helpTop + 8 + helpLh * float(k), 24, kIvory, Align::Center);
         if (!a.touchMode) {
             DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
             gfx::text(FontId::Ui, "UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back", gfx::W / 2, gfx::H - 33,
@@ -588,7 +611,8 @@ private:
             const float lh = 32 * 1.15f, th = lh * float(lines.size());
             float tw = 0;
             for (const std::string& l : lines) tw = std::max(tw, pm::vcrWidth(l, 32));
-            const float ty = (gfx::H - th) * 0.5f + 270.0f;
+            // A long one is pulled up (never shrunk) so its box ends on screen.
+            const float ty = std::min((gfx::H - th) * 0.5f + 270.0f, gfx::H - th - 25.0f);
             DrawRectangleRec({(gfx::W - tw) * 0.5f - 10, ty - 10, tw + 20, th + 25}, fade(BLACK, 0.6f));
             for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         }
