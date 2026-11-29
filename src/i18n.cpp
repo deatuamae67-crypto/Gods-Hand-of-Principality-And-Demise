@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
+#include <version>
 
 namespace gh::i18n {
 
@@ -21,6 +22,15 @@ using Table = std::unordered_map<std::string, std::string, SvHash, std::equal_to
 
 Table g_table;
 std::string g_current = "en";
+
+// A text looked up as it is, with no copy, where the library can (C++20's
+// lookup by string_view; GCC 11 on). Older ones - GCC 10, which builds the
+// Windows Vista/7 version - look it up through a std::string.
+#if defined(__cpp_lib_generic_unordered_lookup) && __cpp_lib_generic_unordered_lookup >= 201811L && !defined(GH_NO_GENERIC_LOOKUP)
+Table::const_iterator lookup(std::string_view s) { return g_table.find(s); }
+#else
+Table::const_iterator lookup(std::string_view s) { return g_table.find(std::string(s)); }
+#endif
 int g_untranslated = 0;  // Untranslated guards alive (the drawing thread's)
 
 std::string unescape(std::string_view s) {
@@ -110,15 +120,15 @@ const std::string& current() { return g_current; }
 
 std::string_view tr(std::string_view english) {
     if (g_table.empty() || english.empty()) return english;
-    const auto it = g_table.find(english);
+    const auto it = lookup(english);
     return it == g_table.end() ? english : std::string_view(it->second);
 }
 
 std::string trText(std::string_view s) {
     if (g_table.empty() || s.empty() || g_untranslated) return std::string(s);
-    if (const auto it = g_table.find(s); it != g_table.end()) return it->second;
+    if (const auto it = lookup(s); it != g_table.end()) return it->second;
     auto piece = [&](std::string_view p) -> std::string {
-        if (const auto it = g_table.find(p); it != g_table.end()) return it->second;
+        if (const auto it = lookup(p); it != g_table.end()) return it->second;
         return std::string(p);
     };
     std::string out;
@@ -126,7 +136,7 @@ std::string trText(std::string_view s) {
     // "Results: Bopeebo": the part up to ": " (the name after it stays).
     if (const size_t colon = s.find(": "); colon != std::string_view::npos) {
         const std::string_view head = s.substr(0, colon + 2);
-        if (const auto it = g_table.find(head); it != g_table.end() && s.find_first_of("0123456789") == std::string_view::npos)
+        if (const auto it = lookup(head); it != g_table.end() && s.find_first_of("0123456789") == std::string_view::npos)
             return it->second + std::string(s.substr(colon + 2));
     }
     // The runs between digits.
@@ -149,7 +159,7 @@ std::string trText(std::string_view s) {
 
 const char* trf(const char* englishFormat) {
     if (g_table.empty() || !englishFormat) return englishFormat;
-    const auto it = g_table.find(std::string_view(englishFormat));
+    const auto it = lookup(std::string_view(englishFormat));
     return it == g_table.end() ? englishFormat : it->second.c_str();
 }
 
