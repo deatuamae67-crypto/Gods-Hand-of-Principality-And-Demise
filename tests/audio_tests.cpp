@@ -21,6 +21,7 @@
 #include "process.hpp"
 #include "render_mode.hpp"
 #include "settings.hpp"
+#include "sysinfo.hpp"
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -393,6 +394,22 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(fresh.editorPreview == 1 && !fresh.editorPreviewDown);  // the notes, as before
 }
 
+// threadripper's system figures (getCpuUsage, getCpuTemp...): the game's
+// processor use from the second look on, a temperature with where it came
+// from - or, where the system keeps it, -1 and nothing.
+void testSystemFigures() {
+    sysinfo::processCpuPercent();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    volatile double sink = 0;
+    while (std::chrono::steady_clock::now() < until) sink = sink + std::sqrt(double(rand()));
+    const double cpu = sysinfo::processCpuPercent();
+    ACHECK(cpu >= 0 && cpu <= 100);
+    std::string src;
+    const double t = sysinfo::cpuTemperature(&src);
+    ACHECK((t < 0 && src.empty()) || (t > 0 && t < 150 && !src.empty()));
+    ACHECK(sysinfo::processMemory() > 0);
+}
+
 void runAudioTests() {
     const fs::path dir = fs::temp_directory_path() / "gh_audio_tests";
     std::error_code ec;
@@ -408,6 +425,7 @@ void runAudioTests() {
     testRenderMode(d);
     testHitsounds();
     testEditorPreviewSettings(d);
+    testSystemFigures();
     stopAudioDecoders();
     ACHECK(liveAudioDecoders() == 0);
     fs::remove_all(dir, ec);

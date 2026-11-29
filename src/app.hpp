@@ -119,6 +119,7 @@ public:
     bool checkCharts = false;  // --check-charts with --list-songs
     std::string checkScriptsDir;  // --check-scripts <folder>
     std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
+    std::string langArg;                // --lang <code>: the language to speak (kept in the settings)
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
@@ -181,6 +182,8 @@ public:
     double menuBeat();
     double menuBpm() const { return menuBpm_; }
     void applyVolumes();
+    // The language Options > Language names (Auto: the device's), from assets/lang.
+    void applyLanguage();
     float effectiveVolume() const { return settings.muted ? 0.0f : settings.masterVol; }
     void saveSettings();
     void toggleFullscreen();

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "common.hpp"
+#include "i18n.hpp"
 #include "raymath.h"
 #include "rlgl.h"
 
@@ -359,13 +360,13 @@ void drawLetterbox() {
 // ------------------------------------------------------------------ text --
 
 Vector2 measure(FontId f, std::string_view s, float size) {
-    const std::string str(s);
+    const std::string str(i18n::trText(s));  // in the player's language (the text itself when there is no translation)
     const Font& font = fontOf(f);
     return MeasureTextEx(font, str.c_str(), size, f == FontId::Title ? size * 0.02f : 0.0f);
 }
 
 void text(FontId f, std::string_view s, float x, float y, float size, Color c, Align a, float outline, Color oc) {
-    const std::string str(s);
+    const std::string str(i18n::trText(s));
     const Font& font = fontOf(f);
     const float spacing = f == FontId::Title ? size * 0.02f : 0.0f;
     float px = x;

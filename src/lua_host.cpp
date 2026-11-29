@@ -1017,6 +1017,17 @@ int l_triggerEvent(lua_State* L) {
 
 int l_getSongPosition(lua_State* L) { return retNum(L, G(L).songPosition()); }
 
+// threadripper's system figures.
+int l_getGameMemory(lua_State* L) { return retNum(L, G(L).systemStat("memory")); }
+int l_getCpuUsage(lua_State* L) { return retNum(L, G(L).systemStat("cpu")); }
+int l_getGpuUsage(lua_State* L) { return retNum(L, G(L).systemStat("gpu")); }
+int l_getCpuTemp(lua_State* L) { return retNum(L, G(L).systemStat("temp")); }
+int l_getCpuTempSource(lua_State* L) {
+    const std::string s = G(L).cpuTempSource();
+    lua_pushlstring(L, s.data(), s.size());
+    return 1;
+}
+
 int l_getRandomInt(lua_State* L) {
     const int lo = int(num(L, 1, 0)), hi = int(num(L, 2, 2147483647));
     const std::vector<int> ex = intListArg(L, 3);
@@ -2309,6 +2320,8 @@ const Fn kFunctions[] = {
     {"musicFadeIn", l_musicFadeIn}, {"musicFadeOut", l_musicFadeOut},
     {"debugPrint", l_debugPrint}, {"close", l_close}, {"triggerEvent", l_triggerEvent},
     {"getSongPosition", l_getSongPosition}, {"getRandomInt", l_getRandomInt}, {"getRandomFloat", l_getRandomFloat},
+    {"getGameMemory", l_getGameMemory}, {"getCpuUsage", l_getCpuUsage}, {"getGpuUsage", l_getGpuUsage},
+    {"getCpuTemp", l_getCpuTemp}, {"getCpuTempSource", l_getCpuTempSource},
     {"getRandomBool", l_getRandomBool}, {"getColorFromHex", l_getColorFromHex},
     {"getColorFromString", l_getColorFromString}, {"getColorFromName", l_getColorFromString},
     {"FlxColor", l_getColorFromString},

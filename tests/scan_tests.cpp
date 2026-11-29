@@ -26,6 +26,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "i18n.hpp"
 #include "json_merge.hpp"
 #include "lzma_dec.hpp"
 #include "scene.hpp"
@@ -1918,6 +1919,22 @@ void testLzmaAndThreadripper() {
     SCHECK(hard.events.size() == 1 && hard.events[0].name == "Hey!");
     Chart none;
     SCHECK(!loadThrChart(str(base / "test.thr") + "#3", none, err) && err.find("2 charts") != std::string::npos);
+    // In a song's folder, each chart of the bundle is a difficulty of its own.
+    {
+        fs::create_directories(base / "songs" / "thr-test");
+        put(base / "songs" / "thr-test" / "thr-test.thr", lzmavec::kThrLzma);
+        put(base / "songs" / "thr-test" / "Inst.ogg", "not audio");
+        SongScan sc;
+        scanSongsDir(str(base / "songs"), sc);
+        bool both = false;
+        for (const SongEntry& e : sc.songs)
+            if (e.diffs.size() == 2 && e.chartPaths.size() == 2) {
+                const bool second = endsWithI(e.chartPaths[0], ".thr#2") || endsWithI(e.chartPaths[1], ".thr#2");
+                both = second && (equalsI(e.diffs[0], "Hard") || equalsI(e.diffs[1], "Hard"));
+            }
+        SCHECK(both);
+        SCHECK(thrPartNames(str(base / "test.thr")).size() == 2 && thrPartNames(str(base / "missing.thr")).empty());
+    }
     // A .thr as God's Hand wrote it up to 2.3.0 (strand's layout): each
     // section starts with its time and keeps its BPM at +16 - still read so.
     {
@@ -1953,6 +1970,62 @@ void testLzmaAndThreadripper() {
                o.focusAt(1650) == 0);
     }
     fs::remove_all(base);
+}
+
+// Other languages (issue #36): a table maps the English text to the
+// language's, the device's language is followed on Auto, and a text with no
+// translation (a song's name) stays as it is.
+void testLanguages() {
+    std::vector<std::pair<std::string, std::string>> rows;
+    i18n::parseTable("\xEF\xBB\xBF# comment\nOptions\tOp\xC3\xA7\xC3\xB5" "es\r\nScore: %s\t\tPontua\xC3\xA7\xC3\xA3o: %s\n"
+                     "Two\\nlines\tDuas\\nlinhas\nno tab here\n\tno key\n", rows);
+    SCHECK(rows.size() == 3 && rows[0].first == "Options" && rows[0].second == "Op\xC3\xA7\xC3\xB5" "es" &&
+           rows[1].second == "Pontua\xC3\xA7\xC3\xA3o: %s" && rows[2].first == "Two\nlines" && rows[2].second == "Duas\nlinhas");
+    SCHECK(i18n::languageCode("pt-PT") == "pt" && i18n::languageCode("es_ES.UTF-8") == "es" && i18n::languageCode("Portuguese") == "pt" &&
+           i18n::languageCode("de") == "de" && i18n::languageCode("") == "");
+    const fs::path base = fs::temp_directory_path() / "gh_lang";
+    fs::remove_all(base);
+    fs::create_directories(base / "lang");
+    put(base / "lang" / "pt.txt", "Options\tOp\xC3\xA7\xC3\xB5" "es\n%s misses\t%s falhas\n");
+    const std::string assets = str(base) + "/";
+    i18n::setLanguage("auto", "pt_PT.UTF-8", assets);  // the device's language
+    SCHECK(i18n::current() == "pt" && i18n::tr("Options") == "Op\xC3\xA7\xC3\xB5" "es" && i18n::tr("Bopeebo") == "Bopeebo" &&
+           std::string(i18n::trf("%s misses")) == "%s falhas");
+    i18n::setLanguage("auto", "ja-JP", assets);  // one the game does not speak: English
+    SCHECK(i18n::current() == "en" && i18n::tr("Options") == "Options");
+    i18n::setLanguage("pt", "en-US", assets);  // chosen over the device's
+    SCHECK(i18n::current() == "pt" && i18n::tr("Options") != "Options");
+    {
+        const i18n::Untranslated asIs;  // a script being edited, what the player types: as it is
+        SCHECK(i18n::trText("Options") == "Options");
+    }
+    SCHECK(i18n::trText("Options") == "Op\xC3\xA7\xC3\xB5" "es");
+    i18n::setLanguage("es", "", assets);  // no table for it here: English
+    SCHECK(i18n::current() == "en" && i18n::tr("Options") == "Options");
+    i18n::setLanguage("en", "", assets);
+    fs::remove_all(base);
+    // Every table the game ships parses, and its keys are texts the game has.
+    for (const i18n::Language& l : i18n::languages()) {
+        if (std::string(l.code) == "en") continue;
+        std::string text;
+        const bool have = readTextFile(std::string(GH_SOURCE_DIR) + "/assets/lang/" + l.code + ".txt", text);
+        SCHECK(have);
+        std::vector<std::pair<std::string, std::string>> t;
+        SCHECK(i18n::parseTable(text, t) && t.size() > 100);
+        size_t formats = 0, bad = 0;
+        for (const auto& [from, to] : t) {
+            const auto count = [](const std::string& x) {
+                size_t n = 0;
+                for (size_t i = 0; i + 1 < x.size(); ++i)
+                    if (x[i] == '%' && x[i + 1] != '%') ++n;
+                return n;
+            };
+            formats += count(from) > 0;
+            bad += count(from) != count(to);  // a format keeps its numbers
+        }
+        if (bad) std::printf("    %s.txt: %zu translations lose or gain a %%\n", l.code, bad);
+        SCHECK(bad == 0);
+    }
 }
 
 void testThrCharts() {
@@ -2141,6 +2214,7 @@ void runScanTests() {
     testFlpSong();
     testFlpWholeSong();
     testLzmaAndThreadripper();
+    testLanguages();
     testMaxNotesCharts();
     testCompressedJson();
     testPulseForgeCharts();

@@ -301,6 +301,25 @@ bool isThrChart(const std::string& path) {
     return zip;
 }
 
+std::vector<std::string> thrPartNames(const std::string& path) {
+    std::vector<std::string> names;
+    Zip zip(path);
+    if (!zip.ok()) return names;
+    for (mz_uint i = 0; i < zip.count(); ++i) {
+        const std::string n = zip.name(i);
+        if (n.find('/') != std::string::npos || toLower(n).find("-metadata.json") == std::string::npos) continue;
+        std::vector<uint8_t> bytes;
+        std::string err;
+        json::Document d;
+        if (!zip.read(int(i), bytes, err) || !d.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))) break;
+        const json::Value* tbl = d.get(d.root(), "tbl");
+        if (const json::Value* parts = tbl ? d.get(*tbl, "parts") : nullptr)
+            for (size_t k = 0; k < d.size(*parts); ++k) names.emplace_back(d.strOr(d.get(d.at(*parts, k), "name"), ""));
+        break;
+    }
+    return names;
+}
+
 bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
     std::string path;
     int partIndex = 0;

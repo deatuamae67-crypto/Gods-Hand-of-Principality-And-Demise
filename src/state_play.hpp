@@ -200,6 +200,8 @@ private:
     double gamepadAxis(int pad, int axis) override;
     bool makeExtraCharacter(const std::string& tag, const std::string& name, bool isPlayer, float x, float y) override;
     bool playVideoOnTop(const std::string& tag, const std::string& name, bool loop) override;
+    double systemStat(std::string_view what) override;
+    std::string cpuTempSource() override;
     // JS Engine events: camera twist, fake length, popups, credits, bot energy...
     bool handleJsEngineEvent(const psych::ChartEvent& e);
     bool handleDekEvent(const psych::ChartEvent& e);

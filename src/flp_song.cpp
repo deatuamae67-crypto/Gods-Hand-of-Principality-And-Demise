@@ -392,6 +392,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             };
             takeClips(data.data(), head);
             uint64_t left = len - head;
+            clips.reserve(clips.size() + size_t(len / recSize));  // all of them at once, never doubled
             chunk.resize(recSize * 65536);
             while (left && !cut) {
                 const size_t n = size_t(std::min<uint64_t>(left, chunk.size()));
@@ -533,7 +534,46 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         }
         clips.resize(w);
     }
-    std::vector<Cell> cells;
+    // Each clip's window of its pattern, added up where cells fall on one
+    // another - in batches, sorted and merged, so a playlist of tens of
+    // millions of clips (issue #36's 467 GB project) never holds all its
+    // cells at once.
+    std::vector<Cell> cells, batch;
+    constexpr size_t kBatch = size_t(1) << 25;  // 32 Mi cells (1 GiB)
+    auto mergeBatch = [&] {
+        std::sort(batch.begin(), batch.end());
+        size_t w = 0;
+        for (size_t r = 0; r < batch.size(); ++r) {
+            if (w && batch[w - 1].sameAs(batch[r])) batch[w - 1].count.add(batch[r].count);
+            else batch[w++] = batch[r];
+        }
+        batch.resize(w);
+        if (cells.empty()) {
+            cells.swap(batch);
+            batch.clear();
+            return;
+        }
+        std::vector<Cell> merged;
+        merged.reserve(cells.size() + batch.size());
+        size_t i = 0, j = 0;
+        while (i < cells.size() || j < batch.size()) {
+            if (j == batch.size() || (i < cells.size() && cells[i] < batch[j])) merged.push_back(cells[i++]);
+            else if (i == cells.size() || batch[j] < cells[i]) merged.push_back(batch[j++]);
+            else {
+                Cell c = cells[i++];
+                c.count.add(batch[j++].count);
+                merged.push_back(c);
+            }
+        }
+        cells.swap(merged);
+        batch.clear();
+    };
+    {
+        uint64_t want = 0;  // the cells to come, for the batch's size
+        for (const Clip& c : clips)
+            if (const auto it = pcells.find(c.pattern); it != pcells.end()) want += it->second.size();
+        batch.reserve(size_t(std::min<uint64_t>(want, kBatch)));
+    }
     for (const Clip& c : clips) {
         const auto it = pcells.find(c.pattern);
         if (it == pcells.end()) continue;
@@ -541,19 +581,16 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         const std::vector<PCell>& v = it->second;
         const double from = c.start, to = c.start + double(c.length);
         auto first = std::lower_bound(v.begin(), v.end(), from, [](const PCell& p, double t) { return double(p.time) < t; });
-        for (auto p = first; p != v.end() && double(p->time) < to; ++p)
-            cells.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt,
+        for (auto p = first; p != v.end() && double(p->time) < to; ++p) {
+            batch.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt,
                              U128::mul(p->count, c.times)});
+            if (batch.size() == kBatch) mergeBatch();
+        }
     }
     clips = std::vector<Clip>();
     pcells.clear();
-    std::sort(cells.begin(), cells.end());
-    size_t w = 0;
-    for (size_t r = 0; r < cells.size(); ++r) {
-        if (w && cells[w - 1].sameAs(cells[r])) cells[w - 1].count.add(cells[r].count);
-        else cells[w++] = cells[r];
-    }
-    cells.resize(w);
+    mergeBatch();
+    batch = std::vector<Cell>();
     st.cells = cells.size();
     if (cells.empty()) { err = "the playlist plays no notes"; return false; }
 

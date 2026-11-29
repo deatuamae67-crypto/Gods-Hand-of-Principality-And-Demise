@@ -23,6 +23,7 @@
 #include "common.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "json_merge.hpp"
 #include "platform.hpp"
 #include "raylib.h"
@@ -292,7 +293,7 @@ private:
             if (e.is_regular_file(ec) && endsWithI(p, ".json")) files.push_back(p);
         }
         if (files.empty()) {
-            note_ = "No .json files in " + platform::displayPath(mergeFolder());
+            note_ = std::string(i18n::tr("No .json files in ")) + platform::displayPath(mergeFolder());
             return;
         }
         add(files);
@@ -501,7 +502,7 @@ private:
             DrawRectangleRec({kListX + kListW - 6, y, 4, bar}, fade(kIvory, 0.5f));
         }
         if (!rows_.empty())
-            gfx::text(FontId::Ui, TextFormat("%d parts, %s notes", int(rows_.size()), grouped(total).c_str()), kListX,
+            gfx::text(FontId::Ui, TextFormat(i18n::trf("%d parts, %s notes"), int(rows_.size()), grouped(total).c_str()), kListX,
                       kListY + kRowH * kVisible + 10, 19, fade(kIvory, 0.85f));
     }
     void drawSide() {
@@ -525,9 +526,9 @@ private:
         if (btn("MOVE DOWN  (SHIFT+DOWN)", sel_ + 1 < int(rows_.size()))) pending_ = KEY_PAGE_DOWN;
         if (btn("REMOVE  (DEL)", !rows_.empty())) pending_ = KEY_DELETE;
         const std::string d = detected();
-        const std::string modeLabel = mode_ == MergeMode::Auto ? "MODE: AUTO" + (d.empty() ? std::string() : " (" + d + ")")
-                                      : mode_ == MergeMode::Overlay ? std::string("MODE: OVERLAY")
-                                                                    : std::string("MODE: APPEND");
+        const std::string modeLabel = mode_ == MergeMode::Auto ? std::string(i18n::tr("MODE: AUTO")) + (d.empty() ? std::string() : " (" + std::string(i18n::tr(d)) + ")")
+                                      : mode_ == MergeMode::Overlay ? std::string(i18n::tr("MODE: OVERLAY"))
+                                                                    : std::string(i18n::tr("MODE: APPEND"));
         if (btn((modeLabel + "  (M)").c_str())) pending_ = KEY_M;
         gfx::text(FontId::Ui,
                   mode_ == MergeMode::Overlay  ? "Every part is the whole song with some of its notes."
@@ -571,7 +572,7 @@ private:
                 }
                 gfx::text(FontId::Ui, grouped(res_.notes) + " notes, " + std::to_string(res_.sections) + " sections", x, ty + 4, 17, kIvory);
                 gfx::text(FontId::Ui, std::to_string(res_.events) + " events, " + sizeText(res_.bytes), x, ty + 25, 17, kIvory);
-                gfx::text(FontId::Ui, TextFormat("%s, in %.1f s", res_.mode == MergeMode::Overlay ? "overlaid" : "one after another",
+                gfx::text(FontId::Ui, TextFormat(i18n::trf("%s, in %.1f s"), i18n::trf(res_.mode == MergeMode::Overlay ? "overlaid" : "one after another"),
                                                  res_.seconds),
                           x, ty + 46, 17, fade(kIvory, 0.75f));
             }
@@ -590,7 +591,8 @@ private:
             actions_.push_back(k);
         }
     }
-    std::vector<std::string> wrap(const std::string& s, size_t width) const {
+    std::vector<std::string> wrap(const std::string& s0, size_t width) const {
+        const std::string s = i18n::trText(s0);  // cut into lines in the player's language
         std::vector<std::string> lines;
         std::string cur;
         size_t b = 0;

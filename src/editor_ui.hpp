@@ -16,6 +16,7 @@
 
 #include "common.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "input.hpp"
 #include "platform.hpp"
 #include "raylib.h"
@@ -234,6 +235,7 @@ struct Ui {
         BeginScissorMode(int(gfx::canvasOrigin().x + (f.x + 4) * gfx::canvasScale()), int(gfx::canvasOrigin().y + f.y * gfx::canvasScale()),
                          int((f.width - 8) * gfx::canvasScale()), int(f.height * gfx::canvasScale()));
         const std::string shown = s + (on && std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "");
+        const i18n::Untranslated asTyped;  // what the player typed, as typed
         const float tw = gfx::measure(FontId::Ui, shown, 18).x;
         gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, kInk);
         EndScissorMode();

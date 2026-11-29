@@ -17,6 +17,7 @@
 #include "platform.hpp"
 #include "psych_ui.hpp"
 #include "state_play.hpp"
+#include "sysinfo.hpp"
 #include "rlgl.h"
 
 namespace gh {
@@ -1937,6 +1938,24 @@ bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name,
     v.tag = tag;
     v.loop = loop;
     return openVideo(v);
+}
+
+// threadripper's getGameMemory, getCpuUsage, getGpuUsage and getCpuTemp.
+double PlayState::systemStat(std::string_view what) {
+    if (what == "memory") {
+        const uint64_t m = sysinfo::processMemory();
+        return m ? double(m) : -1.0;
+    }
+    if (what == "cpu") return sysinfo::processCpuPercent();
+    if (what == "gpu") return sysinfo::gpuUse().busy;
+    if (what == "temp") return sysinfo::cpuTemperature();
+    return -1;
+}
+
+std::string PlayState::cpuTempSource() {
+    std::string s;
+    sysinfo::cpuTemperature(&s);
+    return s;
 }
 
 bool PlayState::playVideoOnTop(const std::string& tag, const std::string& name, bool loop) {

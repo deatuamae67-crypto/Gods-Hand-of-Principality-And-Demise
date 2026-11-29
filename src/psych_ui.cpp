@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "psych_ui.hpp"
+#include "i18n.hpp"
 
 #include "rlgl.h"
 
@@ -251,7 +252,9 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
     if (!alphabet_.id) missing.push_back("alphabet");
     const std::string ttf = findAny(f, {"fonts/vcr.ttf"});
     if (!ttf.empty()) {
-        font_ = LoadFontEx(ttf.c_str(), 48, nullptr, 0);
+        std::vector<int> cps;  // Latin-1 too: the accents of the game's translations
+        for (int c = 32; c < 256; ++c) cps.push_back(c);
+        font_ = LoadFontEx(ttf.c_str(), 48, cps.data(), int(cps.size()));
         if (font_.texture.id) {
             SetTextureFilter(font_.texture, TEXTURE_FILTER_BILINEAR);
             ++found;
@@ -618,8 +621,9 @@ bool PsychUi::timeBar(Rectangle frame, float frac, float alpha, float frameAlpha
 // FlxText: the text sits 2 pixels in from its box, and its OUTLINE border is
 // the text drawn in black around itself, in rings a pixel apart (borderSize
 // 2: rings at 1 and 2 pixels; 1.25: one ring at 1.25).
-bool PsychUi::text(const std::string& s, float x, float y, float size, Color c, int align, float border) const {
+bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c, int align, float border) const {
     if (!active_ || !font_.texture.id) return false;
+    const std::string s(i18n::trText(s0));
     const float px = size * fontScale_;
     const float w = MeasureTextEx(font_, s.c_str(), px, 0).x;
     const float left = align == 0 ? x - w * 0.5f : align < 0 ? x + 2 : x - 2 - w;
@@ -640,7 +644,7 @@ bool PsychUi::text(const std::string& s, float x, float y, float size, Color c, 
 
 float PsychUi::textWidth(const std::string& s, float size) const {
     if (!font_.texture.id) return 0;
-    return MeasureTextEx(font_, s.c_str(), size * fontScale_, 0).x;
+    return MeasureTextEx(font_, i18n::trText(s).c_str(), size * fontScale_, 0).x;
 }
 
 float PsychUi::lineHeight(float size) const { return size * fontScale_; }
@@ -720,8 +724,36 @@ float PsychUi::alphabetWidth(const std::string& s, float height, bool bold) cons
     return drawLetters(s, 0, 0, height, 1, bold, false);
 }
 
-float PsychUi::drawLetters(const std::string& s, float x, float y, float height, float alpha, bool bold, bool draw) const {
+// Latin letters with accents (a translation's) as Alphabet's letters without
+// them - its sheet has the 26 letters alone: "Opções" draws as "Opcoes".
+static std::string plainLetters(std::string_view s) {
+    std::string o;
+    o.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { o += char(c); continue; }
+        unsigned cp = 0;
+        size_t n = 0;
+        if ((c & 0xE0) == 0xC0) cp = c & 0x1F, n = 1;
+        else if ((c & 0xF0) == 0xE0) cp = c & 0x0F, n = 2;
+        else if ((c & 0xF8) == 0xF0) cp = c & 0x07, n = 3;
+        for (size_t k = 0; k < n && i + 1 < s.size(); ++k) cp = cp << 6 | ((unsigned char)s[++i] & 0x3F);
+        static const char* const latin1 =  // U+00C0 to U+00FF
+            "AAAAAAACEEEEIIII" "DNOOOOO*OUUUUYPs" "aaaaaaaceeeeiiii" "dnooooo/ouuuuypy";
+        if (cp >= 0xC0 && cp <= 0xFF) o += latin1[cp - 0xC0];
+        else if (cp == 0xA1) o += '!';
+        else if (cp == 0xBF) o += '?';
+        else if (cp >= 0x100 && cp < 0x180) {  // Latin Extended-A: pairs of capital and small letters
+            static const char* const ext = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+            o += ext[std::min<size_t>(cp - 0x100, std::char_traits<char>::length(ext) - 1)];
+        } else o += ' ';
+    }
+    return o;
+}
+
+float PsychUi::drawLetters(const std::string& s0, float x, float y, float height, float alpha, bool bold, bool draw) const {
     if (!active_ || !alphabet_.id) return -1;
+    const std::string s = plainLetters(i18n::trText(s0));
     const Frame* ref = letter('A', bold);
     if (!ref) ref = letter('A', true);
     const float scale = height / std::max(1.0f, ref ? ref->fh : 70.0f);

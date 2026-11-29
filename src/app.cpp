@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "app.hpp"
+#include "i18n.hpp"
 #include "app_icon.hpp"
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
@@ -108,6 +109,8 @@ double App::menuBeat() {
     return (now - startTime) * menuBpm_ / 60.0;
 }
 
+void App::applyLanguage() { i18n::setLanguage(settings.language, sysinfo::deviceLanguage(), base + "assets/"); }
+
 void App::applyVolumes() {
     platform::rememberVolume(effectiveVolume());
     if (!platform::inBackground()) SetMasterVolume(effectiveVolume());
@@ -167,7 +170,7 @@ void App::drawVolumeTray() {
         const float bh = 6 + i * 2.6f, bx = x + 22 + i * 16.5f, by = y + 38 - bh;
         DrawRectangleRec({bx, by, 12, bh}, i < level ? WHITE : Color{255, 255, 255, 60});
     }
-    gfx::text(gfx::FontId::Ui, settings.muted ? "MUTED" : TextFormat("VOLUME %d%%", level * 10), gfx::W / 2, y + 42, 18,
+    gfx::text(gfx::FontId::Ui, settings.muted ? "MUTED" : TextFormat(i18n::trf("VOLUME %d%%"), level * 10), gfx::W / 2, y + 42, 18,
               WHITE, gfx::Align::Center, 1.0f);
 }
 
@@ -271,6 +274,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), 0.5, 2.0);
         else if (!std::strcmp(a, "--mirror")) mods.mirror = true;
         else if (!std::strcmp(a, "--base")) base = next();
+        else if (!std::strcmp(a, "--lang")) langArg = next();  // en, pt, es, fr, de, it or auto
         else if (!std::strcmp(a, "--editor")) {
             autoRun.enabled = true;
             autoRun.editorSong = next();
@@ -400,6 +404,7 @@ int App::run(int argc, char** argv) {
         std::filesystem::remove(std::filesystem::path(std::u8string(d.begin(), d.end())), ec);  // only when empty
     }
     settings.load(userDir + "settings.cfg");
+    if (!langArg.empty()) settings.language = langArg;
     scores.load(userDir + "scores.cfg");
     if (!autoRun.enabled) {  // Freeplay's modifiers and the song last picked, as they were left
         mods.rate = settings.modRate;
@@ -466,6 +471,7 @@ int App::run(int argc, char** argv) {
     sfxInit();
     applyVolumes();
     gfx::init(base);
+    applyLanguage();
     if (!makeIconDir.empty()) {  // godshand --make-icon <folder>
         const bool ok = appicon::exportAll(makeIconDir);
         CloseAudioDevice();
@@ -477,7 +483,7 @@ int App::run(int argc, char** argv) {
         // Unpacking a big mod pack takes a while: keep the window alive.
         BeginDrawing();
         ClearBackground(Color{12, 8, 20, 255});
-        const char* t1 = TextFormat("Installing %s", zip.c_str());
+        const char* t1 = TextFormat(i18n::trf("Installing %s"), zip.c_str());
         const int w = GetScreenWidth(), h = GetScreenHeight();
         DrawText(t1, (w - MeasureText(t1, 24)) / 2, h / 2 - 30, 24, RAYWHITE);
         DrawRectangle(w / 4, h / 2 + 10, w / 2, 10, Color{60, 50, 80, 255});
@@ -934,7 +940,7 @@ void App::refreshFpsPanel() {
         lines.push_back({TextFormat("Frame %.2f ms  update %.2f  draw %.2f  worst %.1f", dt * 1000.0, updateMs, drawMs, worstFrameMs), dim});
     const sysinfo::Hardware& hw = sysinfo::hardware();
     if (s.fpsUsage) {
-        std::string l = TextFormat("CPU %.0f%% of %d threads", cpuUse_, hw.threads);
+        std::string l = TextFormat(i18n::trf("CPU %.0f%% of %d threads"), cpuUse_, hw.threads);
         if (hw.totalRam) l += "   RAM " + (sysUsed_ ? sysinfo::formatBytes(sysUsed_) + " / " : std::string()) + sysinfo::formatBytes(hw.totalRam);
         lines.push_back({l, dim});
         // The graphics card: how busy it is and its memory, as far as the
@@ -1159,7 +1165,7 @@ void App::drawRenderBadge() {
     const int vs = int(video);
     std::string s = TextFormat("REC  %d:%02d", vs / 60, vs % 60);
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
-    s += TextFormat("  |  %.2fx real time  |  %s", video / real, touchMode ? "STOP ends it" : "ESC stops");
+    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), video / real, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
     // At the top, in the middle: the FPS counter keeps its corner.
     const Vector2 sz = gfx::measure(gfx::FontId::Ui, s, 18);
     const float w = sz.x + 40, x = (gfx::W - w) * 0.5f;

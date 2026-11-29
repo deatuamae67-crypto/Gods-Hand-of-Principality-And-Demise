@@ -29,6 +29,13 @@ uint64_t processMemory();      // bytes the game holds in RAM now (resident / wo
 uint64_t peakProcessMemory();  // the most it has held (0: unknown)
 uint64_t systemMemoryUsed();   // bytes in use on the whole system (0: unknown)
 double processCpuSeconds();    // processor time the game has used, all its threads together
+// The game's processor use since the last call, 0 to 100 of the whole
+// machine (-1 the first time: nothing to compare with yet).
+double processCpuPercent();
+// The processor's temperature in °C, and the sensor it came from (Linux and
+// Android: hwmon's coretemp, k10temp... or a thermal zone); -1 and "" where
+// the system does not say (Windows, macOS: behind privileged services).
+double cpuTemperature(std::string* source = nullptr);
 
 // The graphics card's use: how busy it is (0 to 100, -1 when the system does
 // not say: Windows' GPU counters, AMD's and NVIDIA's on Linux, macOS, some
@@ -41,6 +48,12 @@ struct GpuUse {
     bool ready = false;  // false until the system has been asked (the first half second)
 };
 GpuUse gpuUse();
+
+// The device's language as the system names it ("pt-PT", "es_ES.UTF-8",
+// "pt"...; "" when it does not say): Windows' user interface language,
+// macOS's first preferred language, Android's configuration, LANG and the
+// like elsewhere.
+std::string deviceLanguage();
 
 // "512.3 MB", "1.25 GB"
 std::string formatBytes(uint64_t bytes);

@@ -100,6 +100,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "wrMode") wrMode = b;
         else if (k == "discord") discord = b;
         else if (k == "discordAppId") discordAppId = v;
+        else if (k == "language") language = v.empty() ? "auto" : v;
         else if (k == "comboStacking") comboStacking = b;
         else if (k == "opponentNotes") opponentNotes = b;
         else if (k == "pauseMusic") pauseMusic = clampv(int(d), 0, 2);
@@ -188,7 +189,7 @@ bool Settings::save(const std::string& path) const {
       << "\nrenderEncoder=" << renderEncoder << "\nrenderBitrate=" << renderBitrate << "\nrenderAudio=" << renderAudio
       << "\nluaErrors=" << luaErrors << "\nluaWarnings=" << luaWarnings << "\nhitPopups=" << hitPopups
       << "\ntimeBar=" << timeBar << "\nhealthBarAlpha=" << healthBarAlpha << "\nhideHud=" << hideHud << "\nwatermark=" << watermark  << "\nmenuBlur=" << menuBlur << "\nautoChart=" << autoChart << "\nautoChartTrained=" << autoChartTrained << "\njsonMerging=" << jsonMerging << "\nautoUpdate=" << autoUpdate << "\nvisualizer=" << visualizer << "\nscoreZoom=" << scoreZoom
-      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ndiscord=" << discord << "\ndiscordAppId=" << discordAppId << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
+      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ndiscord=" << discord << "\ndiscordAppId=" << discordAppId << "\nlanguage=" << language << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]
