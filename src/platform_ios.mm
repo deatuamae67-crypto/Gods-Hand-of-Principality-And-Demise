@@ -43,20 +43,26 @@ UIViewController* rootController() {
 }
 
 // Copies a folder of the app bundle into dest: every file again when `always`
-// (a new version), otherwise only what is missing.
-void copyBundleDir(const fs::path& from, const fs::path& to, bool always) {
+// (a new version), otherwise only what is missing. False when something
+// could not be copied (it is tried again at the next start).
+bool copyBundleDir(const fs::path& from, const fs::path& to, bool always) {
     std::error_code ec;
-    if (!fs::is_directory(from, ec)) return;
+    if (!fs::is_directory(from, ec)) return true;
+    bool all = true;
     for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path rel = fs::relative(it->path(), from, ec);
+        std::error_code e2;
+        const fs::path rel = fs::relative(it->path(), from, e2);
         const fs::path out = to / rel;
-        if (it->is_directory(ec)) {
-            fs::create_directories(out, ec);
-        } else if (always || !fs::exists(out, ec)) {
-            fs::create_directories(out.parent_path(), ec);
-            fs::copy_file(it->path(), out, fs::copy_options::overwrite_existing, ec);
+        if (it->is_directory(e2)) {
+            fs::create_directories(out, e2);
+        } else if (always || !fs::exists(out, e2)) {
+            fs::create_directories(out.parent_path(), e2);
+            e2.clear();
+            fs::copy_file(it->path(), out, fs::copy_options::overwrite_existing, e2);
+            all = all && !e2;
         }
     }
+    return all && !ec;
 }
 
 std::atomic<int> g_import{int(gh::platform::Import::Idle)};
@@ -127,11 +133,16 @@ void prepareDataDir(const std::string& base) {
         std::fclose(f);
     }
     const bool fresh = had != GH_VERSION;
-    copyBundleDir(fs::path(bundle) / "assets", fs::path(base) / "assets", fresh);
-    copyBundleDir(fs::path(bundle) / "songs", fs::path(base) / "songs", fresh);
-    copyBundleDir(fs::path(bundle) / "licenses", fs::path(base) / "licenses", fresh);
-    if (fresh || !fs::exists(base + "LICENSE", ec)) fs::copy_file(fs::path(bundle) / "LICENSE", base + "LICENSE", fs::copy_options::overwrite_existing, ec);
-    if (fresh)
+    // The game's own files again; songs/ is the player's too: only what is missing.
+    bool copied = copyBundleDir(fs::path(bundle) / "assets", fs::path(base) / "assets", fresh);
+    copied = copyBundleDir(fs::path(bundle) / "songs", fs::path(base) / "songs", false) && copied;
+    copied = copyBundleDir(fs::path(bundle) / "licenses", fs::path(base) / "licenses", fresh) && copied;
+    if (fresh || !fs::exists(base + "LICENSE", ec)) {
+        ec.clear();
+        fs::copy_file(fs::path(bundle) / "LICENSE", base + "LICENSE", fs::copy_options::overwrite_existing, ec);
+        copied = copied && !ec;
+    }
+    if (fresh && copied)  // noted once everything is in: a failure is tried again next time
         if (FILE* f = std::fopen(stamp.c_str(), "wb")) {
             std::fputs(GH_VERSION, f);
             std::fclose(f);
