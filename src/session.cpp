@@ -31,6 +31,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
             maxSus_[s][l] = 0;
         }
     for (bool& h : held_) h = false;
+    bgHolds_.clear();
     totalPlayerNotes = totalOpponentNotes = Count();
     bigCounts_ = chart.bigCounts.values();  // the notes' indexes into it stay as they are
     for (size_t i = 0; i < chart.notes.size(); ++i) {
@@ -78,13 +79,13 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
     for (int i = 0; i < kRatingCount; ++i)
         if (std::fabs(err) <= cfg_.windows[i]) { r = Rating(i); break; }
 
-    long long& ah = activeHold_[1][lane];
-    if (ah >= 0 && size_t(ah) != idx) {
-        v[size_t(ah)].state = kHeldDone;
-        ah = -1;
+    // A note on a key whose sustain still runs leaves that sustain going.
+    if (n.len > 0) {
+        n.state = kHolding;
+        startHold(1, lane, idx, songMs);
+    } else {
+        n.state = kHit;
     }
-    if (n.len > 0) { n.state = kHolding; ah = (long long)idx; }
-    else n.state = kHit;
 
     // A stack of notes is one press but every note in it counts.
     const RatingInfo& info = kRatings[r];
@@ -191,9 +192,25 @@ void Session::release(int lane, double songMs) {
     if (lane < 0 || lane >= keys_) return;
     held_[lane] = false;
     if (cfg_.botplay || botLane(lane)) return;
+    for (size_t i = 0; i < bgHolds_.size();) {  // the key lets go of every hold of its lane
+        const BgHold b = bgHolds_[i];
+        if (b.side == 1 && b.lane == lane) {
+            bgHolds_.erase(bgHolds_.begin() + long(i));
+            letGo(lane, b.idx, songMs);
+        } else {
+            ++i;
+        }
+    }
     long long& h = activeHold_[1][lane];
     if (h < 0) return;
-    LaneNote& n = lanes_[1][lane][size_t(h)];
+    const size_t idx = size_t(h);
+    h = -1;
+    letGo(lane, idx, songMs);
+}
+
+void Session::letGo(int lane, size_t idx, double songMs) {
+    LaneNote& n = lanes_[1][lane][idx];
+    if (n.state != kHolding) return;
     const double end = n.t + n.len;
     GameEvent e{};
     e.lane = uint16_t(lane);
@@ -212,7 +229,35 @@ void Session::release(int lane, double songMs) {
         n.state = kHeldDone;
         e.type = GameEvent::HoldDone;
     }
-    h = -1;
+    events.push_back(e);
+}
+
+void Session::startHold(int side, int lane, size_t idx, double songMs) {
+    std::vector<LaneNote>& v = lanes_[side][lane];
+    long long& ah = activeHold_[side][lane];
+    if (ah >= 0 && size_t(ah) != idx) {
+        const size_t old = size_t(ah);
+        if (v[old].t + v[old].len <= songMs) {
+            finishHold(side, lane, old);  // it ended this very frame
+        } else if (v[old].t + v[old].len > v[idx].t + v[idx].len) {
+            bgHolds_.push_back({uint8_t(side), uint16_t(lane), uint32_t(idx)});  // the new one ends first
+            return;
+        } else {
+            bgHolds_.push_back({uint8_t(side), uint16_t(lane), uint32_t(old)});
+        }
+    }
+    ah = (long long)idx;
+}
+
+void Session::finishHold(int side, int lane, size_t idx) {
+    LaneNote& n = lanes_[side][lane][idx];
+    n.state = kHeldDone;
+    if (side != 1) return;
+    GameEvent e{};
+    e.type = GameEvent::HoldDone;
+    e.lane = uint16_t(lane);
+    e.time = n.t;
+    e.length = n.len;
     events.push_back(e);
 }
 
@@ -227,13 +272,7 @@ void Session::update(double songMs) {
         if (h >= 0) {
             LaneNote& n = v[size_t(h)];
             if (songMs >= n.t + n.len) {
-                n.state = kHeldDone;
-                GameEvent e{};
-                e.type = GameEvent::HoldDone;
-                e.lane = uint16_t(lane);
-                e.time = n.t;
-                e.length = n.len;
-                events.push_back(e);
+                finishHold(1, lane, size_t(h));
                 h = -1;
             } else {
                 addHealth(0.00018 * dt / cfg_.rate);
@@ -265,13 +304,11 @@ void Session::update(double songMs) {
                 if (n.kind == kMine || (n.flags & kFlagIgnore)) {
                     n.state = kMinePassed;
                 } else {
-                    if (oh >= 0) o[size_t(oh)].state = kHeldDone;
-                    oh = -1;
                     Count small;
                     const Count& c = countRef(n, small);
                     opponentHits.addTimes(c, uint64_t(mult_[0]));
                     n.state = n.len > 0 ? kHolding : kHit;
-                    if (n.len > 0) oh = (long long)oc;
+                    if (n.len > 0) startHold(0, lane, oc, songMs);  // a sustain still running goes on
                     GameEvent e{};
                     e.type = GameEvent::OpponentHit;
                     e.lane = uint16_t(lane);
@@ -291,6 +328,20 @@ void Session::update(double songMs) {
             oh = -1;
         }
     }
+    // Holds overlapped by a later one in their lane, each to its own end.
+    for (size_t i = 0; i < bgHolds_.size();) {
+        const BgHold b = bgHolds_[i];
+        LaneNote& n = lanes_[b.side][b.lane][b.idx];
+        if (n.state != kHolding) {
+            bgHolds_.erase(bgHolds_.begin() + long(i));
+        } else if (songMs >= n.t + n.len) {
+            bgHolds_.erase(bgHolds_.begin() + long(i));
+            finishHold(b.side, b.lane, b.idx);
+        } else {
+            if (b.side == 1) addHealth(0.00018 * dt / cfg_.rate);
+            ++i;
+        }
+    }
 }
 
 void Session::rewindTo(double songMs) {
@@ -303,6 +354,7 @@ void Session::rewindTo(double songMs) {
             cursor_[s][l] = first;
             activeHold_[s][l] = -1;
         }
+    bgHolds_.clear();
     lastMs_ = -1e18;
 }
 
@@ -316,6 +368,7 @@ void Session::skipTo(double songMs) {
             cursor_[s][l] = first;
             activeHold_[s][l] = -1;
         }
+    bgHolds_.clear();
     lastMs_ = songMs;
 }
 
@@ -359,6 +412,7 @@ std::string Session::clearLabel() const {
 }
 
 bool Session::allResolved() const {
+    if (!bgHolds_.empty()) return false;
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < keys_; ++l) {
             if (activeHold_[s][l] >= 0) return false;

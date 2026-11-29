@@ -137,6 +137,19 @@ private:
     void hitNote(int lane, size_t idx, double songMs, bool bot);
     void addHealth(double v);
     void missNote(int lane, size_t idx);
+    // A hold starting while another runs in its lane (a note on a key whose
+    // sustain is still going, issue #36): both go on to their own ends. The
+    // one that ends later is the lane's active hold, the other runs in the
+    // background (bgHolds_), so the active one covers every hold of the lane.
+    void startHold(int side, int lane, size_t idx, double songMs);
+    void finishHold(int side, int lane, size_t idx);
+    void letGo(int lane, size_t idx, double songMs);  // the player's key up on a hold
+    struct BgHold {
+        uint8_t side;
+        uint16_t lane;
+        uint32_t idx;
+    };
+    std::vector<BgHold> bgHolds_;
 
     SessionConfig cfg_;
     int keys_ = 4;

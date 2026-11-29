@@ -120,6 +120,7 @@ public:
     std::string checkScriptsDir;  // --check-scripts <folder>
     std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
     std::string langArg;                // --lang <code>: the language to speak (kept in the settings)
+    double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]

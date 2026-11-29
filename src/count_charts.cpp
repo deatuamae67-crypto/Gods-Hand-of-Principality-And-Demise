@@ -1508,7 +1508,7 @@ namespace {
 // An FL Studio project's whole song (SNIFF over the playlist), with what it
 // holds on the way: how far it is (projects of hundreds of gigabytes take a
 // while), then its tempo, notes, clips and the side of each channel.
-bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err) {
+bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
     auto lastShown = t0;
     FlpSongStats st;
@@ -1520,8 +1520,12 @@ bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err) {
         if (p >= 0) std::fprintf(stderr, "  reading the project: %.0f%% (%.0f s)\n", p * 100, secs);
         else std::fprintf(stderr, "  reading the project: %s bytes (%.0f s)\n", Count(uint64_t(-p)).grouped().c_str(), secs);
     };
-    if (!flpSongToChart(file, c, err, {}, &st, progress)) return false;
-    std::printf("FL Studio %s, PPQ %d, %d steps a beat, %.6g BPM\n", st.version.c_str(), st.ppq, st.stepsPerBeat, st.bpm);
+    FlpSongOptions opt;
+    opt.bpm = bpm;
+    if (!flpSongToChart(file, c, err, opt, &st, progress)) return false;
+    std::printf("FL Studio %s, PPQ %d, %d steps a beat, %.6g BPM", st.version.c_str(), st.ppq, st.stepsPerBeat, st.bpm);
+    if (st.bpm != st.projectBpm) std::printf(" (given; the project's is %.6g)", st.projectBpm);
+    std::printf("\n");
     std::printf("  %s note records in the patterns, %s pattern clips, %s cells\n", Count(st.noteRecords).grouped().c_str(),
                 Count(st.clips).grouped().c_str(), Count(st.cells).grouped().c_str());
     std::printf("  %s notes: %s the player's, %s the opponent's\n", st.notes.shown().c_str(), st.player.shown().c_str(),
@@ -1551,7 +1555,7 @@ void shiftChart(Chart& c, double ms) {
 
 }  // namespace
 
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs) {
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     std::string err;
@@ -1563,12 +1567,16 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     std::string flpFile;
     int flpPattern = -1;
     const bool fromFlp = flpChartPath(in, flpFile, flpPattern);
+    if (bpm > 0 && !(fromFlp && flpPattern == kFlpWholeSong)) {
+        std::fprintf(stderr, "--bpm is the tempo of an FL Studio project's song (song.flp#playlist)\n");
+        return 1;
+    }
     const bool edit = !title.empty() || offsetMs != 0;  // the chart is changed on the way: read whole
     if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp || edit)) {
         // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
         // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
         Chart c;
-        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err) : loadChartFile(in, "Normal", c, err))) {
+        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err))) {
             std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
             return 1;
         }
@@ -1593,7 +1601,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
         return 0;
     }
     Chart c;
-    if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err) : loadChartFile(in, "Normal", c, err))) {
+    if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err))) {
         std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
         return 1;
     }

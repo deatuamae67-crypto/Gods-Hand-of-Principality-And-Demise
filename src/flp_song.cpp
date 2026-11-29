@@ -452,6 +452,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     }
     if (progress) progress(1.0);
     if (!(st.bpm > 0)) st.bpm = 120;
+    st.projectBpm = st.bpm;
+    if (opt.bpm > 0) st.bpm = opt.bpm;  // the song's, given (SNIFF's BPM)
     if (patterns.empty()) { err = "no notes in the project"; return false; }
 
     // Sides and alt by channel: a channel and its "(Alt)" twin are one

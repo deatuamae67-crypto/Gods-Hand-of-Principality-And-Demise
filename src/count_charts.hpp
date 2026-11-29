@@ -117,7 +117,10 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 // output's extension. Prints what it did; 0 when it worked. `title` (from
 // --title) names the song, for a chart with none (an FL Studio project read
 // from standard input: "-#playlist", as a decompressor gives it); `offsetMs`
-// (--offset) moves the whole chart later (or earlier), to where its audio has it.
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "", double offsetMs = 0);
+// (--offset) moves the whole chart later (or earlier), to where its audio has it;
+// `bpm` (--bpm) is an FL Studio project's song tempo, as SNIFF asks for it,
+// when the project keeps another (FL Studio's own 120).
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "", double offsetMs = 0,
+                     double bpm = 0);
 
 }  // namespace gh

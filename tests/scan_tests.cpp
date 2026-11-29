@@ -732,6 +732,16 @@ void testFlpWholeSong() {
         SCHECK(convertChartFile(str(base / "song.ghn"), ghc, "", -500) == 0);
         Chart earlier;
         SCHECK(loadChartFile(ghc, "Normal", earlier, err) && !earlier.notes.empty() && std::fabs(earlier.notes.back().time - (c.notes.back().time - 500)) < 1e-3);
+        // --bpm: the song's tempo, as SNIFF asks for it, over the project's.
+        const std::string fast = str(base / "fast.ghn");
+        SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", fast, "", 0, c.tempo[0].bpm * 2) == 0);
+        Chart twice;
+        SCHECK(loadChartFile(fast, "Normal", twice, err) && twice.notes.size() == c.notes.size() && !twice.tempo.empty() &&
+               std::fabs(twice.tempo[0].bpm - c.tempo[0].bpm * 2) < 1e-9);
+        bool halved = twice.notes.size() == c.notes.size();
+        for (size_t i = 0; halved && i < c.notes.size(); ++i) halved = std::fabs(twice.notes[i].time - c.notes[i].time / 2) < 1e-6;
+        SCHECK(halved);
+        SCHECK(convertChartFile(str(base / "song.ghn"), str(base / "x.ghc"), "", 0, 200) != 0);  // a tempo for FL Studio songs only
     }
     // FL Studio's steps per beat: at 16, a beat is 4 PPQs, so the same ticks
     // come 4 times sooner (issue #36's song: 6:40 of notes, not 26:40).

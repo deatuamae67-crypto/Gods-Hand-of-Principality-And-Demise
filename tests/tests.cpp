@@ -896,6 +896,52 @@ static void testSession() {
     CHECK(s.misses == 0);
     CHECK(s.counts[kDivine] == 3);  // the player's notes at 1000 and 1500 were before it
     CHECK(s.allResolved());
+
+    // A note on a key whose sustain is still going (issue #36): the sustain
+    // goes on to its own end, for the bot and for the opponent, whichever of
+    // two overlapping holds ends first.
+    {
+        Chart o;
+        o.keys = 4;
+        auto add = [&](double t, float len, int side) {
+            Note n;
+            n.time = t;
+            n.length = len;
+            n.lane = 0;
+            n.side = uint8_t(side);
+            o.notes.push_back(n);
+        };
+        for (int side = 0; side < 2; ++side) {
+            add(0, 1000, side);   // A: a long hold
+            add(500, 0, side);    // B: a tap in the middle of it
+            add(600, 100, side);  // C: a short hold inside it
+        }
+        o.finalize(120);
+        Session ov;
+        ov.init(o, bot);
+        auto state = [&](int side, size_t i) { return ov.lane(side, 0)[i].state; };
+        for (double t = 0; t <= 650; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) {
+            CHECK(state(side, 0) == kHolding);  // A still held after B and C were hit
+            CHECK(state(side, 1) == kHit);
+            CHECK(state(side, 2) == kHolding);
+            CHECK(ov.isHolding(side, 0) && ov.activeHold(side, 0) == 0);  // A ends last: the lane's hold
+        }
+        for (double t = 660; t <= 800; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) CHECK(state(side, 2) == kHeldDone && state(side, 0) == kHolding);
+        CHECK(!ov.allResolved());
+        for (double t = 810; t <= 1100; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) CHECK(state(side, 0) == kHeldDone && !ov.isHolding(side, 0));
+        CHECK(ov.allResolved() && ov.misses == 0);
+        // A player letting go of the key lets go of every hold of the lane.
+        SessionConfig human;
+        ov.init(o, human);
+        ov.press(0, 0);
+        ov.update(300);
+        CHECK(state(1, 0) == kHolding);
+        ov.release(0, 300);
+        CHECK(state(1, 0) == kDropped && ov.misses == 1);
+    }
 }
 
 static void testComposer(bool audio, const char* wavDir) {

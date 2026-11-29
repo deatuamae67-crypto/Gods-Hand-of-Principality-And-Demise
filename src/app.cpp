@@ -288,6 +288,7 @@ int App::run(int argc, char** argv) {
             convertOut = next();
         } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
         else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
+        else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
         else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
             maxNotes.fromMs = std::atof(next());
@@ -315,7 +316,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
-    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs);  // --convert <chart> <out> [--title <name>] [--offset <ms>]
+    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) return makeMaxNotesChartFile(maxNotesOut, maxNotes);  // --max-notes <out> <from> <to> [bpm] [title]
     if (!mergeOut.empty()) return mergeChartFiles(mergeOut, mergeParts, mergeMode);  // --merge <out> <parts...>
     if (listSongs) {
