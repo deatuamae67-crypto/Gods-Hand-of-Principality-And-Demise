@@ -243,9 +243,14 @@ void run() {
     bool haveSent = false;
     clock::time_point lastTry{}, lastSend{};
     unsigned nonce = 0;
+    bool held = false;  // a change waits for the four seconds between sends
     for (;;) {
         std::unique_lock<std::mutex> lk(g_m);
-        g_cv.wait_for(lk, std::chrono::seconds(1), [] { return !g_running || g_dirty; });
+        // A held change sleeps until it may be sent (a newer one only takes
+        // its place); otherwise the next change, or a second for a retry.
+        if (held) g_cv.wait_until(lk, lastSend + std::chrono::seconds(4), [] { return !g_running; });
+        else g_cv.wait_for(lk, std::chrono::seconds(1), [] { return !g_running || g_dirty; });
+        held = false;
         if (!g_running) break;
         const Activity a = g_latest;
         const std::string id = g_appId;
@@ -274,8 +279,7 @@ void run() {
         }
         if (haveSent && sent == a) continue;
         if (haveSent && now - lastSend < std::chrono::seconds(4)) {
-            std::lock_guard<std::mutex> again(g_m);
-            g_dirty = true;  // sent soon: it is still the latest
+            held = true;  // Discord takes a change every four seconds
             continue;
         }
         uint32_t op = 0;

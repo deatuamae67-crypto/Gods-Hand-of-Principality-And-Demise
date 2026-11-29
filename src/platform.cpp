@@ -38,6 +38,10 @@ namespace fs = std::filesystem;
 
 #if defined(__ANDROID__)
 
+#ifndef GH_VERSION
+#define GH_VERSION "dev"  // set by CMake from project(VERSION)
+#endif
+
 namespace {
 
 void logInfo(const std::string& s) { __android_log_print(ANDROID_LOG_INFO, "GodsHand", "%s", s.c_str()); }
@@ -143,8 +147,9 @@ void onAppCmd(android_app* app, int32_t cmd) {
     }
 }
 
-// Copies one folder of the APK's assets (files only) into dest.
-void copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string& dest) {
+// Copies one folder of the APK's assets (files only) into dest: a file there
+// of the same size is kept unless `always` (a new version of the game).
+void copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string& dest, bool always) {
     AAssetDir* d = AAssetManager_openDir(mgr, dir.c_str());
     if (!d) return;
     std::error_code ec;
@@ -156,7 +161,7 @@ void copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string&
         const off_t len = AAsset_getLength(a);
         const std::string out = dest + name;
         std::error_code e2;
-        if (fs::exists(out, e2) && off_t(fs::file_size(out, e2)) == len) {
+        if (!always && fs::exists(out, e2) && off_t(fs::file_size(out, e2)) == len) {
             AAsset_close(a);
             continue;
         }
@@ -414,8 +419,25 @@ void prepareDataDir(const std::string& base) {
     for (const char* d : {"mods", "songs", "replays", "saves", "cache"}) fs::create_directories(base + d, ec);
     android_app* app = GetAndroidApp();
     if (!app || !app->activity || !app->activity->assetManager) return;
-    copyAssetDir(app->activity->assetManager, "assets/fonts", base + "assets/fonts/");
-    copyAssetDir(app->activity->assetManager, "songs", base + "songs/");
+    // Once a version, every file again: a table corrected in place can keep
+    // its size, and the size is all the check between versions looks at.
+    const std::string stamp = base + "assets/copied-version.txt";
+    std::string had;
+    if (FILE* f = std::fopen(stamp.c_str(), "rb")) {
+        char b[64];
+        had.assign(b, std::fread(b, 1, sizeof b, f));
+        std::fclose(f);
+    }
+    const bool fresh = had != GH_VERSION;
+    AAssetManager* mgr = app->activity->assetManager;
+    copyAssetDir(mgr, "assets/fonts", base + "assets/fonts/", fresh);
+    copyAssetDir(mgr, "assets/lang", base + "assets/lang/", fresh);  // the other languages' tables
+    copyAssetDir(mgr, "songs", base + "songs/", fresh);
+    if (fresh)
+        if (FILE* f = std::fopen(stamp.c_str(), "wb")) {
+            std::fputs(GH_VERSION, f);
+            std::fclose(f);
+        }
 }
 
 void setVsync(bool on) {

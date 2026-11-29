@@ -426,17 +426,28 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
     // +24, changeBPM, mustHitSection, gfSection, altAnim in its flags - so
     // the tempo comes from them as Psych works it out. God's Hand's earlier
     // .thr (strand's layout): a section starts with its time, its BPM at +16.
+    // With neither threadripper's header nor Psych's fields, starts that are
+    // the running note count say numbered - unless they are also where the
+    // earlier layout's own clock puts them (each section ending where its
+    // BPM and beats say), as in a chart of one note a millisecond.
     bool numbered = (rd16(sec.data() + 4) >= 1 && rd16(sec.data() + 6) == kSecRec);
     {
-        double first = 0;
-        bool chained = true;
-        for (size_t i = 0; i < secCount && chained; ++i) {
+        double first = 0, bpmThere = bpm;
+        bool chained = true, timed = true;
+        for (size_t i = 0; i < secCount && (chained || timed); ++i) {
             const uint8_t* p = sec.data() + kHeader + i * kSecRec;
             if (rd32(p + 12) & 0x3F0u) numbered = true;
-            chained = rdf64(p) == first;
+            const double t0 = rdf64(p), b = rdf64(p + 16), beats = rdf64(p + 24);
+            chained = chained && t0 == first;
             first += double(secNotes(i));
+            if (std::isfinite(b) && b > 0) bpmThere = b;
+            if (i + 1 < secCount) {
+                const double next = rdf64(p + kSecRec);
+                const double end = t0 + (std::isfinite(beats) && beats > 0 ? beats : 4.0) * 60000.0 / bpmThere;
+                timed = timed && std::isfinite(t0) && std::fabs(next - end) <= 1e-3 + 1e-9 * std::fabs(next);
+            }
         }
-        numbered = numbered || (chained && secCount > 1);
+        numbered = numbered || (chained && !timed && secCount > 1);
     }
     if (numbered) {
         double cur = bpm, at = 0;

@@ -38,7 +38,7 @@ code=$((vmaj * 10000 + vmin * 100 + vpat))
 echo "God's Hand $version (versionCode $code) for: $abis"
 
 rm -rf "$work"
-mkdir -p "$work/lib" "$work/classes" "$work/dex" "$work/assets/assets/fonts" "$work/assets/songs"
+mkdir -p "$work/lib" "$work/classes" "$work/dex" "$work/assets/assets/fonts" "$work/assets/assets/lang" "$work/assets/songs"
 
 # ---- native code
 for abi in $abis; do
@@ -59,6 +59,7 @@ javac --release 8 -Xlint:-options -cp "$jar" -d "$work/classes" $(find "$here/ja
 
 # ---- files the game copies out of the APK on first launch
 cp "$root"/assets/fonts/*.ttf "$root"/assets/fonts/*.txt "$work/assets/assets/fonts/"
+cp "$root"/assets/lang/*.txt "$work/assets/assets/lang/"  # the other languages (Options > Language)
 # The license and the third-party license texts travel with the game.
 mkdir -p "$work/assets/licenses"
 cp "$root/LICENSE" "$work/assets/"
