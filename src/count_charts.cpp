@@ -19,6 +19,7 @@
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "flp_import.hpp"
+#include "flp_song.hpp"
 #include "json.hpp"
 #include "keys.hpp"
 #include "miniz.h"
@@ -1502,7 +1503,36 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     return 0;
 }
 
-int convertChartFile(const std::string& in, const std::string& out) {
+namespace {
+
+// An FL Studio project's whole song (SNIFF over the playlist), with what it
+// holds on the way: how far it is (projects of hundreds of gigabytes take a
+// while), then its tempo, notes, clips and the side of each channel.
+bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto lastShown = t0;
+    FlpSongStats st;
+    auto progress = [&](double p) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastShown < std::chrono::seconds(10) && p != 1.0) return;
+        lastShown = now;
+        const double secs = std::chrono::duration<double>(now - t0).count();
+        if (p >= 0) std::fprintf(stderr, "  reading the project: %.0f%% (%.0f s)\n", p * 100, secs);
+        else std::fprintf(stderr, "  reading the project: %s bytes (%.0f s)\n", Count(uint64_t(-p)).grouped().c_str(), secs);
+    };
+    if (!flpSongToChart(file, c, err, {}, &st, progress)) return false;
+    std::printf("FL Studio %s, PPQ %d, %d steps a beat, %.6g BPM\n", st.version.c_str(), st.ppq, st.stepsPerBeat, st.bpm);
+    std::printf("  %s note records in the patterns, %s pattern clips, %s cells\n", Count(st.noteRecords).grouped().c_str(),
+                Count(st.clips).grouped().c_str(), Count(st.cells).grouped().c_str());
+    std::printf("  %s notes: %s the player's, %s the opponent's\n", st.notes.shown().c_str(), st.player.shown().c_str(),
+                st.opponent.shown().c_str());
+    for (const std::string& ch : st.channels) std::printf("  channel %s\n", ch.c_str());
+    return true;
+}
+
+}  // namespace
+
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title) {
     const auto t0 = std::chrono::steady_clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     std::string err;
@@ -1518,10 +1548,11 @@ int convertChartFile(const std::string& in, const std::string& out) {
         // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
         // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
         Chart c;
-        if (!loadChartFile(in, "Normal", c, err)) {
+        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err) : loadChartFile(in, "Normal", c, err))) {
             std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
             return 1;
         }
+        if (!title.empty()) c.title = title;
         if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
             return 1;
@@ -1541,10 +1572,11 @@ int convertChartFile(const std::string& in, const std::string& out) {
         return 0;
     }
     Chart c;
-    if (!loadChartFile(in, "Normal", c, err)) {
+    if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err) : loadChartFile(in, "Normal", c, err))) {
         std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
         return 1;
     }
+    if (!title.empty()) c.title = title;
     if (!c.autoCharted && endsWithI(out, kAutoChartExt)) {
         std::fprintf(stderr, "%s: .ghac is AutoChart's own format; save a charted song as .ghn\n", out.c_str());
         return 1;

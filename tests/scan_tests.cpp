@@ -747,6 +747,79 @@ void testFlpWholeSong() {
         }
         SCHECK(refused);
     }
+    // A project on standard input ("-", as a decompressor gives one too big
+    // to unpack): the same chart. Its data's length is only known modulo 4 GiB
+    // (FL Studio keeps it in 32 bits), so the stream must end where it agrees -
+    // a stream cut short is refused all the same.
+    {
+        std::string file;
+        int pat = 0;
+        SCHECK(flpChartPath("-#playlist", file, pat) && file == "-" && pat == kFlpWholeSong);
+        SCHECK(std::freopen(str(base / "song.flp").c_str(), "rb", stdin) != nullptr);
+        Chart piped;
+        FlpSongStats ps;
+        std::vector<double> seen;
+        SCHECK(flpSongToChart("-", piped, err, {}, &ps, [&](double v) { seen.push_back(v); }) && ps.notes == Count(11) &&
+               piped.notes.size() == 9 && piped.playerNotes == Count(8) && piped.title == "Twenty Six");
+        SCHECK(!seen.empty() && seen.back() == 1.0);
+        const std::string whole = makeFl26Song(true);
+        for (size_t cutAt : {whole.size() - 1, whole.size() - 3, whole.size() / 2}) {
+            put(base / "cut.flp", whole.substr(0, cutAt));
+            SCHECK(std::freopen(str(base / "cut.flp").c_str(), "rb", stdin) != nullptr);
+            Chart part;
+            SCHECK(!flpSongToChart("-", part, err) && err == "an FL Studio project cut short");
+        }
+        // More data than the length says, read from a file: what follows the
+        // data is not read as events (a length short by a multiple of 4 GiB
+        // would have to match the file's size).
+        put(base / "tail.flp", whole + std::string("\xE0\x18", 2) + std::string(24, '\x01'));
+        Chart tail;
+        SCHECK(flpSongToChart(str(base / "tail.flp"), tail, err) && tail.playerNotes == Count(8) && tail.opponentNotes == Count(3));
+    }
+    // Spam: runs of one record (millions of one note at one tick) are counted
+    // as they go - whatever order the runs come in, every note counts.
+    {
+        std::string ev;
+        auto le = [](uint32_t v, int n) {
+            std::string r;
+            for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+            return r;
+        };
+        auto note = [&](uint32_t t, uint8_t pitch, uint16_t ch) {
+            std::string r(24, '\0');
+            r.replace(0, 4, le(t, 4));
+            r.replace(6, 2, le(ch, 2));
+            r.replace(8, 4, le(1, 4));
+            r[12] = char(pitch);
+            r[21] = char(100);
+            return r;
+        };
+        std::string recs;
+        for (int k = 0; k < 5000; ++k) recs += note(0, 48, 0);  // a run of 5,000
+        recs += note(0, 49, 0) + note(0, 49, 0);                // another of 2
+        for (int k = 0; k < 3; ++k) recs += note(0, 48, 0);     // the first again
+        recs += note(96, 50, 1);                                // the opponent's
+        ev += char(0x41) + le(1, 2);
+        ev += char(0xE0);
+        size_t n = recs.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += recs;
+        std::string f = "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+        put(base / "spam.flp", f);
+        Chart spam;
+        FlpSongStats ss;
+        SCHECK(flpSongToChart(str(base / "spam.flp"), spam, err, {}, &ss) && ss.noteRecords == 5006 && ss.notes == Count(5006) &&
+               spam.playerNotes == Count(5005) && spam.opponentNotes == Count(1) && spam.notes.size() == 3);
+        bool counted = spam.notes.size() == 3;
+        for (const Note& k : spam.notes)
+            counted = counted && spam.countOf(k) == Count(k.lane == 0 ? 5003 : k.lane == 1 ? 2 : 1);
+        SCHECK(counted);
+    }
     // Not a project, a project cut short, a project with no notes.
     Chart bad;
     put(base / "bad.flp", "not a project");

@@ -1056,8 +1056,8 @@ void PlayState::pause() {
     if (req_.preview) return;  // the editor's preview never leaves or stops
     App& a = app();
     const long presses = std::count_if(record_.events.begin(), record_.events.end(), [](const ReplayEvent& e) { return e.down; });
-    platform::log(TextFormat("paused at %.1f s: %ld presses, %lld hits, %lld misses", songMs_ / 1000.0, presses,
-                             session_.judged(), session_.misses));
+    platform::log(TextFormat("paused at %.1f s: %ld presses, %s hits, %s misses", songMs_ / 1000.0, presses,
+                             session_.judged().shown().c_str(), session_.misses.shown().c_str()));
     phase_ = Phase::Paused;
     pauseSel_ = 0;
     pauseScroll_ = 0;

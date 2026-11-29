@@ -114,7 +114,9 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 
 // godshand --convert <chart> <out>: any chart the game reads to .ghn, .ghc,
 // .ghb, the iutk engine's .bin or the threadripper engine's .thr, by the
-// output's extension. Prints what it did; 0 when it worked.
-int convertChartFile(const std::string& in, const std::string& out);
+// output's extension. Prints what it did; 0 when it worked. `title` (from
+// --title) names the song, for a chart with none (an FL Studio project read
+// from standard input: "-#playlist", as a decompressor gives it).
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "");
 
 }  // namespace gh

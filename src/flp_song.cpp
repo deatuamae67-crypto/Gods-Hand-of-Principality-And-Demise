@@ -12,6 +12,11 @@
 #include <map>
 #include <unordered_map>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #include "common.hpp"
 #include "flp_import.hpp"
 
@@ -28,11 +33,20 @@ std::string pathStr(const std::filesystem::path& p) {
 }
 
 FILE* openFile(const std::string& path) {
+    if (path == "-") {  // the project on standard input (from a decompressor, say)
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        return stdin;
+    }
 #ifdef _WIN32
     return _wfopen(toPath(path).wstring().c_str(), L"rb");  // names in any alphabet
 #else
     return std::fopen(path.c_str(), "rb");
 #endif
+}
+void closeFile(FILE* f) {
+    if (f && f != stdin) std::fclose(f);
 }
 
 uint16_t rd16(const unsigned char* p) { return uint16_t(p[0] | p[1] << 8); }
@@ -162,30 +176,43 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     FlpSongStats st;
     FILE* f = openFile(path);
     if (!f) { err = "cannot read " + path; return false; }
-    std::error_code fec;
-    const double fileBytes = double(std::filesystem::file_size(toPath(path), fec));
+    uint64_t fileBytes = 0;  // 0: not known (standard input)
+    if (path != "-") {
+        std::error_code fec;
+        const auto size = std::filesystem::file_size(toPath(path), fec);
+        if (!fec) fileBytes = uint64_t(size);
+    }
     Reader in(f);
     unsigned char head[14];
     if (!in.get(head, 8) || std::memcmp(head, "FLhd", 4) != 0) {
-        std::fclose(f);
+        closeFile(f);
         err = "not an FL Studio project";
         return false;
     }
     const uint32_t headLen = rd32(head + 4);
     std::vector<unsigned char> hdr(headLen);
     if (headLen < 6 || !in.get(hdr.data(), headLen)) {
-        std::fclose(f);
+        closeFile(f);
         err = "an FL Studio project cut short";
         return false;
     }
     st.ppq = std::max(1, int(rd16(hdr.data() + 4)));
     unsigned char dt[8];
     if (!in.get(dt, 8) || std::memcmp(dt, "FLdt", 4) != 0) {
-        std::fclose(f);
+        closeFile(f);
         err = "an FL Studio project without data";
         return false;
     }
-    const uint64_t dataEnd = in.pos() + rd32(dt + 4);
+    // FL Studio keeps the data's length in 32 bits: a project of more than
+    // 4 GiB (issue #36's 13 and 467 GB ones) says its length less a multiple
+    // of 4 GiB. Its data then runs to the end of the file, when the file's
+    // size agrees so, or - read from a pipe - to the end of the stream, whose
+    // length must agree the same way.
+    const uint64_t dataStart = in.pos();
+    const uint32_t dataLen32 = rd32(dt + 4);
+    uint64_t dataEnd = dataStart + dataLen32;
+    const bool toStreamEnd = fileBytes == 0;
+    if (fileBytes > dataEnd && ((fileBytes - dataStart) & 0xFFFFFFFFull) == dataLen32) dataEnd = fileBytes;
 
     std::map<int, PatternNotes> patterns;
     std::vector<Clip> clips;
@@ -195,12 +222,16 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     bool inMixer = false, havePlaylist = false;
     std::vector<unsigned char> data, chunk;
     double lastProgress = -1;
+    uint64_t lastBytes = 0;
     // Every note counts: a project that ends before the size its data says
     // (cut short while copying, say) is refused, not converted in part.
     bool cut = false;
-    while (in.pos() < dataEnd && !cut) {
+    while ((toStreamEnd || in.pos() < dataEnd) && !cut) {
         const int id = in.byte();
-        if (id < 0) { cut = true; break; }
+        if (id < 0) {
+            if (!toStreamEnd) cut = true;  // a pipe ends where its data does (checked below)
+            break;
+        }
         uint32_t value = 0;
         bool isData = false;
         uint64_t len = 0;
@@ -239,31 +270,52 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             uint64_t left = len;
             const size_t per = size_t(1) << 20;
             chunk.resize(per * kNoteBytes);
+            // A run of the same record (spam: millions of one note at one
+            // tick) is counted as it goes, and goes to the table once.
+            unsigned char runRec[kNoteBytes];
+            uint64_t run = 0;
+            auto flushRun = [&] {
+                if (!run) return;
+                const unsigned char* r = runRec;
+                NoteKey key;
+                key.time = rd32(r);
+                key.channel = rd16(r + 6);
+                key.duration = rd32(r + 8);
+                key.pitch = r[12];
+                key.porta = (r[19] & 0x10) ? 1 : 0;
+                key.velocity = r[21];
+                pn[key] += run;
+                if (key.channel < 4096) {
+                    if (channelUsed.size() <= key.channel) channelUsed.resize(size_t(key.channel) + 1, false);
+                    channelUsed[key.channel] = true;
+                }
+                run = 0;
+            };
             while (left >= kNoteBytes) {
                 const size_t n = size_t(std::min<uint64_t>(left / kNoteBytes, per));
                 if (!in.get(chunk.data(), n * kNoteBytes)) { cut = true; break; }
                 left -= uint64_t(n) * kNoteBytes;
                 for (size_t k = 0; k < n; ++k) {
                     const unsigned char* r = chunk.data() + k * kNoteBytes;
-                    NoteKey key;
-                    key.time = rd32(r);
-                    key.channel = rd16(r + 6);
-                    key.duration = rd32(r + 8);
-                    key.pitch = r[12];
-                    key.porta = (r[19] & 0x10) ? 1 : 0;
-                    key.velocity = r[21];
-                    ++pn[key];
-                    if (key.channel < 4096) {
-                        if (channelUsed.size() <= key.channel) channelUsed.resize(size_t(key.channel) + 1, false);
-                        channelUsed[key.channel] = true;
+                    if (run && std::memcmp(r, runRec, kNoteBytes) == 0) {
+                        ++run;
+                        continue;
                     }
+                    flushRun();
+                    std::memcpy(runRec, r, kNoteBytes);
+                    run = 1;
                 }
                 st.noteRecords += n;
-                if (progress && fileBytes > 0) {
-                    const double p = double(in.pos()) / fileBytes;
-                    if (p - lastProgress >= 0.01) { progress(p); lastProgress = p; }
+                if (progress) {
+                    const double p = fileBytes ? double(in.pos()) / double(fileBytes) : -double(in.pos());
+                    if (fileBytes ? p - lastProgress >= 0.01 : in.pos() - lastBytes >= (uint64_t(1) << 30)) {
+                        progress(p);
+                        lastProgress = p;
+                        lastBytes = in.pos();
+                    }
                 }
             }
+            flushRun();
             if (!cut && left && !in.skip(left)) cut = true;
             continue;
         }
@@ -322,8 +374,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             default: break;
         }
     }
-    std::fclose(f);
-    if (cut || in.pos() < dataEnd) {
+    closeFile(f);
+    if (cut || (toStreamEnd ? ((in.pos() - dataStart) & 0xFFFFFFFFull) != dataLen32 : in.pos() < dataEnd)) {
         err = "an FL Studio project cut short";
         return false;
     }
@@ -456,7 +508,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         const uint8_t sd = mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({double(s) * secMs, sd});
     }
-    if (out.title.empty()) {
+    if (out.title.empty() && path != "-") {
         std::string t = pathStr(toPath(path).filename());
         if (endsWithI(t, ".flp")) t.resize(t.size() - 4);
         out.title = t;

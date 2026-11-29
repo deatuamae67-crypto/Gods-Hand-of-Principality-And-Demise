@@ -16,6 +16,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <random>
 
 #include "app.hpp"

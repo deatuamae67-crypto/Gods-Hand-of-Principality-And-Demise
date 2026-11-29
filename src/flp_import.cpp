@@ -8,6 +8,11 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #include "common.hpp"
 
 namespace gh {
@@ -267,7 +272,16 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
 
 bool readFlpFile(const std::string& path, FlpProject& out, std::string& err) {
     std::string bytes;
-    if (!readTextFile(path, bytes)) { err = "cannot read " + path; return false; }
+    if (path == "-") {  // standard input
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        char buf[1 << 16];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, stdin)) > 0;) bytes.append(buf, n);
+    } else if (!readTextFile(path, bytes)) {
+        err = "cannot read " + path;
+        return false;
+    }
     return readFlp(bytes, out, err);
 }
 
@@ -378,7 +392,10 @@ bool flpChartPath(const std::string& chartPath, std::string& file, int& pattern)
     pattern = -1;
     const size_t hash = chartPath.rfind('#');
     std::string base = hash == std::string::npos ? chartPath : chartPath.substr(0, hash);
-    if (!endsWithI(base, ".flp") && !endsWithI(base, ".fsc")) return false;
+    // "-": a project on standard input ("-#playlist": its whole song), as a
+    // decompressor gives it - a project too big to unpack (issue #36's 467 GB one).
+    auto isFlpName = [](const std::string& b) { return b == "-" || endsWithI(b, ".flp") || endsWithI(b, ".fsc"); };
+    if (!isFlpName(base)) return false;
     if (hash != std::string::npos) {
         const std::string num = chartPath.substr(hash + 1);
         if (equalsI(num, "playlist")) {  // the whole song: every clip of the playlist, every note
@@ -388,7 +405,7 @@ bool flpChartPath(const std::string& chartPath, std::string& file, int& pattern)
         }
         if (num.empty() || !std::all_of(num.begin(), num.end(), [](char c) { return std::isdigit((unsigned char)c); })) {
             base = chartPath;  // a '#' in the file name itself
-            if (!endsWithI(base, ".flp") && !endsWithI(base, ".fsc")) return false;
+            if (!isFlpName(base)) return false;
         } else {
             pattern = std::atoi(num.c_str());
         }
