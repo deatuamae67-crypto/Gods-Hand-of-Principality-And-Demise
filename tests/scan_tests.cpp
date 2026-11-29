@@ -32,6 +32,7 @@
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
+#include "thr_writer.hpp"  // the tests' own: the game no longer makes .thr charts
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -2184,16 +2185,12 @@ void testThrCharts() {
         Chart nr;
         SCHECK(writeThrChart(str(base / "near.thr"), near, err) && loadChartFile(str(base / "near.thr"), "Normal", nr, err));
         SCHECK(std::fabs(nr.bpmAt(1600.2) - 150) < 1e-9 && std::fabs(nr.bpmAt(1600.4) - 180) < 1e-9 && std::fabs(nr.bpmAt(3000) - 180) < 1e-9);
-        // 200,000 changes: written in one pass over the tempo map (it used to
-        // be searched from its start for every section).
+        // 200,000 changes: a section each, every one read back.
         Chart many = c;
         many.tempo.clear();
         for (int i = 0; i < 200000; ++i) many.tempo.push_back({i * 10.0, i % 2 ? 151.0 : 150.0, 0});
         many.finalize(150);
-        const auto t0 = std::chrono::steady_clock::now();
         SCHECK(writeThrChart(str(base / "many.thr"), many, err));
-        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        SCHECK(secs < 5.0);
         Chart mr;
         SCHECK(loadChartFile(str(base / "many.thr"), "Normal", mr, err) && mr.tempo.size() == 200000 &&
                std::fabs(mr.bpmAt(1234567.0) - 150) < 1e-9 && std::fabs(mr.bpmAt(1234577.0) - 151) < 1e-9);
@@ -2238,9 +2235,11 @@ void testThrCharts() {
     scanSongsDir(str(base / "songs"), sc);
     const SongEntry* e = byTitle(sc, "Thr Song");
     SCHECK(e && !e->autoChart && e->chartPaths.size() == 1 && endsWith(e->chartPaths[0], ".thr"));
-    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) == 0);
+    // Read into any other format; none is made into a .thr (issue #36: read only).
+    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) != 0 &&
+           !fs::exists(base / "back.thr"));
     Chart back;
-    SCHECK(loadChartFile(str(base / "back.thr"), "Normal", back, err) && back.playerNotes == r.playerNotes && back.notes.size() == r.notes.size());
+    SCHECK(loadChartFile(str(base / "a.ghn"), "Normal", back, err) && back.playerNotes == r.playerNotes && back.notes.size() == r.notes.size());
     fs::remove_all(base);
 }
 

@@ -38,7 +38,7 @@ Charts of millions of notes load in seconds:
 A `.ghc` file holds a Psych chart in a fraction of its JSON size and loads faster. Nothing is lost: the game reads it as the chart it was made from.
 
 - **How it is built**: the song data, sections and events stay as compressed JSON. The notes become columns: times, hold lengths, lanes, stacks and note types. Each time is stored as how much the gap from the note before changed, in nanoseconds; hold lengths are stored in microseconds. Small numbers like these pack very well. The columns are compressed with deflate in blocks of 262,144 notes, and the blocks are unpacked on every core at once. Deflate and not a stronger packer: past this point a smaller file costs more time to unpack than it saves to read.
-- **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) adds a table of **counts of any size** for count charts' cells (a note counting more than a stack's 255 notes), so a `.ghc` holds any count chart whole — 2^65,536 − 1 notes included. A chart that needs no such count is still written as version 3, which older versions of the game read; versions 1 to 3 still open.
+- **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) adds a table of **counts of any size** for count charts' cells (a note counting more than a stack's 255 notes), so a `.ghc` holds any count chart whole — 2^65,536 − 1 notes included; version 5 (2.4.1) writes a count that repeats the one before as one byte (2.3.0 would read that byte as one note, so it turns version 5 away instead). Each chart is written in the lowest version that holds it — 3 with no such count, 4 with no repeated one — so older versions of the game read what they can; versions 1 to 4 still open.
 - **How much smaller**: a spam chart of 3.42 million notes went from 201.1 MB of JSON to 2.4 MB (84.6× smaller, converted in 0.31 s) and loads in 150 ms instead of 240 ms. A small chart of 1,400 notes went from 34.5 KB to 2.6 KB (13.4× smaller).
 - **Making one**:
   - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them. Each line shows how much smaller its file got.
@@ -55,7 +55,7 @@ The smallest of the game's formats, made for issue #36's "try bigits". A *bigit*
 - **Nothing is lost**: the game reads a `.ghb` as the chart it was made from, exactly as its `.ghc`.
 - **Sizes** (`.ghc` → `.ghb`): Taimuresu Overkill 54.6 KB → **35.0 KB** (15.9 MB as JSON); the spam chart of 3.42 million notes 2.41 MB → **2.08 MB** (201.1 MB as JSON).
 - **What it trades**: a model predicts slower than deflate unpacks, so the biggest charts load 0.4 to 0.8 s slower as `.ghb` than as `.ghc`.
-- **Counts of any size**: version 2 (2.3.0) keeps a count chart's cells with their counts, as `.ghc` 4 does (a chart that needs none is still written as version 1). The max-notes charts below take **2 to 3 KB** as `.ghb` for 2^65,536 − 1 notes each.
+- **Counts of any size**: version 2 (2.3.0) keeps a count chart's cells with their counts, as `.ghc` 4 does, and version 3 (2.4.1) a repeated count as one byte, as `.ghc` 5 (a chart that needs neither is still written as version 1, one with no repeated count as version 2). The max-notes charts below take **2 to 3 KB** as `.ghb` for 2^65,536 − 1 notes each.
 - **Making one**: `godshand --convert <chart> <out.ghb>` (any chart the game reads). When a song has both, the `.ghc` plays; a `.ghb` wins over a JSON of the same name.
 
 The file layout is described at the top of `src/bigit_chart.hpp`.
@@ -71,7 +71,9 @@ The [threadripper](https://github.com/buatedz/threadripper) engine's charts (bua
 - **bundles**: a `.thr` holding several charts lists each one as a difficulty (`x.thr#2` is its second);
 - `noteData` on the section's mustHit side, or the player's for `psych_v1`; note types through the same names as JSON charts (Hurt Note: a mine).
 
-Song folders list `.thr` charts, and `--convert` reads them into any other format and writes them as threadripper writes them (its "tbl" format 1, sections with Psych's fields, events where it reads them; each counted note listed, up to 2^31: a `.thr` has no counts, so a chart of more notes stays `.ghn`, `.ghc` or `.ghb`, and `--convert` says so).
+Song folders list `.thr` charts, and `--convert` reads them into any other format. God's Hand **reads `.thr` but does not make it** (issue #36, from 2.4.1): `--convert` to a `.thr` says so and writes nothing; a chart to keep is saved as `.ghn`, `.ghc`, `.ghb` or iutk `.bin`.
+
+Which of the two section layouts a file uses: threadripper's header (version 1 and the record's size) or any of Psych's fields say threadripper's; failing both, sections that start at the running note count say threadripper's too — unless each also ends where its own BPM and beats say (God's Hand's earlier layout), as in a chart of one note a millisecond.
 
 KREMK, also asked for in issue #36, could not be found anywhere; a sample file would let the game read it.
 

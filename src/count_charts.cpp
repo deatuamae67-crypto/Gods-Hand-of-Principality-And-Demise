@@ -1626,15 +1626,6 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
                     seconds());
         return 0;
     }
-    if (endsWithI(out, kThrExt)) {
-        if (!writeThrChart(out, c, err)) {
-            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s (threadripper .thr): %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(),
-                    (c.playerNotes + c.opponentNotes).shown().c_str(), Count(fileSize(out)).grouped().c_str(), seconds());
-        return 0;
-    }
     if (endsWithI(out, ".bin")) {
         if (!writeFnc1(out, c, err)) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
@@ -1644,7 +1635,10 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
                     seconds());
         return 0;
     }
-    std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb, .bin or .thr\n", out.c_str());
+    if (endsWithI(out, kThrExt))  // issue #36: threadripper's charts are read, not made
+        std::fprintf(stderr, "%s: God's Hand reads .thr charts but does not make them; write .ghn, .ghc, .ghb or .bin\n", out.c_str());
+    else
+        std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb or .bin\n", out.c_str());
     return 1;
 }
 

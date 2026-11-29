@@ -50,8 +50,5 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err);
 // The names of the charts a .thr holds (a bundle holds several; "" when
 // unnamed); empty when it is not one.
 std::vector<std::string> thrPartNames(const std::string& path);
-// The chart as .thr (deflated, filtered): each counted note listed, up to
-// 2^31 notes in all.
-bool writeThrChart(const std::string& path, const Chart& chart, std::string& err);
 
 }  // namespace gh
