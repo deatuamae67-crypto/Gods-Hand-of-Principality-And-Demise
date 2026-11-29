@@ -137,7 +137,7 @@ static void moveInUserData(const std::string& from, const std::string& to) {
 }
 
 void App::volumeKeys() {
-    if (platform::kAndroid) return;  // phones have their own volume buttons
+    if (platform::kMobile) return;  // phones have their own volume buttons
     auto hit = [&](std::initializer_list<int> keys) {
         for (int k : keys)
             if (input.pressed(k) && !state_->keyReserved(k)) return true;
@@ -273,7 +273,7 @@ void App::chooseMenuMusic() {
 }
 
 void App::toggleFullscreen() {
-    if (platform::kAndroid) return;
+    if (platform::kMobile) return;
     ToggleBorderlessWindowed();
     settings.fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
 }
@@ -397,7 +397,7 @@ int App::run(int argc, char** argv) {
 
     const bool baseGiven = !base.empty();
     if (baseGiven && base.back() != '/' && base.back() != '\\') base += '/';  // --base dir works without the slash too
-    if (platform::kAndroid) {
+    if (platform::kMobile) {  // Android: the app's storage; iOS: its Documents (the Files app shows them)
         base = platform::dataDir();
         platform::prepareDataDir(base);
         touchMode = true;
@@ -407,7 +407,7 @@ int App::run(int argc, char** argv) {
         std::string cwd = std::string(GetWorkingDirectory()) + "/";
         if (FileExists((cwd + "assets/fonts/Rajdhani-Bold.ttf").c_str())) base = cwd;
     }
-    if (!platform::kAndroid && !autoRun.enabled) {
+    if (!platform::kMobile && !autoRun.enabled) {
         // An update downloaded last time takes its place before anything is
         // loaded; a new program then starts at once (updater.hpp).
         const update::Applied ap = update::applyPending(base);
@@ -427,7 +427,7 @@ int App::run(int argc, char** argv) {
         return us.stage == update::Stage::Failed ? 1 : 0;
     }
     userDir = base;
-    if (!platform::kAndroid && !baseGiven && !FileExists((base + "portable.txt").c_str())) {
+    if (!platform::kMobile && !baseGiven && !FileExists((base + "portable.txt").c_str())) {
         const std::string u = platform::userDir();
         std::error_code ec;
         if (!u.empty() && (std::filesystem::create_directories(std::filesystem::path(std::u8string(u.begin(), u.end())), ec), !ec ||
@@ -483,19 +483,20 @@ int App::run(int argc, char** argv) {
         return 0;
     }
 
-    unsigned flags = platform::kAndroid ? 0u : (FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    // iOS: the screen's own pixels (SDL's high-DPI drawable).
+    unsigned flags = platform::kAndroid ? 0u : platform::kIOS ? unsigned(FLAG_WINDOW_HIGHDPI) : (FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     if (settings.vsync) flags |= FLAG_VSYNC_HINT;
     SetConfigFlags(flags);
     SetTraceLogLevel(LOG_WARNING);
     device::beforeWindow();  // a laptop's fast graphics card, before the OpenGL context exists
     // Android: the whole screen, whatever its size.
-    InitWindow(platform::kAndroid ? 0 : std::max(320, winW_), platform::kAndroid ? 0 : std::max(180, winH_),
+    InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
                "God's Hand of Principality and Demise");
     platform::afterWindowInit();
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
     device::startGame(frameBudget());    // the system told a game runs (game scheduling, GameMode, performance hints)
     SetExitKey(KEY_NULL);
-    if (!platform::kAndroid) {
+    if (!platform::kMobile) {
         SetWindowMinSize(640, 360);
         if (settings.fullscreen && !autoRun.enabled) ToggleBorderlessWindowed();
     }
@@ -660,7 +661,7 @@ int App::run(int argc, char** argv) {
     gfx::shutdown();
     CloseAudioDevice();
     CloseWindow();
-    if (restartAfterQuit && !platform::kAndroid) {
+    if (restartAfterQuit && !platform::kMobile) {
         // UPDATE on the main menu: the game starts again, and that start puts the update in place.
         const std::string exe = currentExePath();
         relaunch(exe.empty() ? base + update::exeName() : exe, commandLine);
@@ -1097,11 +1098,11 @@ bool App::wantsRender() const { return renderCli; }  // Render Mode itself is Pl
 bool App::startRender(const std::string& title, const std::string& diff) {
     if (renderer.active()) return true;
     renderTried_ = true;
-    if (!ffmpegProbed_ && !platform::kAndroid) {  // Android uses the phone's own encoders
+    if (!ffmpegProbed_ && !platform::kMobile) {  // Android uses the phone's own encoders; iOS runs no ffmpeg
         ffmpegPath_ = findProgram(base, "ffmpeg", "-version");
         ffmpegProbed_ = true;
     }
-    if (ffmpegPath_.empty() && !platform::kAndroid) {
+    if (ffmpegPath_.empty() && !platform::kMobile) {
         notify("Rendering mode needs ffmpeg: put ffmpeg next to the game, or install it", 10.0);
         return false;
     }

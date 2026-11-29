@@ -17,11 +17,23 @@ constexpr bool kAndroid =
 #else
     false;
 #endif
+// iPhone and iPad (GH_IOS: CMake's iOS build).
+constexpr bool kIOS =
+#if defined(GH_IOS)
+    true;
+#else
+    false;
+#endif
+// A phone or tablet: the game owns the whole screen, has no window to move,
+// runs no other programs and keeps its files in the app's own folder.
+constexpr bool kMobile = kAndroid || kIOS;
 
 // The system the game was built for, as people call it.
 constexpr const char* kName =
 #if defined(__ANDROID__)
     "Android";
+#elif defined(GH_IOS)
+    "iOS";
 #elif defined(_WIN32) && defined(GH_WINDOWS_LEGACY)
     "Windows Legacy";  // the Vista/7 and OpenGL 2.1 build
 #elif defined(_WIN32)

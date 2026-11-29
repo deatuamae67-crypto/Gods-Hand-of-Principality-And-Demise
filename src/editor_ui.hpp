@@ -139,7 +139,7 @@ struct Ui {
             numText.clear();
             used = true;
             // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
+            if (platform::kMobile && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
         }
         if (askId == id) {
             std::string t;
@@ -203,7 +203,7 @@ struct Ui {
             focus = id;
             used = true;
             // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
+            if (platform::kMobile && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
         }
         if (askId == id) {
             std::string t;

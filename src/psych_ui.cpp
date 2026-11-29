@@ -872,7 +872,7 @@ std::vector<PsychFolder> findPsychFolders(const std::string& gameBase) {
     std::deque<Item> todo;
     todo.push_back({base / "mods", 4});  // engine builds installed as mod packs
     todo.push_back({base, 3});            // unpacked inside the game's folder
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(GH_IOS)
     const fs::path game = fs::weakly_canonical(base, ec);
     if (!ec && game.has_parent_path() && game.parent_path() != game.root_path()) todo.push_back({game.parent_path(), 2});  // or next to it
 #endif

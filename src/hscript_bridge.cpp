@@ -1208,7 +1208,7 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             if (m == "time") return Value(now);
             if (m == "cpuTime") return Value(double(std::clock()) / CLOCKS_PER_SEC);
-            if (m == "systemName") return Value(std::string(platform::kAndroid ? "Android" : "Linux"));
+            if (m == "systemName") return Value(std::string(platform::kAndroid ? "Android" : platform::kIOS ? "iOS" : "Linux"));
             if (m == "getEnv") return Value();
             if (m == "sleep") return Value();
             return Value();

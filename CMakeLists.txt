@@ -13,7 +13,16 @@ option(GH_BUILD_GAME "Build the game executable (needs raylib)" ON)
 # included, and graphics cards with OpenGL 2.1 only (Intel GMA / HD 2000-3000,
 # DirectX 9/10 cards). The shaders are translated to GLSL 1.20 for it.
 option(GH_WINDOWS_LEGACY "Build for Windows Vista/7 and OpenGL 2.1 graphics cards" OFF)
-if(ANDROID)
+# iPhone and iPad (issue #36): cmake -G Xcode -DCMAKE_SYSTEM_NAME=iOS (see the
+# iOS job in .github/workflows/build.yml). raylib draws through SDL with
+# OpenGL ES 2; the game is an app bundle, its files in the app's Documents.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(GH_IOS ON)
+  add_compile_definitions(GH_IOS=1)
+  enable_language(OBJC)
+  enable_language(OBJCXX)
+endif()
+if(ANDROID OR GH_IOS)
   # Android (NDK toolchain): the game is libgodshand.so inside an APK, see android/.
   option(GH_BUILD_TESTS "Build the headless test executable" OFF)
 else()
@@ -55,6 +64,9 @@ add_library(gh_lua STATIC ${GH_LUA_SOURCES})
 target_include_directories(gh_lua PUBLIC ${lua_SOURCE_DIR})
 # Names may use any UTF-8 letter, as in Psych's LuaJIT (mods have "äniName").
 target_compile_definitions(gh_lua PRIVATE LUA_UCID)
+if(GH_IOS)
+  target_compile_definitions(gh_lua PRIVATE LUA_USE_IOS)  # os.execute: iOS has no system()
+endif()
 if(MSVC)
   target_compile_options(gh_lua PRIVATE /TP /W0)
   target_compile_definitions(gh_lua PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -230,6 +242,27 @@ if(GH_BUILD_GAME)
   set(CUSTOMIZE_BUILD OFF CACHE BOOL "" FORCE)
   if(ANDROID)
     set(PLATFORM "Android" CACHE STRING "" FORCE)  # raylib's NativeActivity + OpenGL ES 2 backend
+  elseif(GH_IOS)
+    # SDL2, built here as a static library, gives raylib the window, the
+    # touches, the keyboard and an OpenGL ES 2 context on UIKit.
+    FetchContent_Declare(SDL2
+      GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+      GIT_TAG release-2.30.9
+      GIT_SHALLOW TRUE)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+    set(SDL2_DISABLE_UNINSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(SDL2)
+    if(NOT TARGET SDL2::SDL2)
+      add_library(SDL2::SDL2 ALIAS SDL2-static)
+    endif()
+    # raylib asks find_package for SDL2: it is the one just built.
+    file(WRITE ${CMAKE_BINARY_DIR}/sdl2-built-here/SDL2Config.cmake "set(SDL2_FOUND TRUE)\n")
+    set(SDL2_DIR ${CMAKE_BINARY_DIR}/sdl2-built-here CACHE PATH "" FORCE)
+    set(PLATFORM "SDL" CACHE STRING "" FORCE)
+    set(OPENGL_VERSION "ES 2.0" CACHE STRING "" FORCE)
   elseif(WIN32 AND GH_WINDOWS_LEGACY)
     set(OPENGL_VERSION "2.1" CACHE STRING "" FORCE)  # raylib's OpenGL 2.1 backend
   endif()
@@ -343,6 +376,30 @@ if(GH_BUILD_GAME)
     endif()
   endif()
 
+  if(GH_IOS)
+    # iOS: the window is the whole screen, whatever size raylib asks for, and
+    # raylib works in its pixels (the drawable's). Applied once, in raylib's own source.
+    set(gh_sdl ${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_sdl.c)
+    file(READ ${gh_sdl} gh_src)
+    if(NOT gh_src MATCHES "GhIosScreenPixels")
+      string(REPLACE "        CORE.Window.ready = true;\n"
+        "        CORE.Window.ready = true;\n#if defined(__IPHONEOS__)\n        {   // GhIosScreenPixels (God's Hand): the screen, in pixels\n            int gw = 0, gh = 0;\n            SDL_GL_GetDrawableSize(platform.window, &gw, &gh);\n            if ((gw > 0) && (gh > 0)) { CORE.Window.screen.width = gw; CORE.Window.screen.height = gh; }\n        }\n#endif\n"
+        gh_src "${gh_src}")
+      string(REPLACE "                        const int width = event.window.data1;\n                        const int height = event.window.data2;\n"
+        "                        int width = event.window.data1;\n                        int height = event.window.data2;\n#if defined(__IPHONEOS__)\n                        SDL_GL_GetDrawableSize(platform.window, &width, &height);  // GhIosScreenPixels\n#endif\n"
+        gh_src "${gh_src}")
+      string(REGEX MATCHALL "GhIosScreenPixels" gh_marks "${gh_src}")
+      list(LENGTH gh_marks gh_count)
+      if(NOT gh_count EQUAL 2)
+        message(FATAL_ERROR "Could not patch ${gh_sdl} (raylib 5.5 expected)")
+      endif()
+      file(WRITE ${gh_sdl} "${gh_src}")
+      message(STATUS "Patched raylib's rcore_desktop_sdl.c: the iOS screen in pixels")
+    endif()
+    # miniaudio's iOS audio session is Objective-C: raudio.c is compiled as such.
+    set_source_files_properties(${raylib_SOURCE_DIR}/src/raudio.c TARGET_DIRECTORY raylib PROPERTIES LANGUAGE OBJC)
+  endif()
+
   set(GH_GAME_SOURCES
     src/main.cpp
     src/app.cpp
@@ -391,6 +448,32 @@ if(GH_BUILD_GAME)
     target_include_directories(godshand PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
     target_link_libraries(godshand PRIVATE gh_core raylib android log EGL GLESv2 OpenSLES mediandk m)
     target_link_options(godshand PRIVATE -u ANativeActivity_onCreate -Wl,--no-undefined -Wl,-z,max-page-size=16384)
+  elseif(GH_IOS)
+    # The app bundle: SDL2main starts UIKit and calls the game's main (SDL_main).
+    set(GH_IOS_ICONS ${CMAKE_SOURCE_DIR}/ios/icons/AppIcon60x60@2x.png ${CMAKE_SOURCE_DIR}/ios/icons/AppIcon60x60@3x.png
+                     ${CMAKE_SOURCE_DIR}/ios/icons/AppIcon76x76@2x~ipad.png ${CMAKE_SOURCE_DIR}/ios/icons/AppIcon83.5x83.5@2x~ipad.png)
+    add_executable(godshand MACOSX_BUNDLE ${GH_GAME_SOURCES} src/platform_ios.mm)
+    set_source_files_properties(src/platform_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+      set(GH_IOS_PLATFORM "iPhoneSimulator")
+    else()
+      set(GH_IOS_PLATFORM "iPhoneOS")
+    endif()
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+      set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
+    endif()
+    configure_file(${CMAKE_SOURCE_DIR}/ios/Info.plist.in ${CMAKE_BINARY_DIR}/ios-Info.plist @ONLY)
+    set_target_properties(godshand PROPERTIES
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_BINARY_DIR}/ios-Info.plist
+      XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.deatuamae67.godshand"
+      XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+      XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+      XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
+      XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "")
+    target_link_libraries(godshand PRIVATE SDL2::SDL2main SDL2::SDL2
+      "-framework Foundation" "-framework UIKit" "-framework OpenGLES" "-framework QuartzCore" "-framework CoreGraphics"
+      "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreMotion" "-framework GameController"
+      "-framework CoreHaptics" "-framework Metal" "-framework UniformTypeIdentifiers")
   else()
     add_executable(godshand WIN32 ${GH_GAME_SOURCES})
   endif()
@@ -437,7 +520,7 @@ if(GH_BUILD_GAME)
   if(MINGW)
     target_link_options(godshand PRIVATE -static -static-libgcc -static-libstdc++)
   endif()
-  if(APPLE)
+  if(APPLE AND NOT GH_IOS)
     target_link_libraries(godshand PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL" "-framework CoreFoundation")
     # A game for macOS (Game Mode): the Info.plist inside the program itself.
     target_link_options(godshand PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/cmake/Info.plist")
@@ -449,8 +532,18 @@ if(GH_BUILD_GAME)
     target_link_libraries(godshand PRIVATE shell32 ole32 comdlg32 opengl32 advapi32 urlmon wininet)  # the folder and file dialogs; the processor's name (psapi and pdh are looked up); downloads without curl
   endif()
 
+  # iOS: the game's files inside the app; copied into Documents at the first start.
+  if(GH_IOS)
+    add_custom_command(TARGET godshand POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_BUNDLE_CONTENT_DIR:godshand>/assets
+      COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/songs $<TARGET_BUNDLE_CONTENT_DIR:godshand>/songs
+      COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/licenses $<TARGET_BUNDLE_CONTENT_DIR:godshand>/licenses
+      COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/LICENSE $<TARGET_BUNDLE_CONTENT_DIR:godshand>/LICENSE
+      COMMAND ${CMAKE_COMMAND} -E copy ${GH_IOS_ICONS} $<TARGET_BUNDLE_CONTENT_DIR:godshand>/)
+  endif()
+
   # Runtime layout next to the executable: assets/, songs/, mods/
-  if(NOT ANDROID)
+  if(NOT ANDROID AND NOT GH_IOS)
     add_custom_command(TARGET godshand POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:godshand>/assets
       COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/songs $<TARGET_FILE_DIR:godshand>/songs

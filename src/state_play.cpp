@@ -236,7 +236,7 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Dead) { updateDead(); return; }
     // Psych's Auto Pause: the song pauses when the window loses focus (Android
     // pauses on its own when the app goes to the background).
-    if (a.settings.autoPause && !req_.preview && phase_ == Phase::Playing && !rendering_ && !a.autoRun.enabled && !platform::kAndroid &&
+    if (a.settings.autoPause && !req_.preview && phase_ == Phase::Playing && !rendering_ && !a.autoRun.enabled && !platform::kMobile &&
         IsWindowReady() && !IsWindowFocused()) {
         if (!(scripts_ && scripts_->callStops("onPause"))) {
             pause();

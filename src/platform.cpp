@@ -601,6 +601,10 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
     return ok;
 }
 
+#elif defined(GH_IOS)
+
+// iPhone and iPad: platform_ios.mm (UIKit, Foundation).
+
 #else  // desktop
 
 bool touchFirst() { return false; }

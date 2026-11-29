@@ -18,7 +18,7 @@
 #include <shlobj.h>
 #include <algorithm>
 #include <cwchar>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(GH_IOS)
 #include <cctype>
 #include <cstdio>
 #endif
@@ -105,7 +105,9 @@ std::vector<std::string> pickFilesNative(const std::string& title, const std::st
     }
     return out;
 }
-#elif defined(__ANDROID__)
+#elif defined(__ANDROID__) || defined(GH_IOS)
+// Android picks through its own activity (platform.cpp); an iPhone or iPad
+// has no dialog here: the game's files are in the Files app instead.
 std::string pickFolderNative(const std::string&) { return {}; }
 std::vector<std::string> pickFilesNative(const std::string&, const std::string&) { return {}; }
 #else

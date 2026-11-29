@@ -230,7 +230,7 @@ std::map<std::string, KeptTexture>& keptTextures() {
 
 // How much stays uploaded between songs: a phone shares its memory with the
 // graphics, so less there.
-size_t keptBudget() { return platform::kAndroid ? (size_t(640) << 20) : (size_t(2048) << 20); }
+size_t keptBudget() { return platform::kMobile ? (size_t(640) << 20) : (size_t(2048) << 20); }
 
 size_t texBytes(const Texture2D& t) { return size_t(std::max(0, t.width)) * size_t(std::max(0, t.height)) * 4; }
 

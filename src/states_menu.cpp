@@ -289,9 +289,8 @@ struct MainEntry {
 };
 std::vector<MainEntry> mainItems() {
     const Settings& s = app().settings;
-    std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"},
-                                {MainItem::Freeplay, "FREEPLAY", "freeplay"},
-                                {MainItem::Render, "RENDER MODE", ""}};
+    std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"}};
+    if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
     if (s.autoChart) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});
     if (s.jsonMerging) v.push_back({MainItem::JsonMerge, "JSON MERGING", ""});
     bool packsChanged;
@@ -351,7 +350,7 @@ public:
                     case MainItem::JsonMerge: a.change(makeJsonMerge()); break;
                     case MainItem::ModPacks: a.change(makeModPacks()); break;
                     case MainItem::Update:
-                        if (platform::kAndroid) {
+                        if (platform::kMobile) {
                             // The browser downloads the new APK; it installs from there.
                             a.notify(platform::openUrl(a.updater.status().url)
                                          ? "The download opens in the browser: install the new version from there."
@@ -698,7 +697,7 @@ public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
         if (!modsOpen_) t.keys = {{"SEARCH", KEY_F}, {"MODIFIERS", KEY_TAB}, {"MOD PACKS", KEY_M}, {"CHART EDITOR", KEY_SEVEN}, {"RESCAN", KEY_R}};
-        if (!modsOpen_ && platform::kAndroid) t.keys.insert(t.keys.begin() + 3, {"IMPORT ZIP", KEY_I});
+        if (!modsOpen_ && platform::kMobile) t.keys.insert(t.keys.begin() + 3, {"IMPORT ZIP", KEY_I});
         return t;
     }
     // While typing a search, the volume keys and the other letters type.
@@ -746,7 +745,7 @@ public:
         }
         if (!modsOpen_ && (in.pressed(KEY_F) || in.pressed(KEY_SLASH))) {
             sfxPlay(Sfx::Scroll);
-            if (platform::kAndroid && platform::askText("Search songs", query_)) askingText_ = true;
+            if (platform::kMobile && platform::askText("Search songs", query_)) askingText_ = true;
             else typing_ = true;
             return;
         }
@@ -799,7 +798,7 @@ public:
         }
         if (in.pressed(KEY_TAB)) { modsOpen_ = true; sfxPlay(Sfx::Scroll); }
         // Android: mod zips picked in the system file browser are copied to mods/.
-        if (platform::kAndroid && in.pressed(KEY_I) && !importing_) {
+        if (platform::kMobile && in.pressed(KEY_I) && !importing_) {
             importing_ = platform::pickModZips();
             note(importing_ ? "Pick one or more mod .zip files" : "The file picker is not available");
         }
