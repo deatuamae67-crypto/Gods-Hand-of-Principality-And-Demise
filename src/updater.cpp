@@ -101,6 +101,8 @@ std::string assetName() {
     return "GodsHand-windows-arm64.zip";
 #elif defined(_WIN64)
     return "GodsHand-windows-x64.zip";
+#elif defined(GH_IOS)
+    return "GodsHand-ios.ipa";
 #elif defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
     return "GodsHand-macos-arm64.zip";
 #elif defined(__APPLE__) && defined(__x86_64__)

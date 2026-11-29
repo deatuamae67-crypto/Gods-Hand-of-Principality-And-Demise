@@ -188,9 +188,60 @@ jobs:
           name: android-emulator-screenshots
           path: android-shots
 
+  ios:
+    name: Build ios
+    needs: tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app (iPhone and iPad) and the simulator's
+        run: |
+          set -e
+          # The phone's app, unsigned: sideloading (AltStore, Sideloadly...) signs it with the player's own Apple ID.
+          cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos
+          cmake --build build-ios --config Release --target godshand -- -quiet CODE_SIGNING_ALLOWED=NO
+          app="$(find build-ios -type d -name 'godshand.app' -path '*Release-iphoneos*' | head -1)"
+          test -n "$app" && test -x "$app/godshand" && test -f "$app/assets/fonts/Rajdhani-Bold.ttf"
+          mkdir -p Payload && cp -R "$app" Payload/
+          zip -qry GodsHand-ios.ipa Payload
+          ls -la GodsHand-ios.ipa
+          # The simulator's, to see it start.
+          cmake -S . -B build-sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphonesimulator
+          cmake --build build-sim --config Release --target godshand -- -quiet CODE_SIGNING_ALLOWED=NO
+      - name: Start it on an iPhone simulator
+        run: |
+          set -e
+          app="$(find build-sim -type d -name 'godshand.app' -path '*Release-iphonesimulator*' | head -1)"
+          codesign --force --sign - --timestamp=none "$app"
+          dev="$(xcrun simctl list devices available -j | python3 -c 'import json, sys
+          d = json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
+          xcrun simctl boot "$dev"
+          xcrun simctl bootstatus "$dev" -b
+          xcrun simctl install "$dev" "$app"
+          xcrun simctl launch "$dev" io.github.deatuamae67.godshand
+          sleep 30
+          mkdir -p ios-shots
+          xcrun simctl io "$dev" screenshot ios-shots/title.png
+          xcrun simctl spawn "$dev" log show --last 2m --predicate 'process == "godshand"' > ios-shots/log.txt 2>&1 || true
+          tail -40 ios-shots/log.txt
+          # Still running after 30 seconds: it started.
+          xcrun simctl spawn "$dev" launchctl list | grep -q io.github.deatuamae67.godshand
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodsHand-ios
+          path: GodsHand-ios.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshots
+          path: ios-shots
+
   release:
     name: Publish downloads
-    needs: [tests, build, android, android-test]
+    needs: [tests, build, android, android-test, ios]
     # Publish whatever platforms built, so one unavailable runner does not hold
     # back the other downloads. A run cancelled by a newer push publishes
     # nothing: the newer run does.
@@ -221,7 +272,7 @@ jobs:
           shopt -s nullglob
           # Patterns, so a platform that did not build is simply left out (nullglob).
           files=()
-          for f in artifacts/*.zip artifacts/*.apk; do
+          for f in artifacts/*.zip artifacts/*.apk artifacts/*.ipa; do
             [ "$(basename "$f")" = GodsHand-complete-source.zip ] || files+=("$f")
           done
           if [ ${#files[@]} -eq 0 ]; then echo "No packages were built."; exit 1; fi
@@ -254,6 +305,7 @@ jobs:
           | `GodsHand-macos-arm64.zip` | macOS (Apple Silicon) | Extract; the first time, right-click `godshand` > Open |
           | `GodsHand-macos-x64.zip` | macOS (Intel Macs) | Extract; the first time, right-click `godshand` > Open |
           | `GodsHand-android.apk` | Android 7+ | Open it on the phone and allow installing from this source |
+          | `GodsHand-ios.ipa` | iPhone and iPad (iOS/iPadOS 14+) | Install it with a sideloading app (AltStore, Sideloadly...); mods go in Files > God's Hand |
 
           Mod packs: Freeplay > MOD PACKS in the game, or the [`mods`](https://github.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/tag/mods) release. Not all of the mods are by deatuamae67-crypto: some are, and the others belong to their original creators.
 
