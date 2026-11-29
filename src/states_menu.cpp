@@ -18,6 +18,7 @@
 #include "i18n.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
+#include "pulseforge_ui.hpp"
 #include "raylib.h"
 #include "song_icons.hpp"
 #include "video.hpp"
@@ -48,6 +49,11 @@ Color diffColor(const std::string& d) {
 
 void hints(const char* s) {
     if (app().touchMode) return;  // the on-screen buttons speak for themselves
+    if (pf::on()) {
+        DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, pf::palette().header);
+        pf::text(s, gfx::W / 2, gfx::H - 26, 1.3f, pf::palette().muted, Align::Center);
+        return;
+    }
     DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
     gfx::text(FontId::Ui, s, gfx::W / 2, gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
 }
@@ -151,6 +157,10 @@ public:
             drawPsych();
             return;
         }
+        if (pf::on()) {
+            drawPulseForge();
+            return;
+        }
         App& a = app();
         const double now = a.now;
         const float pulse = menuPulse();
@@ -180,6 +190,28 @@ public:
     }
 
 private:
+    // PulseForge's look: its boot panel - the game's name big, what it is
+    // under it, the lights running along, "PRESS ENTER" blinking.
+    void drawPulseForge() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette p = pf::palette();
+        gfx::beginCanvas();
+        pf::background(now);
+        pf::title("SYSTEM BOOT");
+        pf::hint(a.touchMode ? "TAP begin" : "ENTER begin   ESC quit   F11 fullscreen");
+        pf::volume();
+        pf::bigPanel({190, 196, 900, 300}, "GOD'S HAND", "OF PRINCIPALITY AND DEMISE", now);
+        const float blink = leaving_ ? (std::fmod(float(now) * 12.0f, 2.0f) < 1.0f ? 1.0f : 0.25f)
+                                     : 0.55f + 0.45f * std::sin(float(now) * 3.5f);
+        pf::text(a.touchMode ? "TAP TO BEGIN" : "PRESS ENTER TO BEGIN", 245, 380, 1.6f, gfx::fade(leaving_ ? p.title : p.accent, blink));
+        pf::text("A rhythm duel  -  v" GH_VERSION, 245, 412, 1.1f, p.muted);
+        if (!a.mixer.audioOk()) pf::statusBar("No audio device found - the game will run silently", pf::kBad);
+        else pf::statusBar("God's Hand Engine v" GH_VERSION "  //  " + std::string(platform::kName) + "  //  PulseForge style", pf::kGood);
+        if (flash_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(p.title, flash_ * 0.35f));
+        gfx::endCanvas();
+    }
+
     // Psych's TitleState: the bumping logo (logoBumpin, at -150, -100), GF
     // dancing (gfDanceTitle, at 512, 40: left and right on alternate beats)
     // and "Press Enter to Begin" (titleEnter, at 100, 576), its colour
@@ -357,6 +389,10 @@ public:
             drawPsych();
             return;
         }
+        if (pf::on()) {
+            drawPulseForge();
+            return;
+        }
         App& a = app();
         const double now = a.now;
         const float pulse = menuPulse();
@@ -393,6 +429,32 @@ public:
     }
 
 private:
+    // PulseForge's main menu: its list of what to do, in its panel.
+    void drawPulseForge() {
+        App& a = app();
+        const double now = a.now;
+        gfx::beginCanvas();
+        pf::background(now);
+        pf::title("MAIN MENU");
+        pf::hint("UP/DOWN select   ENTER accept   7 editors   ESC back   v" GH_VERSION);
+        pf::volume();
+        std::vector<std::string> rows;
+        for (const MainEntry& e : items_) rows.push_back(std::string(i18n::trText(e.label)));
+        pf::panel({150, 118, 980, 540});
+        const float since = float(now - chosenAt_);
+        pf::list(rows, a.mainSel, {150, 118, 980, 540}, 40, 1.45f, now, pf::kAccent,
+                 chosen_ >= 0 ? std::max(0.0f, 1.0f - since * 3.0f) : 1.0f, chosen_ >= 0);
+        const update::Status us = a.updater.status();
+        std::string bar = a.library.report();
+        Color c = pf::kGood;
+        if (us.stage == update::Stage::Downloading) bar = "Downloading " + us.version + ": " + std::to_string(int(us.progress * 100)) + "%";
+        else if (us.stage == update::Stage::Verifying) bar = "Checking " + us.version + "...";
+        else if (us.stage == update::Stage::Ready) bar = us.version + " ready: UPDATE";
+        else c = pf::palette().muted;
+        pf::statusBar(bar, c);
+        gfx::endCanvas();
+    }
+
     // Psych 0.7's MainMenuState (JS Engine's, which keeps every item in the
     // list): items 140 pixels apart from 108 - (n - 4) x 80, centred, and a
     // camera that follows the chosen one, the picture behind at a tenth of its
@@ -493,6 +555,10 @@ public:
             drawPsych();
             return;
         }
+        if (pf::on()) {
+            drawPulseForge();
+            return;
+        }
         App& a = app();
         const double now = a.now;
         static const char* diffs[3] = {"Easy", "Normal", "Hard"};
@@ -528,6 +594,48 @@ public:
     }
 
 private:
+    // PulseForge's story mode: the week as a row of its campaign grid, its
+    // tracks, the difficulty between arrows and the week's score.
+    void drawPulseForge() {
+        App& a = app();
+        const double now = a.now;
+        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
+        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
+        const pf::Palette p = pf::palette();
+        gfx::beginCanvas();
+        pf::background(now);
+        pf::surface(pf::Surface::Story, now);
+        pf::title("STORY MODE");
+        pf::hint("LEFT/RIGHT difficulty   ENTER start the week   ESC back");
+        pf::volume();
+        pf::panel({150, 118, 980, 540});
+        pf::list({std::string(i18n::trText("WEEK 1")) + "  //  " + std::string(i18n::trText("THE BIG SHOW"))}, 0, {150, 118, 980, 60}, 40,
+                 1.45f, now, pf::kAccent, 1.0f, go_);
+        pf::text("TRACKS", 210, 200, 1.15f, p.muted);
+        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
+        for (int i = 0; i < 3; ++i) pf::text(tracks[i], 230, 232.0f + float(i) * 34, 1.45f, p.text);
+        pf::text("DIFFICULTY", 210, 370, 1.15f, p.muted);
+        const float bob = std::sin(float(now) * 4.0f) * 3.0f;
+        const std::string dn = pf::upper(i18n::trText(d));
+        {
+            i18n::Untranslated already;
+            pf::text("<  " + dn + "  >", 230 + bob, 402, 2.0f, diffColor(d));
+        }
+        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
+        pf::text(best ? ("WEEK SCORE: " + fmtThousands(best->score)) : std::string("WEEK SCORE: -"), 210, 470, 1.45f, p.accent);
+        // The week's three, small, at the right of the panel.
+        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
+        const double bt = lastBeatTime();
+        for (int i = 0; i < 3; ++i) {
+            CharacterState c;
+            c.id = ids[i];
+            c.beatAt = bt;
+            drawCharacter(c, {720.0f + float(i) * 140.0f, 560}, 0.34f, now, false);
+        }
+        pf::statusBar(std::string("Week 1  //  ") + std::string(i18n::trText(d)) + "  //  3 tracks", pf::kGood);
+        gfx::endCanvas();
+    }
+
     // Psych's StoryMenuState: a black bar with the week's score and title,
     // the yellow band (0xF9CF51) with the week's characters, the week under
     // it, the difficulty between its arrows on the right, and the tracks in
@@ -782,8 +890,15 @@ public:
         gfx::beginCanvas();
         const int n = int(list_.size());
         const bool psych = pm::on();
+        const bool forge = !psych && pf::on();
         if (psych) drawPsychList();
+        else if (forge) drawForgeList();
         else drawList();
+        if (forge) {
+            drawForgeOverlays();
+            gfx::endCanvas();
+            return;
+        }
         if (a.library.customCount() == 0) {
             const std::string tip = a.touchMode
                 ? "Tip: get mods in MOD PACKS, or copy them to " + platform::displayPath(a.base + "mods") + " and tap RESCAN"
@@ -831,6 +946,80 @@ public:
     }
 
 private:
+    // PulseForge's Freeplay ("SONG NETWORK"): the songs as rows of its cyan
+    // list - the title, the difficulty on the chosen one, the mod it comes
+    // from - and along the bottom the search, the place in the list, the
+    // best score and the modifiers.
+    void drawForgeList() {
+        App& a = app();
+        const double now = a.now;
+        const Color acc = pf::kFreeplayAccent;
+        pf::background(now, acc);
+        pf::surface(pf::Surface::Freeplay, now, acc);
+        const bool render = a.songListMode == App::SongListMode::Render;
+        const bool autoc = a.songListMode == App::SongListMode::AutoChart;
+        pf::title(render ? "RENDER MODE" : autoc ? "AUTOCHART" : "FREEPLAY", acc);
+        pf::volume(acc);
+        const int n = int(list_.size());
+        const std::string diff = n > 0 && !diffsOf(list_[size_t(a.freeplaySel)]).empty()
+                                     ? std::string(i18n::trText(diffsOf(list_[size_t(a.freeplaySel)])[size_t(diffIndex())]))
+                                     : std::string();
+        pf::panel({150, 118, 980, 546}, acc);
+        pf::list(n, [&](int i) {
+            const SongEntry* e = list_[size_t(i)];
+            std::string r = e->title;
+            if (i == a.freeplaySel && !diff.empty()) r += "  < " + diff + " >";
+            if (!e->builtin && !e->subtitle.empty()) r += "  //  " + e->subtitle;
+            return r;
+        }, a.freeplaySel, {150, 118, 980, 546}, 30, 1.15f, now, acc);
+    }
+    // Under and over PulseForge's list: the keys, the bottom line, the tip,
+    // a note, and the mod packs window.
+    void drawForgeOverlays() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette p = pf::palette(pf::kFreeplayAccent);
+        const int n = int(list_.size());
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : "ENTER play";
+        if (!a.touchMode)
+            pf::hint(typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
+                             : std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 editor   M mod packs   R rescan   ESC back");
+        std::string bar = std::string(i18n::tr("SEARCH")) + ": " + (query_.empty() && !typing_ ? std::string("<all>") : query_) +
+                          (typing_ && std::fmod(now, 1.0) < 0.5 ? "_" : "");
+        Color barColor = pf::kGood;
+        if (n == 0) {
+            bar += "  //  " + std::string(i18n::tr("no songs"));
+            barColor = pf::kBad;
+        } else {
+            const SongEntry* e = list_[size_t(a.freeplaySel)];
+            bar += TextFormat("  //  %d/%d", a.freeplaySel + 1, n);
+            if (!diffsOf(e).empty()) {
+                const std::string d = diffsOf(e)[size_t(diffIndex())];
+                const ScoreEntry* best = a.scores.get(Scores::key(scoreId(e), d));
+                bar += "  //  " + (best ? std::string(i18n::tr("BEST")) + " " + fmtThousands(best->score) + "  " +
+                                              TextFormat("%.2f%%", best->acc * 100.0) + "  " + best->rank
+                                        : std::string(i18n::tr("No record yet")));
+            }
+            const Modifiers& m = a.mods;
+            if (m.rate != 1.0) bar += TextFormat("  //  %.2fx", m.rate);
+            if (m.botplay) bar += "  " + std::string(i18n::tr("Botplay"));
+            if (m.practice) bar += "  " + std::string(i18n::tr("Practice"));
+        }
+        {
+            i18n::Untranslated already;
+            pf::statusBar(pf::fit(bar, 1.45f, gfx::W - 84), barColor);
+        }
+        if (a.library.customCount() == 0) {
+            const std::string tip = a.touchMode
+                ? "Tip: get mods in MOD PACKS, or copy them to " + platform::displayPath(a.base + "mods") + " and tap RESCAN"
+                : std::string("Tip: drop FNF / Psych Engine songs into the 'songs' or 'mods' folder, then press R");
+            pf::text(tip, 170, 640, 1.0f, p.muted);
+        }
+        if (!note_.empty() && a.now - noteAt_ < 4.0)
+            pf::text(note_, 170, 620, 1.2f, gfx::fade(p.accent, float(std::min(1.0, 4.0 - (a.now - noteAt_)))));
+        if (modsOpen_) drawMods();
+    }
+
     // Psych's FreeplayState: menuDesat tinted with the song's colour, the
     // songs in Alphabet's bold letters gliding along a slanted list (90 + 20 x
     // its place, 320 + 156 x its place), each with its icon after it; the
@@ -1101,7 +1290,7 @@ public:
     }
     void update(double dt) override {
         App& a = app();
-        if (pm::on()) {  // Psych's CreditsState: a list to move through
+        if (pm::on() || pf::on()) {  // Psych's CreditsState (and PulseForge's): a list to move through
             const int n = int(sizeof(kPsychCredits) / sizeof(kPsychCredits[0]));
             auto step = [&](int d) {
                 do { sel_ = (sel_ + d + n) % n; } while (kPsychCredits[sel_].color == 0);
@@ -1128,6 +1317,10 @@ public:
     void draw() override {
         if (pm::on()) {
             drawPsych();
+            return;
+        }
+        if (pf::on()) {
+            drawForge();
             return;
         }
         static const char* lines[] = {
@@ -1335,6 +1528,61 @@ private:
         DrawRectangleRec({(gfx::W - tw) * 0.5f - 10, ty - 10, tw + 20, th + 25}, fade(BLACK, 0.6f));
         for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         gfx::endCanvas();
+    }
+
+    // PulseForge's look: the people as rows (each section's name between
+    // them), the chosen one's picture and what they did in the panel beside.
+    void drawForge() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette p = pf::palette();
+        gfx::beginCanvas();
+        pf::background(now);
+        pf::surface(pf::Surface::Credits, now);
+        pf::title("CREDITS");
+        pf::hint("UP/DOWN select   ESC back");
+        pf::volume();
+        const int n = int(sizeof(kPsychCredits) / sizeof(kPsychCredits[0]));
+        pf::panel({150, 118, 640, 546});
+        pf::list(n, [&](int i) {
+            const PsychCredit& c = kPsychCredits[i];
+            return c.color == 0 ? "// " + pf::upper(i18n::trText(c.name)) : std::string(c.name);
+        }, sel_, {150, 118, 640, 546}, 30, 1.15f, now);
+        pf::panel({806, 118, 324, 546});
+        const PsychCredit& c = kPsychCredits[sel_];
+        if (c.photo) {
+            drawPhoto(c, 968, 220, 150);
+        } else {  // a project: its colour, its initials in the 8x8 letters
+            DrawRectangleRec({893, 145, 150, 150}, gfx::fade(gfx::rgb(c.color), 0.25f));
+            DrawRectangleLinesEx({893, 145, 150, 150}, 1, p.accent);
+            std::string ini;
+            bool start = true;
+            for (const char* q = c.name; *q && ini.size() < 2; ++q) {
+                const unsigned char ch = static_cast<unsigned char>(*q);
+                if (std::isalnum(ch) && start) ini += char(std::toupper(ch));
+                start = !std::isalnum(ch);
+            }
+            i18n::Untranslated asIs;
+            pf::text(ini, 968, 196, 6.0f, p.title, Align::Center);
+        }
+        {
+            i18n::Untranslated asIs;
+            pf::text(pf::fit(c.name, 1.45f, 290), 968, 316, 1.45f, p.title, Align::Center);
+        }
+        float y = 350;
+        for (const std::string& l : pf::wrap(c.desc, 1.0f, 290)) {
+            i18n::Untranslated already;
+            pf::text(l, 822, y, 1.0f, p.text);
+            y += 13;
+            if (y > 650) break;
+        }
+        pf::statusBar(TextFormat("%d people and projects  //  God's Hand v%s", personCount(), GH_VERSION), pf::kGood);
+        gfx::endCanvas();
+    }
+    static int personCount() {
+        int k = 0;
+        for (const PsychCredit& c : kPsychCredits) k += c.color != 0;
+        return k;
     }
 
     static const PsychCredit* person(const char* name) {

@@ -137,6 +137,7 @@ private:
     void setGameWidth(float w);  // FlxG.width
     void drawPause();
     void drawPsychPause();  // the Psych Engine interface's pause menu
+    void drawForgePause();  // PulseForge's (Menu style: PulseForge)
     void stopPauseMusic();
     void drawDead();
     void drawLoading();

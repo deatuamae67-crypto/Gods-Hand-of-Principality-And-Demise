@@ -17,7 +17,8 @@
 namespace gh::gfx {
 
 namespace {
-Font g_title{}, g_ui{};
+#include "font8x8.inc"
+Font g_title{}, g_ui{}, g_pixel{};
 bool g_titleOwned = false, g_uiOwned = false;
 Texture2D g_glow{};
 constexpr Rectangle kGlowSrc{0, 0, 128, 128};  // the glow's part of g_glow
@@ -101,15 +102,45 @@ Font loadFont(const std::string& path, int size, bool& owned) {
     return f;
 }
 
+// PulseForge's letters (its menus draw with SDL's 8x8 debug text): a picture
+// of the 8x8 glyphs, a pixel apart, drawn sharp at any size.
+Font makePixelFont() {
+    const int n = int(sizeof(kFont8x8) / sizeof(kFont8x8[0]));
+    constexpr int kCols = 16, kCell = 10;
+    const int rows = (n + kCols - 1) / kCols;
+    Image img = GenImageColor(kCols * kCell, rows * kCell, BLANK);
+    Color* px = static_cast<Color*>(img.data);
+    Font f{};
+    f.baseSize = 8;
+    f.glyphCount = n;
+    f.glyphPadding = 0;
+    f.recs = static_cast<Rectangle*>(RL_MALLOC(size_t(n) * sizeof(Rectangle)));
+    f.glyphs = static_cast<GlyphInfo*>(RL_CALLOC(size_t(n), sizeof(GlyphInfo)));
+    for (int i = 0; i < n; ++i) {
+        const int cx = (i % kCols) * kCell + 1, cy = (i / kCols) * kCell + 1;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                if ((kFont8x8[i].rows[y] >> x) & 1) px[(cy + y) * kCols * kCell + cx + x] = WHITE;
+        f.recs[i] = {float(cx), float(cy), 8, 8};
+        f.glyphs[i].value = int(kFont8x8[i].cp);
+        f.glyphs[i].advanceX = 8;
+    }
+    f.texture = LoadTextureFromImage(img);
+    UnloadImage(img);
+    SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
+    return f;
+}
+
 }  // namespace
 
-const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : g_ui; }
+const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
 
 float randf(float lo, float hi) { return lo + (hi - lo) * float(std::rand()) / float(RAND_MAX); }
 
 void init(const std::string& baseDir) {
     g_title = loadFont(baseDir + "assets/fonts/LuckiestGuy-Regular.ttf", 112, g_titleOwned);
     g_ui = loadFont(baseDir + "assets/fonts/Rajdhani-Bold.ttf", 72, g_uiOwned);
+    g_pixel = makePixelFont();
 
     // The soft glow (a white disc fading out, 128 x 128, kGlowSrc) and, at
     // the other end of the same texture, a white square raylib draws its
@@ -144,6 +175,8 @@ void init(const std::string& baseDir) {
 void shutdown() {
     if (g_titleOwned) UnloadFont(g_title);
     if (g_uiOwned) UnloadFont(g_ui);
+    UnloadFont(g_pixel);
+    g_pixel = Font{};
     SetShapesTexture(Texture2D{}, Rectangle{});  // back to raylib's own white pixel
     UnloadTexture(g_glow);
     for (auto& t : g_note) UnloadTexture(t);

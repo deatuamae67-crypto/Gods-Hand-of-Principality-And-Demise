@@ -13,6 +13,7 @@
 #include "note_raster.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
+#include "pulseforge_ui.hpp"
 #include "psych_ui.hpp"
 #include "raylib.h"
 #include "synth.hpp"
@@ -160,6 +161,12 @@ public:
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
              "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).", &s.psychMenus},
+            {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
+             "with the menu music of your PulseForge copy) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
+             {"PulseForge", "God's Hand"}},
+            {Row::Action, "  PulseForge music...", "In PulseForge's style the menus play the tracks of your PulseForge copy "
+             "(its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder "
+             "beside the game is found by itself. Without one, God's Hand's own music plays."},
             {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
              {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
@@ -250,6 +257,13 @@ public:
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
+            if (r.label == "  PulseForge music...") {
+                r.action = [this] { chooseForgeFolder(); };
+                r.value = [] {
+                    const size_t n = app().forgeTracks.size();
+                    return n == 0 ? std::string(i18n::tr("none")) : std::string(TextFormat(i18n::trf(n == 1 ? "%d track" : "%d tracks"), int(n)));
+                };
+            }
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Note skin...") {
@@ -301,7 +315,10 @@ public:
         // A folder dropped on the window, or the Android picker finishing.
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
-            if (dropped.count > 0 && DirectoryExists(dropped.paths[0])) setFolder(dropped.paths[0]);
+            if (dropped.count > 0 && DirectoryExists(dropped.paths[0])) {
+                if (rows_[size_t(sel_)].label == "  PulseForge music...") setForgeFolder(dropped.paths[0]);
+                else setFolder(dropped.paths[0]);
+            }
             UnloadDroppedFiles(dropped);
         }
         if (pickingFolder_) {
@@ -362,6 +379,7 @@ public:
                     if (r.label == "VSync") platform::setVsync(a.settings.vsync);
                     if (r.b == &a.settings.antialiasing) psychUi().setSmooth(a.settings.antialiasing);  // the loaded pictures too
                     if (r.label == "Psych Engine interface") a.applyPsychUi();  // the best copy found among the mods
+                    if (r.label == "  Psych menus") a.chooseMenuMusic();
                     changed = true;
                     changedAt_[size_t(sel_)] = a.now;  // Psych's checkbox animates
                 }
@@ -397,6 +415,7 @@ public:
                 break;
             default: break;
         }
+        if (changed && r.label == "Menu style") a.chooseMenuMusic();  // PulseForge's music, or what plays without it
         if (changed) {
             sfxPlay(Sfx::Scroll);
             const auto& langs = i18n::languages();
@@ -431,6 +450,10 @@ public:
     void draw() override {
         if (pm::on()) {
             drawPsych();
+            return;
+        }
+        if (pf::on()) {
+            drawForge();
             return;
         }
         App& a = app();
@@ -541,6 +564,44 @@ private:
         gLastOptionsRow = rows_[size_t(sel_)].label;
         sfxPlay(Sfx::Scroll);
     }
+    // PulseForge's configuration screen: every option a row, its setting at
+    // the right, the sections' names between; what the chosen one does in the
+    // band along the bottom, on more lines upwards when it is long.
+    void drawForge() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette p = pf::palette();
+        gfx::beginCanvas();
+        pf::background(now);
+        pf::surface(pf::Surface::Options, now);
+        pf::title("OPTIONS");
+        if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back");
+        pf::volume();
+        const Row& cur = rows_[size_t(sel_)];
+        const std::vector<std::string> help = pf::wrap(cur.help, 1.15f, gfx::W - 84);
+        const float helpH = 14.0f * float(std::max<size_t>(1, help.size()) - 1);
+        const float bottom = 664 - helpH;
+        pf::panel({150, 118, 980, bottom - 118});
+        pf::rows(int(rows_.size()), [&](int i) {
+            const Row& r = rows_[size_t(i)];
+            pf::Row out;
+            out.header = r.kind == Row::Header;
+            out.text = std::string(i18n::trText(r.label));
+            if (out.header) return out;
+            std::string v = r.kind == Row::Bool ? std::string((r.label == "Fullscreen" ? a.settings.fullscreen : *r.b) ? "ON" : "OFF")
+                                                : valueText(r);
+            if (r.kind == Row::Action) v = v.empty() ? ">" : std::string(i18n::trText(v)) + "  >";
+            else v = std::string(i18n::trText(v));
+            if (i == sel_ && r.kind != Row::Action && r.kind != Row::Header) v = "<  " + v + "  >";
+            out.value = v;
+            return out;
+        }, sel_, {150, 118, 980, bottom - 118}, 30, 1.15f, now);
+        DrawRectangleRec({0, 672 - helpH, gfx::W, 48 + helpH}, p.header);
+        i18n::Untranslated already;
+        for (size_t k = 0; k < help.size(); ++k) pf::text(help[k], 42, 689 - helpH + 14.0f * float(k), 1.15f, pf::kGood);
+        gfx::endCanvas();
+    }
+
     std::string valueText(const Row& r) const {
         const App& a = app();
         switch (r.kind) {
@@ -656,6 +717,32 @@ private:
             a.settings.psychUi = false;
             a.psychReport = "No folder chosen (you can also drop the folder on this window)";
         }
+    }
+    // PulseForge's menu music: the copy chosen (desktop), or the folders
+    // looked in again (a phone: pulseforge/ in the game's files).
+    void chooseForgeFolder() {
+        App& a = app();
+        gOptionsSubScreen = false;
+        if (platform::kAndroid) {
+            a.findForgeMusic();
+            a.chooseMenuMusic();
+            a.notify(a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +
+                                                 platform::displayPath(platform::dataDir() + "pulseforge/")
+                                           : TextFormat(i18n::trf("%d tracks"), int(a.forgeTracks.size())),
+                     8.0);
+            return;
+        }
+        const std::string path = platform::pickFolder("Choose your PulseForge folder");
+        if (!path.empty()) setForgeFolder(path);
+    }
+    void setForgeFolder(const std::string& path) {
+        App& a = app();
+        a.settings.pulseForgeFolder = path;
+        a.findForgeMusic();
+        if (a.forgeTracks.empty()) a.notify("No menu music in that folder (PulseForge keeps it in assets/menu)", 6.0);
+        a.chooseMenuMusic();
+        a.saveSettings();
+        sfxPlay(Sfx::Confirm);
     }
     void setFolder(const std::string& path) {
         App& a = app();

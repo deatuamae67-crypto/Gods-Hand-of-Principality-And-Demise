@@ -27,11 +27,13 @@
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "i18n.hpp"
+#include "settings.hpp"
 #include "json_merge.hpp"
 #include "lzma_dec.hpp"
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
+#include "forge_music.hpp"
 #include "thr_writer.hpp"  // the tests' own: the game no longer makes .thr charts
 
 using namespace gh;
@@ -2084,6 +2086,77 @@ void testLzmaAndThreadripper() {
     fs::remove_all(base);
 }
 
+// The PulseForge menu style (issue #36): its menu music is found in the
+// player's PulseForge copy (assets/menu, LFS pointers left out), and its 8x8
+// letters draw every character of the six languages' tables.
+namespace pfletters {
+#include "../src/font8x8.inc"
+}
+void testPulseForgeStyle() {
+    const fs::path base = fs::temp_directory_path() / "gh_pulseforge";
+    fs::remove_all(base);
+    const fs::path game = base / "GodsHand", copy = base / "PulseForge-1.0.0-windows", menu = copy / "assets" / "menu";
+    fs::create_directories(game);
+    fs::create_directories(menu);
+    put(menu / "b-track.mp3", std::string(4096, 'x'));
+    put(menu / "a-track.ogg", std::string(4096, 'y'));
+    put(menu / "README.md", "not a track");
+    put(menu / "pointer.mp3", "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 5\n");
+    std::string where;
+    std::vector<std::string> v = findPulseForgeTracks("", str(game) + "/", "", &where);
+    SCHECK(v.size() == 2 && endsWith(v[0], "a-track.ogg") && endsWith(v[1], "b-track.mp3") && where == str(copy));
+    // A folder chosen in Options wins; a phone's pulseforge/ folder is the last place looked.
+    const fs::path chosen = base / "mine";
+    fs::create_directories(chosen);
+    put(chosen / "c.wav", std::string(4096, 'z'));
+    v = findPulseForgeTracks(str(chosen), str(game) + "/", "", &where);
+    SCHECK(v.size() == 1 && endsWith(v[0], "c.wav") && where == str(chosen));
+    fs::remove_all(copy);
+    const fs::path data = base / "data";
+    fs::create_directories(data / "pulseforge");
+    put(data / "pulseforge" / "d.ogg", std::string(4096, 'w'));
+    v = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
+    SCHECK(v.size() == 1 && endsWith(v[0], "d.ogg"));
+    SCHECK(findPulseForgeTracks("", str(game) + "/", "", &where).empty() && where.empty());
+    // Settings keep the style and the folder.
+    {
+        Settings s;
+        s.menuStyle = 1;
+        s.pulseForgeFolder = "/somewhere/PulseForge";
+        SCHECK(s.save(str(base / "settings.cfg")));
+        Settings r;
+        SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge");
+        SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
+    }
+    // Every character of the language tables has a letter.
+    std::vector<unsigned> have;
+    for (const auto& g : pfletters::kFont8x8) have.push_back(g.cp);
+    std::sort(have.begin(), have.end());
+    SCHECK(std::adjacent_find(have.begin(), have.end()) == have.end());
+    size_t missing = 0;
+    for (const i18n::Language& l : i18n::languages()) {
+        std::string text;
+        if (std::string(l.code) == "en" || !readTextFile(std::string(GH_SOURCE_DIR) + "/assets/lang/" + l.code + ".txt", text)) continue;
+        for (size_t k = 0; k < text.size();) {
+            const unsigned char c = (unsigned char)text[k];
+            unsigned cp = c;
+            size_t len = 1;
+            if (c >= 0xF0) { cp = c & 7; len = 4; }
+            else if (c >= 0xE0) { cp = c & 15; len = 3; }
+            else if (c >= 0xC0) { cp = c & 31; len = 2; }
+            for (size_t j = 1; j < len && k + j < text.size(); ++j) cp = cp << 6 | ((unsigned char)text[k + j] & 63);
+            k += len;
+            if (cp < 0x20) continue;  // line ends and tabs
+            if (!std::binary_search(have.begin(), have.end(), cp)) {
+                if (missing++ < 5) std::printf("    no 8x8 letter for U+%04X (%s)\n", cp, l.code);
+            }
+        }
+    }
+    SCHECK(missing == 0);
+    fs::remove_all(base);
+}
+
+
 // Other languages (issue #36): a table maps the English text to the
 // language's, the device's language is followed on Auto, and a text with no
 // translation (a song's name) stays as it is.
@@ -2325,6 +2398,7 @@ void runScanTests() {
     testFlpWholeSong();
     testLzmaAndThreadripper();
     testLanguages();
+    testPulseForgeStyle();
     testMaxNotesCharts();
     testCompressedJson();
     testPulseForgeCharts();

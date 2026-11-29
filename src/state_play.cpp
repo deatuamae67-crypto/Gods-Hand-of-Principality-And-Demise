@@ -10,6 +10,8 @@
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
 #include "psych_menus.hpp"
+#include "i18n.hpp"
+#include "pulseforge_ui.hpp"
 #include "psych_ui.hpp"
 
 #include <algorithm>
@@ -2106,6 +2108,10 @@ void PlayState::drawPause() {
         drawPsychPause();
         return;
     }
+    if (pf::on()) {
+        drawForgePause();
+        return;
+    }
     DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{6, 4, 12, 190});
     gfx::glowText(FontId::Title, "PAUSED", gfx::W / 2, 140, 80, kGold, Color{255, 170, 60, 255});
     gfx::text(FontId::Ui, chart_.title + "  -  " + req_.diff, gfx::W / 2, 250, 30, kIvory, Align::Center, 1.5f);
@@ -2115,6 +2121,38 @@ void PlayState::drawPause() {
         gfx::text(FontId::Title, items[i], gfx::W / 2, 340.0f + i * 70, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
                   Align::Center, 2.0f);
     }
+}
+
+// PulseForge's pause: the song dimmed under its indigo, a panel with the
+// song and what to do, the chosen row lit.
+void PlayState::drawForgePause() {
+    App& a = app();
+    const double now = a.now;
+    const pf::Palette p = pf::palette();
+    DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(p.top, 0.8f));
+    const Rectangle box{340, 150, 600, 420};
+    DrawRectangleRec(box, p.panel);
+    DrawRectangleLinesEx(box, 1, p.accent);
+    DrawRectangleRec({box.x, box.y, box.width, 4}, p.accent);
+    pf::text("PAUSED", box.x + 40, box.y + 30, 2.6f, p.title);
+    {
+        const std::string what = (songNameShown_.empty() ? chart_.title : songNameShown_) + "  //  " + std::string(i18n::trText(req_.diff));
+        i18n::Untranslated asIs;
+        pf::text(pf::fit(what, 1.15f, box.width - 80), box.x + 40, box.y + 80, 1.15f, p.muted);
+    }
+    static const char* items[kPauseItems] = {"Resume", "Restart", "Options", "Exit to menu"};
+    std::vector<std::string> rows;
+    for (const char* it : items) rows.push_back(std::string(i18n::trText(it)));
+    pf::list(rows, pauseSel_, {box.x, box.y + 112, box.width, 4 * 44.0f + 8}, 44, 1.6f, now);
+    std::string flags;
+    if (cfg_.practice) flags += std::string(i18n::tr("PRACTICE MODE")) + "  ";
+    if (cfg_.botplay) flags += std::string(i18n::tr("BOTPLAY")) + "  ";
+    flags += std::string(i18n::tr("Blueballed")) + ": " + std::to_string(a.blueballed);
+    {
+        i18n::Untranslated asIs;
+        pf::text(flags, box.x + 40, box.y + box.height - 66, 1.15f, p.accent);
+    }
+    if (!a.touchMode) pf::text("UP/DOWN select   ENTER accept   ESC resume", box.x + 40, box.y + box.height - 36, 1.0f, p.muted);
 }
 
 // Psych's PauseSubState: the screen darkens to 60%, the song, difficulty and

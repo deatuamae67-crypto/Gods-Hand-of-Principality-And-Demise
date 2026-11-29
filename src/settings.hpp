@@ -62,6 +62,10 @@ struct Settings {
     int luaWarnings = 1;
     bool psychUi = true;       // "Psych Engine interface": songs' HUD from the Psych / JS Engine copy found (the default, issue #36)
     bool psychMenus = true;    // its "Psych menus": the menus laid out as Psych's too
+    // The menus when they are not Psych's (issue #36): 0 PulseForge's style
+    // (with its menu music from a PulseForge copy), 1 God's Hand's own.
+    int menuStyle = 0;
+    std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
     float healthBarAlpha = 1.0f;

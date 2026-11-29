@@ -27,6 +27,8 @@
 #include "gfx.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
+#include "pulseforge_ui.hpp"
+#include "forge_music.hpp"
 #include "process.hpp"
 #include "sysinfo.hpp"
 #include "raylib.h"
@@ -92,7 +94,8 @@ void App::startMenuMusic() {
     if (menuMusic_ || !menuPcm_) return;
     mixer.setTracks(menuPcm_, nullptr, nullptr);
     mixer.setRate(1.0);
-    mixer.setLoop(true, 0, menuLoop_);
+    if (forgeMusic_) mixer.setLoop(false);  // a playlist: the next track when this one ends
+    else mixer.setLoop(true, 0, menuLoop_);
     mixer.play(0);
     menuMusic_ = true;
 }
@@ -208,14 +211,52 @@ void App::applyPsychUi() {
         else psychReport = "nothing of the Psych Engine interface found there";
     }
     ui.applySounds();
-    // Menu music: Psych's freakyMenu while that interface is on, ours otherwise.
-    const bool wantPsych = ui.active() && !ui.menuMusic().empty();
-    if (wantPsych == psychMenuMusic_ && (menuPcm_ || menuJob_.valid())) return;
+    chooseMenuMusic();
+}
+
+void App::findForgeMusic() {
+    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::dataDir(), &forgeFolder);
+    platform::log(forgeTracks.empty() ? std::string("no PulseForge menu music found")
+                                      : "PulseForge menu music: " + std::to_string(forgeTracks.size()) + " tracks in " + forgeFolder);
+}
+
+bool App::nextForgeTrack() {
+    // A track that will not open is left out; the others still play.
+    while (!forgeTracks.empty()) {
+        size_t k = size_t(GetRandomValue(0, int(forgeTracks.size()) - 1));
+        if (forgeTracks.size() > 1 && k == forgeLast_) k = (k + 1) % forgeTracks.size();
+        PcmPtr pcm = loadSongAudio(forgeTracks[k]);  // streamed: it plays at once
+        if (pcm && pcm->frames() > 0) {
+            forgeLast_ = k;
+            menuPcm_ = pcm;
+            menuLoop_ = double(pcm->frames()) / Mixer::kRate;
+            menuBpm_ = 120;
+            return true;
+        }
+        platform::log("PulseForge menu music: cannot play " + forgeTracks[k]);
+        forgeTracks.erase(forgeTracks.begin() + long(k));
+        forgeLast_ = ~size_t(0);
+    }
+    return false;
+}
+
+void App::chooseMenuMusic() {
+    PsychUi& ui = psychUi();
+    // Menu music: PulseForge's tracks in its style (when a copy has them),
+    // Psych's freakyMenu while that interface is on, ours otherwise.
+    const bool wantForge = pf::on() && !forgeTracks.empty();
+    const bool wantPsych = !wantForge && ui.active() && !ui.menuMusic().empty();
+    if (wantForge == forgeMusic_ && wantPsych == psychMenuMusic_ && (menuPcm_ || menuJob_.valid())) return;
     stopMenuMusic();
     if (menuJob_.valid()) menuJob_.wait();
     menuJob_ = {};
     menuPcm_.reset();
     psychMenuMusic_ = false;
+    forgeMusic_ = false;
+    if (wantForge && nextForgeTrack()) {
+        forgeMusic_ = true;
+        return;
+    }
     if (wantPsych) {
         auto pcm = std::make_shared<Pcm>();
         std::string err;
@@ -495,8 +536,9 @@ int App::run(int argc, char** argv) {
     });
 
     menuBpm_ = menuTheme().bpm;
-    menuJob_ = std::async(std::launch::async, [this] { return library.menuMusic(&menuLoop_); });
-    if (settings.psychUi) applyPsychUi();
+    findForgeMusic();
+    if (settings.psychUi) applyPsychUi();  // chooses the menu music too
+    else chooseMenuMusic();
 
     startTime = now = nowSec();
     if (autoRun.enabled && !autoRun.song.empty()) {
@@ -657,6 +699,10 @@ void App::frame() {
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
+    if (forgeMusic_ && menuMusic_ && mixer.ended()) {  // PulseForge's playlist: on to another track
+        stopMenuMusic();
+        if (!nextForgeTrack()) chooseMenuMusic();
+    }
     if (state_->wantsMenuMusic() && !fadeDir_) startMenuMusic();
 
     // Discord status, once a second: what the screen says it is.
@@ -1257,6 +1303,10 @@ static void drawMenuScene(double now, unsigned tintHex, float pulse) {
 }
 
 void drawMenuBackground(double now, unsigned tintHex, float pulse) {
+    if (pf::on()) {  // PulseForge's look: its gradient, header band and motes
+        pf::background(now);
+        return;
+    }
     // The Psych look (issue #36): every other screen over menuDesat, in its colour.
     const auto scene = [&] {
         if (pm::on()) pm::background(pm::kDesat, gfx::mix(gfx::rgb(tintHex), WHITE, 0.15f));

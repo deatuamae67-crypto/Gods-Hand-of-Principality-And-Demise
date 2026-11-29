@@ -143,6 +143,7 @@ add_library(gh_core STATIC
   src/sha256.cpp
   src/updater.cpp
   src/discord_rpc.cpp
+  src/forge_music.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp
@@ -357,6 +358,7 @@ if(GH_BUILD_GAME)
     src/states_menu.cpp
     src/song_icons.cpp
     src/psych_menus.cpp
+    src/pulseforge_ui.cpp
     src/states_options.cpp
     src/state_play.cpp
     src/play_psych.cpp
