@@ -96,6 +96,8 @@ public:
     // "temp" the processor's (°C); -1 when the system does not say. And the
     // temperature's sensor ("" when unknown).
     virtual double systemStat(std::string_view what) { return -1; }
+    // Psych's changeDiscordPresence: the Discord status's two lines while the song plays.
+    virtual void discordPresence(const std::string& details, const std::string& state) {}
     virtual std::string cpuTempSource() { return ""; }
 };
 

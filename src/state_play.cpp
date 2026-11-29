@@ -2216,6 +2216,8 @@ void PlayState::presence(discord::Activity& a) const {
         if (std::llabs(end - presenceEnd_) > 2) presenceEnd_ = end;
         a.endEpoch = presenceEnd_;
     }
+    if (!scriptDetails_.empty()) a.details = scriptDetails_;  // the mod's own (changeDiscordPresence)
+    if (!scriptState_.empty()) a.state = scriptState_;
 }
 
 void PlayState::drawWatermark() {

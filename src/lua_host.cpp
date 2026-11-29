@@ -1299,6 +1299,12 @@ int l_callMethod(lua_State* L) {
 }
 
 int l_stubNil(lua_State* L) { (void)L; return 0; }
+// changeDiscordPresence(details, state, ...) / changePresence: the status's two
+// lines while the song plays (Options: Discord status), as Psych shows a mod's own.
+int l_changeDiscordPresence(lua_State* L) {
+    G(L).discordPresence(luaL_optstring(L, 1, ""), lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : "");
+    return 0;
+}
 
 // Helpers that some engines (or one mod's other scripts) define and others call.
 int l_getPropertyFromObject(lua_State* L) {  // getPropertyFromObject('boyfriend', 'y')
@@ -2381,7 +2387,7 @@ const Fn kFunctions[] = {
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
     {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},
-    {"changePresence", l_stubNil}, {"changeDiscordPresence", l_stubNil}, {"changeDiscordClientID", l_stubNil},
+    {"changePresence", l_changeDiscordPresence}, {"changeDiscordPresence", l_changeDiscordPresence}, {"changeDiscordClientID", l_stubNil},
     {"openCustomSubstate", l_openCustomSubstate}, {"closeCustomSubstate", l_closeCustomSubstate}, {"insertToCustomSubstate", l_insertToCustomSubstate},
     {"getModSetting", l_getModSetting}, {"callMethod", l_callMethod}, {"callMethodFromClass", l_callMethodFromClass}, {"loadSong", l_loadSong}, {"setOnHScript", l_setOnHScript},
     {"setSoundPitch", l_setSoundPitch}, {"getSoundPitch", l_getSoundPitch},

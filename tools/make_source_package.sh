@@ -17,8 +17,11 @@ trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/GodsHand-source"
 mkdir -p "$stage/third_party"
 
-# The game: every tracked file of the current commit.
+# The game: every tracked file of the current commit. The mod packs' songs
+# and videos (modpacks/*/songs, in Git LFS) are left out: the archive would
+# hold their LFS pointers only, and the packs are on the mods release.
 git -C "$root" archive --format=tar HEAD | tar -x -C "$stage"
+find "$stage/modpacks" \( -name '*.ogg' -o -name '*.mpg' \) -type f -delete 2>/dev/null || true
 
 # name, local dir, repository, tag or commit
 get() {
