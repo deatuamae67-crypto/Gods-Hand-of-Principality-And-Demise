@@ -2265,8 +2265,10 @@ private:
                     if (ui_.stepper(row(), "Hold (ms)", len, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f"))
                         applyToSelection([&](EdNote& e) { e.len = len; });
                     double st = n->stack;
-                    if (ui_.stepper(row(), "Stacked notes", st, 1, 1, double(kMaxStack), "%.0f"))
-                        applyToSelection([&](EdNote& e) { e.stack = int(st); });
+                    if (ui_.stepper(row(), "Stacked notes", st, 1, 1, double(kMaxStack), "%.0f")) {
+                        const uint32_t k = uint32_t(std::clamp(st, 1.0, double(kMaxStack)));  // past INT_MAX too
+                        applyToSelection([&](EdNote& e) { e.stack = k; });
+                    }
                     if (ui_.button(half(0), "Delete")) deleteSelection();
                     if (ui_.button(half(1), "Unselect")) clearSelection();
                     y += 30 + gap;

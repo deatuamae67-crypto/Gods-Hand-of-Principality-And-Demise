@@ -11,8 +11,9 @@
 //       the sections' note ranges (bigits)
 //   version 2: u64 big, u64 bytes, u64 kept bytes, kept bytes (mixed bigits): the notes whose stack
 //       is 0 - a count chart's cells - each as the varint gap from the last one's index, then its
-//       count as a varint of any length, 0 for the same count as the one before (version 1 is
-//       written when no note needs it)
+//       count as a varint of any length (version 1 is written when no note needs it)
+//   version 3: as 2, and a count of 0 is the same count as the one before (2.3.0 read that 0 as
+//       one note: it turns a 3 away instead); 2 is written when no count repeats the one before
 //   blocks: u64 kept bytes, u8 how (0 the notes' model, 1 the columns' mixed models), u64 the columns' bytes
 //       (1 only), each; then the blocks (bigits)
 //
@@ -182,7 +183,7 @@ using bigit::Encoder;
 using bigit::kHalf;
 
 constexpr uint32_t kMagic = 0x47424847u;  // "GHBG"
-constexpr uint32_t kVersion = 2;  // 1 is still read (and written when no count needs 2)
+constexpr uint32_t kVersion = 3;  // 1 and 2 are still read (and written when they hold the chart)
 constexpr uint32_t kBlockNotes = 1u << 19;  // with its model: about 14 MB a block at work
 
 uint64_t zig(int64_t v) { return (uint64_t(v) << 1) ^ uint64_t(v >> 63); }
@@ -1011,7 +1012,12 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
     }
     std::string head;
     putU32(head, kMagic);
-    putU32(head, sn.big.empty() ? 1u : kVersion);  // 1: what older versions of the game read
+    // The lowest version that holds the chart, so older versions of the game
+    // read what they can: 1 with no big table, 2 with no repeated count.
+    uint32_t version = sn.big.empty() ? 1u : 2u;
+    for (size_t i = 1; version == 2 && i < sn.big.size(); ++i)
+        if (sn.big[i].second == sn.big[i - 1].second) version = kVersion;
+    putU32(head, version);
     putU64(head, n);
     putU64(head, sn.rawCount);
     putU32(head, uint32_t(int32_t(sn.maxData)));
@@ -1070,7 +1076,7 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
                 gap >>= 7;
             }
             big += char(uint8_t(gap));
-            if (vi == prev) big += '\0';  // the same count as the one before
+            if (version >= 3 && vi == prev) big += '\0';  // the same count as the one before
             else sn.bigValues[vi].appendVarint(big);
             prev = vi;
         }

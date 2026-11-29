@@ -12,9 +12,10 @@
 //   u64 ranges, u64 bytes, u64 packed, packed bytes        (varint gaps)
 //   version 4: u64 big, u64 bytes, u64 packed, packed bytes (the notes whose
 //       stack is 0 - a count chart's cells - each as the varint gap from the
-//       last one's index, then its count as a varint of any length; a count
-//       of 0 is the same count as the one before, so cells that all count
-//       the same huge number take a byte each)
+//       last one's index, then its count as a varint of any length)
+//   version 5: as 4, and a count of 0 is the same count as the one before,
+//       so cells that all count the same huge number take a byte each (2.3.0
+//       read that 0 as one note: it turns a 5 away instead)
 //   blocks: u32 bytes, u32 packed, each; then the packed blocks
 //
 // A block holds five columns, their lengths first (u32 each): times (the
@@ -22,8 +23,8 @@
 // (us, zigzag varints), noteData (version 3: varints, 0..2047; before: bytes),
 // stack bytes (0: the count is in the big table), types (varints; bit 15 the
 // alt flag). Version 1 kept the alt flag in bit 7 of noteData (values 0..63
-// only). Version 3 is written when no note needs the big table; 1 to 3 are
-// still read.
+// only). Version 3 is written when no note needs the big table, 4 when no
+// count repeats the one before; 1 to 4 are still read.
 #include "chart_binary.hpp"
 
 #include "bigit_chart.hpp"
@@ -47,7 +48,7 @@ namespace gh {
 namespace {
 
 constexpr uint32_t kMagic = 0x42434847u;  // "GHCB"
-constexpr uint32_t kVersion = 4;  // 1 to 3 are still read
+constexpr uint32_t kVersion = 5;  // 1 to 4 are still read
 constexpr uint32_t kBlockNotes = 1u << 18;  // 262144 notes: enough blocks for every core
 
 void putU32(std::string& o, uint32_t v) {
@@ -222,7 +223,11 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
         }
     }
     std::string head;
-    const uint32_t version = sn.big.empty() ? 3u : kVersion;  // 3: what older versions of the game read
+    // The lowest version that holds the chart, so older versions of the game
+    // read what they can: 3 with no big table, 4 with no repeated count.
+    uint32_t version = sn.big.empty() ? 3u : 4u;
+    for (size_t i = 1; version == 4 && i < sn.big.size(); ++i)
+        if (sn.big[i].second == sn.big[i - 1].second) version = kVersion;
     putU32(head, kMagic);
     putU32(head, version);
     putU64(head, n);
@@ -269,7 +274,7 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
         for (const auto& [idx, vi] : sn.big) {
             putVar(big, idx - last);
             last = idx;
-            if (vi == prev) big += '\0';  // the same count as the one before
+            if (version >= 5 && vi == prev) big += '\0';  // the same count as the one before
             else sn.bigValues[vi].appendVarint(big);
             prev = vi;
         }

@@ -107,6 +107,18 @@ void testVersions() {
     // This build has a file on the releases, named as the release workflow names them.
     const std::string a = update::assetName();
     UCHECK(a.empty() || a.rfind("GodsHand-", 0) == 0);
+    // Each build has its own: the ARM and Intel downloads too (2.4.0 had none for them).
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+    UCHECK(a == "GodsHand-linux-x64.zip");
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(__aarch64__)
+    UCHECK(a == "GodsHand-linux-arm64.zip");
+#elif defined(__APPLE__) && defined(__x86_64__)
+    UCHECK(a == "GodsHand-macos-x64.zip");
+#elif defined(__APPLE__) && defined(__aarch64__)
+    UCHECK(a == "GodsHand-macos-arm64.zip");
+#elif defined(_WIN64) && (defined(_M_ARM64) || defined(__aarch64__))
+    UCHECK(a == "GodsHand-windows-arm64.zip");
+#endif
 }
 
 void testReleaseJson() {

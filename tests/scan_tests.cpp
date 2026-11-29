@@ -32,6 +32,7 @@
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
+#include "thr_writer.hpp"  // the tests' own: the game no longer makes .thr charts
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -1666,6 +1667,14 @@ void testCompressedJson() {
     fs::remove_all(base);
 }
 
+// The version a binary chart says it is (the u32 after its magic).
+uint32_t fileVersion(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    unsigned char h[8] = {};
+    f.read(reinterpret_cast<char*>(h), 8);
+    return uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+}
+
 // Issue #36's max-notes charts: 2^65,536 - 1 notes, the player's alone, a
 // note a millisecond on each lane, through every format that holds them.
 void testMaxNotesCharts() {
@@ -1701,6 +1710,9 @@ void testMaxNotesCharts() {
         // One byte for each count like the one before: the 39 cells after the
         // first take next to nothing, though each counts some 2^65,531.
         SCHECK(fs::file_size(out) < 40000);
+        // That byte is new in .ghc 5 and .ghb 3, which 2.3.0 turns away (it
+        // read the 0 as one note).
+        if (std::string(ext) != ".ghn") SCHECK(fileVersion(out) == (std::string(ext) == ".ghc" ? 5u : 3u));
     }
     // The formats of 64-bit counts at most say so, and write nothing.
     SCHECK(makeMaxNotesChartFile(str(base / "max.bin"), spec) != 0 && !fs::exists(base / "max.bin"));
@@ -1719,6 +1731,9 @@ void testMaxNotesCharts() {
         one.setCount(one.notes.back(), Count::max());
         one.finalize(120);
         SCHECK(writeChartAsGhc(str(base / "one.ghc"), one, err));
+        // No count like the one before: the versions 2.3.0 reads.
+        SCHECK(fileVersion(str(base / "one.ghc")) == 4 && writeChartAsGhb(str(base / "one.ghb"), one, err) &&
+               fileVersion(str(base / "one.ghb")) == 2);
         std::ifstream in(base / "one.ghc", std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         // The table: u64 1 (notes), u64 9,364 (bytes: an index gap and the count), u64 packed, the packed bytes.
@@ -2045,6 +2060,26 @@ void testLzmaAndThreadripper() {
         SCHECK(loadThrChart(old, o, err) && o.notes.size() == 2 && o.playerNotes == Count(2) && o.tempo.size() == 2 &&
                std::fabs(o.tempo[1].timeMs - 1600) < 1e-9 && o.tempo[1].bpm == 180 && o.sections.size() == 2 && o.focusAt(100) == 1 &&
                o.focusAt(1650) == 0);
+        // One note a millisecond: each section starts at the running note
+        // count too, yet its own clock (BPM and beats) says the earlier layout.
+        std::string secs2 = le(0x534C4254u, 4) + std::string(4, '\0') + f64(2) + std::string(16, '\0');
+        secs2 += f64(0) + le(2000, 4) + le(1, 4) + f64(120) + f64(4) + le(0, 4) + le(0, 4);     // 2000 ms at 120 BPM
+        secs2 += f64(2000) + le(1000, 4) + le(0, 4) + f64(240) + f64(4) + le(0, 4) + le(0, 4);  // 1000 ms at 240 BPM
+        std::string notes2 = le(0x4E4C4254u, 4) + std::string(4, '\0') + f64(3000) + std::string(16, '\0');
+        for (int i = 0; i < 3000; ++i) notes2 += f64(i) + std::string(4, '\0') + le(uint64_t(i % 4), 2) + le(0, 2);
+        const std::string meta2 = R"({"song":{"song":"Dense","bpm":120,"format":"psych_v1"},"tbl":{"parts":[{"prefix":"","keyCount":4,)"
+                                  R"("types":[null],"notesPerFile":4194304,"noteFiles":1,"noteCount":3000}]}})";
+        const std::string dense = str(base / "dense.thr");
+        mz_zip_archive z2{};
+        SCHECK(mz_zip_writer_init_file(&z2, dense.c_str(), 0) &&
+               mz_zip_writer_add_mem(&z2, "notes/sections.bin", secs2.data(), secs2.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z2, "notes/notes-00000.bin", notes2.data(), notes2.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z2, "Dense-metadata.json", meta2.data(), meta2.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_finalize_archive(&z2));
+        mz_zip_writer_end(&z2);
+        Chart d;
+        SCHECK(loadThrChart(dense, d, err) && d.notes.size() == 3000 && d.tempo.size() == 2 && std::fabs(d.tempo[1].timeMs - 2000) < 1e-9 &&
+               d.tempo[1].bpm == 240 && d.sections.size() == 2 && std::fabs(d.sections[1].timeMs - 2000) < 1e-9);
     }
     fs::remove_all(base);
 }
@@ -2150,16 +2185,12 @@ void testThrCharts() {
         Chart nr;
         SCHECK(writeThrChart(str(base / "near.thr"), near, err) && loadChartFile(str(base / "near.thr"), "Normal", nr, err));
         SCHECK(std::fabs(nr.bpmAt(1600.2) - 150) < 1e-9 && std::fabs(nr.bpmAt(1600.4) - 180) < 1e-9 && std::fabs(nr.bpmAt(3000) - 180) < 1e-9);
-        // 200,000 changes: written in one pass over the tempo map (it used to
-        // be searched from its start for every section).
+        // 200,000 changes: a section each, every one read back.
         Chart many = c;
         many.tempo.clear();
         for (int i = 0; i < 200000; ++i) many.tempo.push_back({i * 10.0, i % 2 ? 151.0 : 150.0, 0});
         many.finalize(150);
-        const auto t0 = std::chrono::steady_clock::now();
         SCHECK(writeThrChart(str(base / "many.thr"), many, err));
-        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        SCHECK(secs < 5.0);
         Chart mr;
         SCHECK(loadChartFile(str(base / "many.thr"), "Normal", mr, err) && mr.tempo.size() == 200000 &&
                std::fabs(mr.bpmAt(1234567.0) - 150) < 1e-9 && std::fabs(mr.bpmAt(1234577.0) - 151) < 1e-9);
@@ -2204,9 +2235,11 @@ void testThrCharts() {
     scanSongsDir(str(base / "songs"), sc);
     const SongEntry* e = byTitle(sc, "Thr Song");
     SCHECK(e && !e->autoChart && e->chartPaths.size() == 1 && endsWith(e->chartPaths[0], ".thr"));
-    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) == 0);
+    // Read into any other format; none is made into a .thr (issue #36: read only).
+    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) != 0 &&
+           !fs::exists(base / "back.thr"));
     Chart back;
-    SCHECK(loadChartFile(str(base / "back.thr"), "Normal", back, err) && back.playerNotes == r.playerNotes && back.notes.size() == r.notes.size());
+    SCHECK(loadChartFile(str(base / "a.ghn"), "Normal", back, err) && back.playerNotes == r.playerNotes && back.notes.size() == r.notes.size());
     fs::remove_all(base);
 }
 

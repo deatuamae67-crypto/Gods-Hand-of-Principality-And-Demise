@@ -5,12 +5,14 @@
 // the procedural composer. Run: gh_tests [--audio] [--wav <dir>]
 // Also: --chart <files...> (benchmark), --psych-corpus <dir> (mod content check).
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <thread>
 #if !defined(_WIN32)
@@ -626,7 +628,8 @@ static void testDiscord() {
     addr.sun_family = AF_UNIX;
     std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
     CHECK(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 && listen(srv, 1) == 0);
-    std::string hello, activity;
+    std::string hello, activity, activity2;
+    std::atomic<int> frames{0};
     std::thread fake([&] {
         const int c = accept(srv, nullptr, nullptr);
         if (c < 0) return;
@@ -651,18 +654,32 @@ static void testDiscord() {
         const std::string ready = frame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
         if (readFrame(hello)) (void)!send(c, ready.data(), ready.size(), 0);
         if (readFrame(activity)) (void)!send(c, ready.data(), ready.size(), 0);
+        frames = 2;
+        if (readFrame(activity2)) (void)!send(c, ready.data(), ready.size(), 0);
+        frames = 3;  // the second change arrived
         close(c);
     });
     setenv("XDG_RUNTIME_DIR", dir, 1);
     start("123456789");
     set(a);
-    fake.join();
+    for (int i = 0; i < 500 && frames < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    // A change soon after a send waits for Discord's four seconds asleep, not
+    // spinning (the worker took a whole core while it waited).
+    Activity b = a;
+    b.state = "Score 2,345";
+    set(b);
+    const std::clock_t cpu0 = std::clock();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    const double cpu = double(std::clock() - cpu0) / CLOCKS_PER_SEC;
+    CHECK(frames == 2 && cpu < 0.4);  // not sent yet, and nothing spun
+    fake.join();  // and it goes once the four seconds are up
     stop();
     close(srv);
     unlink(path.c_str());
     rmdir(dir);
     CHECK(hello == "{\"v\":1,\"client_id\":\"123456789\"}");
     CHECK(activity.find("\"details\":\"Demise [Hard]\"") != std::string::npos && activity.find("SET_ACTIVITY") != std::string::npos);
+    CHECK(activity2.find("Score 2,345") != std::string::npos);
 #endif
 }
 
