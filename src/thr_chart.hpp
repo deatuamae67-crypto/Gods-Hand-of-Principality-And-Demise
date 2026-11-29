@@ -28,7 +28,9 @@ namespace gh {
 
 constexpr const char* kThrExt = ".thr";
 
-bool isThrChart(const std::string& path);  // a zip archive named .thr
+bool isThrChart(const std::string& path);  // a zip archive named .thr (or x.thr#2: a bundle's second chart)
+// "x.thr#2": the second chart of a bundle (part 1); a plain x.thr is part 0.
+bool thrChartPath(const std::string& path, std::string& file, int& part);
 bool loadThrChart(const std::string& path, Chart& out, std::string& err);
 // The chart as .thr (deflated, filtered): each counted note listed, up to
 // 2^31 notes in all.

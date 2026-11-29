@@ -120,6 +120,7 @@ public:
     std::string checkScriptsDir;  // --check-scripts <folder>
     std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
     std::string convertTitle;           // --title <name>: the converted chart's song title
+    double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:

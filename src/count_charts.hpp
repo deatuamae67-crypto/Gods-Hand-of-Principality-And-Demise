@@ -116,7 +116,8 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 // .ghb, the iutk engine's .bin or the threadripper engine's .thr, by the
 // output's extension. Prints what it did; 0 when it worked. `title` (from
 // --title) names the song, for a chart with none (an FL Studio project read
-// from standard input: "-#playlist", as a decompressor gives it).
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "");
+// from standard input: "-#playlist", as a decompressor gives it); `offsetMs`
+// (--offset) moves the whole chart later (or earlier), to where its audio has it.
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "", double offsetMs = 0);
 
 }  // namespace gh

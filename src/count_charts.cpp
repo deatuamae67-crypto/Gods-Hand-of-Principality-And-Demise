@@ -1530,9 +1530,28 @@ bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err) {
     return true;
 }
 
+// Everything of a chart later by `ms` (earlier when negative): its notes,
+// events, sections, camera and tempo changes - a chart made apart from its
+// audio, placed where the audio has it (issue #36's FL Studio projects hold
+// no audio: the song comes from the chart's video).
+void shiftChart(Chart& c, double ms) {
+    if (ms == 0) return;
+    for (Note& n : c.notes) n.time += ms;
+    for (psych::ChartEvent& e : c.events) e.timeMs += ms;
+    for (SectionInfo& s : c.sections) s.timeMs += ms;
+    for (size_t i = 0; i < c.focus.size(); ++i)
+        if (i || c.focus[i].timeMs > 0) c.focus[i].timeMs += ms;  // the side at the start stays the start's
+    for (size_t i = 1; i < c.tempo.size(); ++i) c.tempo[i].timeMs += ms;  // the first is the song's start
+    if (c.tempo.size() > 1) {  // beats again from the moved changes
+        for (size_t i = 1; i < c.tempo.size(); ++i)
+            c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
+    }
+    c.lengthMs += ms;
+}
+
 }  // namespace
 
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title) {
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs) {
     const auto t0 = std::chrono::steady_clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     std::string err;
@@ -1544,7 +1563,8 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     std::string flpFile;
     int flpPattern = -1;
     const bool fromFlp = flpChartPath(in, flpFile, flpPattern);
-    if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp)) {
+    const bool edit = !title.empty() || offsetMs != 0;  // the chart is changed on the way: read whole
+    if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp || edit)) {
         // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
         // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
         Chart c;
@@ -1553,6 +1573,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
             return 1;
         }
         if (!title.empty()) c.title = title;
+        shiftChart(c, offsetMs);
         if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
             return 1;
@@ -1577,6 +1598,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
         return 1;
     }
     if (!title.empty()) c.title = title;
+    shiftChart(c, offsetMs);
     if (!c.autoCharted && endsWithI(out, kAutoChartExt)) {
         std::fprintf(stderr, "%s: .ghac is AutoChart's own format; save a charted song as .ghn\n", out.c_str());
         return 1;

@@ -42,7 +42,8 @@ struct FlpSongStats {
     int stepsPerBeat = 4;       // FL Studio's time signature: a beat is ppq * stepsPerBeat / 4 ticks
     double bpm = 0;
     uint64_t noteRecords = 0;   // notes in the patterns
-    uint64_t clips = 0;         // pattern clips in the playlist
+    uint64_t clips = 0;         // pattern clips the playlist plays (the same clip stacked: each time)
+    uint64_t playlistClips = 0; // the playlist's pattern clips as saved (0: no playlist)
     uint64_t cells = 0;         // (time, side, lane, hold, alt) cells of the chart
     Count notes, player, opponent;
     std::vector<std::string> channels;  // the rack: "name (player)", ...

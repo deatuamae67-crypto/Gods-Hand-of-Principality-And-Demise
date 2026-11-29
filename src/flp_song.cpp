@@ -121,6 +121,40 @@ struct Clip {
     uint32_t position = 0, length = 0;
     int pattern = 0;
     double start = 0;
+    uint64_t times = 1;  // the same clip this many times (stacked on the playlist's tracks)
+    bool sameAs(const Clip& o) const { return position == o.position && length == o.length && pattern == o.pattern && start == o.start; }
+    bool operator<(const Clip& o) const {
+        if (pattern != o.pattern) return pattern < o.pattern;
+        if (position != o.position) return position < o.position;
+        if (start != o.start) return start < o.start;
+        return length < o.length;
+    }
+};
+
+// 128-bit counts: a cell is a pattern's note (up to 2^64 records) times the
+// clips that play it (up to 2^64), so the product is held whole.
+struct U128 {
+    uint64_t lo = 0, hi = 0;
+    void add(const U128& o) {
+        const uint64_t l = lo + o.lo;
+        hi += o.hi + (l < lo ? 1 : 0);
+        lo = l;
+    }
+    static U128 mul(uint64_t a, uint64_t b) {
+        const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+        const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+        const uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+        U128 r;
+        r.lo = (p00 & 0xFFFFFFFFu) | mid << 32;
+        r.hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+        return r;
+    }
+    Count count() const {
+        Count c(hi);
+        c.shiftLeft(64);
+        c += Count(lo);
+        return c;
+    }
 };
 
 // One cell of the chart: notes at the same tick, side, lane, hold and alt.
@@ -129,7 +163,7 @@ struct Cell {
     uint32_t hold;   // ticks
     uint16_t lane;
     uint8_t side, alt;
-    uint64_t count;
+    U128 count;
     bool sameAs(const Cell& o) const { return tick == o.tick && hold == o.hold && lane == o.lane && side == o.side && alt == o.alt; }
     bool operator<(const Cell& o) const {
         if (tick != o.tick) return tick < o.tick;
@@ -217,12 +251,23 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     std::map<int, PatternNotes> patterns;
     std::vector<Clip> clips;
     std::vector<std::string> channelNames;
+    std::vector<int> nameRank;  // 2: the channel's own name, 1: its plugin's
     std::vector<bool> channelUsed;
     int pattern = 0, channel = -1;
     bool inMixer = false, havePlaylist = false;
     std::vector<unsigned char> data, chunk;
     double lastProgress = -1;
     uint64_t lastBytes = 0;
+    // How far it is: a part of the file, or - read from a pipe - the bytes read (negative).
+    auto report = [&] {
+        if (!progress) return;
+        const double p = fileBytes ? double(in.pos()) / double(fileBytes) : -double(in.pos());
+        if (fileBytes ? p - lastProgress >= 0.01 : in.pos() - lastBytes >= (uint64_t(1) << 30)) {
+            progress(p);
+            lastProgress = p;
+            lastBytes = in.pos();
+        }
+    };
     // Every note counts: a project that ends before the size its data says
     // (cut short while copying, say) is refused, not converted in part.
     bool cut = false;
@@ -306,17 +351,57 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
                     run = 1;
                 }
                 st.noteRecords += n;
-                if (progress) {
-                    const double p = fileBytes ? double(in.pos()) / double(fileBytes) : -double(in.pos());
-                    if (fileBytes ? p - lastProgress >= 0.01 : in.pos() - lastBytes >= (uint64_t(1) << 30)) {
-                        progress(p);
-                        lastProgress = p;
-                        lastBytes = in.pos();
-                    }
-                }
+                report();
             }
             flushRun();
             if (!cut && left && !in.skip(left)) cut = true;
+            continue;
+        }
+        if (isData && id == 0xE9 && !havePlaylist) {
+            // The playlist (the first arrangement's), a piece at a time: a
+            // project of millions of clips (issue #36's 467 GB one) keeps a
+            // playlist of gigabytes. Its records are 88 bytes from FL Studio
+            // 21 (60 in 20, 32 before), each with 20480 at +4.
+            const size_t lcm = 5280;  // of 88, 60 and 32
+            const size_t head = size_t(std::min<uint64_t>(len, uint64_t(lcm) * 200));
+            data.resize(head);
+            if (head && !in.get(data.data(), head)) { cut = true; break; }
+            size_t recSize = 0;
+            for (size_t size : {size_t(88), size_t(60), size_t(32)}) {
+                if (len % size || head < size) continue;
+                bool all = true;
+                for (size_t k = 0; k + size <= head && all; k += size) all = rd16(data.data() + k + 4) == 20480;
+                if (all) { recSize = size; break; }
+            }
+            if (!recSize) {  // not clips: skip it
+                if (len > head && !in.skip(len - head)) cut = true;
+                continue;
+            }
+            auto takeClips = [&](const unsigned char* p, size_t n) {
+                for (size_t k = 0; k + recSize <= n; k += recSize) {
+                    const unsigned char* r = p + k;
+                    const uint16_t item = rd16(r + 6);
+                    if (item <= 20480) continue;  // an audio or automation clip
+                    Clip c;
+                    c.position = rd32(r);
+                    c.pattern = int(item - 20480);
+                    c.length = rd32(r + 8);
+                    c.start = flpClipOffset(r + 24);
+                    clips.push_back(c);
+                }
+            };
+            takeClips(data.data(), head);
+            uint64_t left = len - head;
+            chunk.resize(recSize * 65536);
+            while (left && !cut) {
+                const size_t n = size_t(std::min<uint64_t>(left, chunk.size()));
+                if (!in.get(chunk.data(), n)) { cut = true; break; }
+                takeClips(chunk.data(), n);
+                left -= n;
+                report();
+            }
+            st.playlistClips = clips.size();
+            havePlaylist = true;
             continue;
         }
         if (isData) {
@@ -343,31 +428,16 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             case 0xC2: out.title = flText(data); break;
             case 0xCB:  // a channel's name as the user set it
             case 0xC9:  // its plugin's
+                // The first of each (a name over a plugin's): FL Studio 26
+                // saves the mixer's effects with names of their own before
+                // its mixer event, which must not rename the last channel.
                 if (!inMixer && channel >= 0 && size_t(channel) < channelNames.size()) {
                     const std::string n = flText(data);
-                    if (!n.empty() && (id == 0xCB || channelNames[size_t(channel)].empty())) channelNames[size_t(channel)] = n;
-                }
-                break;
-            case 0xE9:  // the playlist (the first arrangement's)
-                if (!havePlaylist && !data.empty()) {
-                    for (size_t size : {size_t(88), size_t(60), size_t(32)}) {
-                        if (data.size() % size) continue;
-                        bool all = true;
-                        for (size_t k = 0; k + size <= data.size() && all; k += size) all = rd16(data.data() + k + 4) == 20480;
-                        if (!all) continue;
-                        for (size_t k = 0; k + size <= data.size(); k += size) {
-                            const unsigned char* r = data.data() + k;
-                            const uint16_t item = rd16(r + 6);
-                            if (item <= 20480) continue;  // an audio or automation clip
-                            Clip c;
-                            c.position = rd32(r);
-                            c.pattern = int(item - 20480);
-                            c.length = rd32(r + 8);
-                            c.start = flpClipOffset(r + 24);
-                            clips.push_back(c);
-                        }
-                        havePlaylist = true;
-                        break;
+                    if (nameRank.size() < channelNames.size()) nameRank.resize(channelNames.size(), 0);
+                    const int rank = id == 0xCB ? 2 : 1;
+                    if (!n.empty() && rank > nameRank[size_t(channel)]) {
+                        channelNames[size_t(channel)] = n;
+                        nameRank[size_t(channel)] = rank;
                     }
                 }
                 break;
@@ -452,22 +522,35 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             at += c.length;
         }
     }
+    // The same clip at the same place (stacked on the playlist's tracks):
+    // played once, its notes counted as many times.
+    std::sort(clips.begin(), clips.end());
+    {
+        size_t w = 0;
+        for (size_t r = 0; r < clips.size(); ++r) {
+            if (w && clips[w - 1].sameAs(clips[r])) clips[w - 1].times += clips[r].times;
+            else clips[w++] = clips[r];
+        }
+        clips.resize(w);
+    }
     std::vector<Cell> cells;
     for (const Clip& c : clips) {
         const auto it = pcells.find(c.pattern);
         if (it == pcells.end()) continue;
-        ++st.clips;
+        st.clips += c.times;
         const std::vector<PCell>& v = it->second;
         const double from = c.start, to = c.start + double(c.length);
         auto first = std::lower_bound(v.begin(), v.end(), from, [](const PCell& p, double t) { return double(p.time) < t; });
         for (auto p = first; p != v.end() && double(p->time) < to; ++p)
-            cells.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt, p->count});
+            cells.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt,
+                             U128::mul(p->count, c.times)});
     }
+    clips = std::vector<Clip>();
     pcells.clear();
     std::sort(cells.begin(), cells.end());
     size_t w = 0;
     for (size_t r = 0; r < cells.size(); ++r) {
-        if (w && cells[w - 1].sameAs(cells[r])) cells[w - 1].count += cells[r].count;
+        if (w && cells[w - 1].sameAs(cells[r])) cells[w - 1].count.add(cells[r].count);
         else cells[w++] = cells[r];
     }
     cells.resize(w);
@@ -493,11 +576,12 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         n.side = c.side;
         if (c.alt) n.flags |= kFlagAlt;
         out.notes.push_back(n);
-        out.setCount(out.notes.back(), Count(c.count));
-        (c.side ? st.player : st.opponent) += Count(c.count);
+        const Count cnt = c.count.count();
+        out.setCount(out.notes.back(), cnt);
+        (c.side ? st.player : st.opponent) += cnt;
         const size_t s = size_t(c.tick / secTicks);
         if (perSection.size() <= s) perSection.resize(s + 1);
-        perSection[s][c.side] += Count(c.count);
+        perSection[s][c.side] += cnt;
     }
     st.notes = st.player + st.opponent;
     // Sections of four beats; the camera on the side with more notes in each.
