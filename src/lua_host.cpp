@@ -1017,6 +1017,17 @@ int l_triggerEvent(lua_State* L) {
 
 int l_getSongPosition(lua_State* L) { return retNum(L, G(L).songPosition()); }
 
+// threadripper's system figures.
+int l_getGameMemory(lua_State* L) { return retNum(L, G(L).systemStat("memory")); }
+int l_getCpuUsage(lua_State* L) { return retNum(L, G(L).systemStat("cpu")); }
+int l_getGpuUsage(lua_State* L) { return retNum(L, G(L).systemStat("gpu")); }
+int l_getCpuTemp(lua_State* L) { return retNum(L, G(L).systemStat("temp")); }
+int l_getCpuTempSource(lua_State* L) {
+    const std::string s = G(L).cpuTempSource();
+    lua_pushlstring(L, s.data(), s.size());
+    return 1;
+}
+
 int l_getRandomInt(lua_State* L) {
     const int lo = int(num(L, 1, 0)), hi = int(num(L, 2, 2147483647));
     const std::vector<int> ex = intListArg(L, 3);
@@ -1288,6 +1299,12 @@ int l_callMethod(lua_State* L) {
 }
 
 int l_stubNil(lua_State* L) { (void)L; return 0; }
+// changeDiscordPresence(details, state, ...) / changePresence: the status's two
+// lines while the song plays (Options: Discord status), as Psych shows a mod's own.
+int l_changeDiscordPresence(lua_State* L) {
+    G(L).discordPresence(luaL_optstring(L, 1, ""), lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : "");
+    return 0;
+}
 
 // Helpers that some engines (or one mod's other scripts) define and others call.
 int l_getPropertyFromObject(lua_State* L) {  // getPropertyFromObject('boyfriend', 'y')
@@ -2309,6 +2326,8 @@ const Fn kFunctions[] = {
     {"musicFadeIn", l_musicFadeIn}, {"musicFadeOut", l_musicFadeOut},
     {"debugPrint", l_debugPrint}, {"close", l_close}, {"triggerEvent", l_triggerEvent},
     {"getSongPosition", l_getSongPosition}, {"getRandomInt", l_getRandomInt}, {"getRandomFloat", l_getRandomFloat},
+    {"getGameMemory", l_getGameMemory}, {"getCpuUsage", l_getCpuUsage}, {"getGpuUsage", l_getGpuUsage},
+    {"getCpuTemp", l_getCpuTemp}, {"getCpuTempSource", l_getCpuTempSource},
     {"getRandomBool", l_getRandomBool}, {"getColorFromHex", l_getColorFromHex},
     {"getColorFromString", l_getColorFromString}, {"getColorFromName", l_getColorFromString},
     {"FlxColor", l_getColorFromString},
@@ -2368,7 +2387,7 @@ const Fn kFunctions[] = {
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
     {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},
-    {"changePresence", l_stubNil}, {"changeDiscordPresence", l_stubNil}, {"changeDiscordClientID", l_stubNil},
+    {"changePresence", l_changeDiscordPresence}, {"changeDiscordPresence", l_changeDiscordPresence}, {"changeDiscordClientID", l_stubNil},
     {"openCustomSubstate", l_openCustomSubstate}, {"closeCustomSubstate", l_closeCustomSubstate}, {"insertToCustomSubstate", l_insertToCustomSubstate},
     {"getModSetting", l_getModSetting}, {"callMethod", l_callMethod}, {"callMethodFromClass", l_callMethodFromClass}, {"loadSong", l_loadSong}, {"setOnHScript", l_setOnHScript},
     {"setSoundPitch", l_setSoundPitch}, {"getSoundPitch", l_getSoundPitch},

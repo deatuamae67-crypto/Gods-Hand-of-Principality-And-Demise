@@ -27,6 +27,7 @@ bool Settings::load(const std::string& path) {
     if (!f) return false;
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
+    bool hasRenderedNotes = false;  // written by 2.4.0 or later
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -95,6 +96,11 @@ bool Settings::load(const std::string& path) {
         else if (k == "visualizer") visualizer = b;
         else if (k == "scoreZoom") scoreZoom = b;
         else if (k == "botplayText") botplayText = b;
+        else if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        else if (k == "wrMode") wrMode = b;
+        else if (k == "discord") discord = b;
+        else if (k == "discordAppId") discordAppId = v;
+        else if (k == "language") language = v.empty() ? "auto" : v;
         else if (k == "comboStacking") comboStacking = b;
         else if (k == "opponentNotes") opponentNotes = b;
         else if (k == "pauseMusic") pauseMusic = clampv(int(d), 0, 2);
@@ -147,6 +153,9 @@ bool Settings::load(const std::string& path) {
         psychUi = true;
         psychMenus = true;
     }
+    // 2.4.0 turns the FPS counter (with no extras) on by default: on once for
+    // settings saved before it; turning it off afterwards stays.
+    if (!hasRenderedNotes) showFps = true;
     return true;
 }
 
@@ -180,7 +189,7 @@ bool Settings::save(const std::string& path) const {
       << "\nrenderEncoder=" << renderEncoder << "\nrenderBitrate=" << renderBitrate << "\nrenderAudio=" << renderAudio
       << "\nluaErrors=" << luaErrors << "\nluaWarnings=" << luaWarnings << "\nhitPopups=" << hitPopups
       << "\ntimeBar=" << timeBar << "\nhealthBarAlpha=" << healthBarAlpha << "\nhideHud=" << hideHud << "\nwatermark=" << watermark  << "\nmenuBlur=" << menuBlur << "\nautoChart=" << autoChart << "\nautoChartTrained=" << autoChartTrained << "\njsonMerging=" << jsonMerging << "\nautoUpdate=" << autoUpdate << "\nvisualizer=" << visualizer << "\nscoreZoom=" << scoreZoom
-      << "\nbotplayText=" << botplayText << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
+      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ndiscord=" << discord << "\ndiscordAppId=" << discordAppId << "\nlanguage=" << language << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]

@@ -15,9 +15,9 @@ them - combo, score and note counts include them all. Nothing is multiplied:
 each count is how many notes are there, so the counts add up to exactly the
 totals below.
 
-Each song plays its own instrumental (songs/<song>/Inst.ogg) with its video
-as the background (songs/<song>/Background.mpg, in time with the song): no
-stage and no characters.
+Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
+background (songs/<song>/Background.mpg, in time with the song): no stage
+and no characters.
 
 
 Amfoternost (Preobrazovanyi) - data/amfoternost
@@ -57,19 +57,88 @@ most, so this chart would be 55,725,072 events (God's Hand reads .raid but
 does not write it).
 
 
+Overflow Redemption but spam is extremely amplified - data/overflow-redemption
+------------------------------------------------------------------------------
+An Explodationation chart (issue #36). Made from its FL Studio project
+(FL Studio 26.1.4.5589, 522 BPM, PPQ 960 with 16 steps a beat; 13.7 GB,
+shared zipped as "170 trillion notes buff holy fuck.zip") by God's Hand's
+SNIFF converter, through the whole playlist: 19 patterns, 561,529,946 note
+records, 2,211,861 pattern clips.
+
+  170,924,744,927,807 notes
+     87,606,117,223,160 the player's
+     83,318,627,704,647 the opponent's
+
+- Lanes, holds and Alt Animation as Amfoternost's; sides: DirectWave plays
+  the player's notes, DirectWave #2 the opponent's.
+- The spam: patterns of 72 and 76 million notes at a single tick (and five
+  more), played 2.2 million times in all, in two parts - 1:33.8 to 2:03.2
+  and 3:00.2 to 3:29.6 of the song.
+- Notes on the same lane less than 1 ms apart are one note that counts as
+  all of them: 418,704 notes in the files; the most at one time on one lane
+  is 1,476,074,878 (at 3:26.0).
+- Audio and background: the chart's video ("Overflow Redemption but spam is
+  extremely amplified - 170 trillion notes"). The project holds no audio:
+  the chart starts 12.862 s into the video, where the video's own part
+  titles (GULYGULYSHKA PART, TWIDDLEFINGER4734 PART) change exactly as the
+  chart's sections do - five times, all within a frame of 12.862 s.
+- The notes run from 0:12.9 to 3:29.6 of the song's 3:37.
+
+Made with (the project is read as unzip gives it, never unpacked on disk):
+  unzip -p "170 trillion notes buff holy fuck.zip" "Overflow Redemption but spam is extremely amplified.flp" |
+    godshand --convert "-#playlist" overflow-redemption-GHN.ghn --title "Overflow Redemption but spam is extremely amplified" --offset 12862
+  godshand --convert overflow-redemption-GHN.ghn overflow-redemption-GHC.ghc   (and .ghb, .bin)
+
+
+The System Failure Trap but spam is extremely amplified - data/the-system-failure-trap
+--------------------------------------------------------------------------------------
+An Explodationation chart (issue #36). Made from its FL Studio project
+(FL Studio 26.1.4.5589, PPQ 960 with 16 steps a beat; 467.2 GiB, shared as
+"The System Failure Trap but spam is extremely amplified.flp.xz", 156 MB) by
+God's Hand's SNIFF converter, through the whole playlist: 20,687,372,558 note
+records, 58,490,885 pattern clips.
+
+  5,083,738,807,776,480 notes
+    2,531,144,220,482,160 the player's
+    2,552,594,587,294,320 the opponent's
+
+- Lanes, holds and Alt Animation as Amfoternost's; sides: DirectWave plays
+  the player's notes, DirectWave #2 the opponent's.
+- Tempo: the project keeps FL Studio's own 120 BPM, but its song runs at
+  346 BPM (measured on the audio: 346.00 over one bar and over 32 bars
+  alike), so it is converted at 346, as SNIFF takes the song's BPM.
+- Notes on the same lane less than 1 ms apart are one note that counts as
+  all of them: 122,698 notes in the files; the most at one time on one lane
+  is 59,722,571,650 (at 0:44.4).
+- Audio and background: the chart's video ("The System Failure Trap but spam
+  is extremely amplified"). The project holds no audio: the chart starts
+  11.088 s into the video, where the video's own part titles change exactly
+  as the chart's sections do - TWIDDLEFINGER4734 PART at its 160th beat
+  (0:38.87) and TWIDDLEFINGER4734 AND GULYGULYSHKA PART at its 224th
+  (0:49.93), both within a frame.
+- The notes run from 0:11.1 to 1:01.0 of the song's 1:12; nearly all of
+  them in the spam from 0:38.8 on.
+
+Made with (the project is read as xz unpacks it, never on disk):
+  xz -dc "The System Failure Trap but spam is extremely amplified.flp.xz" |
+    godshand --convert "-#playlist" the-system-failure-trap-GHN.ghn --title "The System Failure Trap but spam is extremely amplified" --bpm 346 --offset 11088
+  godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-GHC.ghc   (and .ghb, .bin)
+
 Andromeda Galaxy - data/andromeda-galaxy (the omniverse, 0:36 to 2:05)
 Hopeless (Pixelified) - data/hopeless-pixelified (vs. redacted fantrack, 2:22 to 3:40)
 -----------------------------------------------------------------------------------
 Max-notes charts, 4 keys, the player's side alone, with each song's
 instrumental and video:
 
-  115,792,089,237,316,195,423,570,985,008,687,907,853,269,984,665,640,564,039,457,584,007,913,129,639,935
-  notes each: 2^256 - 1, the most notes the game counts.
+  2^65,536 - 1 notes each (a number of 19,729 digits: 2.0035... x 10^19728),
+  the most notes the game counts (God's Hand 2.4.0 and later).
 
 A note every millisecond on each of the 4 lanes, over the song's part
 (356,004 notes in the Andromeda Galaxy files, 312,004 in Hopeless's), each
-counting an equal share of the total (some one more than others, so that
-they add up exactly). Their tempo, 120 BPM, only places the beat lines.
+counting an equal share of the total; the first counts what is left over
+as well, so that they add up exactly. Their tempo, 120 BPM, only places the
+beat lines. Sizes: Andromeda Galaxy 12,613 bytes as .ghn, 4,691 as .ghc,
+1,995 as .ghb; Hopeless 17,076, 5,748 and 3,182.
 
 Only .ghn, .ghc and .ghb hold counts this large: FNC1 (.bin) keeps 64-bit
 counts, .raid stacks 65,535 notes an event at most, and .thr lists every

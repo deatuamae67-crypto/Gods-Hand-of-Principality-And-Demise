@@ -31,6 +31,7 @@
 #include "editor_ui.hpp"
 #include "flp_import.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "platform.hpp"
 #include "raylib.h"
 
@@ -462,13 +463,14 @@ private:
         const std::string path = entry_->dataDir + key + "-autochart-" + toLower(kDiffNames[diff_]) + kAutoChartExt;
         std::string err;
         if (!writeGhn(path, chart_, err)) {
-            status_ = "Not saved: " + err;
+            status_ = std::string(i18n::tr("Not saved: ")) + err;
             return;
         }
         App& a = app();
         a.library.scan(a.base);
         entry_ = a.library.find(songId_);
-        status_ = "Saved " + textOf(pathOf(path).filename()) + ": it plays only in God's Hand, with the shame watermark.";
+        status_ = std::string(i18n::tr("Saved ")) + textOf(pathOf(path).filename()) +
+                  std::string(i18n::tr(": it plays only in God's Hand, with the shame watermark."));
         sfxPlay(Sfx::Confirm);
     }
 
@@ -487,20 +489,21 @@ private:
         if (platform::touchFirst()) {
             platform::resetImport();
             picking_ = 1;
-            platform::pickFiles("Choose audio files", "*.ogg");
+            platform::pickFiles(std::string(i18n::tr("Choose audio files")), "*.ogg");
             return;
         }
-        addAudioFiles(platform::pickFiles("Choose audio files (stems of the song)", "*.ogg"));
+        addAudioFiles(platform::pickFiles(std::string(i18n::tr("Choose audio files (stems of the song)")), "*.ogg"));
     }
     void addFlp() {
         if (platform::touchFirst()) {
             platform::resetImport();
             picking_ = 2;
-            platform::pickFiles("Choose an FL Studio project", "*.flp");
+            platform::pickFiles(std::string(i18n::tr("Choose an FL Studio project")), "*.flp;*.fsc");
             return;
         }
-        const auto files = platform::pickFiles("Choose the song's FL Studio project", "*.flp");
-        if (!files.empty()) addFlpFile(files.front());
+        // Several at once (a song split over 1.flp, 2.flp...): every project's channels.
+        for (const std::string& f : platform::pickFiles(std::string(i18n::tr("Choose the song's FL Studio project")), "*.flp;*.fsc"))
+            addFlpFile(f);
     }
     void pollPick() {
         if (!picking_) return;
@@ -513,7 +516,8 @@ private:
         if (st != platform::Import::Done) return;
         const auto files = platform::pickedFiles();
         if (kind == 1) addAudioFiles(files);
-        else if (!files.empty()) addFlpFile(files.front());
+        else
+            for (const std::string& f : files) addFlpFile(f);
     }
     void addAudioFiles(const std::vector<std::string>& files) {
         int added = 0;
@@ -793,10 +797,10 @@ private:
                   r.x + 20, r.y + 80, 15, fade(kIvory, 0.8f));
         DrawRectangleRec({r.x + 20, r.y + 112, r.width - 40, 18}, fade(BLACK, 0.5f));
         DrawRectangleRec({r.x + 20, r.y + 112, (r.width - 40) * float(done) / float(total), 18}, kGold);
-        gfx::text(FontId::Ui, TextFormat("%d / %d songs   learned %d   skipped %d   note frames %llu", done, train_.total.load(),
+        gfx::text(FontId::Ui, TextFormat(i18n::trf("%d / %d songs   learned %d   skipped %d   note frames %llu"), done, train_.total.load(),
                                          train_.learned.load(), train_.skipped.load(), train_.notes.load()),
                   r.x + 20, r.y + 138, 17, kIvory);
-        gfx::text(FontId::Ui, cur.empty() ? std::string("Finding the songs...") : "Now: " + cur, r.x + 20, r.y + 164, 17, fade(kIvory, 0.75f));
+        gfx::text(FontId::Ui, cur.empty() ? std::string("Finding the songs...") : std::string(i18n::tr("Now: ")) + cur, r.x + 20, r.y + 164, 17, fade(kIvory, 0.75f));
         gfx::text(FontId::Ui, "ESC stops", r.x + r.width / 2, r.y + 206, 16, fade(kIvory, 0.6f), Align::Center);
     }
 

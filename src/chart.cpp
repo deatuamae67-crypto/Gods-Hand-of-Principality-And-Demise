@@ -83,16 +83,44 @@ int Chart::sectionAt(double ms) const {
     return int(lo);
 }
 
+namespace {
+// A streamed chart's cell counts into a Chart: the counts a note holds go in
+// it; each different larger one goes into the chart's table once.
+class BigCountCopier {
+public:
+    BigCountCopier(const StreamedNotes* sn, Chart& out) : sn_(sn), out_(out) {}
+    void set(Note& n, size_t q) {  // n: the chart's note made from sn's note q
+        const auto& big = sn_->big;
+        const auto it = std::lower_bound(big.begin(), big.end(), uint64_t(q),
+                                         [](const std::pair<uint64_t, uint32_t>& b, uint64_t k) { return b.first < k; });
+        if (it == big.end() || it->first != q || it->second >= sn_->bigValues.size()) {
+            out_.setCount(n, Count(1));
+            return;
+        }
+        const Count& c = sn_->bigValues[it->second];
+        if (c.fits64() && c.w[0] <= kMaxStack) {
+            out_.setCount(n, c);
+            return;
+        }
+        if (remap_.size() < sn_->bigValues.size()) remap_.resize(sn_->bigValues.size(), UINT32_MAX);
+        uint32_t& r = remap_[it->second];
+        if (r == UINT32_MAX) r = out_.bigCounts.intern(c);
+        out_.setBigCount(n, r);
+    }
+
+private:
+    const StreamedNotes* sn_;
+    Chart& out_;
+    std::vector<uint32_t> remap_;
+};
+}  // namespace
+
 void Chart::setCount(Note& n, const Count& c) {
     if (c.fits64() && c.w[0] <= kMaxStack) {
         n.flags = uint8_t(n.flags & ~kFlagBigCount);
         n.setCount32(uint32_t(c.w[0] ? c.w[0] : 1));
-    } else if ((n.flags & kFlagBigCount) && n.count32() < bigCounts.size()) {
-        bigCounts[n.count32()] = c;  // its own place again
     } else {
-        n.flags = uint8_t(n.flags | kFlagBigCount);
-        n.setCount32(uint32_t(bigCounts.size()));
-        bigCounts.push_back(c);
+        setBigCount(n, bigCounts.intern(c));
     }
 }
 
@@ -133,28 +161,42 @@ void Chart::finalize(double baseBpm) {
     // Stacked notes (same side+lane within 1 ms) become one note that counts
     // as all of them: one press hits the whole stack, and the score, combo and
     // note counts include every note of the file.
+    // A stack's count adds up on the side and goes into the table once at
+    // the end, so its sums along the way are not kept.
     std::vector<long long> lastKept(size_t(2 * keys), -1);
     std::vector<Note> clean;
     clean.reserve(notes.size());
+    std::unordered_map<size_t, Count> stackSums;  // the stacks past a note's 32 bits, by index in clean
     for (const Note& n : notes) {
         long long& lk = lastKept[size_t(n.side * keys + n.lane)];
         if (lk >= 0 && std::fabs(clean[size_t(lk)].time - n.time) < 1.0) {
             Note& k = clean[size_t(lk)];
             k.length = std::max(k.length, n.length);
             if (n.kind == kNormal) k.kind = kNormal;
-            setCount(k, countOf(k) + countOf(n));
+            const auto sum = stackSums.find(size_t(lk));
+            if (sum != stackSums.end()) {
+                addCountOf(n, sum->second);
+            } else if (!(k.flags & kFlagBigCount) && !(n.flags & kFlagBigCount) &&
+                       uint64_t(std::max<uint32_t>(1, k.count32())) + std::max<uint32_t>(1, n.count32()) <= kMaxStack) {
+                k.setCount32(std::max<uint32_t>(1, k.count32()) + std::max<uint32_t>(1, n.count32()));
+            } else {
+                Count& s = stackSums[size_t(lk)];
+                addCountOf(k, s);
+                addCountOf(n, s);
+            }
             continue;
         }
         lk = (long long)clean.size();
         clean.push_back(n);
     }
+    for (auto& [i, sum] : stackSums) setCount(clean[i], sum);
     notes.swap(clean);
 
     lengthMs = 0;
     playerNotes = opponentNotes = Count();
     for (const Note& n : notes) {
         lengthMs = std::max(lengthMs, n.time + std::max(0.0, double(n.length)));
-        (n.side ? playerNotes : opponentNotes) += countOf(n);
+        addCountOf(n, n.side ? playerNotes : opponentNotes);
     }
 
     std::stable_sort(focus.begin(), focus.end(), [](const FocusPoint& a, const FocusPoint& b) { return a.timeMs < b.timeMs; });
@@ -280,6 +322,7 @@ static int keysFromMetadata(const json::Document& doc, const json::Value& s, con
 
 static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, const StreamedNotes* sn = nullptr,
                        bool extraKeys = true) {
+    BigCountCopier cells(sn, out);  // a count chart's cells
     using json::Type;
     const json::Value& root = doc.root();
     const json::Value* songV = doc.get(root, "song");
@@ -418,7 +461,7 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
                             const size_t had = out.notes.size();
                             addNote(r.time, r.noteData(), r.length, must, stepMs, altSec, gfSec, {}, false, r.alt(), r.typeIdx(),
                                     r.stack ? r.stack : 1);
-                            if (r.stack == 0 && out.notes.size() > had) out.setCount(out.notes.back(), sn->countAt(q));  // a count chart's cell
+                            if (r.stack == 0 && out.notes.size() > had) cells.set(out.notes.back(), q);  // a count chart's cell
                         }
                     }
                     continue;
@@ -616,6 +659,7 @@ static void readPulseForgeEvents(const json::Document& d, const json::Value& arr
 }
 
 static bool parsePulseForge(const json::Document& doc, Chart& out, std::string& err, const StreamedNotes* sn, bool extraKeys) {
+    BigCountCopier cells(sn, out);  // a count chart's cells
     using json::Type;
     const json::Value& root = doc.root();
     const json::Value* meta = doc.get(root, "metadata");
@@ -672,7 +716,7 @@ static bool parsePulseForge(const json::Document& doc, Chart& out, std::string& 
                 for (uint32_t q = sn->rangeStart[size_t(k)]; q < sn->rangeStart[size_t(k) + 1]; ++q) {
                     const StreamedNote& r = sn->notes[q];
                     Note* n = add(r.time, r.length, r.noteData() % 20, r.noteData() / 20, r.stack ? r.stack : 1);
-                    if (n && r.stack == 0) out.setCount(*n, sn->countAt(q));
+                    if (n && r.stack == 0) cells.set(*n, q);
                     if (n && r.typeIdx()) {
                         const uint16_t ct = r.typeIdx() < streamTypes.size() ? streamTypes[r.typeIdx()] : 0;
                         const std::string typeName = ct ? out.noteTypes[ct] : std::string();

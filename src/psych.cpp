@@ -526,6 +526,8 @@ void parseEvents(std::string_view text, std::vector<ChartEvent>& out) {
     parseEvents(d, out);
 }
 
+void parseEventArray(const Document& d, const Value* events, std::vector<ChartEvent>& out) { readEventArray(d, events, out); }
+
 void parseEvents(const Document& d, std::vector<ChartEvent>& out) {
     const Value& root = d.root();
     const Value* songV = d.get(root, "song");

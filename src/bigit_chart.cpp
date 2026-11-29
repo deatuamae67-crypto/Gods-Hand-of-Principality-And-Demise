@@ -11,7 +11,8 @@
 //       the sections' note ranges (bigits)
 //   version 2: u64 big, u64 bytes, u64 kept bytes, kept bytes (mixed bigits): the notes whose stack
 //       is 0 - a count chart's cells - each as the varint gap from the last one's index, then its
-//       count as a varint of any length (version 1 is written when no note needs it)
+//       count as a varint of any length, 0 for the same count as the one before (version 1 is
+//       written when no note needs it)
 //   blocks: u64 kept bytes, u8 how (0 the notes' model, 1 the columns' mixed models), u64 the columns' bytes
 //       (1 only), each; then the blocks (bigits)
 //
@@ -939,9 +940,12 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
         }
         const unsigned char* q = reinterpret_cast<const unsigned char*>(raw.data());
         const unsigned char* qe = q + raw.size();
-        sn->big.resize(size_t(bigN));
+        sn->big.clear();
+        sn->bigValues.clear();
+        sn->big.reserve(size_t(std::min<uint64_t>(bigN, raw.size() / 2)));
         uint64_t idx = 0;
-        for (auto& [i, count] : sn->big) {
+        uint32_t prev = UINT32_MAX;
+        for (uint64_t e = 0; e < bigN; ++e) {
             uint64_t gap = 0;
             int sh = 0;
             for (;;) {
@@ -952,12 +956,15 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
                 if (!(b & 0x80)) break;
             }
             idx += gap;
-            i = idx;
+            Count count;
             switch (Count::readVarint(q, qe, count)) {
                 case Count::Read::Ok: break;
                 case Count::Read::Truncated: err = "damaged bigit chart"; return false;
-                case Count::Read::TooLarge: err = "a note counts for more than 2^256 notes, more than this game counts"; return false;
+                case Count::Read::TooLarge: err = kCountTooLarge; return false;
             }
+            if (count.isZero() && prev == UINT32_MAX) { err = "damaged bigit chart"; return false; }
+            prev = count.isZero() ? prev : sn->bigValues.intern(count);
+            sn->big.push_back({idx, prev});
         }
     }
     return true;
@@ -1054,7 +1061,8 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
     if (!sn.big.empty()) {  // version 2: the counts no stack byte holds
         std::string big;
         uint64_t last = 0;
-        for (const auto& [idx, count] : sn.big) {
+        uint32_t prev = UINT32_MAX;
+        for (const auto& [idx, vi] : sn.big) {
             uint64_t gap = idx - last;
             last = idx;
             while (gap >= 0x80) {
@@ -1062,7 +1070,9 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
                 gap >>= 7;
             }
             big += char(uint8_t(gap));
-            count.appendVarint(big);
+            if (vi == prev) big += '\0';  // the same count as the one before
+            else sn.bigValues[vi].appendVarint(big);
+            prev = vi;
         }
         const std::string kept2 = cm::encode(big);
         putU64(head, sn.big.size());

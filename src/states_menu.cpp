@@ -15,6 +15,7 @@
 #include "common.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "raylib.h"
@@ -57,7 +58,8 @@ double lastBeatTime() {
     return app().now - frac * 60.0 / app().menuBpm();
 }
 
-std::vector<std::string> wrap(const std::string& s, size_t width) {
+std::vector<std::string> wrap(const std::string& s0, size_t width) {
+    const std::string s = i18n::trText(s0);  // cut into lines in the player's language
     std::vector<std::string> lines;
     std::string cur, word;
     auto flush = [&] {
@@ -455,6 +457,7 @@ private:
 
 class StoryState : public State {
 public:
+    void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
     void update(double) override {
         App& a = app();
         static const char* diffs[3] = {"Easy", "Normal", "Hard"};
@@ -576,6 +579,7 @@ private:
 
 class FreeplayState : public State {
 public:
+    void presence(discord::Activity& a) const override { a.details = "Choosing a song (Freeplay)"; }
     void enter() override {
         rebuild();
         anim_ = float(app().freeplaySel);
@@ -700,7 +704,7 @@ public:
                 platform::resetImport();
                 if (st == platform::Import::Done) {
                     rescan = true;
-                    note(TextFormat("Imported %d mod zip(s)", count));
+                    note(TextFormat(i18n::trf("Imported %d mod zip(s)"), count));
                 } else {
                     note("Nothing imported (mods must be .zip files)");
                 }
@@ -794,7 +798,7 @@ public:
             DrawRectangleRounded({40, 22, 740, 42}, 0.4f, 8, Color{8, 6, 16, 210});
             gfx::text(FontId::Ui, "SEARCH", 58, 30, 22, kGold, Align::Left, 1.5f);
             gfx::text(FontId::Ui, shown, 160, 28, 26, WHITE, Align::Left, 1.0f);
-            const std::string count = n == 0 ? std::string("no songs") : TextFormat("%d song%s", n, n == 1 ? "" : "s");
+            const std::string count = n == 0 ? std::string(i18n::tr("no songs")) : TextFormat(i18n::trf(n == 1 ? "%d song" : "%d songs"), n);
             gfx::text(FontId::Ui, count, 766, 32, 20, fade(kIvory, 0.7f), Align::Right, 1.0f);
         }
         if (a.songListMode != App::SongListMode::Play) {
@@ -859,16 +863,17 @@ private:
             const std::vector<std::string> diffs = diffsOf(e);
             std::string diff = diffs.empty() ? std::string("NORMAL") : diffs[size_t(diffIndex())];
             const ScoreEntry* best = a.scores.get(Scores::key(scoreId(e), diff));
-            const std::string score = "PERSONAL BEST: " + std::to_string(best ? best->score : 0) + " (" +
+            const std::string score = std::string(i18n::tr("PERSONAL BEST: ")) + std::to_string(best ? best->score : 0) + " (" +
                                       TextFormat("%.2f", best ? best->acc * 100.0 : 0.0) + "%)";
             for (char& c : diff) c = char(std::toupper((unsigned char)c));
             const float tw = pm::vcrWidth(score, 32), boxX = gfx::W - tw - 12;
             DrawRectangleRec({boxX, 0, gfx::W - boxX, 66}, fade(BLACK, 0.6f));
             pm::vcr(score, gfx::W - 6, 5, 32, WHITE, 1, 0);
+            diff = std::string(i18n::tr(diff));  // EASY, NORMAL, HARD... in the language; a chart's own names stay
             pm::vcr(diffs.size() > 1 ? "< " + diff + " >" : diff, boxX + (gfx::W - boxX) * 0.5f, 41, 24, WHITE, 0, 0);
             const Modifiers& m = a.mods;
             if (m.rate != 1.0 || m.botplay || m.practice || m.mirror || m.scrollType != 0) {
-                std::string ms = TextFormat("RATE %.2fx", m.rate);
+                std::string ms = TextFormat(i18n::trf("RATE %.2fx"), m.rate);
                 if (m.botplay) ms += "  BOTPLAY";
                 if (m.practice) ms += "  PRACTICE";
                 if (m.mirror) ms += "  OPPONENT";
@@ -931,16 +936,16 @@ private:
                                             : "No record yet";
                 gfx::text(FontId::Ui, "BEST", 1035, 466, 20, fade(kGold, 0.8f), Align::Center);
                 gfx::text(FontId::Ui, bs, 1035, 488, 26, WHITE, Align::Center, 1.5f);
-                gfx::text(FontId::Ui, TextFormat("Difficulty %d / %d", diffIndex() + 1, int(diffsOf(e).size())), 1035, 524, 20,
+                gfx::text(FontId::Ui, TextFormat(i18n::trf("Difficulty %d / %d"), diffIndex() + 1, int(diffsOf(e).size())), 1035, 524, 20,
                           fade(kIvory, 0.6f), Align::Center);
             }
             const Modifiers& m = a.mods;
-            std::string ms = TextFormat("Rate %.2fx", m.rate);
+            std::string ms = TextFormat(i18n::trf("Rate %.2fx"), m.rate);
             if (m.botplay) ms += "  Botplay";
             if (m.practice) ms += "  Practice";
             if (m.mirror) ms += "  Opponent";
-            if (m.scrollType == 1) ms += TextFormat("  Scroll x%.2f", m.scrollValue);
-            if (m.scrollType == 2) ms += TextFormat("  Scroll %.1f", m.scrollValue);
+            if (m.scrollType == 1) ms += TextFormat(i18n::trf("  Scroll x%.2f"), m.scrollValue);
+            if (m.scrollType == 2) ms += TextFormat(i18n::trf("  Scroll %.1f"), m.scrollValue);
             gfx::text(FontId::Ui, ms, 1035, 586, 22,
                       (m.rate != 1.0 || m.botplay || m.practice || m.mirror || m.scrollType != 0) ? kGold : fade(kIvory, 0.5f), Align::Center);
         }
@@ -995,7 +1000,7 @@ private:
     static void installProgress(const std::string& zip, double f) {
         BeginDrawing();
         ClearBackground(Color{12, 8, 20, 255});
-        const char* t1 = TextFormat("Installing %s", zip.c_str());
+        const char* t1 = TextFormat(i18n::trf("Installing %s"), zip.c_str());
         const int w = GetScreenWidth(), h = GetScreenHeight();
         DrawText(t1, (w - MeasureText(t1, 24)) / 2, h / 2 - 30, 24, RAYWHITE);
         DrawRectangle(w / 4, h / 2 + 10, w / 2, 10, Color{60, 50, 80, 255});
@@ -1027,11 +1032,11 @@ private:
         gfx::text(FontId::Title, "MODIFIERS", 640, 158, 38, kGold, Align::Center, 2.0f);
         static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
         const std::string rows[kModRows] = {
-            TextFormat("Playback rate   %.2fx", m.rate), std::string("Botplay   ") + (m.botplay ? "ON" : "OFF"),
+            TextFormat(i18n::trf("Playback rate   %.2fx"), m.rate), std::string("Botplay   ") + (m.botplay ? "ON" : "OFF"),
             std::string("Practice (no death)   ") + (m.practice ? "ON" : "OFF"),
             std::string("Play as the opponent   ") + (m.mirror ? "ON" : "OFF"), std::string("Scroll speed   ") + scrollTypes[m.scrollType],
             m.scrollType == 0 ? std::string("Scroll value   -")
-                              : std::string(TextFormat(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f", m.scrollValue))};
+                              : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue))};
         for (int i = 0; i < kModRows; ++i)
             gfx::text(FontId::Ui, rows[i], 640, 222.0f + i * 50, 30, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
                       Align::Center, 1.5f);
@@ -1151,7 +1156,8 @@ public:
             "%ph3n0_typ3",
             "%anter_guifer",
             "%xxdet0xl1nt3rxx",
-            "%xeno_fiber d1ztr0",
+            "%xeno_fiber",
+            "%d1ztr0",
             "%That One Brudda From The Booshes",
             "",
             "@CONTRIBUTORS",
@@ -1173,7 +1179,7 @@ public:
             "midi-to-chart-rust, AndreCharts, HTML Engine",
             "TofpFL - R-Slice (RAID Engine), Universal FNF Sprite Studio",
             "IAmCyklus - iutk engine",
-            "buatedz - strand",
+            "buatedz - strand, threadripper",
             "NAEL2XD - fnf-sdl-showcase, JS Engine fork, Psych Lua scripts",
             "A-Slice Productions - A-Slice",
             "alediomacaj - DenpaEx",
@@ -1208,7 +1214,7 @@ public:
             else if (l[0] == '%') {
                 // A person: their picture, their name and what they did.
                 const PsychCredit* c = person(l + 1);
-                const std::string text = c ? std::string(c->name) + " - " + c->role : std::string(l + 1);
+                const std::string text = c ? std::string(c->name) + " - " + std::string(i18n::tr(c->role)) : std::string(l + 1);
                 const float w = gfx::measure(FontId::Ui, text, 28).x;
                 if (c) drawPhoto(*c, gfx::W / 2 - w / 2 - 26, y + 26, 40);
                 gfx::text(FontId::Ui, text, gfx::W / 2 + 22, y + 10, 28, kIvory, Align::Center, 1.5f);
@@ -1239,7 +1245,8 @@ private:
         {"ph3n0_typ3", "One of God's Hand's owners", 0x7CE0C6, "ph3n0_typ3", "owner"},
         {"anter_guifer", "One of God's Hand's owners", 0xE07C7C, "anter_guifer", "owner"},
         {"xxdet0xl1nt3rxx", "One of God's Hand's owners", 0xA77CE0, "xxdet0xl1nt3rxx", "owner"},
-        {"xeno_fiber d1ztr0", "One of God's Hand's owners", 0x7CA8E0, "xeno_fiber_d1ztr0", "owner"},
+        {"xeno_fiber", "One of God's Hand's owners", 0x7CA8E0, "xeno_fiber", "owner"},
+        {"d1ztr0", "One of God's Hand's owners", 0xE05C6C, "d1ztr0", "owner"},
         {"That One Brudda From The Booshes", "One of God's Hand's owners", 0x9CD65C, "that_one_brudda_from_the_booshes", "owner"},
         {"Contributors", "", 0},
         {"amogosgaming", "Ideas (the Psych look everywhere, the chart editor's preview, shader layers...), testing, and the "
@@ -1263,7 +1270,7 @@ private:
                           "Rust Editor, midi-to-chart-rust, AndreCharts and HTML Engine", 0xFF8C42},
         {"TofpFL", "R-Slice (RAID Engine) and its .raid charts, and Universal FNF Sprite Studio", 0x4CD7E0},
         {"IAmCyklus", "iutk engine and its stacked-note charts", 0xE0C04C},
-        {"buatedz", "strand: big charts on little memory", 0x8CE04C},
+        {"buatedz", "strand: big charts on little memory; threadripper: notes in flat arrays, .thr charts, split charts", 0x8CE04C},
         {"NAEL2XD", "fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts", 0xE04C8C},
         {"A-Slice Productions", "A-Slice", 0x9A9AFF},
         {"alediomacaj", "DenpaEx", 0xFF6464},
@@ -1306,7 +1313,7 @@ private:
                 if (c.photo) drawPhoto(c, x + w + 70, y + 30, 120, i == sel_ ? 1.0f : 0.6f);
             }
         }
-        const std::string desc = kPsychCredits[sel_].desc;
+        const std::string desc(i18n::tr(kPsychCredits[sel_].desc));  // translated before it is broken into lines
         std::vector<std::string> lines;
         std::string cur;
         for (size_t p = 0; p < desc.size();) {

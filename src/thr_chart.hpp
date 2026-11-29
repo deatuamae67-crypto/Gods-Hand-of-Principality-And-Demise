@@ -1,18 +1,32 @@
 // God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
-// The threadripper engine's charts (.thr), as the strand engine reads them
-// (issue #36). A zip archive (zip64 too), its entries stored, deflated or
-// packed with Zstandard, holding:
+// The threadripper engine's charts (.thr), as threadripper writes them now
+// (issue #36; God's Hand's earlier .thr, strand's layout, still read). A zip
+// archive (zip64 too), its entries stored, deflated, or packed with
+// Zstandard or LZMA, holding:
 //   <song>-metadata.json  the song's fields ("song": song, bpm, speed,
-//       format...) and "tbl": "parts", each with its prefix, keyCount, note
-//       types (null for the plain note), notesPerFile, noteFiles, noteCount;
-//   notes/<prefix>sections.bin and notes/<prefix>notes-00000.bin, -00001...
-// Each .bin: a 32-byte header - u32 magic ("TBLS" sections, "TBLN" notes),
-// f64 at 8: its records, u32 at 24: flags (1: filtered) - then the records.
-// A section is 40 bytes: u32 at 8 and at 32, its notes' low and high 32 bits;
-// u32 at 12, flags (1: mustHitSection). A note is 16 bytes: f64 time (ms),
-// f32 sustain length, u16 noteData, u16 type (an index into the part's types).
+//       format...) and "tbl" (format 1): "parts", each with its prefix,
+//       keyCount, note types (null for the plain note), notesPerFile,
+//       noteFiles, noteCount, extras, exactLengths - a bundle's later charts
+//       ("x.thr#2") with their own "song" and "events";
+//   <song>-events.json    the first chart's events ({"song": {"events": [...]}});
+//   notes/<prefix>sections.bin, notes/<prefix>notes-00000.bin, -00001...,
+//   and when needed notes/<prefix>lengths.bin and notes/<prefix>extras.bin.
+// Each .bin: a 32-byte header - u32 magic ("TBLS" sections, "TBLN" notes,
+// "TBLL" lengths, "TBLX" extras), u16 version, u16 record size, f64 records,
+// f64 the first record's number, u32 flags (1: filtered, 2: in time order).
+// A section is 40 bytes: f64 the number of its first note; u32 at 8 and at
+// 32, its notes' low and high 32 bits; u32 at 12, flags - Psych's
+// mustHitSection (1), changeBPM (2), altAnim (4), gfSection (8), each with
+// a bit saying the section has it (16, 32, 64, 128), and 256 / 512 when it
+// has sectionBeats (f64 at 16) / bpm (f64 at 24). The tempo is worked out
+// from them as Psych does. (strand's layout: f64 at 0 the section's time,
+// the BPM at 16.) A note is 16 bytes: f64 time (ms), f32 sustain length, u16
+// noteData, u16 type (an index into the part's types). lengths.bin: holds a
+// float cannot keep, as f64 note number and f64 length; extras.bin: notes
+// too big for a record, Haxe-serialized [[section, [time, lane, length,
+// type...]], ...].
 // Filtered: by blocks of 65536 records, byte k of every record together (byte
 // planes), the records' first 8 bytes as 64-bit differences from the one
 // before - what makes a long run of notes pack small.
@@ -21,6 +35,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "chart.hpp"
 
@@ -28,8 +43,13 @@ namespace gh {
 
 constexpr const char* kThrExt = ".thr";
 
-bool isThrChart(const std::string& path);  // a zip archive named .thr
+bool isThrChart(const std::string& path);  // a zip archive named .thr (or x.thr#2: a bundle's second chart)
+// "x.thr#2": the second chart of a bundle (part 1); a plain x.thr is part 0.
+bool thrChartPath(const std::string& path, std::string& file, int& part);
 bool loadThrChart(const std::string& path, Chart& out, std::string& err);
+// The names of the charts a .thr holds (a bundle holds several; "" when
+// unnamed); empty when it is not one.
+std::vector<std::string> thrPartNames(const std::string& path);
 // The chart as .thr (deflated, filtered): each counted note listed, up to
 // 2^31 notes in all.
 bool writeThrChart(const std::string& path, const Chart& chart, std::string& err);

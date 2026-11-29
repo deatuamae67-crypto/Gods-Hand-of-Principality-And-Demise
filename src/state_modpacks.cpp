@@ -19,6 +19,7 @@
 #include "app.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "mod_sync.hpp"
 #include "net.hpp"
 #include "platform.hpp"
@@ -137,7 +138,7 @@ public:
             a.library.scan(a.base, [](const std::string& zip, double f) {
                 BeginDrawing();
                 ClearBackground(Color{12, 8, 20, 255});
-                const char* t1 = TextFormat("Installing %s", zip.c_str());
+                const char* t1 = TextFormat(i18n::trf("Installing %s"), zip.c_str());
                 const int w = GetScreenWidth(), h = GetScreenHeight();
                 DrawText(t1, (w - MeasureText(t1, 24)) / 2, h / 2 - 30, 24, RAYWHITE);
                 DrawRectangle(w / 4, h / 2 + 10, int(w / 2 * f), 10, Color{200, 160, 255, 255});
@@ -211,7 +212,7 @@ public:
                     changed += p.kind == PackStatus::Changed || p.kind == PackStatus::Gone;
                 }
                 row(0, "Download every missing pack",
-                    std::to_string(missing) + " missing" + (changed ? ", " + std::to_string(changed) + " changed" : ""),
+                    std::string(TextFormat(i18n::trf("%d missing"), missing)) + (changed ? ", " + std::string(TextFormat(i18n::trf("%d changed"), changed)) : ""),
                     gfx::fade(WHITE, 0.6f));
                 const int first = std::max(1, std::min(sel_ - 6, int(rows_.size()) - 11));
                 for (int i = first; i < int(rows_.size()) + 1 && y < 600; ++i) {
@@ -269,8 +270,8 @@ private:
             sh_->status = a.packCheck->message;
         } else if (sh_->status.rfind("Looking", 0) == 0 || sh_->status.empty()) {
             const int changed = a.packCheck->changed();
-            sh_->status = std::to_string(rows_.size()) + " packs" +
-                          (changed ? ": " + std::to_string(changed) + " changed on the release since you installed them." : ".");
+            sh_->status = changed ? TextFormat(i18n::trf("%d packs: %d changed on the release since you installed them."), int(rows_.size()), changed)
+                                  : TextFormat(i18n::trf("%d packs."), int(rows_.size()));
         }
         if (detail_) {
             for (const PackStatus& p : rows_)

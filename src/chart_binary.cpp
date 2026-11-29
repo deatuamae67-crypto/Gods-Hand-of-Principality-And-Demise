@@ -12,7 +12,9 @@
 //   u64 ranges, u64 bytes, u64 packed, packed bytes        (varint gaps)
 //   version 4: u64 big, u64 bytes, u64 packed, packed bytes (the notes whose
 //       stack is 0 - a count chart's cells - each as the varint gap from the
-//       last one's index, then its count as a varint of any length)
+//       last one's index, then its count as a varint of any length; a count
+//       of 0 is the same count as the one before, so cells that all count
+//       the same huge number take a byte each)
 //   blocks: u32 bytes, u32 packed, each; then the packed blocks
 //
 // A block holds five columns, their lengths first (u32 each): times (the
@@ -263,10 +265,13 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
     if (version >= 4) {
         std::string big, bigPacked;
         uint64_t last = 0;
-        for (const auto& [idx, count] : sn.big) {
+        uint32_t prev = UINT32_MAX;
+        for (const auto& [idx, vi] : sn.big) {
             putVar(big, idx - last);
             last = idx;
-            count.appendVarint(big);
+            if (vi == prev) big += '\0';  // the same count as the one before
+            else sn.bigValues[vi].appendVarint(big);
+            prev = vi;
         }
         if (!pack(big, bigPacked, level)) {
             err = "could not pack the counts";
@@ -391,18 +396,24 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
         }
         const uint8_t* q = reinterpret_cast<const uint8_t*>(raw.data());
         const uint8_t* qe = q + raw.size();
-        sn->big.resize(size_t(bigN));
+        sn->big.clear();
+        sn->bigValues.clear();
+        sn->big.reserve(size_t(std::min<uint64_t>(bigN, raw.size() / 2)));
         uint64_t idx = 0;
-        for (auto& [i, count] : sn->big) {
+        uint32_t prev = UINT32_MAX;
+        for (uint64_t e = 0; e < bigN; ++e) {
             uint64_t gap;
             if (!getVar(q, qe, gap)) { err = "damaged binary chart"; return false; }
             idx += gap;
-            i = idx;
+            Count count;
             switch (Count::readVarint(q, qe, count)) {
                 case Count::Read::Ok: break;
                 case Count::Read::Truncated: err = "damaged binary chart"; return false;
-                case Count::Read::TooLarge: err = "a note counts for more than 2^256 notes, more than this game counts"; return false;
+                case Count::Read::TooLarge: err = kCountTooLarge; return false;
             }
+            if (count.isZero() && prev == UINT32_MAX) { err = "damaged binary chart"; return false; }
+            prev = count.isZero() ? prev : sn->bigValues.intern(count);
+            sn->big.push_back({idx, prev});
         }
     }
     return true;

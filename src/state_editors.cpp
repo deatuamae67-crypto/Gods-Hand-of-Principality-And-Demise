@@ -33,6 +33,7 @@
 #include "common.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "json.hpp"
 #include "lua_host.hpp"
 #include "process.hpp"
@@ -605,7 +606,7 @@ private:
                 if (ok) {
                     r.ghc = ghc;
                     r.ghcBytes = st.outBytes;
-                    r.note = TextFormat("%.1fx smaller, %.2f s", double(st.inBytes) / double(std::max<uint64_t>(1, st.outBytes)), st.seconds);
+                    r.note = TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(st.inBytes) / double(std::max<uint64_t>(1, st.outBytes)), st.seconds);
                 } else {
                     r.note = err;
                 }
@@ -691,21 +692,24 @@ public:
             if (int(i) == cur_) DrawRectangleRec({4, y - 1, kListW - 8, 17}, fade(kGold, 0.2f));
             gfx::text(FontId::Ui, files_[i].label, 10, y, 14, int(i) == cur_ ? kGold : fade(kIvory, 0.75f));
         }
-        // Text
+        // Text: the script as it is, never translated
         const float x0 = kListW + 56, y0 = 40;
-        gfx::text(FontId::Ui, (cur_ >= 0 ? files_[size_t(cur_)].label : std::string("(no file)")) + (dirty_ ? "  *" : ""), kListW + 12,
-                  10, 18, kIvory);
-        for (int k = 0; k < kRows && top_ + k < int(lines_.size()); ++k) {
-            const int ln = top_ + k;
-            const float y = y0 + float(k) * kLineH;
-            if (ln == cy_) DrawRectangleRec({kListW, y - 1, gfx::W - kListW, kLineH}, Color{30, 22, 46, 255});
-            gfx::text(FontId::Ui, std::to_string(ln + 1), x0 - 10, y, 15, fade(kIvory, 0.35f), Align::Right);
-            drawLine(lines_[size_t(ln)], x0, y);
-        }
-        if (cy_ >= top_ && cy_ < top_ + kRows && std::fmod(GetTime(), 1.0) < 0.6) {
-            const std::string& l = lines_[size_t(cy_)];
-            const float cx = x0 + gfx::measure(FontId::Ui, l.substr(0, size_t(std::min<int>(cx_, int(l.size())))), 16).x;
-            DrawRectangleRec({cx, y0 + float(cy_ - top_) * kLineH, 2, kLineH - 2}, kGold);
+        {
+            const i18n::Untranslated asIs;
+            gfx::text(FontId::Ui, (cur_ >= 0 ? files_[size_t(cur_)].label : std::string("(no file)")) + (dirty_ ? "  *" : ""), kListW + 12,
+                      10, 18, kIvory);
+            for (int k = 0; k < kRows && top_ + k < int(lines_.size()); ++k) {
+                const int ln = top_ + k;
+                const float y = y0 + float(k) * kLineH;
+                if (ln == cy_) DrawRectangleRec({kListW, y - 1, gfx::W - kListW, kLineH}, Color{30, 22, 46, 255});
+                gfx::text(FontId::Ui, std::to_string(ln + 1), x0 - 10, y, 15, fade(kIvory, 0.35f), Align::Right);
+                drawLine(lines_[size_t(ln)], x0, y);
+            }
+            if (cy_ >= top_ && cy_ < top_ + kRows && std::fmod(GetTime(), 1.0) < 0.6) {
+                const std::string& l = lines_[size_t(cy_)];
+                const float cx = x0 + gfx::measure(FontId::Ui, l.substr(0, size_t(std::min<int>(cx_, int(l.size())))), 16).x;
+                DrawRectangleRec({cx, y0 + float(cy_ - top_) * kLineH, 2, kLineH - 2}, kGold);
+            }
         }
         if (!status_.empty()) gfx::text(FontId::Ui, status_, kListW + 12, gfx::H - 52, 16, kGold);
         hints("Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back");
@@ -842,6 +846,7 @@ private:
         const std::string& l = lines_[size_t(ln)];
         const float x0 = kListW + 56;
         cx_ = int(l.size());
+        const i18n::Untranslated asIs;  // measured as drawn
         for (size_t k = 0; k <= l.size(); ++k)
             if (x0 + gfx::measure(FontId::Ui, l.substr(0, k), 16).x > m.x) {
                 cx_ = int(k == 0 ? 0 : k - 1);
@@ -1048,7 +1053,7 @@ public:
         }
         const ModChoice m = currentMod();
         gfx::text(FontId::Ui, "<  Mod: " + modLabel(m) + "  >", gfx::W / 2, gfx::H - 112, 26, kIvory, Align::Center, 1.5f);
-        gfx::text(FontId::Ui, "The editors save into " + m.roots[0], gfx::W / 2, gfx::H - 80, 16, fade(kIvory, 0.6f), Align::Center, 1.0f);
+        gfx::text(FontId::Ui, std::string(i18n::tr("The editors save into ")) + m.roots[0], gfx::W / 2, gfx::H - 80, 16, fade(kIvory, 0.6f), Align::Center, 1.0f);
         hints("UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back");
         gfx::endCanvas();
     }

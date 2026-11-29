@@ -9,6 +9,7 @@
 #include "app.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "note_raster.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
@@ -47,7 +48,8 @@ std::string gLastOptionsRow;
 bool gOptionsSubScreen = false;
 
 // The words of s on as many lines as it takes to stay within `width`.
-std::vector<std::string> wrapWidth(FontId f, const std::string& s, float size, float width) {
+std::vector<std::string> wrapWidth(FontId f, const std::string& s0, float size, float width) {
+    const std::string s = i18n::trText(s0);  // cut into lines in the player's language
     std::vector<std::string> lines;
     std::string cur;
     size_t i = 0;
@@ -74,6 +76,9 @@ public:
     void enter() override {
         Settings& s = app().settings;
         auto pct = [](float v) { return std::string(TextFormat("%d%%", int(std::lround(v * 100)))); };
+        langIndex_ = 0;
+        for (size_t k = 0; k < i18n::languages().size(); ++k)
+            if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -145,8 +150,12 @@ public:
              {"Auto", "GPU", std::string("CPU (") + (raster::haveAsm() ? (std::string(raster::asmName()).rfind("ARM", 0) == 0 ? "ARM64" : "x86") : "no") + " ASM)",
               "CPU (C++)"}},
             {Row::Header, "INTERFACE", ""},
+            {Row::Choice, "Language", "The game's language. Auto: the device's own (English when the game does not speak it).",
+             nullptr, nullptr, 0, 0, 0, &langIndex_, langChoices(), langNames()},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
+            {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
+             &s.renderedNotes},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
@@ -179,6 +188,13 @@ public:
              &s.visualizer},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
+            {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
+                                          "and Psych Engine show it). The game's Discord application id goes in the settings file "
+                                          "(discordAppId) until it is built in.",
+             &s.discord},
+            {Row::Bool, "WR mode", "For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, "
+                                   "count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.",
+             &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},
@@ -383,6 +399,9 @@ public:
         }
         if (changed) {
             sfxPlay(Sfx::Scroll);
+            const auto& langs = i18n::languages();
+            a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
+            a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
         }
@@ -461,8 +480,31 @@ public:
                       1100, y, 34, fade(on ? kGold : kIvory, alpha), Align::Right, 1.5f);
         }
         const Row& r = rows_[size_t(sel_)];
-        DrawRectangleRec({0, gfx::H - 84, gfx::W, 44}, Color{0, 0, 0, 120});
-        gfx::text(FontId::Ui, r.help, gfx::W / 2, gfx::H - 76, 24, kIvory, Align::Center);
+        // The description: a long one goes on to more lines, upwards, at the same
+        // size - in the player's language before it is cut into lines.
+        std::vector<std::string> helpLines;
+        {
+            const std::string help = i18n::trText(r.help);
+            std::string cur;
+            for (size_t p = 0; p <= help.size();) {
+                size_t q = help.find(' ', p);
+                if (q == std::string::npos) q = help.size();
+                const std::string word = help.substr(p, q - p);
+                const std::string tryLine = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && gfx::measure(FontId::Ui, tryLine, 24).x > gfx::W - 60) {
+                    helpLines.push_back(cur);
+                    cur = word;
+                } else {
+                    cur = tryLine;
+                }
+                p = q + 1;
+            }
+            if (!cur.empty()) helpLines.push_back(cur);
+        }
+        const float helpLh = 28, helpTop = gfx::H - 84 - helpLh * float(std::max<size_t>(1, helpLines.size()) - 1);
+        DrawRectangleRec({0, helpTop, gfx::W, 44 + helpLh * float(std::max<size_t>(1, helpLines.size()) - 1)}, Color{0, 0, 0, 120});
+        for (size_t k = 0; k < helpLines.size(); ++k)
+            gfx::text(FontId::Ui, helpLines[k], gfx::W / 2, helpTop + 8 + helpLh * float(k), 24, kIvory, Align::Center);
         if (!a.touchMode) {
             DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
             gfx::text(FontId::Ui, "UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back", gfx::W / 2, gfx::H - 33,
@@ -514,7 +556,7 @@ private:
             case Row::Key: {
                 std::string k0 = keyName(a.settings.keys4[r.lane][0]), k1 = keyName(a.settings.keys4[r.lane][1]);
                 if (waiting_ && rows_[size_t(sel_)].lane == r.lane && &rows_[size_t(sel_)] == &r) (slot_ ? k1 : k0) = "...";
-                return k0 + " / " + k1;
+                return std::string(i18n::tr(k0)) + " / " + std::string(i18n::tr(k1));  // "Left", "Space"... in the language
             }
             default: return "";
         }
@@ -565,8 +607,9 @@ private:
                 if (!v.empty()) pm::plain(v, x + w + 60, y, 60, alpha);
             }
         }
-        // The description, centred, in a dark box 270 pixels under the middle.
-        const std::string& help = rows_[size_t(sel_)].help;
+        // The description, centred, in a dark box 270 pixels under the middle
+        // (translated before it is cut into lines).
+        const std::string help = i18n::trText(rows_[size_t(sel_)].help);
         if (!help.empty()) {
             std::vector<std::string> lines;
             std::string cur;
@@ -588,7 +631,8 @@ private:
             const float lh = 32 * 1.15f, th = lh * float(lines.size());
             float tw = 0;
             for (const std::string& l : lines) tw = std::max(tw, pm::vcrWidth(l, 32));
-            const float ty = (gfx::H - th) * 0.5f + 270.0f;
+            // A long one is pulled up (never shrunk) so its box ends on screen.
+            const float ty = std::min((gfx::H - th) * 0.5f + 270.0f, gfx::H - th - 25.0f);
             DrawRectangleRec({(gfx::W - tw) * 0.5f - 10, ty - 10, tw + 20, th + 25}, fade(BLACK, 0.6f));
             for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         }
@@ -646,6 +690,18 @@ private:
     }
     std::vector<Row> rows_;
     int sel_ = 1, slot_ = 0;
+    // Options > Language: 0 Auto, then i18n::languages() in order.
+    int langIndex_ = 0;
+    static std::vector<int> langChoices() {
+        std::vector<int> v;
+        for (size_t k = 0; k <= i18n::languages().size(); ++k) v.push_back(int(k));
+        return v;
+    }
+    static std::vector<std::string> langNames() {
+        std::vector<std::string> v{"Auto (device)"};
+        for (const i18n::Language& l : i18n::languages()) v.push_back(l.name);
+        return v;
+    }
     float anim_ = 1;
     bool waiting_ = false;
 
@@ -744,7 +800,7 @@ public:
         gfx::text(FontId::Title, "KEY BINDINGS", 60, 22, 48, kGold, Align::Left, 2.0f);
         const bool top = row_ == 0;
         DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{255, 214, 120, 60} : Color{0, 0, 0, 110});
-        gfx::text(FontId::Title, TextFormat("<   %d KEY%s   >", keys_, keys_ == 1 ? "" : "S"), 640, 116, 38, top ? kGold : kIvory,
+        gfx::text(FontId::Title, TextFormat(i18n::trf(keys_ == 1 ? "<   %d KEY   >" : "<   %d KEYS   >"), keys_), 640, 116, 38, top ? kGold : kIvory,
                   Align::Center, 2.0f);
         const auto lanes = s.laneKeys(keys_);
         const auto defaults = Settings::defaultLaneKeys(keys_);
@@ -879,10 +935,10 @@ public:
             const double m = mean();
             for (double t : taps_) sd += (t - m) * (t - m);
             sd = std::sqrt(sd / double(taps_.size()));
-            res = TextFormat("Average: %+.0f ms    Spread: %.0f ms    Taps: %d", m, sd, int(taps_.size()));
+            res = TextFormat(i18n::trf("Average: %+.0f ms    Spread: %.0f ms    Taps: %d"), m, sd, int(taps_.size()));
         }
         gfx::text(FontId::Ui, res, gfx::W / 2, 410, 34, WHITE, Align::Center, 1.5f);
-        gfx::text(FontId::Ui, TextFormat("Current offset: %+d ms", int(a.settings.offsetMs)), gfx::W / 2, 450, 24,
+        gfx::text(FontId::Ui, TextFormat(i18n::trf("Current offset: %+d ms"), int(a.settings.offsetMs)), gfx::W / 2, 450, 24,
                   fade(kIvory, 0.7f), Align::Center);
         DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
         gfx::text(FontId::Ui, a.touchMode ? "APPLY needs 4+ taps" : "ENTER apply (needs 4+ taps)   R reset   ESC cancel", gfx::W / 2,
@@ -1108,7 +1164,7 @@ public:
         drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.3f));
         gfx::text(FontId::Title, "NOTE SKIN", 60, 22, 48, kGold, Align::Left, 2.0f);
-        gfx::text(FontId::Ui, TextFormat("%d to choose from", rows()), 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
+        gfx::text(FontId::Ui, TextFormat(i18n::trf("%d to choose from"), rows()), 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
 
         // The names.
         const float top = listTop(), bottom = listBottom(), mid = (top + bottom) * 0.5f - 22;
@@ -1118,7 +1174,7 @@ public:
             const bool on = i == sel_;
             const float alpha = saturate(1.0f - std::fabs(b.y - mid) / (bottom - top) * 1.2f) * 0.7f + 0.3f;
             if (on) DrawRectangleRounded(b, 0.3f, 8, Color{255, 214, 120, 46});
-            const std::string name = i == 0 ? std::string("Default") : skins_[size_t(i - 1)];
+            const std::string name = i == 0 ? std::string(i18n::tr("Default")) : skins_[size_t(i - 1)];
             gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
         }
 

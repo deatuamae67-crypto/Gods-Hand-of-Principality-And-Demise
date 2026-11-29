@@ -64,7 +64,9 @@ Every option of the Options menu, section by section (the text the game shows fo
 
 | Option | What it does | Values |
 |---|---|---|
+| Language | The game's language. Auto: the device's own (English when the game does not speak it). | Auto (device), English, Português, Español, Français, Deutsch, Italiano |
 | Note counter | Notes hit so far, under the score: your side only, or both sides added up. | Off, Your side, Both sides |
+| Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
 | Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
@@ -80,6 +82,8 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Audio visualizer | Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health. | on / off |
 | Score text zoom on hit | The score line grows a little on each note you hit, as in Psych. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
+| Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in. | on / off |
+| WR mode | For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |

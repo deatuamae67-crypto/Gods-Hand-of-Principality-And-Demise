@@ -26,7 +26,9 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "i18n.hpp"
 #include "json_merge.hpp"
+#include "lzma_dec.hpp"
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
@@ -715,6 +717,32 @@ void testFlpWholeSong() {
             SCHECK(alts == 3);
         }
     }
+    // --offset moves the whole chart (its audio starts earlier), --title names it.
+    {
+        const std::string out = str(base / "moved.ghn");
+        SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", out, "Moved", 1000) == 0);
+        Chart moved;
+        SCHECK(loadChartFile(out, "Normal", moved, err) && moved.title == "Moved" && moved.notes.size() == c.notes.size() &&
+               moved.playerNotes == Count(8));
+        bool shifted = moved.notes.size() == c.notes.size();
+        for (size_t i = 0; shifted && i < c.notes.size(); ++i) shifted = std::fabs(moved.notes[i].time - c.notes[i].time - 1000) < 1e-6;
+        SCHECK(shifted);
+        SCHECK(!moved.sections.empty() && std::fabs(moved.sections[0].timeMs - 1000) < 1e-6);
+        const std::string ghc = str(base / "moved.ghc");  // and through the .ghc writer
+        SCHECK(convertChartFile(str(base / "song.ghn"), ghc, "", -500) == 0);
+        Chart earlier;
+        SCHECK(loadChartFile(ghc, "Normal", earlier, err) && !earlier.notes.empty() && std::fabs(earlier.notes.back().time - (c.notes.back().time - 500)) < 1e-3);
+        // --bpm: the song's tempo, as SNIFF asks for it, over the project's.
+        const std::string fast = str(base / "fast.ghn");
+        SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", fast, "", 0, c.tempo[0].bpm * 2) == 0);
+        Chart twice;
+        SCHECK(loadChartFile(fast, "Normal", twice, err) && twice.notes.size() == c.notes.size() && !twice.tempo.empty() &&
+               std::fabs(twice.tempo[0].bpm - c.tempo[0].bpm * 2) < 1e-9);
+        bool halved = twice.notes.size() == c.notes.size();
+        for (size_t i = 0; halved && i < c.notes.size(); ++i) halved = std::fabs(twice.notes[i].time - c.notes[i].time / 2) < 1e-6;
+        SCHECK(halved);
+        SCHECK(convertChartFile(str(base / "song.ghn"), str(base / "x.ghc"), "", 0, 200) != 0);  // a tempo for FL Studio songs only
+    }
     // FL Studio's steps per beat: at 16, a beat is 4 PPQs, so the same ticks
     // come 4 times sooner (issue #36's song: 6:40 of notes, not 26:40).
     {
@@ -746,6 +774,127 @@ void testFlpWholeSong() {
             refused = !flpSongToChart(str(base / "cut.flp"), part, err);
         }
         SCHECK(refused);
+    }
+    // A project on standard input ("-", as a decompressor gives one too big
+    // to unpack): the same chart. Its data's length is only known modulo 4 GiB
+    // (FL Studio keeps it in 32 bits), so the stream must end where it agrees -
+    // a stream cut short is refused all the same.
+    {
+        std::string file;
+        int pat = 0;
+        SCHECK(flpChartPath("-#playlist", file, pat) && file == "-" && pat == kFlpWholeSong);
+        SCHECK(std::freopen(str(base / "song.flp").c_str(), "rb", stdin) != nullptr);
+        Chart piped;
+        FlpSongStats ps;
+        std::vector<double> seen;
+        SCHECK(flpSongToChart("-", piped, err, {}, &ps, [&](double v) { seen.push_back(v); }) && ps.notes == Count(11) &&
+               piped.notes.size() == 9 && piped.playerNotes == Count(8) && piped.title == "Twenty Six");
+        SCHECK(!seen.empty() && seen.back() == 1.0);
+        const std::string whole = makeFl26Song(true);
+        for (size_t cutAt : {whole.size() - 1, whole.size() - 3, whole.size() / 2}) {
+            put(base / "cut.flp", whole.substr(0, cutAt));
+            SCHECK(std::freopen(str(base / "cut.flp").c_str(), "rb", stdin) != nullptr);
+            Chart part;
+            SCHECK(!flpSongToChart("-", part, err) && err == "an FL Studio project cut short");
+        }
+        // More data than the length says, read from a file: what follows the
+        // data is not read as events (a length short by a multiple of 4 GiB
+        // would have to match the file's size).
+        put(base / "tail.flp", whole + std::string("\xE0\x18", 2) + std::string(24, '\x01'));
+        Chart tail;
+        SCHECK(flpSongToChart(str(base / "tail.flp"), tail, err) && tail.playerNotes == Count(8) && tail.opponentNotes == Count(3));
+    }
+    // Spam: runs of one record (millions of one note at one tick) are counted
+    // as they go - whatever order the runs come in, every note counts.
+    {
+        std::string ev;
+        auto le = [](uint32_t v, int n) {
+            std::string r;
+            for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+            return r;
+        };
+        auto note = [&](uint32_t t, uint8_t pitch, uint16_t ch) {
+            std::string r(24, '\0');
+            r.replace(0, 4, le(t, 4));
+            r.replace(6, 2, le(ch, 2));
+            r.replace(8, 4, le(1, 4));
+            r[12] = char(pitch);
+            r[21] = char(100);
+            return r;
+        };
+        std::string recs;
+        for (int k = 0; k < 5000; ++k) recs += note(0, 48, 0);  // a run of 5,000
+        recs += note(0, 49, 0) + note(0, 49, 0);                // another of 2
+        for (int k = 0; k < 3; ++k) recs += note(0, 48, 0);     // the first again
+        recs += note(96, 50, 1);                                // the opponent's
+        // Two DirectWaves, then a mixer effect with names of its own (as FL
+        // Studio 26 saves them, before the mixer event): not a channel's name.
+        auto text = [&](uint8_t id, const std::string& t) {
+            std::string w;
+            for (char ch : t) { w += ch; w += char(0); }
+            w += std::string(2, '\0');
+            ev += char(id);
+            ev += char(w.size());
+            ev += w;
+        };
+        for (int ch = 0; ch < 2; ++ch) {
+            ev += char(0x40) + le(uint32_t(ch), 2);
+            text(0xC9, "DirectWave");
+            text(0xCB, ch ? "DirectWave #2" : "DirectWave");
+        }
+        text(0xC9, "Fruity Parametric EQ 2");
+        text(0xCB, "Fruity Parametric EQ 2");
+        ev += char(0x41) + le(1, 2);
+        ev += char(0xE0);
+        size_t n = recs.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += recs;
+        std::string f = "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+        put(base / "spam.flp", f);
+        Chart spam;
+        FlpSongStats ss;
+        SCHECK(flpSongToChart(str(base / "spam.flp"), spam, err, {}, &ss) && ss.noteRecords == 5006 && ss.notes == Count(5006) &&
+               spam.playerNotes == Count(5005) && spam.opponentNotes == Count(1) && spam.notes.size() == 3);
+        bool counted = spam.notes.size() == 3;
+        for (const Note& k : spam.notes)
+            counted = counted && spam.countOf(k) == Count(k.lane == 0 ? 5003 : k.lane == 1 ? 2 : 1);
+        SCHECK(counted);
+        SCHECK(ss.channels.size() == 2 && ss.channels[0] == "0 DirectWave - player" && ss.channels[1] == "1 DirectWave #2 - opponent");
+        // The same clip stacked on two of the playlist's tracks plays its
+        // notes twice; another clip of it, once more: every note counts.
+        std::string clips;
+        for (auto [pos, track] : {std::pair<uint32_t, uint16_t>{0, 1}, {0, 2}, {384, 1}}) {
+            std::string c(88, '\0');
+            c.replace(0, 4, le(pos, 4));
+            c.replace(4, 2, le(20480, 2));
+            c.replace(6, 2, le(20481, 2));  // pattern 1
+            c.replace(8, 4, le(384, 4));
+            c.replace(12, 2, le(track, 2));
+            c.replace(24, 4, le(0xFFFFFFFFu, 4));  // from the pattern's start
+            c.replace(28, 4, le(0xFFFFFFFFu, 4));
+            clips += c;
+        }
+        std::string ev2 = ev;
+        ev2 += char(0xE9);
+        ev2 += char(clips.size() & 0x7F | 0x80);
+        ev2 += char(clips.size() >> 7);
+        ev2 += clips;
+        put(base / "stacked.flp", "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" +
+                                      le(uint32_t(ev2.size()), 4) + ev2);
+        Chart stacked;
+        FlpSongStats ks;
+        SCHECK(flpSongToChart(str(base / "stacked.flp"), stacked, err, {}, &ks) && ks.clips == 3 && ks.playlistClips == 3 &&
+               ks.notes == Count(5006 * 3) && stacked.playerNotes == Count(5005 * 3) && stacked.opponentNotes == Count(3) &&
+               stacked.notes.size() == 6);
+        bool twice = false;
+        for (const Note& k : stacked.notes)
+            if (k.time == 0 && k.lane == 0) twice = stacked.countOf(k) == Count(5003 * 2);
+        SCHECK(twice);
     }
     // Not a project, a project cut short, a project with no notes.
     Chart bad;
@@ -782,6 +931,73 @@ void testFlStudio() {
     SCHECK(c.sections.size() == 3 && !c.sections[0].mustHit && c.sections[1].mustHit && c.sections[2].mustHit);
     SCHECK(c.focusAt(100) == 0 && c.focusAt(2000) == 1);
     SCHECK(std::fabs(c.bpmAt(0) - 150) < 1e-9 && c.title == "Forge Test");
+
+    // Several FL Studio files at once (issue #36: a chart split over 13
+    // projects): one chart, in their names' order, overlaid or one after another.
+    {
+        const fs::path dir = fs::temp_directory_path() / "gh_flp_parts";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        for (const char* n : {"part-1.flp", "part-2.flp", "part-10.fsc"}) put(dir / n, makeFlp());
+        const std::vector<std::string> files = {str(dir / "part-10.fsc"), str(dir / "part-1.flp"), str(dir / "part-2.flp")};
+        Chart all;
+        bool appended = true;
+        SCHECK(flpFilesToChart(files, "hard", 0, 0, all, err, &appended) && !appended);  // the same song three times: overlaid
+        SCHECK(all.notes.size() == 5 && all.playerNotes == Count(9) && all.opponentNotes == Count(6));  // the same notes stack
+        SCHECK(!all.notes.empty() && std::fabs(all.notes.back().time - 3200) < 1e-6 && std::fabs(all.bpmAt(0) - 150) < 1e-9);
+        SCHECK(flpFilesToChart(files, "hard", 0, 2, all, err, &appended) && appended);  // one after another: 4.8 s each
+        SCHECK(all.notes.size() == 15 && !all.notes.empty() && std::fabs(all.notes.back().time - (3200 + 2 * 4800)) < 1e-6);
+        SCHECK(all.sections.size() >= 9 && !all.sections[0].mustHit && all.sections[1].mustHit);
+        SCHECK(!flpFilesToChart({str(dir / "missing.flp")}, "", 0, 0, all, err) && !err.empty());
+        fs::remove_all(dir);
+    }
+
+    // MIDI, SNIFF's own input (and what FL Studio Mobile's .flm songs export):
+    // the same lanes, holds and tempo as a pattern.
+    {
+        auto vlq = [](std::string& o, uint32_t v) {
+            char tmp[5];
+            int k = 0;
+            tmp[k++] = char(v & 0x7F);
+            while (v >>= 7) tmp[k++] = char(0x80 | (v & 0x7F));
+            while (k) o += tmp[--k];
+        };
+        std::string trk;
+        vlq(trk, 0); trk += "\xFF\x51\x03"; trk += char(0x06); trk += char(0x1A); trk += char(0x80);  // 400,000 us: 150 BPM
+        vlq(trk, 0); trk += "\x90"; trk += char(48); trk += char(100);   // C3: the player's left
+        vlq(trk, 24); trk += char(48); trk += char(0);                   // running status, velocity 0: off
+        vlq(trk, 72); trk += "\x90"; trk += char(60); trk += char(100);   // C4 at a beat: the opponent's left
+        vlq(trk, 24); trk += "\x80"; trk += char(60); trk += char(64);
+        vlq(trk, 72); trk += "\x90"; trk += char(51); trk += char(100);   // D#3 at two beats, a beat long: a hold
+        vlq(trk, 96); trk += "\x80"; trk += char(51); trk += char(64);
+        vlq(trk, 0); trk += "\xFF\x2F"; trk += char(0);
+        std::string mid = std::string("MThd\0\0\0\x06\0\x01\0\x01\0", 13) + char(96);
+        mid += "MTrk";
+        for (int sh = 24; sh >= 0; sh -= 8) mid += char((trk.size() >> sh) & 0xFF);
+        mid += trk;
+        FlpProject mp;
+        SCHECK(readMidi(mid, mp, err) && mp.ppqn == 96 && std::fabs(mp.bpm - 150) < 1e-9 && mp.patterns.size() == 1 &&
+               mp.patterns[0].notes.size() == 3);
+        Chart mc;
+        SCHECK(flpToChart(mp, 1, mc, err) && mc.notes.size() == 3);
+        if (mc.notes.size() == 3) {
+            SCHECK(mc.notes[0].side == 1 && mc.notes[0].lane == 0 && std::fabs(mc.notes[0].time) < 1e-6);
+            SCHECK(mc.notes[1].side == 0 && mc.notes[1].lane == 0 && std::fabs(mc.notes[1].time - 400) < 1e-6);
+            SCHECK(mc.notes[2].side == 1 && mc.notes[2].lane == 3 && std::fabs(mc.notes[2].time - 800) < 1e-6 &&
+                   std::fabs(mc.notes[2].length - 300) < 1e-6);
+        }
+        FlpProject notMidi;
+        SCHECK(!readMidi("MThd", notMidi, err));
+        const fs::path md = fs::temp_directory_path() / "gh_midi";
+        fs::remove_all(md);
+        put(md / "song.mid", mid);
+        FlpProject viaFile;
+        std::string mfile;
+        int mpat = 0;
+        SCHECK(readFlpFile(str(md / "song.mid"), viaFile, err) && viaFile.patterns.size() == 1 &&
+               flpChartPath(str(md / "song.mid"), mfile, mpat) && mpat == -1);
+        fs::remove_all(md);
+    }
 
     std::string file;
     int pat = 0;
@@ -1406,8 +1622,52 @@ void testGhnCharts() {
     fs::remove_all(base);
 }
 
-// Issue #36's max-notes charts: 2^256 - 1 notes, the player's alone, a note
-// a millisecond on each lane, through every format that holds them.
+// JS Engine's compressed JSON (issue #36): its "Save Compressed" writes the
+// chart with no spaces or line breaks - all of it one line, millions of notes
+// long. Read whole or streamed, it is the same chart as the indented one.
+void testCompressedJson() {
+    const fs::path base = fs::temp_directory_path() / "gh_compressed_json";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string pretty = "{\n  \"song\": {\n    \"song\": \"Packed\",\n    \"bpm\": 150,\n    \"speed\": 2.5,\n    \"player1\": \"bf\",\n"
+                         "    \"player2\": \"dad\",\n    \"events\": [[1000, [[\"Hey!\", \"BF\", \"0.6\"]]]],\n    \"notes\": [\n";
+    const int sections = 400;
+    for (int sct = 0; sct < sections; ++sct) {
+        pretty += std::string(sct ? ",\n" : "") + "      {\"mustHitSection\": " + (sct % 2 ? "true" : "false") +
+                  ", \"lengthInSteps\": 16, \"sectionNotes\": [";
+        for (int k = 0; k < 64; ++k)
+            pretty += std::string(k ? ", " : "") + "[" + std::to_string(sct * 1600 + k * 25) + ", " + std::to_string(k % 8) + ", " +
+                      (k % 16 == 0 ? "100" : "0") + "]";
+        pretty += "]}";
+    }
+    pretty += "\n    ]\n  }\n}\n";
+    // As Haxe's Json.stringify(json) writes it: the same tokens, nothing between them.
+    std::string packed;
+    bool inStr = false;
+    for (char ch : pretty) {
+        if (ch == '"') inStr = !inStr;
+        if (inStr || (ch != ' ' && ch != '\n')) packed += ch;
+    }
+    SCHECK(packed.find('\n') == std::string::npos && packed.size() < pretty.size());
+    put(base / "packed.json", packed);
+    put(base / "pretty.json", pretty);
+    std::string err;
+    Chart a, b, c;
+    SCHECK(loadChartFile(str(base / "pretty.json"), "Normal", a, err));
+    SCHECK(loadChartFile(str(base / "packed.json"), "Normal", b, err));
+    SCHECK(loadChartFile(str(base / "packed.json"), "Normal", c, err, {}, 1));  // streamed
+    SCHECK(a.notes.size() == size_t(sections) * 64 && a.title == "Packed" && a.events.size() == 1);
+    bool same = b.notes.size() == a.notes.size() && c.notes.size() == a.notes.size() && b.playerNotes == a.playerNotes &&
+                c.playerNotes == a.playerNotes && c.events.size() == 1 && std::fabs(c.speed - 2.5) < 1e-9;
+    for (size_t i = 0; same && i < a.notes.size(); ++i)
+        same = a.notes[i].time == c.notes[i].time && a.notes[i].lane == c.notes[i].lane && a.notes[i].side == c.notes[i].side &&
+               a.notes[i].length == c.notes[i].length;
+    SCHECK(same);
+    fs::remove_all(base);
+}
+
+// Issue #36's max-notes charts: 2^65,536 - 1 notes, the player's alone, a
+// note a millisecond on each lane, through every format that holds them.
 void testMaxNotesCharts() {
     const fs::path base = fs::temp_directory_path() / "gh_maxnotes";
     fs::remove_all(base);
@@ -1421,15 +1681,15 @@ void testMaxNotesCharts() {
     Chart c;
     SCHECK(makeMaxNotesChart(spec, c, err));
     SCHECK(c.notes.size() == 40 && c.playerNotes == Count::max() && c.opponentNotes.isZero() && c.keys == 4 && c.title == "Max");
-    SCHECK(c.playerNotes.str() == "115792089237316195423570985008687907853269984665640564039457584007913129639935");
-    // Even shares: some notes one more than the others, never further apart.
-    Count lo = Count::max(), hi;
-    for (const Note& n : c.notes) {
-        const Count k = c.countOf(n);
-        if (k < lo) lo = k;
-        if (k > hi) hi = k;
-    }
-    SCHECK(hi == lo + Count(1));  // 2^256 - 1 = 15 (mod 40)
+    SCHECK(c.playerNotes.bits() == 65536 && c.playerNotes.str().size() == 19729);
+    // Equal shares, the first cell also counting what is left over (2^65,536 - 1 = 15 mod 40),
+    // two counts in all, each kept once.
+    Count share = Count::max();
+    const uint32_t rem = share.divSmall(40);
+    SCHECK(rem == 15 && c.countOf(c.notes.front()) == share + Count(15) && c.bigCounts.size() == 2);
+    bool equal = true;
+    for (size_t i = 1; i < c.notes.size(); ++i) equal = equal && c.countOf(c.notes[i]) == share;
+    SCHECK(equal);
     SCHECK(std::fabs(c.notes.front().time - 1001) < 1e-9 && std::fabs(c.notes.back().time - 1010) < 1e-9 && c.notes.back().lane == 3);
     SCHECK(c.focusAt(5000) == 1 && !c.sections.empty() && c.sections[0].mustHit);
     for (const char* ext : {".ghn", ".ghc", ".ghb"}) {
@@ -1437,7 +1697,10 @@ void testMaxNotesCharts() {
         SCHECK(makeMaxNotesChartFile(out, spec) == 0);
         Chart back;
         SCHECK(loadChartFile(out, "Normal", back, err) && back.playerNotes == Count::max() && back.opponentNotes.isZero() &&
-               back.notes.size() == 40);
+               back.notes.size() == 40 && back.bigCounts.size() == 2);
+        // One byte for each count like the one before: the 39 cells after the
+        // first take next to nothing, though each counts some 2^65,531.
+        SCHECK(fs::file_size(out) < 40000);
     }
     // The formats of 64-bit counts at most say so, and write nothing.
     SCHECK(makeMaxNotesChartFile(str(base / "max.bin"), spec) != 0 && !fs::exists(base / "max.bin"));
@@ -1445,8 +1708,8 @@ void testMaxNotesCharts() {
     SCHECK(convertChartFile(str(base / "max.ghn"), str(base / "max2.thr")) != 0 && !fs::exists(base / "max2.thr"));
     spec.toMs = 10;  // before it starts
     SCHECK(!makeMaxNotesChart(spec, c, err) && !err.empty());
-    // A count past 2^256 - 1 in a .ghc's table is refused, as .ghn refuses
-    // one, not read as no count: 2^256 written over 2^256 - 1 (37 bytes each).
+    // A count past 2^65,536 - 1 in a .ghc's table is refused, as .ghn refuses
+    // one, not read as no count: 2^65,536 written over 2^65,536 - 1 (9,363 bytes each).
     {
         Chart one;
         Note n;
@@ -1458,27 +1721,28 @@ void testMaxNotesCharts() {
         SCHECK(writeChartAsGhc(str(base / "one.ghc"), one, err));
         std::ifstream in(base / "one.ghc", std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        // The table: u64 1 (notes), u64 38 (bytes: an index gap and the count), u64 packed, the packed bytes.
+        // The table: u64 1 (notes), u64 9,364 (bytes: an index gap and the count), u64 packed, the packed bytes.
+        const uint64_t tableLen = 9364;
         std::string key(16, '\0');
         key[0] = 1;
-        key[8] = 38;
+        std::memcpy(key.data() + 8, &tableLen, 8);
         const size_t at = bytes.find(key);
         SCHECK(at != std::string::npos && at + 24 <= bytes.size());
         if (at != std::string::npos && at + 24 <= bytes.size()) {
             uint64_t packed = 0;
             std::memcpy(&packed, bytes.data() + at + 16, 8);
-            std::string raw(38, '\0');
-            mz_ulong rawLen = 38;
+            std::string raw(size_t(tableLen), '\0');
+            mz_ulong rawLen = mz_ulong(tableLen);
             SCHECK(packed <= bytes.size() - at - 24 &&
                    mz_uncompress(reinterpret_cast<unsigned char*>(raw.data()), &rawLen,
                                  reinterpret_cast<const unsigned char*>(bytes.data() + at + 24), mz_ulong(packed)) == MZ_OK &&
-                   rawLen == 38 && uint8_t(raw[1]) == 0xFF && uint8_t(raw[37]) == 0x0F);
-            for (size_t k = 1; k < 37; ++k) raw[k] = char(0x80);
-            raw[37] = char(0x10);
-            mz_ulong zLen = mz_compressBound(38);
+                   rawLen == tableLen && uint8_t(raw[1]) == 0xFF && uint8_t(raw[9363]) == 0x03);
+            for (size_t k = 1; k < 9363; ++k) raw[k] = char(0x80);
+            raw[9363] = char(0x04);
+            mz_ulong zLen = mz_compressBound(mz_ulong(tableLen));
             std::string z(size_t(zLen), '\0');
-            SCHECK(mz_compress(reinterpret_cast<unsigned char*>(z.data()), &zLen, reinterpret_cast<const unsigned char*>(raw.data()), 38) ==
-                   MZ_OK);
+            SCHECK(mz_compress(reinterpret_cast<unsigned char*>(z.data()), &zLen, reinterpret_cast<const unsigned char*>(raw.data()),
+                               mz_ulong(tableLen)) == MZ_OK);
             z.resize(size_t(zLen));
             const uint64_t zl = z.size();
             std::string patched = bytes.substr(0, at + 16);
@@ -1486,7 +1750,7 @@ void testMaxNotesCharts() {
             patched += z + bytes.substr(at + 24 + size_t(std::min<uint64_t>(packed, bytes.size() - at - 24)));
             put(base / "past.ghc", patched);
             Chart past;
-            SCHECK(!loadChartFile(str(base / "past.ghc"), "Normal", past, err) && err.find("2^256") != std::string::npos);
+            SCHECK(!loadChartFile(str(base / "past.ghc"), "Normal", past, err) && err.find("2^65,536") != std::string::npos);
         }
     }
     fs::remove_all(base);
@@ -1647,6 +1911,199 @@ Entry entry(const std::string& name, const std::string& data, uint16_t method) {
     return {name, method == 93 ? zstdRaw(data) : data, method, data.size(), crc};
 }
 }  // namespace thrw
+
+namespace lzmavec {
+#include "lzma_vectors.inc"
+}
+
+// LZMA (issue #36: threadripper packs .thr charts with it when asked),
+// checked against streams Python's lzma module wrote, and a .thr packed with
+// it the way threadripper lays its files out now: numbered sections with
+// Psych's fields in their flags, holds kept exactly apart, events apart, two
+// charts in one bundle.
+void testLzmaAndThreadripper() {
+    auto lcg = [](size_t n, const char* alphabet) {
+        std::string out;
+        uint32_t x = 12345;
+        for (size_t i = 0; i < n; ++i) {
+            x = (x * 1103515245u + 12345u) & 0x7fffffffu;
+            const unsigned v = (x >> 16) & 0xFF;
+            out += alphabet ? alphabet[v % std::strlen(alphabet)] : char(v);
+        }
+        return out;
+    };
+    const std::string A = lcg(4000, "abcdefgh"), B = lcg(1000, nullptr);
+    std::string C = std::string(30000, 'Z');
+    for (int i = 0; i < 2000; ++i) C += "AB";
+    for (int i = 0; i < 300; ++i) C += "God's Hand ";
+    auto unpack = [](const std::string& packed, size_t n, std::string& out, std::string& err) {
+        out.assign(n, '\0');
+        return lzma::decodeAlone(reinterpret_cast<const uint8_t*>(packed.data()), packed.size(), reinterpret_cast<uint8_t*>(out.data()), n, err);
+    };
+    std::string out, err;
+    SCHECK(unpack(lzmavec::kLzmaA, A.size(), out, err) && out == A);
+    SCHECK(unpack(lzmavec::kLzmaB, B.size(), out, err) && out == B);   // literals
+    SCHECK(unpack(lzmavec::kLzmaC, C.size(), out, err) && out == C);   // runs: matches over themselves
+    SCHECK(unpack(lzmavec::kLzmaA2, A.size(), out, err) && out == A);  // lc 0, lp 2, pb 0
+    SCHECK(unpack(lzmavec::kLzmaC2, C.size(), out, err) && out == C);  // lc 4, pb 4, a 4 KiB dictionary
+    // Cut short or damaged: refused (never read past either end).
+    SCHECK(!unpack(lzmavec::kLzmaA.substr(0, lzmavec::kLzmaA.size() / 2), A.size(), out, err));
+    {
+        bool safe = true;
+        for (size_t at = 13; at < lzmavec::kLzmaA.size(); at += 37) {
+            std::string bad = lzmavec::kLzmaA;
+            bad[at] = char(bad[at] ^ 0x5A);
+            std::string o, e;
+            const bool ok = unpack(bad, A.size(), o, e);
+            safe = safe && (ok || !e.empty()) && o.size() == A.size();
+        }
+        SCHECK(safe);
+    }
+    SCHECK(!unpack(std::string("\x5D\0\0\x01\0", 5), 10, out, err));
+
+    const fs::path base = fs::temp_directory_path() / "gh_thr_lzma";
+    fs::remove_all(base);
+    put(base / "test.thr", lzmavec::kThrLzma);
+    Chart c;
+    SCHECK(isThrChart(str(base / "test.thr")) && loadThrChart(str(base / "test.thr"), c, err));
+    // Five notes in the records and two in extras.bin (Haxe-serialized: a
+    // note with five fields, and a Hurt Note).
+    SCHECK(c.title == "Thr Test" && c.notes.size() == 7);
+    auto noteAt = [&](double ms, int lane) -> const Note* {
+        for (const Note& n : c.notes)
+            if (std::fabs(n.time - ms) < 1e-6 && n.lane == lane) return &n;
+        return nullptr;
+    };
+    {
+        // Sides from noteData and each section's mustHitSection; the hold kept whole.
+        const Note *a = noteAt(0, 0), *b = noteAt(500, 1), *d = noteAt(2000, 1), *e = noteAt(2250, 2), *g = noteAt(3000, 3);
+        SCHECK(a && a->side == 1 && b && b->side == 0 && std::fabs(b->length - 123.456789) < 1e-3 && (b->flags & kFlagAlt));
+        SCHECK(d && d->side == 0 && e && e->side == 1 && g && g->side == 1);
+        const Note *hurt = noteAt(500, 3), *fifth = noteAt(3500.5, 2);
+        SCHECK(hurt && hurt->kind == kMine && hurt->side == 0 && std::fabs(hurt->length - 250) < 1e-3);
+        SCHECK(fifth && fifth->side == 1 && fifth->kind == kNormal && fifth->length == 0);
+    }
+    // The tempo as Psych works it out: 4 beats at 120, then changeBPM to 240.
+    SCHECK(c.tempo.size() == 2 && std::fabs(c.tempo[1].timeMs - 2000) < 1e-6 && c.tempo[1].bpm == 240);
+    SCHECK(c.sections.size() == 3 && c.sections[0].mustHit && !c.sections[1].mustHit && std::fabs(c.sections[2].timeMs - 3000) < 1e-6 &&
+           c.sections[2].beats == 2);
+    SCHECK(c.focusAt(100) == 1 && c.focusAt(2100) == 0 && c.focusAt(3100) == 1);
+    SCHECK(c.events.size() == 1 && c.events[0].name == "Add Camera Zoom" && std::fabs(c.events[0].timeMs - 250) < 1e-9);
+    // The bundle's second chart: its own song fields and events.
+    Chart hard;
+    SCHECK(loadChartFile(str(base / "test.thr") + "#2", "Hard", hard, err) && hard.title == "Thr Test Hard" && hard.notes.size() == 1 &&
+           hard.opponentNotes == Count(1) && std::fabs(hard.speed - 3) < 1e-9);
+    SCHECK(hard.events.size() == 1 && hard.events[0].name == "Hey!");
+    Chart none;
+    SCHECK(!loadThrChart(str(base / "test.thr") + "#3", none, err) && err.find("2 charts") != std::string::npos);
+    // In a song's folder, each chart of the bundle is a difficulty of its own.
+    {
+        fs::create_directories(base / "songs" / "thr-test");
+        put(base / "songs" / "thr-test" / "thr-test.thr", lzmavec::kThrLzma);
+        put(base / "songs" / "thr-test" / "Inst.ogg", "not audio");
+        SongScan sc;
+        scanSongsDir(str(base / "songs"), sc);
+        bool both = false;
+        for (const SongEntry& e : sc.songs)
+            if (e.diffs.size() == 2 && e.chartPaths.size() == 2) {
+                const bool second = endsWithI(e.chartPaths[0], ".thr#2") || endsWithI(e.chartPaths[1], ".thr#2");
+                both = second && (equalsI(e.diffs[0], "Hard") || equalsI(e.diffs[1], "Hard"));
+            }
+        SCHECK(both);
+        SCHECK(thrPartNames(str(base / "test.thr")).size() == 2 && thrPartNames(str(base / "missing.thr")).empty());
+    }
+    // A .thr as God's Hand wrote it up to 2.3.0 (strand's layout): each
+    // section starts with its time and keeps its BPM at +16 - still read so.
+    {
+        auto le = [](uint64_t v, int n) {
+            std::string r;
+            for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+            return r;
+        };
+        auto f64 = [&](double d) {
+            uint64_t v;
+            std::memcpy(&v, &d, 8);
+            return le(v, 8);
+        };
+        std::string secs = le(0x534C4254u, 4) + std::string(4, '\0') + f64(2) + std::string(16, '\0');
+        secs += f64(0) + le(1, 4) + le(1, 4) + f64(150) + f64(4) + le(0, 4) + le(0, 4);     // must, 150 BPM
+        secs += f64(1600) + le(1, 4) + le(0, 4) + f64(180) + f64(4) + le(0, 4) + le(0, 4);  // the opponent's, 180 BPM
+        std::string notes = le(0x4E4C4254u, 4) + std::string(4, '\0') + f64(2) + std::string(16, '\0');
+        notes += f64(0) + std::string(4, '\0') + le(0, 2) + le(0, 2);
+        notes += f64(1700) + std::string(4, '\0') + le(1, 2) + le(0, 2);
+        const std::string meta = R"({"song":{"song":"Old","bpm":150,"format":"psych_v1"},"tbl":{"parts":[{"prefix":"","keyCount":4,)"
+                                 R"("types":[null],"notesPerFile":4194304,"noteFiles":1,"noteCount":2}]}})";
+        mz_zip_archive z{};
+        const std::string old = str(base / "old.thr");
+        SCHECK(mz_zip_writer_init_file(&z, old.c_str(), 0) &&
+               mz_zip_writer_add_mem(&z, "notes/sections.bin", secs.data(), secs.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z, "notes/notes-00000.bin", notes.data(), notes.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z, "Old-metadata.json", meta.data(), meta.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_finalize_archive(&z));
+        mz_zip_writer_end(&z);
+        Chart o;
+        SCHECK(loadThrChart(old, o, err) && o.notes.size() == 2 && o.playerNotes == Count(2) && o.tempo.size() == 2 &&
+               std::fabs(o.tempo[1].timeMs - 1600) < 1e-9 && o.tempo[1].bpm == 180 && o.sections.size() == 2 && o.focusAt(100) == 1 &&
+               o.focusAt(1650) == 0);
+    }
+    fs::remove_all(base);
+}
+
+// Other languages (issue #36): a table maps the English text to the
+// language's, the device's language is followed on Auto, and a text with no
+// translation (a song's name) stays as it is.
+void testLanguages() {
+    std::vector<std::pair<std::string, std::string>> rows;
+    i18n::parseTable("\xEF\xBB\xBF# comment\nOptions\tOp\xC3\xA7\xC3\xB5" "es\r\nScore: %s\t\tPontua\xC3\xA7\xC3\xA3o: %s\n"
+                     "Two\\nlines\tDuas\\nlinhas\nno tab here\n\tno key\n", rows);
+    SCHECK(rows.size() == 3 && rows[0].first == "Options" && rows[0].second == "Op\xC3\xA7\xC3\xB5" "es" &&
+           rows[1].second == "Pontua\xC3\xA7\xC3\xA3o: %s" && rows[2].first == "Two\nlines" && rows[2].second == "Duas\nlinhas");
+    SCHECK(i18n::languageCode("pt-PT") == "pt" && i18n::languageCode("es_ES.UTF-8") == "es" && i18n::languageCode("Portuguese") == "pt" &&
+           i18n::languageCode("de") == "de" && i18n::languageCode("") == "");
+    const fs::path base = fs::temp_directory_path() / "gh_lang";
+    fs::remove_all(base);
+    fs::create_directories(base / "lang");
+    put(base / "lang" / "pt.txt", "Options\tOp\xC3\xA7\xC3\xB5" "es\n%s misses\t%s falhas\n");
+    const std::string assets = str(base) + "/";
+    i18n::setLanguage("auto", "pt_PT.UTF-8", assets);  // the device's language
+    SCHECK(i18n::current() == "pt" && i18n::tr("Options") == "Op\xC3\xA7\xC3\xB5" "es" && i18n::tr("Bopeebo") == "Bopeebo" &&
+           std::string(i18n::trf("%s misses")) == "%s falhas");
+    i18n::setLanguage("auto", "ja-JP", assets);  // one the game does not speak: English
+    SCHECK(i18n::current() == "en" && i18n::tr("Options") == "Options");
+    i18n::setLanguage("pt", "en-US", assets);  // chosen over the device's
+    SCHECK(i18n::current() == "pt" && i18n::tr("Options") != "Options");
+    {
+        const i18n::Untranslated asIs;  // a script being edited, what the player types: as it is
+        SCHECK(i18n::trText("Options") == "Options");
+    }
+    SCHECK(i18n::trText("Options") == "Op\xC3\xA7\xC3\xB5" "es");
+    i18n::setLanguage("es", "", assets);  // no table for it here: English
+    SCHECK(i18n::current() == "en" && i18n::tr("Options") == "Options");
+    i18n::setLanguage("en", "", assets);
+    fs::remove_all(base);
+    // Every table the game ships parses, and its keys are texts the game has.
+    for (const i18n::Language& l : i18n::languages()) {
+        if (std::string(l.code) == "en") continue;
+        std::string text;
+        const bool have = readTextFile(std::string(GH_SOURCE_DIR) + "/assets/lang/" + l.code + ".txt", text);
+        SCHECK(have);
+        std::vector<std::pair<std::string, std::string>> t;
+        SCHECK(i18n::parseTable(text, t) && t.size() > 100);
+        size_t formats = 0, bad = 0;
+        for (const auto& [from, to] : t) {
+            const auto count = [](const std::string& x) {
+                size_t n = 0;
+                for (size_t i = 0; i + 1 < x.size(); ++i)
+                    if (x[i] == '%' && x[i + 1] != '%') ++n;
+                return n;
+            };
+            formats += count(from) > 0;
+            bad += count(from) != count(to);  // a format keeps its numbers
+        }
+        if (bad) std::printf("    %s.txt: %zu translations lose or gain a %%\n", l.code, bad);
+        SCHECK(bad == 0);
+    }
+}
 
 void testThrCharts() {
     using namespace thrw;
@@ -1833,7 +2290,10 @@ void runScanTests() {
     testFlStudio();
     testFlpSong();
     testFlpWholeSong();
+    testLzmaAndThreadripper();
+    testLanguages();
     testMaxNotesCharts();
+    testCompressedJson();
     testPulseForgeCharts();
     testSongIcons();
     testIutkCharts();

@@ -34,15 +34,20 @@ namespace gh {
 
 struct FlpSongOptions {
     std::vector<int> playerChannels, opponentChannels;  // empty: by instrument, as above
+    // The song's tempo, as SNIFF asks for it: a project often keeps FL Studio's
+    // own 120 while its song runs at another (0: the project's tempo).
+    double bpm = 0;
 };
 
 struct FlpSongStats {
     std::string version;        // FL Studio's, as saved in the project
     int ppq = 0;
     int stepsPerBeat = 4;       // FL Studio's time signature: a beat is ppq * stepsPerBeat / 4 ticks
-    double bpm = 0;
+    double bpm = 0;             // the chart's: the one given, else the project's
+    double projectBpm = 0;      // the project's own
     uint64_t noteRecords = 0;   // notes in the patterns
-    uint64_t clips = 0;         // pattern clips in the playlist
+    uint64_t clips = 0;         // pattern clips the playlist plays (the same clip stacked: each time)
+    uint64_t playlistClips = 0; // the playlist's pattern clips as saved (0: no playlist)
     uint64_t cells = 0;         // (time, side, lane, hold, alt) cells of the chart
     Count notes, player, opponent;
     std::vector<std::string> channels;  // the rack: "name (player)", ...

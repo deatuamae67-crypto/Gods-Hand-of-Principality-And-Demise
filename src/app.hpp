@@ -18,6 +18,7 @@
 #include "library.hpp"
 #include "render_mode.hpp"
 #include "session.hpp"
+#include "discord_rpc.hpp"
 #include "settings.hpp"
 #include "touch_ui.hpp"
 #include "mod_sync.hpp"
@@ -46,6 +47,8 @@ public:
     virtual bool keepsPictures() const { return false; }
     // A song: Options > Motion blur applies to it.
     virtual bool motionBlurred() const { return false; }
+    // Discord status (Options): what this screen is ("In the menus" unless it says).
+    virtual void presence(discord::Activity& a) const {}
 };
 
 struct Modifiers {
@@ -116,6 +119,10 @@ public:
     bool checkCharts = false;  // --check-charts with --list-songs
     std::string checkScriptsDir;  // --check-scripts <folder>
     std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
+    std::string langArg;                // --lang <code>: the language to speak (kept in the settings)
+    double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
+    std::string convertTitle;           // --title <name>: the converted chart's song title
+    double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
@@ -176,6 +183,8 @@ public:
     double menuBeat();
     double menuBpm() const { return menuBpm_; }
     void applyVolumes();
+    // The language Options > Language names (Auto: the device's), from assets/lang.
+    void applyLanguage();
     float effectiveVolume() const { return settings.muted ? 0.0f : settings.masterVol; }
     void saveSettings();
     void toggleFullscreen();
@@ -255,6 +264,8 @@ private:
     double fpsPanelAt_ = -10;
     float fpsPanelScale_ = 0;
     int fpsPanelFlags_ = -1;
+    double presenceAt_ = -10;  // the last Discord status update
+    std::string presenceId_;   // the Discord application it shows as ("": off)
     void refreshFpsPanel();
     float cpuUse_ = 0;
     unsigned long long memNow_ = 0, memPeak_ = 0, sysUsed_ = 0;

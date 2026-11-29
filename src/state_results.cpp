@@ -42,6 +42,10 @@ const Color kRatingCols[4] = {{255, 215, 100, 255}, {120, 220, 255, 255}, {205, 
 class ResultsState : public State {
 public:
     explicit ResultsState(ResultData r) : r_(std::move(r)) {}
+    void presence(discord::Activity& a) const override {
+        a.details = "Results: " + r_.title;
+        a.state = "Score " + r_.score.shown(24) + " | Misses " + r_.misses.shown(24);
+    }
     TouchLayout touchLayout() const override {
         TouchLayout t;
         if (!r_.replayPath.empty()) t.keys = {{"WATCH REPLAY", KEY_R}};

@@ -91,6 +91,14 @@ public:
     // HScript video players (MP4Handler, VideoHandler...): a full-screen video
     // on camOther; scripts hear onVideoFinished(tag) when it ends.
     virtual bool playVideoOnTop(const std::string& tag, const std::string& name, bool loop) { return false; }
+    // threadripper's system figures (getGameMemory, getCpuUsage, getGpuUsage,
+    // getCpuTemp): "memory" the game's (bytes), "cpu" / "gpu" use (0 to 100),
+    // "temp" the processor's (°C); -1 when the system does not say. And the
+    // temperature's sensor ("" when unknown).
+    virtual double systemStat(std::string_view what) { return -1; }
+    // Psych's changeDiscordPresence: the Discord status's two lines while the song plays.
+    virtual void discordPresence(const std::string& details, const std::string& state) {}
+    virtual std::string cpuTempSource() { return ""; }
 };
 
 class ScriptHost {

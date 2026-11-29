@@ -125,12 +125,31 @@ public:
         if (!(n.flags & kFlagBigCount)) return Count(n.stack ? n.stack : 1);
         return n.stack < bigCounts_.size() ? bigCounts_[n.stack] : Count(1);
     }
+    // countOf(n) with no copy of a big count: small counts go in small.
+    const Count& countRef(const LaneNote& n, Count& small) const {
+        if ((n.flags & kFlagBigCount) && n.stack < bigCounts_.size()) return bigCounts_[n.stack];
+        small = Count((n.flags & kFlagBigCount) || !n.stack ? 1 : n.stack);
+        return small;
+    }
     bool allResolved() const;
 
 private:
     void hitNote(int lane, size_t idx, double songMs, bool bot);
     void addHealth(double v);
     void missNote(int lane, size_t idx);
+    // A hold starting while another runs in its lane (a note on a key whose
+    // sustain is still going, issue #36): both go on to their own ends. The
+    // one that ends later is the lane's active hold, the other runs in the
+    // background (bgHolds_), so the active one covers every hold of the lane.
+    void startHold(int side, int lane, size_t idx, double songMs);
+    void finishHold(int side, int lane, size_t idx);
+    void letGo(int lane, size_t idx, double songMs);  // the player's key up on a hold
+    struct BgHold {
+        uint8_t side;
+        uint16_t lane;
+        uint32_t idx;
+    };
+    std::vector<BgHold> bgHolds_;
 
     SessionConfig cfg_;
     int keys_ = 4;
@@ -140,7 +159,6 @@ private:
     double maxSus_[2][kMaxKeys]{};
     bool held_[kMaxKeys]{};
     double lastMs_ = -1e18;
-    double accSum_ = 0;
     LaneMask autoLanes_;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
     long long mult_[2] = {1, 1};

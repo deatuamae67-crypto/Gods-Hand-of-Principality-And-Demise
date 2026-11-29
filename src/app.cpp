@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "app.hpp"
+#include "i18n.hpp"
 #include "app_icon.hpp"
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
@@ -108,6 +109,8 @@ double App::menuBeat() {
     return (now - startTime) * menuBpm_ / 60.0;
 }
 
+void App::applyLanguage() { i18n::setLanguage(settings.language, sysinfo::deviceLanguage(), base + "assets/"); }
+
 void App::applyVolumes() {
     platform::rememberVolume(effectiveVolume());
     if (!platform::inBackground()) SetMasterVolume(effectiveVolume());
@@ -167,7 +170,7 @@ void App::drawVolumeTray() {
         const float bh = 6 + i * 2.6f, bx = x + 22 + i * 16.5f, by = y + 38 - bh;
         DrawRectangleRec({bx, by, 12, bh}, i < level ? WHITE : Color{255, 255, 255, 60});
     }
-    gfx::text(gfx::FontId::Ui, settings.muted ? "MUTED" : TextFormat("VOLUME %d%%", level * 10), gfx::W / 2, y + 42, 18,
+    gfx::text(gfx::FontId::Ui, settings.muted ? "MUTED" : TextFormat(i18n::trf("VOLUME %d%%"), level * 10), gfx::W / 2, y + 42, 18,
               WHITE, gfx::Align::Center, 1.0f);
 }
 
@@ -271,6 +274,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), 0.5, 2.0);
         else if (!std::strcmp(a, "--mirror")) mods.mirror = true;
         else if (!std::strcmp(a, "--base")) base = next();
+        else if (!std::strcmp(a, "--lang")) langArg = next();  // en, pt, es, fr, de, it or auto
         else if (!std::strcmp(a, "--editor")) {
             autoRun.enabled = true;
             autoRun.editorSong = next();
@@ -282,7 +286,10 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--convert")) {
             convertIn = next();
             convertOut = next();
-        } else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
+        } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
+        else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
+        else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
+        else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
             maxNotes.fromMs = std::atof(next());
             maxNotes.toMs = std::atof(next());
@@ -309,7 +316,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
-    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut);  // --convert <chart> <out>
+    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) return makeMaxNotesChartFile(maxNotesOut, maxNotes);  // --max-notes <out> <from> <to> [bpm] [title]
     if (!mergeOut.empty()) return mergeChartFiles(mergeOut, mergeParts, mergeMode);  // --merge <out> <parts...>
     if (listSongs) {
@@ -334,7 +341,7 @@ int App::run(int argc, char** argv) {
                     Chart c;
                     std::string err;
                     if (loadChartFile(path, e.diffs[i], c, err, meta, 0, true))
-                        std::printf("  -> ok %dK, %s notes", c.keys, (c.playerNotes + c.opponentNotes).str().c_str());
+                        std::printf("  -> ok %dK, %s notes", c.keys, (c.playerNotes + c.opponentNotes).shown(80, 0).c_str());
                     else
                         std::printf("  -> ERROR %s", err.c_str());
                 }
@@ -398,6 +405,7 @@ int App::run(int argc, char** argv) {
         std::filesystem::remove(std::filesystem::path(std::u8string(d.begin(), d.end())), ec);  // only when empty
     }
     settings.load(userDir + "settings.cfg");
+    if (!langArg.empty()) settings.language = langArg;
     scores.load(userDir + "scores.cfg");
     if (!autoRun.enabled) {  // Freeplay's modifiers and the song last picked, as they were left
         mods.rate = settings.modRate;
@@ -464,6 +472,7 @@ int App::run(int argc, char** argv) {
     sfxInit();
     applyVolumes();
     gfx::init(base);
+    applyLanguage();
     if (!makeIconDir.empty()) {  // godshand --make-icon <folder>
         const bool ok = appicon::exportAll(makeIconDir);
         CloseAudioDevice();
@@ -475,7 +484,7 @@ int App::run(int argc, char** argv) {
         // Unpacking a big mod pack takes a while: keep the window alive.
         BeginDrawing();
         ClearBackground(Color{12, 8, 20, 255});
-        const char* t1 = TextFormat("Installing %s", zip.c_str());
+        const char* t1 = TextFormat(i18n::trf("Installing %s"), zip.c_str());
         const int w = GetScreenWidth(), h = GetScreenHeight();
         DrawText(t1, (w - MeasureText(t1, 24)) / 2, h / 2 - 30, 24, RAYWHITE);
         DrawRectangle(w / 4, h / 2 + 10, w / 2, 10, Color{60, 50, 80, 255});
@@ -594,6 +603,7 @@ int App::run(int argc, char** argv) {
     }
 
     device::stopGame();
+    discord::stop();
     stopRender();  // closing the game mid-song keeps what was recorded
     VideoRenderer::waitIdle(120);
     state_.reset();
@@ -648,6 +658,24 @@ void App::frame() {
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
     if (state_->wantsMenuMusic() && !fadeDir_) startMenuMusic();
+
+    // Discord status, once a second: what the screen says it is.
+    if (now - presenceAt_ >= 1.0 || now < presenceAt_) {
+        presenceAt_ = now;
+        const std::string id = settings.discord ? (settings.discordAppId.empty() ? std::string(discord::kDefaultAppId) : settings.discordAppId)
+                                                : std::string();
+        if (id != presenceId_) {
+            presenceId_ = id;
+            discord::start(id);
+        }
+        if (!id.empty()) {
+            discord::Activity act;
+            act.details = "In the menus";
+            act.largeText = "God's Hand Engine v" GH_VERSION;
+            state_->presence(act);
+            discord::set(act);
+        }
+    }
 
     const double tUpdate = nowSec();
     if (fadeDir_ == 0) state_->update(dt);
@@ -823,7 +851,8 @@ void App::frame() {
 
 void App::drawFpsPanel() {
     const Settings& s = settings;
-    if (!s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
+    const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
+    if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
     if ((s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
@@ -851,7 +880,8 @@ void App::drawFpsPanel() {
     // picture put on the screen every frame (issue #36): its text, outlines
     // and graph cost nothing per frame, however many lines it shows.
     const float cs = gfx::canvasScale();
-    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4;
+    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
+                      int(rec) << 5;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -892,6 +922,10 @@ void App::refreshFpsPanel() {
     const Settings& s = settings;
     std::vector<std::pair<std::string, Color>> lines;
     const Color dim{205, 205, 215, 255};
+    if (renderer.active()) {  // recording: the video's resolution and frame rate
+        const RenderOptions& o = renderer.options();
+        lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
+    }
     if (s.showFps) {
         // Red at half the frame limit or under, as Psych's counter.
         const int f = int(fps + 0.5f);
@@ -907,7 +941,7 @@ void App::refreshFpsPanel() {
         lines.push_back({TextFormat("Frame %.2f ms  update %.2f  draw %.2f  worst %.1f", dt * 1000.0, updateMs, drawMs, worstFrameMs), dim});
     const sysinfo::Hardware& hw = sysinfo::hardware();
     if (s.fpsUsage) {
-        std::string l = TextFormat("CPU %.0f%% of %d threads", cpuUse_, hw.threads);
+        std::string l = TextFormat(i18n::trf("CPU %.0f%% of %d threads"), cpuUse_, hw.threads);
         if (hw.totalRam) l += "   RAM " + (sysUsed_ ? sysinfo::formatBytes(sysUsed_) + " / " : std::string()) + sysinfo::formatBytes(hw.totalRam);
         lines.push_back({l, dim});
         // The graphics card: how busy it is and its memory, as far as the
@@ -1132,7 +1166,7 @@ void App::drawRenderBadge() {
     const int vs = int(video);
     std::string s = TextFormat("REC  %d:%02d", vs / 60, vs % 60);
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
-    s += TextFormat("  |  %.2fx real time  |  %s", video / real, touchMode ? "STOP ends it" : "ESC stops");
+    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), video / real, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
     // At the top, in the middle: the FPS counter keeps its corner.
     const Vector2 sz = gfx::measure(gfx::FontId::Ui, s, 18);
     const float w = sz.x + 40, x = (gfx::W - w) * 0.5f;

@@ -139,8 +139,10 @@ std::vector<std::string> pickFilesNative(const std::string& title, const std::st
     std::string safe, pat;
     for (char c : title)
         if (c != '"' && c != '\'' && c != '\\' && c != '`' && c != '$') safe += c;
-    for (char c : pattern)
+    for (char c : pattern) {
         if (c == '*' || c == '.' || c == '_' || c == '-' || std::isalnum(static_cast<unsigned char>(c))) pat += c;
+        else if (c == ';' || c == ' ') pat += ' ';  // "*.flp;*.fsc": zenity and kdialog take them apart by spaces
+    }
 #if defined(__APPLE__)
     // One POSIX path a line.
     const std::string out = run("osascript -e 'set fs to choose file with prompt \"" + safe +

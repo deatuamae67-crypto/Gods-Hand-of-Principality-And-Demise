@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace json { class Document; }
+namespace json { class Document; struct Value; }
 
 namespace gh::psych {
 
@@ -105,6 +105,8 @@ struct ChartEvent {
 // events.json files. V-Slice events are mapped onto Psych equivalents.
 void parseEvents(std::string_view json, std::vector<ChartEvent>& out);
 void parseEvents(const json::Document& doc, std::vector<ChartEvent>& out);
+// One "events" array of a document ([[time, [[name, v1, v2], ...]], ...]).
+void parseEventArray(const json::Document& doc, const json::Value* events, std::vector<ChartEvent>& out);
 
 // Chart header fields Psych uses for the scene.
 struct SongMeta {

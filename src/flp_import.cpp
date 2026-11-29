@@ -4,11 +4,19 @@
 #include "flp_import.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "common.hpp"
+#include "json_merge.hpp"
 
 namespace gh {
 
@@ -265,9 +273,119 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
     return out;
 }
 
+bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
+    out = FlpProject();
+    const auto* b = reinterpret_cast<const unsigned char*>(bytes.data());
+    const size_t n = bytes.size();
+    auto be32 = [&](size_t i) { return uint32_t(b[i]) << 24 | uint32_t(b[i + 1]) << 16 | uint32_t(b[i + 2]) << 8 | b[i + 3]; };
+    auto be16 = [&](size_t i) { return uint32_t(b[i]) << 8 | b[i + 1]; };
+    if (n < 14 || std::memcmp(b, "MThd", 4) != 0 || be32(4) < 6) { err = "not a MIDI file"; return false; }
+    const uint32_t division = be16(12);
+    if (division & 0x8000) { err = "a MIDI file timed in SMPTE frames (not beats)"; return false; }
+    out.ppqn = int(std::max<uint32_t>(1, division));
+    out.stepsPerBeat = 4;  // MIDI's beat is the quarter note
+    out.patterns.push_back(FlpPattern{1, "", {}});
+    out.channels.push_back(FlpChannel{0, "MIDI"});
+    std::vector<FlpNote>& notes = out.patterns.back().notes;
+    size_t i = 8 + be32(4);
+    while (i + 8 <= n) {
+        const uint32_t len = be32(i + 4);
+        const bool track = std::memcmp(b + i, "MTrk", 4) == 0;
+        size_t p = i + 8;
+        const size_t end = std::min(n, p + size_t(len));
+        i = p + size_t(len);
+        if (!track) continue;
+        uint64_t t = 0;
+        uint8_t status = 0;
+        std::vector<std::vector<std::pair<uint64_t, uint8_t>>> on(16 * 128);  // channel x key: (start, velocity)
+        auto vlq = [&](uint64_t& v) {
+            v = 0;
+            for (int k = 0; k < 5 && p < end; ++k) {
+                const uint8_t c = b[p++];
+                v = v << 7 | (c & 0x7F);
+                if (!(c & 0x80)) return true;
+            }
+            return false;
+        };
+        while (p < end) {
+            uint64_t dt = 0;
+            if (!vlq(dt)) break;
+            t += dt;
+            if (p >= end) break;
+            uint8_t st = b[p];
+            if (st & 0x80) ++p;
+            else if (status) st = status;  // running status
+            else break;
+            if (st == 0xFF) {  // meta: its type, its length, its data
+                if (p >= end) break;
+                const uint8_t type = b[p++];
+                uint64_t ml = 0;
+                if (!vlq(ml) || p + ml > end) break;
+                if (type == 0x51 && ml == 3 && out.bpm <= 0) {  // the tempo: microseconds a quarter note (SNIFF takes one)
+                    const uint32_t us = uint32_t(b[p]) << 16 | uint32_t(b[p + 1]) << 8 | b[p + 2];
+                    if (us) out.bpm = 60000000.0 / us;
+                } else if ((type == 0x03 || type == 0x01) && out.title.empty() && ml > 0 && ml < 200) {
+                    out.title.assign(reinterpret_cast<const char*>(b + p), size_t(ml));
+                }
+                p += size_t(ml);
+                continue;
+            }
+            if (st == 0xF0 || st == 0xF7) {  // system exclusive
+                uint64_t sl = 0;
+                if (!vlq(sl) || p + sl > end) break;
+                p += size_t(sl);
+                continue;
+            }
+            status = st;
+            const uint8_t kind = st & 0xF0, ch = st & 0x0F;
+            const int dataBytes = kind == 0xC0 || kind == 0xD0 ? 1 : 2;
+            if (p + size_t(dataBytes) > end) break;
+            const uint8_t d1 = b[p], d2 = dataBytes > 1 ? b[p + 1] : 0;
+            p += size_t(dataBytes);
+            if (kind == 0x90 && d2 > 0) {
+                on[size_t(ch) * 128 + (d1 & 0x7F)].push_back({t, d2});
+            } else if (kind == 0x80 || kind == 0x90) {  // note off (or on at velocity 0): the oldest note of that key ends
+                auto& v = on[size_t(ch) * 128 + (d1 & 0x7F)];
+                if (v.empty()) continue;
+                FlpNote fn;
+                fn.time = uint32_t(std::min<uint64_t>(v.front().first, UINT32_MAX));
+                fn.duration = uint32_t(std::min<uint64_t>(t - v.front().first, UINT32_MAX));
+                fn.pitch = d1 & 0x7F;
+                fn.velocity = uint8_t(std::min<int>(128, v.front().second));
+                notes.push_back(fn);
+                v.erase(v.begin());
+            }
+        }
+        for (size_t k = 0; k < on.size(); ++k)  // notes never let go: to the track's end
+            for (const auto& [start, vel] : on[k]) {
+                FlpNote fn;
+                fn.time = uint32_t(std::min<uint64_t>(start, UINT32_MAX));
+                fn.duration = uint32_t(std::min<uint64_t>(t - start, UINT32_MAX));
+                fn.pitch = uint32_t(k % 128);
+                fn.velocity = vel;
+                notes.push_back(fn);
+            }
+    }
+    std::stable_sort(notes.begin(), notes.end(), [](const FlpNote& a, const FlpNote& c) { return a.time < c.time; });
+    if (notes.empty()) { err = "no notes in the MIDI file"; return false; }
+    if (!(out.bpm > 0)) out.bpm = 120;  // MIDI's own default
+    return true;
+}
+
 bool readFlpFile(const std::string& path, FlpProject& out, std::string& err) {
     std::string bytes;
-    if (!readTextFile(path, bytes)) { err = "cannot read " + path; return false; }
+    if (path == "-") {  // standard input
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        char buf[1 << 16];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, stdin)) > 0;) bytes.append(buf, n);
+    } else if (!readTextFile(path, bytes)) {
+        err = "cannot read " + path;
+        return false;
+    }
+    // A MIDI file (SNIFF's own input; what FL Studio Mobile exports), by what it holds.
+    if (bytes.size() >= 4 && std::memcmp(bytes.data(), "MThd", 4) == 0) return readMidi(bytes, out, err);
     return readFlp(bytes, out, err);
 }
 
@@ -373,12 +491,96 @@ bool flpToChart(const FlpProject& p, int pattern, Chart& out, std::string& err, 
     return true;
 }
 
+bool flpFilesToChart(const std::vector<std::string>& files, const std::string& diff, double bpm, int mode, Chart& out,
+                     std::string& err, bool* appended) {
+    out = Chart();
+    if (files.empty()) {
+        err = "no FL Studio files";
+        return false;
+    }
+    std::vector<MergePart> info;
+    for (const std::string& f : files) {
+        MergePart m;
+        m.path = f;
+        const auto fn = std::filesystem::path(std::u8string(f.begin(), f.end())).filename().u8string();
+        m.name = std::string(fn.begin(), fn.end());
+        info.push_back(m);
+    }
+    orderParts(info);
+    std::vector<Chart> parts(info.size());
+    for (size_t i = 0; i < info.size(); ++i) {
+        FlpProject p;
+        if (!readFlpFile(info[i].path, p, err)) {
+            err = info[i].name + ": " + err;
+            return false;
+        }
+        int pattern = -1;
+        for (const FlpPattern& pat : p.patterns)
+            if (!diff.empty() && equalsI(pat.name, diff)) pattern = pat.number;
+        Chart& c = parts[i];
+        if (!flpToChart(p, pattern, c, err, p.bpm > 0 ? 0.0 : bpm)) {
+            err = info[i].name + ": " + err;
+            return false;
+        }
+        MergePart& m = info[i];
+        m.sections = c.sections.size();
+        for (const Note& n : c.notes) {
+            m.firstMs = m.notes ? std::min(m.firstMs, n.time) : n.time;
+            m.lastMs = m.notes ? std::max(m.lastMs, n.time) : n.time;
+            ++m.notes;
+        }
+        if (!c.sections.empty()) {
+            const SectionInfo& last = c.sections.back();
+            m.spanMs = last.timeMs + (last.beats > 0 ? last.beats : 4) * 60000.0 / (last.bpm > 0 ? last.bpm : c.bpmAt(last.timeMs));
+        }
+        m.ok = true;
+    }
+    const MergeMode how = mode == 1 ? MergeMode::Overlay : mode == 2 ? MergeMode::Append : detectMergeMode(info);
+    if (appended) *appended = how == MergeMode::Append;
+    const double tempo = parts.front().bpmAt(0);
+    out.keys = 4;
+    out.tempo.push_back({0, tempo, 0});
+    out.speed = parts.front().speed;
+    out.player = "bf";
+    out.opponent = "dad";
+    out.gf = "gf";
+    double end = 0, lastEnd = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        // A file starting again from 0 goes where the ones before it end.
+        const double shift = how == MergeMode::Append && i > 0 && info[i].notes && info[i].firstMs < end - 1.0 ? end : 0.0;
+        for (const Note& n : parts[i].notes) {
+            Note m = n;
+            m.flags &= ~kFlagBigCount;
+            m.time += shift;
+            out.notes.push_back(m);
+            out.setCount(out.notes.back(), parts[i].countOf(n));
+            lastEnd = std::max(lastEnd, m.time + m.length);
+        }
+        end = std::max(end, shift + std::max(info[i].spanMs, info[i].lastMs));
+    }
+    std::stable_sort(out.notes.begin(), out.notes.end(), [](const Note& a, const Note& b) { return a.time < b.time; });
+    // Sections of four beats over it all, the camera on the side with more notes.
+    const double secMs = 4 * 60000.0 / tempo;
+    const size_t secs = size_t(std::max(1.0, std::ceil((std::max(end, lastEnd) + 1.0) / secMs)));
+    std::vector<std::array<Count, 2>> per(secs);
+    for (const Note& n : out.notes) per[std::min(secs - 1, size_t(std::max(0.0, n.time) / secMs))][n.side & 1] += out.countOf(n);
+    for (size_t s = 0; s < secs; ++s) out.sections.push_back({double(s) * secMs, !(per[s][0] > per[s][1]), false, false, 4, tempo});
+    out.rawNoteCount = out.notes.size();
+    out.finalize(tempo);
+    return true;
+}
+
 bool flpChartPath(const std::string& chartPath, std::string& file, int& pattern) {
     file = chartPath;
     pattern = -1;
     const size_t hash = chartPath.rfind('#');
     std::string base = hash == std::string::npos ? chartPath : chartPath.substr(0, hash);
-    if (!endsWithI(base, ".flp") && !endsWithI(base, ".fsc")) return false;
+    // "-": a project on standard input ("-#playlist": its whole song), as a
+    // decompressor gives it - a project too big to unpack (issue #36's 467 GB one).
+    auto isFlpName = [](const std::string& b) {
+        return b == "-" || endsWithI(b, ".flp") || endsWithI(b, ".fsc") || endsWithI(b, ".mid") || endsWithI(b, ".midi");
+    };
+    if (!isFlpName(base)) return false;
     if (hash != std::string::npos) {
         const std::string num = chartPath.substr(hash + 1);
         if (equalsI(num, "playlist")) {  // the whole song: every clip of the playlist, every note
@@ -388,7 +590,7 @@ bool flpChartPath(const std::string& chartPath, std::string& file, int& pattern)
         }
         if (num.empty() || !std::all_of(num.begin(), num.end(), [](char c) { return std::isdigit((unsigned char)c); })) {
             base = chartPath;  // a '#' in the file name itself
-            if (!endsWithI(base, ".flp") && !endsWithI(base, ".fsc")) return false;
+            if (!isFlpName(base)) return false;
         } else {
             pattern = std::atoi(num.c_str());
         }

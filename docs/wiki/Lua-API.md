@@ -1,6 +1,6 @@
 # Lua API
 
-Every function God's Hand gives Lua scripts (326), as Psych Engine names them, with what God's Hand adds.
+Every function God's Hand gives Lua scripts (331), as Psych Engine names them, with what God's Hand adds.
 Scripts go in a mod's `scripts/` (every song), `data/<song>/` (one song), `stages/<stage>.lua`, `custom_events/` and `custom_notetypes/`.
 See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md).
 
@@ -366,13 +366,25 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `stringStartsWith(text, start)` | Whether it starts with. |
 | `stringTrim(text)` | Without spaces at the ends. |
 
+## The system (God's Hand)
+
+What the game and the machine are doing, for scripts that show it (as some engines' FPS counters do). Each gives -1 when the system does not say.
+
+| Function | What it does |
+|---|---|
+| `getGameMemory()` | The memory the game uses, in bytes. |
+| `getCpuUsage()` | How much of the processor the game uses, in % of all its threads (measured over a quarter of a second). |
+| `getGpuUsage()` | How busy the graphics card is, in % (where the system reports it). |
+| `getCpuTemp()` | The processor's temperature in °C (Linux and Android: the sensors the system lists; elsewhere -1). |
+| `getCpuTempSource()` | Which sensor that temperature comes from ("coretemp", "k10temp", "thermal_zone0"...), or "". |
+
 ## Old engines (Kade, Psych 0.4-0.5)
 
 | Function | What it does |
 |---|---|
-| `changeDiscordClientID(id)` | Accepted for compatibility; does nothing in God's Hand (no Discord status). |
-| `changeDiscordPresence(details, state)` | Accepted for compatibility; does nothing in God's Hand (no Discord status). |
-| `changePresence(details, state)` | Accepted for compatibility; does nothing in God's Hand (no Discord status). |
+| `changeDiscordClientID(id)` | Accepted; God's Hand keeps its own Discord application (Options → Discord status). |
+| `changeDiscordPresence(details, state)` | The Discord status's two lines while the song plays, in place of the song, score and misses (Options → Discord status). |
+| `changePresence(details, state)` | As `changeDiscordPresence`. |
 | `getActorAlpha(actor)` | Kade. |
 | `getActorAngle(actor)` | Kade. |
 | `getActorHeight(actor)` | Kade. |

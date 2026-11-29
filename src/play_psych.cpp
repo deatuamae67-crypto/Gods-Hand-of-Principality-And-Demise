@@ -17,6 +17,7 @@
 #include "platform.hpp"
 #include "psych_ui.hpp"
 #include "state_play.hpp"
+#include "sysinfo.hpp"
 #include "rlgl.h"
 
 namespace gh {
@@ -486,7 +487,20 @@ bool PlayState::setupPsych() {
     if (roots.empty() && !entry_->modRoot.empty()) roots.push_back(entry_->modRoot);
     roots.push_back(a.base + "mods/");
     sc.files.setRoots(roots);
-    sc.files.setSharedRoots(a.library.sharedAssetRootsFor(*entry_));  // what this mod lacks, from the other mods
+    {
+        // What this mod lacks, from the other mods; with the Psych Engine
+        // interface on, then from the Psych copy it comes from, so a song with
+        // no stage of its own gets Psych's (stageback, stagefront, curtains)
+        // and its characters instead of the game's own stage.
+        std::vector<std::string> shared = a.library.sharedAssetRootsFor(*entry_);
+        if (a.settings.psychUi && !a.psychFolderInUse.empty()) {
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""})
+                if (DirectoryExists((base + sub).c_str())) shared.push_back(base + sub);
+        }
+        sc.files.setSharedRoots(shared);
+    }
     // The Psych interface: this song's own mod first, as Psych's Paths does.
     {
         std::vector<std::string> own = entry_->assetRoots;
@@ -1336,6 +1350,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         }
         return true;
     }
+    if (n == "Change Note Multiplier" && app().settings.wrMode) return true;  // WR mode: every hit counts its own notes
     if (n == "Change Note Multiplier") {
         const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
         if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m);
@@ -1925,6 +1940,24 @@ bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name,
     return openVideo(v);
 }
 
+// threadripper's getGameMemory, getCpuUsage, getGpuUsage and getCpuTemp.
+double PlayState::systemStat(std::string_view what) {
+    if (what == "memory") {
+        const uint64_t m = sysinfo::processMemory();
+        return m ? double(m) : -1.0;
+    }
+    if (what == "cpu") return sysinfo::processCpuPercent();
+    if (what == "gpu") return sysinfo::gpuUse().busy;
+    if (what == "temp") return sysinfo::cpuTemperature();
+    return -1;
+}
+
+std::string PlayState::cpuTempSource() {
+    std::string s;
+    sysinfo::cpuTemperature(&s);
+    return s;
+}
+
 bool PlayState::playVideoOnTop(const std::string& tag, const std::string& name, bool loop) {
     if (!makeVideoSprite(tag, name, 0, 0, "camOther", loop)) return false;
     videoSprites_[tag].fit = true;
@@ -2338,6 +2371,8 @@ bool PlayState::keyboardState(std::string_view key, int mode) {
     if (!key.empty() && std::isdigit((unsigned char)key[0]) && key.size() > 1) code = std::atoi(std::string(key).c_str());
     else code = keyCodeFromName(key);
     if (code <= 0) return false;
+    if (phase_ == Phase::Waiting && scriptKeys_.size() < 8 && std::find(scriptKeys_.begin(), scriptKeys_.end(), code) == scriptKeys_.end())
+        scriptKeys_.push_back(code);
     if (mode == 0) return a.input.isDown(code) || (code == KEY_LEFT_SHIFT && a.input.isDown(KEY_RIGHT_SHIFT));
     if (mode == 1) return a.input.pressed(code);
     for (const InputEvent& e : a.input.events())

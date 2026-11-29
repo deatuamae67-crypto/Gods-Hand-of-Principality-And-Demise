@@ -1,0 +1,680 @@
+# God's Hand of Principality and Demise: Italiano. A line: the English text, a tab, its translation.
+# Texts with no line here stay in English. \n is a new line.
+Notes fall from the top towards receptors at the bottom.	Le note cadono dall'alto verso i ricettori in basso.
+Centre your lanes and dim the opponent's.	Le tue corsie al centro e quelle dell'avversario attenuate.
+When ON, pressing with no note to hit is not punished.	ATTIVO: premere senza una nota da colpire non viene punito.
+Auto pause	Pausa automatica
+The song pauses when the game's window loses focus (Psych's Auto Pause).	La canzone va in pausa quando la finestra del gioco perde il focus (l'Auto Pause di Psych).
+Disable reset button	Disattiva il tasto di reset
+OFF: R during a song makes you lose at once, as in Psych.	DISATTIVO: R durante una canzone ti fa perdere subito, come in Psych.
+Rating offset	Scarto della valutazione
+How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset).	Quanto tardi o presto colpisci per un Sick!. Più alto: devi colpire più tardi (il Rating Offset di Psych).
+Sick! hit window	Finestra del Sick!
+The time you have for the best rating (SICK!), either side of the note.	Il tempo che hai per la valutazione migliore (SICK!), da entrambi i lati della nota.
+Good hit window	Finestra del Good
+The time you have for a GOOD.	Il tempo che hai per un GOOD.
+Bad hit window	Finestra del Bad
+The time you have for a BAD.	Il tempo che hai per un BAD.
+How many frames (of 1/60 s) early or late a note can still be hit (Psych's Safe Frames).	Quanti frame (da 1/60 s) in anticipo o in ritardo si può ancora colpire una nota (i Safe Frames di Psych).
+Scroll speed	Velocità di scorrimento
+0 = use each chart's own speed.	0 = la velocità di ogni chart.
+Audio offset	Scarto audio
+Positive if you hear the music late. Hold SHIFT for steps of 10 ms.	Positivo se senti la musica in ritardo. Tieni SHIFT per passi di 10 ms.
+Calibrate offset...	Calibra lo scarto...
+Tap along to a metronome to measure your offset.	Tocca a tempo con un metronomo per misurare il tuo scarto.
+Audio latency	Latenza audio
+The sound card's buffer: smaller is heard sooner (hit sounds, the song). Raise it if the sound crackles. Applied the next time the game starts.	Il buffer della scheda audio: più piccolo si sente prima (suoni dei colpi, la canzone). Alzalo se il suono gracchia. Si applica al prossimo avvio del gioco.
+Lowest (6 ms)	Minima (6 ms)
+Low (15 ms)	Bassa (15 ms)
+Safe (60 ms)	Sicura (60 ms)
+Show timing (ms)	Mostra il tempismo (ms)
+Shows how early or late each hit was.	Mostra quanto in anticipo o in ritardo è stato ogni colpo.
+Opponent notes	Note dell'avversario
+OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.	DISATTIVO nasconde i ricettori e le note dell'avversario, come l'Opponent Notes di Psych.
+Opponent strums	Strum dell'avversario
+Light up the opponent's receptors when they sing.	Illumina i ricettori dell'avversario quando canta.
+Bursts of light on SICK! hits.	Lampi di luce sui colpi SICK!.
+Extra keys	Tasti extra
+Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.	I chart fatti per 1-18 tasti li mantengono, come in Psych Extra Keys. DISATTIVO: ogni chart ha 4 tasti, come in Psych e JS Engine.
+CONTROLS  (4 KEYS)	COMANDI  (4 TASTI)
+Left lane	Corsia sinistra
+ENTER to rebind, LEFT/RIGHT to pick a slot, BACKSPACE to clear.	INVIO per riassegnare, SINISTRA/DESTRA per scegliere lo slot, BACKSPACE per cancellare.
+Down lane	Corsia in basso
+Up lane	Corsia in alto
+Right lane	Corsia destra
+Reset controls	Ripristina i comandi
+Restore D F J K and the arrow keys.	Ripristina D F J K e le frecce.
+Key bindings (1 to 18 keys)...	Tasti (da 1 a 18 tasti)...
+The key of every lane for charts of 1 to 18 keys, as their arrows show in a song. Works with a Bluetooth keyboard on Android too.	Il tasto di ogni corsia per i chart da 1 a 18 tasti, come appaiono le loro frecce in una canzone. Funziona anche con una tastiera Bluetooth su Android.
+Fullscreen	Schermo intero
+Borderless fullscreen (F11 works anywhere).	Schermo intero senza bordi (F11 funziona ovunque).
+Waits for the screen's refresh. OFF: the frame limit below decides (most precise input).	Aspetta l'aggiornamento dello schermo. DISATTIVO: decide il limite di frame qui sotto (l'input più preciso).
+Low latency	Bassa latenza
+With VSync: no frames waiting in the driver, and each one drawn just before the screen shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.	Con il VSync: nessun frame in attesa nel driver, e ognuno disegnato appena prima che lo schermo lo mostri mentre i tasti vengono letti ogni millisecondo. Ciò che premi appare uno o più aggiornamenti prima.
+Frame limit	Limite di frame
+Higher limits make notes smoother. Input is polled at ~1000 Hz regardless.	Limiti più alti rendono le note più fluide. L'input viene letto a ~1000 Hz in ogni caso.
+Show FPS	Mostra gli FPS
+The frame rate at the top left.	I frame al secondo in alto a sinistra.
+FPS: memory	FPS: memoria
+Under the frame rate: the memory the game uses, and the most it has used.	Sotto gli FPS: la memoria usata dal gioco, e il massimo che ha usato.
+FPS: frame times	FPS: tempi dei frame
+How long updating and drawing take, the slowest frame of the last second, and a graph.	Quanto durano l'aggiornamento e il disegno, il frame più lento dell'ultimo secondo, e un grafico.
+FPS: CPU, GPU and RAM	FPS: CPU, GPU e RAM
+How much of the processor the game uses, how busy the graphics card is and its memory, and the system's memory in use.	Quanto del processore usa il gioco, quanto è occupata la scheda grafica e la sua memoria, e la memoria del sistema in uso.
+The processor, graphics card, OpenGL version and system the game runs on.	Il processore, la scheda grafica, la versione di OpenGL e il sistema su cui gira il gioco.
+Low detail	Pochi dettagli
+Fewer particles and effects for slower machines.	Meno particelle ed effetti per le macchine più lente.
+Flashing lights	Luci lampeggianti
+Screen flashes on some beats.	Lampi sullo schermo su alcuni battiti.
+Camera zoom on beat	Zoom della telecamera sul battito
+Only the beat bops: zoom events from charts and scripts always work.	Solo i balzi del battito: gli eventi di zoom di chart e script funzionano sempre.
+Mod shaders and screen effects. OFF is faster on weak devices.	Shader dei mod ed effetti dello schermo. DISATTIVO è più veloce sui dispositivi deboli.
+Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).	Ridimensionamento morbido delle immagini dei mod. DISATTIVO: pixel netti e un po' più veloce (l'Anti-Aliasing di Psych).
+Motion blur	Sfocatura di movimento
+Songs: each frame keeps a little of the ones before, so fast notes leave a trail and high scroll speeds look smoother (the same at any frame rate). Rendering mode: real motion blur, each video frame the average of 2, 4 or 8 drawn between it and the next (that many times slower to record).	Canzoni: ogni frame conserva un po' dei precedenti, così le note veloci lasciano una scia e le velocità alte sembrano più fluide (uguale a ogni frequenza). Modalità registrazione: vera sfocatura di movimento, ogni frame del video la media di 2, 4 o 8 disegnati tra esso e il successivo (altrettante volte più lento da registrare).
+Off	Disattivo
+Light	Leggera
+Medium	Media
+Strong	Forte
+Note detail	Dettaglio delle note
+Spam charts: Adaptive draws notes stacked a few pixels apart once while the frame rate is under 60 (every note is still played). Full: every pixel.	Chart di spam: Adattivo disegna una volta le note impilate a pochi pixel di distanza finché gli FPS sono sotto 60 (ogni nota viene comunque giocata). Completo: ogni pixel.
+Adaptive	Adattivo
+Full	Completo
+Note renderer	Disegno delle note
+What draws the notes. Auto: the graphics card, or the processor's assembly when OpenGL itself runs on the processor (llvmpipe, SwiftShader...), where that is faster. GPU: the graphics card. CPU (ASM): the processor, with assembly (SSE2 on x86-64, NEON on ARM64 phones and Macs; other processors use C++). CPU (C++): the processor, in C++. Turned notes and mines stay on the GPU. F3 in a song shows the time it takes.	Cosa disegna le note. Auto: la scheda grafica, o l'assembly del processore quando OpenGL stesso gira sul processore (llvmpipe, SwiftShader...), dove è più veloce. GPU: la scheda grafica. CPU (ASM): il processore, con assembly (SSE2 su x86-64, NEON su telefoni ARM64 e Mac; gli altri processori usano C++). CPU (C++): il processore, in C++. Le note ruotate e le mine restano sulla GPU. F3 in una canzone mostra il tempo che ci vuole.
+Language	Lingua
+The game's language. Auto: the device's own (English when the game does not speak it).	La lingua del gioco. Auto: quella del dispositivo (inglese quando il gioco non la parla).
+Note counter	Contatore di note
+Notes hit so far, under the score: your side only, or both sides added up.	Le note colpite finora, sotto il punteggio: solo il tuo lato, o i due lati sommati.
+Your side	Il tuo lato
+Both sides	Entrambi i lati
+  Rendered notes	  Note sullo schermo
+With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.	Con il contatore di note: quante note ci sono sullo schermo in questo momento, come mostrano JS Engine e H-Slice.
+Psych Engine interface	Interfaccia di Psych Engine
+Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Le note, valutazioni, barre della vita e del tempo, caratteri, menu di pausa e suoni di Psych, dalla tua copia.
+  Psych menus	  Menu di Psych
+With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).	Con l'interfaccia di Psych Engine: il titolo, il menu principale, Freeplay, Story Mode, le Opzioni e i Crediti disposti anch'essi come in Psych, con le immagini della tua copia (disegnate dal gioco dove non ne ha).
+Hit popups	Popup dei colpi
+Rating pictures and combo numbers that pop up on each hit.	Le immagini delle valutazioni e i numeri della combo che appaiono a ogni colpo.
+Time bar	Barra del tempo
+The bar at the top of the screen, as in Psych.	La barra in cima allo schermo, come in Psych.
+Time left	Tempo rimanente
+Time elapsed	Tempo trascorso
+Song name	Nome della canzone
+Health bar opacity	Opacità della barra della vita
+The health bar and the icons.	La barra della vita e le icone.
+Hide HUD	Nascondi l'HUD
+Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.	Nasconde la barra della vita, le icone, la riga del punteggio e le valutazioni, come l'Hide HUD di Psych.
+Watermark	Filigrana
+"God's Hand Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own.	"God's Hand Engine v.(versione) (sistema) Edition" nell'angolo in basso a sinistra delle canzoni, come JS Engine mostra la sua.
+Menu background blur	Sfocatura dello sfondo dei menu
+Blurs the background of the main menu, Freeplay and the other menus.	Sfoca lo sfondo del menu principale, di Freeplay e degli altri menu.
+AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu.	AUTOCHART nel menu principale: canzoni giocate con un chart che il gioco crea dal loro audio. I suoi chart portano una filigrana della vergogna e suonano solo in God's Hand. DISATTIVO: non è nel menu.
+  AutoChart training	  Addestramento di AutoChart
+AutoChart places notes where the charts of your mods put them for sounds like those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the loudest sounds.	AutoChart mette le note dove i chart dei tuoi mod le mettono per suoni simili (addestralo nella schermata AUTOCHART: TRAIN). DISATTIVO, o prima di essere addestrato: segue il battito e i suoni più forti.
+JSON merging	Unione di JSON
+JSON MERGING on the main menu: a chart split into parts (as players do to get past JS Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu.	JSON MERGING nel menu principale: un chart diviso in parti (come fanno i giocatori per superare il limite di 16 milioni di note di JS Engine) riunito in uno, senza limite di note. DISATTIVO: non è nel menu.
+Auto-update	Aggiornamento automatico
+At start, the game looks on GitHub for a newer version: it downloads it, checks it and installs it the next time the game starts (UPDATE on the main menu restarts it now; on Android, UPDATE opens the new version's download in the browser, to install from there). It also looks for changes in the mod packs you installed: MOD PACKS shows them, to install or remove. Your settings, scores and mods stay. OFF: it never looks.	All'avvio, il gioco cerca su GitHub una versione più recente: la scarica, la verifica e la installa al prossimo avvio del gioco (UPDATE nel menu principale lo riavvia subito; su Android, UPDATE apre il download della nuova versione nel browser, per installarla da lì). Cerca anche modifiche nei pacchetti di mod che hai installato: MOD PACKS le mostra, per installarle o rimuoverle. Le tue impostazioni, i punteggi e i mod restano. DISATTIVO: non cerca mai.
+Audio visualizer	Visualizzatore audio
+Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health.	Barre nell'angolo in alto a destra delle canzoni che si muovono con la musica. Il loro colore segue il chart: di chi è il turno, quanto sono fitte le note, i tuoi colpi ed errori, e la tua vita.
+Score text zoom on hit	Zoom del punteggio al colpo
+The score line grows a little on each note you hit, as in Psych.	La riga del punteggio cresce un po' a ogni nota colpita, come in Psych.
+Botplay text	Testo del Botplay
+BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (o REPLAY) sullo schermo mentre il gioco gioca da solo.
+Discord status	Stato su Discord
+What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Cosa stai giocando, sul tuo profilo Discord, mentre Discord è aperto su questo computer (come lo mostrano PulseForge e Psych Engine). L'id dell'applicazione Discord del gioco va nel file delle impostazioni (discordAppId) finché non sarà incluso.
+WR mode	Modalità WR
+For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.	Per i tentativi di record mondiale: gli eventi moltiplicatore di note non fanno nulla, e i chart compressi (iutk .bin, .raid, chart di conteggi .ghn, .ghc/.ghb con conteggi) non suonano. WR appare vicino alla filigrana.
+Combo stacking	Impila la combo
+Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Le valutazioni e i numeri della combo si impilano. DISATTIVO: solo l'ultimo, più facile da leggere.
+Note splash opacity	Opacità dei note splash
+How see-through the bursts on your best hits are.	Quanto sono trasparenti i lampi sui tuoi colpi migliori.
+Note skin...	Skin delle note...
+The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	La skin delle note dell'interfaccia di Psych, con le sue note in vista: Default e le immagini noteSkins/ della tua copia di Psych e di ogni mod installato.
+Note colors...	Colori delle note...
+The Psych interface's note colours, as in Psych's Note Colors menu.	I colori delle note dell'interfaccia di Psych, come nel menu Note Colors di Psych.
+Rating position X	Posizione X delle valutazioni
+Where the ratings pop up (Psych's Adjust Combo).	Dove compaiono le valutazioni (l'Adjust Combo di Psych).
+Rating position Y	Posizione Y delle valutazioni
+Combo position X	Posizione X della combo
+Where the combo digits pop up.	Dove compaiono le cifre della combo.
+Combo position Y	Posizione Y della combo
+Pause screen song	Musica della schermata di pausa
+The pause menu's music with the Psych Engine interface.	La musica del menu di pausa con l'interfaccia di Psych Engine.
+None	Nessuna
+RENDER MODE VIDEOS	VIDEO DELLA MODALITÀ REGISTRAZIONE
+Video size	Dimensione del video
+For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand.	Per RENDER MODE nel menu principale: la canzone si gioca da sola e viene registrata in un video in renders/, frame per frame, fluida anche se il dispositivo non tiene il passo. Su un computer serve ffmpeg (accanto al gioco o installato); su Android lo fa il codificatore del telefono e va in Movies/GodsHand.
+Video frame rate	Frame al secondo del video
+Video encoder	Codificatore video
+Auto: the graphics card's own encoder when this computer has one that works (much faster), else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.	Auto: il codificatore della scheda grafica quando questo computer ne ha uno che funziona (molto più veloce), altrimenti x264. x264 e x265 usano il processore; quelli di NVIDIA, AMD e Intel la scheda grafica.
+Video bitrate	Bitrate del video
+Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more.	Più alto è più nitido e più grande. I chart di spam si muovono molto: 20 Mbps o più.
+Video audio	Audio del video
+The song (instrumental and voices) in the video.	La canzone (strumentale e voci) nel video.
+Master volume	Volume generale
+Music volume	Volume della musica
+Sound effects	Effetti sonori
+Hit sounds	Suoni dei colpi
+A tick on every note you hit, on the note's own sample of the song.	Un tic su ogni nota colpita, sul campione della canzone proprio della nota.
+Hit sound polyphony	Polifonia dei suoni dei colpi
+Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone).	Limitatore: ogni colpo suona fino alla fine sopra gli altri, e le note sullo stesso tick si sommano (più forte), sotto un limitatore. Illimitato: lo stesso senza limitatore. Uno alla volta: ogni colpo taglia il precedente (uno spam veloce diventa un tono).
+Limiter	Limitatore
+Unlimited	Illimitato
+One at a time	Uno alla volta
+Lua errors	Errori Lua
+Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode.	Gli errori degli script dei mod sullo schermo. Psych li mostra solo per gli script che attivano luaDebugMode.
+Always	Sempre
+Lua warnings	Avvisi Lua
+Missing images, sounds and objects that mods ask for. Psych: only with luaDebugMode.	Immagini, suoni e oggetti mancanti che i mod richiedono. Psych: solo con luaDebugMode.
+Lua note callbacks	Callback delle note in Lua
+Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam charts: plain notes are not passed on, but notes with a note type always are.	Gli script sentono ogni colpo ed errore (goodNoteHit, noteMiss...). DISATTIVO è più veloce sui chart di spam: le note semplici non vengono passate, ma quelle con un tipo di nota sempre.
+hit window	finestra del colpo
+Default	Predefinito
+press a key...	premi un tasto...
+UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back	SU/GIÙ scegli   SINISTRA/DESTRA cambia   INVIO attiva/disattiva   ESC salva e torna
+Controls	Comandi
+Visuals and UI	Grafica e interfaccia
+Render Mode	Modalità registrazione
+Choose your Psych Engine or JS Engine folder	Scegli la tua cartella di Psych Engine o JS Engine
+No folder chosen (you can also drop the folder on this window)	Nessuna cartella scelta (puoi anche trascinare la cartella su questa finestra)
+Psych's notes, ratings, health and time bars, fonts, pause menu and sounds.	Le note, valutazioni, barre della vita e del tempo, caratteri, menu di pausa e suoni di Psych.
+Copying the interface files...	Copia dei file dell'interfaccia...
+ From 	 Da 
+ No copy among your mods yet: install an engine pack such as JS Engine or H-Slice (Freeplay > MOD PACKS).	 Ancora nessuna copia tra i tuoi mod: installa un pacchetto di engine come JS Engine o H-Slice (Freeplay > MOD PACKS).
+Auto (device)	Auto (dispositivo)
+FEWER KEYS	MENO TASTI
+MORE KEYS	PIÙ TASTI
+RESET LANE	RIPRISTINA LA CORSIA
+RESET ALL	RIPRISTINA TUTTO
+KEY BINDINGS	TASTI
+Press the key for this lane (ESC: keep the one it has)	Premi il tasto per questa corsia (ESC: mantiene quello che ha)
+Lanes for charts with this many keys. Gold: a key you chose.	Le corsie dei chart con questi tasti. Oro: un tasto che hai scelto.
+4 keys: also in Options > CONTROLS, with a second key for each lane.	4 tasti: anche in Opzioni > COMANDI, con un secondo tasto per ogni corsia.
+UP/DOWN row   LEFT/RIGHT keys or lane   ENTER rebind   BACKSPACE default   R all defaults   ESC back	SU/GIÙ riga   SINISTRA/DESTRA tasti o corsia   INVIO riassegna   BACKSPACE predefinito   R tutto predefinito   ESC torna
+CALIBRATE OFFSET	CALIBRA LO SCARTO
+Tap the screen on every beat you HEAR (not see). Keep going for a few bars.	Tocca lo schermo a ogni battito che SENTI (non che vedi). Continua per qualche battuta.
+Tap any key on every beat you HEAR (not see). Keep going for a few bars.	Premi un tasto a ogni battito che SENTI (non che vedi). Continua per qualche battuta.
+Taps: 0	Tocchi: 0
+Average: %+.0f ms    Spread: %.0f ms    Taps: %d	Media: %+.0f ms    Dispersione: %.0f ms    Tocchi: %d
+Current offset: %+d ms	Scarto attuale: %+d ms
+APPLY needs 4+ taps	APPLICA richiede 4+ tocchi
+ENTER apply (needs 4+ taps)   R reset   ESC cancel	INVIO applica (richiede 4+ tocchi)   R ripristina   ESC annulla
+NOTE COLORS	COLORI DELLE NOTE
+Main	Principale
+Highlight	Riflesso
+Outline	Contorno
+Hue	Tonalità
+Saturation	Saturazione
+Brightness	Luminosità
+Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back	Q/E o clic: nota   SU/GIÙ: barra   SINISTRA/DESTRA cambia (SHIFT più veloce)   R ripristina   ESC torna
+PSYCH UI: ON	INTERFACCIA PSYCH: ATTIVA
+PSYCH UI: OFF	INTERFACCIA PSYCH: DISATTIVA
+NOTE SKIN	SKIN DELLE NOTE
+%d to choose from	%d tra cui scegliere
+The Psych Engine interface is OFF	L'interfaccia di Psych Engine è DISATTIVA
+Note skins are part of it: songs show the game's own notes. 	Le skin delle note ne fanno parte: le canzoni mostrano le note del gioco stesso. 
+PSYCH UI turns it on.	PSYCH UI la attiva.
+P turns it on.	P la attiva.
+No Psych Engine interface to show	Nessuna interfaccia di Psych Engine da mostrare
+No Psych Engine or JS Engine copy among your mods.	Nessuna copia di Psych Engine o JS Engine tra i tuoi mod.
+UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back	SU/GIÙ o clic: skin   P interfaccia Psych ATTIVA/DISATTIVA   INVIO/ESC salva e torna
+TAP TO BEGIN	TOCCA PER INIZIARE
+PRESS ENTER TO BEGIN	PREMI INVIO PER INIZIARE
+A rhythm duel  -  v	Un duello a ritmo  -  v
+No audio device found - the game will run silently	Nessun dispositivo audio trovato: il gioco funzionerà senza suono
+Press Enter to Begin	Premi Invio per Iniziare
+STORY MODE	MODALITÀ STORIA
+RENDER MODE	MODALITÀ REGISTRAZIONE
+JSON MERGING	UNIONE DI JSON
+MOD PACKS	PACCHETTI DI MOD
+The download opens in the browser: install the new version from there.	Il download si apre nel browser: installa la nuova versione da lì.
+No browser could open the download: get it from the Releases page.	Nessun browser ha potuto aprire il download: prendilo dalla pagina Releases.
+UP/DOWN select   ENTER confirm   7 editors   ESC back   F11 fullscreen	SU/GIÙ scegli   INVIO conferma   7 editor   ESC torna   F11 schermo intero
+Downloading 	Download di 
+Checking 	Verifica di 
+ ready: UPDATE	 pronta: UPDATE
+Choosing a week (Story Mode)	Sceglie una settimana (Story Mode)
+Easy	Facile
+Hard	Difficile
+WEEK 1	SETTIMANA 1
+THE BIG SHOW	IL GRANDE SPETTACOLO
+WEEK SCORE: 	PUNTEGGIO DELLA SETTIMANA: 
+WEEK SCORE: -	PUNTEGGIO DELLA SETTIMANA: -
+LEFT/RIGHT difficulty   ENTER start the week   ESC back	SINISTRA/DESTRA difficoltà   INVIO inizia la settimana   ESC torna
+Choosing a song (Freeplay)	Sceglie una canzone (Freeplay)
+CHART EDITOR	EDITOR DEI CHART
+IMPORT ZIP	IMPORTA ZIP
+Search songs	Cerca canzoni
+Pick one or more mod .zip files	Scegli uno o più file .zip di mod
+The file picker is not available	Il selettore di file non è disponibile
+Imported %d mod zip(s)	%d zip di mod importati
+Nothing imported (mods must be .zip files)	Niente importato (i mod devono essere file .zip)
+Copying...	Copia...
+Tip: get mods in MOD PACKS, or copy them to 	Consiglio: trova mod in PACCHETTI DI MOD, o copiali in 
+ and tap RESCAN	 e tocca RESCAN
+Tip: drop FNF / Psych Engine songs into the 'songs' or 'mods' folder, then press R	Consiglio: metti canzoni FNF / Psych Engine nella cartella 'songs' o 'mods', poi premi R
+no songs	nessuna canzone
+The song plays by itself and is saved as a video	La canzone si gioca da sola e viene salvata come video
+A chart made from the song's own audio	Un chart creato dall'audio stesso della canzone
+ENTER record	INVIO registra
+ENTER play	INVIO gioca
+Type the song's name   ENTER keep   BACKSPACE erase   ESC clear	Scrivi il nome della canzone   INVIO tieni   BACKSPACE cancella   ESC svuota
+   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	   SINISTRA/DESTRA difficoltà   F cerca   TAB modificatori   7 editor dei chart   M pacchetti di mod   R ricerca di nuovo   ESC torna
+   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	   SINISTRA/DESTRA difficoltà   F cerca   ESC svuota la ricerca   TAB modificatori   7 editor dei chart
+PERSONAL BEST: 	RECORD PERSONALE: 
+RATE %.2fx	VELOCITÀ %.2fx
+From: 	Da: 
+No record yet	Ancora nessun record
+Difficulty %d / %d	Difficoltà %d / %d
+Rate %.2fx	Velocità %.2fx
+  Practice	  Pratica
+  Opponent	  Avversario
+Installing %s	Installazione di %s
+the chart's	del chart
+Playback rate   %.2fx	Velocità di riproduzione   %.2fx
+Practice (no death)   	Pratica (senza morire)   
+Play as the opponent   	Gioca come l'avversario   
+Scroll speed   	Velocità di scorrimento   
+Scroll value   -	Valore di scorrimento   -
+Scroll value   x%.2f	Valore di scorrimento   x%.2f
+Scroll value   %.1f	Valore di scorrimento   %.1f
+Scores are only saved at 1.00x or faster, without botplay or practice	I punteggi si salvano solo a 1.00x o più, senza botplay né pratica
+A project by deatuamae67-crypto	Un progetto di deatuamae67-crypto
+Written from scratch in C++20	Scritto da zero in C++20
+Every song is synthesized and every character is drawn in code	Ogni canzone è sintetizzata e ogni personaggio è disegnato nel codice
+Built with Claude Code	Creato con Claude Code
+raylib 5.5 by Ramon Santamaria (zlib license)	raylib 5.5 di Ramon Santamaria (licenza zlib)
+Lua 5.4 (MIT license), miniz by Rich Geldreich (MIT), pl_mpeg by Dominic Szablewski (MIT)	Lua 5.4 (licenza MIT), miniz di Rich Geldreich (MIT), pl_mpeg di Dominic Szablewski (MIT)
+Zstandard by Meta (BSD license)	Zstandard di Meta (licenza BSD)
+Luckiest Guy by Astigmatic (Apache License 2.0)	Luckiest Guy di Astigmatic (Apache License 2.0)
+Rajdhani by Indian Type Foundry (SIL Open Font License)	Rajdhani di Indian Type Foundry (SIL Open Font License)
+JordanSantiagoYT - JS Engine, SNIFF, Mods for JS Engine and his engine forks	JordanSantiagoYT - JS Engine, SNIFF, Mods for JS Engine e i fork del suo engine
+SENAndrhevn23 - Rust Funkin HP, H-Slice archive, FNF Tools, Java Funkin, Rust Editor,	SENAndrhevn23 - Rust Funkin HP, archivio H-Slice, FNF Tools, Java Funkin, Rust Editor,
+Haxepixel - the audio visualizer's idea	Haxepixel - l'idea del visualizzatore audio
+All rights reserved, every version (see LICENSE)	Tutti i diritti riservati, ogni versione (vedi LICENSE)
+Play it, record it and make mods for it	Giocalo, registralo e crea mod per lui
+No forks, copies or rebrands: contribute through issues	Niente fork, copie o cambi di nome: contribuisci tramite le issue
+Hype - the hype man with the mic	Hype - il trascinatore col microfono
+Principal P - no rapping in the halls	Principal P - niente rap nei corridoi
+DJ Hand - the hand on the decks	DJ Hand - la mano sui piatti
+D-Mize - king of the underground	D-Mize - re dell'underground
+Thank you for playing.	Grazie per aver giocato.
+ESC back	ESC torna
+A project by deatuamae67-crypto: God's Hand of Principality and Demise, a rhythm duel	Un progetto di deatuamae67-crypto: God's Hand of Principality and Demise, un duello a ritmo
+The engine, the music, the art and the charts, written from scratch in C++20: every song synthesized, every character drawn in code	L'engine, la musica, la grafica e i chart, scritti da zero in C++20: ogni canzone sintetizzata, ogni personaggio disegnato nel codice
+Libraries	Librerie
+raylib 5.5 by Ramon Santamaria (zlib license): windows, drawing, sound and input	raylib 5.5 di Ramon Santamaria (licenza zlib): finestre, disegno, suono e input
+Lua 5.4 (MIT license): the mods' scripts	Lua 5.4 (licenza MIT): gli script dei mod
+miniz by Rich Geldreich (MIT license): mods in .zip and the binary charts	miniz di Rich Geldreich (licenza MIT): i mod in .zip e i chart binari
+pl_mpeg by Dominic Szablewski (MIT license): the videos	pl_mpeg di Dominic Szablewski (licenza MIT): i video
+Zstandard by Meta (BSD license): the threadripper engine's .thr charts	Zstandard di Meta (licenza BSD): i chart .thr dell'engine threadripper
+Fonts	Caratteri
+Owners	Proprietari
+One of God's Hand's owners	Uno dei proprietari di God's Hand
+Contributors	Collaboratori
+Ideas (the Psych look everywhere, the chart editor's preview, shader layers...), testing, and the Violets Tweak that brought the game to older systems	Idee (l'aspetto di Psych ovunque, l'anteprima dell'editor dei chart, i livelli di shader...), test, e il Violets Tweak che ha portato il gioco sui sistemi più vecchi
+ideas, testing and the Violets Tweak (older systems)	idee, test e il Violets Tweak (sistemi più vecchi)
+Contributor to God's Hand	Collaboratore di God's Hand
+Contributor to God's Hand; R-Slice and Universal FNF Sprite Studio are among the engines it learned from	Collaboratore di God's Hand; R-Slice e Universal FNF Sprite Studio sono tra gli engine da cui ha imparato
+Engine inspired by	Engine che lo hanno ispirato
+Psych Engine: the interface, the scripts and the menus God's Hand follows	Psych Engine: l'interfaccia, gli script e i menu che God's Hand segue
+JS Engine, SNIFF (MIDI to chart), Mods for JS Engine, and his engine forks (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)	JS Engine, SNIFF (da MIDI a chart), Mods for JS Engine, e i fork del suo engine (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)
+SNIFF and H-Slice	SNIFF e H-Slice
+Rust Funkin HP, the H-Slice archive, FNF Tools, JS Engine without chart editor lag, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts and HTML Engine	Rust Funkin HP, l'archivio H-Slice, FNF Tools, JS Engine senza il lag dell'editor dei chart, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts e HTML Engine
+R-Slice (RAID Engine) and its .raid charts, and Universal FNF Sprite Studio	R-Slice (RAID Engine) e i suoi chart .raid, e Universal FNF Sprite Studio
+iutk engine and its stacked-note charts	l'engine iutk e i suoi chart di note impilate
+strand: big charts on little memory; threadripper: notes in flat arrays, .thr charts, split charts	strand: grandi chart con poca memoria; threadripper: note in array piatti, chart .thr, chart divisi
+fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts	fnf-sdl-showcase, un fork di JS Engine e script Lua di Psych
+The engine whose best parts and mod packs God's Hand took in	L'engine di cui God's Hand ha preso le parti migliori e i pacchetti di mod
+Its loading and memory tricks (Psych 0.7.3 based)	I suoi trucchi di caricamento e memoria (basato su Psych 0.7.3)
+Friday Night Funkin', where it all comes from	Friday Night Funkin', da dove viene tutto
+The Haxe Foundation and HaxeFlixel: what Psych and the others are made with	La Haxe Foundation e HaxeFlixel: con cui sono fatti Psych e gli altri
+The idea of the audio visualizer	L'idea del visualizzatore audio
+License	Licenza
+All rights reserved	Tutti i diritti riservati
+Every version (see LICENSE). Play it, record it and make mods for it. No forks, copies or rebrands: contribute through issues	Ogni versione (vedi LICENSE). Giocalo, registralo e crea mod per lui. Niente fork, copie o cambi di nome: contribuisci tramite le issue
+The Cast	Il cast
+The hype man with the mic	Il trascinatore col microfono
+No rapping in the halls	Niente rap nei corridoi
+The hand on the decks	La mano sui piatti
+King of the underground	Re dell'underground
+Results: 	Risultati: 
+Score 	Punteggio 
+ | Misses 	 | Errori 
+WATCH REPLAY	GUARDA IL REPLAY
+NEW BEST!	NUOVO RECORD!
+Botplay - not saved	Botplay - non salvato
+Practice - not saved	Pratica - non salvato
+MAX COMBO	COMBO MASSIMA
+NOTES (BOTH)	NOTE (ENTRAMBI)
+WEEK COMPLETE  -  	SETTIMANA COMPLETATA  -  
+ next song	 canzone successiva
+ continue	 continua
+      R watch replay	      R guarda il replay
+Song not found: 	Canzone non trovata: 
+Cannot read replay 	Impossibile leggere il replay 
+WR mode: this chart packs its notes into counts (	Modalità WR: questo chart raggruppa le sue note in conteggi (
+), which world-record runs do not play. Options > WR mode turns it off.	), che i tentativi di record mondiale non suonano. Opzioni > Modalità WR la disattiva.
+song 	canzone 
+background video does not play: 	il video di sfondo non si riproduce: 
+notes 	note 
+Score: 	Punteggio: 
+ | Misses: 	 | Errori: 
+ | Rating: 	 | Valutazione: 
+Notes 	Note 
+   |   Rendered 	   |   Mostrate 
+   |   PRACTICE MODE	   |   MODALITÀ PRATICA
+   |   Misses 	   |   Errori 
+PRACTICE MODE	MODALITÀ PRATICA
+GO!	VIA!
+Resume	Riprendi
+Restart	Ricomincia
+Options	Opzioni
+Exit to menu	Esci al menu
+Blueballed: 	Sconfitte: 
+Restart Song	Ricomincia la canzone
+Loading a song	Caricamento di una canzone
+Testing a chart: 	Test di un chart: 
+Recording: 	Registrazione: 
+Paused | 	In pausa | 
+Nobody charted this song: a machine guessed it from the audio.	Nessuno ha fatto il chart di questa canzone: una macchina l'ha indovinato dall'audio.
+Charters spend hours on every note. Play their charts.	I charter passano ore su ogni nota. Gioca i loro chart.
+OK retry      BACK leave	OK riprova      INDIETRO esci
+ENTER retry      ESC leave	INVIO riprova      ESC esci
+notes P 	note P 
+  (in the file 	  (nel file 
+)  sections 	)  sezioni 
+drawn 	disegnate 
+ of 	 di 
+judged 	valutate 
+  misses 	  errori 
+  opponent 	  avversario 
+THIS SONG WON'T PLAY	QUESTA CANZONE NON PARTE
+OK return	OK torna
+ENTER return	INVIO torna
+Loading 	Caricamento di 
+Hold the note until its trail ends.	Tieni premuta la nota finché la sua scia non finisce.
+Calibrate your audio offset in Options.	Calibra lo scarto dell'audio in Opzioni.
+Botplay and playback rate live under TAB in Freeplay.	Botplay e velocità di riproduzione stanno sotto TAB in Freeplay.
+Psych Engine mods go in the mods folder, scripts and all.	I mod di Psych Engine vanno nella cartella mods, script compresi.
+curl was not found	curl non è stato trovato
+the list of packs is empty	l'elenco dei pacchetti è vuoto
+Could not reach the mods release (	Impossibile raggiungere la release dei mod (
+curl was not found. Download the packs from the game's Releases page (tag 'mods') and put the zips in mods/.	curl non è stato trovato. Scarica i pacchetti dalla pagina Releases del gioco (tag 'mods') e metti gli zip in mods/.
+Looking at the mods release...	Controllo della release dei mod...
+Not all of these mods are by deatuamae67-crypto: the others belong to their creators	Non tutti questi mod sono di deatuamae67-crypto: gli altri appartengono ai loro creatori
+Download every missing pack	Scarica ogni pacchetto mancante
+ missing	 mancanti
+ changed	 cambiati
+ parts	 parti
+CHANGED: 	CAMBIATO: 
+new version	nuova versione
+TAKEN OFF THE RELEASE	TOLTO DALLA RELEASE
+installed (not compared)	installato (non confrontato)
+Working... please wait	In corso... attendi
+LEFT/RIGHT choose   OK do it   BACK	SINISTRA/DESTRA scegli   OK esegui   INDIETRO
+LEFT/RIGHT choose   ENTER do it   ESC back	SINISTRA/DESTRA scegli   INVIO esegui   ESC torna
+OK download / details	OK scarica / dettagli
+UP/DOWN select   ENTER download or see the changes   ESC back	SU/GIÙ scegli   INVIO scarica o vedi le modifiche   ESC torna
+Looking	Ricerca
+ packs	 pacchetti
+ changed on the release since you installed them.	 cambiati nella release da quando li hai installati.
+INSTALL CHANGES	INSTALLA LE MODIFICHE
+REMOVE CHANGES	RIMUOVI LE MODIFICHE
+REMOVE PACK	RIMUOVI IL PACCHETTO
+Changed on the release since it was installed: 	Cambiato nella release da quando è stato installato: 
+a new version	una nuova versione
+No longer on the mods release.	Non è più nella release dei mod.
+Installed, the same as on the release.	Installato, uguale a quello della release.
+Installed; not compared with the release	Installato; non confrontato con la release
+Installed before the game kept a record of the packs' files: installing it again starts one.	Installato prima che il gioco tenesse traccia dei file dei pacchetti: installarlo di nuovo ne avvia una.
+ and 	 e 
+ more	 altri
+Songs added: 	Canzoni aggiunte: 
+Songs removed: 	Canzoni rimosse: 
+... and 	... e 
+ more files	 altri file
+Last change installed (	Ultima modifica installata (
+  -  REMOVE CHANGES puts it back	  -  RIMUOVI LE MODIFICHE lo riporta indietro
+SURE? ENTER	SICURO? INVIO
+incomplete download	download incompleto
+damaged download (its SHA-256 differs from GitHub's)	download danneggiato (il suo SHA-256 è diverso da quello di GitHub)
+Installing 	Installazione di 
+ installed	 installato
+ pack(s) installed	 pacchetto/i installato/i
+ failed.	 non riuscito.
+screen 	schermo 
+no Psych Engine copy found	nessuna copia di Psych Engine trovata
+Psych Engine interface from 	Interfaccia di Psych Engine da 
+ copies found)	 copie trovate)
+no Psych Engine or JS Engine copy found among your mods	nessuna copia di Psych Engine o JS Engine trovata tra i tuoi mod
+nothing of the Psych Engine interface found there	lì non è stato trovato nulla dell'interfaccia di Psych Engine
+(none)	(nessuna)
+In the menus	Nei menu
+Memory: 	Memoria: 
+  (peak 	  (picco 
+CPU %.0f%% of %d threads	CPU %.0f%% di %d thread
+ in use	 in uso
+ free	 libera
+ use: not reported by this system	 uso: non indicato da questo sistema
+Game mode: 	Modalità di gioco: 
+Rendering mode needs ffmpeg: put ffmpeg next to the game, or install it	La modalità registrazione richiede ffmpeg: metti ffmpeg accanto al gioco, o installalo
+Rendering mode: 	Modalità registrazione: 
+rendering 	registrazione 
+ at %dx%d, %d fps	 a %dx%d, %d fps
+ mod pack(s) changed on the release since you installed them: MOD PACKS (Freeplay: M) shows what changed, to install or remove.	 pacchetto/i di mod cambiato/i nella release da quando li hai installati: PACCHETTI DI MOD (Freeplay: M) mostra cosa è cambiato, da installare o rimuovere.
+  |  song 	  |  canzone 
+  |  %.2fx real time  |  %s	  |  %.2fx tempo reale  |  %s
+STOP ends it	STOP la termina
+ESC stops	ESC ferma
+The parts of a split chart, merged into one. No note limit: parts of any size.	Le parti di un chart diviso, unite in uno. Nessun limite di note: parti di qualsiasi dimensione.
+Merging...   ESC stop	Unione in corso...   ESC ferma
+A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   ENTER merge   ESC back	A aggiungi parti   O ordina per nome   SHIFT+SU/GIÙ sposta   CANC rimuovi   M modalità   INVIO unisci   ESC torna
+ADD PARTS	AGGIUNGI PARTI
+ORDER BY NAME	ORDINA PER NOME
+MOVE UP	SPOSTA SU
+MOVE DOWN	SPOSTA GIÙ
+MERGE JSON	UNISCI JSON
+Choose the parts of the chart	Scegli le parti del chart
+Choose the parts in the file manager...	Scegli le parti nel gestore file...
+Copying the parts into the game's folder...	Copia delle parti nella cartella del gioco...
+No .json files in 	Nessun file .json in 
+Add the parts first (A).	Aggiungi prima le parti (A).
+Still reading the parts...	Lettura delle parti ancora in corso...
+ is not a chart: remove it (DEL).	 non è un chart: rimuovilo (CANC).
+Merged into 	Unito in 
+Not merged: 	Non unito: 
+Overlay	Sovrapponi
+Append	Accoda
+NOTES FROM - TO	NOTE DA - A
+No parts yet.	Ancora nessuna parte.
+ADD PARTS (A) opens the file manager: choose every part of the chart at once.	AGGIUNGI PARTI (A) apre il gestore file: scegli tutte le parti del chart in una volta.
+The game puts them in order by their names (song-1, song-2, ...); move them as you like.	Il gioco le mette in ordine per nome (song-1, song-2, ...); spostale come vuoi.
+No file manager? Put them in 	Nessun gestore file? Mettile in 
+ and press F.	 e premi F.
+not a chart: 	non è un chart: 
+%d parts, %s notes	%d parti, %s note
+ADD PARTS...  (A)	AGGIUNGI PARTI...  (A)
+ORDER BY NAME  (O)	ORDINA PER NOME  (O)
+MOVE UP  (SHIFT+UP)	SPOSTA SU  (SHIFT+SU)
+MOVE DOWN  (SHIFT+DOWN)	SPOSTA GIÙ  (SHIFT+GIÙ)
+REMOVE  (DEL)	RIMUOVI  (CANC)
+MODE: AUTO	MODALITÀ: AUTO
+MODE: OVERLAY	MODALITÀ: SOVRAPPONI
+MODE: APPEND	MODALITÀ: ACCODA
+Every part is the whole song with some of its notes.	Ogni parte è l'intera canzone con alcune delle sue note.
+Each part goes on after the one before.	Ogni parte continua dopo quella precedente.
+The game tells from the parts.	Il gioco lo capisce dalle parti.
+Reading the parts	Lettura delle parti
+Writing the chart	Scrittura del chart
+ notes, 	 note, 
+ sections	 sezioni
+ events, 	 eventi, 
+one after another	una dopo l'altra
+Insane	Folle
+Song not found.	Canzone non trovata.
+Instrumental	Strumentale
+Voices (player)	Voci (giocatore)
+Voices (opponent)	Voci (avversario)
+Voices	Voci
+ notes (	 note (
+ player, 	 giocatore, 
+ opponent), 	 avversario), 
+placed by the trained model	piazzate dal modello addestrato
+from the beat and the sound	dal battito e dal suono
+No chart: 	Nessun chart: 
+Loading the song's sounds...	Caricamento dei suoni della canzone...
+SPACE listen   G generate   ENTER play chart   S save   T train   A add audio   F add FLP   LEFT/RIGHT difficulty   ESC back	SPAZIO ascolta   G genera   INVIO gioca il chart   S salva   T addestra   A aggiungi audio   F aggiungi FLP   SINISTRA/DESTRA difficoltà   ESC torna
+PLAY CHART	GIOCA IL CHART
+BPM change added: the wheel over it changes it, a right click removes it.	Cambio di BPM aggiunto: la rotella sopra lo cambia, un clic destro lo rimuove.
+Generating...	Generazione...
+Generate a chart first (G).	Genera prima un chart (G).
+Cannot play it: 	Impossibile giocarlo: 
+Built-in songs keep their own charts: PLAY CHART plays this one.	Le canzoni incluse tengono i loro chart: GIOCA IL CHART gioca questo.
+<   %d KEY   >	<   %d TASTO   >
+<   %d KEYS   >	<   %d TASTI   >
+MUTED	MUTO
+overlaid	sovrapposte
+OPTIONS	OPZIONI
+CREDITS	CREDITI
+QUIT	ESCI
+UPDATE	AGGIORNA
+TRACKS	BRANI
+EASY	FACILE
+NORMAL	NORMALE
+HARD	DIFFICILE
+INFERNAL	INFERNALE
+Infernal	Infernale
+SEARCH	CERCA
+MODIFIERS	MODIFICATORI
+RESCAN	RICERCA DI NUOVO
+BEST	RECORD
+ON	ATTIVO
+OFF	DISATTIVO
+%d song	%d canzone
+%d songs	%d canzoni
+A RHYTHM DUEL	UN DUELLO A RITMO
+ENGINE, MUSIC, ART AND CHARTS	ENGINE, MUSICA, GRAFICA E CHART
+LIBRARIES	LIBRERIE
+FONTS	CARATTERI
+OWNERS	PROPRIETARI
+CONTRIBUTORS	COLLABORATORI
+ENGINE INSPIRED BY	ENGINE ISPIRATO A
+LICENSE	LICENZA
+THE CAST	IL CAST
+owner	proprietario
+contributor	collaboratore
+GRAPHICS	GRAFICA
+Graphics	Grafica
+INTERFACE	INTERFACCIA
+CONTROLS	COMANDI
+APPLY	APPLICA
+RESET	RIPRISTINA
+CANCEL	ANNULLA
+LEFT	SINISTRA
+DOWN	GIÙ
+UP	SU
+RIGHT	DESTRA
+Left	Sinistra
+Down	Giù
+Up	Su
+Right	Destra
+Space	Spazio
+Rendered notes	Note sullo schermo
+PAUSE	PAUSA
+SKIP	SALTA
+MISS	MANCATA
+CURSED	MALEDETTA
+PAUSED	IN PAUSA
+AUTOCHARTED	FATTO DA AUTOCHART
+SCORE	PUNTEGGIO
+ACCURACY	PRECISIONE
+MISSES	ERRORI
+TIMING	TEMPISMO
+MODE	MODALITÀ
+PART	PARTE
+NOTES	NOTE
+SECTIONS	SEZIONI
+%d missing	%d mancanti
+%d changed	%d cambiati
+%d packs: %d changed on the release since you installed them.	%d pacchetti: %d cambiati nella release da quando li hai installati.
+%d packs.	%d pacchetti.
+%zu song added	%zu canzone aggiunta
+%zu songs added	%zu canzoni aggiunte
+%zu song removed	%zu canzone rimossa
+%zu songs removed	%zu canzoni rimosse
+%zu new file	%zu file nuovo
+%zu new files	%zu file nuovi
+%zu file changed	%zu file cambiato
+%zu files changed	%zu file cambiati
+%zu file removed	%zu file rimosso
+%zu files removed	%zu file rimossi
+no changes	nessuna modifica
+EDITORS	EDITOR
+Chart Editor	Editor dei chart
+Character Editor	Editor dei personaggi
+Stage Editor	Editor degli scenari
+Event Editor	Editor degli eventi
+Script Editor	Editor degli script
+Chart Converter	Convertitore di chart
+A song of this mod (the one chosen in Freeplay if it is here)	Una canzone di questo mod (quella scelta in Freeplay, se è qui)
+Animations, offsets, image, icon and colours of a character	Animazioni, offset, immagine, icona e colori di un personaggio
+Zoom, where the characters stand and what the camera sees	Zoom, dove stanno i personaggi e cosa vede la telecamera
+New events for charts: a description and a Lua script	Nuovi eventi per i chart: una descrizione e uno script Lua
+The mod's Lua and HScript scripts and its shaders	Gli script Lua e HScript del mod e i suoi shader
+The mod's charts to binary .ghc files: much smaller, loaded faster	I chart del mod in file binari .ghc: molto più piccoli, caricati più in fretta
+The editors save into 	Gli editor salvano in 
+UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	SU/GIÙ scegli   SINISTRA/DESTRA mod   INVIO apri   ESC torna
+No song in this mod to chart: choose one in Freeplay and press 7 there	Nessuna canzone di questo mod da chartare: scegline una in Freeplay e premi 7 lì
+mods/ (no mod)	mods/ (nessun mod)
+Binary charts (.ghc)   mod: 	Chart binari (.ghc)   mod: 
+Each chart gets a .ghc beside its JSON (the JSON stays, for Psych). The game loads the .ghc.	Ogni chart riceve un .ghc accanto al suo JSON (il JSON resta, per Psych). Il gioco carica il .ghc.
+No charts in this mod.	Nessun chart in questo mod.
+Converting...   ESC stop	Conversione...   ESC ferma
+UP/DOWN choose   ENTER convert this one   A convert all   ESC back	SU/GIÙ scegli   INVIO converti questo   A converti tutti   ESC torna
+only the .ghc	solo il .ghc
+%.1fx smaller, %.2f s	%.1fx più piccolo, %.2f s
+Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Scrivi per modificare   CTRL+S salva   CTRL+Z annulla   CTRL+N nuovo script   CTRL+PGSU/PGGIÙ file   clicca un file   ESC torna
+Unsaved changes: ESC again to leave without saving (CTRL+S saves)	Modifiche non salvate: ESC di nuovo per uscire senza salvare (CTRL+S salva)
+STOP	FERMA
+GENERATE	GENERA
+SAVE	SALVA
+LISTEN	ASCOLTA
+TRAIN	ADDESTRA
+Not saved: 	Non salvato: 
+Saved 	Salvato 
+: it plays only in God's Hand, with the shame watermark.	: si gioca solo in God's Hand, con la filigrana della vergogna.
+Choose audio files	Scegli file audio
+Choose audio files (stems of the song)	Scegli file audio (le tracce della canzone)
+Choose an FL Studio project	Scegli un progetto di FL Studio
+Choose the song's FL Studio project	Scegli il progetto di FL Studio della canzone
+ sound(s) added: give each a role, then GENERATE.	 suono/i aggiunto/i: dai un ruolo a ciascuno, poi GENERA.
+No notes in that project's channels.	Nessuna nota nei canali di quel progetto.
+STOP (SPACE)	FERMA (SPAZIO)
+LISTEN (SPACE)	ASCOLTA (SPAZIO)
+DETECT BPM	RILEVA BPM
+TRAINED MODEL: ON	MODELLO ADDESTRATO: ATTIVO
+TRAINED MODEL: OFF	MODELLO ADDESTRATO: DISATTIVO
+NOT TRAINED YET	NON ANCORA ADDESTRATO
+role / lanes / amount	ruolo / corsie / quantità
+No sounds: add audio (A) or an FLP (F).	Nessun suono: aggiungi audio (A) o un FLP (F).
+REMOVE	RIMUOVI
+THE CHART	IL CHART
+GENERATE (G)	GENERA (G)
+PLAY CHART (ENTER)	GIOCA IL CHART (INVIO)
+SAVE .ghac (S)	SALVA .ghac (S)
+TRAIN (T)	ADDESTRA (T)
+No chart	Nessun chart
+Not saved	Non salvato
+TRAINING AUTOCHART	ADDESTRAMENTO DI AUTOCHART
+Learning from every charted song of your mods: where their notes go for each sound, whose they are,	Impara da ogni canzone con chart dei tuoi mod: dove vanno le note per ogni suono, di chi sono,
+which lane, how many. Stop at any time: what it learned is kept, and the next run goes on from there.	quale corsia, quante. Fermati quando vuoi: ciò che ha imparato resta, e la prossima volta riparte da lì.
+%d / %d songs   learned %d   skipped %d   note frames %llu	%d / %d canzoni   imparate %d   saltate %d   frame di note %llu
+Finding the songs...	Ricerca delle canzoni...
+Now: 	Ora: 
+ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	INVIO gioca   SINISTRA/DESTRA difficoltà   F cerca   TAB modificatori   7 editor dei chart   M pacchetti di mod   R ricerca di nuovo   ESC torna
+ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	INVIO gioca   SINISTRA/DESTRA difficoltà   F cerca   ESC svuota la ricerca   TAB modificatori   7 editor dei chart
+ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	INVIO registra   SINISTRA/DESTRA difficoltà   F cerca   TAB modificatori   7 editor dei chart   M pacchetti di mod   R ricerca di nuovo   ESC torna
+ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	INVIO registra   SINISTRA/DESTRA difficoltà   F cerca   ESC svuota la ricerca   TAB modificatori   7 editor dei chart

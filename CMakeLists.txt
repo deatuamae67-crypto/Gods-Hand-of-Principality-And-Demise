@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.3.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -142,6 +142,9 @@ add_library(gh_core STATIC
   src/mod_sync.cpp
   src/sha256.cpp
   src/updater.cpp
+  src/discord_rpc.cpp
+  src/lzma_dec.cpp
+  src/i18n.cpp
   src/autochart.cpp
   src/note_raster.cpp
   src/frame_pacer.cpp
@@ -151,8 +154,19 @@ add_library(gh_core STATIC
 target_include_directories(gh_core PUBLIC src)
 # The note renderer's inner loop in assembly: x86-64 (SSE2; GAS syntax for
 # GCC and Clang, MASM for MSVC) and ARM64 (NEON; Android, Apple Silicon, ARM
-# Linux). Other processors use the C++ version.
-if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64|X64)$")
+# Linux). Other processors use the C++ version. On macOS the processor is the
+# one built for (an Intel build made on Apple Silicon is x86_64), and a build
+# for both at once uses the C++ version.
+set(GH_TARGET_CPU "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  list(LENGTH CMAKE_OSX_ARCHITECTURES GH_OSX_ARCH_COUNT)
+  if(GH_OSX_ARCH_COUNT EQUAL 1)
+    set(GH_TARGET_CPU "${CMAKE_OSX_ARCHITECTURES}")
+  else()
+    set(GH_TARGET_CPU "universal")
+  endif()
+endif()
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND GH_TARGET_CPU MATCHES "^(x86_64|AMD64|amd64|x64|X64)$")
   if(MSVC)
     enable_language(ASM_MASM)
     target_sources(gh_core PRIVATE src/asm/blend_x64.asm)
@@ -162,7 +176,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD6
   endif()
   target_compile_definitions(gh_core PRIVATE GH_X86_ASM=1)
   message(STATUS "Note renderer: x86-64 assembly")
-elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aarch64|arm64|ARM64)$")
   enable_language(ASM)
   target_sources(gh_core PRIVATE src/asm/blend_arm64.S)
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
@@ -179,6 +193,7 @@ if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
                  tests/pacer_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
+  target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
   add_test(NAME core COMMAND gh_tests)
 endif()

@@ -16,6 +16,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <random>
 
 #include "app.hpp"
@@ -52,7 +53,30 @@ const std::string kNoType;
 
 // Song tab, "Save as": what a save writes (issue #22); a count chart (.ghn,
 // issue #36) holds each stack as one note with its count.
-enum SaveFormat { kSaveJson = 0, kSaveGhc = 1, kSaveBoth = 2, kSaveGhn = 3 };
+// "Compressed JSON" is JS Engine's "Save Compressed": the same JSON with no
+// spaces or line breaks (Json.stringify without indent), any engine reads it.
+enum SaveFormat { kSaveJson = 0, kSaveGhc = 1, kSaveBoth = 2, kSaveGhn = 3, kSaveJsonCompressed = 4 };
+
+// JSON with the spaces and line breaks between its tokens taken out (strings kept as they are).
+std::string minifyJson(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    bool str = false, esc = false;
+    for (char c : in) {
+        if (str) {
+            out += c;
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') str = false;
+        } else if (c == '"') {
+            str = true;
+            out += c;
+        } else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+            out += c;
+        }
+    }
+    return out;
+}
 // A JSON chart (and a .ghc) lists a stack's notes one by one: past this many
 // notes, the chart is saved as a count chart instead.
 constexpr uint64_t kMaxListedNotes = uint64_t(1) << 31;
@@ -114,6 +138,10 @@ struct EdSection {
     double bpm = 120, beats = 4;
 };
 
+// The editor's values have no top (issue #36: spam, scroll speed, BPM...): only
+// what keeps them a number the chart can hold.
+constexpr double kNoTop = 1e15;
+
 bool writeWav(const std::string& path, const Pcm& p) { return writeWavFile(path, p); }
 
 
@@ -124,6 +152,10 @@ bool writeWav(const std::string& path, const Pcm& p) { return writeWavFile(path,
 
 class ChartEditorState : public State {
 public:
+    void presence(discord::Activity& a) const override {
+        a.details = "Charting";
+        a.state = title_.empty() ? std::string() : title_ + (diff_.empty() ? "" : " [" + diff_ + "]");
+    }
     ChartEditorState(std::string songId, std::string diff) : songId_(std::move(songId)), diff_(std::move(diff)) {
         const Settings& s = app().settings;
         previewMode_ = s.editorPreview;
@@ -195,14 +227,33 @@ public:
             a.quit = true;
             return;
         }
-        // SNIFF in the editor: an FL Studio project or score dropped on the window.
+        // SNIFF in the editor: FL Studio projects or scores dropped on the
+        // window - several at once (a chart split over 1.flp, 2.flp, ...) make one chart.
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
+            std::vector<std::string> fl;
             for (unsigned i = 0; i < dropped.count; ++i) {
                 const std::string f = dropped.paths[i];
-                if (endsWithI(f, ".flp") || endsWithI(f, ".fsc")) importFlp(f);
+                if (isSniffFile(f)) fl.push_back(f);
             }
             UnloadDroppedFiles(dropped);
+            if (!fl.empty()) importFlpFiles(fl);
+        }
+        if (flpPicking_) {  // a phone's file manager, answering
+            int count = 0;
+            const platform::Import st = platform::importStatus(&count);
+            if (st == platform::Import::Done || st == platform::Import::Nothing) {
+                flpPicking_ = false;
+                platform::resetImport();
+                if (st == platform::Import::Done) pendingFlp_ = platform::pickedFiles();
+            }
+        }
+        if (!pendingFlp_.empty()) {  // chosen in the FL Studio panel
+            std::vector<std::string> fl;
+            for (const std::string& f : pendingFlp_)
+                if (isSniffFile(f)) fl.push_back(f);
+            pendingFlp_.clear();
+            if (!fl.empty()) importFlpFiles(fl);
         }
         ui_.in = &in;
         ui_.mouse = gfx::toCanvas(GetMousePosition());
@@ -448,6 +499,17 @@ private:
         // keeps both.
         saveFormat_ = kSaveJson;
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
+            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], ".json")) {
+                // A compressed JSON (JS Engine's "Save Compressed") stays compressed:
+                // no line break in its first 64 KB.
+                if (FILE* f = std::fopen(entry_->chartPaths[i].c_str(), "rb")) {
+                    char buf[65536];
+                    const size_t got = std::fread(buf, 1, sizeof buf, f);
+                    std::fclose(f);
+                    if (got > 64 && std::memchr(buf, '\n', got) == nullptr) saveFormat_ = kSaveJsonCompressed;
+                }
+            }
+        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
             if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kCountChartExt)) saveFormat_ = kSaveGhn;
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
             if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kBinaryChartExt)) {
@@ -571,7 +633,7 @@ private:
     }
     // A section's tempo; the following sections that shared the old one follow.
     void setSectionBpm(int s, double bpm) {
-        bpm = clampv(bpm, 10.0, 2000.0);
+        bpm = clampv(bpm, 0.01, kNoTop);
         snapshot();
         const double old = section(s).bpm;
         for (size_t i = size_t(s); i < sections_.size() && std::fabs(sections_[i].bpm - old) < 1e-9; ++i) sections_[i].bpm = bpm;
@@ -1379,7 +1441,8 @@ private:
         const fs::path np = toPath(ghnPath);
         if (autoCharted_) saveFormat_ = kSaveGhn;
         const bool wantGhn = saveFormat_ == kSaveGhn;
-        const bool wantJson = !wantGhn && saveFormat_ != kSaveGhc, wantGhc = !wantGhn && saveFormat_ != kSaveJson;
+        const bool wantJson = !wantGhn && saveFormat_ != kSaveGhc;
+        const bool wantGhc = !wantGhn && (saveFormat_ == kSaveGhc || saveFormat_ == kSaveBoth);
         const bool hadJson = fs::exists(p, ec), hadGhc = fs::exists(gp, ec), hadGhn = fs::exists(np, ec);
         uint64_t listed = 0;
         for (const EdNote& n : notes_) listed += std::max<uint32_t>(1, n.stack);
@@ -1408,7 +1471,8 @@ private:
         }
         if (wantJson) {
             backUp(p, backedUp_);
-            if (!writeText(p, buildJson(eventsInChart()))) {
+            const std::string json = buildJson(eventsInChart());
+            if (!writeText(p, saveFormat_ == kSaveJsonCompressed ? minifyJson(json) : json)) {
                 flash("Could not save " + path);
                 return false;
             }
@@ -2057,8 +2121,8 @@ private:
                 if (ui_.text("gf", row(), "Girlfriend", gf_)) dirty_ = statsDirty_ = true;
                 if (ui_.text("stage", row(), "Stage", stage_)) dirty_ = statsDirty_ = true;
                 double bpm = sections_.empty() ? 120 : sections_[0].bpm;
-                if (ui_.stepper(row(), "BPM", bpm, 1, 10, 2000, "%.2f")) setSectionBpm(0, bpm);
-                if (ui_.stepper(row(), "Scroll speed", speed_, 0.1, 0.1, 10, "%.1f")) {
+                if (ui_.stepper(row(), "BPM", bpm, 1, 0.01, kNoTop, "%.2f")) setSectionBpm(0, bpm);
+                if (ui_.stepper(row(), "Scroll speed", speed_, 0.1, 0.01, kNoTop, "%.2f")) {
                     dirty_ = statsDirty_ = true;
                     edited();  // the full preview scrolls at the speed that will be saved
                 }
@@ -2070,7 +2134,7 @@ private:
                     const Rectangle r = row();
                     gfx::text(FontId::Ui, "Save as: AutoChart .ghac (only)", r.x, r.y + 4, 17, kAccent);
                 } else {
-                    ui_.choice(row(), "Save as", {"Psych JSON", "Binary .ghc", "Both", "Count .ghn"}, saveFormat_);
+                    ui_.choice(row(), "Save as", {"Psych JSON", "Binary .ghc", "Both", "Count .ghn", "Compressed JSON"}, saveFormat_);
                 }
                 y += 6;
                 if (ui_.button(half(0), "Save (F2)")) save(false);
@@ -2093,8 +2157,18 @@ private:
                     dirty_ = statsDirty_ = true;
                 }
                 y += 30 + gap;
-                gfx::text(FontId::Ui, "FL Studio (SNIFF): drop a .flp or .fsc here", x, y, 15, kDim);
+                gfx::text(FontId::Ui, "FL Studio (SNIFF): drop .flp, .fsc or MIDI files here", x, y, 15, kDim);
                 y += 20;
+                if (ui_.button(half(0), "Open FL Studio files")) {
+                    if (platform::touchFirst()) {  // the phone's file manager answers later (update)
+                        platform::resetImport();
+                        flpPicking_ = true;
+                    }
+                    pendingFlp_ = platform::pickFiles("FL Studio projects, scores or MIDI files", "*.flp;*.fsc;*.mid;*.midi");
+                }
+                if (ui_.button(half(1), flpMode_ == 1 ? "Several: overlaid" : flpMode_ == 2 ? "Several: one after another" : "Several: Auto"))
+                    flpMode_ = (flpMode_ + 1) % 3;
+                y += 30 + gap;
                 gfx::text(FontId::Ui, "C3-D#3 player, C4-D#4 opponent, F3/F#3 camera", x, y, 15, kDim);
                 y += 24;
                 break;
@@ -2108,7 +2182,7 @@ private:
                 if (ui_.check(row(), "GF section (girlfriend sings)", gf)) { snapshot(); section(s).gf = gf; dirty_ = statsDirty_ = true; }
                 if (ui_.check(row(), "Alt animation (opponent)", alt)) { snapshot(); section(s).altAnim = alt; dirty_ = statsDirty_ = true; }
                 double beats = section(s).beats;
-                if (ui_.stepper(row(), "Beats", beats, 0.25, 0.25, 64, "%.2f")) {
+                if (ui_.stepper(row(), "Beats", beats, 0.25, 0.125, kNoTop, "%.3g")) {
                     snapshot();
                     section(s).beats = beats;
                     rebuildStarts();
@@ -2128,7 +2202,7 @@ private:
                     gfx::text(FontId::Ui, "Time signature", r.x, r.y + 6, 18, kDim);
                     double numEdit = num;
                     int denEdit = di;
-                    const bool c1 = ui_.stepper({r.x + 130, r.y, 150, r.height}, "", numEdit, 1, 1, 64, "%.0f");
+                    const bool c1 = ui_.stepper({r.x + 130, r.y, 150, r.height}, "", numEdit, 1, 1, kNoTop, "%.0f");
                     const bool c2 = ui_.choice({r.x + 286, r.y, r.width - 286, r.height}, "", dens, denEdit, 0);
                     if (c1 || c2) {
                         snapshot();
@@ -2144,7 +2218,7 @@ private:
                     dirty_ = statsDirty_ = true;
                 }
                 double sbpm = section(s).bpm;
-                if (ui_.stepper(row(), "Section BPM", sbpm, 1, 10, 2000, "%.2f")) setSectionBpm(s, sbpm);
+                if (ui_.stepper(row(), "Section BPM", sbpm, 1, 0.01, kNoTop, "%.2f")) setSectionBpm(s, sbpm);
                 y += 4;
                 {
                     const float tw3 = (w - 8) / 3.0f;
@@ -2183,15 +2257,15 @@ private:
                     applyToSelection([&](EdNote& e) { e.type = typeId(noteTypes_[size_t(typeIdx_)]); });
                 if (n) {
                     double t = n->t;
-                    if (ui_.stepper(row(), "Time (ms)", t, 60000.0 / bpmAt(n->t) * snapBeats(), 0, 1e9, "%.1f")) {
+                    if (ui_.stepper(row(), "Time (ms)", t, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f")) {
                         const double d = t - n->t;
                         applyToSelection([&](EdNote& e) { e.t = std::max(0.0, e.t + d); });
                     }
                     double len = n->len;
-                    if (ui_.stepper(row(), "Hold (ms)", len, 60000.0 / bpmAt(n->t) * snapBeats(), 0, 1e7, "%.1f"))
+                    if (ui_.stepper(row(), "Hold (ms)", len, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f"))
                         applyToSelection([&](EdNote& e) { e.len = len; });
                     double st = n->stack;
-                    if (ui_.stepper(row(), "Stacked notes", st, 1, 1, 65535, "%.0f"))
+                    if (ui_.stepper(row(), "Stacked notes", st, 1, 1, double(kMaxStack), "%.0f"))
                         applyToSelection([&](EdNote& e) { e.stack = int(st); });
                     if (ui_.button(half(0), "Delete")) deleteSelection();
                     if (ui_.button(half(1), "Unselect")) clearSelection();
@@ -2199,9 +2273,9 @@ private:
                 }
                 y += 6;
                 heading("Spam tools");
-                ui_.stepper(row(), "Stack amount", stackAmount_, 1, 1, 65535, "%.0f");
+                ui_.stepper(row(), "Stack amount", stackAmount_, 1, 1, double(kMaxStack), "%.0f");
                 if (ui_.button(row(), "Stack the selected notes")) {
-                    const int k = int(stackAmount_);
+                    const uint32_t k = uint32_t(std::clamp(stackAmount_, 1.0, double(kMaxStack)));
                     applyToSelection([&](EdNote& e) { e.stack = k; });
                 }
                 static const std::vector<std::string> patterns = {"One lane", "Stairs up", "Stairs down", "Random", "Zigzag"};
@@ -2297,7 +2371,7 @@ private:
                 gfx::text(FontId::Ui, TextFormat("= 1/%d of a bar", kSnaps[snapIdx_]), x, y, 16, kDim);
                 y += 24;
                 double z = zoom_;
-                if (ui_.stepper(row(), "Zoom", z, 0.25, 0.25, 8, "%.2fx")) zoom_ = float(z);
+                if (ui_.stepper(row(), "Zoom", z, 0.25, 0.01, 1000, "%.2fx")) zoom_ = float(z);
                 break;
             }
             case 5: {  // EZ Spam: JS Engine's "Note Spamming" tab
@@ -2308,21 +2382,21 @@ private:
                     if (ui_.button(half(1), b)) v = clampv(v / 2, lo, hi);
                     y += 30 + gap;
                 };
-                ui_.stepper(row(), "Spam Count", ezCount_, 1, 0, 999999, "%.4g");
-                twoButtons("x2 Amount", "x0.5 Amount", ezCount_, 0, 999999);
-                ui_.stepper(row(), "Spam Multiplier", ezMult_, 1, 0, 999999, "%.4g");
-                twoButtons("x2 SM", "x0.5 SM", ezMult_, 0, 999999);
-                ui_.stepper(row(), "Spam Scroll Amount", ezScroll_, 1, -9999, 9999, "%.0f");
-                ui_.stepper(row(), "Stretch Amount", ezStretch_, 1, 0, 8192, "%.4g");
-                twoButtons("x2 SH", "x0.5 SH", ezStretch_, 0, 8192);
+                ui_.stepper(row(), "Spam Count", ezCount_, 1, 0, kNoTop, "%.4g");
+                twoButtons("x2 Amount", "x0.5 Amount", ezCount_, 0, kNoTop);
+                ui_.stepper(row(), "Spam Multiplier", ezMult_, 1, 0, kNoTop, "%.4g");
+                twoButtons("x2 SM", "x0.5 SM", ezMult_, 0, kNoTop);
+                ui_.stepper(row(), "Spam Scroll Amount", ezScroll_, 1, -kNoTop, kNoTop, "%.0f");
+                ui_.stepper(row(), "Stretch Amount", ezStretch_, 1, 0, kNoTop, "%.4g");
+                twoButtons("x2 SH", "x0.5 SH", ezStretch_, 0, kNoTop);
                 if (ui_.button(row(), "Stretch Notes")) ezStretchNotes();
-                ui_.stepper(row(), "Steps to Shift By", ezShift_, 1, -8192, 8192, "%.4g");
+                ui_.stepper(row(), "Steps to Shift By", ezShift_, 1, -kNoTop, kNoTop, "%.4g");
                 if (ui_.button(row(), "Shift Notes")) ezShiftNotes();
-                ui_.stepper(row(), "Amount of Duplicates", ezDupes_, 1, 0, 32, "%.0f");
+                ui_.stepper(row(), "Amount of Duplicates", ezDupes_, 1, 0, kNoTop, "%.0f");
                 if (ui_.button(row(), "Duplicate Notes")) ezDuplicateNotes();
                 const double placed = std::max(1.0, std::floor(ezCount_ * ezMult_));
                 gfx::text(FontId::Ui,
-                          ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", fmtThousands((long long)placed).c_str(), ezMult_)
+                          ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", Count::fromDouble(placed).shown().c_str(), ezMult_)
                                   : "Placing a note places Spam Count x Spam Multiplier notes when on.",
                           x, y, 16, kDim);
                 y += 22;
@@ -2336,15 +2410,49 @@ private:
     // The notes of an FL Studio pattern replace the chart's (undo brings them
     // back): the pattern named like this difficulty, else the first with notes
     // in SNIFF's lanes. Scores (.fsc) have no tempo: the chart's is kept.
+    // What SNIFF reads: FL Studio projects and scores, and MIDI files (what FL
+    // Studio Mobile's .flm songs export to).
+    static bool isSniffFile(const std::string& f) {
+        return endsWithI(f, ".flp") || endsWithI(f, ".fsc") || endsWithI(f, ".mid") || endsWithI(f, ".midi");
+    }
+    // One FL Studio file's chart: the pattern named like this difficulty,
+    // else the first with notes in SNIFF's lanes.
+    bool flpPart(const std::string& path, FlpProject& p, int& pattern, Chart& c, std::string& err) {
+        if (!readFlpFile(path, p, err)) return false;
+        pattern = -1;
+        for (const FlpPattern& pat : p.patterns)
+            if (equalsI(pat.name, diff_)) pattern = pat.number;
+        return flpToChart(p, pattern, c, err, p.bpm > 0 ? 0.0 : bpmAt(0));
+    }
     void importFlp(const std::string& path) {
         FlpProject p;
         std::string err;
-        if (!readFlpFile(path, p, err)) { flash("FL Studio: " + err); return; }
         int pattern = -1;
-        for (const FlpPattern& pat : p.patterns)
-            if (equalsI(pat.name, diff_)) pattern = pat.number;
         Chart c;
-        if (!flpToChart(p, pattern, c, err, p.bpm > 0 ? 0.0 : bpmAt(0))) { flash("FL Studio: " + err); return; }
+        if (!flpPart(path, p, pattern, c, err)) { flash("FL Studio: " + err); return; }
+        loadFlpChart(c);
+        flash(TextFormat("Imported %s notes from %s (%s, %.0f BPM)", fmtThousands((long long)c.notes.size()).c_str(),
+                         pathStr(toPath(path).filename()).c_str(), flpPatternLabel(p, pattern < 0 ? flpChartPatterns(p, false).front() : pattern).c_str(),
+                         c.bpmAt(0)));
+    }
+    // Several FL Studio files at once (issue #36: a chart split over 13
+    // projects): one chart, the parts in their names' order (1, 2, ... 10),
+    // put together as the JSON merging does - overlaid (each part the whole
+    // song with some of its notes) or one after another (a part starting
+    // again from 0 goes where the parts before it end) - as the FL Studio
+    // panel says, Auto telling from the parts.
+    void importFlpFiles(const std::vector<std::string>& files) {
+        if (files.size() == 1) { importFlp(files[0]); return; }
+        Chart all;
+        std::string err;
+        bool appended = false;
+        if (!flpFilesToChart(files, diff_, bpmAt(0), flpMode_, all, err, &appended)) { flash("FL Studio: " + err); return; }
+        loadFlpChart(all);
+        flash(TextFormat("Imported %s notes from %d FL Studio files, %s (%.0f BPM)", fmtThousands((long long)all.notes.size()).c_str(),
+                         int(files.size()), appended ? "one after another" : "overlaid", all.bpmAt(0)));
+    }
+    // A chart from FL Studio in place of the editor's notes (undo brings them back).
+    void loadFlpChart(const Chart& c) {
         snapshot();
         keys_ = 4;
         sections_.clear();
@@ -2369,9 +2477,6 @@ private:
         sortNotes();
         rebuildStarts();
         dirty_ = statsDirty_ = true;
-        flash(TextFormat("Imported %s notes from %s (%s, %.0f BPM)", fmtThousands((long long)c.notes.size()).c_str(),
-                         pathStr(toPath(path).filename()).c_str(), flpPatternLabel(p, pattern < 0 ? flpChartPatterns(p, false).front() : pattern).c_str(),
-                         c.bpmAt(0)));
     }
 
     // ---------------------------------------------------------- EZ Spam --
@@ -2408,37 +2513,69 @@ private:
         std::vector<EdNote> src;
         for (const EdNote& n : notes_)
             if (n.t >= a - 0.5 && n.t < b - 0.5) src.push_back(n);
-        // Each copy moves "Steps to Shift By" further, as in JS Engine.
-        for (int d = 1; d <= int(ezDupes_); ++d)
+        // Each copy moves "Steps to Shift By" further, as in JS Engine; as
+        // many copies as memory holds (5,000,000 notes of the editor a click).
+        const double dupes = std::floor(std::max(0.0, ezDupes_));
+        const size_t room = src.empty() ? 0 : size_t(5000000) / src.size();
+        const size_t made = size_t(std::min(dupes, double(room)));
+        for (size_t d = 1; d <= made; ++d)
             for (EdNote n : src) {
-                n.t = std::max(0.0, n.t + by * d);
+                n.t = std::max(0.0, n.t + by * double(d));
                 n.sel = false;
                 notes_.push_back(n);
             }
         sortNotes();
         dirty_ = statsDirty_ = true;
-        flash(TextFormat("%s notes added", fmtThousands((long long)(src.size() * size_t(ezDupes_))).c_str()));
+        flash(TextFormat("%s notes added%s", fmtThousands((long long)(src.size() * made)).c_str(),
+                         double(made) < dupes ? " (5,000,000 at most a click)" : ""));
     }
     // EZ Spam Mode: a note placed at (t, col) brings Spam Count x Spam
     // Multiplier - 1 more, each 1/Multiplier step later and Scroll Amount
     // lanes over (wrapping round both sides' lanes).
     void ezPlaceSpam(const EdNote& first) {
-        const long long more = (long long)std::floor(ezCount_ * ezMult_) - 1;
-        if (more <= 0 || ezMult_ <= 0) return;
-        const long long cap = std::min<long long>(more, 5000000);  // a click must not freeze the editor
+        const double total = std::floor(ezCount_ * ezMult_) - 1;  // the notes after the first
+        if (!(total >= 1) || ezMult_ <= 0) return;
         const double gap = sectionStepMs(sectionAt(first.t)) / ezMult_;
-        const int cols = keys_ * 2, shift = int(std::floor(ezScroll_));
-        EdNote n = first;
-        n.sel = false;
-        n.len = 0;
-        notes_.reserve(notes_.size() + size_t(cap));
-        for (long long k = 0; k < cap; ++k) {
-            n.t += gap;
-            n.col = ((n.col + shift) % cols + cols) % cols;
-            notes_.push_back(n);
+        const int cols = keys_ * 2;
+        const long long shift = (long long)std::fmod(std::floor(ezScroll_), double(cols));
+        // Note k (1..total) is gap * k after the first and k * shift lanes over:
+        // a lane gets every period-th note, gap * period apart. The notes of a
+        // lane less than a millisecond apart are one note stacking them all
+        // (what the game plays anyway), so a click can place any number of
+        // notes: what it adds is a note a millisecond a lane at most.
+        const long long g = std::gcd((shift % cols + cols) % cols == 0 ? cols : (shift % cols + cols) % cols, (long long)cols);
+        const long long period = shift == 0 ? 1 : cols / g;
+        const double laneGap = gap * double(period);
+        constexpr size_t kMaxAdded = 5000000;  // notes added by one click: memory, not the count
+        size_t added = 0;
+        bool cut = false;
+        for (long long r = 1; r <= period && double(r) <= total && !cut; ++r) {  // the lane of notes r, r + period, ...
+            EdNote n = first;
+            n.sel = false;
+            n.len = 0;
+            n.col = uint16_t(((first.col + r * shift) % cols + cols) % cols);
+            const double count = std::floor((total - double(r)) / double(period)) + 1;  // notes in this lane
+            double j = 0;  // the lane's notes placed so far
+            while (j < count) {
+                const double t = first.t + gap * double(r) + laneGap * j;
+                // This note and those after it within 1 ms of it.
+                double inMs = laneGap > 0 ? std::floor((1.0 - 1e-9) / laneGap) + 1 : count;
+                inMs = std::min(inMs, count - j);
+                for (double left = inMs; left > 0;) {  // stacks of at most kMaxStack
+                    const double k = std::min(left, double(kMaxStack));
+                    n.t = t;
+                    n.stack = uint32_t(k);
+                    notes_.push_back(n);
+                    left -= k;
+                    if (++added >= kMaxAdded) { cut = true; break; }
+                }
+                if (cut) break;
+                j += inMs;
+            }
         }
         sortNotes();
-        if (cap < more) flash("EZ Spam: stopped at 5,000,000 notes for one click");
+        dirty_ = statsDirty_ = true;
+        if (cut) flash("EZ Spam: stopped at 5,000,000 notes of the editor (stacks of notes) for one click");
     }
 
     void drawEventHelp(const std::string& name, float& y) {
@@ -2504,6 +2641,9 @@ private:
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
     bool autoCharted_ = false;  // made by AutoChart: saved as .ghac only
     size_t countsCut_ = 0;     // notes read counting past 4,294,967,295, kept as that many
+    int flpMode_ = 0;                     // several FL Studio files at once: 0 Auto, 1 overlaid, 2 one after another
+    bool flpPicking_ = false;             // a phone's file manager is choosing them
+    std::vector<std::string> pendingFlp_;  // chosen, to import on the next update
     int keys_ = 4, snapIdx_ = 3, typeIdx_ = 0, tab_ = 2, eventIdx_ = 0, fillPattern_ = 1, fillSide_ = 1, fillLane_ = 0;
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;

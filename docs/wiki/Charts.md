@@ -6,11 +6,11 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 
 | Format | Files |
 |---|---|
-| Psych Engine 0.4 to 0.7.3, JS Engine, Kade, the base game | `data/<song>/<song>-<difficulty>.json` (a `song` object with `notes` sections), `events.json` beside it |
+| Psych Engine 0.4 to 0.7.3, JS Engine, Kade, the base game | `data/<song>/<song>-<difficulty>.json` (a `song` object with `notes` sections), `events.json` beside it; JS Engine's compressed JSON (its Save Compressed: no spaces or line breaks) too |
 | Psych Engine 1.0 | the same, with `"format": "psych_v1"` |
 | V-Slice (FNF 0.3+) | `<song>-chart.json` with `<song>-metadata.json` |
 | PulseForge | an exported `chart.json`, editor projects (`.pfchart.json`) and their autosaves |
-| FL Studio (SNIFF) | `.flp` and `.fsc` projects in a mod: one difficulty per pattern; or dropped on the chart editor. A whole project, every note through its playlist: `song.flp#playlist` (below) |
+| FL Studio (SNIFF) | `.flp` and `.fsc` projects in a mod: one difficulty per pattern; or dropped on the chart editor, several at once making one chart. MIDI files (SNIFF's own input, and what FL Studio Mobile's `.flm` songs export) the same way. A whole project, every note through its playlist: `song.flp#playlist` (below) |
 | God's Hand binary | `.ghc` (below) |
 | God's Hand bigits | `.ghb`, the smallest (below) |
 | Count charts | God's Hand's `.ghn`, R-Slice's `.raid` and the iutk engine's `Chart.bin` (FNC1) (below) |
@@ -38,7 +38,7 @@ Charts of millions of notes load in seconds:
 A `.ghc` file holds a Psych chart in a fraction of its JSON size and loads faster. Nothing is lost: the game reads it as the chart it was made from.
 
 - **How it is built**: the song data, sections and events stay as compressed JSON. The notes become columns: times, hold lengths, lanes, stacks and note types. Each time is stored as how much the gap from the note before changed, in nanoseconds; hold lengths are stored in microseconds. Small numbers like these pack very well. The columns are compressed with deflate in blocks of 262,144 notes, and the blocks are unpacked on every core at once. Deflate and not a stronger packer: past this point a smaller file costs more time to unpack than it saves to read.
-- **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) adds a table of **counts of any size** for count charts' cells (a note counting more than a stack's 255 notes), so a `.ghc` holds any count chart whole — 2^256 − 1 notes included. A chart that needs no such count is still written as version 3, which older versions of the game read; versions 1 to 3 still open.
+- **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) adds a table of **counts of any size** for count charts' cells (a note counting more than a stack's 255 notes), so a `.ghc` holds any count chart whole — 2^65,536 − 1 notes included. A chart that needs no such count is still written as version 3, which older versions of the game read; versions 1 to 3 still open.
 - **How much smaller**: a spam chart of 3.42 million notes went from 201.1 MB of JSON to 2.4 MB (84.6× smaller, converted in 0.31 s) and loads in 150 ms instead of 240 ms. A small chart of 1,400 notes went from 34.5 KB to 2.6 KB (13.4× smaller).
 - **Making one**:
   - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them. Each line shows how much smaller its file got.
@@ -55,27 +55,29 @@ The smallest of the game's formats, made for issue #36's "try bigits". A *bigit*
 - **Nothing is lost**: the game reads a `.ghb` as the chart it was made from, exactly as its `.ghc`.
 - **Sizes** (`.ghc` → `.ghb`): Taimuresu Overkill 54.6 KB → **35.0 KB** (15.9 MB as JSON); the spam chart of 3.42 million notes 2.41 MB → **2.08 MB** (201.1 MB as JSON).
 - **What it trades**: a model predicts slower than deflate unpacks, so the biggest charts load 0.4 to 0.8 s slower as `.ghb` than as `.ghc`.
-- **Counts of any size**: version 2 (2.3.0) keeps a count chart's cells with their counts, as `.ghc` 4 does (a chart that needs none is still written as version 1). The max-notes charts below take **8.7 KB** as `.ghb` for 2^256 − 1 notes.
+- **Counts of any size**: version 2 (2.3.0) keeps a count chart's cells with their counts, as `.ghc` 4 does (a chart that needs none is still written as version 1). The max-notes charts below take **2 to 3 KB** as `.ghb` for 2^65,536 − 1 notes each.
 - **Making one**: `godshand --convert <chart> <out.ghb>` (any chart the game reads). When a song has both, the `.ghc` plays; a `.ghb` wins over a JSON of the same name.
 
 The file layout is described at the top of `src/bigit_chart.hpp`.
 
 ## Threadripper charts (.thr)
 
-The threadripper engine's charts, as buatedz's [strand](https://github.com/buatedz/strand) engine reads them:
+The [threadripper](https://github.com/buatedz/threadripper) engine's charts (buatedz's, which [strand](https://github.com/buatedz/strand) reads too), as it writes them now:
 
-- a zip archive (zip64 too) with `<song>-metadata.json` and `notes/<prefix>sections.bin`, `notes-00000.bin`...;
-- entries stored, deflated or packed with Zstandard (LZMA-packed ones are refused, saying so);
+- a zip archive (zip64 too) with `<song>-metadata.json` (its "tbl" format) and `notes/<prefix>sections.bin`, `notes-00000.bin`...; entries stored, deflated, packed with Zstandard or with **LZMA** (ZIP method 14: God's Hand decodes it itself, from the format's specification);
 - 16-byte note records, with their byte planes and time differences undone ("filtered");
+- **sections** as threadripper keeps them: the number of the section's first note, and Psych's `sectionBeats`, `bpm`, `changeBPM`, `mustHitSection`, `gfSection` and `altAnim` — the tempo, the sections and the camera come from them (God's Hand's own `.thr` of 2.3.0 and before, laid out otherwise, is still read);
+- holds kept exactly apart (`lengths.bin`), notes too big for a record (`extras.bin`, Haxe-serialized), and events in `<song>-events.json`;
+- **bundles**: a `.thr` holding several charts lists each one as a difficulty (`x.thr#2` is its second);
 - `noteData` on the section's mustHit side, or the player's for `psych_v1`; note types through the same names as JSON charts (Hurt Note: a mine).
 
-Song folders list `.thr` charts, and `--convert` reads them into any other format and writes them (deflated and filtered, each counted note listed, up to 2^31: a `.thr` has no counts, so a chart of more notes stays `.ghn`, `.ghc` or `.ghb`, and `--convert` says so).
+Song folders list `.thr` charts, and `--convert` reads them into any other format and writes them as threadripper writes them (its "tbl" format 1, sections with Psych's fields, events where it reads them; each counted note listed, up to 2^31: a `.thr` has no counts, so a chart of more notes stays `.ghn`, `.ghc` or `.ghb`, and `--convert` says so).
 
 KREMK, also asked for in issue #36, could not be found anywhere; a sample file would let the game read it.
 
 ## Count charts (.ghn, .raid, iutk)
 
-Some engines store a chart as **cells**: a time, a lane and how many notes are stacked there. God's Hand plays these as its own charts: each cell is one note that counts as all of its notes (one press hits the stack, and score, combo, misses and every total count each note). Counts are exact at any size the game plays: **256-bit numbers**, up to 2^256 − 1 (about 1.16 × 10^77); a note holds up to 4,294,967,295 itself, more go to a table of the chart. A song folder with any of these files lists it as a difficulty (a `.ghn` wins over a `.json` or `.ghc` of the same name).
+Some engines store a chart as **cells**: a time, a lane and how many notes are stacked there. God's Hand plays these as its own charts: each cell is one note that counts as all of its notes (one press hits the stack, and score, combo, misses and every total count each note). Counts are exact at any size the game plays: numbers of **up to 65,536 bits**, up to 2^65,536 − 1 (a number of 19,729 digits, about 2.0 × 10^19728); a note holds up to 4,294,967,295 itself, more go to a table of the chart, each different count kept once. A song folder with any of these files lists it as a difficulty (a `.ghn` wins over a `.json` or `.ghc` of the same name).
 
 | Format | Engine | What it holds |
 |---|---|---|
@@ -87,7 +89,7 @@ Some engines store a chart as **cells**: a time, a lane and how many notes are s
 
 Made to go past both: iutk's counts stop at 2^64, `.raid` stacks at 65,535, and neither keeps everything a chart has.
 
-- **Counts of any size**: each note's count is a variable-length number with no limit (2^256 − 1 takes 37 bytes; the game refuses more, saying so, instead of cutting it). The totals of each side and of the file are written as decimal numbers of any length and checked when the chart loads.
+- **Counts of any size**: each note's count is a variable-length number with no limit (2^65,536 − 1 takes 9,363 bytes; the game refuses more, saying so, instead of cutting it). The totals of each side and of the file are written as decimal numbers of any length and checked when the chart loads.
 - **Everything a chart has**: title, characters, stage, keys a side (2048 lanes), scroll speed, note types, tempo changes, camera focus, sections and Psych events; sustains and note flags; times in nanoseconds (292 years either way).
 - **Blocks**: notes in blocks of 65,536 (columns of time steps, lanes, kinds, types, lengths and counts, deflated), each with a CRC-32, decoded on every core at once.
 - **Repeats**: a block that is an earlier one moved in time is stored as a repeat of it — up to 2^64 − 1 copies a given shift apart. A spam chart that repeats one pattern is stored once. Copies that land in the same millisecond of a lane fold into one note counting all of them (the game judges a lane a millisecond at a time), so a trillion notes a nanosecond apart load as a million notes, each counting a million.
@@ -108,16 +110,26 @@ SNIFF reads one pattern of a project charted for it (its keys C3–D#3 and C4–
 - **Every note counted**: the project is read a piece at a time (it can be gigabytes); each pattern keeps its distinct notes with how many times each is there, and each clip adds its notes' counts to the chart's cells. Nothing is multiplied: each count is how many notes of the project are there. Notes on the same lane less than 1 ms apart are one note that counts as all of them, as in every chart the game plays. A project that ends before its data says it does (cut short while copying, say) is refused, not converted in part.
 - **FL Studio 20 to 26**: playlist clips of 32, 60 and 88 bytes, and FL Studio 25's event 0xAC (a dword, then text a byte long).
 - **Issue #36's song** (FL Studio 26.1.3.5570, 4.08 GB, 295 BPM, PPQ 768 with 16 steps a beat): 57 patterns, 168,623,461 note records, 50,056 clips — **3,560,023,825,730 notes** (1,780,028,092,421 the player's, 1,779,995,733,309 the opponent's) from 0:26 to 6:40 of its 7:10, in 627,826 notes of the chart, read in about 6 s. As `.ghn` 213 KB, `.ghc` 244 KB, `.ghb` 159 KB, iutk FNC1 8.2 MB; it is in the "charts made in sniff" mod pack, with the song's audio and video. Not as `.thr` (every note listed: terabytes) or `.raid` (65,535 notes an event: 55,725,072 events; God's Hand reads `.raid` but does not write it).
+- **Projects of any size**: FL Studio keeps a project's data length in 32 bits, so one past 4 GiB says its length less a multiple of 4 GiB; the game reads such a project to its end when the sizes agree so (a project cut short is still refused). The playlist is read a piece at a time too, and the same clip stacked on several tracks counts every time, held in 128 bits a cell.
+- **From a pipe**: `-#playlist` reads the project from standard input, as a decompressor gives it, so a project too big to unpack streams straight through: `xz -dc song.flp.xz | godshand --convert "-#playlist" out.ghn --title "Song"`.
+- **Placed on its audio**: a project holds no audio; `--offset <ms>` moves the whole chart to where its song starts, and `--bpm <bpm>` gives the song's tempo, as SNIFF asks for it, when the project keeps FL Studio's own 120 (as The System Failure Trap's does).
+- **The Explodationation charts** (issue #36), in the "charts made in sniff" mod pack with their videos:
+
+| Song | Project | Notes | Made with |
+|---|---|---|---|
+| Overflow Redemption but spam is extremely amplified | 13.7 GB (zipped), FL Studio 26.1.4, 522 BPM | **170,924,744,927,807** | `unzip -p ... \| godshand --convert "-#playlist" ... --offset 12862` |
+| The System Failure Trap but spam is extremely amplified | 467.2 GiB (156 MB as `.xz`), FL Studio 26.1.4, the song at 346 BPM | **5,083,738,807,776,480** | `xz -dc ... \| godshand --convert "-#playlist" ... --bpm 346 --offset 11088` |
+
 - **Making one**: `godshand --convert "song.flp#playlist" <out.ghn|.ghc|.ghb|.bin>`; the chart loader reads `song.flp#playlist` too.
 
 ## Max-notes charts (--max-notes)
 
-`godshand --max-notes <out> <from ms> <to ms> [bpm] [title]` makes a chart of **2^256 − 1 notes** (115,792,089,237,316,195,423,570,985,008,687,907,853,269,984,665,640,564,039,457,584,007,913,129,639,935), the most the game counts, all of them the player's, 4 keys: a note every millisecond on each lane from `from` to `to`, each counting an equal share of the total (some one more than the others, so that they add up exactly). Only `.ghn`, `.ghc` and `.ghb` hold counts this large (FNC1 keeps 64-bit counts, `.raid` stacks 65,535 notes an event at most, and a `.thr` lists every note). The "charts made in sniff" mod pack has two, made for issue #36:
+`godshand --max-notes <out> <from ms> <to ms> [bpm] [title]` makes a chart of **2^65,536 − 1 notes** (a number of 19,729 digits: 2.0035... × 10^19728), the most the game counts, all of them the player's, 4 keys: a note every millisecond on each lane from `from` to `to`, each counting an equal share of the total (the first one also the remainder, so that they add up exactly). Only `.ghn`, `.ghc` and `.ghb` hold counts this large (FNC1 keeps 64-bit counts, `.raid` stacks 65,535 notes an event at most, and a `.thr` lists every note). The "charts made in sniff" mod pack has two, made for issue #36:
 
 | Song | Part | Notes in the file | `.ghn` | `.ghc` | `.ghb` |
 |---|---|---|---|---|---|
-| Andromeda Galaxy (the omniverse) | 0:36 to 2:05 | 356,004 | 18.3 KB | 40.1 KB | 8.7 KB |
-| Hopeless (Pixelified) (vs. redacted fantrack) | 2:22 to 3:40 | 312,004 | 28.0 KB | 35.4 KB | 7.8 KB |
+| Andromeda Galaxy (the omniverse) | 0:36 to 2:05 | 356,004 | 12.6 KB | 4.7 KB | 2.0 KB |
+| Hopeless (Pixelified) (vs. redacted fantrack) | 2:22 to 3:40 | 312,004 | 17.1 KB | 5.7 KB | 3.2 KB |
 
 The pack's songs play their own instrumentals with their videos as the background (no stage, no characters: see [Mods](Mods.md#a-songs-background-video)).
 

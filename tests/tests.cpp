@@ -8,13 +8,21 @@
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
+#if !defined(_WIN32)
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
+#include "discord_rpc.hpp"
 #include "common.hpp"
 #include "composer.hpp"
 #include "json.hpp"
@@ -590,7 +598,75 @@ static Chart simpleChart() {
     return c;
 }
 
-// Note counts of any size (issue #36): 256-bit, exact, never wrapping around.
+// Discord status (issue #36): Discord's IPC frames, and a whole exchange
+// with a stand-in for Discord on a Unix socket (hello, then the activity).
+static void testDiscord() {
+    using namespace gh::discord;
+    const std::string f = frame(1, "{}");
+    CHECK(f.size() == 10 && f[0] == 1 && f[4] == 2 && f.substr(8) == "{}");
+    CHECK(jsonString("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"" && jsonString(std::string(300, 'x')).size() == 129);
+    CHECK(jsonString("\xC3\xA9\xC3\xA9", 3) == "\"\xC3\xA9\"");  // never half a character
+    Activity a;
+    a.details = "Demise [Hard]";
+    a.state = "Score 1,234";
+    a.endEpoch = 2000000000;
+    a.largeText = "God's Hand";
+    const std::string cmd = activityCommand(a, 42, "7");
+    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
+                 "\"timestamps\":{\"end\":2000000000},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"God's Hand\"},"
+                 "\"instance\":false}},\"nonce\":\"7\"}");
+#if !defined(_WIN32)
+    char dirTmpl[] = "/tmp/gh_discord_XXXXXX";
+    const char* dir = mkdtemp(dirTmpl);
+    CHECK(dir != nullptr);
+    if (!dir) return;
+    const std::string path = std::string(dir) + "/discord-ipc-0";
+    const int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    CHECK(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 && listen(srv, 1) == 0);
+    std::string hello, activity;
+    std::thread fake([&] {
+        const int c = accept(srv, nullptr, nullptr);
+        if (c < 0) return;
+        auto readFrame = [&](std::string& out) {
+            unsigned char h[8];
+            size_t got = 0;
+            while (got < 8) {
+                const ssize_t r = recv(c, h + got, 8 - got, 0);
+                if (r <= 0) return false;
+                got += size_t(r);
+            }
+            const uint32_t len = uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
+            out.assign(len, '\0');
+            got = 0;
+            while (got < len) {
+                const ssize_t r = recv(c, out.data() + got, len - got, 0);
+                if (r <= 0) return false;
+                got += size_t(r);
+            }
+            return true;
+        };
+        const std::string ready = frame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+        if (readFrame(hello)) (void)!send(c, ready.data(), ready.size(), 0);
+        if (readFrame(activity)) (void)!send(c, ready.data(), ready.size(), 0);
+        close(c);
+    });
+    setenv("XDG_RUNTIME_DIR", dir, 1);
+    start("123456789");
+    set(a);
+    fake.join();
+    stop();
+    close(srv);
+    unlink(path.c_str());
+    rmdir(dir);
+    CHECK(hello == "{\"v\":1,\"client_id\":\"123456789\"}");
+    CHECK(activity.find("\"details\":\"Demise [Hard]\"") != std::string::npos && activity.find("SET_ACTIVITY") != std::string::npos);
+#endif
+}
+
+// Note counts of any size (issue #36): exact up to 2^65,536 - 1, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
     a += Count(1);
@@ -598,11 +674,37 @@ static void testCounts() {
     CHECK(a.str() == "18446744073709551616" && a.grouped() == "18,446,744,073,709,551,616");
     Count top;
     const char* kTop = "115792089237316195423570985008687907853269984665640564039457584007913129639935";  // 2^256 - 1
-    CHECK(Count::parse(kTop, top) && top.isMax() && top.str() == kTop);
-    CHECK(!Count::parse("115792089237316195423570985008687907853269984665640564039457584007913129639936", top));  // 2^256
+    CHECK(Count::parse(kTop, top) && !top.isMax() && top.hi.empty() && top.str() == kTop && top.bits() == 256);
+    Count p256;
+    CHECK(Count::parse("115792089237316195423570985008687907853269984665640564039457584007913129639936", p256));  // 2^256
+    CHECK(p256 == top + Count(1) && p256.hi.size() == 1 && p256.hi[0] == 1 && p256.bits() == 257 && p256 > top);
+    CHECK((p256 - Count(1)) == top && (p256 - top) == Count(1) && (p256 - top).hi.empty());
     CHECK(!Count::parse("12a", top) && !Count::parse("", top));
-    CHECK(Count::max() + Count(1) == Count::max() && Count::max().times(2) == Count::max());  // saturates
-    CHECK((Count(5) - Count(7)).isZero() && Count(7) - Count(5) == Count(2));
+    // The top: 2^65,536 - 1, 19,729 digits; past it, sums stay there.
+    const Count& mx = Count::max();
+    CHECK(mx.isMax() && mx.bits() == Count::kMaxBits && mx.words() == Count::kMaxWords);
+    const std::string mxs = mx.str();
+    CHECK(mxs.size() == 19729 && mxs.compare(0, 40, "2003529930406846464979072351560255750447") == 0 &&
+          mxs.compare(mxs.size() - 20, 20, "45587895905719156735") == 0);
+    Count back256;
+    CHECK(Count::parse(mxs, back256) && back256 == mx);
+    std::string past = mxs;
+    past.back() = char(past.back() + 1);  // 2^65,536 (...735 + 1)
+    CHECK(!Count::parse(past, back256));
+    CHECK(mx + Count(1) == mx && mx.times(2) == mx && Count(1).shiftLeft(Count::kMaxBits) == mx);
+    CHECK(mx.shown() == "2.00353e19728" && Count(1234567).shown() == "1,234,567" && Count().shown() == "0");
+    CHECK(top.shown() == top.grouped() && p256.shown().find('e') == std::string::npos);  // 78 digits: every one
+    // Sums and products carry through every word, and back.
+    Count big = Count(1).shiftLeft(5000);  // 2^5000
+    CHECK(big.bits() == 5001 && (big - Count(1)).bits() == 5000 && (big - Count(1)) + Count(1) == big);
+    CHECK(big.times(3) == big + big + big && big.times(3).divSmall(3) == 0);
+    Count third = big.times(3);
+    third.divSmall(3);
+    CHECK(third == big);
+    Count acc;
+    acc.addTimes(big, 350);
+    CHECK(acc == big.times(350) && acc > big && Count(5) < big && !(big < big));
+    CHECK((Count(5) - Count(7)).isZero() && Count(7) - Count(5) == Count(2) && (Count(3) - big).isZero());
     CHECK(Count(3560023825730ull).times(350).str() == "1246008339005500");
     Count p128;
     p128.w[2] = 1;  // 2^128
@@ -610,24 +712,41 @@ static void testCounts() {
     CHECK((p128 - Count(1)).str() == "340282366920938463463374607431768211455");
     CHECK(Count(10) < p128 && p128 > Count(UINT64_MAX) && Count(4) <= Count(4));
     CHECK(near(Count(1000).toDouble(), 1000.0) && near(p128.toDouble() / 3.4028236692093846e38, 1.0));
-    CHECK(Count::fromDouble(1e30).str().size() == 31 && Count::fromDouble(-5).isZero());
-    // Variable-length numbers of any size: 2^256 - 1 takes 37 bytes; 2^256 is refused, not cut.
+    CHECK(near(Count(1).shiftLeft(1000).toDouble() / std::ldexp(1.0, 1000), 1.0) && mx.toDouble() == DBL_MAX);
+    CHECK(Count::fromDouble(1e30).str().size() == 31 && Count::fromDouble(-5).isZero() &&
+          Count::fromDouble(1e300).bits() == 997 && near(Count::fromDouble(1e300).toDouble() / 1e300, 1.0));
+    // Ratios and powers of ten at any size (accuracy, the screen).
+    CHECK(near(Count::ratio(Count(1), Count(4)), 0.25) && near(Count::ratio(mx, mx), 1.0) &&
+          near(Count::ratio(big, big.times(4)), 0.25) && Count::ratio(Count(), Count()) == 0.0);
+    CHECK(near(mx.log10(), 19728.30179583467, 1e-8) && near(Count(1000).log10(), 3.0));
+    // Variable-length numbers of any size: 2^65,536 - 1 takes 9,363 bytes; 2^65,536 is refused, not cut.
     std::string v;
-    Count::max().appendVarint(v);
-    CHECK(v.size() == 37);
+    mx.appendVarint(v);
+    CHECK(v.size() == 9363 && uint8_t(v.back()) == 0x03);
     const unsigned char* q = reinterpret_cast<const unsigned char*>(v.data());
     Count back;
     CHECK(Count::readVarint(q, q + v.size(), back) == Count::Read::Ok && back.isMax() && q == reinterpret_cast<const unsigned char*>(v.data()) + v.size());
-    std::string over(36, char(0x80));
-    over += char(0x10);  // bit 256
+    std::string over(9362, char(0x80));
+    over += char(0x04);  // bit 65,536
     q = reinterpret_cast<const unsigned char*>(over.data());
-    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::TooLarge);
+    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::TooLarge && q == reinterpret_cast<const unsigned char*>(over.data()) + over.size());
+    std::string v256;
+    top.appendVarint(v256);
+    q = reinterpret_cast<const unsigned char*>(v256.data());
+    CHECK(v256.size() == 37 && Count::readVarint(q, q + v256.size(), back) == Count::Read::Ok && back == top);
     std::string cut = v.substr(0, 10);
     q = reinterpret_cast<const unsigned char*>(cut.data());
     CHECK(Count::readVarint(q, q + cut.size(), back) == Count::Read::Truncated);
     std::string small;
     Count(300).appendVarint(small);
     CHECK(small == std::string("\xAC\x02", 2));  // LEB128, as iutk and protobuf write it
+    std::string zeros("\x80\x80\x00", 3);  // a long way of writing 0
+    q = reinterpret_cast<const unsigned char*>(zeros.data());
+    CHECK(Count::readVarint(q, q + zeros.size(), back) == Count::Read::Ok && back.isZero() && back.hi.empty());
+    // A table keeps each different count once.
+    CountTable table;
+    const uint32_t i0 = table.intern(big), i1 = table.intern(mx), i2 = table.intern(Count(1).shiftLeft(5000));
+    CHECK(i0 == 0 && i1 == 1 && i2 == 0 && table.size() == 2 && table[1] == mx);
     // A score below zero.
     ScoreCount sc;
     sc.add(5);
@@ -662,6 +781,35 @@ static void testCounts() {
     s.init(c, SessionConfig{});
     s.update(2000);
     CHECK(s.misses == c.playerNotes && s.score.negative() && s.score.magnitude() == c.playerNotes.times(10));
+
+    // Counts near the top: a stack of 2^65,535 and 2^65,535 - 1 is exactly
+    // 2^65,536 - 1; the notes after it keep the totals at the top; the
+    // stack's sums along the way are not kept, and equal counts share one copy.
+    const Count half = Count(1).shiftLeft(Count::kMaxBits - 1);
+    Chart h;
+    h.keys = 4;
+    Note hn;
+    hn.side = 1;
+    hn.time = 100;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half);
+    hn.time = 100.5;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half - Count(1));
+    hn.time = 400;
+    h.notes.push_back(hn);
+    h.setCount(h.notes.back(), half);
+    CHECK(h.bigCounts.size() == 2 && h.notes[2].count32() == h.notes[0].count32());
+    h.finalize(120);
+    CHECK(h.notes.size() == 2 && h.countOf(h.notes[0]).isMax() && h.countOf(h.notes[1]) == half && h.playerNotes.isMax() &&
+          h.bigCounts.size() == 3);
+    s.init(h, bot);
+    for (double t = 0; t <= 1000; t += 16) s.update(t);
+    CHECK(s.totalPlayerNotes.isMax() && s.judged().isMax() && s.combo.isMax() && s.maxCombo.isMax() && s.score.gained.isMax() &&
+          near(s.accuracy(), 1.0) && s.rank() == "S+");
+    s.init(h, SessionConfig{});
+    s.update(2000);
+    CHECK(s.misses.isMax() && near(s.accuracy(), 0.0) && s.score.negative());
 }
 
 static void testSession() {
@@ -748,6 +896,52 @@ static void testSession() {
     CHECK(s.misses == 0);
     CHECK(s.counts[kDivine] == 3);  // the player's notes at 1000 and 1500 were before it
     CHECK(s.allResolved());
+
+    // A note on a key whose sustain is still going (issue #36): the sustain
+    // goes on to its own end, for the bot and for the opponent, whichever of
+    // two overlapping holds ends first.
+    {
+        Chart o;
+        o.keys = 4;
+        auto add = [&](double t, float len, int side) {
+            Note n;
+            n.time = t;
+            n.length = len;
+            n.lane = 0;
+            n.side = uint8_t(side);
+            o.notes.push_back(n);
+        };
+        for (int side = 0; side < 2; ++side) {
+            add(0, 1000, side);   // A: a long hold
+            add(500, 0, side);    // B: a tap in the middle of it
+            add(600, 100, side);  // C: a short hold inside it
+        }
+        o.finalize(120);
+        Session ov;
+        ov.init(o, bot);
+        auto state = [&](int side, size_t i) { return ov.lane(side, 0)[i].state; };
+        for (double t = 0; t <= 650; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) {
+            CHECK(state(side, 0) == kHolding);  // A still held after B and C were hit
+            CHECK(state(side, 1) == kHit);
+            CHECK(state(side, 2) == kHolding);
+            CHECK(ov.isHolding(side, 0) && ov.activeHold(side, 0) == 0);  // A ends last: the lane's hold
+        }
+        for (double t = 660; t <= 800; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) CHECK(state(side, 2) == kHeldDone && state(side, 0) == kHolding);
+        CHECK(!ov.allResolved());
+        for (double t = 810; t <= 1100; t += 10) ov.update(t);
+        for (int side = 0; side < 2; ++side) CHECK(state(side, 0) == kHeldDone && !ov.isHolding(side, 0));
+        CHECK(ov.allResolved() && ov.misses == 0);
+        // A player letting go of the key lets go of every hold of the lane.
+        SessionConfig human;
+        ov.init(o, human);
+        ov.press(0, 0);
+        ov.update(300);
+        CHECK(state(1, 0) == kHolding);
+        ov.release(0, 300);
+        CHECK(state(1, 0) == kDropped && ov.misses == 1);
+    }
 }
 
 static void testComposer(bool audio, const char* wavDir) {
@@ -910,6 +1104,7 @@ int main(int argc, char** argv) {
     testSpectrum();
     testVSlice();
     testCounts();
+    testDiscord();
     testSession();
     runPsychTests();
     runScanTests();

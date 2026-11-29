@@ -200,6 +200,12 @@ private:
     double gamepadAxis(int pad, int axis) override;
     bool makeExtraCharacter(const std::string& tag, const std::string& name, bool isPlayer, float x, float y) override;
     bool playVideoOnTop(const std::string& tag, const std::string& name, bool loop) override;
+    double systemStat(std::string_view what) override;
+    void discordPresence(const std::string& details, const std::string& state) override {
+        scriptDetails_ = details;
+        scriptState_ = state;
+    }
+    std::string cpuTempSource() override;
     // JS Engine events: camera twist, fake length, popups, credits, bot energy...
     bool handleJsEngineEvent(const psych::ChartEvent& e);
     bool handleDekEvent(const psych::ChartEvent& e);
@@ -208,6 +214,9 @@ private:
     void drawBotEnergy();
     // The song's length: its audio's (Psych's FlxG.sound.music.length), or
     // the end of the last note when it has no audio.
+    void presence(discord::Activity& a) const override;
+    std::string scriptDetails_, scriptState_;  // a script's own Discord status lines
+    mutable int64_t presenceEnd_ = 0;  // Discord's "left": kept still while the song runs on time
     double songEndMs() const {
         return audioLenMs_ > 0 ? audioLenMs_ : chart_.lengthMs;
     }
@@ -324,6 +333,10 @@ private:
     float pauseMusicVol_ = 0;
     double loadStartReal_ = 0;  // nowSec() when loading started (--perf)
     double deadAt_ = 0, loadStart_ = 0, lastHitsound_ = 0, lastMissSfx_ = 0, waitStart_ = 0, endWaitStart_ = 0;
+    // The keys the scripts look at while they hold the countdown (a character
+    // selector's LEFT, RIGHT, SPACE...): the countdown waits for them, and on
+    // touchscreens each gets a button.
+    std::vector<int> scriptKeys_;
     double lastSplash_[kMaxKeys] = {};
     bool finished_ = false, songStarted_ = false, countdownStarted_ = false, endRequested_ = false;
     double songStartAt_ = -1;  // when the song started (Psych's time bar fades in)

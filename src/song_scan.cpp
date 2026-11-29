@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "song_scan.hpp"
+#include "thr_chart.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -558,6 +559,15 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
             for (auto& f : found)
                 if (equalsI(f.first, diff)) diff += " (2)";
             found.push_back({diff, pathStr(c)});
+            // A threadripper bundle: each of its charts a difficulty (x.thr#2...).
+            if (endsWithI(pathStr(c.filename()), kThrExt))
+                if (const std::vector<std::string> parts = thrPartNames(pathStr(c)); parts.size() > 1)
+                    for (size_t k = 1; k < parts.size(); ++k) {
+                        std::string d2 = parts[k].empty() ? diff + " " + std::to_string(k + 1) : prettyName(parts[k]);
+                        for (auto& f : found)
+                            if (equalsI(f.first, d2)) d2 += " (" + std::to_string(k + 1) + ")";
+                        found.push_back({d2, pathStr(c) + "#" + std::to_string(k + 1)});
+                    }
         }
         std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
             const int oa = diffOrder(a.first), ob = diffOrder(b.first);

@@ -345,6 +345,127 @@ double processCpuSeconds() {
 #endif
 }
 
+double processCpuPercent() {
+    // Since the last call (a quarter of a second at least), over all the
+    // machine's logical processors; -1 on the first call.
+    static std::mutex m;
+    static double lastCpu = -1, lastWall = 0, last = -1;
+    std::lock_guard<std::mutex> lk(m);
+    const double cpu = processCpuSeconds();
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (lastCpu < 0) {
+        lastCpu = cpu;
+        lastWall = wall;
+    } else if (wall - lastWall >= 0.25) {
+        const int threads = std::max(1, int(std::thread::hardware_concurrency()));
+        last = std::clamp((cpu - lastCpu) / (wall - lastWall) / threads * 100.0, 0.0, 100.0);
+        lastCpu = cpu;
+        lastWall = wall;
+    }
+    return last;
+}
+
+double cpuTemperature(std::string* source) {
+    // Read at most once a second (it is a few files).
+    static std::mutex m;
+    static double at = -10, temp = -1;
+    static std::string from;
+    std::lock_guard<std::mutex> lk(m);
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (now - at >= 1.0) {
+        at = now;
+        temp = -1;
+        from.clear();
+#if defined(__linux__) || defined(__ANDROID__)
+        auto readText = [](const std::string& path) {
+            std::ifstream f(path);
+            std::string t;
+            std::getline(f, t);
+            return t;
+        };
+        auto readMilli = [&](const std::string& path) {
+            const std::string t = readText(path);
+            char* end = nullptr;
+            const double v = std::strtod(t.c_str(), &end);
+            return end != t.c_str() && v > -50000 && v < 200000 ? v / 1000.0 : -1.0;
+        };
+        // The processor's own sensors first (hwmon: coretemp, k10temp...),
+        // then the thermal zones the system names after it.
+        for (int pass = 0; pass < 2 && temp < 0; ++pass)
+            for (int i = 0; i < 32 && temp < 0; ++i) {
+                const std::string dir = "/sys/class/hwmon/hwmon" + std::to_string(i) + "/";
+                const std::string name = readText(dir + "name");
+                if (name.empty()) continue;
+                const bool cpuSensor = name == "coretemp" || name == "k10temp" || name == "zenpower" || name == "cpu_thermal" ||
+                                       name == "cpu" || name.rfind("cpu", 0) == 0;
+                if (pass == 0 ? !cpuSensor : name != "acpitz") continue;
+                const double v = readMilli(dir + "temp1_input");
+                if (v > 0) {
+                    temp = v;
+                    from = name;
+                }
+            }
+        for (int i = 0; i < 64 && temp < 0; ++i) {
+            const std::string dir = "/sys/class/thermal/thermal_zone" + std::to_string(i) + "/";
+            std::string type = readText(dir + "type");
+            if (type.empty()) continue;
+            std::string lt = type;
+            for (char& ch : lt) ch = char(std::tolower((unsigned char)ch));
+            if (lt.find("x86_pkg") == std::string::npos && lt.find("cpu") == std::string::npos && lt.find("soc") == std::string::npos &&
+                lt.find("tsens") == std::string::npos && lt.find("mtktscpu") == std::string::npos)
+                continue;
+            const double v = readMilli(dir + "temp");
+            if (v > 0) {
+                temp = v;
+                from = type;
+            }
+        }
+#endif
+        // Windows and macOS keep theirs behind privileged services: unknown.
+    }
+    if (source) *source = from;
+    return temp;
+}
+
+std::string deviceLanguage() {
+#if defined(_WIN32)
+    // The user interface's language (Windows 2000 on, so the Vista/7 build too).
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case LANG_ENGLISH: return "en";
+        case LANG_PORTUGUESE: return "pt";
+        case LANG_SPANISH: return "es";
+        case LANG_FRENCH: return "fr";
+        case LANG_GERMAN: return "de";
+        case LANG_ITALIAN: return "it";
+        default: return "";
+    }
+#elif defined(__APPLE__)
+    std::string out;
+    if (CFArrayRef langs = CFLocaleCopyPreferredLanguages()) {
+        if (CFArrayGetCount(langs) > 0) {
+            const auto first = static_cast<CFStringRef>(CFArrayGetValueAtIndex(langs, 0));
+            char buf[64] = {};
+            if (first && CFStringGetCString(first, buf, sizeof buf, kCFStringEncodingUTF8)) out = buf;
+        }
+        CFRelease(langs);
+    }
+    if (!out.empty()) return out;
+    const char* lang = std::getenv("LANG");
+    return lang ? lang : "";
+#elif defined(__ANDROID__)
+    // The system's locale ("pt-PT"; ro.product.locale when it was never changed).
+    char v[PROP_VALUE_MAX] = {};
+    for (const char* key : {"persist.sys.locale", "ro.product.locale", "persist.sys.language"})
+        if (__system_property_get(key, v) > 0 && v[0]) return v;
+    return "";
+#else
+    for (const char* key : {"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"})
+        if (const char* v = std::getenv(key); v && *v && std::strcmp(v, "C") != 0 && std::strcmp(v, "POSIX") != 0 &&
+                                               std::strncmp(v, "C.", 2) != 0)
+            return v;
+    return "";
+#endif
+}
 
 // ----------------------------------------------------------- graphics card --
 

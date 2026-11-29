@@ -13,6 +13,7 @@
 #include <set>
 
 #include "common.hpp"
+#include "i18n.hpp"
 #include "miniz.h"
 #include "updater.hpp"
 
@@ -381,17 +382,19 @@ FileList filesOf(const std::vector<ZipEntry>& entries, const Layout& lay, int zi
 
 std::string Diff::summary() const {
     std::string s;
-    auto part = [&](size_t n, const char* one, const char* many) {
+    auto part = [&](size_t n, const char* one, const char* many) {  // "%zu new file(s)", in the game's language
         if (n == 0) return;
         if (!s.empty()) s += ", ";
-        s += std::to_string(n) + " " + (n == 1 ? one : many);
+        char buf[160];
+        std::snprintf(buf, sizeof buf, i18n::trf(n == 1 ? one : many), n);
+        s += buf;
     };
-    part(songsAdded.size(), "song added", "songs added");
-    part(songsRemoved.size(), "song removed", "songs removed");
-    part(added.size(), "new file", "new files");
-    part(changed.size(), "file changed", "files changed");
-    part(removed.size(), "file removed", "files removed");
-    return s.empty() ? "no changes" : s;
+    part(songsAdded.size(), "%zu song added", "%zu songs added");
+    part(songsRemoved.size(), "%zu song removed", "%zu songs removed");
+    part(added.size(), "%zu new file", "%zu new files");
+    part(changed.size(), "%zu file changed", "%zu files changed");
+    part(removed.size(), "%zu file removed", "%zu files removed");
+    return s.empty() ? std::string(i18n::tr("no changes")) : s;
 }
 
 Diff diffFiles(const FileList& installed, const FileList& next, const std::vector<std::string>* scope) {

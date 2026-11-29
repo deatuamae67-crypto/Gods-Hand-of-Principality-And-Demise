@@ -4,14 +4,18 @@
 #include "thr_chart.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 #include "common.hpp"
 #include "json.hpp"
 #include "keys.hpp"
+#include "lzma_dec.hpp"
 #include "miniz.h"
 #include "zstd.h"
 
@@ -21,8 +25,13 @@ namespace {
 
 constexpr uint32_t kMagicNotes = 0x4E4C4254u;     // "TBLN"
 constexpr uint32_t kMagicSections = 0x534C4254u;  // "TBLS"
+constexpr uint32_t kMagicLengths = 0x4C4C4254u;   // "TBLL": holds a float cannot keep
 constexpr size_t kHeader = 32, kNoteRec = 16, kSecRec = 40, kFilterBlock = 65536;
 constexpr uint32_t kFiltered = 1, kSecMustHit = 1;
+// A section's flags in threadripper's own files: Psych's section fields, each
+// with a bit saying the section has it.
+constexpr uint32_t kSecChangeBpm = 2, kSecAlt = 4, kSecGf = 8, kSecHasMust = 16, kSecHasChange = 32, kSecHasAlt = 64,
+                   kSecHasGf = 128, kSecHasBeats = 256, kSecHasBpm = 512;
 constexpr mz_uint kMethodZstd = 93, kMethodLzma = 14;
 
 uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
@@ -112,7 +121,7 @@ public:
         return mz_zip_reader_file_stat(&z_, i, &st) ? std::string(st.m_filename) : std::string();
     }
     int find(const std::string& name) { return mz_zip_reader_locate_file(&z_, name.c_str(), nullptr, 0); }
-    // An entry, whole: stored, deflated or packed with Zstandard.
+    // An entry, whole: stored, deflated, or packed with Zstandard or LZMA.
     bool read(int index, std::vector<uint8_t>& out, std::string& err) {
         mz_zip_archive_file_stat st;
         if (index < 0 || !mz_zip_reader_file_stat(&z_, mz_uint(index), &st)) {
@@ -144,9 +153,16 @@ public:
             }
             return true;
         }
-        err = std::string(st.m_filename) + (st.m_method == kMethodLzma ? " is packed with LZMA, which God's Hand does not read: pack it with Zstandard or Deflate"
-                                                                         : " is packed in a way God's Hand does not know (method " +
-                                                                               std::to_string(st.m_method) + ")");
+        if (st.m_method == kMethodLzma) {  // threadripper's "LZMA" packing
+            std::vector<uint8_t> packed(size_t(st.m_comp_size));
+            if (!mz_zip_reader_extract_to_mem(&z_, mz_uint(index), packed.data(), packed.size(), MZ_ZIP_FLAG_COMPRESSED_DATA) ||
+                !lzma::decodeZipEntry(packed.data(), packed.size(), out.data(), out.size(), err)) {
+                err = std::string(st.m_filename) + ": damaged" + (err.empty() ? std::string() : " (" + err + ")");
+                return false;
+            }
+            return true;
+        }
+        err = std::string(st.m_filename) + " is packed in a way God's Hand does not know (method " + std::to_string(st.m_method) + ")";
         return false;
     }
 
@@ -155,11 +171,129 @@ private:
     bool ok_ = false;
 };
 
+// The few kinds of Haxe's serialized values (haxe.Serializer) threadripper's
+// extras.bin holds: arrays of numbers, strings, null and booleans (objects
+// are read and passed over). Anything else stops the reading.
+struct HxValue {
+    enum Kind : uint8_t { Null, Bool, Number, String, Array, Other } kind = Null;
+    double num = 0;
+    std::string str;
+    std::vector<HxValue> items;
+};
+
+class HxReader {
+public:
+    explicit HxReader(std::string_view t) : t_(t) {}
+    bool value(HxValue& v, int depth = 0) {
+        if (depth > 64 || i_ >= t_.size()) return false;
+        const char c = t_[i_++];
+        switch (c) {
+            case 'n': v.kind = HxValue::Null; return true;
+            case 't': case 'f': v.kind = HxValue::Bool; v.num = c == 't'; return true;
+            case 'z': v.kind = HxValue::Number; v.num = 0; return true;
+            case 'k': v.kind = HxValue::Number; v.num = std::nan(""); return true;
+            case 'm': v.kind = HxValue::Number; v.num = -HUGE_VAL; return true;
+            case 'p': v.kind = HxValue::Number; v.num = HUGE_VAL; return true;
+            case 'i': case 'd': v.kind = HxValue::Number; return number(v.num);
+            case 'y': {
+                double len = 0;
+                if (!number(len) || i_ >= t_.size() || t_[i_] != ':' || len < 0 || i_ + 1 + size_t(len) > t_.size()) return false;
+                ++i_;
+                v.kind = HxValue::String;
+                v.str = urlDecode(t_.substr(i_, size_t(len)));
+                i_ += size_t(len);
+                strings_.push_back(v.str);
+                return true;
+            }
+            case 'R': {
+                double k = 0;
+                if (!number(k) || k < 0 || size_t(k) >= strings_.size()) return false;
+                v.kind = HxValue::String;
+                v.str = strings_[size_t(k)];
+                return true;
+            }
+            case 'a': case 'l': {
+                v.kind = HxValue::Array;
+                while (i_ < t_.size() && t_[i_] != 'h') {
+                    if (t_[i_] == 'u') {  // a run of nulls
+                        ++i_;
+                        double n = 0;
+                        if (!number(n) || n < 0 || n > 1e6) return false;
+                        v.items.resize(v.items.size() + size_t(n));
+                        continue;
+                    }
+                    v.items.emplace_back();
+                    if (!value(v.items.back(), depth + 1)) return false;
+                }
+                return i_++ < t_.size();
+            }
+            case 'o': {  // an object: its fields read, not kept
+                v.kind = HxValue::Other;
+                while (i_ < t_.size() && t_[i_] != 'g') {
+                    HxValue key, val;
+                    if (!value(key, depth + 1) || !value(val, depth + 1)) return false;
+                }
+                return i_++ < t_.size();
+            }
+            default: return false;  // a class, an enum, a map...: not in a chart's notes
+        }
+    }
+
+private:
+    bool number(double& out) {
+        const size_t from = i_;
+        while (i_ < t_.size() && (std::isdigit((unsigned char)t_[i_]) || t_[i_] == '-' || t_[i_] == '+' || t_[i_] == '.' ||
+                                  t_[i_] == 'e' || t_[i_] == 'E'))
+            ++i_;
+        if (i_ == from) return false;
+        const std::string n(t_.substr(from, i_ - from));
+        char* end = nullptr;
+        out = std::strtod(n.c_str(), &end);
+        return end && *end == 0;
+    }
+    static std::string urlDecode(std::string_view s) {
+        std::string o;
+        for (size_t k = 0; k < s.size(); ++k) {
+            if (s[k] == '%' && k + 2 < s.size()) {
+                auto hex = [](char h) { return h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1; };
+                const int a = hex(s[k + 1]), b = hex(s[k + 2]);
+                if (a >= 0 && b >= 0) {
+                    o += char(a * 16 + b);
+                    k += 2;
+                    continue;
+                }
+            }
+            o += s[k];
+        }
+        return o;
+    }
+    std::string_view t_;
+    size_t i_ = 0;
+    std::vector<std::string> strings_;
+};
+
 }  // namespace
 
+bool thrChartPath(const std::string& path, std::string& file, int& part) {
+    file = path;
+    part = 0;
+    const size_t hash = path.rfind('#');
+    if (hash != std::string::npos && hash > 0 && endsWithI(path.substr(0, hash), kThrExt)) {
+        const std::string num = path.substr(hash + 1);
+        if (!num.empty() && num.size() < 6 && std::all_of(num.begin(), num.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            file = path.substr(0, hash);
+            part = std::max(0, std::atoi(num.c_str()) - 1);  // x.thr#2: the second chart of a bundle
+            return true;
+        }
+    }
+    return endsWithI(path, kThrExt);
+}
+
 bool isThrChart(const std::string& path) {
-    if (!endsWithI(path, kThrExt)) return false;
-    FILE* f = std::fopen(path.c_str(), "rb");
+    std::string file;
+    int part = 0;
+    if (!thrChartPath(path, file, part)) return false;
+    FILE* f = std::fopen(file.c_str(), "rb");
     if (!f) return false;
     unsigned char m[4] = {};
     const bool zip = std::fread(m, 1, 4, f) == 4 && m[0] == 'P' && m[1] == 'K' && m[2] == 3 && m[3] == 4;
@@ -167,16 +301,40 @@ bool isThrChart(const std::string& path) {
     return zip;
 }
 
-bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
+std::vector<std::string> thrPartNames(const std::string& path) {
+    std::vector<std::string> names;
+    Zip zip(path);
+    if (!zip.ok()) return names;
+    for (mz_uint i = 0; i < zip.count(); ++i) {
+        const std::string n = zip.name(i);
+        if (n.find('/') != std::string::npos || toLower(n).find("-metadata.json") == std::string::npos) continue;
+        std::vector<uint8_t> bytes;
+        std::string err;
+        json::Document d;
+        if (!zip.read(int(i), bytes, err) || !d.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))) break;
+        const json::Value* tbl = d.get(d.root(), "tbl");
+        if (const json::Value* parts = tbl ? d.get(*tbl, "parts") : nullptr)
+            for (size_t k = 0; k < d.size(*parts); ++k) names.emplace_back(d.strOr(d.get(d.at(*parts, k), "name"), ""));
+        break;
+    }
+    return names;
+}
+
+bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
+    std::string path;
+    int partIndex = 0;
+    thrChartPath(chartPath, path, partIndex);
     Zip zip(path);
     if (!zip.ok()) {
         err = path + " is not a .thr archive";
         return false;
     }
-    int metaIndex = -1;
+    int metaIndex = -1, eventsIndex = -1;
     for (mz_uint i = 0; i < zip.count(); ++i) {
         const std::string n = zip.name(i);
-        if (n.find('/') == std::string::npos && toLower(n).find("-metadata.json") != std::string::npos) metaIndex = int(i);
+        if (n.find('/') != std::string::npos) continue;
+        if (toLower(n).find("-metadata.json") != std::string::npos) metaIndex = int(i);
+        if (toLower(n).find("-events.json") != std::string::npos) eventsIndex = int(i);
     }
     if (metaIndex < 0) {
         err = ".thr: no -metadata.json inside";
@@ -196,7 +354,11 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
         err = ".thr: it lists no charts";
         return false;
     }
-    const json::Value& part = d.at(*parts, 0);
+    if (size_t(partIndex) >= d.size(*parts)) {
+        err = ".thr: it holds " + std::to_string(d.size(*parts)) + " charts, not " + std::to_string(partIndex + 1);
+        return false;
+    }
+    const json::Value& part = d.at(*parts, size_t(partIndex));
     const std::string prefix(d.strOr(d.get(part, "prefix"), ""));
     int keys = int(json::Document::num(d.get(part, "keyCount"), 4));
     if (keys < 1 || keys > kMaxKeys) keys = 4;
@@ -207,7 +369,8 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
             const json::Value& v = d.at(*t, i);
             types.push_back(v.type == json::Type::String ? std::string(d.str(v)) : std::string());
         }
-    const json::Value* song = d.get(root, "song");
+    // A bundle's later charts keep their own song fields and events.
+    const json::Value* song = partIndex > 0 && d.get(part, "song") ? d.get(part, "song") : d.get(root, "song");
     const json::Value& s = song ? *song : root;  // no "song": every field its default
     const bool v1 = std::string(d.strOr(d.get(s, "format"), "")).rfind("psych_v1", 0) == 0;
 
@@ -222,7 +385,16 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
     double bpm = json::Document::num(d.get(s, "bpm"), 100.0);
     if (!(bpm > 0)) bpm = 100;
     out.tempo.push_back({0, bpm, 0});
-    if (d.get(s, "events")) psych::parseEvents(d, out.events);
+    if (partIndex > 0) {
+        psych::parseEventArray(d, d.get(part, "events"), out.events);  // the part's own
+    } else if (d.get(s, "events")) {
+        psych::parseEvents(d, out.events);
+    } else if (eventsIndex >= 0) {  // threadripper keeps them apart: <song>-events.json
+        std::vector<uint8_t> evBytes;
+        std::string evErr;
+        if (zip.read(eventsIndex, evBytes, evErr))
+            psych::parseEvents(std::string_view(reinterpret_cast<const char*>(evBytes.data()), evBytes.size()), out.events);
+    }
 
     // Sections: how many notes each holds, and whose side it is.
     std::vector<uint8_t> sec;
@@ -245,14 +417,72 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
         unfilter(sec.data() + kHeader, plain.data() + kHeader, secCount, kSecRec);
         sec.swap(plain);
     }
-    // The tempo map: every section (with notes or not) holds its start and
-    // the BPM in force there; a change wherever it differs from the one before.
-    for (size_t i = 0; i < secCount; ++i) {
+    auto secNotes = [&](size_t i) {
         const uint8_t* p = sec.data() + kHeader + i * kSecRec;
-        const double t0 = rdf64(p), b = rdf64(p + 16);
-        if (!std::isfinite(t0) || !std::isfinite(b) || !(b > 0)) continue;
-        if (b != out.tempo.back().bpm) out.tempo.push_back({std::max(0.0, t0), b, 0});
+        return uint64_t(rd32(p + 8)) | uint64_t(rd32(p + 32)) << 32;
+    };
+    // Two layouts. threadripper's own: a section starts with the number of
+    // its first note, and keeps Psych's fields - sectionBeats at +16, bpm at
+    // +24, changeBPM, mustHitSection, gfSection, altAnim in its flags - so
+    // the tempo comes from them as Psych works it out. God's Hand's earlier
+    // .thr (strand's layout): a section starts with its time, its BPM at +16.
+    bool numbered = (rd16(sec.data() + 4) >= 1 && rd16(sec.data() + 6) == kSecRec);
+    {
+        double first = 0;
+        bool chained = true;
+        for (size_t i = 0; i < secCount && chained; ++i) {
+            const uint8_t* p = sec.data() + kHeader + i * kSecRec;
+            if (rd32(p + 12) & 0x3F0u) numbered = true;
+            chained = rdf64(p) == first;
+            first += double(secNotes(i));
+        }
+        numbered = numbered || (chained && secCount > 1);
     }
+    if (numbered) {
+        double cur = bpm, at = 0;
+        for (size_t i = 0; i < secCount; ++i) {
+            const uint8_t* p = sec.data() + kHeader + i * kSecRec;
+            const uint32_t fl = rd32(p + 12);
+            const double sb = rdf64(p + 16), nb = rdf64(p + 24);
+            if ((fl & kSecHasChange) && (fl & kSecChangeBpm) && (fl & kSecHasBpm) && std::isfinite(nb) && nb > 0 && nb != cur) {
+                cur = nb;
+                out.tempo.push_back({at, nb, 0});
+            }
+            const double beats = (fl & kSecHasBeats) && std::isfinite(sb) && sb > 0 ? sb : 4.0;
+            const bool must = (fl & kSecMustHit) != 0;
+            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur});
+            if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
+            at += beats * 60000.0 / cur;  // as God's Hand reads a Psych chart's sections
+        }
+    } else {
+        // Every section (with notes or not) holds its start and the BPM in
+        // force there; a change wherever it differs from the one before.
+        for (size_t i = 0; i < secCount; ++i) {
+            const uint8_t* p = sec.data() + kHeader + i * kSecRec;
+            const double t0 = rdf64(p), b = rdf64(p + 16), beats = rdf64(p + 24);
+            const bool must = (rd32(p + 12) & kSecMustHit) != 0;
+            if (std::isfinite(t0)) {
+                const double at = std::max(0.0, t0);
+                if (std::isfinite(b) && b > 0 && b != out.tempo.back().bpm) out.tempo.push_back({at, b, 0});
+                out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm});
+                if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
+            }
+        }
+    }
+    // Holds a float cannot keep exactly, by note number (lengths.bin).
+    std::vector<std::pair<double, double>> exact;
+    if (json::Document::num(d.get(part, "exactLengths"), 0) > 0) {
+        std::vector<uint8_t> lb;
+        std::string lerr;
+        const int li = zip.find("notes/" + prefix + "lengths.bin");
+        if (li >= 0 && zip.read(li, lb, lerr) && lb.size() >= kHeader && rd32(lb.data()) == kMagicLengths) {
+            const size_t n = size_t(std::max(0.0, std::min(rdf64(lb.data() + 8), double((lb.size() - kHeader) / 16))));
+            exact.reserve(n);
+            for (size_t i = 0; i < n; ++i) exact.push_back({rdf64(lb.data() + kHeader + i * 16), rdf64(lb.data() + kHeader + i * 16 + 8)});
+        }
+    }
+    size_t exactAt = 0;
+    double noteNumber = 0;
     size_t section = 0;
     uint64_t secLeft = 0;
     bool must = false;
@@ -286,7 +516,7 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
                 if (started) ++section;
                 started = true;
                 const uint8_t* p = sec.data() + kHeader + section * kSecRec;
-                secLeft = uint64_t(rd32(p + 8)) | uint64_t(rd32(p + 32)) << 32;
+                secLeft = secNotes(section);
                 must = (rd32(p + 12) & kSecMustHit) != 0;
             }
             if (secLeft) --secLeft;
@@ -295,13 +525,52 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
             const bool firstHalf = data % (keys * 2) < keys;
             Note n;
             n.time = rdf64(r);
-            n.length = std::max(0.0f, rdf32(r + 8));
+            double len = rdf32(r + 8);
+            if (exactAt < exact.size() && exact[exactAt].first == noteNumber) len = exact[exactAt++].second;
+            noteNumber += 1;
+            n.length = float(std::max(0.0, std::isfinite(len) ? len : 0.0));
             n.lane = uint16_t(data % keys);
             n.side = uint8_t((v1 ? firstHalf : firstHalf == must) ? 1 : 0);
             const uint16_t type = rd16(r + 14);
             if (type < types.size() && !types[type].empty()) applyNoteType(types[type], n, out);
             if (!std::isfinite(n.time)) continue;
             out.notes.push_back(n);
+        }
+    }
+    // Notes too big for a 16-byte record (more fields, odd values), kept
+    // whole in extras.bin with their section: [[section, [time, lane, length, type...]], ...].
+    if (json::Document::num(d.get(part, "extras"), 0) > 0) {
+        std::vector<uint8_t> xb;
+        std::string xerr;
+        const int xi = zip.find("notes/" + prefix + "extras.bin");
+        HxValue all;
+        if (xi >= 0 && zip.read(xi, xb, xerr) && xb.size() > kHeader &&
+            HxReader(std::string_view(reinterpret_cast<const char*>(xb.data()) + kHeader, xb.size() - kHeader)).value(all) &&
+            all.kind == HxValue::Array) {
+            for (const HxValue& pair : all.items) {
+                if (pair.kind != HxValue::Array || pair.items.size() < 2) continue;
+                const HxValue& nv = pair.items[1];
+                if (nv.kind != HxValue::Array || nv.items.size() < 2 || nv.items[0].kind != HxValue::Number ||
+                    nv.items[1].kind != HxValue::Number || !(nv.items[1].num >= 0))
+                    continue;
+                const double k = pair.items[0].kind == HxValue::Number ? pair.items[0].num : -1;
+                const bool secMust = k >= 0 && k < double(secCount) && (rd32(sec.data() + kHeader + size_t(k) * kSecRec + 12) & kSecMustHit);
+                const int data = int(std::min(nv.items[1].num, 1e9));
+                const bool firstHalf = data % (keys * 2) < keys;
+                Note n;
+                n.time = nv.items[0].num;
+                if (!std::isfinite(n.time)) continue;
+                n.lane = uint16_t(data % keys);
+                n.side = uint8_t((v1 ? firstHalf : firstHalf == secMust) ? 1 : 0);
+                if (nv.items.size() > 2 && nv.items[2].kind == HxValue::Number && nv.items[2].num > 0 && std::isfinite(nv.items[2].num))
+                    n.length = float(nv.items[2].num);
+                if (nv.items.size() > 3) {
+                    const HxValue& t = nv.items[3];
+                    if (t.kind == HxValue::String && !t.str.empty()) applyNoteType(t.str, n, out);
+                    else if (t.kind == HxValue::Number && t.num == 3) applyNoteType("Hurt Note", n, out);  // old Psych's id
+                }
+                out.notes.push_back(n);
+            }
         }
     }
     out.rawNoteCount = Count(uint64_t(out.notes.size()));
@@ -387,28 +656,45 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
             wr16(r + 12, uint16_t(n.side ? n.lane : n.lane + keys));
             wr16(r + 14, n.type);
         }
-        // Filtered: the same records, packed smaller.
+        // Filtered: the same records, packed smaller. The header as
+        // threadripper writes it: version 1, the record's size, the records,
+        // the first one's number, flags (1 filtered, 2 in time order).
         packed.assign(recs.size(), 0);
         wr32(packed.data(), kMagicNotes);
+        wr16(packed.data() + 4, 1);
+        wr16(packed.data() + 6, uint16_t(kNoteRec));
         wrf64(packed.data() + 8, double(count));
-        wr32(packed.data() + 24, kFiltered);
+        wrf64(packed.data() + 16, double(uint64_t(f) * perFile));
+        wr32(packed.data() + 24, kFiltered | 2u);
         filter(recs.data() + kHeader, packed.data() + kHeader, count, kNoteRec);
         char name[64];
         std::snprintf(name, sizeof name, "notes/notes-%05zu.bin", f);
         ok = mz_zip_writer_add_mem(&zip, name, packed.data(), packed.size(), MZ_DEFAULT_LEVEL);
     }
     if (ok) {
+        // Sections as threadripper keeps them: the number of the first note,
+        // its notes, Psych's fields in the flags (mustHitSection, changeBPM,
+        // sectionBeats, bpm - each with the bit saying it is there), the
+        // beats at +16 and the BPM at +24.
         std::vector<uint8_t> s(kHeader + secs.size() * kSecRec, 0);
         wr32(s.data(), kMagicSections);
+        wr16(s.data() + 4, 1);
+        wr16(s.data() + 6, uint16_t(kSecRec));
         wrf64(s.data() + 8, double(secs.size()));
+        double first = 0, prevBpm = bpm;
         for (size_t i = 0; i < secs.size(); ++i) {
             uint8_t* p = s.data() + kHeader + i * kSecRec;
-            wrf64(p, secs[i].t0);
+            const double secBpm = c.bpmAt(secs[i].t0 + 0.01);
+            const bool change = secBpm != prevBpm;
+            prevBpm = secBpm;
+            wrf64(p, first);
             wr32(p + 8, uint32_t(secs[i].notes));
-            wr32(p + 12, secs[i].must ? kSecMustHit : 0);
-            wrf64(p + 16, c.bpmAt(secs[i].t0 + 0.01));
-            wrf64(p + 24, secs[i].beats);
+            wr32(p + 12, (secs[i].must ? kSecMustHit : 0) | kSecHasMust | kSecHasChange | (change ? kSecChangeBpm : 0) | kSecHasBeats |
+                             kSecHasBpm);
+            wrf64(p + 16, secs[i].beats);
+            wrf64(p + 24, secBpm);
             wr32(p + 32, uint32_t(secs[i].notes >> 32));
+            first += double(secs[i].notes);
         }
         ok = mz_zip_writer_add_mem(&zip, "notes/sections.bin", s.data(), s.size(), MZ_DEFAULT_LEVEL);
     }
@@ -427,19 +713,31 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         std::snprintf(num, sizeof num, "%.17g", c.speed);
         meta += std::string(",\"speed\":") + num + ",\"player1\":" + esc(c.player.empty() ? "bf" : c.player) + ",\"player2\":" +
                 esc(c.opponent.empty() ? "dad" : c.opponent) + ",\"gfVersion\":" + esc(c.gf) + ",\"stage\":" + esc(c.stage) +
-                ",\"format\":\"psych_v1\",\"events\":[";
+                ",\"format\":\"psych_v1\",\"keyCount\":" + std::to_string(keys) + ",\"events\":";
+        std::string events = "[";
         for (size_t i = 0; i < c.events.size(); ++i) {
             std::snprintf(num, sizeof num, "%.17g", c.events[i].timeMs);
-            meta += std::string(i ? "," : "") + "[" + num + ",[[" + esc(c.events[i].name) + "," + esc(c.events[i].v1) + "," +
-                    esc(c.events[i].v2) + "]]]";
+            events += std::string(i ? "," : "") + "[" + num + ",[[" + esc(c.events[i].name) + "," + esc(c.events[i].v1) + "," +
+                      esc(c.events[i].v2) + "]]]";
         }
-        meta += "]},\"tbl\":{\"parts\":[{\"prefix\":\"\",\"keyCount\":" + std::to_string(keys) + ",\"types\":" + types +
+        events += "]";
+        // The metadata as threadripper writes it (its "tbl" format 1), the
+        // events in the song too, for God's Hand's earlier versions.
+        char times[96];
+        std::snprintf(times, sizeof times, ",\"firstTime\":%.17g,\"lastTime\":%.17g", c.notes.empty() ? 0.0 : c.notes.front().time,
+                      c.notes.empty() ? 0.0 : c.notes.back().time);
+        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"God's Hand Engine\",\"compression\":\"Normal\"," +
+                "\"method\":\"Deflate\",\"filter\":true,\"parts\":[{\"name\":\"normal\",\"prefix\":\"\",\"keyCount\":" +
+                std::to_string(keys) + ",\"maxLane\":" + std::to_string(2 * keys - 1) + ",\"types\":" + types +
                 ",\"notesPerFile\":" + std::to_string(perFile) + ",\"noteFiles\":" + std::to_string(files) +
-                ",\"noteCount\":" + std::to_string(listed) + "}]}}";
+                ",\"noteCount\":" + std::to_string(listed) + ",\"sectionCount\":" + std::to_string(secs.size()) +
+                ",\"extras\":0,\"exactLengths\":0,\"playOrder\":true" + times + "}]}}";
         std::string metaName = c.title.empty() ? std::string("chart") : c.title;
         for (char& ch : metaName)
             if (ch == '/' || ch == '\\') ch = '_';
-        ok = mz_zip_writer_add_mem(&zip, (metaName + "-metadata.json").c_str(), meta.data(), meta.size(), MZ_DEFAULT_LEVEL);
+        const std::string evJson = "{\"song\":{\"events\":" + events + "}}";  // threadripper reads them here
+        ok = mz_zip_writer_add_mem(&zip, (metaName + "-events.json").c_str(), evJson.data(), evJson.size(), MZ_DEFAULT_LEVEL) &&
+             mz_zip_writer_add_mem(&zip, (metaName + "-metadata.json").c_str(), meta.data(), meta.size(), MZ_DEFAULT_LEVEL);
     }
     ok = ok && mz_zip_writer_finalize_archive(&zip);
     mz_zip_writer_end(&zip);

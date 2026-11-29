@@ -12,6 +12,11 @@
 #include <map>
 #include <unordered_map>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #include "common.hpp"
 #include "flp_import.hpp"
 
@@ -28,11 +33,20 @@ std::string pathStr(const std::filesystem::path& p) {
 }
 
 FILE* openFile(const std::string& path) {
+    if (path == "-") {  // the project on standard input (from a decompressor, say)
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        return stdin;
+    }
 #ifdef _WIN32
     return _wfopen(toPath(path).wstring().c_str(), L"rb");  // names in any alphabet
 #else
     return std::fopen(path.c_str(), "rb");
 #endif
+}
+void closeFile(FILE* f) {
+    if (f && f != stdin) std::fclose(f);
 }
 
 uint16_t rd16(const unsigned char* p) { return uint16_t(p[0] | p[1] << 8); }
@@ -107,6 +121,40 @@ struct Clip {
     uint32_t position = 0, length = 0;
     int pattern = 0;
     double start = 0;
+    uint64_t times = 1;  // the same clip this many times (stacked on the playlist's tracks)
+    bool sameAs(const Clip& o) const { return position == o.position && length == o.length && pattern == o.pattern && start == o.start; }
+    bool operator<(const Clip& o) const {
+        if (pattern != o.pattern) return pattern < o.pattern;
+        if (position != o.position) return position < o.position;
+        if (start != o.start) return start < o.start;
+        return length < o.length;
+    }
+};
+
+// 128-bit counts: a cell is a pattern's note (up to 2^64 records) times the
+// clips that play it (up to 2^64), so the product is held whole.
+struct U128 {
+    uint64_t lo = 0, hi = 0;
+    void add(const U128& o) {
+        const uint64_t l = lo + o.lo;
+        hi += o.hi + (l < lo ? 1 : 0);
+        lo = l;
+    }
+    static U128 mul(uint64_t a, uint64_t b) {
+        const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+        const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+        const uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+        U128 r;
+        r.lo = (p00 & 0xFFFFFFFFu) | mid << 32;
+        r.hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+        return r;
+    }
+    Count count() const {
+        Count c(hi);
+        c.shiftLeft(64);
+        c += Count(lo);
+        return c;
+    }
 };
 
 // One cell of the chart: notes at the same tick, side, lane, hold and alt.
@@ -115,7 +163,7 @@ struct Cell {
     uint32_t hold;   // ticks
     uint16_t lane;
     uint8_t side, alt;
-    uint64_t count;
+    U128 count;
     bool sameAs(const Cell& o) const { return tick == o.tick && hold == o.hold && lane == o.lane && side == o.side && alt == o.alt; }
     bool operator<(const Cell& o) const {
         if (tick != o.tick) return tick < o.tick;
@@ -162,45 +210,73 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     FlpSongStats st;
     FILE* f = openFile(path);
     if (!f) { err = "cannot read " + path; return false; }
-    std::error_code fec;
-    const double fileBytes = double(std::filesystem::file_size(toPath(path), fec));
+    uint64_t fileBytes = 0;  // 0: not known (standard input)
+    if (path != "-") {
+        std::error_code fec;
+        const auto size = std::filesystem::file_size(toPath(path), fec);
+        if (!fec) fileBytes = uint64_t(size);
+    }
     Reader in(f);
     unsigned char head[14];
     if (!in.get(head, 8) || std::memcmp(head, "FLhd", 4) != 0) {
-        std::fclose(f);
+        closeFile(f);
         err = "not an FL Studio project";
         return false;
     }
     const uint32_t headLen = rd32(head + 4);
     std::vector<unsigned char> hdr(headLen);
     if (headLen < 6 || !in.get(hdr.data(), headLen)) {
-        std::fclose(f);
+        closeFile(f);
         err = "an FL Studio project cut short";
         return false;
     }
     st.ppq = std::max(1, int(rd16(hdr.data() + 4)));
     unsigned char dt[8];
     if (!in.get(dt, 8) || std::memcmp(dt, "FLdt", 4) != 0) {
-        std::fclose(f);
+        closeFile(f);
         err = "an FL Studio project without data";
         return false;
     }
-    const uint64_t dataEnd = in.pos() + rd32(dt + 4);
+    // FL Studio keeps the data's length in 32 bits: a project of more than
+    // 4 GiB (issue #36's 13 and 467 GB ones) says its length less a multiple
+    // of 4 GiB. Its data then runs to the end of the file, when the file's
+    // size agrees so, or - read from a pipe - to the end of the stream, whose
+    // length must agree the same way.
+    const uint64_t dataStart = in.pos();
+    const uint32_t dataLen32 = rd32(dt + 4);
+    uint64_t dataEnd = dataStart + dataLen32;
+    const bool toStreamEnd = fileBytes == 0;
+    if (fileBytes > dataEnd && ((fileBytes - dataStart) & 0xFFFFFFFFull) == dataLen32) dataEnd = fileBytes;
 
     std::map<int, PatternNotes> patterns;
     std::vector<Clip> clips;
     std::vector<std::string> channelNames;
+    std::vector<int> nameRank;  // 2: the channel's own name, 1: its plugin's
     std::vector<bool> channelUsed;
     int pattern = 0, channel = -1;
     bool inMixer = false, havePlaylist = false;
     std::vector<unsigned char> data, chunk;
     double lastProgress = -1;
+    uint64_t lastBytes = 0;
+    // How far it is: a part of the file, or - read from a pipe - the bytes read (negative).
+    auto report = [&] {
+        if (!progress) return;
+        const double p = fileBytes ? double(in.pos()) / double(fileBytes) : -double(in.pos());
+        if (fileBytes ? p - lastProgress >= 0.01 : in.pos() - lastBytes >= (uint64_t(1) << 30)) {
+            progress(p);
+            lastProgress = p;
+            lastBytes = in.pos();
+        }
+    };
     // Every note counts: a project that ends before the size its data says
     // (cut short while copying, say) is refused, not converted in part.
     bool cut = false;
-    while (in.pos() < dataEnd && !cut) {
+    while ((toStreamEnd || in.pos() < dataEnd) && !cut) {
         const int id = in.byte();
-        if (id < 0) { cut = true; break; }
+        if (id < 0) {
+            if (!toStreamEnd) cut = true;  // a pipe ends where its data does (checked below)
+            break;
+        }
         uint32_t value = 0;
         bool isData = false;
         uint64_t len = 0;
@@ -239,32 +315,94 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             uint64_t left = len;
             const size_t per = size_t(1) << 20;
             chunk.resize(per * kNoteBytes);
+            // A run of the same record (spam: millions of one note at one
+            // tick) is counted as it goes, and goes to the table once.
+            unsigned char runRec[kNoteBytes];
+            uint64_t run = 0;
+            auto flushRun = [&] {
+                if (!run) return;
+                const unsigned char* r = runRec;
+                NoteKey key;
+                key.time = rd32(r);
+                key.channel = rd16(r + 6);
+                key.duration = rd32(r + 8);
+                key.pitch = r[12];
+                key.porta = (r[19] & 0x10) ? 1 : 0;
+                key.velocity = r[21];
+                pn[key] += run;
+                if (key.channel < 4096) {
+                    if (channelUsed.size() <= key.channel) channelUsed.resize(size_t(key.channel) + 1, false);
+                    channelUsed[key.channel] = true;
+                }
+                run = 0;
+            };
             while (left >= kNoteBytes) {
                 const size_t n = size_t(std::min<uint64_t>(left / kNoteBytes, per));
                 if (!in.get(chunk.data(), n * kNoteBytes)) { cut = true; break; }
                 left -= uint64_t(n) * kNoteBytes;
                 for (size_t k = 0; k < n; ++k) {
                     const unsigned char* r = chunk.data() + k * kNoteBytes;
-                    NoteKey key;
-                    key.time = rd32(r);
-                    key.channel = rd16(r + 6);
-                    key.duration = rd32(r + 8);
-                    key.pitch = r[12];
-                    key.porta = (r[19] & 0x10) ? 1 : 0;
-                    key.velocity = r[21];
-                    ++pn[key];
-                    if (key.channel < 4096) {
-                        if (channelUsed.size() <= key.channel) channelUsed.resize(size_t(key.channel) + 1, false);
-                        channelUsed[key.channel] = true;
+                    if (run && std::memcmp(r, runRec, kNoteBytes) == 0) {
+                        ++run;
+                        continue;
                     }
+                    flushRun();
+                    std::memcpy(runRec, r, kNoteBytes);
+                    run = 1;
                 }
                 st.noteRecords += n;
-                if (progress && fileBytes > 0) {
-                    const double p = double(in.pos()) / fileBytes;
-                    if (p - lastProgress >= 0.01) { progress(p); lastProgress = p; }
-                }
+                report();
             }
+            flushRun();
             if (!cut && left && !in.skip(left)) cut = true;
+            continue;
+        }
+        if (isData && id == 0xE9 && !havePlaylist) {
+            // The playlist (the first arrangement's), a piece at a time: a
+            // project of millions of clips (issue #36's 467 GB one) keeps a
+            // playlist of gigabytes. Its records are 88 bytes from FL Studio
+            // 21 (60 in 20, 32 before), each with 20480 at +4.
+            const size_t lcm = 5280;  // of 88, 60 and 32
+            const size_t head = size_t(std::min<uint64_t>(len, uint64_t(lcm) * 200));
+            data.resize(head);
+            if (head && !in.get(data.data(), head)) { cut = true; break; }
+            size_t recSize = 0;
+            for (size_t size : {size_t(88), size_t(60), size_t(32)}) {
+                if (len % size || head < size) continue;
+                bool all = true;
+                for (size_t k = 0; k + size <= head && all; k += size) all = rd16(data.data() + k + 4) == 20480;
+                if (all) { recSize = size; break; }
+            }
+            if (!recSize) {  // not clips: skip it
+                if (len > head && !in.skip(len - head)) cut = true;
+                continue;
+            }
+            auto takeClips = [&](const unsigned char* p, size_t n) {
+                for (size_t k = 0; k + recSize <= n; k += recSize) {
+                    const unsigned char* r = p + k;
+                    const uint16_t item = rd16(r + 6);
+                    if (item <= 20480) continue;  // an audio or automation clip
+                    Clip c;
+                    c.position = rd32(r);
+                    c.pattern = int(item - 20480);
+                    c.length = rd32(r + 8);
+                    c.start = flpClipOffset(r + 24);
+                    clips.push_back(c);
+                }
+            };
+            takeClips(data.data(), head);
+            uint64_t left = len - head;
+            clips.reserve(clips.size() + size_t(len / recSize));  // all of them at once, never doubled
+            chunk.resize(recSize * 65536);
+            while (left && !cut) {
+                const size_t n = size_t(std::min<uint64_t>(left, chunk.size()));
+                if (!in.get(chunk.data(), n)) { cut = true; break; }
+                takeClips(chunk.data(), n);
+                left -= n;
+                report();
+            }
+            st.playlistClips = clips.size();
+            havePlaylist = true;
             continue;
         }
         if (isData) {
@@ -291,44 +429,31 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             case 0xC2: out.title = flText(data); break;
             case 0xCB:  // a channel's name as the user set it
             case 0xC9:  // its plugin's
+                // The first of each (a name over a plugin's): FL Studio 26
+                // saves the mixer's effects with names of their own before
+                // its mixer event, which must not rename the last channel.
                 if (!inMixer && channel >= 0 && size_t(channel) < channelNames.size()) {
                     const std::string n = flText(data);
-                    if (!n.empty() && (id == 0xCB || channelNames[size_t(channel)].empty())) channelNames[size_t(channel)] = n;
-                }
-                break;
-            case 0xE9:  // the playlist (the first arrangement's)
-                if (!havePlaylist && !data.empty()) {
-                    for (size_t size : {size_t(88), size_t(60), size_t(32)}) {
-                        if (data.size() % size) continue;
-                        bool all = true;
-                        for (size_t k = 0; k + size <= data.size() && all; k += size) all = rd16(data.data() + k + 4) == 20480;
-                        if (!all) continue;
-                        for (size_t k = 0; k + size <= data.size(); k += size) {
-                            const unsigned char* r = data.data() + k;
-                            const uint16_t item = rd16(r + 6);
-                            if (item <= 20480) continue;  // an audio or automation clip
-                            Clip c;
-                            c.position = rd32(r);
-                            c.pattern = int(item - 20480);
-                            c.length = rd32(r + 8);
-                            c.start = flpClipOffset(r + 24);
-                            clips.push_back(c);
-                        }
-                        havePlaylist = true;
-                        break;
+                    if (nameRank.size() < channelNames.size()) nameRank.resize(channelNames.size(), 0);
+                    const int rank = id == 0xCB ? 2 : 1;
+                    if (!n.empty() && rank > nameRank[size_t(channel)]) {
+                        channelNames[size_t(channel)] = n;
+                        nameRank[size_t(channel)] = rank;
                     }
                 }
                 break;
             default: break;
         }
     }
-    std::fclose(f);
-    if (cut || in.pos() < dataEnd) {
+    closeFile(f);
+    if (cut || (toStreamEnd ? ((in.pos() - dataStart) & 0xFFFFFFFFull) != dataLen32 : in.pos() < dataEnd)) {
         err = "an FL Studio project cut short";
         return false;
     }
     if (progress) progress(1.0);
     if (!(st.bpm > 0)) st.bpm = 120;
+    st.projectBpm = st.bpm;
+    if (opt.bpm > 0) st.bpm = opt.bpm;  // the song's, given (SNIFF's BPM)
     if (patterns.empty()) { err = "no notes in the project"; return false; }
 
     // Sides and alt by channel: a channel and its "(Alt)" twin are one
@@ -400,25 +525,74 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             at += c.length;
         }
     }
-    std::vector<Cell> cells;
+    // The same clip at the same place (stacked on the playlist's tracks):
+    // played once, its notes counted as many times.
+    std::sort(clips.begin(), clips.end());
+    {
+        size_t w = 0;
+        for (size_t r = 0; r < clips.size(); ++r) {
+            if (w && clips[w - 1].sameAs(clips[r])) clips[w - 1].times += clips[r].times;
+            else clips[w++] = clips[r];
+        }
+        clips.resize(w);
+    }
+    // Each clip's window of its pattern, added up where cells fall on one
+    // another - in batches, sorted and merged, so a playlist of tens of
+    // millions of clips (issue #36's 467 GB project) never holds all its
+    // cells at once.
+    std::vector<Cell> cells, batch;
+    constexpr size_t kBatch = size_t(1) << 25;  // 32 Mi cells (1 GiB)
+    auto mergeBatch = [&] {
+        std::sort(batch.begin(), batch.end());
+        size_t w = 0;
+        for (size_t r = 0; r < batch.size(); ++r) {
+            if (w && batch[w - 1].sameAs(batch[r])) batch[w - 1].count.add(batch[r].count);
+            else batch[w++] = batch[r];
+        }
+        batch.resize(w);
+        if (cells.empty()) {
+            cells.swap(batch);
+            batch.clear();
+            return;
+        }
+        std::vector<Cell> merged;
+        merged.reserve(cells.size() + batch.size());
+        size_t i = 0, j = 0;
+        while (i < cells.size() || j < batch.size()) {
+            if (j == batch.size() || (i < cells.size() && cells[i] < batch[j])) merged.push_back(cells[i++]);
+            else if (i == cells.size() || batch[j] < cells[i]) merged.push_back(batch[j++]);
+            else {
+                Cell c = cells[i++];
+                c.count.add(batch[j++].count);
+                merged.push_back(c);
+            }
+        }
+        cells.swap(merged);
+        batch.clear();
+    };
+    {
+        uint64_t want = 0;  // the cells to come, for the batch's size
+        for (const Clip& c : clips)
+            if (const auto it = pcells.find(c.pattern); it != pcells.end()) want += it->second.size();
+        batch.reserve(size_t(std::min<uint64_t>(want, kBatch)));
+    }
     for (const Clip& c : clips) {
         const auto it = pcells.find(c.pattern);
         if (it == pcells.end()) continue;
-        ++st.clips;
+        st.clips += c.times;
         const std::vector<PCell>& v = it->second;
         const double from = c.start, to = c.start + double(c.length);
         auto first = std::lower_bound(v.begin(), v.end(), from, [](const PCell& p, double t) { return double(p.time) < t; });
-        for (auto p = first; p != v.end() && double(p->time) < to; ++p)
-            cells.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt, p->count});
+        for (auto p = first; p != v.end() && double(p->time) < to; ++p) {
+            batch.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt,
+                             U128::mul(p->count, c.times)});
+            if (batch.size() == kBatch) mergeBatch();
+        }
     }
+    clips = std::vector<Clip>();
     pcells.clear();
-    std::sort(cells.begin(), cells.end());
-    size_t w = 0;
-    for (size_t r = 0; r < cells.size(); ++r) {
-        if (w && cells[w - 1].sameAs(cells[r])) cells[w - 1].count += cells[r].count;
-        else cells[w++] = cells[r];
-    }
-    cells.resize(w);
+    mergeBatch();
+    batch = std::vector<Cell>();
     st.cells = cells.size();
     if (cells.empty()) { err = "the playlist plays no notes"; return false; }
 
@@ -441,11 +615,12 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         n.side = c.side;
         if (c.alt) n.flags |= kFlagAlt;
         out.notes.push_back(n);
-        out.setCount(out.notes.back(), Count(c.count));
-        (c.side ? st.player : st.opponent) += Count(c.count);
+        const Count cnt = c.count.count();
+        out.setCount(out.notes.back(), cnt);
+        (c.side ? st.player : st.opponent) += cnt;
         const size_t s = size_t(c.tick / secTicks);
         if (perSection.size() <= s) perSection.resize(s + 1);
-        perSection[s][c.side] += Count(c.count);
+        perSection[s][c.side] += cnt;
     }
     st.notes = st.player + st.opponent;
     // Sections of four beats; the camera on the side with more notes in each.
@@ -456,7 +631,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         const uint8_t sd = mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({double(s) * secMs, sd});
     }
-    if (out.title.empty()) {
+    if (out.title.empty() && path != "-") {
         std::string t = pathStr(toPath(path).filename());
         if (endsWithI(t, ".flp")) t.resize(t.size() - 4);
         out.title = t;
