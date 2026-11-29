@@ -227,14 +227,33 @@ public:
             a.quit = true;
             return;
         }
-        // SNIFF in the editor: an FL Studio project or score dropped on the window.
+        // SNIFF in the editor: FL Studio projects or scores dropped on the
+        // window - several at once (a chart split over 1.flp, 2.flp, ...) make one chart.
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
+            std::vector<std::string> fl;
             for (unsigned i = 0; i < dropped.count; ++i) {
                 const std::string f = dropped.paths[i];
-                if (endsWithI(f, ".flp") || endsWithI(f, ".fsc")) importFlp(f);
+                if (isSniffFile(f)) fl.push_back(f);
             }
             UnloadDroppedFiles(dropped);
+            if (!fl.empty()) importFlpFiles(fl);
+        }
+        if (flpPicking_) {  // a phone's file manager, answering
+            int count = 0;
+            const platform::Import st = platform::importStatus(&count);
+            if (st == platform::Import::Done || st == platform::Import::Nothing) {
+                flpPicking_ = false;
+                platform::resetImport();
+                if (st == platform::Import::Done) pendingFlp_ = platform::pickedFiles();
+            }
+        }
+        if (!pendingFlp_.empty()) {  // chosen in the FL Studio panel
+            std::vector<std::string> fl;
+            for (const std::string& f : pendingFlp_)
+                if (isSniffFile(f)) fl.push_back(f);
+            pendingFlp_.clear();
+            if (!fl.empty()) importFlpFiles(fl);
         }
         ui_.in = &in;
         ui_.mouse = gfx::toCanvas(GetMousePosition());
@@ -2138,8 +2157,18 @@ private:
                     dirty_ = statsDirty_ = true;
                 }
                 y += 30 + gap;
-                gfx::text(FontId::Ui, "FL Studio (SNIFF): drop a .flp or .fsc here", x, y, 15, kDim);
+                gfx::text(FontId::Ui, "FL Studio (SNIFF): drop .flp, .fsc or MIDI files here", x, y, 15, kDim);
                 y += 20;
+                if (ui_.button(half(0), "Open FL Studio files")) {
+                    if (platform::touchFirst()) {  // the phone's file manager answers later (update)
+                        platform::resetImport();
+                        flpPicking_ = true;
+                    }
+                    pendingFlp_ = platform::pickFiles("FL Studio projects, scores or MIDI files", "*.flp;*.fsc;*.mid;*.midi");
+                }
+                if (ui_.button(half(1), flpMode_ == 1 ? "Several: overlaid" : flpMode_ == 2 ? "Several: one after another" : "Several: Auto"))
+                    flpMode_ = (flpMode_ + 1) % 3;
+                y += 30 + gap;
                 gfx::text(FontId::Ui, "C3-D#3 player, C4-D#4 opponent, F3/F#3 camera", x, y, 15, kDim);
                 y += 24;
                 break;
@@ -2381,15 +2410,49 @@ private:
     // The notes of an FL Studio pattern replace the chart's (undo brings them
     // back): the pattern named like this difficulty, else the first with notes
     // in SNIFF's lanes. Scores (.fsc) have no tempo: the chart's is kept.
+    // What SNIFF reads: FL Studio projects and scores, and MIDI files (what FL
+    // Studio Mobile's .flm songs export to).
+    static bool isSniffFile(const std::string& f) {
+        return endsWithI(f, ".flp") || endsWithI(f, ".fsc") || endsWithI(f, ".mid") || endsWithI(f, ".midi");
+    }
+    // One FL Studio file's chart: the pattern named like this difficulty,
+    // else the first with notes in SNIFF's lanes.
+    bool flpPart(const std::string& path, FlpProject& p, int& pattern, Chart& c, std::string& err) {
+        if (!readFlpFile(path, p, err)) return false;
+        pattern = -1;
+        for (const FlpPattern& pat : p.patterns)
+            if (equalsI(pat.name, diff_)) pattern = pat.number;
+        return flpToChart(p, pattern, c, err, p.bpm > 0 ? 0.0 : bpmAt(0));
+    }
     void importFlp(const std::string& path) {
         FlpProject p;
         std::string err;
-        if (!readFlpFile(path, p, err)) { flash("FL Studio: " + err); return; }
         int pattern = -1;
-        for (const FlpPattern& pat : p.patterns)
-            if (equalsI(pat.name, diff_)) pattern = pat.number;
         Chart c;
-        if (!flpToChart(p, pattern, c, err, p.bpm > 0 ? 0.0 : bpmAt(0))) { flash("FL Studio: " + err); return; }
+        if (!flpPart(path, p, pattern, c, err)) { flash("FL Studio: " + err); return; }
+        loadFlpChart(c);
+        flash(TextFormat("Imported %s notes from %s (%s, %.0f BPM)", fmtThousands((long long)c.notes.size()).c_str(),
+                         pathStr(toPath(path).filename()).c_str(), flpPatternLabel(p, pattern < 0 ? flpChartPatterns(p, false).front() : pattern).c_str(),
+                         c.bpmAt(0)));
+    }
+    // Several FL Studio files at once (issue #36: a chart split over 13
+    // projects): one chart, the parts in their names' order (1, 2, ... 10),
+    // put together as the JSON merging does - overlaid (each part the whole
+    // song with some of its notes) or one after another (a part starting
+    // again from 0 goes where the parts before it end) - as the FL Studio
+    // panel says, Auto telling from the parts.
+    void importFlpFiles(const std::vector<std::string>& files) {
+        if (files.size() == 1) { importFlp(files[0]); return; }
+        Chart all;
+        std::string err;
+        bool appended = false;
+        if (!flpFilesToChart(files, diff_, bpmAt(0), flpMode_, all, err, &appended)) { flash("FL Studio: " + err); return; }
+        loadFlpChart(all);
+        flash(TextFormat("Imported %s notes from %d FL Studio files, %s (%.0f BPM)", fmtThousands((long long)all.notes.size()).c_str(),
+                         int(files.size()), appended ? "one after another" : "overlaid", all.bpmAt(0)));
+    }
+    // A chart from FL Studio in place of the editor's notes (undo brings them back).
+    void loadFlpChart(const Chart& c) {
         snapshot();
         keys_ = 4;
         sections_.clear();
@@ -2414,9 +2477,6 @@ private:
         sortNotes();
         rebuildStarts();
         dirty_ = statsDirty_ = true;
-        flash(TextFormat("Imported %s notes from %s (%s, %.0f BPM)", fmtThousands((long long)c.notes.size()).c_str(),
-                         pathStr(toPath(path).filename()).c_str(), flpPatternLabel(p, pattern < 0 ? flpChartPatterns(p, false).front() : pattern).c_str(),
-                         c.bpmAt(0)));
     }
 
     // ---------------------------------------------------------- EZ Spam --
@@ -2581,6 +2641,9 @@ private:
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
     bool autoCharted_ = false;  // made by AutoChart: saved as .ghac only
     size_t countsCut_ = 0;     // notes read counting past 4,294,967,295, kept as that many
+    int flpMode_ = 0;                     // several FL Studio files at once: 0 Auto, 1 overlaid, 2 one after another
+    bool flpPicking_ = false;             // a phone's file manager is choosing them
+    std::vector<std::string> pendingFlp_;  // chosen, to import on the next update
     int keys_ = 4, snapIdx_ = 3, typeIdx_ = 0, tab_ = 2, eventIdx_ = 0, fillPattern_ = 1, fillSide_ = 1, fillLane_ = 0;
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;

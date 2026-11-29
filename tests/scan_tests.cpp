@@ -932,6 +932,73 @@ void testFlStudio() {
     SCHECK(c.focusAt(100) == 0 && c.focusAt(2000) == 1);
     SCHECK(std::fabs(c.bpmAt(0) - 150) < 1e-9 && c.title == "Forge Test");
 
+    // Several FL Studio files at once (issue #36: a chart split over 13
+    // projects): one chart, in their names' order, overlaid or one after another.
+    {
+        const fs::path dir = fs::temp_directory_path() / "gh_flp_parts";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        for (const char* n : {"part-1.flp", "part-2.flp", "part-10.fsc"}) put(dir / n, makeFlp());
+        const std::vector<std::string> files = {str(dir / "part-10.fsc"), str(dir / "part-1.flp"), str(dir / "part-2.flp")};
+        Chart all;
+        bool appended = true;
+        SCHECK(flpFilesToChart(files, "hard", 0, 0, all, err, &appended) && !appended);  // the same song three times: overlaid
+        SCHECK(all.notes.size() == 5 && all.playerNotes == Count(9) && all.opponentNotes == Count(6));  // the same notes stack
+        SCHECK(!all.notes.empty() && std::fabs(all.notes.back().time - 3200) < 1e-6 && std::fabs(all.bpmAt(0) - 150) < 1e-9);
+        SCHECK(flpFilesToChart(files, "hard", 0, 2, all, err, &appended) && appended);  // one after another: 4.8 s each
+        SCHECK(all.notes.size() == 15 && !all.notes.empty() && std::fabs(all.notes.back().time - (3200 + 2 * 4800)) < 1e-6);
+        SCHECK(all.sections.size() >= 9 && !all.sections[0].mustHit && all.sections[1].mustHit);
+        SCHECK(!flpFilesToChart({str(dir / "missing.flp")}, "", 0, 0, all, err) && !err.empty());
+        fs::remove_all(dir);
+    }
+
+    // MIDI, SNIFF's own input (and what FL Studio Mobile's .flm songs export):
+    // the same lanes, holds and tempo as a pattern.
+    {
+        auto vlq = [](std::string& o, uint32_t v) {
+            char tmp[5];
+            int k = 0;
+            tmp[k++] = char(v & 0x7F);
+            while (v >>= 7) tmp[k++] = char(0x80 | (v & 0x7F));
+            while (k) o += tmp[--k];
+        };
+        std::string trk;
+        vlq(trk, 0); trk += "\xFF\x51\x03"; trk += char(0x06); trk += char(0x1A); trk += char(0x80);  // 400,000 us: 150 BPM
+        vlq(trk, 0); trk += "\x90"; trk += char(48); trk += char(100);   // C3: the player's left
+        vlq(trk, 24); trk += char(48); trk += char(0);                   // running status, velocity 0: off
+        vlq(trk, 72); trk += "\x90"; trk += char(60); trk += char(100);   // C4 at a beat: the opponent's left
+        vlq(trk, 24); trk += "\x80"; trk += char(60); trk += char(64);
+        vlq(trk, 72); trk += "\x90"; trk += char(51); trk += char(100);   // D#3 at two beats, a beat long: a hold
+        vlq(trk, 96); trk += "\x80"; trk += char(51); trk += char(64);
+        vlq(trk, 0); trk += "\xFF\x2F"; trk += char(0);
+        std::string mid = std::string("MThd\0\0\0\x06\0\x01\0\x01\0", 13) + char(96);
+        mid += "MTrk";
+        for (int sh = 24; sh >= 0; sh -= 8) mid += char((trk.size() >> sh) & 0xFF);
+        mid += trk;
+        FlpProject mp;
+        SCHECK(readMidi(mid, mp, err) && mp.ppqn == 96 && std::fabs(mp.bpm - 150) < 1e-9 && mp.patterns.size() == 1 &&
+               mp.patterns[0].notes.size() == 3);
+        Chart mc;
+        SCHECK(flpToChart(mp, 1, mc, err) && mc.notes.size() == 3);
+        if (mc.notes.size() == 3) {
+            SCHECK(mc.notes[0].side == 1 && mc.notes[0].lane == 0 && std::fabs(mc.notes[0].time) < 1e-6);
+            SCHECK(mc.notes[1].side == 0 && mc.notes[1].lane == 0 && std::fabs(mc.notes[1].time - 400) < 1e-6);
+            SCHECK(mc.notes[2].side == 1 && mc.notes[2].lane == 3 && std::fabs(mc.notes[2].time - 800) < 1e-6 &&
+                   std::fabs(mc.notes[2].length - 300) < 1e-6);
+        }
+        FlpProject notMidi;
+        SCHECK(!readMidi("MThd", notMidi, err));
+        const fs::path md = fs::temp_directory_path() / "gh_midi";
+        fs::remove_all(md);
+        put(md / "song.mid", mid);
+        FlpProject viaFile;
+        std::string mfile;
+        int mpat = 0;
+        SCHECK(readFlpFile(str(md / "song.mid"), viaFile, err) && viaFile.patterns.size() == 1 &&
+               flpChartPath(str(md / "song.mid"), mfile, mpat) && mpat == -1);
+        fs::remove_all(md);
+    }
+
     std::string file;
     int pat = 0;
     SCHECK(flpChartPath("a b/song.flp#2", file, pat) && file == "a b/song.flp" && pat == 2);

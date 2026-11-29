@@ -498,11 +498,12 @@ private:
         if (platform::touchFirst()) {
             platform::resetImport();
             picking_ = 2;
-            platform::pickFiles(std::string(i18n::tr("Choose an FL Studio project")), "*.flp");
+            platform::pickFiles(std::string(i18n::tr("Choose an FL Studio project")), "*.flp;*.fsc");
             return;
         }
-        const auto files = platform::pickFiles(std::string(i18n::tr("Choose the song's FL Studio project")), "*.flp");
-        if (!files.empty()) addFlpFile(files.front());
+        // Several at once (a song split over 1.flp, 2.flp...): every project's channels.
+        for (const std::string& f : platform::pickFiles(std::string(i18n::tr("Choose the song's FL Studio project")), "*.flp;*.fsc"))
+            addFlpFile(f);
     }
     void pollPick() {
         if (!picking_) return;
@@ -515,7 +516,8 @@ private:
         if (st != platform::Import::Done) return;
         const auto files = platform::pickedFiles();
         if (kind == 1) addAudioFiles(files);
-        else if (!files.empty()) addFlpFile(files.front());
+        else
+            for (const std::string& f : files) addFlpFile(f);
     }
     void addAudioFiles(const std::vector<std::string>& files) {
         int added = 0;

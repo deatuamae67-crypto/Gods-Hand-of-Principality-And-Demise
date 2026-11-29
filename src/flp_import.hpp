@@ -70,6 +70,10 @@ struct FlpProject {
 std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel);
 
 bool readFlp(std::string_view bytes, FlpProject& out, std::string& err);
+// A MIDI file (SNIFF's own input, and what FL Studio Mobile exports from its
+// .flm songs) as a project of one pattern: every track's notes, the first tempo.
+// readFlpFile takes either, by what the file holds.
+bool readMidi(std::string_view bytes, FlpProject& out, std::string& err);
 // Where a pattern clip starts in its pattern, in ticks, from its playlist
 // record's bytes 24-27 (whole ticks from FL Studio 20, -1 = none; a float before).
 double flpClipOffset(const unsigned char* p);
@@ -85,6 +89,17 @@ std::string flpPatternLabel(const FlpProject& p, int number);
 // SNIFF's conversion of one pattern (-1: the first with chart notes). The
 // project's tempo is used unless `bpm` is given (scores have none: 120).
 bool flpToChart(const FlpProject& p, int pattern, Chart& out, std::string& err, double bpm = 0);
+
+// Several FL Studio files as one chart (issue #36: a chart split over 1.flp,
+// 2.flp, ... 13.flp, dropped at once): each file's pattern named `diff`, else
+// its first with chart notes, the files in their names' order (1, 2, ... 10),
+// put together as the JSON merging puts parts - overlaid (every file the
+// whole song with some of its notes) or one after another (a file starting
+// again from 0 goes where the ones before it end). mode: 0 Auto (told from
+// the files), 1 overlaid, 2 one after another; `appended` says which it was.
+// `bpm`: for files with no tempo of their own (scores).
+bool flpFilesToChart(const std::vector<std::string>& files, const std::string& diff, double bpm, int mode, Chart& out,
+                     std::string& err, bool* appended = nullptr);
 
 // "song.flp#3" names pattern 3 of song.flp (the library lists each pattern
 // with chart notes as a difficulty). Splits it; pattern -1 when none given.
