@@ -656,6 +656,7 @@ static void testDiscord() {
         if (readFrame(activity)) (void)!send(c, ready.data(), ready.size(), 0);
         frames = 2;
         if (readFrame(activity2)) (void)!send(c, ready.data(), ready.size(), 0);
+        frames = 3;  // the second change arrived
         close(c);
     });
     setenv("XDG_RUNTIME_DIR", dir, 1);
@@ -670,7 +671,7 @@ static void testDiscord() {
     const std::clock_t cpu0 = std::clock();
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     const double cpu = double(std::clock() - cpu0) / CLOCKS_PER_SEC;
-    CHECK(frames == 2 && cpu < 0.4);
+    CHECK(frames == 2 && cpu < 0.4);  // not sent yet, and nothing spun
     fake.join();  // and it goes once the four seconds are up
     stop();
     close(srv);

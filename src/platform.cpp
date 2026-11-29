@@ -149,15 +149,20 @@ void onAppCmd(android_app* app, int32_t cmd) {
 
 // Copies one folder of the APK's assets (files only) into dest: a file there
 // of the same size is kept unless `always` (a new version of the game).
-void copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string& dest, bool always) {
+// False when a file could not be copied (it is tried again next time).
+bool copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string& dest, bool always) {
     AAssetDir* d = AAssetManager_openDir(mgr, dir.c_str());
-    if (!d) return;
+    if (!d) return true;  // nothing of it in this APK
+    bool all = true;
     std::error_code ec;
     fs::create_directories(dest, ec);
     while (const char* name = AAssetDir_getNextFileName(d)) {
         const std::string rel = dir + "/" + name;
         AAsset* a = AAssetManager_open(mgr, rel.c_str(), AASSET_MODE_STREAMING);
-        if (!a) continue;
+        if (!a) {
+            all = false;
+            continue;
+        }
         const off_t len = AAsset_getLength(a);
         const std::string out = dest + name;
         std::error_code e2;
@@ -165,18 +170,22 @@ void copyAssetDir(AAssetManager* mgr, const std::string& dir, const std::string&
             AAsset_close(a);
             continue;
         }
+        bool ok = false;
         if (FILE* f = std::fopen((out + ".part").c_str(), "wb")) {
             char buf[1 << 16];
             int n;
-            bool ok = true;
+            ok = true;
             while ((n = AAsset_read(a, buf, sizeof buf)) > 0) ok = ok && std::fwrite(buf, 1, size_t(n), f) == size_t(n);
-            ok = std::fclose(f) == 0 && ok;
+            ok = std::fclose(f) == 0 && ok && n == 0;
             if (ok) fs::rename(out + ".part", out, e2);
-            logInfo("copied " + rel + (ok && !e2 ? "" : " (failed)"));
+            ok = ok && !e2;
+            logInfo("copied " + rel + (ok ? "" : " (failed)"));
         }
+        all = all && ok;
         AAsset_close(a);
     }
     AAssetDir_close(d);
+    return all;
 }
 
 // JNI helpers for the downloader.
@@ -430,10 +439,14 @@ void prepareDataDir(const std::string& base) {
     }
     const bool fresh = had != GH_VERSION;
     AAssetManager* mgr = app->activity->assetManager;
-    copyAssetDir(mgr, "assets/fonts", base + "assets/fonts/", fresh);
-    copyAssetDir(mgr, "assets/lang", base + "assets/lang/", fresh);  // the other languages' tables
-    copyAssetDir(mgr, "songs", base + "songs/", fresh);
-    if (fresh)
+    // The game's own files are copied again; songs/ is the player's too, so a
+    // file there is replaced only when it differs in size (as before).
+    bool copied = copyAssetDir(mgr, "assets/fonts", base + "assets/fonts/", fresh);
+    copied = copyAssetDir(mgr, "assets/lang", base + "assets/lang/", fresh) && copied;  // the other languages' tables
+    copied = copyAssetDir(mgr, "songs", base + "songs/", false) && copied;
+    // The version is noted only once every file is in: what failed (a full
+    // storage) is copied again at the next start.
+    if (fresh && copied)
         if (FILE* f = std::fopen(stamp.c_str(), "wb")) {
             std::fputs(GH_VERSION, f);
             std::fclose(f);

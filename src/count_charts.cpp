@@ -1559,6 +1559,10 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     const auto t0 = std::chrono::steady_clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     std::string err;
+    if (endsWithI(out, kThrExt)) {  // issue #36: threadripper's charts are read, not made - said before any reading
+        std::fprintf(stderr, "%s: God's Hand reads .thr charts but does not make them; write .ghn, .ghc, .ghb or .bin\n", out.c_str());
+        return 1;
+    }
     if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
         std::fprintf(stderr, "%s: an AutoChart chart plays only in God's Hand; it can only be saved as .ghac\n", in.c_str());
         return 1;
@@ -1635,10 +1639,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
                     seconds());
         return 0;
     }
-    if (endsWithI(out, kThrExt))  // issue #36: threadripper's charts are read, not made
-        std::fprintf(stderr, "%s: God's Hand reads .thr charts but does not make them; write .ghn, .ghc, .ghb or .bin\n", out.c_str());
-    else
-        std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb or .bin\n", out.c_str());
+    std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb or .bin\n", out.c_str());
     return 1;
 }
 
