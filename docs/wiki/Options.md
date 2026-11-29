@@ -69,6 +69,8 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
+| Menu style | The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with the menu music of your PulseForge copy) or God's Hand's own. | PulseForge, God's Hand |
+| PulseForge music... | In PulseForge's style the menus play the tracks of your PulseForge copy (its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder beside the game is found by itself. Without one, God's Hand's own music plays. | the tracks found |
 | Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
 | Time bar | The bar at the top of the screen, as in Psych. | Time left, Time elapsed, Song name, Off |
 | Health bar opacity | The health bar and the icons. | 0 to 1 |
