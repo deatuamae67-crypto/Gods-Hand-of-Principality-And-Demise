@@ -883,44 +883,78 @@ public:
         App& a = app();
         const Settings& s = a.settings;
         gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-        gfx::text(FontId::Title, "KEY BINDINGS", 60, 22, 48, kGold, Align::Left, 2.0f);
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = "UP/DOWN row   LEFT/RIGHT keys or lane   ENTER rebind   BACKSPACE default   R all defaults   ESC back";
+        if (forge) {
+            pf::frame("KEY BINDINGS", pf::Surface::Controls, keys, a.now);
+            pf::panel({150, 118, 980, 546});
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            gfx::text(FontId::Title, "KEY BINDINGS", 60, 22, 48, kGold, Align::Left, 2.0f);
+        }
         const bool top = row_ == 0;
-        DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{255, 214, 120, 60} : Color{0, 0, 0, 110});
-        gfx::text(FontId::Title, TextFormat(i18n::trf(keys_ == 1 ? "<   %d KEY   >" : "<   %d KEYS   >"), keys_), 640, 116, 38, top ? kGold : kIvory,
-                  Align::Center, 2.0f);
+        const std::string count = TextFormat(i18n::trf(keys_ == 1 ? "<   %d KEY   >" : "<   %d KEYS   >"), keys_);
+        if (forge) {
+            const Rectangle box{440, 140, 400, 50};
+            DrawRectangleRec(box, top ? fp.selected : fp.header);
+            DrawRectangleLinesEx(box, 1, top ? fp.accent : fade(fp.accent, 0.35f));
+            if (top) DrawRectangleRec({box.x, box.y, 4, box.height}, fp.accent);
+            i18n::Untranslated already;
+            pf::text(count, 640, 157, 2.0f, top ? fp.title : fp.text, Align::Center);
+        } else {
+            DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{255, 214, 120, 60} : Color{0, 0, 0, 110});
+            gfx::text(FontId::Title, count, 640, 116, 38, top ? kGold : kIvory, Align::Center, 2.0f);
+        }
         const auto lanes = s.laneKeys(keys_);
         const auto defaults = Settings::defaultLaneKeys(keys_);
         const float size = std::min(96.0f, laneStep() * 0.9f);
         for (int l = 0; l < keys_; ++l) {
             const Vector2 c = laneCenter(l);
             const bool on = row_ == 1 && l == lane_;
-            if (on) DrawRectangleRounded({c.x - laneStep() * 0.5f + 2, c.y - 70, laneStep() - 4, 190}, 0.2f, 8, Color{255, 214, 120, 50});
+            const Rectangle hl{c.x - laneStep() * 0.5f + 2, c.y - 70, laneStep() - 4, 190};
+            if (on && forge) {
+                DrawRectangleRec(hl, fade(fp.selected, 0.85f));
+                DrawRectangleLinesEx(hl, 1, fp.accent);
+            } else if (on) {
+                DrawRectangleRounded(hl, 0.2f, 8, Color{255, 214, 120, 50});
+            }
             gfx::drawNote(gfx::laneDir(keys_, l), {c.x, c.y}, size, on ? 1.0f : 0.75f);
             const int code = l < int(lanes.size()) && !lanes[size_t(l)].empty() ? lanes[size_t(l)][0] : 0;
             const bool changed = l < int(defaults.size()) && !defaults[size_t(l)].empty() && code != defaults[size_t(l)][0];
             const std::string name = on && waiting_ ? std::string("?") : std::string(code ? keyName(code) : "-");
             const float ts = keys_ > 12 ? 20.0f : keys_ > 8 ? 24.0f : 30.0f;
-            gfx::text(FontId::Ui, name, c.x, c.y + 64, ts, on ? WHITE : (changed ? kGold : kIvory), Align::Center, 1.5f);
+            if (forge) {  // as big as the lane lets it be
+                const float sc = std::clamp((laneStep() - 10) / std::max(8.0f, pf::width(name, 1.0f)), 0.75f, ts / 13.0f);
+                pf::text(name, c.x, c.y + 70, sc, on ? fp.title : (changed ? fp.accent : fp.text), Align::Center);
+            } else {
+                gfx::text(FontId::Ui, name, c.x, c.y + 64, ts, on ? WHITE : (changed ? kGold : kIvory), Align::Center, 1.5f);
+            }
         }
         std::string help = waiting_ ? "Press the key for this lane (ESC: keep the one it has)"
-                                    : "Lanes for charts with this many keys. Gold: a key you chose.";
+                                    : forge ? "Lanes for charts with this many keys. Violet: a key you chose."
+                                            : "Lanes for charts with this many keys. Gold: a key you chose.";
         if (keys_ == 4 && !waiting_) help = "4 keys: also in Options > CONTROLS, with a second key for each lane.";
+        if (forge) {
+            pf::statusBar(help, waiting_ ? fp.accent : pf::kGood);
+            gfx::endCanvas();
+            return;
+        }
         DrawRectangleRec({0, gfx::H - 84, gfx::W, 44}, Color{0, 0, 0, 120});
         gfx::text(FontId::Ui, help, gfx::W / 2, gfx::H - 76, 24, kIvory, Align::Center);
         if (!a.touchMode) {
             DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, "UP/DOWN row   LEFT/RIGHT keys or lane   ENTER rebind   BACKSPACE default   R all defaults   ESC back",
-                      gfx::W / 2, gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
+            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
         }
         gfx::endCanvas();
     }
 
 private:
-    float laneStep() const { return std::min(130.0f, 1180.0f / float(keys_)); }
+    // PulseForge's rails take the sides: the lanes stay inside its panel.
+    float laneStep() const { return pf::on() ? std::min(110.0f, 940.0f / float(keys_)) : std::min(130.0f, 1180.0f / float(keys_)); }
     Vector2 laneCenter(int lane) const {
         const float w = laneStep() * float(keys_);
-        return {640.0f - w * 0.5f + laneStep() * (float(lane) + 0.5f), 330.0f};
+        return {640.0f - w * 0.5f + laneStep() * (float(lane) + 0.5f), pf::on() ? 360.0f : 330.0f};
     }
     void setKey(Settings& s, int lane, int code) {
         if (keys_ == 4) {
@@ -998,18 +1032,26 @@ public:
     void draw() override {
         App& a = app();
         gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5CC8FF, 0);
-        gfx::text(FontId::Title, "CALIBRATE OFFSET", gfx::W / 2, 40, 48, kGold, Align::Center, 2.0f);
-        gfx::text(FontId::Ui,
-                  a.touchMode ? "Tap the screen on every beat you HEAR (not see). Keep going for a few bars."
-                              : "Tap any key on every beat you HEAR (not see). Keep going for a few bars.",
-                  gfx::W / 2, 110, 28, kIvory, Align::Center, 1.5f);
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = a.touchMode ? "APPLY needs 4+ taps" : "ENTER apply (needs 4+ taps)   R reset   ESC cancel";
+        const char* how = a.touchMode ? "Tap the screen on every beat you HEAR (not see). Keep going for a few bars."
+                                      : "Tap any key on every beat you HEAR (not see). Keep going for a few bars.";
+        if (forge) {
+            pf::frame("CALIBRATE OFFSET", pf::Surface::Generic, keys, a.now);
+            pf::text(how, gfx::W / 2, 132, 1.45f, fp.text, Align::Center);
+        } else {
+            drawMenuBackground(a.now, 0x5CC8FF, 0);
+            gfx::text(FontId::Title, "CALIBRATE OFFSET", gfx::W / 2, 40, 48, kGold, Align::Center, 2.0f);
+            gfx::text(FontId::Ui, how, gfx::W / 2, 110, 28, kIvory, Align::Center, 1.5f);
+        }
         // visual metronome, compensated with the current offset
         const double vis = clock_ - a.settings.offsetMs;
         const double frac = std::fmod(vis / 500.0 + 1000.0, 1.0);
         const float pulse = float(std::exp(-frac * 7.0));
-        gfx::glow({640, 330}, 120 + 60 * pulse, fade(kGold, 0.4f + 0.4f * pulse));
-        DrawCircleV({640, 330}, 50 + 14 * pulse, fade(kGold, 0.85f));
+        const Color beat = forge ? fp.accent : kGold;
+        gfx::glow({640, 330}, 120 + 60 * pulse, fade(beat, 0.4f + 0.4f * pulse));
+        DrawCircleV({640, 330}, 50 + 14 * pulse, fade(beat, 0.85f));
         gfx::drawReceptor(gfx::kDown, {640, 520}, 90, WHITE);
         for (int k = -1; k < 6; ++k) {
             const double beatT = (std::floor(vis / 500.0) + k) * 500.0;
@@ -1024,12 +1066,19 @@ public:
             sd = std::sqrt(sd / double(taps_.size()));
             res = TextFormat(i18n::trf("Average: %+.0f ms    Spread: %.0f ms    Taps: %d"), m, sd, int(taps_.size()));
         }
+        const std::string now = TextFormat(i18n::trf("Current offset: %+d ms"), int(a.settings.offsetMs));
+        if (forge) {
+            i18n::Untranslated already;
+            pf::text(res, gfx::W / 2, 412, 2.0f, fp.title, Align::Center);
+            pf::text(now, gfx::W / 2, 452, 1.3f, fp.muted, Align::Center);
+            if (a.touchMode) pf::statusBar(keys, pf::kGood);  // the buttons say the rest
+            gfx::endCanvas();
+            return;
+        }
         gfx::text(FontId::Ui, res, gfx::W / 2, 410, 34, WHITE, Align::Center, 1.5f);
-        gfx::text(FontId::Ui, TextFormat(i18n::trf("Current offset: %+d ms"), int(a.settings.offsetMs)), gfx::W / 2, 450, 24,
-                  fade(kIvory, 0.7f), Align::Center);
+        gfx::text(FontId::Ui, now, gfx::W / 2, 450, 24, fade(kIvory, 0.7f), Align::Center);
         DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-        gfx::text(FontId::Ui, a.touchMode ? "APPLY needs 4+ taps" : "ENTER apply (needs 4+ taps)   R reset   ESC cancel", gfx::W / 2,
-                  gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
+        gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
         gfx::endCanvas();
     }
 
@@ -1103,14 +1152,28 @@ public:
         App& a = app();
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
-        gfx::text(FontId::Title, "NOTE COLORS", 60, 22, 48, kGold, Align::Left, 2.0f);
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
+        // A label in the screen's letters: PulseForge's 8 x 8 ones, or God's Hand's.
+        auto label = [&](std::string_view t, float x, float y, float size, Color c, Align al, float spacing) {
+            if (forge) pf::sized(t, x, y, size, c, al);
+            else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
+        };
+        const char* keys = "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back";
+        if (forge) {
+            pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
+            gfx::text(FontId::Title, "NOTE COLORS", 60, 22, 48, kGold, Align::Left, 2.0f);
+        }
         static const char* dirs[4] = {"LEFT", "DOWN", "UP", "RIGHT"};
         for (int d = 0; d < 4; ++d) {
             const Rectangle b = noteBox(d);
             const Vector2 c{b.x + b.width * 0.5f, b.y + b.height * 0.5f};
-            if (d == dir_) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
+            if (d == dir_ && forge) DrawRectangleLinesEx(b, 2, gold);
+            else if (d == dir_) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
             ui.beginDir(d);
             const bool drawn = ui.note(d, c, 120, 1, 0);
             ui.endDir();
@@ -1119,7 +1182,7 @@ public:
                 DrawCircleV(c, 44, rgb(a.settings.noteColors[d][0]));
                 DrawCircleV({c.x - 14, c.y - 14}, 10, rgb(a.settings.noteColors[d][1]));
             }
-            gfx::text(FontId::Ui, dirs[d], c.x, b.y + b.height + 6, 20, d == dir_ ? kGold : kIvory, Align::Center, 1.5f);
+            label(dirs[d], c.x, b.y + b.height + 6, 20, d == dir_ ? gold : ivory, Align::Center, 1.5f);
         }
         static const char* channels[3] = {"Main", "Highlight", "Outline"};
         static const char* parts[3] = {"Hue", "Saturation", "Brightness"};
@@ -1128,9 +1191,9 @@ public:
             const int ch = r / 3, part = r % 3;
             if (part == 0) {
                 const uint32_t c = a.settings.noteColors[dir_][ch];
-                gfx::text(FontId::Ui, channels[ch], 120, b.y - 4, 24, kIvory, Align::Left, 1.5f);
+                label(channels[ch], 120, b.y - 4, 24, ivory, Align::Left, 1.5f);
                 DrawRectangleRounded({120, b.y + 26, 120, 40}, 0.3f, 6, rgb(c));
-                gfx::text(FontId::Ui, TextFormat("#%06X", unsigned(c)), 180, b.y + 72, 16, kIvory, Align::Center, 1.0f);
+                label(TextFormat("#%06X", unsigned(c)), 180, b.y + 72, 16, ivory, Align::Center, 1.0f);
             }
             // The bar shows what each value would give.
             const Vector3 h = {hsv_[dir_][ch][0], hsv_[dir_][ch][1], hsv_[dir_][ch][2]};
@@ -1143,14 +1206,13 @@ public:
                 DrawRectangleRec({b.x + b.width * i / 48.0f, b.y, b.width / 48.0f + 1, b.height}, ColorFromHSV(q.x, q.y, q.z));
             }
             const float v = part == 0 ? h.x / 360.0f : part == 1 ? h.y : h.z;
-            DrawRectangleLinesEx(b, r == row_ ? 2.5f : 1.0f, r == row_ ? kGold : fade(kIvory, 0.5f));
+            DrawRectangleLinesEx(b, r == row_ ? 2.5f : 1.0f, r == row_ ? gold : fade(ivory, 0.5f));
             DrawRectangleRec({b.x + b.width * v - 3, b.y - 5, 6, b.height + 10}, WHITE);
-            gfx::text(FontId::Ui, parts[part], b.x - 14, b.y - 1, 18, r == row_ ? kGold : fade(kIvory, 0.8f), Align::Right, 1.0f);
+            label(parts[part], b.x - 14, b.y - 1, 18, r == row_ ? gold : fade(ivory, 0.8f), Align::Right, 1.0f);
         }
-        if (!a.touchMode) {
+        if (!a.touchMode && !forge) {
             DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back", gfx::W / 2,
-                      gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
+            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
         }
         gfx::endCanvas();
     }
@@ -1164,8 +1226,9 @@ private:
         const Vector3 v = ColorToHSV(rgb(c));
         return {v.x, v.y, v.z};
     }
-    Rectangle noteBox(int d) const { return {300.0f + d * 180.0f, 90, 150, 150}; }
-    Rectangle bar(int r) const { return {470, 300.0f + (r / 3) * 120.0f + (r % 3) * 34.0f, 640, 22}; }
+    static float below() { return pf::on() ? 28.0f : 0.0f; }  // under PulseForge's header band
+    Rectangle noteBox(int d) const { return {300.0f + d * 180.0f, 90 + below(), 150, 150}; }
+    Rectangle bar(int r) const { return {470, 300.0f + below() + (r / 3) * 120.0f + (r % 3) * 34.0f, 640, 22}; }
     void apply() {
         Settings& s = app().settings;
         for (int k = 0; k < 3; ++k) {
@@ -1248,10 +1311,21 @@ public:
         App& a = app();
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.3f));
-        gfx::text(FontId::Title, "NOTE SKIN", 60, 22, 48, kGold, Align::Left, 2.0f);
-        gfx::text(FontId::Ui, TextFormat(i18n::trf("%d to choose from"), rows()), 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
+        const char* keys = "UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back";
+        const std::string choose = TextFormat(i18n::trf("%d to choose from"), rows());
+        if (forge) {
+            pf::frame("NOTE SKIN", pf::Surface::Generic, keys, a.now);
+            i18n::Untranslated already;
+            pf::statusBar(choose, pf::kGood);
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.3f));
+            gfx::text(FontId::Title, "NOTE SKIN", 60, 22, 48, kGold, Align::Left, 2.0f);
+            gfx::text(FontId::Ui, choose, 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
+        }
 
         // The names.
         const float top = listTop(), bottom = listBottom(), mid = (top + bottom) * 0.5f - 22;
@@ -1260,15 +1334,29 @@ public:
             if (b.y < top - 4 || b.y + b.height > bottom + 4) continue;
             const bool on = i == sel_;
             const float alpha = saturate(1.0f - std::fabs(b.y - mid) / (bottom - top) * 1.2f) * 0.7f + 0.3f;
-            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{255, 214, 120, 46});
             const std::string name = i == 0 ? std::string(i18n::tr("Default")) : skins_[size_t(i - 1)];
+            if (forge) {  // PulseForge's lit row
+                if (on) {
+                    DrawRectangleRec(b, fp.selected);
+                    DrawRectangleLinesEx(b, 1, fp.accent);
+                    DrawRectangleRec({b.x, b.y, 4, b.height}, fp.accent);
+                }
+                i18n::Untranslated already;
+                pf::text(pf::fit((on ? "> " : "  ") + name, 1.6f, b.width - 24), b.x + 16, b.y + 15, 1.6f, fade(on ? fp.title : fp.text, alpha));
+                continue;
+            }
+            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{255, 214, 120, 46});
             gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
         }
 
         // The preview: the skin as a song shows it.
         const Rectangle p = panel();
-        DrawRectangleRounded(p, 0.06f, 8, Color{8, 14, 34, 170});
-        DrawRectangleRoundedLinesEx(p, 0.06f, 8, 2, fade(kGold, 0.5f));
+        if (forge) {
+            pf::panel(p);
+        } else {
+            DrawRectangleRounded(p, 0.06f, 8, Color{8, 14, 34, 170});
+            DrawRectangleRoundedLinesEx(p, 0.06f, 8, 2, fade(kGold, 0.5f));
+        }
         const bool skinOn = ui.active();
         const float size = 104, gap = 120;
         const float strumY = p.y + 80, fadeY = p.y + p.height - 20;
@@ -1340,19 +1428,28 @@ public:
         }
         if (!about.empty()) {
             const Rectangle box{p.x + 30, p.y + p.height * 0.5f - 70, p.width - 60, 140};
-            DrawRectangleRounded(box, 0.2f, 8, Color{0, 0, 0, 200});
-            gfx::text(FontId::Ui, about, box.x + box.width * 0.5f, box.y + 18, 30, kGold, Align::Center, 1.5f);
-            float y = box.y + 62;
-            for (const std::string& line : wrapWidth(FontId::Ui, why, 22, box.width - 40)) {
-                gfx::text(FontId::Ui, line, box.x + box.width * 0.5f, y, 22, kIvory, Align::Center);
-                y += 26;
+            if (forge) {
+                DrawRectangleRec(box, fp.header);
+                DrawRectangleLinesEx(box, 1, fp.accent);
+                pf::text(about, box.x + box.width * 0.5f, box.y + 22, 1.6f, gold, Align::Center);
+                const std::vector<std::string> lines = pf::wrap(why, 1.15f, box.width - 40);
+                i18n::Untranslated already;
+                for (size_t k = 0; k < lines.size() && k < 5; ++k)
+                    pf::text(lines[k], box.x + box.width * 0.5f, box.y + 62 + 16.0f * float(k), 1.15f, ivory, Align::Center);
+            } else {
+                DrawRectangleRounded(box, 0.2f, 8, Color{0, 0, 0, 200});
+                gfx::text(FontId::Ui, about, box.x + box.width * 0.5f, box.y + 18, 30, kGold, Align::Center, 1.5f);
+                float y = box.y + 62;
+                for (const std::string& line : wrapWidth(FontId::Ui, why, 22, box.width - 40)) {
+                    gfx::text(FontId::Ui, line, box.x + box.width * 0.5f, y, 22, kIvory, Align::Center);
+                    y += 26;
+                }
             }
         }
 
-        if (!a.touchMode) {
+        if (!a.touchMode && !forge) {
             DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, "UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back", gfx::W / 2,
-                      gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
+            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 22, Color{220, 214, 235, 255}, Align::Center);
         }
         gfx::endCanvas();
     }
@@ -1396,13 +1493,16 @@ private:
         a.saveSettings();  // kept even if the game is closed on this screen
     }
     // Touchscreens: the arrows and OK/BACK buttons cover the bottom corners.
-    float listTop() const { return 120; }
-    float listBottom() const { return app().touchMode ? 390.0f : 640.0f; }
+    float listTop() const { return pf::on() ? 128.0f : 120.0f; }
+    float listBottom() const { return app().touchMode ? 390.0f : pf::on() ? 650.0f : 640.0f; }
     Rectangle rowBox(int i) const {
         const float mid = (listTop() + listBottom()) * 0.5f - 22;
         return {50, mid + (float(i) - anim_) * 48, 470, 44};
     }
-    Rectangle panel() const { return {560, 100, 660, app().touchMode ? 420.0f : 540.0f}; }
+    Rectangle panel() const {
+        if (pf::on()) return {560, 124, 660, app().touchMode ? 396.0f : 536.0f};
+        return {560, 100, 660, app().touchMode ? 420.0f : 540.0f};
+    }
 };
 
 std::unique_ptr<State> makeNoteSkins() { return std::make_unique<NoteSkinState>(); }

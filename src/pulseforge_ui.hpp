@@ -62,12 +62,19 @@ int list(int count, const RowText& row, int chosen, Rectangle area, float rowH, 
 struct Row {
     std::string text, value;
     bool header = false;
+    Color valueColor{0, 0, 0, 0};  // the value's own colour (alpha 0: the row's)
 };
 using RowFn = std::function<Row(int)>;
 int rows(int count, const RowFn& row, int chosen, Rectangle area, float rowH, float scale, double now, Color accent = kAccent,
          float fadeOthers = 1.0f, bool flash = false);
 int list(const std::vector<std::string>& rows, int chosen, Rectangle area, float rowH, float scale, double now,
          Color accent = kAccent, float fadeOthers = 1.0f, bool flash = false);
+// A screen's frame: background, the rails (none for Surface::Generic), the
+// title, the keys (not on a touchscreen) and the volume.
+void frame(std::string_view title, Surface s, std::string_view keys, double now, Color accent = kAccent);
+// Text that God's Hand's look writes `uiSize` high, in the 8 x 8 letters at
+// about the same width.
+void sized(std::string_view s, float x, float y, float uiSize, Color c, gfx::Align a = gfx::Align::Left);
 // `s` cut to `maxWidth` at `scale` (an ellipsis where it was cut).
 std::string fit(std::string_view s, float scale, float maxWidth);
 void statusBar(std::string_view s, Color c, Color accent = kAccent);  // the band along the bottom

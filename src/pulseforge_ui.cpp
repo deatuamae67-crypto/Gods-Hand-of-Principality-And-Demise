@@ -159,6 +159,18 @@ void volume(Color accent) {
     text(v, gfx::W - 44, 73, 1.15f, palette(accent).accent, gfx::Align::Right);
 }
 
+void frame(std::string_view t, Surface s, std::string_view keys, double now, Color accent) {
+    background(now, accent);
+    surface(s, now, accent);
+    title(t, accent);
+    if (!app().touchMode && !keys.empty()) hint(keys);
+    volume(accent);
+}
+
+void sized(std::string_view s, float x, float y, float uiSize, Color c, gfx::Align a) {
+    text(s, x, y + uiSize * 0.12f, uiSize / 13.0f, c, a);
+}
+
 void panel(Rectangle r, Color accent) {
     const Palette p = palette(accent);
     DrawRectangleRec(r, p.panel);
@@ -207,14 +219,16 @@ int rows(int count, const RowFn& row, int chosen, Rectangle area, float rowH, fl
         if (c.a == 0) continue;
         const float valueW = r.value.empty() ? 0.0f : width(r.value, scale);
         text(fit((on ? "> " : "  ") + r.text, scale, area.width - 100 - (valueW > 0 ? valueW + 30 : 0.0f)), area.x + 60, y, scale, c);
-        if (!r.value.empty()) text(r.value, area.x + area.width - 50, y, scale, on ? p.accent : c, gfx::Align::Right);
+        if (!r.value.empty())
+            text(r.value, area.x + area.width - 50, y, scale, r.valueColor.a ? gfx::fade(r.valueColor, on ? 1.0f : fadeOthers) : on ? p.accent : c,
+                 gfx::Align::Right);
     }
     return first;
 }
 
 int list(int count, const RowText& row, int chosen, Rectangle area, float rowH, float scale, double now, Color accent,
          float fadeOthers, bool flash) {
-    return rows(count, [&](int i) { return Row{row(i), {}, false}; }, chosen, area, rowH, scale, now, accent, fadeOthers, flash);
+    return rows(count, [&](int i) { return Row{row(i), {}, false, {}}; }, chosen, area, rowH, scale, now, accent, fadeOthers, flash);
 }
 
 int list(const std::vector<std::string>& rows, int chosen, Rectangle area, float rowH, float scale, double now, Color accent,
