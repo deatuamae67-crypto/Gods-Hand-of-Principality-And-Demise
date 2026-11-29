@@ -47,7 +47,12 @@ jobs:
           # cards with OpenGL 2.1 only, cross-compiled with MinGW-w64 (issue #36).
           - { os: ubuntu-22.04, name: windows-vista-7-x86, legacy: true }
           - { os: ubuntu-22.04, name: linux-x64 }
+          # Other systems (issue #36): ARM Linux (Raspberry Pi 4/5, ARM
+          # laptops), Windows on ARM, and Intel Macs (built on Apple Silicon).
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: windows-11-arm, name: windows-arm64, cmake: "-A ARM64" }
           - { os: macos-15, name: macos-arm64 }
+          - { os: macos-15, name: macos-x64, cmake: "-DCMAKE_OSX_ARCHITECTURES=x86_64" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,14 +69,14 @@ jobs:
             cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DGH_WINDOWS_LEGACY=ON \
               -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF
           else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF ${{ matrix.cmake }}
           fi
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Note renderer assembly (MSVC)
         # The MASM version of the x86-64 routine, checked against the C++ one
         # on Windows itself (the Linux tests check the GCC one).
-        if: runner.os == 'Windows'
+        if: matrix.name == 'windows-x64'
         shell: bash
         run: |
           cmake -S . -B build-raster -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON
@@ -81,7 +86,7 @@ jobs:
         # Every core test on Apple Silicon itself: the NEON note blending,
         # chart scanning and YUV conversion against the plain C++ (Android
         # phones run the same code).
-        if: runner.os == 'macOS'
+        if: matrix.name == 'macos-arm64'
         run: |
           cmake -S . -B build-raster -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build-raster --target gh_tests --parallel
@@ -243,8 +248,11 @@ jobs:
           |---|---|---|
           | `GodsHand-windows-x64.zip` | Windows 10/11 | Extract, run `godshand.exe` |
           | `GodsHand-windows-vista-7-x86.zip` | Windows Vista, 7, 8 and later (32 or 64-bit), older graphics cards (OpenGL 2.1) | Extract, run `godshand.exe` |
+          | `GodsHand-windows-arm64.zip` | Windows 11 on ARM (Snapdragon and other ARM laptops) | Extract, run `godshand.exe` |
           | `GodsHand-linux-x64.zip` | Linux x64 | Extract, run `./godshand` |
+          | `GodsHand-linux-arm64.zip` | Linux on ARM (Raspberry Pi 4/5 with a 64-bit system, ARM laptops) | Extract, run `./godshand` |
           | `GodsHand-macos-arm64.zip` | macOS (Apple Silicon) | Extract; the first time, right-click `godshand` > Open |
+          | `GodsHand-macos-x64.zip` | macOS (Intel Macs) | Extract; the first time, right-click `godshand` > Open |
           | `GodsHand-android.apk` | Android 7+ | Open it on the phone and allow installing from this source |
 
           Mod packs: Freeplay > MOD PACKS in the game, or the [`mods`](https://github.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/tag/mods) release. Not all of the mods are by deatuamae67-crypto: some are, and the others belong to their original creators.

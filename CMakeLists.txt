@@ -154,8 +154,19 @@ add_library(gh_core STATIC
 target_include_directories(gh_core PUBLIC src)
 # The note renderer's inner loop in assembly: x86-64 (SSE2; GAS syntax for
 # GCC and Clang, MASM for MSVC) and ARM64 (NEON; Android, Apple Silicon, ARM
-# Linux). Other processors use the C++ version.
-if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64|X64)$")
+# Linux). Other processors use the C++ version. On macOS the processor is the
+# one built for (an Intel build made on Apple Silicon is x86_64), and a build
+# for both at once uses the C++ version.
+set(GH_TARGET_CPU "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  list(LENGTH CMAKE_OSX_ARCHITECTURES GH_OSX_ARCH_COUNT)
+  if(GH_OSX_ARCH_COUNT EQUAL 1)
+    set(GH_TARGET_CPU "${CMAKE_OSX_ARCHITECTURES}")
+  else()
+    set(GH_TARGET_CPU "universal")
+  endif()
+endif()
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND GH_TARGET_CPU MATCHES "^(x86_64|AMD64|amd64|x64|X64)$")
   if(MSVC)
     enable_language(ASM_MASM)
     target_sources(gh_core PRIVATE src/asm/blend_x64.asm)
@@ -165,7 +176,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD6
   endif()
   target_compile_definitions(gh_core PRIVATE GH_X86_ASM=1)
   message(STATUS "Note renderer: x86-64 assembly")
-elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aarch64|arm64|ARM64)$")
   enable_language(ASM)
   target_sources(gh_core PRIVATE src/asm/blend_arm64.S)
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
