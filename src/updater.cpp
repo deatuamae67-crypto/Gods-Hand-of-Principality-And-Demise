@@ -91,16 +91,24 @@ size_t writeOut(void* opaque, mz_uint64, const void* buf, size_t n) {
 }  // namespace
 
 std::string assetName() {
+    // Every download of the release, named as the release workflow names them
+    // (the ARM and Intel ones are 2.4.0's: before, they found no update).
 #if defined(__ANDROID__)
     return "GodsHand-android.apk";
 #elif defined(_WIN32) && defined(GH_WINDOWS_LEGACY)
     return "GodsHand-windows-vista-7-x86.zip";
+#elif defined(_WIN64) && (defined(_M_ARM64) || defined(__aarch64__))
+    return "GodsHand-windows-arm64.zip";
 #elif defined(_WIN64)
     return "GodsHand-windows-x64.zip";
 #elif defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
     return "GodsHand-macos-arm64.zip";
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return "GodsHand-macos-x64.zip";
 #elif defined(__linux__) && defined(__x86_64__)
     return "GodsHand-linux-x64.zip";
+#elif defined(__linux__) && defined(__aarch64__)
+    return "GodsHand-linux-arm64.zip";
 #else
     return "";
 #endif
