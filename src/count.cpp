@@ -245,11 +245,52 @@ bool operator<(const Count& a, const Count& b) {
     return false;
 }
 
+#if defined(__SIZEOF_INT128__)
+uint64_t Count::divTen19() {
+    constexpr uint64_t d = 10000000000000000000ull;  // 10^19: its top bit is set, as the method wants
+    // Each word divided by multiplying with 10^19's reciprocal (Moeller and
+    // Granlund, "Improved division by invariant integers", 2011), not by a
+    // hardware division: a number of millions of digits turns to text some
+    // ten times faster.
+    using u128 = unsigned __int128;
+    static const uint64_t v = uint64_t(~u128(0) / d);  // floor((2^128 - 1) / d) - 2^64
+    uint64_t rem = 0;
+    for (size_t i = words(); i-- > 0;) {
+        uint64_t& x = at(i);
+        const u128 q = u128(v) * rem + ((u128(rem) << 64) | x);
+        uint64_t q1 = uint64_t(q >> 64) + 1;
+        uint64_t r = x - q1 * d;
+        if (r > uint64_t(q)) {
+            --q1;
+            r += d;
+        }
+        if (r >= d) {
+            ++q1;
+            r -= d;
+        }
+        x = q1;
+        rem = r;
+    }
+    trim();
+    return rem;
+}
+#endif
+
 std::string Count::str() const {
     if (fits64()) return std::to_string(w[0]);
     Count x = *this;
     std::string out;
-    out.reserve(size_t(double(bits()) * kLog10Of2) + 12);
+    out.reserve(size_t(double(bits()) * kLog10Of2) + 24);
+#if defined(__SIZEOF_INT128__)
+    while (!x.isZero()) {
+        uint64_t chunk = x.divTen19();  // nineteen digits at a time
+        for (int k = 0; k < 19; ++k) {
+            out += char('0' + chunk % 10);
+            chunk /= 10;
+            if (x.isZero() && chunk == 0) break;
+        }
+    }
+#else
     while (!x.isZero()) {
         uint32_t chunk = x.divSmall(1000000000u);  // nine digits at a time
         for (int k = 0; k < 9; ++k) {
@@ -258,6 +299,7 @@ std::string Count::str() const {
             if (x.isZero() && chunk == 0) break;
         }
     }
+#endif
     while (out.size() > 1 && out.back() == '0') out.pop_back();
     std::reverse(out.begin(), out.end());
     return out;

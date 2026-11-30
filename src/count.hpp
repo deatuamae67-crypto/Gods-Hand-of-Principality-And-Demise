@@ -93,6 +93,9 @@ private:
     }
     uint64_t bitsFrom(size_t pos) const;  // the 64 bits from bit pos up
     void mulAddSmall(uint64_t m, uint64_t a);  // *this = *this * m + a
+#if defined(__SIZEOF_INT128__)
+    uint64_t divTen19();  // /= 10^19, the remainder (str(): 19 digits a pass)
+#endif
 };
 
 // Counts kept once each and found by value: the notes of a chart that count
