@@ -2118,7 +2118,9 @@ void testPulseForgeStyle() {
     v = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
     SCHECK(v.size() == 1 && endsWith(v[0], "d.ogg"));
     SCHECK(findPulseForgeTracks("", str(game) + "/", "", &where).empty() && where.empty());
-    // Settings keep the style and the folder.
+#ifdef GH_AUDIO_TESTS
+    // Settings keep the style and the folder (settings.cpp is linked only
+    // with the game's sources, when raylib is built).
     {
         Settings s;
         s.menuStyle = 1;
@@ -2128,6 +2130,7 @@ void testPulseForgeStyle() {
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
     }
+#endif
     // Every character of the language tables has a letter.
     std::vector<unsigned> have;
     for (const auto& g : pfletters::kFont8x8) have.push_back(g.cp);
