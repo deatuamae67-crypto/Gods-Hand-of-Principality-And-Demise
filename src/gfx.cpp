@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "gfx.hpp"
+#include "platform.hpp"
 #include "keys.hpp"
 
 #include <algorithm>
@@ -17,6 +18,19 @@
 namespace gh::gfx {
 
 namespace {
+
+// Smooth scaling: mipmaps and trilinear filtering. iOS's OpenGL ES 2 makes no
+// mipmaps for sizes that are not powers of two (raylib then falls back to
+// bilinear and leaves a GL error), so those are bilinear from the start there.
+void smoothTexture(Texture2D& t) {
+    const bool pot = t.width > 0 && t.height > 0 && (t.width & (t.width - 1)) == 0 && (t.height & (t.height - 1)) == 0;
+    if (platform::kIOS && !pot) {
+        SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
+        return;
+    }
+    GenTextureMipmaps(&t);
+    SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+}
 #include "font8x8.inc"
 Font g_title{}, g_ui{}, g_pixel{};
 bool g_titleOwned = false, g_uiOwned = false;
@@ -82,8 +96,7 @@ Texture2D makeGlyph(int shape, Color base, bool receptor, int size) {
     }
     Texture2D t = LoadTextureFromImage(img);
     UnloadImage(img);
-    GenTextureMipmaps(&t);
-    SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(t);
     return t;
 }
 
@@ -96,8 +109,7 @@ Font loadFont(const std::string& path, int size, bool& owned) {
     cps.push_back(0x2026);  // ellipsis
     Font f = LoadFontEx(path.c_str(), size, cps.data(), int(cps.size()));
     if (!IsFontValid(f) || f.texture.id == 0) return GetFontDefault();
-    GenTextureMipmaps(&f.texture);
-    SetTextureFilter(f.texture, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(f.texture);
     owned = true;
     return f;
 }
@@ -163,8 +175,7 @@ void init(const std::string& baseDir) {
         for (int x = 192; x < 256; ++x) px[y * 256 + x] = WHITE;
     g_glow = LoadTextureFromImage(gi);
     UnloadImage(gi);
-    GenTextureMipmaps(&g_glow);
-    SetTextureFilter(g_glow, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(g_glow);
     SetShapesTexture(g_glow, {224, 32, 1, 1});  // the middle of the white square (192-255, 0-63)
 
     for (int d = 0; d < 5; ++d) g_note[d] = makeGlyph(d == kCenter ? 1 : 0, dirColor(d), false, 384);

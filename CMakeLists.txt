@@ -396,6 +396,21 @@ if(GH_BUILD_GAME)
       file(WRITE ${gh_sdl} "${gh_src}")
       message(STATUS "Patched raylib's rcore_desktop_sdl.c: the iOS screen in pixels")
     endif()
+    # GetWindowScaleDPI() on SDL2 is always 1 and says so on every call (raylib
+    # calls it for scissors and textures with high DPI on): iOS's screen is in
+    # pixels here, so 1 is right and the warning goes.
+    set(gh_sdl ${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_sdl.c)
+    file(READ ${gh_sdl} gh_src)
+    if(NOT gh_src MATCHES "GhIosDpiScale")
+      set(gh_dpi_warn "    TRACELOG(LOG_WARNING, \"GetWindowScaleDPI() not implemented on target platform\");")
+      string(FIND "${gh_src}" "${gh_dpi_warn}" gh_at)
+      if(gh_at EQUAL -1)
+        message(FATAL_ERROR "Could not patch ${gh_sdl}: no GetWindowScaleDPI warning (raylib 5.5 expected)")
+      endif()
+      string(REPLACE "${gh_dpi_warn}" "    // GhIosDpiScale (God's Hand): iOS's screen is in pixels here, so 1 is right" gh_src "${gh_src}")
+      file(WRITE ${gh_sdl} "${gh_src}")
+      message(STATUS "Patched raylib's rcore_desktop_sdl.c: no DPI warning on iOS")
+    endif()
     # iOS has no framebuffer 0: SDL draws the screen into a framebuffer of its
     # own (SDL_SysWMinfo.info.uikit.framebuffer), which "must be bound when
     # rendering to the screen". rlgl binds 0 after a render texture (the
