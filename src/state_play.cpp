@@ -187,7 +187,7 @@ void PlayState::update(double dt) {
             // WR mode (issues #48 and #51): no chart with note multipliers or
             // compressed spam plays; any other, in any format, does.
             if (prep_.ok && a.settings.wrMode && !req_.preview) {
-                const WrRefusal why = wrModeRefusal(prep_.chart, prep_.chartPath);
+                const WrRefusal why = wrModeRefusal(prep_.chart);
                 if (why != WrRefusal::kWrPlayable) {
                     prep_.ok = false;
                     prep_.error = why == WrRefusal::kMultipliers

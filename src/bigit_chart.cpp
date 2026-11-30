@@ -13,7 +13,11 @@
 //       is 0 - a count chart's cells - each as the varint gap from the last one's index, then its
 //       count as a varint of any length (version 1 is written when no note needs it)
 //   version 3: as 2, and a count of 0 is the same count as the one before (2.3.0 read that 0 as
-//       one note: it turns a 3 away instead); 2 is written when no count repeats the one before
+//       one note: it turns a 3 away instead)
+//   version 4 (2.5.0): as 3, but what a note's stack and big count say is notes listed one by one
+//       (issue #51): the same note again, each one a note of the chart. Versions 2 and 3 held count
+//       charts' cells (notes worth more than one: compressed spam) and are read as such; God's Hand
+//       writes no compressed spam into a .ghb. 1 is written when no note needs the big table, else 4
 //   blocks: u64 kept bytes, u8 how (0 the notes' model, 1 the columns' mixed models), u64 the columns' bytes
 //       (1 only), each; then the blocks (bigits)
 //
@@ -183,7 +187,7 @@ using bigit::Encoder;
 using bigit::kHalf;
 
 constexpr uint32_t kMagic = 0x47424847u;  // "GHBG"
-constexpr uint32_t kVersion = 3;  // 1 and 2 are still read (and written when they hold the chart)
+constexpr uint32_t kVersion = 4;  // 1 to 3 are still read (and 1 written when it holds the chart)
 constexpr uint32_t kBlockNotes = 1u << 19;  // with its model: about 14 MB a block at work
 
 uint64_t zig(int64_t v) { return (uint64_t(v) << 1) ^ uint64_t(v >> 63); }
@@ -961,12 +965,13 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
             switch (Count::readVarint(q, qe, count)) {
                 case Count::Read::Ok: break;
                 case Count::Read::Truncated: err = "damaged bigit chart"; return false;
-                case Count::Read::TooLarge: err = kCountTooLarge; return false;
             }
             if (count.isZero() && prev == UINT32_MAX) { err = "damaged bigit chart"; return false; }
             prev = count.isZero() ? prev : sn->bigValues.intern(count);
             sn->big.push_back({idx, prev});
         }
+        // Versions 2 and 3 held count charts' cells: compressed spam (issue #51).
+        if (h.version < 4 && !sn->big.empty()) sn->compressedSpam = true;
     }
     return true;
 }
@@ -983,6 +988,10 @@ bool isBigitChart(const std::string& path) {
 }
 
 bool writeBigitChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err) {
+    if (sn.compressedSpam) {
+        err = kCompressedSpamRefused;
+        return false;
+    }
     const size_t n = sn.notes.size();
     const uint32_t blocks = uint32_t((n + kBlockNotes - 1) / kBlockNotes);
     const int laneBits = laneBitsFor(sn);
@@ -1012,11 +1021,9 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
     }
     std::string head;
     putU32(head, kMagic);
-    // The lowest version that holds the chart, so older versions of the game
-    // read what they can: 1 with no big table, 2 with no repeated count.
-    uint32_t version = sn.big.empty() ? 1u : 2u;
-    for (size_t i = 1; version == 2 && i < sn.big.size(); ++i)
-        if (sn.big[i].second == sn.big[i - 1].second) version = kVersion;
+    // Version 1 when no note needs the big table, so older versions of the
+    // game read it; else 4 (notes listed one by one past a stack byte).
+    const uint32_t version = sn.big.empty() ? 1u : kVersion;
     putU32(head, version);
     putU64(head, n);
     putU64(head, sn.rawCount);

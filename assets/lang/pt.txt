@@ -687,3 +687,8 @@ ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor  
 ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER jogar   ESQUERDA/DIREITA dificuldade   F procurar   ESC limpar a procura   TAB modificadores   7 editor de charts
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER gravar   ESQUERDA/DIREITA dificuldade   F procurar   TAB modificadores   7 editor de charts   M pacotes de mods   R reprocurar   ESC voltar
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER gravar   ESQUERDA/DIREITA dificuldade   F procurar   ESC limpar a procura   TAB modificadores   7 editor de charts
+This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Este chart tem compressed spam (notas que valem mais de uma), guardado só como .bin do iutk, que falhou: 
+Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Gravado como .bin do iutk (este chart tem compressed spam, que os formatos do God's Hand e o JSON não guardam): 
+A JSON writes each of its 	Um JSON escreve cada uma das suas 
+ notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notas como texto: grava como .ghc ou .ghn (separador Song), que guardam qualquer número
+Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (notas que valem mais de uma): grava-se como .bin do iutk, o seu próprio formato

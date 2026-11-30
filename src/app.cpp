@@ -336,7 +336,7 @@ int App::run(int argc, char** argv) {
             maxNotes.toMs = std::atof(next());
             if (i + 1 < argc && argv[i + 1][0] != '-') maxNotes.bpm = std::atof(next());
             if (i + 1 < argc && argv[i + 1][0] != '-') maxNotes.title = next();
-        }
+        } else if (!std::strcmp(a, "--notes")) maxNotesTotal = next();  // --max-notes' total: digits or 2^N-1, 10^100...
         else if (!std::strcmp(a, "--merge")) {
             mergeOut = next();
             while (i + 1 < argc && argv[i + 1][0] != '-') mergeParts.push_back(argv[++i]);
@@ -358,7 +358,14 @@ int App::run(int argc, char** argv) {
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
-    if (!maxNotesOut.empty()) return makeMaxNotesChartFile(maxNotesOut, maxNotes);  // --max-notes <out> <from> <to> [bpm] [title]
+    if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
+        if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
+            std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
+                         maxNotesTotal.c_str());
+            return 2;
+        }
+        return makeMaxNotesChartFile(maxNotesOut, maxNotes);
+    }
     if (!mergeOut.empty()) return mergeChartFiles(mergeOut, mergeParts, mergeMode);  // --merge <out> <parts...>
     if (listSongs) {
         // Prints what the song library finds (no window): --list-songs [--base dir]

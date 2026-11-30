@@ -682,3 +682,8 @@ ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor  
 ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
+Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den die Formate von God's Hand und JSON nicht aufnehmen): 
+A JSON writes each of its 	Ein JSON schreibt jede seiner 
+ notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 Noten als Text: als .ghc oder .ghn speichern (Reiter Song), die jede Anzahl aufnehmen
+Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format

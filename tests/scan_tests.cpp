@@ -34,7 +34,6 @@
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
 #include "forge_music.hpp"
-#include "thr_writer.hpp"  // the tests' own: the game no longer makes .thr charts
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -1196,6 +1195,9 @@ void testIutkCharts() {
                c.countOf(c.notes[0]) == Count(2));
         SCHECK(c.notes.size() == 3 && c.notes[1].side == 0 && c.notes[1].lane == 1 && c.notes[2].lane == 3 && c.keys == 4 &&
                c.bpmAt(0) == 120);
+        // Each note listed: the game stacks them, no compressed spam (issue #51).
+        SCHECK(!c.compressedSpam && wrModeRefusal(c) == WrRefusal::kWrPlayable);
+        SCHECK(convertChartFile(str(base / "v2.bin"), str(base / "v2.ghn")) == 0);
     }
     // Version 3 (what iutk's converter writes), through the game's writer:
     // 64-bit counts, a stack of ten billion notes among them.
@@ -1220,6 +1222,44 @@ void testIutkCharts() {
     SCHECK(v3.notes.size() == 4 && v3.playerNotes == Count(10000000007ull) && v3.opponentNotes == Count(4));
     SCHECK(v3.notes.size() == 4 && v3.notes[0].time == -40 && v3.countOf(v3.notes[2]) == Count(10000000000ull) &&
            v3.notes[2].lane == 2);
+    // Its counts are compressed spam (issue #51): a note worth ten billion.
+    // WR mode turns it away, and God's Hand's formats and .thr, which list
+    // every note, do not take it: it stays an iutk .bin.
+    SCHECK(v3.compressedSpam && wrModeRefusal(v3) == WrRefusal::kCompressedSpam);
+    for (const char* ext : {".ghn", ".ghc", ".ghb", ".thr"}) {
+        const fs::path out = base / (std::string("spam") + ext);
+        SCHECK(convertChartFile(str(base / "Chart.bin"), str(out)) != 0 && !fs::exists(out));
+    }
+    SCHECK(!writeGhn(str(base / "spam2.ghn"), v3, err) && err.find("compressed spam") != std::string::npos &&
+           !fs::exists(base / "spam2.ghn"));
+    {
+        SCHECK(!writeChartAsGhc(str(base / "spam2.ghc"), v3, err) && err.find("compressed spam") != std::string::npos);
+        SCHECK(!writeChartAsGhb(str(base / "spam2.ghb"), v3, err) && err.find("compressed spam") != std::string::npos);
+        SCHECK(!writeThrChart(str(base / "spam2.thr"), v3, err) && err.find("compressed spam") != std::string::npos);
+        SCHECK(!fs::exists(base / "spam2.ghc") && !fs::exists(base / "spam2.ghb") && !fs::exists(base / "spam2.thr"));
+    }
+    SCHECK(convertChartFile(str(base / "Chart.bin"), str(base / "again.bin")) == 0);
+    // The chart editor's preview keeps it compressed spam: a .ghn 2, read as
+    // such (never a .ghn 3 that WR mode would take).
+    {
+        Chart pv;
+        SCHECK(writeGhnPreview(str(base / "preview.ghn"), v3, err) && loadChartFile(str(base / "preview.ghn"), "Normal", pv, err) &&
+               pv.compressedSpam && pv.playerNotes == v3.playerNotes && wrModeRefusal(pv) == WrRefusal::kCompressedSpam);
+        SCHECK(convertChartFile(str(base / "preview.ghn"), str(base / "pv.ghc")) != 0 && !fs::exists(base / "pv.ghc"));
+    }
+    Chart again;
+    SCHECK(loadChartFile(str(base / "again.bin"), "Normal", again, err) && again.playerNotes == v3.playerNotes && again.compressedSpam);
+    // Counts of one only: notes listed, which every format takes.
+    {
+        Chart ones = src;
+        for (Note& n : ones.notes) ones.setCount(n, Count(1));
+        ones.finalize(120);
+        SCHECK(writeFnc1(str(base / "ones.bin"), ones, err));
+        Chart o;
+        SCHECK(loadChartFile(str(base / "ones.bin"), "Normal", o, err) && !o.compressedSpam && o.playerNotes == Count(2));
+        SCHECK(convertChartFile(str(base / "ones.bin"), str(base / "ones.ghn")) == 0 &&
+               convertChartFile(str(base / "ones.bin"), str(base / "ones.thr")) == 0);
+    }
     // A total that does not add up is refused.
     {
         std::ifstream in(base / "Chart.bin", std::ios::binary);
@@ -1437,6 +1477,27 @@ void testGhnCharts() {
                a.type == b.type && (a.flags & ~kFlagBigCount) == (b.flags & ~kFlagBigCount) && c.countOf(a) == r.countOf(b));
     }
     SCHECK(r.playerNotes == huge + Count(4) && r.playerNotes.str() == "1606938044258990275541962092341162602522202993782792835301380");
+    // A .ghn of 2.5.0 (version 3) lists every note: a note's count is that
+    // many notes one after the other, not compressed spam (issue #51).
+    SCHECK(!r.compressedSpam && wrModeRefusal(r) == WrRefusal::kWrPlayable);
+    {
+        // The same file as a .ghn of before 2.5.0 (version 2, laid out the
+        // same): its counts were a count chart's cells - compressed spam, which
+        // WR mode and God's Hand's own formats turn away.
+        std::ifstream in(base / "song.ghn", std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        SCHECK(bytes.size() > 128 && uint8_t(bytes[4]) == 3);
+        bytes[4] = char(2);
+        bytes.replace(60, 4, iutk::le32(raidw::crc(bytes.substr(0, 60))));
+        put(base / "old.ghn", bytes);
+        Chart old;
+        SCHECK(loadChartFile(str(base / "old.ghn"), "Insane", old, err) && old.playerNotes == c.playerNotes && old.compressedSpam &&
+               wrModeRefusal(old) == WrRefusal::kCompressedSpam);
+        for (const char* ext : {".ghn", ".ghc", ".ghb", ".thr"}) {
+            const fs::path out = base / (std::string("old-out") + ext);
+            SCHECK(convertChartFile(str(base / "old.ghn"), str(out)) != 0 && !fs::exists(out));
+        }
+    }
     // Damage is found: a block's checksum, a total that does not add up.
     {
         std::ifstream in(base / "song.ghn", std::ios::binary);
@@ -1465,6 +1526,17 @@ void testGhnCharts() {
     bool same = sr.notes.size() == spam.notes.size();
     for (size_t i = 0; same && i < sr.notes.size(); i += 997) same = std::fabs(sr.notes[i].time - spam.notes[i].time) < 1e-6 && sr.notes[i].lane == spam.notes[i].lane;
     SCHECK(same);
+    {
+        // A .ghn of before 2.5.0 whose notes each count one: notes listed,
+        // as ever.
+        std::ifstream in(base / "spam.ghn", std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        bytes[4] = char(2);
+        bytes.replace(60, 4, iutk::le32(raidw::crc(bytes.substr(0, 60))));
+        put(base / "old-spam.ghn", bytes);
+        Chart os;
+        SCHECK(loadChartFile(str(base / "old-spam.ghn"), "Normal", os, err) && os.notes.size() == spam.notes.size() && !os.compressedSpam);
+    }
     // A trillion notes a nanosecond apart, as one repeat: they load as a note
     // a millisecond (each counting a million), every one of them counted.
     {
@@ -1487,6 +1559,8 @@ void testGhnCharts() {
         SCHECK(loadChartFile(str(base / "trillion.ghn"), "Normal", t, err));
         SCHECK(t.notes.size() == 1000000 && t.playerNotes == Count(1000000000001ull) && t.rawNoteCount == Count(1000000000001ull));
         SCHECK(t.notes.size() == 1000000 && t.countOf(t.notes[1]) == Count(1000000) && t.notes.back().time == 999999);
+        // Repeated notes, each one listed (the game stacks them): no compressed spam.
+        SCHECK(!t.compressedSpam);
         // A total that does not match what the notes add up to is refused.
         std::string wrong = meta;
         wrong.replace(wrong.find("1000000000001"), 13, "1000000000002");
@@ -1594,8 +1668,9 @@ void testGhnCharts() {
                 same = wg.notes[i].side == wide.notes[i].side && wg.notes[i].lane == wide.notes[i].lane;
             SCHECK(same);
         }
-        // Counts of any size: .ghc 4 and .ghb 2 keep each note's count
-        // (2^200 notes at 10 s here), so both sides come back exactly.
+        // Runs of any size: .ghc 6 and .ghb 4 keep each note's run of notes
+        // listed one by one (2^200 of them at 10 s here), so both sides come
+        // back exactly.
         for (const char* ext : {".ghc", ".ghb"}) {
             const std::string hp = str(base / (std::string("huge") + ext));
             SCHECK(convertChartFile(str(base / "song.ghn"), hp) == 0);
@@ -1609,9 +1684,9 @@ void testGhnCharts() {
             Chart hn;
             SCHECK(loadChartFile(hp + ".ghn", "Normal", hn, err) && hn.playerNotes == c.playerNotes && hn.opponentNotes == c.opponentNotes);
         }
-        // Only a chart with a count past a stack's 255 needs the new
-        // versions; the others are still written as .ghc 3 and .ghb 1, which
-        // older versions of the game read.
+        // Only a chart with a run past a stack's 255 needs the new versions;
+        // the others are still written as .ghc 3 and .ghb 1, which older
+        // versions of the game read.
         auto fileVersion = [](const fs::path& p) -> uint32_t {
             std::ifstream f(p, std::ios::binary);
             unsigned char h[8] = {};
@@ -1620,7 +1695,24 @@ void testGhnCharts() {
         };
         SCHECK(convertChartFile(str(base / "wide0.ghn"), str(base / "wide0.ghb")) == 0);
         SCHECK(fileVersion(base / "wide0.ghc") == 3 && fileVersion(base / "wide0.ghb") == 1);
-        SCHECK(fileVersion(base / "small.ghc") == 4 && fileVersion(base / "huge.ghb") == 2);
+        SCHECK(fileVersion(base / "small.ghc") == 6 && fileVersion(base / "huge.ghb") == 4);
+        // The same files as before 2.5.0 (.ghc 5, .ghb 3): count charts'
+        // cells, compressed spam (issue #51), which no writer of God's Hand's
+        // formats takes.
+        const std::pair<const char*, int> olds[] = {{"huge.ghc", 5}, {"huge.ghb", 3}};
+        for (const auto& [name, was] : olds) {
+            std::ifstream in(base / name, std::ios::binary);
+            std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            bytes[4] = char(was);
+            const fs::path old = base / (std::string("old-") + name);
+            put(old, bytes);
+            Chart o;
+            SCHECK(loadChartFile(str(old), "Normal", o, err) && o.playerNotes == c.playerNotes && o.compressedSpam);
+            SCHECK(convertChartFile(str(old), str(old) + ".ghn") != 0 && !fs::exists(str(old) + ".ghn"));
+        }
+        // .ghc 3 and .ghb 1, with no big table: notes listed, as ever.
+        Chart w0;
+        SCHECK(loadChartFile(str(base / "wide0.ghc"), "Normal", w0, err) && !w0.compressedSpam);
     }
     // Extra keys off: a 7-key count chart plays with 4 keys, as its JSON would.
     {
@@ -1699,8 +1791,10 @@ uint32_t fileVersion(const std::string& path) {
     return uint32_t(h[4]) | uint32_t(h[5]) << 8 | uint32_t(h[6]) << 16 | uint32_t(h[7]) << 24;
 }
 
-// Issue #36's max-notes charts: 2^65,536 - 1 notes, the player's alone, a
-// note a millisecond on each lane, through every format that holds them.
+// Issue #36's max-notes charts: 2^65,536 - 1 notes unless told otherwise
+// (the game's counts have no top), the player's alone, notes listed one after
+// the other on each lane every millisecond, through every format that holds
+// them.
 void testMaxNotesCharts() {
     const fs::path base = fs::temp_directory_path() / "gh_maxnotes";
     fs::remove_all(base);
@@ -1713,11 +1807,12 @@ void testMaxNotesCharts() {
     spec.bpm = 150;
     Chart c;
     SCHECK(makeMaxNotesChart(spec, c, err));
-    SCHECK(c.notes.size() == 40 && c.playerNotes == Count::max() && c.opponentNotes.isZero() && c.keys == 4 && c.title == "Max");
+    SCHECK(c.notes.size() == 40 && c.playerNotes == spec.total && spec.total == Count::allOnes(65536) && c.opponentNotes.isZero() &&
+           c.keys == 4 && c.title == "Max" && !c.compressedSpam);
     SCHECK(c.playerNotes.bits() == 65536 && c.playerNotes.str().size() == 19729);
     // Equal shares, the first cell also counting what is left over (2^65,536 - 1 = 15 mod 40),
     // two counts in all, each kept once.
-    Count share = Count::max();
+    Count share = spec.total;
     const uint32_t rem = share.divSmall(40);
     SCHECK(rem == 15 && c.countOf(c.notes.front()) == share + Count(15) && c.bigCounts.size() == 2);
     bool equal = true;
@@ -1729,35 +1824,51 @@ void testMaxNotesCharts() {
         const std::string out = str(base / (std::string("max") + ext));
         SCHECK(makeMaxNotesChartFile(out, spec) == 0);
         Chart back;
-        SCHECK(loadChartFile(out, "Normal", back, err) && back.playerNotes == Count::max() && back.opponentNotes.isZero() &&
-               back.notes.size() == 40 && back.bigCounts.size() == 2);
-        // One byte for each count like the one before: the 39 cells after the
-        // first take next to nothing, though each counts some 2^65,531.
+        SCHECK(loadChartFile(out, "Normal", back, err) && back.playerNotes == spec.total && back.opponentNotes.isZero() &&
+               back.notes.size() == 40 && back.bigCounts.size() == 2 && !back.compressedSpam);
+        // One byte for each run like the one before: the 39 cells after the
+        // first take next to nothing, though each lists some 2^65,531 notes.
         SCHECK(fs::file_size(out) < 40000);
-        // That byte is new in .ghc 5 and .ghb 3, which 2.3.0 turns away (it
-        // read the 0 as one note).
-        if (std::string(ext) != ".ghn") SCHECK(fileVersion(out) == (std::string(ext) == ".ghc" ? 5u : 3u));
+        // Notes listed one by one: .ghc 6 and .ghb 4 (2.5.0).
+        if (std::string(ext) != ".ghn") SCHECK(fileVersion(out) == (std::string(ext) == ".ghc" ? 6u : 4u));
     }
-    // The formats of 64-bit counts at most say so, and write nothing.
+    // The formats of 64-bit counts at most say so, and write nothing (a .thr
+    // numbers its notes in 64-bit floating point: 2^53 at most).
     SCHECK(makeMaxNotesChartFile(str(base / "max.bin"), spec) != 0 && !fs::exists(base / "max.bin"));
     SCHECK(convertChartFile(str(base / "max.ghn"), str(base / "max2.bin")) != 0);
     SCHECK(convertChartFile(str(base / "max.ghn"), str(base / "max2.thr")) != 0 && !fs::exists(base / "max2.thr"));
+    // Any number at all: 2^200,000 + 12,345 notes.
+    {
+        MaxNotesSpec more = spec;
+        more.total = Count::allOnes(200000) + Count(12346);
+        Chart m;
+        SCHECK(makeMaxNotesChart(more, m, err) && m.playerNotes == more.total && m.playerNotes.bits() == 200001);
+        for (const char* ext : {".ghn", ".ghc", ".ghb"}) {
+            const std::string out = str(base / (std::string("more") + ext));
+            SCHECK(makeMaxNotesChartFile(out, more) == 0);
+            Chart back;
+            SCHECK(loadChartFile(out, "Normal", back, err) && back.playerNotes == more.total && back.notes.size() == 40);
+        }
+        // Fewer notes than cells: refused, not rounded up.
+        more.total = Count(39);
+        SCHECK(!makeMaxNotesChart(more, m, err) && !err.empty());
+    }
     spec.toMs = 10;  // before it starts
     SCHECK(!makeMaxNotesChart(spec, c, err) && !err.empty());
-    // A count past 2^65,536 - 1 in a .ghc's table is refused, as .ghn refuses
-    // one, not read as no count: 2^65,536 written over 2^65,536 - 1 (9,363 bytes each).
+    // A run past 2^65,536 - 1 in a .ghc's table is read as it is (there is no
+    // top): 2^65,536 written over 2^65,536 - 1 (9,363 bytes each).
     {
         Chart one;
         Note n;
         n.time = 100;
         n.side = 1;
         one.notes.push_back(n);
-        one.setCount(one.notes.back(), Count::max());
+        one.setCount(one.notes.back(), Count::allOnes(65536));
         one.finalize(120);
         SCHECK(writeChartAsGhc(str(base / "one.ghc"), one, err));
-        // No count like the one before: the versions 2.3.0 reads.
-        SCHECK(fileVersion(str(base / "one.ghc")) == 4 && writeChartAsGhb(str(base / "one.ghb"), one, err) &&
-               fileVersion(str(base / "one.ghb")) == 2);
+        // A run past a stack byte: .ghc 6 and .ghb 4.
+        SCHECK(fileVersion(str(base / "one.ghc")) == 6 && writeChartAsGhb(str(base / "one.ghb"), one, err) &&
+               fileVersion(str(base / "one.ghb")) == 4);
         std::ifstream in(base / "one.ghc", std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         // The table: u64 1 (notes), u64 9,364 (bytes: an index gap and the count), u64 packed, the packed bytes.
@@ -1789,7 +1900,8 @@ void testMaxNotesCharts() {
             patched += z + bytes.substr(at + 24 + size_t(std::min<uint64_t>(packed, bytes.size() - at - 24)));
             put(base / "past.ghc", patched);
             Chart past;
-            SCHECK(!loadChartFile(str(base / "past.ghc"), "Normal", past, err) && err.find("2^65,536") != std::string::npos);
+            SCHECK(loadChartFile(str(base / "past.ghc"), "Normal", past, err) && past.playerNotes == Count::allOnes(65536) + Count(1) &&
+                   !past.compressedSpam);
         }
     }
     fs::remove_all(base);
@@ -2334,11 +2446,12 @@ void testThrCharts() {
     scanSongsDir(str(base / "songs"), sc);
     const SongEntry* e = byTitle(sc, "Thr Song");
     SCHECK(e && !e->autoChart && e->chartPaths.size() == 1 && endsWith(e->chartPaths[0], ".thr"));
-    // Read into any other format; none is made into a .thr (issue #36: read only).
-    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) != 0 &&
-           !fs::exists(base / "back.thr"));
-    Chart back;
+    // Read into any other format, and made into a .thr again (2.5.0).
+    SCHECK(convertChartFile(str(base / "a.thr"), str(base / "a.ghn")) == 0 && convertChartFile(str(base / "a.ghn"), str(base / "back.thr")) == 0);
+    Chart back, back2;
     SCHECK(loadChartFile(str(base / "a.ghn"), "Normal", back, err) && back.playerNotes == r.playerNotes && back.notes.size() == r.notes.size());
+    SCHECK(loadChartFile(str(base / "back.thr"), "Normal", back2, err) && back2.playerNotes == r.playerNotes &&
+           back2.opponentNotes == r.opponentNotes && back2.notes.size() == r.notes.size() && !back2.compressedSpam);
     fs::remove_all(base);
 }
 

@@ -705,7 +705,7 @@ static void testNoteColors() {
     CHECK(r0 == 0xFF0000 && r1 != r0 && r0b == r0 && r1 <= 0xFFFFFF && nc::of(nc::kRainbow, 1, 0, 0.0, tol, 0) != r0);  // the player's side a little apart
 }
 
-// Note counts of any size (issue #36): exact up to 2^65,536 - 1, never wrapping around.
+// Note counts of any size (issue #36): exact, with no top, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
     a += Count(1);
@@ -713,15 +713,27 @@ static void testCounts() {
     CHECK(a.str() == "18446744073709551616" && a.grouped() == "18,446,744,073,709,551,616");
     Count top;
     const char* kTop = "115792089237316195423570985008687907853269984665640564039457584007913129639935";  // 2^256 - 1
-    CHECK(Count::parse(kTop, top) && !top.isMax() && top.hi.empty() && top.str() == kTop && top.bits() == 256);
+    CHECK(Count::parse(kTop, top) && top.hi.empty() && top.str() == kTop && top.bits() == 256 && top == Count::allOnes(256));
     Count p256;
     CHECK(Count::parse("115792089237316195423570985008687907853269984665640564039457584007913129639936", p256));  // 2^256
     CHECK(p256 == top + Count(1) && p256.hi.size() == 1 && p256.hi[0] == 1 && p256.bits() == 257 && p256 > top);
     CHECK((p256 - Count(1)) == top && (p256 - top) == Count(1) && (p256 - top).hi.empty());
     CHECK(!Count::parse("12a", top) && !Count::parse("", top));
-    // The top: 2^65,536 - 1, 19,729 digits; past it, sums stay there.
-    const Count& mx = Count::max();
-    CHECK(mx.isMax() && mx.bits() == Count::kMaxBits && mx.words() == Count::kMaxWords);
+    // Counts as a person types them: digits with separators, or a power and
+    // what is added or taken away (the chart editor, --max-notes --notes).
+    Count e;
+    CHECK(Count::parseExpr("1,234,567", e) && e == Count(1234567) && Count::parseExpr("1_000 000'000", e) && e == Count(1000000000));
+    CHECK(Count::parseExpr("2^65536-1", e) && e == Count::allOnes(65536) && Count::parseExpr("2^256", e) && e == p256);
+    CHECK(Count::parseExpr("10^100", e) && e.str() == "1" + std::string(100, '0') && Count::parseExpr("10^3+7", e) && e == Count(1007));
+    CHECK(Count::parseExpr("3^40", e) && e.str() == "12157665459056928801" && Count::parseExpr("1^999", e) && e == Count(1) &&
+          Count::parseExpr("0^0", e) && e == Count(1) && Count::parseExpr("0^5", e) && e.isZero());
+    CHECK(Count::parseExpr("16^3", e) && e == Count(4096) && Count::parseExpr("2^1000000", e) && e.bits() == 1000001);
+    CHECK(!Count::parseExpr("2^3-9", e) && !Count::parseExpr("2^", e) && !Count::parseExpr("^5", e) && !Count::parseExpr("x", e) &&
+          !Count::parseExpr("5000000000^2", e) && !Count::parseExpr("2^99999999999999999999", e));
+    CHECK(!Count::parseExpr("3^10000000", e));  // millions of digits by multiplying: refused, never a long wait
+    // No top: 2^65,536 - 1 (the 2.4 charts' count), 19,729 digits, and on past it.
+    const Count mx = Count::allOnes(65536);
+    CHECK(mx.bits() == 65536 && mx.words() == 1024 && Count::allOnes(0).isZero() && Count::allOnes(70) == Count(1).shiftLeft(70) - Count(1));
     const std::string mxs = mx.str();
     CHECK(mxs.size() == 19729 && mxs.compare(0, 40, "2003529930406846464979072351560255750447") == 0 &&
           mxs.compare(mxs.size() - 20, 20, "45587895905719156735") == 0);
@@ -729,8 +741,10 @@ static void testCounts() {
     CHECK(Count::parse(mxs, back256) && back256 == mx);
     std::string past = mxs;
     past.back() = char(past.back() + 1);  // 2^65,536 (...735 + 1)
-    CHECK(!Count::parse(past, back256));
-    CHECK(mx + Count(1) == mx && mx.times(2) == mx && Count(1).shiftLeft(Count::kMaxBits) == mx);
+    Count p65536;
+    CHECK(Count::parse(past, p65536) && p65536 == mx + Count(1) && p65536 == Count(1).shiftLeft(65536) && p65536.bits() == 65537);
+    CHECK(mx.times(2) == mx + mx && mx.times(2).bits() == 65537 && Count(1).shiftLeft(1000000).bits() == 1000001 &&
+          (Count(1).shiftLeft(1000000) - Count(1)) == Count::allOnes(1000000));
     CHECK(mx.shown() == "2.00353e19728" && Count(1234567).shown() == "1,234,567" && Count().shown() == "0");
     CHECK(top.shown() == top.grouped() && p256.shown().find('e') == std::string::npos);  // 78 digits: every one
     // Sums and products carry through every word, and back.
@@ -758,17 +772,17 @@ static void testCounts() {
     CHECK(near(Count::ratio(Count(1), Count(4)), 0.25) && near(Count::ratio(mx, mx), 1.0) &&
           near(Count::ratio(big, big.times(4)), 0.25) && Count::ratio(Count(), Count()) == 0.0);
     CHECK(near(mx.log10(), 19728.30179583467, 1e-8) && near(Count(1000).log10(), 3.0));
-    // Variable-length numbers of any size: 2^65,536 - 1 takes 9,363 bytes; 2^65,536 is refused, not cut.
+    // Variable-length numbers of any size: 2^65,536 - 1 takes 9,363 bytes, and 2^65,536 one more bit.
     std::string v;
     mx.appendVarint(v);
     CHECK(v.size() == 9363 && uint8_t(v.back()) == 0x03);
     const unsigned char* q = reinterpret_cast<const unsigned char*>(v.data());
     Count back;
-    CHECK(Count::readVarint(q, q + v.size(), back) == Count::Read::Ok && back.isMax() && q == reinterpret_cast<const unsigned char*>(v.data()) + v.size());
+    CHECK(Count::readVarint(q, q + v.size(), back) == Count::Read::Ok && back == mx && q == reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     std::string over(9362, char(0x80));
     over += char(0x04);  // bit 65,536
     q = reinterpret_cast<const unsigned char*>(over.data());
-    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::TooLarge && q == reinterpret_cast<const unsigned char*>(over.data()) + over.size());
+    CHECK(Count::readVarint(q, q + over.size(), back) == Count::Read::Ok && back == p65536 && q == reinterpret_cast<const unsigned char*>(over.data()) + over.size());
     std::string v256;
     top.appendVarint(v256);
     q = reinterpret_cast<const unsigned char*>(v256.data());
@@ -820,51 +834,25 @@ static void testCounts() {
     s.init(c, SessionConfig{});
     s.update(2000);
     CHECK(s.misses == c.playerNotes && s.score.negative() && s.score.magnitude() == c.playerNotes.times(10));
-    // WR mode (issues #48 and #51): a chart with compressed spam - a note of
-    // the file worth more than one, which iutk's .bin, .raid, .ghn, .ghc and
-    // .ghb can hold - or with note multiplier events is not for world records;
-    // notes the game stacks itself were each in the file, so they are none.
+    // WR mode (issues #48 and #51): a chart with compressed spam (a note of
+    // the file worth more than one: iutk's counts, .raid's stacks, God's
+    // Hand's count files before 2.5.0) or with note multiplier events is not
+    // for world records; notes listed one by one, stacked or not, are.
     {
-        namespace fs = std::filesystem;
-        const fs::path dir = fs::temp_directory_path() / "gh_wr_test";
-        fs::create_directories(dir);
-        auto file = [&](const char* name, const char* head) {
-            const std::string p = (dir / name).string();
-            if (FILE* f = std::fopen(p.c_str(), "wb")) {
-                std::fwrite(head, 1, std::strlen(head), f);
-                std::fclose(f);
-            }
-            return p;
-        };
-        const std::string fnc = file("w.bin", "FNC1\x03"), raid = file("w.raid", "RAID"), ghn = file("w.ghn", "GHN1"), json = file("w.json", "{}");
-        const std::string ghc = (dir / "w.ghc").string(), ghb = (dir / "w.ghb").string();
-        for (const std::string& p : {fnc, raid, ghn, ghc, ghb}) CHECK(wrModeRefusal(c, p) == WrRefusal::kCompressedSpam);
-        Chart listed;  // two notes of the file on one lane at once: the game stacks them
-        listed.keys = 4;
-        Note x;
-        x.time = 100;
-        x.side = 1;
-        listed.notes = {x, x};
-        listed.finalize(120);
-        CHECK(listed.notes.size() == 1 && listed.countOf(listed.notes[0]) == Count(2));
-        CHECK(wrModeRefusal(listed, json) == WrRefusal::kWrPlayable && wrModeRefusal(listed, (dir / "w.thr").string()) == WrRefusal::kWrPlayable);
-        CHECK(wrModeRefusal(listed, ghn) == WrRefusal::kCompressedSpam);  // in a count chart, a note worth two
-        Chart plain;  // every note of the file one note: any format plays
-        plain.keys = 4;
-        plain.notes = {x};
-        x.time = 300;
-        plain.notes.push_back(x);
-        plain.finalize(120);
-        for (const std::string& p : {fnc, raid, ghn, ghc, ghb, json}) CHECK(wrModeRefusal(plain, p) == WrRefusal::kWrPlayable);
+        CHECK(wrModeRefusal(c) == WrRefusal::kWrPlayable);  // c's counts: notes listed, as the game stacks them
+        Chart spam = c;
+        spam.compressedSpam = true;
+        CHECK(wrModeRefusal(spam) == WrRefusal::kCompressedSpam);
+        Chart plain = simpleChart();
+        CHECK(wrModeRefusal(plain) == WrRefusal::kWrPlayable);
         plain.events.push_back({50, "Change Note Multiplier", "1000", ""});
-        CHECK(wrModeRefusal(plain, json) == WrRefusal::kMultipliers && wrModeRefusal(plain, ghn) == WrRefusal::kMultipliers);
-        fs::remove_all(dir);
+        CHECK(wrModeRefusal(plain) == WrRefusal::kMultipliers);
     }
 
-    // Counts near the top: a stack of 2^65,535 and 2^65,535 - 1 is exactly
-    // 2^65,536 - 1; the notes after it keep the totals at the top; the
+    // Counts past every machine number: a stack of 2^65,535 and 2^65,535 - 1
+    // is exactly 2^65,536 - 1, and the totals go on past it (no top); the
     // stack's sums along the way are not kept, and equal counts share one copy.
-    const Count half = Count(1).shiftLeft(Count::kMaxBits - 1);
+    const Count half = Count(1).shiftLeft(65535);
     Chart h;
     h.keys = 4;
     Note hn;
@@ -880,15 +868,16 @@ static void testCounts() {
     h.setCount(h.notes.back(), half);
     CHECK(h.bigCounts.size() == 2 && h.notes[2].count32() == h.notes[0].count32());
     h.finalize(120);
-    CHECK(h.notes.size() == 2 && h.countOf(h.notes[0]).isMax() && h.countOf(h.notes[1]) == half && h.playerNotes.isMax() &&
+    const Count all = mx + half;  // 2^65,536 - 1 + 2^65,535: past 2.4's top
+    CHECK(h.notes.size() == 2 && h.countOf(h.notes[0]) == mx && h.countOf(h.notes[1]) == half && h.playerNotes == all &&
           h.bigCounts.size() == 3);
     s.init(h, bot);
     for (double t = 0; t <= 1000; t += 16) s.update(t);
-    CHECK(s.totalPlayerNotes.isMax() && s.judged().isMax() && s.combo.isMax() && s.maxCombo.isMax() && s.score.gained.isMax() &&
+    CHECK(s.totalPlayerNotes == all && s.judged() == all && s.combo == all && s.maxCombo == all && s.score.gained == all.times(350) &&
           near(s.accuracy(), 1.0) && s.rank() == "S+");
     s.init(h, SessionConfig{});
     s.update(2000);
-    CHECK(s.misses.isMax() && near(s.accuracy(), 0.0) && s.score.negative());
+    CHECK(s.misses == all && near(s.accuracy(), 0.0) && s.score.negative() && s.score.magnitude() == all.times(10));
 }
 
 static void testSession() {

@@ -1079,6 +1079,10 @@ Count StreamedNotes::countAt(size_t i) const {
     return c ? *c : Count(1);
 }
 
+const char* const kCompressedSpamRefused =
+    "this chart has compressed spam (notes worth more than one note: iutk's .bin, .raid, or a count file of God's Hand "
+    "before 2.5.0); God's Hand's formats and .thr keep notes listed one by one, never a note worth more: keep it as iutk .bin";
+
 uint16_t StreamedNotes::typeIndex(const std::string& name) {
     for (size_t i = 0; i < types.size(); ++i)
         if (types[i] == name) return uint16_t(i + 1);

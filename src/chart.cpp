@@ -484,6 +484,7 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
         secStart += beats * 60000.0 / curBpm;
     }
     out.rawNoteCount = sn ? sn->rawCount : out.notes.size();
+    if (sn && sn->compressedSpam) out.compressedSpam = true;  // an earlier .ghc/.ghb's count chart cells
     out.finalize(bpm);
     return true;
 }
@@ -734,6 +735,7 @@ static bool parsePulseForge(const json::Document& doc, Chart& out, std::string& 
         if (n && !kind.empty() && kind != "normal") applyNoteType(kind, *n, out);
     }
     out.rawNoteCount = sn ? sn->rawCount : raw;
+    if (sn && sn->compressedSpam) out.compressedSpam = true;
     if (const json::Value* ev = doc.get(root, "events"); ev && ev->type == Type::Array) readPulseForgeEvents(doc, *ev, out.events);
     out.finalize(bpm);
     // Sustains shorter than a step are taps, as in the other formats.

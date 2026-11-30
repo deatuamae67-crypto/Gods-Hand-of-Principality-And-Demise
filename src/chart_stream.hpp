@@ -59,8 +59,15 @@ struct StreamedNotes {
     int maxData = -1;
     std::array<uint64_t, kNoteDataValues> dataCount{};  // notes of the file per noteData value
     uint64_t rawCount = 0;  // notes in the file before stacked notes were merged
+    // The counts of `big` are compressed spam (a count chart's cells: a .ghc or
+    // .ghb made before 2.5.0 from one), not notes listed apart (Chart::compressedSpam).
+    bool compressedSpam = false;
     uint16_t typeIndex(const std::string& name);
 };
+
+// What God's Hand's formats and .thr say when asked to keep a chart with
+// compressed spam (issue #51): they keep notes listed, never notes worth more.
+extern const char* const kCompressedSpamRefused;
 
 // Reads the file, sending every sectionNotes array to `notes` and the rest of
 // the JSON to `skeleton` (with {"__gh_stream": k} where array k was). In a

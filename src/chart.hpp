@@ -75,6 +75,13 @@ struct Chart {
     // Made by AutoChart (issue #36): played with the shame watermark, and
     // saved only as .ghac, which no other engine reads.
     bool autoCharted = false;
+    // Compressed spam (issues #51 and #36): a note of the file stood for more
+    // notes than itself - iutk's counts, .raid's stacks, or the counts of a
+    // .ghn/.ghc/.ghb made before 2.5.0. WR mode does not play such a chart, and
+    // God's Hand's formats and .thr do not take it (they list every note).
+    // The game's own stacking of notes listed apart (one lane within 1 ms)
+    // leaves it false.
+    bool compressedSpam = false;
     std::vector<Note> notes;   // sorted by time
     std::vector<TempoPoint> tempo;
     std::vector<FocusPoint> focus;
@@ -82,8 +89,8 @@ struct Chart {
     double lengthMs = 0;       // end of the last note
     Count playerNotes, opponentNotes;  // stacked notes included, exact at any size
     Count rawNoteCount;  // notes in the file, before stacked notes were merged
-    // Counts too large for a note (kFlagBigCount), up to Count::max() each,
-    // every different one kept once.
+    // Counts too large for a note (kFlagBigCount), of any size, every
+    // different one kept once.
     CountTable bigCounts;
     Count countOf(const Note& n) const {
         if (!(n.flags & kFlagBigCount)) return Count(n.count32() ? n.count32() : 1);
