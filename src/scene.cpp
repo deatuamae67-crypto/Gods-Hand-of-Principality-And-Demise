@@ -477,8 +477,45 @@ void Sprite::updateAnim(double dt) {
     frame = a->frames[size_t(clampv(animFrame, 0, last))];
 }
 
+namespace {
+constexpr std::string_view kCtMul[4] = {"redMultiplier", "greenMultiplier", "blueMultiplier", "alphaMultiplier"};
+constexpr std::string_view kCtOff[4] = {"redOffset", "greenOffset", "blueOffset", "alphaOffset"};
+}  // namespace
+
+float Sprite::ctMultiplier(int c) const {
+    if (ctOwn || c == 3) return ctMul[c];
+    return float((color >> (16 - 8 * c)) & 255) / 255.0f;
+}
+
+void Sprite::setCtMultiplier(int c, float v) {
+    if (!ctOwn) {  // from now on the multipliers are the script's: color's as they were
+        for (int k = 0; k < 3; ++k) ctMul[k] = ctMultiplier(k);
+        ctOwn = true;
+    }
+    ctMul[c] = v;
+}
+
+void Sprite::setColorTransform(const float mul[4], const float off[4]) {
+    auto byte = [](float m) { return uint32_t(clampv(m, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    color = byte(mul[0]) << 16 | byte(mul[1]) << 8 | byte(mul[2]);
+    alpha = clampv(mul[3], 0.0f, 1.0f);
+    for (int c = 0; c < 4; ++c) {
+        ctMul[c] = c < 3 ? mul[c] : 1.0f;  // the alpha multiplier went into alpha
+        ctOff[c] = off[c];
+    }
+    ctOwn = mul[0] < 0 || mul[0] > 1 || mul[1] < 0 || mul[1] > 1 || mul[2] < 0 || mul[2] > 1;  // past what color holds
+}
+
 bool Sprite::get(std::string_view f, Value& out) const {
     auto num = [&](double v) { out = v; return true; };
+    if (f.size() > 15 && f.substr(0, 15) == "colorTransform.") {
+        const std::string_view k = f.substr(15);
+        for (int c = 0; c < 4; ++c) {
+            if (k == kCtMul[c]) return num(ctMultiplier(c));
+            if (k == kCtOff[c]) return num(ctOff[c]);
+        }
+        return false;
+    }
     if (f == "x") return num(x);
     if (f == "y") return num(y);
     if (f == "alpha") return num(alpha);
@@ -531,6 +568,14 @@ bool Sprite::get(std::string_view f, Value& out) const {
 
 bool Sprite::set(std::string_view f, const Value& v) {
     const double d = toNum(v, 0);
+    if (f.size() > 15 && f.substr(0, 15) == "colorTransform.") {
+        const std::string_view k = f.substr(15);
+        for (int c = 0; c < 4; ++c) {
+            if (k == kCtMul[c]) { setCtMultiplier(c, float(d)); return true; }
+            if (k == kCtOff[c]) { ctOff[c] = float(d); return true; }
+        }
+        return false;
+    }
     if (f == "x") { x = float(d); return true; }
     if (f == "y") { y = float(d); return true; }
     if (f == "alpha") { alpha = clampv(float(d), 0.0f, 1.0f); return true; }
@@ -540,6 +585,7 @@ bool Sprite::set(std::string_view f, const Value& v) {
     if (f == "color") {
         if (std::holds_alternative<std::string>(v)) color = psych::parseColor(toStr(v)) & 0xFFFFFF;
         else color = uint32_t(int64_t(d)) & 0xFFFFFF;
+        ctOwn = false;  // FlxSprite.color sets the multipliers again
         return true;
     }
     if (f == "flipX") { flipX = toBool(v); return true; }

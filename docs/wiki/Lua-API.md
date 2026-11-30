@@ -92,7 +92,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `getX(object)` | Its X (0 when there is none). |
 | `getY(object)` | Its Y (0 when there is none). |
 | `removeVar(name)` | Forgets it. |
-| `setProperty(path, value)` | Changes it (numbers given as text, and true/false, are converted as in Psych). |
+| `setProperty(path, value)` | Changes it (numbers given as text, and true/false, are converted as in Psych). A sprite's `colorTransform.redMultiplier` ... `alphaOffset` too, as Flixel draws them. |
 | `setPropertyFromClass(class, field, value)` | Changes it. |
 | `setPropertyFromGroup(group, index, field, value)` | Changes it. |
 | `setVar(name, value)` | A variable shared by every script (Lua and HScript). |

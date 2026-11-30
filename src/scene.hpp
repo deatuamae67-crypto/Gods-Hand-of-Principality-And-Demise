@@ -7,6 +7,8 @@
 // scene_draw.cpp renders it with raylib.
 #pragma once
 
+#include <algorithm>
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -126,6 +128,27 @@ public:
     float scaleX = 1, scaleY = 1, scrollX = 1, scrollY = 1;
     float angle = 0, alpha = 1;
     uint32_t color = 0xFFFFFF;
+    // Flixel's colorTransform: each pixel's red, green, blue and alpha times
+    // a multiplier, plus an offset (-255..255). The red, green and blue
+    // multipliers are `color`'s until a script sets one (ctOwn), and a script
+    // setting `color` takes them back, as FlxSprite.color does; the alpha
+    // multiplier comes on top of `alpha`. D&B's Colored_Apple event tweens
+    // these to draw characters in one flat colour (issue #49).
+    float ctMul[4] = {1, 1, 1, 1};
+    float ctOff[4] = {0, 0, 0, 0};
+    bool ctOwn = false;
+    // Drawn differently from `color` alone (a transform tweened back to none is not).
+    bool colorTransformed() const {
+        if (ctOff[0] != 0 || ctOff[1] != 0 || ctOff[2] != 0 || ctOff[3] != 0 || ctMul[3] != 1) return true;
+        if (!ctOwn) return false;
+        for (int c = 0; c < 3; ++c)
+            if (ctMul[c] != float((color >> (16 - 8 * c)) & 255) / 255.0f) return true;
+        return false;
+    }
+    float ctMultiplier(int c) const;          // the one in force: 0 red .. 3 alpha
+    void setCtMultiplier(int c, float v);
+    // FlxSprite.setColorTransform: color and alpha from the multipliers, and the offsets.
+    void setColorTransform(const float mul[4], const float off[4]);
     bool flipX = false, flipY = false, visible = true, antialiasing = true, active = true;
     Cam cam = Cam::Game;
     int blend = 0;  // 0 normal, 1 add, 2 multiply, 3 screen, 4 subtract
@@ -289,6 +312,10 @@ public:
     // Ordering (Psych add/insert semantics)
     void addBehindCharacters(const SpritePtr& s);  // addLuaSprite(tag, false)
     void addFront(const SpritePtr& s);             // addLuaSprite(tag, true)
+    // Whether the sprite is drawn now. Flixel's add() and insert() leave a
+    // member where it is, so scripts adding a sprite again (after
+    // setObjectOrder, say) do not move it: the Lua and HScript adds ask this.
+    bool contains(const SpritePtr& s) const { return std::find(order.begin(), order.end(), s) != order.end(); }
     void remove(const SpritePtr& s);
     int indexOf(std::string_view name) const;
     void setOrder(std::string_view name, int pos);
