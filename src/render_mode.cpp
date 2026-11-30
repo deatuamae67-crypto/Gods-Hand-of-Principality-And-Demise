@@ -19,7 +19,10 @@
 #include "platform.hpp"
 #include "rlgl.h"
 
-#if !defined(__ANDROID__)
+#if defined(GH_IOS)
+// iOS: SDL makes raylib's OpenGL ES context, so the functions come from SDL.
+extern "C" void* SDL_GL_GetProcAddress(const char* proc);
+#elif !defined(__ANDROID__)
 // raylib's GLFW: where the OpenGL functions raylib does not wrap come from.
 typedef void (*GhGlProc)(void);
 extern "C" GhGlProc glfwGetProcAddress(const char* procname);
@@ -50,7 +53,11 @@ constexpr unsigned kPixelPackBuffer = 0x88EB, kStreamRead = 0x88E1, kMapRead = 0
 const GlPbo& glPbo() {
     static const GlPbo g = [] {
         GlPbo f;
+#if defined(GH_IOS)
+        auto get = [](const char* n) { return SDL_GL_GetProcAddress(n); };
+#else
         auto get = [](const char* n) { return reinterpret_cast<void*>(glfwGetProcAddress(n)); };
+#endif
         f.GenBuffers = reinterpret_cast<decltype(f.GenBuffers)>(get("glGenBuffers"));
         f.DeleteBuffers = reinterpret_cast<decltype(f.DeleteBuffers)>(get("glDeleteBuffers"));
         f.BindBuffer = reinterpret_cast<decltype(f.BindBuffer)>(get("glBindBuffer"));

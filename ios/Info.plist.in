@@ -26,11 +26,6 @@
 	</array>
 	<key>MinimumOSVersion</key>
 	<string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
-	<key>UIDeviceFamily</key>
-	<array>
-		<integer>1</integer>
-		<integer>2</integer>
-	</array>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
