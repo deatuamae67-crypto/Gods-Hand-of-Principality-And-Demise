@@ -228,7 +228,10 @@ public:
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
-            std::ofstream(toPath(a.autoRun.editorExport), std::ios::binary) << buildJson(eventsInChart());
+            Count listed;
+            for (const EdNote& n : notes_) addStackTo(n, listed);
+            if (listed > Count(kMaxJsonNotes)) std::fprintf(stderr, "%s notes: more than a JSON is written with\n", listed.shown().c_str());
+            else std::ofstream(toPath(a.autoRun.editorExport), std::ios::binary) << buildJson(eventsInChart());
             a.quit = true;
             return;
         }
@@ -475,6 +478,7 @@ private:
         for (size_t i = 0; i < ids.size(); ++i) ids[i] = typeId(c.noteTypes[i]);
         const uint16_t hurt = typeId("Hurt Note");
         bigStacks_.clear();
+        bigLabels_.clear();
         compressedSpam_ = c.compressedSpam;
         for (const Note& n : c.notes) {
             EdNote e;
@@ -681,7 +685,7 @@ private:
             Stats st;
             for (size_t i = 0; i < notes_.size(); ++i) {
                 const EdNote& n = notes_[i];
-                st.total += stackOf(n);
+                addStackTo(n, st.total);
                 if (n.sel && st.selected++ == 0) st.firstSel = i;
                 st.maxLen = std::max(st.maxLen, n.len);
             }
@@ -1290,7 +1294,7 @@ private:
         if (!events_.empty()) last = std::max(last, sectionAt(events_.back().timeMs));
         std::string o;
         Count total;
-        for (const EdNote& n : notes_) total += stackOf(n);
+        for (const EdNote& n : notes_) addStackTo(n, total);
         o.reserve(bin ? size_t(last + 1) * 200 + 4096 : size_t(std::min<uint64_t>(total.sat64(), kMaxJsonNotes)) * 28 + 4096);
         o += "{\"song\": {\n  \"song\": " + jsonStr(title_) + ",\n  \"bpm\": " + num(sections_.empty() ? 120 : sections_[0].bpm) +
              ",\n  \"speed\": " + num(speed_) + ",\n  \"needsVoices\": " + (needsVoices_ ? "true" : "false") +
@@ -1328,13 +1332,17 @@ private:
                     // A stack: its notes listed one by one, kept as one note
                     // counting them all (any number: .ghc 6 / .ghb 4).
                     if (onceStacks_ || n.stack == 1) bin->add(t6, data, l6, type);
-                    else bin->addCount(t6, data, l6, type, stackOf(n));
+                    else {
+                        Count small;
+                        bin->addCount(t6, data, l6, type, stackRef(n, small));
+                    }
                     continue;
                 }
                 std::string one = "[" + num(n.t) + ", " + std::to_string(data) + ", " + num(n.len);
                 if (n.type) one += ", " + jsonStr(typeNames_[n.type]);
                 one += "]";
-                const uint64_t times = onceStacks_ ? 1 : std::max<uint64_t>(1, stackOf(n).sat64());  // (a JSON: kMaxJsonNotes at most)
+                Count small;
+                const uint64_t times = onceStacks_ ? 1 : std::max<uint64_t>(1, stackRef(n, small).sat64());  // (a JSON: kMaxJsonNotes at most)
                 for (uint64_t k = 0; k < times; ++k) {  // stacked notes stay stacked
                     o += std::string(first ? "" : ", ") + one;
                     first = false;
@@ -1423,7 +1431,7 @@ private:
             size_t& i = at[col];
             while (i < v.size() && v[i]->t < n.time - 1.0) ++i;
             Count k;
-            for (; i < v.size() && std::fabs(v[i]->t - n.time) < 1.0; ++i) k += stackOf(*v[i]);
+            for (; i < v.size() && std::fabs(v[i]->t - n.time) < 1.0; ++i) addStackTo(*v[i], k);
             if (!k.isZero()) out.setCount(n, k);
         }
         out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);  // the totals again
@@ -1474,7 +1482,7 @@ private:
         const bool wantGhc = !wantGhn && (saveFormat_ == kSaveGhc || saveFormat_ == kSaveBoth);
         const bool hadJson = fs::exists(p, ec), hadGhc = fs::exists(gp, ec), hadGhn = fs::exists(np, ec);
         Count listed;
-        for (const EdNote& n : notes_) listed += stackOf(n);
+        for (const EdNote& n : notes_) addStackTo(n, listed);
         if (compressedSpam_) return saveCompressedSpam(path);  // iutk .bin, the only place it goes (issue #51)
         if (wantJson && listed > Count(kMaxJsonNotes)) {
             flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
@@ -1733,7 +1741,7 @@ private:
             v.typed = n.type != 0;
             v.sel = n.sel;
             v.stack = n.stack;
-            if (n.stack != 1) v.count = stackOf(n).shown(9);
+            if (n.stack != 1) v.count = stackLabel(n);
             vis_.push_back(v);
         }
         // Drawn texture by texture (each arrow direction has its own): a
@@ -1754,7 +1762,11 @@ private:
             const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
             if (std::fabs(v.y - lastLabel[c]) < 16.0f) continue;
             lastLabel[c] = v.y;
-            gfx::text(FontId::Ui, "x" + v.count, v.cx + lw * 0.42f, v.y + 2, 14, kAccent, Align::Right, 1.0f);
+            // As small as it must be to stay in its lane (a count of 19,729 digits too).
+            const std::string label = "x" + v.count;
+            float size = 14;
+            if (const float w = gfx::measure(FontId::Ui, label, size).x; w > lw * 0.9f) size = std::max(7.0f, size * lw * 0.9f / w);
+            gfx::text(FontId::Ui, label, v.cx + lw * 0.42f, v.y + 2, size, kAccent, Align::Right, 1.0f);
         }
         vis_.clear();
         clipLanes(false);
@@ -2666,6 +2678,7 @@ private:
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
     bool autoCharted_ = false;  // made by AutoChart: saved as .ghac only
     CountTable bigStacks_;      // stacks past 4,294,967,295 notes (EdNote::big)
+    std::vector<std::string> bigLabels_;  // their "x..." labels, made when first drawn
     // The chart came with compressed spam (issue #51: iutk's .bin, .raid or a
     // count file of God's Hand before 2.5.0): saved as iutk .bin, never as
     // God's Hand's formats or JSON, which list notes.
@@ -2673,6 +2686,33 @@ private:
     Count stackOf(const EdNote& n) const {
         if (n.stack) return Count(n.stack);
         return n.big < bigStacks_.size() ? bigStacks_[n.big] : Count(1);
+    }
+    // The stack with no copy of a big one (a max-notes chart's are 8 KB each):
+    // the table's own, or `small` filled in.
+    const Count& stackRef(const EdNote& n, Count& small) const {
+        if (!n.stack && n.big < bigStacks_.size()) return bigStacks_[n.big];
+        small = Count(n.stack ? n.stack : 1);
+        return small;
+    }
+    void addStackTo(const EdNote& n, Count& sum) const {  // sum += the stack
+        if (n.stack) sum += Count(n.stack);
+        else if (n.big < bigStacks_.size()) sum += bigStacks_[n.big];
+        else sum += Count(1);
+    }
+    // "x..." over a stacked note, short ("4.2e9", "5.0e19725" past six
+    // digits): a big stack's worked out once, not every frame.
+    static std::string shortCount(const Count& c) {
+        std::string s = c.shown(6, 0);
+        if (const size_t e = s.find('e'); e != std::string::npos && e > 3) s.erase(3, e - 3);
+        return s;
+    }
+    std::string stackLabel(const EdNote& n) {
+        if (n.stack) return shortCount(Count(n.stack));
+        if (n.big >= bigStacks_.size()) return "1";
+        if (bigLabels_.size() < bigStacks_.size()) bigLabels_.resize(bigStacks_.size());
+        std::string& l = bigLabels_[n.big];
+        if (l.empty()) l = shortCount(bigStacks_[n.big]);
+        return l;
     }
     void setStack(EdNote& n, const Count& c) {
         if (c.isZero() || (c.fits64() && c.w[0] <= kMaxStack)) {
