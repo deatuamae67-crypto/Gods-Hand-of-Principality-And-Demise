@@ -35,24 +35,6 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
-// WR mode (issues #36 and #48): a chart that packs notes into counts - iutk's
-// .bin, R-Slice's .raid, God's Hand's count charts, or a .ghc/.ghb whose notes
-// carry counts - plays with every note counted once: its counts are note
-// multipliers, which a world-record run leaves out. JSON, JS Engine's
-// compressed JSON included, lists every note and plays as it is.
-bool packedChart(const Prepared& p) {
-    switch (countChartKind(p.chartPath)) {
-        case CountChartKind::Fnc1:
-        case CountChartKind::Raid:
-        case CountChartKind::Ghn: return true;
-        default: break;
-    }
-    if (endsWithI(p.chartPath, kBinaryChartExt) || endsWithI(p.chartPath, kBigitChartExt))
-        for (const Note& n : p.chart.notes)
-            if ((n.flags & kFlagBigCount) || n.count32() > 1) return true;
-    return false;
-}
-
 // A HUD line too wide for the screen goes on to more lines at the same size
 // (issue #36: a count is never shrunk to fit): it breaks after a space or
 // between a number's groups of digits; a run with neither is cut where the
@@ -202,9 +184,16 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Loading) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
-            if (prep_.ok && a.settings.wrMode && !req_.preview && packedChart(prep_)) {
-                prep_.chart.countEachNoteOnce();
-                a.notify("WR mode: this chart packs notes into counts, so each note counts once (no note multipliers)", 6.0);
+            // WR mode (issues #48 and #51): no chart with note multipliers or
+            // compressed spam plays; any other, in any format, does.
+            if (prep_.ok && a.settings.wrMode && !req_.preview) {
+                const WrRefusal why = wrModeRefusal(prep_.chart, prep_.chartPath);
+                if (why != WrRefusal::kWrPlayable) {
+                    prep_.ok = false;
+                    prep_.error = why == WrRefusal::kMultipliers
+                                      ? "WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it."
+                                      : "WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.";
+                }
             }
             if (!prep_.ok) {
                 phase_ = Phase::Error;

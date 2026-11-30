@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <string>
 #include <thread>
 #if !defined(_WIN32)
@@ -24,6 +25,7 @@
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
+#include "count_charts.hpp"
 #include "discord_rpc.hpp"
 #include "common.hpp"
 #include "composer.hpp"
@@ -818,17 +820,45 @@ static void testCounts() {
     s.init(c, SessionConfig{});
     s.update(2000);
     CHECK(s.misses == c.playerNotes && s.score.negative() && s.score.magnitude() == c.playerNotes.times(10));
-    // WR mode (issue #48): no note multipliers, so each packed note counts once.
+    // WR mode (issues #48 and #51): a chart with compressed spam - a note of
+    // the file worth more than one, which iutk's .bin, .raid, .ghn, .ghc and
+    // .ghb can hold - or with note multiplier events is not for world records;
+    // notes the game stacks itself were each in the file, so they are none.
     {
-        Chart w = c;
-        w.countEachNoteOnce();
-        CHECK(w.notes.size() == 2 && !(w.notes[0].flags & kFlagBigCount) && w.countOf(w.notes[0]) == Count(1) &&
-              w.countOf(w.notes[1]) == Count(1) && w.bigCounts.empty());
-        CHECK(w.playerNotes == Count(2) && w.opponentNotes.isZero());
-        Session ws;
-        ws.init(w, bot);
-        for (double t = 0; t <= 1000; t += 16) ws.update(t);
-        CHECK(ws.totalPlayerNotes == Count(2) && ws.combo == Count(2) && ws.score.gained == Count(700));
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "gh_wr_test";
+        fs::create_directories(dir);
+        auto file = [&](const char* name, const char* head) {
+            const std::string p = (dir / name).string();
+            if (FILE* f = std::fopen(p.c_str(), "wb")) {
+                std::fwrite(head, 1, std::strlen(head), f);
+                std::fclose(f);
+            }
+            return p;
+        };
+        const std::string fnc = file("w.bin", "FNC1\x03"), raid = file("w.raid", "RAID"), ghn = file("w.ghn", "GHN1"), json = file("w.json", "{}");
+        const std::string ghc = (dir / "w.ghc").string(), ghb = (dir / "w.ghb").string();
+        for (const std::string& p : {fnc, raid, ghn, ghc, ghb}) CHECK(wrModeRefusal(c, p) == WrRefusal::kCompressedSpam);
+        Chart listed;  // two notes of the file on one lane at once: the game stacks them
+        listed.keys = 4;
+        Note x;
+        x.time = 100;
+        x.side = 1;
+        listed.notes = {x, x};
+        listed.finalize(120);
+        CHECK(listed.notes.size() == 1 && listed.countOf(listed.notes[0]) == Count(2));
+        CHECK(wrModeRefusal(listed, json) == WrRefusal::kWrPlayable && wrModeRefusal(listed, (dir / "w.thr").string()) == WrRefusal::kWrPlayable);
+        CHECK(wrModeRefusal(listed, ghn) == WrRefusal::kCompressedSpam);  // in a count chart, a note worth two
+        Chart plain;  // every note of the file one note: any format plays
+        plain.keys = 4;
+        plain.notes = {x};
+        x.time = 300;
+        plain.notes.push_back(x);
+        plain.finalize(120);
+        for (const std::string& p : {fnc, raid, ghn, ghc, ghb, json}) CHECK(wrModeRefusal(plain, p) == WrRefusal::kWrPlayable);
+        plain.events.push_back({50, "Change Note Multiplier", "1000", ""});
+        CHECK(wrModeRefusal(plain, json) == WrRefusal::kMultipliers && wrModeRefusal(plain, ghn) == WrRefusal::kMultipliers);
+        fs::remove_all(dir);
     }
 
     // Counts near the top: a stack of 2^65,535 and 2^65,535 - 1 is exactly

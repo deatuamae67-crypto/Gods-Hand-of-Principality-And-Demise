@@ -125,7 +125,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (o REPLAY)
 Discord status	Estado en Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Lo que juegas, en tu perfil de Discord, mientras Discord se ejecuta en este ordenador (como lo muestran PulseForge y Psych Engine). El id de la aplicación de Discord del juego va en el archivo de ajustes (discordAppId) hasta que venga incluido.
 WR mode	Modo WR
-For world-record runs: no note multipliers. Note multiplier events do nothing, and charts that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb) count each note once. WR shows by the watermark.	Para intentos de récord mundial: sin multiplicadores de notas. Los eventos de multiplicador de notas no hacen nada, y los charts que agrupan notas en recuentos (iutk .bin, .raid, .ghn, .ghc/.ghb) cuentan cada nota una vez. WR aparece junto a la marca de agua.
+For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Para intentos de récord mundial: los charts con multiplicadores de notas (eventos Change Note Multiplier) o compressed spam (una nota que vale más de una, que .bin de iutk, .raid, .ghn, .ghc y .ghb pueden guardar) no se juegan; cualquier otro chart, en cualquier formato, sí. WR aparece junto a la marca de agua.
 Combo stacking	Apilar el combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Las valoraciones y los números del combo se apilan. DESACTIVADO: solo el último, más fácil de leer.
 Note splash opacity	Opacidad de los note splashes
@@ -361,7 +361,8 @@ WEEK COMPLETE  -  	SEMANA COMPLETADA  -
       R watch replay	      R ver el replay
 Song not found: 	Canción no encontrada: 
 Cannot read replay 	No se puede leer el replay 
-WR mode: this chart packs notes into counts, so each note counts once (no note multipliers)	Modo WR: este chart agrupa notas en recuentos, así que cada nota cuenta una vez (sin multiplicadores de notas)
+WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it.	Modo WR: este chart tiene multiplicadores de notas (eventos Change Note Multiplier). Desactiva el modo WR para jugarlo.
+WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.	Modo WR: este chart tiene compressed spam (notas que valen más de una). Desactiva el modo WR para jugarlo.
 song 	canción 
 background video does not play: 	el vídeo de fondo no se reproduce: 
 notes 	notas 

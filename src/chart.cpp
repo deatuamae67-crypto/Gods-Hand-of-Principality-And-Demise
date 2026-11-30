@@ -124,16 +124,6 @@ void Chart::setCount(Note& n, const Count& c) {
     }
 }
 
-void Chart::countEachNoteOnce() {
-    playerNotes = opponentNotes = Count();
-    for (Note& n : notes) {
-        n.flags = uint8_t(n.flags & ~kFlagBigCount);
-        n.setCount32(1);
-        (n.side ? playerNotes : opponentNotes) += Count(1);
-    }
-    bigCounts.clear();
-}
-
 void Chart::finalize(double baseBpm) {
     if (!(baseBpm > 0)) baseBpm = 120;
     if (tempo.empty()) tempo.push_back({0, baseBpm, 0});

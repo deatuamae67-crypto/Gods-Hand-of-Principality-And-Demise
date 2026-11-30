@@ -731,6 +731,28 @@ void testFlpWholeSong() {
         for (size_t i = 0; shifted && i < c.notes.size(); ++i) shifted = std::fabs(moved.notes[i].time - c.notes[i].time - 1000) < 1e-6;
         SCHECK(shifted);
         SCHECK(!moved.sections.empty() && std::fabs(moved.sections[0].timeMs - 1000) < 1e-6);
+        // The beats moved with the notes (issue #52): each note on the beat it
+        // had, a whole number of beats later, though 1000 ms is not one.
+        SCHECK(std::fmod(1000 * c.tempo[0].bpm / 60000.0, 1.0) > 0.01);
+        bool onBeats = true;
+        const double lead = moved.beatAt(moved.notes[0].time) - c.beatAt(c.notes[0].time);
+        for (size_t i = 0; onBeats && i < c.notes.size(); ++i) {
+            const double d = moved.beatAt(moved.notes[i].time) - c.beatAt(c.notes[i].time);
+            onBeats = std::fabs(d - lead) < 1e-6 && std::fabs(d - std::round(d)) < 1e-6;
+        }
+        SCHECK(onBeats && lead >= 1);
+        // .ghc and .ghb keep that tempo too (their sections carry it): a
+        // section of their own before the moved ones.
+        for (const char* ext : {".ghc", ".ghb"}) {
+            const std::string again = str(base / (std::string("moved") + ext));
+            Chart back;
+            SCHECK(convertChartFile(out, again) == 0 && loadChartFile(again, "Normal", back, err) && back.tempo.size() == moved.tempo.size());
+            bool same = back.tempo.size() == moved.tempo.size() && back.notes.size() == moved.notes.size();
+            for (size_t i = 0; same && i < back.tempo.size(); ++i)
+                same = std::fabs(back.tempo[i].timeMs - moved.tempo[i].timeMs) < 1e-3 && std::fabs(back.tempo[i].bpm - moved.tempo[i].bpm) < 1e-6;
+            for (size_t i = 0; same && i < back.notes.size(); ++i) same = std::fabs(back.beatAt(back.notes[i].time) - moved.beatAt(moved.notes[i].time)) < 1e-6;
+            SCHECK(same);
+        }
         const std::string ghc = str(base / "moved.ghc");  // and through the .ghc writer
         SCHECK(convertChartFile(str(base / "song.ghn"), ghc, "", -500) == 0);
         Chart earlier;

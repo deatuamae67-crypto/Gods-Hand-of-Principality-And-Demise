@@ -1343,6 +1343,14 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     std::vector<Sec> secs;
     const double endMs = c.lengthMs + 1.0;
     if (!c.sections.empty()) {
+        // A chart whose sections start after the song does (one moved by
+        // --offset): a section of its own before them, as long as that time
+        // is in beats, so the sections after it - and the tempo changes they
+        // carry - keep their times (issue #52).
+        if (const double first = c.sections.front().timeMs; first > 0.5) {
+            const double beats = c.beatAt(first) - c.beatAt(0);
+            if (beats > 1e-6) secs.push_back({0, first, beats, c.bpmAt(0.01), c.focusAt(1) == 1, false, false, false});
+        }
         for (size_t i = 0; i < c.sections.size(); ++i) {
             const SectionInfo& si = c.sections[i];
             const double bpm = si.bpm > 0 ? si.bpm : c.bpmAt(si.timeMs + 0.01);
@@ -1546,14 +1554,36 @@ void shiftChart(Chart& c, double ms) {
     for (size_t i = 0; i < c.focus.size(); ++i)
         if (i || c.focus[i].timeMs > 0) c.focus[i].timeMs += ms;  // the side at the start stays the start's
     for (size_t i = 1; i < c.tempo.size(); ++i) c.tempo[i].timeMs += ms;  // the first is the song's start
-    if (c.tempo.size() > 1) {  // beats again from the moved changes
-        for (size_t i = 1; i < c.tempo.size(); ++i)
-            c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
+    // The beats move with the notes (issue #52): moved later, the time before
+    // the chart's start gets a tempo making a whole number of beats, and the
+    // chart's own tempo goes on from there - its notes stay on their beats
+    // (Quant-Based colours, the camera's beat zoom, steps and sections).
+    if (ms > 0 && !c.tempo.empty() && c.tempo.front().bpm > 0) {
+        const double bpm = c.tempo.front().bpm;
+        const double beats = std::round(ms * bpm / 60000.0);
+        if (beats >= 1) {
+            c.tempo.insert(c.tempo.begin() + 1, TempoPoint{ms, bpm, beats});
+            c.tempo.front().bpm = beats * 60000.0 / ms;
+        }
     }
+    for (size_t i = 1; i < c.tempo.size(); ++i)  // beats again from the moved changes
+        c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
     c.lengthMs += ms;
 }
 
 }  // namespace
+
+WrRefusal wrModeRefusal(const Chart& c, const std::string& path) {
+    for (const psych::ChartEvent& e : c.events)
+        if (toLower(e.name) == "change note multiplier") return WrRefusal::kMultipliers;
+    const CountChartKind kind = countChartKind(path);
+    const bool canCompress = (kind != CountChartKind::None && kind != CountChartKind::Thr) || endsWithI(path, kBinaryChartExt) ||
+                             endsWithI(path, kBigitChartExt);
+    if (canCompress)
+        for (const Note& n : c.notes)
+            if ((n.flags & kFlagBigCount) || n.count32() > 1) return WrRefusal::kCompressedSpam;
+    return WrRefusal::kWrPlayable;
+}
 
 int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();

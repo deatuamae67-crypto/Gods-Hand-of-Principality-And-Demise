@@ -75,6 +75,17 @@ bool isAutoChartFile(const std::string& path);  // "GHAC": made by AutoChart
 // not one, is cut short or does not add up (counts, checksums).
 bool loadCountChart(const std::string& path, Chart& out, std::string& err);
 
+// WR mode (issues #48 and #51): why the chart read from `path` is not for a
+// world-record run, or kWrPlayable. Not: note multipliers ("Change Note
+// Multiplier" events, its own or events.json's) and compressed spam - a note
+// of the file standing for more than itself (one note worth 3 billion) with
+// no multiplier event, which only iutk's .bin (FNC1), R-Slice's .raid and
+// God's Hand's .ghn, .ghc and .ghb can hold. Every other format lists each
+// note: notes the game stacks itself (same lane within 1 ms) are each in the
+// file, so they are no compressed spam.
+enum class WrRefusal { kWrPlayable = 0, kMultipliers, kCompressedSpam };
+WrRefusal wrModeRefusal(const Chart& c, const std::string& path);
+
 // The iutk engine's FNC1 version 3 (its converter's): for tests and for
 // handing a chart to iutk. Lanes past 4 a side and lengths are not kept.
 bool writeFnc1(const std::string& path, const Chart& chart, std::string& err);

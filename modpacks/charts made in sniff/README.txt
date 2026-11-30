@@ -72,21 +72,27 @@ records, 2,211,861 pattern clips.
 - Lanes, holds and Alt Animation as Amfoternost's; sides: DirectWave plays
   the player's notes, DirectWave #2 the opponent's.
 - The spam: patterns of 72 and 76 million notes at a single tick (and five
-  more), played 2.2 million times in all, in two parts - 1:33.8 to 2:03.2
-  and 3:00.2 to 3:29.6 of the song.
+  more), played 2.2 million times in all, in two parts - 1:35.7 to 2:05.1
+  and 3:02.1 to 3:31.5 of the song.
 - Notes on the same lane less than 1 ms apart are one note that counts as
   all of them: 418,704 notes in the files; the most at one time on one lane
-  is 1,476,074,878 (at 3:26.0).
+  is 1,476,074,878 (at 3:27.9).
 - Audio and background: the chart's video ("Overflow Redemption but spam is
   extremely amplified - 170 trillion notes"). The project holds no audio:
-  the chart starts 12.862 s into the video, where the video's own part
-  titles (GULYGULYSHKA PART, TWIDDLEFINGER4734 PART) change exactly as the
-  chart's sections do - five times, all within a frame of 12.862 s.
-- The notes run from 0:12.9 to 3:29.6 of the song's 3:37.
+  the chart starts 14.751 s into the video (issue #52), where the singing
+  does. Measured on the audio: the notes of the sung opening (0:14.8 to
+  0:45) fall on the attacks of the sung notes, 70 of 87 of them within
+  3.5 ms of one same delay, and so does the first note after each rest up
+  to 2:07. (2.4.0 started it at 12.862 s, where the video's part titles -
+  GULYGULYSHKA PART, TWIDDLEFINGER4734 PART - change with the chart's
+  sections: 1.889 s before the singing.)
+- The 128 beats before the first note go at 520.64 BPM, so every note stays
+  on the project's 522 BPM beats.
+- The notes run from 0:14.8 to 3:31.5 of the song's 3:37.
 
 Made with (the project is read as unzip gives it, never unpacked on disk):
   unzip -p "170 trillion notes buff holy fuck.zip" "Overflow Redemption but spam is extremely amplified.flp" |
-    godshand --convert "-#playlist" overflow-redemption-GHN.ghn --title "Overflow Redemption but spam is extremely amplified" --offset 12862
+    godshand --convert "-#playlist" overflow-redemption-GHN.ghn --title "Overflow Redemption but spam is extremely amplified" --offset 14751
   godshand --convert overflow-redemption-GHN.ghn overflow-redemption-GHC.ghc   (and .ghb, .bin)
 
 

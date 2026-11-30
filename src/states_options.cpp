@@ -199,8 +199,9 @@ public:
                                           "and Psych Engine show it). The game's Discord application id goes in the settings file "
                                           "(discordAppId) until it is built in.",
              &s.discord},
-            {Row::Bool, "WR mode", "For world-record runs: no note multipliers. Note multiplier events do nothing, and charts that pack "
-                                   "notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb) count each note once. WR shows by the watermark.",
+            {Row::Bool, "WR mode", "For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed "
+                                   "spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not "
+                                   "play; every other chart, in any format, does. WR shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
