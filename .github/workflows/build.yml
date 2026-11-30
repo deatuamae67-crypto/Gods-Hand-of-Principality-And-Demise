@@ -229,6 +229,23 @@ jobs:
           tail -40 ios-shots/log.txt
           # Still running after 30 seconds: it started.
           xcrun simctl spawn "$dev" launchctl list | grep -q io.github.deatuamae67.godshand
+          # And it draws: a black screen fails (iOS has no framebuffer 0, see CMakeLists.txt).
+          sips -s format bmp ios-shots/title.png --out ios-shots/title.bmp >/dev/null
+          python3 - ios-shots/title.bmp <<'PY'
+          import struct, sys
+          b = open(sys.argv[1], "rb").read()
+          off, bpp = struct.unpack_from("<I", b, 10)[0], struct.unpack_from("<H", b, 28)[0]
+          step = bpp // 8
+          px = b[off:]
+          n = len(px) // step
+          seen = lit = 0
+          for i in range(0, n, 101):  # every 101st pixel; blue, green, red (no alpha)
+              seen += 1
+              lit += max(px[i * step:i * step + 3]) > 24
+          print(f"screen: {lit} of {seen} sampled pixels lit ({lit / max(1, seen):.1%})")
+          sys.exit(0 if lit > seen // 50 else 1)
+          PY
+          rm -f ios-shots/title.bmp
       - uses: actions/upload-artifact@v4
         with:
           name: GodsHand-ios

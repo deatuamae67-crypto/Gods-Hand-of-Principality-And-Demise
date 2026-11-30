@@ -22,6 +22,12 @@
 #include <system_error>
 
 #include "SDL.h"
+#include "SDL_syswm.h"
+
+// rlgl.h, as CMake patches it for iOS: the framebuffer that stands for 0.
+extern "C" unsigned int GhIosDefaultFramebuffer;
+// raylib's (raylib.h itself is kept out of this UIKit file): the SDL window.
+extern "C" void* GetWindowHandle(void);
 
 #ifndef GH_VERSION
 #define GH_VERSION "dev"
@@ -151,6 +157,20 @@ void prepareDataDir(const std::string& base) {
 
 void afterWindowInit() {
     UIApplication.sharedApplication.idleTimerDisabled = YES;  // the screen stays on through a song
+    // The screen is SDL's framebuffer, not 0: raylib binds this one after drawing
+    // into a texture (the game's canvas, every frame), or the screen stays black.
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (SDL_GetWindowWMInfo(static_cast<SDL_Window*>(GetWindowHandle()), &info) && info.subsystem == SDL_SYSWM_UIKIT &&
+        info.info.uikit.framebuffer != 0) {
+        GhIosDefaultFramebuffer = info.info.uikit.framebuffer;
+    } else {
+        GLint bound = 0;  // the one SDL bound when it made the context
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+        GhIosDefaultFramebuffer = GLuint(bound);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, GhIosDefaultFramebuffer);
+    log("screen framebuffer " + std::to_string(GhIosDefaultFramebuffer));
 }
 
 void setVsync(bool on) { SDL_GL_SetSwapInterval(on ? 1 : 0); }

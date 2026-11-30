@@ -396,6 +396,28 @@ if(GH_BUILD_GAME)
       file(WRITE ${gh_sdl} "${gh_src}")
       message(STATUS "Patched raylib's rcore_desktop_sdl.c: the iOS screen in pixels")
     endif()
+    # iOS has no framebuffer 0: SDL draws the screen into a framebuffer of its
+    # own (SDL_SysWMinfo.info.uikit.framebuffer), which "must be bound when
+    # rendering to the screen". rlgl binds 0 after a render texture (the
+    # game's canvas, every frame), so there it binds SDL's instead; the
+    # platform layer sets which one once the window is open.
+    set(gh_rlgl ${raylib_SOURCE_DIR}/src/rlgl.h)
+    file(READ ${gh_rlgl} gh_src)
+    if(NOT gh_src MATCHES "GhIosDefaultFramebuffer")
+      string(REGEX MATCHALL "glBindFramebuffer\\(GL_FRAMEBUFFER, 0\\)" gh_zero "${gh_src}")
+      list(LENGTH gh_zero gh_zeros)
+      string(REPLACE "glBindFramebuffer(GL_FRAMEBUFFER, 0)" "glBindFramebuffer(GL_FRAMEBUFFER, GhIosDefaultFramebuffer)" gh_src "${gh_src}")
+      string(REPLACE "#if defined(RLGL_IMPLEMENTATION)\n"
+        "#if defined(RLGL_IMPLEMENTATION)\n// God's Hand (iOS): SDL's framebuffer stands for framebuffer 0, which iOS does not have.\nunsigned int GhIosDefaultFramebuffer = 0;\n"
+        gh_src "${gh_src}")
+      string(REGEX MATCHALL "unsigned int GhIosDefaultFramebuffer = 0" gh_defs "${gh_src}")  # no ";": it would split the list
+      list(LENGTH gh_defs gh_count)
+      if(gh_zeros LESS 1 OR NOT gh_count EQUAL 1)
+        message(FATAL_ERROR "Could not patch ${gh_rlgl} (raylib 5.5 expected)")
+      endif()
+      file(WRITE ${gh_rlgl} "${gh_src}")
+      message(STATUS "Patched raylib's rlgl.h: SDL's framebuffer for the screen (${gh_zeros} places)")
+    endif()
     # miniaudio's iOS audio session is Objective-C: raudio.c is compiled as such.
     set_source_files_properties(${raylib_SOURCE_DIR}/src/raudio.c TARGET_DIRECTORY raylib PROPERTIES LANGUAGE OBJC)
   endif()
