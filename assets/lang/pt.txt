@@ -124,7 +124,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY
 Discord status	Estado no Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	O que estás a jogar, no teu perfil do Discord, enquanto o Discord corre neste computador (como a PulseForge e a Psych Engine mostram). O id da aplicação do jogo no Discord vai no ficheiro de definições (discordAppId) até estar incluído.
 WR mode	Modo WR
-For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.	Para tentativas de recorde mundial: os eventos de multiplicador de notas não fazem nada, e os charts comprimidos (iutk .bin, .raid, charts de contagens .ghn, .ghc/.ghb com contagens) não tocam. WR aparece junto à marca de água.
+For world-record runs: no note multipliers. Note multiplier events do nothing, and charts that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb) count each note once. WR shows by the watermark.	Para tentativas de recorde mundial: sem multiplicadores de notas. Os eventos de multiplicador de notas não fazem nada, e os charts que agrupam notas em contagens (iutk .bin, .raid, .ghn, .ghc/.ghb) contam cada nota uma vez. WR aparece junto à marca de água.
 Combo stacking	Empilhar o combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	As avaliações e os números do combo empilham-se. DESLIGADO: só o último, mais fácil de ler.
 Note splash opacity	Opacidade dos note splashes
@@ -354,8 +354,7 @@ WEEK COMPLETE  -  	SEMANA COMPLETA  -
       R watch replay	      R ver o replay
 Song not found: 	Música não encontrada: 
 Cannot read replay 	Não foi possível ler o replay 
-WR mode: this chart packs its notes into counts (	Modo WR: este chart agrupa as suas notas em contagens (
-), which world-record runs do not play. Options > WR mode turns it off.	), que as tentativas de recorde mundial não tocam. Opções > Modo WR desliga-o.
+WR mode: this chart packs notes into counts, so each note counts once (no note multipliers)	Modo WR: este chart agrupa notas em contagens, por isso cada nota conta uma vez (sem multiplicadores de notas)
 song 	música 
 background video does not play: 	o vídeo de fundo não toca: 
 notes 	notas 

@@ -798,6 +798,18 @@ static void testCounts() {
     s.init(c, SessionConfig{});
     s.update(2000);
     CHECK(s.misses == c.playerNotes && s.score.negative() && s.score.magnitude() == c.playerNotes.times(10));
+    // WR mode (issue #48): no note multipliers, so each packed note counts once.
+    {
+        Chart w = c;
+        w.countEachNoteOnce();
+        CHECK(w.notes.size() == 2 && !(w.notes[0].flags & kFlagBigCount) && w.countOf(w.notes[0]) == Count(1) &&
+              w.countOf(w.notes[1]) == Count(1) && w.bigCounts.empty());
+        CHECK(w.playerNotes == Count(2) && w.opponentNotes.isZero());
+        Session ws;
+        ws.init(w, bot);
+        for (double t = 0; t <= 1000; t += 16) ws.update(t);
+        CHECK(ws.totalPlayerNotes == Count(2) && ws.combo == Count(2) && ws.score.gained == Count(700));
+    }
 
     // Counts near the top: a stack of 2^65,535 and 2^65,535 - 1 is exactly
     // 2^65,536 - 1; the notes after it keep the totals at the top; the

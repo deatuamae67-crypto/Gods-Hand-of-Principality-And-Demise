@@ -85,7 +85,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Score text zoom on hit | The score line grows a little on each note you hit, as in Psych. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
 | Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in. | on / off |
-| WR mode | For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark. | on / off |
+| WR mode | For world-record runs: no note multipliers. Note multiplier events do nothing, and charts that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb) count each note once. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |

@@ -95,6 +95,10 @@ struct Chart {
         else sum += Count(1);
     }
     void setCount(Note& n, const Count& c);  // in the note when it fits, else in bigCounts
+    // WR mode (issue #48): every note counts as one note, whatever count it
+    // packs (the counts of iutk .bin, .raid, .ghn and .ghc/.ghb cells: note
+    // multipliers), and the totals follow.
+    void countEachNoteOnce();
     void setBigCount(Note& n, uint32_t index) {  // bigCounts[index], already in the table
         n.flags = uint8_t(n.flags | kFlagBigCount);
         n.setCount32(index);

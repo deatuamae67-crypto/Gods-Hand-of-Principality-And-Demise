@@ -34,10 +34,11 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
-// WR mode (issue #36): a chart that packs notes into counts - iutk's .bin,
-// R-Slice's .raid, God's Hand's count charts, or a .ghc/.ghb whose notes carry
-// counts - is a compressed chart, which world-record runs leave out. JSON, JS
-// Engine's compressed JSON included, lists every note and always plays.
+// WR mode (issues #36 and #48): a chart that packs notes into counts - iutk's
+// .bin, R-Slice's .raid, God's Hand's count charts, or a .ghc/.ghb whose notes
+// carry counts - plays with every note counted once: its counts are note
+// multipliers, which a world-record run leaves out. JSON, JS Engine's
+// compressed JSON included, lists every note and plays as it is.
 bool packedChart(const Prepared& p) {
     switch (countChartKind(p.chartPath)) {
         case CountChartKind::Fnc1:
@@ -49,11 +50,6 @@ bool packedChart(const Prepared& p) {
         for (const Note& n : p.chart.notes)
             if ((n.flags & kFlagBigCount) || n.count32() > 1) return true;
     return false;
-}
-
-std::string fileNameOf(const std::string& path) {
-    const size_t s = path.find_last_of("/\\");
-    return s == std::string::npos ? path : path.substr(s + 1);
 }
 
 // A HUD line too wide for the screen goes on to more lines at the same size
@@ -206,10 +202,10 @@ void PlayState::update(double dt) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
             if (prep_.ok && a.settings.wrMode && !req_.preview && packedChart(prep_)) {
-                phase_ = Phase::Error;
-                error_ = "WR mode: this chart packs its notes into counts (" + fileNameOf(prep_.chartPath) +
-                         "), which world-record runs do not play. Options > WR mode turns it off.";
-            } else if (!prep_.ok) {
+                prep_.chart.countEachNoteOnce();
+                a.notify("WR mode: this chart packs notes into counts, so each note counts once (no note multipliers)", 6.0);
+            }
+            if (!prep_.ok) {
                 phase_ = Phase::Error;
                 error_ = prep_.error;
             } else {

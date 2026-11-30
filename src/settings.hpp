@@ -81,8 +81,9 @@ struct Settings {
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
-    // WR mode (world-record runs): note multiplier events do nothing and charts
-    // that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb cells) do not play.
+    // WR mode (world-record runs): no note multipliers. Note multiplier events do
+    // nothing, and charts that pack notes into counts (iutk .bin, .raid, .ghn,
+    // .ghc/.ghb cells) count each note once (issue #48).
     bool wrMode = false;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string discordAppId;   // the Discord application to show as (empty: the game's own)
