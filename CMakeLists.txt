@@ -156,6 +156,7 @@ add_library(gh_core STATIC
   src/updater.cpp
   src/discord_rpc.cpp
   src/forge_music.cpp
+  src/note_colors.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp

@@ -90,6 +90,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
 | Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu. | - |
+| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on, as StepMania colours them (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). Grayscale: grey. Rainbow: a hue turning with the beat, lanes a little apart. Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
 | Rating position X | Where the ratings pop up (Psych's Adjust Combo). | -600 to 600 |
 | Rating position Y | - | -400 to 400 |
 | Combo position X | Where the combo digits pop up. | -600 to 600 |

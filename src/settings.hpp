@@ -65,6 +65,9 @@ struct Settings {
     // The menus when they are not Psych's (issue #36): 0 PulseForge's style
     // (with its menu music from a PulseForge copy), 1 God's Hand's own.
     int menuStyle = 0;
+    // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
+    // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
+    int notePreset = 0;
     std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)

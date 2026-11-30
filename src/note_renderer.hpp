@@ -38,7 +38,8 @@ public:
     // Around the notes, in canvas units; pixelsPerUnit = window pixels per unit.
     void beginFrame(float pixelsPerUnit);
     // false: not drawn here (the caller draws it on the GPU).
-    bool note(int dir, Vector2 c, float size, float alpha, bool psychLook);
+    // color: a note color preset's 0xRRGGBB, or past 0xFFFFFF for the note's own colours.
+    bool note(int dir, Vector2 c, float size, float alpha, bool psychLook, uint32_t color = 0xFF000000u);
     // Puts the notes collected so far on screen now, so something the GPU
     // draws next (a receptor, a hold, a mine, a turned note) covers them as
     // before. Call it with no shader active and outside turned lanes.
@@ -59,8 +60,12 @@ private:
     struct Want {
         int dir, px;
         bool psych;
+        uint32_t color;  // past 0xFFFFFF: the note's own colours
     };
-    static uint64_t keyOf(int dir, int px, bool psych) { return uint64_t(dir & 15) | uint64_t(px) << 4 | uint64_t(psych) << 20; }
+    static uint64_t keyOf(int dir, int px, bool psych, uint32_t color) {
+        const uint64_t c = color > 0xFFFFFFu ? 0x1000000u : color;  // 25 bits
+        return uint64_t(dir & 15) | uint64_t(px) << 4 | uint64_t(psych) << 20 | c << 21;
+    }
     raster::Sprite bake(const Want& w) const;
     void upload();
     void drawLayer();

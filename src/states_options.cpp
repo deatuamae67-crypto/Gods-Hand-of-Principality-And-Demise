@@ -208,6 +208,11 @@ public:
             {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
              "pictures of your Psych copy and of every installed mod."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
+             "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
+             "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
+             "turning with the beat. Psych note skins with fixed colours keep them.", nullptr, nullptr, 0, 0, 0,
+             &s.notePreset, {0, 1, 2, 3, 4}, {"Normal", "Char-Based", "Quant-Based", "Grayscale", "Rainbow"}},
             {Row::Number, "Rating position X", "Where the ratings pop up (Psych's Adjust Combo).", nullptr, &s.comboOffset[0], -600, 600, 1},
             {Row::Number, "Rating position Y", "", nullptr, &s.comboOffset[1], -400, 400, 1},
             {Row::Number, "Combo position X", "Where the combo digits pop up.", nullptr, &s.comboOffset[2], -600, 600, 1},

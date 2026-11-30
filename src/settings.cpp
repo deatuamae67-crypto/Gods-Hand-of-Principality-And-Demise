@@ -84,6 +84,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "psychUi") psychUi = b;
         else if (k == "psychMenus") { psychMenus = b; hasPsychMenus = true; }
         else if (k == "menuStyle") menuStyle = clampv(int(d), 0, 1);
+        else if (k == "notePreset") notePreset = clampv(int(d), 0, 4);
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
         else if (k == "hitPopups") hitPopups = b;
         else if (k == "timeBar") timeBar = clampv(int(d), 0, 3);
@@ -203,7 +204,7 @@ bool Settings::save(const std::string& path) const {
       << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
       << "\nmodMirror=" << modMirror << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
-      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\n";
+      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset << "\n";
     return bool(f);
 }
 

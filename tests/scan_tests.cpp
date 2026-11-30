@@ -2125,9 +2125,10 @@ void testPulseForgeStyle() {
         Settings s;
         s.menuStyle = 1;
         s.pulseForgeFolder = "/somewhere/PulseForge";
+        s.notePreset = 2;  // Quant-Based (issue #50)
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
-        SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge");
+        SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
     }
 #endif

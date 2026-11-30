@@ -29,6 +29,7 @@
 #include "composer.hpp"
 #include "json.hpp"
 #include "keys.hpp"
+#include "note_colors.hpp"
 #include "session.hpp"
 #include "spectrum.hpp"
 #include "miniz.h"
@@ -683,6 +684,25 @@ static void testDiscord() {
 #endif
 }
 
+// Issue #50: the note color presets.
+static void testNoteColors() {
+    namespace nc = notecolor;
+    const double tol = 0.01;  // in beats
+    // Coarsest division first: on the beat is a 4th, half way an 8th...
+    CHECK(nc::quantOf(3.0, tol) == 4 && nc::quantOf(3.5, tol) == 8 && nc::quantOf(2.0 + 1.0 / 3, tol) == 12 && nc::quantOf(2.25, tol) == 16);
+    CHECK(nc::quantOf(1.0 / 6, tol) == 24 && nc::quantOf(0.125, tol) == 32 && nc::quantOf(1.0 / 12, tol) == 48 && nc::quantOf(1.0 / 16, tol) == 64);
+    // 0.37 is 0.005 beats from 0.375 (3/8 of a beat: a 32nd): off every line at a tighter tolerance; just off the beat is still a 4th.
+    CHECK(nc::quantOf(0.37, 0.002) == 0 && nc::quantOf(0.37, tol) == 32 && nc::quantOf(3.004, tol) == 4 && nc::quantOf(5.999, tol) == 4);
+    CHECK(nc::quantColor(4) == 0xF23B3B && nc::quantColor(8) == 0x3B6BF2 && nc::quantColor(16) == 0xF2D43B && nc::quantColor(0) == 0x9C9CA8);
+    // Normal keeps the notes' own colours; the others give one.
+    CHECK(nc::of(nc::kNormal, 1, 0, 1.0, tol, 0x123456) == nc::kOwn);
+    CHECK(nc::of(nc::kCharacter, 0, 2, 1.0, tol, 0xAF66CE) == 0xAF66CE && nc::of(nc::kCharacter, 1, 0, 7.3, tol, 0x31B0D1) == 0x31B0D1);
+    CHECK(nc::of(nc::kQuant, 1, 3, 4.5, tol, 0) == nc::quantColor(8) && nc::of(nc::kGrayscale, 0, 1, 2.2, tol, 0) == 0xB4B4BE);
+    // Rainbow: the hue turns with the beat, in 15 degree steps (one per frame of notes close together).
+    const uint32_t r0 = nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0), r1 = nc::of(nc::kRainbow, 0, 0, 1.0, tol, 0), r0b = nc::of(nc::kRainbow, 0, 0, 0.05, tol, 0);
+    CHECK(r0 == 0xFF0000 && r1 != r0 && r0b == r0 && r1 <= 0xFFFFFF && nc::of(nc::kRainbow, 1, 0, 0.0, tol, 0) != r0);  // the player's side a little apart
+}
+
 // Note counts of any size (issue #36): exact up to 2^65,536 - 1, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
@@ -1133,6 +1153,7 @@ int main(int argc, char** argv) {
     testSpectrum();
     testVSlice();
     testCounts();
+    testNoteColors();
     testDiscord();
     testSession();
     runPsychTests();

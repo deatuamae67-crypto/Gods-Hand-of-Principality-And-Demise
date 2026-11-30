@@ -134,6 +134,12 @@ How see-through the bursts on your best hits are.	Wie durchsichtig die Blitze be
 Note skin...	Noten-Skin...
 The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	Der Noten-Skin der Psych-Oberfläche, mit seinen Noten zu sehen: Default und die noteSkins/-Bilder deiner Psych-Kopie und jeder installierten Mod.
 Note colors...	Notenfarben...
+Note color preset	Notenfarben-Vorlage
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the beat. Psych note skins with fixed colours keep them.	Wie Noten in Songs gefärbt werden; Empfänger und Splashes leuchten in der Farbe der getroffenen Note. Normal: die Farben jeder Richtung (Notenfarben...). Nach Figur: die Lebensleistenfarbe der singenden Figur. Nach Quantisierung: die Taktunterteilung, auf die eine Note fällt (1/4 rot, 1/8 blau, 1/12 lila, 1/16 gelb...). Graustufen: grau. Regenbogen: ein Farbton, der sich mit dem Takt dreht. Psych-Skins mit festen Farben behalten sie.
+Char-Based	Nach Figur
+Quant-Based	Nach Quantisierung
+Grayscale	Graustufen
+Rainbow	Regenbogen
 The Psych interface's note colours, as in Psych's Note Colors menu.	Die Notenfarben der Psych-Oberfläche, wie in Psychs Note-Colors-Menü.
 Rating position X	Bewertungsposition X
 Where the ratings pop up (Psych's Adjust Combo).	Wo die Bewertungen erscheinen (Psychs Adjust Combo).
