@@ -4,16 +4,22 @@ charts made in sniff
 Charts made in God's Hand for issue #36. Each song has one difficulty per
 chart format, all of them the same chart:
 
-  GHN   .ghn  God's Hand's count chart
-  GHC   .ghc  God's Hand's binary chart (version 4: counts of any size)
-  GHB   .ghb  God's Hand's bigit chart (version 2: counts of any size)
+  GHN   .ghn  God's Hand's count chart (version 3)
+  GHC   .ghc  God's Hand's binary chart (version 6)
+  GHB   .ghb  God's Hand's bigit chart (version 4)
   FNC1  .bin  the iutk engine's chart (counts up to 2^64 - 1, no holds)
 
-How the notes are counted: a note of these files stands for every note at
-its time on its lane (stacked notes), and the game counts and judges each of
-them - combo, score and note counts include them all. Nothing is multiplied:
-each count is how many notes are there, so the counts add up to exactly the
-totals below.
+How the notes are counted: every note of these charts is a note of the
+song - in the FL Studio projects, each note a pattern clip plays; in the
+max-notes charts, each note placed - and the game counts and judges each of
+them: combo, score and note counts include them all. Nothing is multiplied,
+so they add up to exactly the totals below.
+
+GHN, GHC and GHB (God's Hand 2.5.0) list every note one by one: a run of
+the same note, however long, takes a few bytes, and no note of the file is
+worth more than one. FNC1 is the iutk engine's chart of counted cells, a
+note of the file worth all the notes of its time and lane - compressed
+spam - so WR mode plays the GHN, GHC and GHB difficulties and not FNC1's.
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
@@ -39,9 +45,10 @@ records, 50,056 pattern clips.
 - Holds, as SNIFF makes them: a note played softly (velocity under 64), or a
   beat long or more, holds for its length less a step.
 - Alt Animation: the notes of the (Alt) channels, and portamento notes.
-- Notes on the same lane less than 1 ms apart are one note that counts as
-  all of them (the game times notes to the millisecond): 627,826 notes in
-  the files; the most at one time on one lane is 19,313,960.
+- Notes on the same lane less than 1 ms apart are kept as one run of all
+  of them, each one a note (the game times notes to the millisecond):
+  627,826 runs in the files; the longest, at one time on one lane, is
+  19,313,960 notes.
 - The notes run from 0:26 to 6:40 of the song's 7:10; nearly all of them
   are between 4:00 and 5:50.
 - Audio: the instrumental of the AMFOTERNOST mod (songs/amphotercity in it);
@@ -51,10 +58,10 @@ Made with:
   godshand --convert "Amfoternost (Preobrazovanyi).flp#playlist" amfoternost-GHN.ghn
   godshand --convert amfoternost-GHN.ghn amfoternost-GHC.ghc   (and .ghb, .bin)
 
-Not as .thr: a .thr lists every note one by one, and 3.56 trillion notes
-would take terabytes. Not as .raid: R-Slice's events stack 65,535 notes at
-most, so this chart would be 55,725,072 events (God's Hand reads .raid but
-does not write it).
+Not as .thr: a .thr keeps a record of 16 bytes for each note (no runs), and
+3.56 trillion of them would take terabytes. Not as .raid: R-Slice's events
+stack 65,535 notes at most, so this chart would be 55,725,072 events (God's
+Hand reads .raid but does not write it).
 
 
 Overflow Redemption but spam is extremely amplified - data/overflow-redemption
@@ -74,9 +81,9 @@ records, 2,211,861 pattern clips.
 - The spam: patterns of 72 and 76 million notes at a single tick (and five
   more), played 2.2 million times in all, in two parts - 1:35.7 to 2:05.1
   and 3:02.1 to 3:31.5 of the song.
-- Notes on the same lane less than 1 ms apart are one note that counts as
-  all of them: 418,704 notes in the files; the most at one time on one lane
-  is 1,476,074,878 (at 3:27.9).
+- Notes on the same lane less than 1 ms apart are kept as one run of all
+  of them, each one a note: 418,704 runs in the files; the longest, at one
+  time on one lane, is 1,476,074,878 notes (at 3:27.9).
 - Audio and background: the chart's video ("Overflow Redemption but spam is
   extremely amplified - 170 trillion notes"). The project holds no audio:
   the chart starts 14.751 s into the video (issue #52), where the singing
@@ -113,9 +120,9 @@ records, 58,490,885 pattern clips.
 - Tempo: the project keeps FL Studio's own 120 BPM, but its song runs at
   346 BPM (measured on the audio: 346.00 over one bar and over 32 bars
   alike), so it is converted at 346, as SNIFF takes the song's BPM.
-- Notes on the same lane less than 1 ms apart are one note that counts as
-  all of them: 122,698 notes in the files; the most at one time on one lane
-  is 59,722,571,650 (at 0:44.4).
+- Notes on the same lane less than 1 ms apart are kept as one run of all
+  of them, each one a note: 122,698 runs in the files; the longest, at one
+  time on one lane, is 59,722,571,650 notes (at 0:44.4).
 - Audio and background: the chart's video ("The System Failure Trap but spam
   is extremely amplified"). The project holds no audio: the chart starts
   11.088 s into the video, where the video's own part titles change exactly
@@ -137,18 +144,18 @@ Max-notes charts, 4 keys, the player's side alone, with each song's
 instrumental and video:
 
   2^65,536 - 1 notes each (a number of 19,729 digits: 2.0035... x 10^19728),
-  the most notes the game counts (God's Hand 2.4.0 and later).
+  --max-notes' total unless told another (the game counts with no top).
 
-A note every millisecond on each of the 4 lanes, over the song's part
-(356,004 notes in the Andromeda Galaxy files, 312,004 in Hopeless's), each
-counting an equal share of the total; the first counts what is left over
-as well, so that they add up exactly. Their tempo, 120 BPM, only places the
-beat lines. Sizes: Andromeda Galaxy 12,613 bytes as .ghn, 4,691 as .ghc,
-1,995 as .ghb; Hopeless 17,076, 5,748 and 3,182.
+Notes every millisecond on each of the 4 lanes, over the song's part
+(356,004 runs in the Andromeda Galaxy files, 312,004 in Hopeless's), each
+run an equal share of the total, one note after another; the first has
+what is left over as well, so that they add up exactly. Their tempo,
+120 BPM, only places the beat lines. Sizes: Andromeda Galaxy 12,613 bytes
+as .ghn, 4,691 as .ghc, 1,995 as .ghb; Hopeless 17,076, 5,748 and 3,182.
 
-Only .ghn, .ghc and .ghb hold counts this large: FNC1 (.bin) keeps 64-bit
-counts, .raid stacks 65,535 notes an event at most, and .thr lists every
-note.
+Only .ghn, .ghc and .ghb hold this many notes: FNC1 (.bin) keeps 64-bit
+counts, .raid stacks 65,535 notes an event at most, and .thr numbers every
+note in 64-bit floating point (2^53 at most).
 
 Made with:
   godshand --max-notes andromeda-galaxy-GHN.ghn 36000 125000 120 "Andromeda Galaxy"
