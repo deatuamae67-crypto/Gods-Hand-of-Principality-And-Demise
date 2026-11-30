@@ -14,8 +14,10 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <OpenGLES/ES2/gl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <vector>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -171,6 +173,28 @@ void afterWindowInit() {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, GhIosDefaultFramebuffer);
     log("screen framebuffer " + std::to_string(GhIosDefaultFramebuffer));
+}
+
+void probeScreen() {
+    GLint fb = 0, vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    int lit = 0, seen = 0;
+    if (vp[2] > 0 && vp[3] > 0) {
+        std::vector<unsigned char> row(size_t(vp[2]) * 4);
+        for (int y = vp[1]; y < vp[1] + vp[3]; y += vp[3] / 16 + 1) {
+            glReadPixels(vp[0], y, vp[2], 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+            for (int x = 0; x < vp[2]; x += 37, ++seen) lit += std::max({row[size_t(x) * 4], row[size_t(x) * 4 + 1], row[size_t(x) * 4 + 2]}) > 24;
+        }
+    }
+    const GLenum err = glGetError();
+    auto str = [](GLenum e) { const GLubyte* s = glGetString(e); return s ? std::string(reinterpret_cast<const char*>(s)) : std::string("?"); };
+    char line[512];
+    std::snprintf(line, sizeof line, "probe: framebuffer %d (status 0x%X, screen's %u), viewport %dx%d at %d,%d, %d of %d pixels lit, GL error 0x%X, %s / %s",
+                  int(fb), unsigned(status), GhIosDefaultFramebuffer, vp[2], vp[3], vp[0], vp[1], lit, seen, unsigned(err),
+                  str(GL_RENDERER).c_str(), str(GL_VERSION).c_str());
+    log(line);
 }
 
 void setVsync(bool on) { SDL_GL_SetSwapInterval(on ? 1 : 0); }

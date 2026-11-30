@@ -221,12 +221,15 @@ jobs:
           xcrun simctl boot "$dev"
           xcrun simctl bootstatus "$dev" -b
           xcrun simctl install "$dev" "$app"
-          xcrun simctl launch "$dev" io.github.deatuamae67.godshand
-          sleep 30
           mkdir -p ios-shots
+          # Its standard output too: raylib's own lines (OpenGL ES, framebuffers, shaders).
+          xcrun simctl launch --stdout="$PWD/ios-shots/stdout.txt" --stderr="$PWD/ios-shots/stderr.txt" "$dev" io.github.deatuamae67.godshand
+          sleep 40
           xcrun simctl io "$dev" screenshot ios-shots/title.png
           xcrun simctl spawn "$dev" log show --last 2m --predicate 'process == "godshand"' > ios-shots/log.txt 2>&1 || true
-          tail -40 ios-shots/log.txt
+          grep "GodsHand:" ios-shots/log.txt || true
+          head -60 ios-shots/stdout.txt || true
+          tail -20 ios-shots/stderr.txt || true
           # Still running after 30 seconds: it started.
           xcrun simctl spawn "$dev" launchctl list | grep -q io.github.deatuamae67.godshand
           # And it draws: a black screen fails (iOS has no framebuffer 0, see CMakeLists.txt).

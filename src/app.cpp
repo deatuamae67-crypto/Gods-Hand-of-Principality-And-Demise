@@ -859,6 +859,13 @@ void App::frame() {
         // time is measured), then the game waits until the screen shows it,
         // so no frame waits in the driver's queue.
         const bool pace = settings.vsync && settings.lowLatency && !rendering && pacerMonitor_ >= 0;
+#if defined(GH_IOS)
+        // Once, after the first seconds: what the frame drew, read back before it is shown.
+        if (!screenProbed_ && now - startTime > 8.0) {
+            screenProbed_ = true;
+            platform::probeScreen();
+        }
+#endif
         if (pace) platform::gpuFinish();
         const double work = nowSec() - frameStart_;
         if (platform::kAndroid) device::frameWork(work, frameBudget());  // Android's performance hints

@@ -73,6 +73,11 @@ std::string userDir();
 void prepareDataDir(const std::string& base);
 // Android: keep the screen on and mute the game while it is in the background.
 void afterWindowInit();
+#if defined(GH_IOS)
+// iOS: logs what the frame drawn but not yet shown holds (lit pixels, the
+// framebuffer, its viewport and status), and the OpenGL ES in use.
+void probeScreen();
+#endif
 // Wait for the screen's refresh (on) or present frames as soon as they are
 // ready (off). Applied at once; Android asks EGL for it.
 void setVsync(bool on);
