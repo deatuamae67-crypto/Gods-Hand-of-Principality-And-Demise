@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "chart_stream.hpp"
@@ -623,9 +625,11 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         return false;
     }
     bool ok = true;
-    std::vector<uint8_t> recs, packed;
     size_t noteIdx = 0;
     uint64_t copyIdx = 0;
+    // The note's count, worked out once per note, not once per record.
+    auto countAt = [&](size_t i) { return i < c.notes.size() ? c.countOf(c.notes[i]).sat64() : 0; };
+    uint64_t noteCount = countAt(0);
     // Sections of four beats with the side the camera follows; each knows its
     // notes. A tempo change ends a section there, so every section has one BPM
     // (and the reader gets each change back where it was).
@@ -659,17 +663,30 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
             secs[si].notes += c.countOf(n).sat64();
         }
     }
-    for (size_t f = 0; f < files && ok; ++f) {
+    // The note files, several at once on the processor's cores (each one's
+    // records, filtered and deflated, then put into the zip in order): where
+    // each file starts is found first, a whole note at a time.
+    struct Start {
+        size_t note = 0;
+        uint64_t copy = 0;
+    };
+    struct Packed {
+        void* data = nullptr;
+        size_t bytes = 0, raw = 0;
+        mz_uint32 crc = 0;
+    };
+    auto makeFile = [&](size_t f, Start st) {
         const size_t count = size_t(std::min<uint64_t>(perFile, listed - uint64_t(f) * perFile));
-        recs.assign(kHeader + count * kNoteRec, 0);
+        std::vector<uint8_t> rec(kHeader + count * kNoteRec, 0), pk(kHeader + count * kNoteRec, 0);
+        uint64_t k = countAt(st.note);
         for (size_t i = 0; i < count; ++i) {
-            while (noteIdx < c.notes.size() && copyIdx >= c.countOf(c.notes[noteIdx]).sat64()) {
-                ++noteIdx;
-                copyIdx = 0;
+            while (st.note < c.notes.size() && st.copy >= k) {
+                k = countAt(++st.note);
+                st.copy = 0;
             }
-            const Note& n = c.notes[noteIdx];
-            ++copyIdx;
-            uint8_t* r = recs.data() + kHeader + i * kNoteRec;
+            const Note& n = c.notes[std::min(st.note, c.notes.size() - 1)];
+            ++st.copy;
+            uint8_t* r = rec.data() + kHeader + i * kNoteRec;
             wrf64(r, n.time);
             wrf32(r + 8, n.length);
             wr16(r + 12, uint16_t(n.side ? n.lane : n.lane + keys));
@@ -678,17 +695,47 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         // Filtered: the same records, packed smaller. The header as
         // threadripper writes it: version 1, the record's size, the records,
         // the first one's number, flags (1 filtered, 2 in time order).
-        packed.assign(recs.size(), 0);
-        wr32(packed.data(), kMagicNotes);
-        wr16(packed.data() + 4, 1);
-        wr16(packed.data() + 6, uint16_t(kNoteRec));
-        wrf64(packed.data() + 8, double(count));
-        wrf64(packed.data() + 16, double(uint64_t(f) * perFile));
-        wr32(packed.data() + 24, kFiltered | 2u);
-        filter(recs.data() + kHeader, packed.data() + kHeader, count, kNoteRec);
-        char name[64];
-        std::snprintf(name, sizeof name, "notes/notes-%05zu.bin", f);
-        ok = mz_zip_writer_add_mem(&zip, name, packed.data(), packed.size(), MZ_DEFAULT_LEVEL);
+        wr32(pk.data(), kMagicNotes);
+        wr16(pk.data() + 4, 1);
+        wr16(pk.data() + 6, uint16_t(kNoteRec));
+        wrf64(pk.data() + 8, double(count));
+        wrf64(pk.data() + 16, double(uint64_t(f) * perFile));
+        wr32(pk.data() + 24, kFiltered | 2u);
+        filter(rec.data() + kHeader, pk.data() + kHeader, count, kNoteRec);
+        Packed out;
+        out.raw = pk.size();
+        out.crc = mz_uint32(mz_crc32(MZ_CRC32_INIT, pk.data(), pk.size()));
+        out.data = tdefl_compress_mem_to_heap(pk.data(), pk.size(), &out.bytes,
+                                              int(tdefl_create_comp_flags_from_zip_params(MZ_DEFAULT_LEVEL, -MZ_DEFAULT_WINDOW_BITS, MZ_DEFAULT_STRATEGY)));
+        return out;
+    };
+    const size_t workers = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 4);  // two 64 MB buffers each
+    for (size_t f0 = 0; f0 < files && ok; f0 += workers) {
+        const size_t batch = std::min(workers, files - f0);
+        std::vector<std::future<Packed>> jobs;
+        for (size_t b = 0; b < batch; ++b) {
+            jobs.push_back(std::async(std::launch::async, makeFile, f0 + b, Start{noteIdx, copyIdx}));
+            // The next file's start: this one's records further on.
+            uint64_t left = std::min<uint64_t>(perFile, listed - uint64_t(f0 + b) * perFile);
+            while (left > 0 && noteIdx < c.notes.size()) {
+                const uint64_t take = std::min(noteCount - copyIdx, left);
+                copyIdx += take;
+                left -= take;
+                if (copyIdx >= noteCount) {
+                    noteCount = countAt(++noteIdx);
+                    copyIdx = 0;
+                }
+            }
+        }
+        for (size_t b = 0; b < batch; ++b) {
+            Packed pk = jobs[b].get();
+            char name[64];
+            std::snprintf(name, sizeof name, "notes/notes-%05zu.bin", f0 + b);
+            ok = ok && pk.data &&
+                 mz_zip_writer_add_mem_ex(&zip, name, pk.data, pk.bytes, nullptr, 0, mz_uint(MZ_DEFAULT_LEVEL) | mz_uint(MZ_ZIP_FLAG_COMPRESSED_DATA), pk.raw,
+                                          pk.crc);
+            mz_free(pk.data);
+        }
     }
     if (ok) {
         // Sections as threadripper keeps them: the number of the first note,
