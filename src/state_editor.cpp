@@ -1439,13 +1439,21 @@ private:
         return true;
     }
 
-    // A chart with compressed spam (issue #51) is saved where it came from,
-    // iutk's .bin - God's Hand's formats and JSON list notes, never one worth
-    // more - beside its JSON's place when it came from elsewhere.
-    bool saveCompressedSpam(const std::string& jsonPath) {
-        std::string bin = jsonPath.substr(0, jsonPath.size() - pathStr(toPath(jsonPath).extension()).size()) + ".bin";
+    // A chart with compressed spam (issue #51) is saved as iutk's .bin - God's
+    // Hand's formats and JSON list notes, never one worth more: over the .bin
+    // it came from, or beside the chart it came from (a count file of before
+    // 2.5.0, a .raid), which then steps aside as .bak, as save() moves an old
+    // .ghc, so that the .bin is the song's chart. True when a playtest began.
+    bool saveCompressedSpam(const std::string& jsonPath, bool playtest) {
+        App& a = app();
+        std::string src;
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
-            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], ".bin")) bin = entry_->chartPaths[i];
+            if (entry_->diffs[i] == diff_) src = entry_->chartPaths[i];
+        std::string bin;
+        if (endsWithI(src, ".bin")) bin = src;
+        else if (!src.empty() && src.find('#') == std::string::npos)
+            bin = src.substr(0, src.size() - pathStr(toPath(src).extension()).size()) + ".bin";
+        else bin = jsonPath.substr(0, jsonPath.size() - pathStr(toPath(jsonPath).extension()).size()) + ".bin";
         Chart c;
         std::string err;
         std::error_code ec;
@@ -1467,9 +1475,49 @@ private:
             }
             also = " + events.json";
         }
+        // The chart it came from steps aside (its first version kept as .bak).
+        if (!src.empty() && src != bin && src.find('#') == std::string::npos && fs::exists(toPath(src), ec)) {
+            const fs::path sp = toPath(src), bak = toPath(src + ".bak");
+            if (!fs::exists(bak, ec)) fs::rename(sp, bak, ec);
+            else fs::remove(sp, ec);
+        }
         dirty_ = false;
         flash(std::string(i18n::tr("Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): ")) +
               pathStr(bp.filename()) + also);
+        // The song list again, so that Freeplay and the playtest play the .bin.
+        if (!rescanTo(bp)) return false;
+        if (playtest) {
+            stopPlay();
+            PlayRequest r;
+            r.songId = songId_;
+            r.diff = diff_;
+            a.change(makePlay(r));
+            return true;
+        }
+        return false;
+    }
+    // The songs scanned again (files came or went), and the editor on the song
+    // and difficulty whose chart is `chart`.
+    bool rescanTo(const fs::path& chart) {
+        App& a = app();
+        std::error_code ec;
+        auto ours = [&](const std::string& cp) { return !cp.empty() && fs::equivalent(toPath(cp), chart, ec); };
+        // The full preview's play screen points into the song list the scan
+        // replaces: it goes first, and is made again for the song as it is now.
+        if (full_) {
+            full_.reset();
+            reloadFull_ = true;
+        }
+        a.library.scan(a.base);
+        std::string id = songId_;
+        for (const SongEntry& s : a.library.songs())
+            for (const std::string& cp : s.chartPaths)
+                if (ours(cp)) id = s.id;
+        entry_ = a.library.find(id);
+        if (!entry_) return false;
+        songId_ = id;
+        for (size_t i = 0; i < entry_->chartPaths.size(); ++i)
+            if (ours(entry_->chartPaths[i])) diff_ = entry_->diffs[i];
         return true;
     }
     // The song's events.json: what it held kept once (.bak), then the editor's events.
@@ -1502,7 +1550,7 @@ private:
         const bool hadJson = fs::exists(p, ec), hadGhc = fs::exists(gp, ec), hadGhn = fs::exists(np, ec);
         Count listed;
         for (const EdNote& n : notes_) addStackTo(n, listed);
-        if (compressedSpam_) return saveCompressedSpam(path);  // iutk .bin, the only place it goes (issue #51)
+        if (compressedSpam_) return saveCompressedSpam(path, playtest);  // iutk .bin, the only place it goes (issue #51)
         if (wantJson && listed > Count(kMaxJsonNotes)) {
             flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
             return false;

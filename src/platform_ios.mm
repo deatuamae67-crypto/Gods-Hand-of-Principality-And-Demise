@@ -201,8 +201,44 @@ void setVsync(bool on) { SDL_GL_SetSwapInterval(on ? 1 : 0); }
 void gpuFinish() { glFinish(); }
 std::vector<std::string> launchArgs() { return {}; }
 std::string publishVideo(const std::string&, const std::string&) { return {}; }
-bool inBackground() { return false; }
-bool takeResumed() { return false; }
+// The app leaving the screen (another app, the Home screen, a call, Control
+// Centre) and coming back: as Android's onPause and onResume, so a song
+// pauses until the player is ready again (App::frame -> State::onResume).
+namespace {
+std::atomic<bool> g_background{false}, g_away{false}, g_resumed{false};
+void watchLifecycle() {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+        [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+                    usingBlock:^(NSNotification* note) {
+                        (void)note;
+                        g_away = true;
+                    }];
+        [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
+                    usingBlock:^(NSNotification* note) {
+                        (void)note;
+                        g_background = true;
+                        g_away = true;
+                    }];
+        [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+                    usingBlock:^(NSNotification* note) {
+                        (void)note;
+                        g_background = false;
+                        if (g_away.exchange(false)) g_resumed = true;
+                    }];
+    });
+}
+}  // namespace
+
+bool inBackground() {
+    watchLifecycle();
+    return g_background.load();
+}
+bool takeResumed() {
+    watchLifecycle();
+    return g_resumed.exchange(false);
+}
 void rememberVolume(float) {}
 
 std::string displayPath(const std::string& path) {
