@@ -81,18 +81,18 @@ uint64_t rangeBytes(const std::string& range) {
 }
 
 Http::Http(const std::string& baseDir) {
-    if (!platform::kAndroid) curl_ = findProgram(baseDir, "curl", "--version");
+    if (!platform::kMobile) curl_ = findProgram(baseDir, "curl", "--version");
 }
 
 bool Http::available() const {
 #if defined(_WIN32)
     return true;  // curl, or Windows' own downloader
 #else
-    return platform::kAndroid || !curl_.empty();
+    return platform::kMobile || !curl_.empty();
 #endif
 }
 
-bool Http::canRange() const { return platform::kAndroid || !curl_.empty(); }
+bool Http::canRange() const { return platform::kMobile || !curl_.empty(); }
 
 bool Http::get(const std::string& url, const std::string& dest, std::string& err, const std::string& range) const {
     std::error_code ec;
@@ -100,7 +100,7 @@ bool Http::get(const std::string& url, const std::string& dest, std::string& err
     const std::string part = dest + ".part";
     fs::remove(toPath(part), ec);
     bool ok = false;
-    if (platform::kAndroid) {
+    if (platform::kMobile) {  // the phone's own downloader (Android's java.net, iOS's NSURLSession)
         for (int attempt = 0; attempt < 3 && !ok; ++attempt) ok = platform::download(url, part, err, range);
     } else if (!curl_.empty()) {
         std::vector<std::string> args = {"-L", "--fail", "--silent", "--show-error", "--retry", "3", "--connect-timeout", "20",

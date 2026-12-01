@@ -75,6 +75,16 @@ bool isAutoChartFile(const std::string& path);  // "GHAC": made by AutoChart
 // not one, is cut short or does not add up (counts, checksums).
 bool loadCountChart(const std::string& path, Chart& out, std::string& err);
 
+// WR mode (issues #48 and #51): why a chart is not for a world-record run,
+// or kWrPlayable. Not: note multipliers ("Change Note Multiplier" events, its
+// own or events.json's) and compressed spam (Chart::compressedSpam: a note of
+// the file standing for more than itself, one note worth 3 billion - iutk's
+// .bin, R-Slice's .raid, or a count file of God's Hand before 2.5.0). Every
+// other chart plays: God's Hand's formats, JSON, .thr, FL Studio projects and
+// the rest list their notes, each one a note.
+enum class WrRefusal { kWrPlayable = 0, kMultipliers, kCompressedSpam };
+WrRefusal wrModeRefusal(const Chart& c);
+
 // The iutk engine's FNC1 version 3 (its converter's): for tests and for
 // handing a chart to iutk. Lanes past 4 a side and lengths are not kept.
 bool writeFnc1(const std::string& path, const Chart& chart, std::string& err);
@@ -88,6 +98,11 @@ struct GhnStats {
     Count total;               // every note counted
 };
 bool writeGhn(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats = nullptr);
+// The chart editor's preview (a file of the user's cache to play at once,
+// never a chart to keep): as writeGhn, but a chart with compressed spam is
+// written as .ghn 2, which every version reads as compressed spam (WR mode
+// and God's Hand's writers turn it away), not refused.
+bool writeGhnPreview(const std::string& path, const Chart& chart, std::string& err);
 
 // A chart as God's Hand's binary chart (.ghc): each note of the chart once,
 // with how many notes it counts, of any size (.ghc 4 when one needs more
@@ -96,20 +111,24 @@ bool writeChartAsGhc(const std::string& path, const Chart& chart, std::string& e
 // The same notes as a bigit chart (.ghb, bigit_chart.hpp).
 bool writeChartAsGhb(const std::string& path, const Chart& chart, std::string& err, uint64_t* notes = nullptr);
 
-// Issue #36's max-notes charts: the most notes the game counts, 2^256 - 1
-// (Count::max()), all on the player's side, spread as evenly as they go - a
-// note every millisecond on each of its lanes from fromMs to toMs (whole
-// milliseconds), each standing for its share of them (the first ones for one
-// more, so that they add up exactly).
+// Issue #36's max-notes charts: `total` notes (2^65,536 - 1 unless told
+// otherwise - the game's counts have no top), all on the player's side,
+// spread as evenly as they go - on each of its lanes, every millisecond from
+// fromMs to toMs (whole milliseconds), as many notes one after the other as
+// its share (the first lane's first millisecond one more for what is left,
+// so that they add up exactly). Notes listed, as the chart editor places
+// them: each one is a note.
 struct MaxNotesSpec {
     std::string title;
     double fromMs = 0, toMs = 0;
     double bpm = 120, speed = 3;
     int lanes = 4;
+    Count total = Count::allOnes(65536);
 };
 bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err);
-// godshand --max-notes <out> <from ms> <to ms> [bpm] [title]: one saved as
-// .ghn, .ghc or .ghb, the formats that hold counts this large. 0 when it worked.
+// godshand --max-notes <out> <from ms> <to ms> [bpm] [title] [--notes <total>]:
+// one saved as .ghn, .ghc or .ghb (any number of notes), .thr (2^53 at most)
+// or the iutk engine's .bin (64-bit counts). 0 when it worked.
 int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 
 // godshand --convert <chart> <out>: any chart the game reads to .ghn, .ghc,

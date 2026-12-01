@@ -85,7 +85,7 @@ void NoteRenderer::prepare(int maxPerFrame) {
         const Want w = wanted_.back();
         wanted_.pop_back();
         if (sprites_.size() > 256) sprites_.clear();  // sizes tweened by scripts: start over
-        sprites_[keyOf(w.dir, w.px, w.psych)] = bake(w);
+        sprites_[keyOf(w.dir, w.px, w.psych, w.color)] = bake(w);
     }
 }
 
@@ -112,12 +112,15 @@ raster::Sprite NoteRenderer::bake(const Want& w) const {
     BeginBlendMode(BLEND_CUSTOM_SEPARATE);
     const Vector2 c{bw * 0.5f, bh * 0.5f};
     bool drawn = false;
+    const bool own = w.color > 0xFFFFFFu;
     if (w.psych) {
-        ui.beginDir(w.dir);
-        drawn = ui.note(w.dir, c, float(w.px), 1.0f, 0.0f);
+        if (own) ui.beginDir(w.dir);
+        else ui.beginTinted();
+        drawn = ui.note(w.dir, c, float(w.px), 1.0f, 0.0f, w.color);
         ui.endDir();
     }
-    if (!drawn) gfx::drawNote(w.dir, c, float(w.px), 1.0f, 1.0f, 0.0f);
+    if (!drawn && own) gfx::drawNote(w.dir, c, float(w.px), 1.0f, 1.0f, 0.0f);
+    else if (!drawn) gfx::drawNoteColored(w.dir, c, float(w.px), Color{(unsigned char)(w.color >> 16), (unsigned char)(w.color >> 8), (unsigned char)w.color, 255}, 1.0f, 1.0f, 0.0f);
     EndBlendMode();
     EndTextureMode();
     Image img = LoadImageFromTexture(rt.texture);
@@ -169,16 +172,18 @@ void NoteRenderer::setSmooth(bool smooth) {
     if (tex_.id) SetTextureFilter(tex_, smooth_ ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
 }
 
-bool NoteRenderer::note(int dir, Vector2 c, float size, float alpha, bool psychLook) {
+bool NoteRenderer::note(int dir, Vector2 c, float size, float alpha, bool psychLook, uint32_t color) {
     if (!inFrame_) return false;
     const int px = int(std::lround(size * scale_));
     if (px < 4 || px > 1024) return false;
-    const auto it = sprites_.find(keyOf(dir, px, psychLook));
+    if (color > 0xFFFFFFu) color = 0xFF000000u;
+    const auto it = sprites_.find(keyOf(dir, px, psychLook, color));
     if (it == sprites_.end()) {
         // Made before the next frame; the GPU draws it this time.
-        const bool asked = std::any_of(wanted_.begin(), wanted_.end(),
-                                       [&](const Want& w) { return w.dir == dir && w.px == px && w.psych == psychLook; });
-        if (!asked && wanted_.size() < 64) wanted_.push_back({dir, px, psychLook});
+        const bool asked = std::any_of(wanted_.begin(), wanted_.end(), [&](const Want& w) {
+            return w.dir == dir && w.px == px && w.psych == psychLook && w.color == color;
+        });
+        if (!asked && wanted_.size() < 64) wanted_.push_back({dir, px, psychLook, color});
         return false;
     }
     const raster::Sprite& s = it->second;

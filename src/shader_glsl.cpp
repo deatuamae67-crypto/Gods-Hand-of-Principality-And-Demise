@@ -69,11 +69,15 @@ uniform float gh_premul;
 uniform bool hasTransform;
 uniform bool hasColorTransform;
 uniform bool openfl_HasColorTransform;
+// The sprite's colorTransform (issue #49): its multipliers less one and its
+// offsets (0..1), so the zeros of a uniform never set mean none.
+uniform vec4 gh_ctMulM1;
+uniform vec4 gh_ctOff;
 #define bitmap texture0
 #define openfl_TextureCoordv vec2(fragTexCoord.x, mix(fragTexCoord.y, 1.0 - fragTexCoord.y, gh_flipY))
 #define openfl_Alphav (fragColor.a)
-#define openfl_ColorMultiplierv vec4(fragColor.rgb, 1.0)
-#define openfl_ColorOffsetv vec4(0.0)
+#define openfl_ColorMultiplierv (vec4(fragColor.rgb, 1.0) * (gh_ctMulM1 + 1.0))
+#define openfl_ColorOffsetv gh_ctOff
 vec4 gh_tex(sampler2D s, vec2 uv) { vec4 c = gh_sample(s, uv); return vec4(c.rgb * c.a, c.a); }
 vec4 gh_tex(sampler2D s, vec2 uv, float bias) { vec4 c = gh_sample(s, uv, bias); return vec4(c.rgb * c.a, c.a); }
 vec4 gh_texLod(sampler2D s, vec2 uv, float lod) { vec4 c = gh_sampleLod(s, uv, lod); return vec4(c.rgb * c.a, c.a); }
@@ -88,7 +92,9 @@ vec4 gh_texBitmap(vec2 uv, float bias) {
 vec4 flixel_texture2D(sampler2D s, vec2 uv) {
     vec4 color = gh_texBitmap(uv);
     if (color.a == 0.0) return vec4(0.0);
-    color = vec4(color.rgb / color.a, color.a) * vec4(fragColor.rgb, 1.0);
+    // OpenFL's colour transform: each channel times its multiplier, plus its offset.
+    color = clamp(gh_ctOff + vec4(color.rgb / color.a, color.a) * vec4(fragColor.rgb, 1.0) * (gh_ctMulM1 + 1.0), 0.0, 1.0);
+    if (color.a <= 0.0) return vec4(0.0);
     return vec4(color.rgb * color.a * fragColor.a, color.a * fragColor.a);
 }
 #line 1

@@ -66,7 +66,7 @@ Vector2 canvasOrigin();  // window position of canvas point (0, 0)
 Vector2 toCanvas(Vector2 windowPos);
 
 // ---- text
-enum class FontId { Title, Ui };
+enum class FontId { Title, Ui, Pixel };  // Pixel: 8x8 letters (the PulseForge menu style)
 enum class Align { Left, Center, Right };
 void text(FontId f, std::string_view s, float x, float y, float size, Color c, Align a = Align::Left,
           float outline = 0.0f, Color outlineColor = {10, 6, 18, 255});
@@ -114,8 +114,13 @@ enum NoteDir { kLeft = 0, kDown = 1, kUp = 2, kRight = 3, kCenter = 4 };
 int laneDir(int keys, int lane);
 Color dirColor(int dir);
 void drawNote(int dir, Vector2 c, float size, float alpha = 1.0f, float scale = 1.0f, float extraRotDeg = 0.0f);
+// A note in one colour (Options > Note color preset): the arrow's shading,
+// tinted by `color`.
+void drawNoteColored(int dir, Vector2 c, float size, Color color, float alpha = 1.0f, float scale = 1.0f, float extraRotDeg = 0.0f);
 void drawReceptor(int dir, Vector2 c, float size, Color tint, float scale = 1.0f, float extraRotDeg = 0.0f);
 void drawSustain(int dir, float x, float y0, float y1, float width, float alpha, bool capAtY1);
+// A hold in `base`'s colours (a note color preset's).
+void drawSustain(Color base, float x, float y0, float y1, float width, float alpha, bool capAtY1);
 
 // ---- particles
 struct Particle {

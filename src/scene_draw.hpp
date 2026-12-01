@@ -65,6 +65,12 @@ private:
         std::map<std::string, int> locs;
     };
     CompiledShader* shaderFor(const scene::Scene& sc, const std::string& name);
+    // Compiles an OpenFL fragment shader into `cs` (errors go to `errors`).
+    void compile(CompiledShader& cs, const std::string& name, const std::string& frag);
+    // The colour transform alone, for sprites with no shader of their own.
+    CompiledShader* colorTransformShader();
+    // The sprite's colorTransform into the shader drawing it (identity: none).
+    void setColorTransform(CompiledShader& cs, const scene::Sprite* s);
     int loc(CompiledShader& cs, const std::string& name);
     void applyUniforms(CompiledShader& cs, const scene::ShaderInstance& inst, float texW, float texH, bool renderTexture,
                        const scene::Scene& sc);

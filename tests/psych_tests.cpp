@@ -1423,6 +1423,80 @@ void testShaderTranslation() {
     lua_close(L);
 }
 
+// Issue #49: D&B's Colored_Apple event draws the characters in one flat
+// colour by tweening their colorTransform from HScript, and End of the
+// World's white background goes behind them by setObjectOrder before
+// addLuaSprite(tag, true), which in Psych does not move it again.
+void testIssue49ColorEvents() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    sc.bf = std::make_shared<scene::Character>();
+    sc.bf->kind = scene::Kind::Character;
+    sc.bf->name = "bf";
+    sc.dad = std::make_shared<scene::Character>();
+    sc.dad->kind = scene::Kind::Character;
+    sc.dad->name = "dad";
+    sc.gfMarker = std::make_shared<scene::Sprite>();
+    sc.gfMarker->kind = scene::Kind::Marker;
+    auto stageBg = std::make_shared<scene::Sprite>();
+    stageBg->tag = "stageBg";
+    sc.objects["stageBg"] = stageBg;
+    sc.order = {stageBg, sc.gfMarker, sc.dad, sc.bf};
+    StubGame game;
+    ScriptHost host(sc, game);
+    host.loadBudget = 0.5;
+    host.callBudget = 0.5;
+    PCHECK(host.loadString("colors.lua", R"LUA(
+        function onCreate()
+            makeLuaSprite('whiteBG', '', 0, 0)
+            makeGraphic('whiteBG', screenWidth, screenHeight, 'FFFFFF')
+            setObjectOrder('whiteBG', 1)
+            addLuaSprite('whiteBG', true)
+            makeLuaSprite('front', '', 0, 0)
+            addLuaSprite('front', true)
+            addLuaSprite('front', false)
+            setProperty('dad.color', '000000')
+            runHaxeCode([[
+                FlxTween.tween(game.boyfriend.colorTransform, { redOffset: 49, greenOffset: 176, blueOffset: 255, redMultiplier: 0, greenMultiplier: 0, blueMultiplier: 0 }, 1);
+            ]])
+        end
+        function readBack()
+            return string.format('%d,%d', getProperty('boyfriend.colorTransform.blueOffset'), getProperty('boyfriend.colorTransform.greenMultiplier'))
+        end)LUA"));
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    // The white background stays where setObjectOrder put it: behind the characters.
+    PCHECK(sc.indexOf("whiteBG") == 1 && sc.indexOf("whiteBG") < sc.indexOf("dad"));
+    PCHECK(sc.indexOf("front") == int(sc.order.size()) - 1);  // added again behind: not moved, as FlxGroup.insert does
+    PCHECK(sc.dad->color == 0 && !sc.dad->colorTransformed());  // a black silhouette: the tint does it
+    for (int i = 0; i < 12; ++i) {
+        sc.update(0.1, 100, false);
+        host.dispatchCompletions();
+    }
+    scene::Character& bf = *sc.bf;
+    PCHECK(bf.colorTransformed() && pnear(bf.ctOff[0], 49) && pnear(bf.ctOff[1], 176) && pnear(bf.ctOff[2], 255));
+    PCHECK(pnear(bf.ctMultiplier(0), 0) && pnear(bf.ctMultiplier(1), 0) && pnear(bf.ctMultiplier(2), 0));
+    PCHECK(host.call("readBack") == "255,0");
+    // And back to none: the event's second half.
+    hx::Interp ip(sc, game, &host, host.hxShared);
+    hx::Value r;
+    std::string err;
+    PCHECK(ip.run("FlxTween.tween(game.boyfriend.colorTransform, {redOffset: 0, greenOffset: 0, blueOffset: 0, redMultiplier: 1, "
+                  "greenMultiplier: 1, blueMultiplier: 1}, 0.5);",
+                  "back", r, err));
+    for (int i = 0; i < 8; ++i) sc.update(0.1, 100, false);
+    PCHECK(!bf.colorTransformed());
+    // setColorTransform: multipliers within 0..1 go into color and alpha, the offsets stay.
+    PCHECK(ip.run("game.dad.setColorTransform(0, 0, 0, 0.5, 255, 255, 255, 0);", "set", r, err));
+    PCHECK(sc.dad->color == 0 && pnear(sc.dad->alpha, 0.5f) && pnear(sc.dad->ctOff[0], 255) && sc.dad->colorTransformed());
+    // A script setting color takes the multipliers back, as FlxSprite.color does.
+    bf.setCtMultiplier(0, 0.25f);
+    PCHECK(bf.ctOwn && pnear(bf.ctMultiplier(0), 0.25f));
+    PCHECK(bf.set("color", scene::Value(double(0xFF8000))) && !bf.ctOwn && pnear(bf.ctMultiplier(1), 128.0f / 255.0f));
+    if (!err.empty()) std::printf("  %s\n", err.c_str());
+}
+
 void testHScript() {
     scene::Scene sc;
     sc.keys = 4;
@@ -1790,6 +1864,7 @@ void runExtraTests(bool audio) {
     testChartStreaming();
     testShaderTranslation();
     testHScript();
+    testIssue49ColorEvents();
     testLuaExtras();
     testJsEngineEffects();
     if (!audio) return;

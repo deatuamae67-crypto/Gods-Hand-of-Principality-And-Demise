@@ -124,6 +124,7 @@ public:
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
+    std::string maxNotesTotal;           // --notes <total>: its notes (2^65,536 - 1 unless given; digits or 2^N-1, 10^100...)
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
     // JSON merging without the window.
@@ -182,6 +183,14 @@ public:
     bool menuMusicPlaying() const { return menuMusic_; }
     double menuBeat();
     double menuBpm() const { return menuBpm_; }
+    // PulseForge style (issue #36): the menu music of the player's PulseForge
+    // copy - its assets/menu tracks - one after another in a random order;
+    // God's Hand's own music when there is no copy. forgeFolder is where they
+    // were found.
+    std::vector<std::string> forgeTracks;
+    std::string forgeFolder;
+    void findForgeMusic();
+    void chooseMenuMusic();  // Psych's, PulseForge's or ours, as the style and the copies found say
     void applyVolumes();
     // The language Options > Language names (Auto: the device's), from assets/lang.
     void applyLanguage();
@@ -231,6 +240,7 @@ private:
     double renderClock_ = 0, clockShift_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
     double renderT0_ = -1;  // the game clock when the recording started (-1: none yet)
     bool renderTried_ = false;
+    bool screenProbed_ = false;  // iOS: what one frame drew, read back once (the CI's simulator check)
     FramePacer pacer_;           // Options > GRAPHICS > Low latency
     double frameStart_ = 0;      // when this frame started (real time)
     int pacerMonitor_ = -1;      // the monitor the pacer measured
@@ -284,6 +294,9 @@ private:
     PcmPtr menuPcm_;
     std::future<PcmPtr> menuJob_;
     bool psychMenuMusic_ = false;  // menuPcm_ is Psych's freakyMenu
+    bool forgeMusic_ = false;      // menuPcm_ is a track of the PulseForge copy's (PulseForge style)
+    size_t forgeLast_ = ~size_t(0);
+    bool nextForgeTrack();         // the next one, at random (never the one just played)
     size_t shotIndex_ = 0;
     int winW_ = 1280, winH_ = 720;
     int shownW_ = 0, shownH_ = 0;  // window size last frame (logged on Android when it changes)

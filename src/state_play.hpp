@@ -137,6 +137,7 @@ private:
     void setGameWidth(float w);  // FlxG.width
     void drawPause();
     void drawPsychPause();  // the Psych Engine interface's pause menu
+    void drawForgePause();  // PulseForge's (Menu style: PulseForge)
     void stopPauseMusic();
     void drawDead();
     void drawLoading();
@@ -295,7 +296,16 @@ private:
     // BPM - or, after the player's own press, when the key is let go.
     double confirmAt_[2][kMaxKeys] = {}, confirmUntil_[2][kMaxKeys] = {};
     bool confirmHeld_[kMaxKeys] = {};  // the key held now hit a note
+    // The colour Options > Note color preset gave the note that last lit each
+    // receptor (issue #50): the receptor and its splash light up in it, as
+    // Psych's take the note's colours. 0xFF000000 (notecolor::kOwn): the
+    // direction's own.
+    uint32_t confirmColor_[2][kMaxKeys] = {};
     void strumConfirm(int side, int lane);
+    void strumHit(int side, int lane, double noteMs, uint8_t flags);  // a note hit: lit in its colour
+    // The preset's colour for a note of this song (notecolor::of; flags: the
+    // note's, kFlagGF for Girlfriend's), kOwn with Normal.
+    uint32_t presetColor(int side, int lane, double noteMs, uint8_t flags = 0) const;
     float confirmGlow(int side, int lane, double* since = nullptr) const;  // 0: not lit
     int heldCount_[kMaxKeys] = {};
     std::vector<int> keyLane_ = std::vector<int>(Input::kMaxCodes, -1);

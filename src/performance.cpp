@@ -31,7 +31,7 @@ namespace {
 
 std::string g_status;
 
-void addStatus(const std::string& s) {
+[[maybe_unused]] void addStatus(const std::string& s) {  // not every system has something to report
     if (!g_status.empty()) g_status += ", ";
     g_status += s;
 }

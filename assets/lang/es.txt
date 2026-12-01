@@ -125,7 +125,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (o REPLAY)
 Discord status	Estado en Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Lo que juegas, en tu perfil de Discord, mientras Discord se ejecuta en este ordenador (como lo muestran PulseForge y Psych Engine). El id de la aplicación de Discord del juego va en el archivo de ajustes (discordAppId) hasta que venga incluido.
 WR mode	Modo WR
-For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.	Para intentos de récord mundial: los eventos de multiplicador de notas no hacen nada, y los charts comprimidos (iutk .bin, .raid, charts de conteos .ghn, .ghc/.ghb con conteos) no suenan. WR aparece junto a la marca de agua.
+For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Para intentos de récord mundial: los charts con multiplicadores de notas (eventos Change Note Multiplier) o compressed spam (una nota que vale más de una, que .bin de iutk, .raid, .ghn, .ghc y .ghb pueden guardar) no se juegan; cualquier otro chart, en cualquier formato, sí. WR aparece junto a la marca de agua.
 Combo stacking	Apilar el combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Las valoraciones y los números del combo se apilan. DESACTIVADO: solo el último, más fácil de leer.
 Note splash opacity	Opacidad de los note splashes
@@ -133,6 +133,12 @@ How see-through the bursts on your best hits are.	Qué tan transparentes son los
 Note skin...	Skin de las notas...
 The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	La skin de las notas de la interfaz de Psych, con sus notas a la vista: Default y las imágenes noteSkins/ de tu copia de Psych y de cada mod instalado.
 Note colors...	Colores de las notas...
+Note color preset	Preajuste de colores de las notas
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the beat. Psych note skins with fixed colours keep them.	Cómo se colorean las notas en las canciones; los receptores y los splashes se iluminan con el color de la nota acertada. Normal: los colores de cada dirección (Colores de las notas...). Por personaje: el color de la barra de vida de quien canta. Por cuantización: la división del pulso en que cae la nota (1/4 rojo, 1/8 azul, 1/12 morado, 1/16 amarillo...). Escala de grises: gris. Arcoíris: un tono que gira con el pulso. Las skins de Psych con colores fijos los mantienen.
+Char-Based	Por personaje
+Quant-Based	Por cuantización
+Grayscale	Escala de grises
+Rainbow	Arcoíris
 The Psych interface's note colours, as in Psych's Note Colors menu.	Los colores de las notas de la interfaz de Psych, como en el menú Note Colors de Psych.
 Rating position X	Posición X de las valoraciones
 Where the ratings pop up (Psych's Adjust Combo).	Dónde aparecen las valoraciones (el Adjust Combo de Psych).
@@ -355,8 +361,8 @@ WEEK COMPLETE  -  	SEMANA COMPLETADA  -
       R watch replay	      R ver el replay
 Song not found: 	Canción no encontrada: 
 Cannot read replay 	No se puede leer el replay 
-WR mode: this chart packs its notes into counts (	Modo WR: este chart agrupa sus notas en conteos (
-), which world-record runs do not play. Options > WR mode turns it off.	), que los intentos de récord mundial no juegan. Opciones > Modo WR lo desactiva.
+WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it.	Modo WR: este chart tiene multiplicadores de notas (eventos Change Note Multiplier). Desactiva el modo WR para jugarlo.
+WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.	Modo WR: este chart tiene compressed spam (notas que valen más de una). Desactiva el modo WR para jugarlo.
 song 	canción 
 background video does not play: 	el vídeo de fondo no se reproduce: 
 notes 	notas 
@@ -682,3 +688,9 @@ ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor  
 ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER jugar   IZQUIERDA/DERECHA dificultad   F buscar   ESC limpiar la búsqueda   TAB modificadores   7 editor de charts
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER grabar   IZQUIERDA/DERECHA dificultad   F buscar   TAB modificadores   7 editor de charts   M paquetes de mods   R volver a buscar   ESC volver
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER grabar   IZQUIERDA/DERECHA dificultad   F buscar   ESC limpiar la búsqueda   TAB modificadores   7 editor de charts
+This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Este chart tiene compressed spam (notas que valen más de una), guardado solo como .bin de iutk, que falló: 
+Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Guardado como .bin de iutk (este chart tiene compressed spam, que los formatos de God's Hand y el JSON no guardan): 
+A JSON writes each of its 	Un JSON escribe cada una de sus 
+ notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notas como texto: guarda como .ghc o .ghn (pestaña Song), que guardan cualquier número
+Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (notas que valen más de una): se guarda como .bin de iutk, su propio formato
+The notes were saved, but not the events: events.json could not be written: 	Las notas se guardaron, pero los eventos no: no se pudo escribir events.json: 

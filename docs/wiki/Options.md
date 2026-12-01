@@ -69,6 +69,8 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
+| Menu style | The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with the menu music of your PulseForge copy) or God's Hand's own. | PulseForge, God's Hand |
+| PulseForge music... | In PulseForge's style the menus play the tracks of your PulseForge copy (its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder beside the game is found by itself. Without one, God's Hand's own music plays. | the tracks found |
 | Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
 | Time bar | The bar at the top of the screen, as in Psych. | Time left, Time elapsed, Song name, Off |
 | Health bar opacity | The health bar and the icons. | 0 to 1 |
@@ -83,11 +85,12 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Score text zoom on hit | The score line grows a little on each note you hit, as in Psych. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
 | Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in. | on / off |
-| WR mode | For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark. | on / off |
+| WR mode | For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark. A multiplier event a script triggers does nothing. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
 | Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu. | - |
+| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on, as StepMania colours them (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). Grayscale: grey. Rainbow: a hue turning with the beat, lanes a little apart. Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
 | Rating position X | Where the ratings pop up (Psych's Adjust Combo). | -600 to 600 |
 | Rating position Y | - | -400 to 400 |
 | Combo position X | Where the combo digits pop up. | -600 to 600 |

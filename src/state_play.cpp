@@ -10,6 +10,9 @@
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
 #include "psych_menus.hpp"
+#include "i18n.hpp"
+#include "pulseforge_ui.hpp"
+#include "note_colors.hpp"
 #include "psych_ui.hpp"
 
 #include <algorithm>
@@ -32,28 +35,6 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
-// WR mode (issue #36): a chart that packs notes into counts - iutk's .bin,
-// R-Slice's .raid, God's Hand's count charts, or a .ghc/.ghb whose notes carry
-// counts - is a compressed chart, which world-record runs leave out. JSON, JS
-// Engine's compressed JSON included, lists every note and always plays.
-bool packedChart(const Prepared& p) {
-    switch (countChartKind(p.chartPath)) {
-        case CountChartKind::Fnc1:
-        case CountChartKind::Raid:
-        case CountChartKind::Ghn: return true;
-        default: break;
-    }
-    if (endsWithI(p.chartPath, kBinaryChartExt) || endsWithI(p.chartPath, kBigitChartExt))
-        for (const Note& n : p.chart.notes)
-            if ((n.flags & kFlagBigCount) || n.count32() > 1) return true;
-    return false;
-}
-
-std::string fileNameOf(const std::string& path) {
-    const size_t s = path.find_last_of("/\\");
-    return s == std::string::npos ? path : path.substr(s + 1);
-}
-
 // A HUD line too wide for the screen goes on to more lines at the same size
 // (issue #36: a count is never shrunk to fit): it breaks after a space or
 // between a number's groups of digits; a run with neither is cut where the
@@ -203,11 +184,18 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Loading) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
-            if (prep_.ok && a.settings.wrMode && !req_.preview && packedChart(prep_)) {
-                phase_ = Phase::Error;
-                error_ = "WR mode: this chart packs its notes into counts (" + fileNameOf(prep_.chartPath) +
-                         "), which world-record runs do not play. Options > WR mode turns it off.";
-            } else if (!prep_.ok) {
+            // WR mode (issues #48 and #51): no chart with note multipliers or
+            // compressed spam plays; any other, in any format, does.
+            if (prep_.ok && a.settings.wrMode && !req_.preview) {
+                const WrRefusal why = wrModeRefusal(prep_.chart);
+                if (why != WrRefusal::kWrPlayable) {
+                    prep_.ok = false;
+                    prep_.error = why == WrRefusal::kMultipliers
+                                      ? "WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it."
+                                      : "WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.";
+                }
+            }
+            if (!prep_.ok) {
                 phase_ = Phase::Error;
                 error_ = prep_.error;
             } else {
@@ -234,7 +222,7 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Dead) { updateDead(); return; }
     // Psych's Auto Pause: the song pauses when the window loses focus (Android
     // pauses on its own when the app goes to the background).
-    if (a.settings.autoPause && !req_.preview && phase_ == Phase::Playing && !rendering_ && !a.autoRun.enabled && !platform::kAndroid &&
+    if (a.settings.autoPause && !req_.preview && phase_ == Phase::Playing && !rendering_ && !a.autoRun.enabled && !platform::kMobile &&
         IsWindowReady() && !IsWindowFocused()) {
         if (!(scripts_ && scripts_->callStops("onPause"))) {
             pause();
@@ -653,7 +641,10 @@ void PlayState::restart() {
     popups_.clear();
     fx_.clear();
     for (int s = 0; s < 2; ++s)
-        for (int l = 0; l < kMaxKeys; ++l) confirmAt_[s][l] = confirmUntil_[s][l] = 0;
+        for (int l = 0; l < kMaxKeys; ++l) {
+            confirmAt_[s][l] = confirmUntil_[s][l] = 0;
+            confirmColor_[s][l] = notecolor::kOwn;
+        }
     for (bool& b : confirmHeld_) b = false;
     for (int& h : heldCount_) h = 0;
     record_.events.clear();
@@ -776,6 +767,30 @@ void PlayState::handleInput() {
     }
 }
 
+void PlayState::strumHit(int side, int lane, double noteMs, uint8_t flags) {
+    if (lane < 0 || lane >= kMaxKeys) return;
+    confirmColor_[side][lane] = presetColor(side, lane, noteMs, flags);
+    strumConfirm(side, lane);
+}
+
+uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags) const {
+    const int preset = app().settings.notePreset;
+    if (preset == notecolor::kNormal) return notecolor::kOwn;
+    // Char-Based: the singer's health bar colour (Girlfriend's for her notes).
+    uint32_t singerRgb = 0;
+    if (preset == notecolor::kCharacter) {
+        if ((flags & kFlagGF) && psych_ && scene_->gf) {
+            singerRgb = scene_->gf->barColor & 0xFFFFFFu;
+        } else {
+            const Color singer = (side == 1) == playerLeft_ ? leftColor_ : rightColor_;
+            singerRgb = uint32_t(singer.r) << 16 | uint32_t(singer.g) << 8 | uint32_t(singer.b);
+        }
+    }
+    const double bpm = chart_.bpmAt(noteMs);
+    // On a beat division within 2.5 ms (in beats at the tempo there).
+    return notecolor::of(preset, side, lane, chart_.beatAt(noteMs), bpm > 0 ? 2.5 * bpm / 60000.0 : 0.001, singerRgb);
+}
+
 void PlayState::strumConfirm(int side, int lane) {
     if (lane < 0 || lane >= kMaxKeys) return;
     const double now = app().now;
@@ -885,7 +900,9 @@ void PlayState::popup(const std::string& text, Color c, const std::string& timin
 }
 
 void PlayState::splash(int side, int lane) {
-    const Color c = gfx::dirColor(gfx::laneDir(chart_.keysOf(side), lane));
+    // In the colour the hit note had (Options > Note color preset).
+    const uint32_t hitColor = lane >= 0 && lane < kMaxKeys ? confirmColor_[side & 1][lane] : notecolor::kOwn;
+    const Color c = hitColor == notecolor::kOwn ? gfx::dirColor(gfx::laneDir(chart_.keysOf(side), lane)) : rgbColor(hitColor);
     const Vector2 p = strumCenter(side, lane);
     gfx::Particle ring{};
     ring.p = p;
@@ -919,7 +936,7 @@ void PlayState::handleNoteEvents() {
         if (ev.type == GameEvent::PlayerHit || ev.type == GameEvent::OpponentHit) zoomingOn_ = true;
         switch (ev.type) {
             case GameEvent::PlayerHit: {
-                strumConfirm(1, ev.lane);
+                strumHit(1, ev.lane, ev.time, ev.flags);
                 vis_.hit(int(ev.rating));
                 if (!(ev.flags & kFlagNoAnim)) charOf(1).sing(dir, now, ev.length / 1000.0 / rate_);
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 1.0f);
@@ -963,7 +980,7 @@ void PlayState::handleNoteEvents() {
                 if (psych_) psychMiss(ev, false);
                 break;
             case GameEvent::OpponentHit:
-                strumConfirm(0, ev.lane);
+                strumHit(0, ev.lane, ev.time, ev.flags);
                 vis_.opponentHit();
                 if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
                 if (psych_) psychNoteHit(ev, true);
@@ -1368,6 +1385,15 @@ void PlayState::drawLanes() {
     // drawn over the lanes at the end.
     const bool cpuNotes = noteRaster_.cpu();
     if (cpuNotes) noteRaster_.beginFrame(gfx::canvasScale());
+    // Options > Note color preset (issue #50): a colour for each note
+    // (presetColor), or kOwn (its direction's). A Psych colour-template skin
+    // then draws each lane in its direction's colours, or in the colour each
+    // note brings (the tinted shader: no break between notes of two colours).
+    const int preset = app().settings.notePreset;
+    auto beginLane = [&](int laneDir) {
+        if (preset == notecolor::kNormal) ui.beginDir(laneDir);
+        else ui.beginTinted();
+    };
     // With a CPU note renderer, what the GPU draws over notes collected
     // earlier (a receptor, a hold, a mine, a turned note) puts those notes on
     // screen first, so what covers what stays as before. laneDir >= 0: that
@@ -1376,7 +1402,7 @@ void PlayState::drawLanes() {
         if (!cpuNotes || !noteRaster_.covers(r)) return;
         if (laneDir >= 0) ui.endDir();
         noteRaster_.flush();
-        if (laneDir >= 0) ui.beginDir(laneDir);
+        if (laneDir >= 0) beginLane(laneDir);
     };
     for (int side = 0; side < 2; ++side) {
         if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
@@ -1404,16 +1430,26 @@ void PlayState::drawLanes() {
                 if (side == 0 && !s.opponentStrums) conf = 0;
                 const bool pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
                 const int sstate = conf > 0.01f ? 2 : pressed ? 1 : 0;
-                if (sstate) ui.beginDir(dir);  // idle receptors stay grey
-                const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since);
+                // Lit in the hit note's preset colour; pressed in the lane's
+                // colour now (Quant-Based: a key down is on no division).
+                const uint32_t lit = sstate == 2 ? confirmColor_[side][lane]
+                                     : sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
+                                                                                  : notecolor::kOwn;
+                if (sstate) {  // idle receptors stay grey
+                    if (lit == notecolor::kOwn) ui.beginDir(dir);
+                    else ui.beginTinted();
+                }
+                const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, lit);
                 if (sstate) ui.endDir();
+                const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
                 if (drawn) {
                     // the Psych Engine interface drew it
                 } else if (conf > 0.01f) {
-                    gfx::glow(c, size * 0.95f * conf, fade(col, 0.6f * alphaStrum));
-                    gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                    gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
+                    if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                    else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, st.angle);
                 } else if (pressed) {
-                    gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, col, 0.6f), alphaStrum), 0.9f, st.angle);
+                    gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, st.angle);
                 } else {
                     gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, st.angle);
                 }
@@ -1421,7 +1457,7 @@ void PlayState::drawLanes() {
             const float dirSign = st.downScroll ? -1.0f : 1.0f;
             const std::vector<LaneNote>& v = session_.lane(side, lane);
             if (!v.empty()) {
-                ui.beginDir(dir);  // this lane's colours (Psych colour-template skins)
+                beginLane(dir);  // this lane's colours (Psych colour-template skins)
                 const double tStart = songMs_ - reach * 0.5 - session_.maxSustain(side, lane);
                 const double tEnd = songMs_ + reach;
                 auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
@@ -1449,8 +1485,12 @@ void PlayState::drawLanes() {
                     const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                     const float hx = c.x + (nv ? nv->offsetX : 0.0f);
                     keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f}, dir);
-                    if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al))
-                        gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, al * 0.85f + 0.15f * (al > 0), true);
+                    const uint32_t hc = presetColor(side, lane, n.t, n.flags);
+                    if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
+                        const float ha = al * 0.85f + 0.15f * (al > 0);
+                        if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
+                        else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
+                    }
                 }
                 // Notes less than a pixel apart look the same drawn once, so a
                 // lane never draws more notes than it has pixels (spam charts
@@ -1489,10 +1529,15 @@ void PlayState::drawLanes() {
                     if (n.kind == kMine) {
                         keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f}, dir);
                         drawMine(p, size, al, st.angle);
-                    } else if (laneCpu && noteRaster_.note(dir, p, size, al, ui.active())) {
+                    } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags); laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
                     } else {
                         keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size}, dir);
-                        if (!ui.note(dir, p, size, al, st.angle)) gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                        if (ui.note(dir, p, size, al, st.angle, nc)) {
+                        } else if (nc == notecolor::kOwn) {
+                            gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                        } else {
+                            gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, st.angle);
+                        }
                     }
                 }
                 ui.endDir();
@@ -2106,6 +2151,10 @@ void PlayState::drawPause() {
         drawPsychPause();
         return;
     }
+    if (pf::on()) {
+        drawForgePause();
+        return;
+    }
     DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{6, 4, 12, 190});
     gfx::glowText(FontId::Title, "PAUSED", gfx::W / 2, 140, 80, kGold, Color{255, 170, 60, 255});
     gfx::text(FontId::Ui, chart_.title + "  -  " + req_.diff, gfx::W / 2, 250, 30, kIvory, Align::Center, 1.5f);
@@ -2115,6 +2164,38 @@ void PlayState::drawPause() {
         gfx::text(FontId::Title, items[i], gfx::W / 2, 340.0f + i * 70, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
                   Align::Center, 2.0f);
     }
+}
+
+// PulseForge's pause: the song dimmed under its indigo, a panel with the
+// song and what to do, the chosen row lit.
+void PlayState::drawForgePause() {
+    App& a = app();
+    const double now = a.now;
+    const pf::Palette p = pf::palette();
+    DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(p.top, 0.8f));
+    const Rectangle box{340, 150, 600, 420};
+    DrawRectangleRec(box, p.panel);
+    DrawRectangleLinesEx(box, 1, p.accent);
+    DrawRectangleRec({box.x, box.y, box.width, 4}, p.accent);
+    pf::text("PAUSED", box.x + 40, box.y + 30, 2.6f, p.title);
+    {
+        const std::string what = (songNameShown_.empty() ? chart_.title : songNameShown_) + "  //  " + std::string(i18n::trText(req_.diff));
+        i18n::Untranslated asIs;
+        pf::text(pf::fit(what, 1.15f, box.width - 80), box.x + 40, box.y + 80, 1.15f, p.muted);
+    }
+    static const char* items[kPauseItems] = {"Resume", "Restart", "Options", "Exit to menu"};
+    std::vector<std::string> rows;
+    for (const char* it : items) rows.push_back(std::string(i18n::trText(it)));
+    pf::list(rows, pauseSel_, {box.x, box.y + 112, box.width, 4 * 44.0f + 8}, 44, 1.6f, now);
+    std::string flags;
+    if (cfg_.practice) flags += std::string(i18n::tr("PRACTICE MODE")) + "  ";
+    if (cfg_.botplay) flags += std::string(i18n::tr("BOTPLAY")) + "  ";
+    flags += std::string(i18n::tr("Blueballed")) + ": " + std::to_string(a.blueballed);
+    {
+        i18n::Untranslated asIs;
+        pf::text(flags, box.x + 40, box.y + box.height - 66, 1.15f, p.accent);
+    }
+    if (!a.touchMode) pf::text("UP/DOWN select   ENTER accept   ESC resume", box.x + 40, box.y + box.height - 36, 1.0f, p.muted);
 }
 
 // Psych's PauseSubState: the screen darkens to 60%, the song, difficulty and

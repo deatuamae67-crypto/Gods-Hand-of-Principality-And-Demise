@@ -27,6 +27,8 @@
 #include "gfx.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
+#include "pulseforge_ui.hpp"
+#include "forge_music.hpp"
 #include "process.hpp"
 #include "sysinfo.hpp"
 #include "raylib.h"
@@ -92,7 +94,8 @@ void App::startMenuMusic() {
     if (menuMusic_ || !menuPcm_) return;
     mixer.setTracks(menuPcm_, nullptr, nullptr);
     mixer.setRate(1.0);
-    mixer.setLoop(true, 0, menuLoop_);
+    if (forgeMusic_) mixer.setLoop(false);  // a playlist: the next track when this one ends
+    else mixer.setLoop(true, 0, menuLoop_);
     mixer.play(0);
     menuMusic_ = true;
 }
@@ -134,7 +137,7 @@ static void moveInUserData(const std::string& from, const std::string& to) {
 }
 
 void App::volumeKeys() {
-    if (platform::kAndroid) return;  // phones have their own volume buttons
+    if (platform::kMobile) return;  // phones have their own volume buttons
     auto hit = [&](std::initializer_list<int> keys) {
         for (int k : keys)
             if (input.pressed(k) && !state_->keyReserved(k)) return true;
@@ -208,14 +211,52 @@ void App::applyPsychUi() {
         else psychReport = "nothing of the Psych Engine interface found there";
     }
     ui.applySounds();
-    // Menu music: Psych's freakyMenu while that interface is on, ours otherwise.
-    const bool wantPsych = ui.active() && !ui.menuMusic().empty();
-    if (wantPsych == psychMenuMusic_ && (menuPcm_ || menuJob_.valid())) return;
+    chooseMenuMusic();
+}
+
+void App::findForgeMusic() {
+    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::dataDir(), &forgeFolder);
+    platform::log(forgeTracks.empty() ? std::string("no PulseForge menu music found")
+                                      : "PulseForge menu music: " + std::to_string(forgeTracks.size()) + " tracks in " + forgeFolder);
+}
+
+bool App::nextForgeTrack() {
+    // A track that will not open is left out; the others still play.
+    while (!forgeTracks.empty()) {
+        size_t k = size_t(GetRandomValue(0, int(forgeTracks.size()) - 1));
+        if (forgeTracks.size() > 1 && k == forgeLast_) k = (k + 1) % forgeTracks.size();
+        PcmPtr pcm = loadSongAudio(forgeTracks[k]);  // streamed: it plays at once
+        if (pcm && pcm->frames() > 0) {
+            forgeLast_ = k;
+            menuPcm_ = pcm;
+            menuLoop_ = double(pcm->frames()) / Mixer::kRate;
+            menuBpm_ = 120;
+            return true;
+        }
+        platform::log("PulseForge menu music: cannot play " + forgeTracks[k]);
+        forgeTracks.erase(forgeTracks.begin() + long(k));
+        forgeLast_ = ~size_t(0);
+    }
+    return false;
+}
+
+void App::chooseMenuMusic() {
+    PsychUi& ui = psychUi();
+    // Menu music: PulseForge's tracks in its style (when a copy has them),
+    // Psych's freakyMenu while that interface is on, ours otherwise.
+    const bool wantForge = pf::on() && !forgeTracks.empty();
+    const bool wantPsych = !wantForge && ui.active() && !ui.menuMusic().empty();
+    if (wantForge == forgeMusic_ && wantPsych == psychMenuMusic_ && (menuPcm_ || menuJob_.valid())) return;
     stopMenuMusic();
     if (menuJob_.valid()) menuJob_.wait();
     menuJob_ = {};
     menuPcm_.reset();
     psychMenuMusic_ = false;
+    forgeMusic_ = false;
+    if (wantForge && nextForgeTrack()) {
+        forgeMusic_ = true;
+        return;
+    }
     if (wantPsych) {
         auto pcm = std::make_shared<Pcm>();
         std::string err;
@@ -232,7 +273,7 @@ void App::applyPsychUi() {
 }
 
 void App::toggleFullscreen() {
-    if (platform::kAndroid) return;
+    if (platform::kMobile) return;
     ToggleBorderlessWindowed();
     settings.fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
 }
@@ -295,7 +336,7 @@ int App::run(int argc, char** argv) {
             maxNotes.toMs = std::atof(next());
             if (i + 1 < argc && argv[i + 1][0] != '-') maxNotes.bpm = std::atof(next());
             if (i + 1 < argc && argv[i + 1][0] != '-') maxNotes.title = next();
-        }
+        } else if (!std::strcmp(a, "--notes")) maxNotesTotal = next();  // --max-notes' total: digits or 2^N-1, 10^100...
         else if (!std::strcmp(a, "--merge")) {
             mergeOut = next();
             while (i + 1 < argc && argv[i + 1][0] != '-') mergeParts.push_back(argv[++i]);
@@ -317,7 +358,14 @@ int App::run(int argc, char** argv) {
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
-    if (!maxNotesOut.empty()) return makeMaxNotesChartFile(maxNotesOut, maxNotes);  // --max-notes <out> <from> <to> [bpm] [title]
+    if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
+        if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
+            std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
+                         maxNotesTotal.c_str());
+            return 2;
+        }
+        return makeMaxNotesChartFile(maxNotesOut, maxNotes);
+    }
     if (!mergeOut.empty()) return mergeChartFiles(mergeOut, mergeParts, mergeMode);  // --merge <out> <parts...>
     if (listSongs) {
         // Prints what the song library finds (no window): --list-songs [--base dir]
@@ -356,7 +404,7 @@ int App::run(int argc, char** argv) {
 
     const bool baseGiven = !base.empty();
     if (baseGiven && base.back() != '/' && base.back() != '\\') base += '/';  // --base dir works without the slash too
-    if (platform::kAndroid) {
+    if (platform::kMobile) {  // Android: the app's storage; iOS: its Documents (the Files app shows them)
         base = platform::dataDir();
         platform::prepareDataDir(base);
         touchMode = true;
@@ -366,7 +414,7 @@ int App::run(int argc, char** argv) {
         std::string cwd = std::string(GetWorkingDirectory()) + "/";
         if (FileExists((cwd + "assets/fonts/Rajdhani-Bold.ttf").c_str())) base = cwd;
     }
-    if (!platform::kAndroid && !autoRun.enabled) {
+    if (!platform::kMobile && !autoRun.enabled) {
         // An update downloaded last time takes its place before anything is
         // loaded; a new program then starts at once (updater.hpp).
         const update::Applied ap = update::applyPending(base);
@@ -386,7 +434,7 @@ int App::run(int argc, char** argv) {
         return us.stage == update::Stage::Failed ? 1 : 0;
     }
     userDir = base;
-    if (!platform::kAndroid && !baseGiven && !FileExists((base + "portable.txt").c_str())) {
+    if (!platform::kMobile && !baseGiven && !FileExists((base + "portable.txt").c_str())) {
         const std::string u = platform::userDir();
         std::error_code ec;
         if (!u.empty() && (std::filesystem::create_directories(std::filesystem::path(std::u8string(u.begin(), u.end())), ec), !ec ||
@@ -442,19 +490,20 @@ int App::run(int argc, char** argv) {
         return 0;
     }
 
-    unsigned flags = platform::kAndroid ? 0u : (FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    // iOS: the screen's own pixels (SDL's high-DPI drawable).
+    unsigned flags = platform::kAndroid ? 0u : platform::kIOS ? unsigned(FLAG_WINDOW_HIGHDPI) : (FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     if (settings.vsync) flags |= FLAG_VSYNC_HINT;
     SetConfigFlags(flags);
     SetTraceLogLevel(LOG_WARNING);
     device::beforeWindow();  // a laptop's fast graphics card, before the OpenGL context exists
     // Android: the whole screen, whatever its size.
-    InitWindow(platform::kAndroid ? 0 : std::max(320, winW_), platform::kAndroid ? 0 : std::max(180, winH_),
+    InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
                "God's Hand of Principality and Demise");
     platform::afterWindowInit();
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
     device::startGame(frameBudget());    // the system told a game runs (game scheduling, GameMode, performance hints)
     SetExitKey(KEY_NULL);
-    if (!platform::kAndroid) {
+    if (!platform::kMobile) {
         SetWindowMinSize(640, 360);
         if (settings.fullscreen && !autoRun.enabled) ToggleBorderlessWindowed();
     }
@@ -495,8 +544,9 @@ int App::run(int argc, char** argv) {
     });
 
     menuBpm_ = menuTheme().bpm;
-    menuJob_ = std::async(std::launch::async, [this] { return library.menuMusic(&menuLoop_); });
-    if (settings.psychUi) applyPsychUi();
+    findForgeMusic();
+    if (settings.psychUi) applyPsychUi();  // chooses the menu music too
+    else chooseMenuMusic();
 
     startTime = now = nowSec();
     if (autoRun.enabled && !autoRun.song.empty()) {
@@ -618,7 +668,7 @@ int App::run(int argc, char** argv) {
     gfx::shutdown();
     CloseAudioDevice();
     CloseWindow();
-    if (restartAfterQuit && !platform::kAndroid) {
+    if (restartAfterQuit && !platform::kMobile) {
         // UPDATE on the main menu: the game starts again, and that start puts the update in place.
         const std::string exe = currentExePath();
         relaunch(exe.empty() ? base + update::exeName() : exe, commandLine);
@@ -657,6 +707,10 @@ void App::frame() {
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
+    if (forgeMusic_ && menuMusic_ && mixer.ended()) {  // PulseForge's playlist: on to another track
+        stopMenuMusic();
+        if (!nextForgeTrack()) chooseMenuMusic();
+    }
     if (state_->wantsMenuMusic() && !fadeDir_) startMenuMusic();
 
     // Discord status, once a second: what the screen says it is.
@@ -812,6 +866,13 @@ void App::frame() {
         // time is measured), then the game waits until the screen shows it,
         // so no frame waits in the driver's queue.
         const bool pace = settings.vsync && settings.lowLatency && !rendering && pacerMonitor_ >= 0;
+#if defined(GH_IOS)
+        // Once, after the first seconds: what the frame drew, read back before it is shown.
+        if (!screenProbed_ && now - startTime > 8.0) {
+            screenProbed_ = true;
+            platform::probeScreen();
+        }
+#endif
         if (pace) platform::gpuFinish();
         const double work = nowSec() - frameStart_;
         if (platform::kAndroid) device::frameWork(work, frameBudget());  // Android's performance hints
@@ -1051,11 +1112,11 @@ bool App::wantsRender() const { return renderCli; }  // Render Mode itself is Pl
 bool App::startRender(const std::string& title, const std::string& diff) {
     if (renderer.active()) return true;
     renderTried_ = true;
-    if (!ffmpegProbed_ && !platform::kAndroid) {  // Android uses the phone's own encoders
+    if (!ffmpegProbed_ && !platform::kMobile) {  // Android uses the phone's own encoders; iOS runs no ffmpeg
         ffmpegPath_ = findProgram(base, "ffmpeg", "-version");
         ffmpegProbed_ = true;
     }
-    if (ffmpegPath_.empty() && !platform::kAndroid) {
+    if (ffmpegPath_.empty() && !platform::kMobile) {
         notify("Rendering mode needs ffmpeg: put ffmpeg next to the game, or install it", 10.0);
         return false;
     }
@@ -1257,6 +1318,10 @@ static void drawMenuScene(double now, unsigned tintHex, float pulse) {
 }
 
 void drawMenuBackground(double now, unsigned tintHex, float pulse) {
+    if (pf::on()) {  // PulseForge's look: its gradient, header band and motes
+        pf::background(now);
+        return;
+    }
     // The Psych look (issue #36): every other screen over menuDesat, in its colour.
     const auto scene = [&] {
         if (pm::on()) pm::background(pm::kDesat, gfx::mix(gfx::rgb(tintHex), WHITE, 0.15f));

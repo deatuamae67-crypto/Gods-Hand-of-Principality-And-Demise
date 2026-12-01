@@ -133,7 +133,7 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
     // it from there. The game itself never downloads or installs an app
     // (no permission to install apps, nothing an app scanner like Google
     // Play Protect takes for an app that installs others).
-    if (platform::kAndroid) {
+    if (platform::kMobile) {  // iOS too: the new .ipa is installed as the first one was
         {
             std::lock_guard<std::mutex> lk(sh.m);
             sh.st.url = a->url;

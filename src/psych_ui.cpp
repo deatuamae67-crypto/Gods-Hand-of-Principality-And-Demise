@@ -98,6 +98,20 @@ void main() {
     GH_FRAG = vec4(min(c.r * r + c.g * g + c.b * b, vec3(1.0)), c.a) * colDiffuse * fragColor;
 }
 )GLSL";
+// Note color presets (issue #50): the colour comes in the vertex colour (its
+// alpha is the note's), as Psych's arrows show one: that colour, a white
+// highlight and an outline a third as bright.
+const char* kTintBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+void main() {
+    vec4 c = GH_TEX(texture0, fragTexCoord);
+    vec3 col = fragColor.rgb;
+    GH_FRAG = vec4(min(c.r * col + vec3(c.g) + c.b * 0.3 * col, vec3(1.0)), c.a * fragColor.a) * colDiffuse;
+}
+)GLSL";
 const char* kDirs[4] = {"left", "down", "up", "right"};
 const char* kArrows[4] = {"arrowLEFT", "arrowDOWN", "arrowUP", "arrowRIGHT"};
 
@@ -338,7 +352,18 @@ bool PsychUi::loadNotes(const scene::Files& f) {
             locR_ = GetShaderLocation(paletteShader_, "r");
             locG_ = GetShaderLocation(paletteShader_, "g");
             locB_ = GetShaderLocation(paletteShader_, "b");
-            if (!paletteShader_.id) template_ = false;
+            tintShader_ = gfx::loadFragmentShader(kTintBody);
+            if (!paletteShader_.id || !tintShader_.id) template_ = false;
+        }
+        for (int d = 0; d < 4; ++d) {
+            DirFrames& df = dirFrames_[d];
+            df.note = frames(kColors[d]);
+            df.idle = frames(kArrows[d]);
+            df.confirm = frames(std::string(kDirs[d]) + " confirm");
+            df.press = frames(std::string(kDirs[d]) + " press");
+            df.piece = frames(std::string(kColors[d]) + " hold piece");
+            df.end = frames(std::string(kColors[d]) + " hold end");
+            if (df.end.empty() && d == 0) df.end = frames("pruple end hold");  // the original game's spelling
         }
     }
     return notes_.id != 0;
@@ -347,10 +372,13 @@ bool PsychUi::loadNotes(const scene::Files& f) {
 void PsychUi::unloadNotes() {
     ++generation_;
     unloadTex(notes_);
-    if (paletteShader_.id && paletteShader_.id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(paletteShader_);
-    paletteShader_ = Shader{};
+    for (Shader* sh : {&paletteShader_, &tintShader_}) {
+        if (sh->id && sh->id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(*sh);
+        *sh = Shader{};
+    }
     template_ = false;
     atlas_.clear();
+    for (DirFrames& df : dirFrames_) df = DirFrames{};
 }
 
 bool PsychUi::changeNoteSkin(const std::string& skin) {
@@ -407,7 +435,13 @@ std::vector<PsychUi::Frame> PsychUi::frames(const std::string& prefix) const {
     return out;
 }
 
-bool PsychUi::drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY) const {
+Color PsychUi::tintOf(float alpha, uint32_t rgb) const {
+    if (rgb > 0xFFFFFFu || !template_) return gfx::fade(WHITE, alpha);
+    return Color{(unsigned char)(rgb >> 16), (unsigned char)(rgb >> 8), (unsigned char)rgb,
+                 (unsigned char)std::lround(255.0f * std::clamp(alpha, 0.0f, 1.0f))};
+}
+
+bool PsychUi::drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY, uint32_t rgb) const {
     if (!notes_.id) return false;
     // The untrimmed frame is centred on c; the stored part sits inside it.
     const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
@@ -416,7 +450,7 @@ bool PsychUi::drawFrame(const Frame& f, Vector2 c, float scale, float alpha, flo
     const Vector2 center{c.x + ox * std::cos(rad) - oy * std::sin(rad), c.y + ox * std::sin(rad) + oy * std::cos(rad)};
     Rectangle src = f.src;
     if (flipY) src.height = -src.height;
-    const Color tint = gfx::fade(WHITE, alpha);
+    const Color tint = tintOf(alpha, rgb);
     if (f.rotated) {
         const Rectangle dst{center.x, center.y, f.src.width * scale, f.src.height * scale};
         DrawTexturePro(notes_, src, dst, {dst.width * 0.5f, dst.height * 0.5f}, angle - 90.0f, tint);
@@ -438,20 +472,24 @@ void PsychUi::beginDir(int dir) const {
     }
 }
 
+void PsychUi::beginTinted() const {
+    if (active_ && template_) BeginShaderMode(tintShader_);
+}
+
 void PsychUi::endDir() const {
     if (active_ && template_) EndShaderMode();
 }
 
-bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle) const {
+bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb) const {
     if (!active_ || dir < 0 || dir > 3) return false;
-    const std::vector<Frame> fr = frames(kColors[dir]);
+    const std::vector<Frame>& fr = dirFrames_[dir].note;
     if (fr.empty()) return false;
-    return drawFrame(fr[0], c, size / std::max(1.0f, fr[0].fw), alpha, angle);
+    return drawFrame(fr[0], c, size / std::max(1.0f, fr[0].fw), alpha, angle, false, rgb);
 }
 
 Vector2 PsychUi::noteExtent(int dir, float size) const {
     if (!active_ || dir < 0 || dir > 3) return {0, 0};
-    const std::vector<Frame> fr = frames(kColors[dir]);
+    const std::vector<Frame>& fr = dirFrames_[dir].note;
     if (fr.empty()) return {0, 0};
     // As drawFrame places it: the stored part, moved by its trim offsets.
     const Frame& f = fr[0];
@@ -461,28 +499,27 @@ Vector2 PsychUi::noteExtent(int dir, float size) const {
     return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
 }
 
-bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t) const {
+bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb) const {
     if (!active_ || dir < 0 || dir > 3) return false;
-    const std::vector<Frame> idle = frames(kArrows[dir]);
-    if (idle.empty()) return false;
-    const float scale = size / std::max(1.0f, idle[0].fw);
+    const DirFrames& df = dirFrames_[dir];
+    if (df.idle.empty()) return false;
+    const float scale = size / std::max(1.0f, df.idle[0].fw);
     if (state == 2) {  // as Psych: 24 frames a second from the hit, then the last one held
-        const std::vector<Frame> hit = frames(std::string(kDirs[dir]) + " confirm");
+        const std::vector<Frame>& hit = df.confirm;
         if (!hit.empty())
-            return drawFrame(hit[size_t(std::clamp(int(std::max(0.0, t) * 24.0), 0, int(hit.size()) - 1))], c, scale, alpha, angle);
+            return drawFrame(hit[size_t(std::clamp(int(std::max(0.0, t) * 24.0), 0, int(hit.size()) - 1))], c, scale, alpha, angle,
+                             false, rgb);
     } else if (state == 1) {
-        const std::vector<Frame> press = frames(std::string(kDirs[dir]) + " press");
-        if (!press.empty()) return drawFrame(press[0], c, scale, alpha, angle);
+        if (!df.press.empty()) return drawFrame(df.press[0], c, scale, alpha, angle, false, rgb);
     }
-    return drawFrame(idle[0], c, scale, alpha, angle);
+    return drawFrame(df.idle[0], c, scale, alpha, angle);
 }
 
-bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha) const {
+bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb) const {
     if (!active_ || dir < 0 || dir > 3 || y0 == y1) return false;
-    const std::vector<Frame> piece = frames(std::string(kColors[dir]) + " hold piece");
-    std::vector<Frame> end = frames(std::string(kColors[dir]) + " hold end");
-    if (end.empty() && dir == 0) end = frames("pruple end hold");  // the original game's spelling
-    const std::vector<Frame> noteFr = frames(kColors[dir]);
+    const std::vector<Frame>& piece = dirFrames_[dir].piece;
+    const std::vector<Frame>& end = dirFrames_[dir].end;
+    const std::vector<Frame>& noteFr = dirFrames_[dir].note;
     if (piece.empty() || end.empty() || noteFr.empty()) return false;
     const float scale = (width / 0.3f) / std::max(1.0f, noteFr[0].fw);  // callers pass 0.3 x the note size
     const Frame& p = piece[0];
@@ -491,7 +528,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
     const bool down = y1 > y0;
     const float len = std::fabs(y1 - y0);
     const float capStart = down ? y1 - std::min(eh, len) : y1 + std::min(eh, len);
-    const Color tint = gfx::fade(WHITE, alpha * 0.6f);
+    const Color tint = tintOf(alpha * 0.6f, rgb);
     // Body: the piece stretched from the note to the cap.
     const float bodyLen = std::max(0.0f, len - eh);
     if (bodyLen > 0.5f) {
@@ -872,7 +909,7 @@ std::vector<PsychFolder> findPsychFolders(const std::string& gameBase) {
     std::deque<Item> todo;
     todo.push_back({base / "mods", 4});  // engine builds installed as mod packs
     todo.push_back({base, 3});            // unpacked inside the game's folder
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(GH_IOS)
     const fs::path game = fs::weakly_canonical(base, ec);
     if (!ec && game.has_parent_path() && game.parent_path() != game.root_path()) todo.push_back({game.parent_path(), 2});  // or next to it
 #endif

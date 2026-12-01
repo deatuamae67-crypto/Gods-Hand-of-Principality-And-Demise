@@ -21,7 +21,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(GH_IOS)
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>

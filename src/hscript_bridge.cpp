@@ -108,6 +108,7 @@ void addToScene(Interp& ip, const Value& obj, int where, int pos) {
         if (kv.second.get() == s) sp = kv.second;
     if (!sp) return;
     scene::Scene& sc = ip.sc;
+    if (sc.contains(sp)) return;  // FlxGroup.add and insert leave a member where it is
     if (where == 0) { sc.addFront(sp); return; }
     sc.remove(sp);
     if (where == 1) {  // insert(pos, obj)
@@ -514,7 +515,7 @@ Value hostGet(Interp& ip, const Host& h, const std::string& f) {
         scene::Sprite* s = spriteOf(ip, h);
         if (f == "animation") { auto a = mk("anim", h.path); a->sprite = h.sprite; return Value::hostOf(a); }
         if (f == "scale" || f == "scrollFactor" || f == "offset" || f == "origin" || f == "velocity" || f == "acceleration" ||
-            f == "maxVelocity" || f == "drag")
+            f == "maxVelocity" || f == "drag" || f == "colorTransform")  // FlxTween.tween(game.dad.colorTransform, {redOffset: 255}, 1)
             return hv("point", h.path + "." + f);
         if (f == "cameraPosition" || f == "positionArray" || f == "healthColorArray") return hv("charray", h.path + "." + f);
         if (f == "members" && isCharGroup(h.path)) {  // the character and those scripts added
@@ -1023,14 +1024,13 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             s->text.borderSize = a.size() > 2 ? float(arg(a, 2).num()) : 1.0f;
             return hv(h.kind, h.path);
         }
-        if (m == "setColorTransform") {
-            // Multipliers (0..1) and offsets (0..255): a tint is the closest thing here.
-            auto ch = [&](size_t mi, size_t oi) {
-                const double mult = a.size() > mi ? arg(a, mi).num() : 1.0, off = a.size() > oi ? arg(a, oi).num() : 0.0;
-                return uint32_t(clampv(mult * 255.0 + off, 0.0, 255.0));
-            };
-            s->color = (ch(0, 4) << 16) | (ch(1, 5) << 8) | ch(2, 6);
-            if (a.size() > 3) s->alpha = float(clampv(arg(a, 3).num() + (a.size() > 7 ? arg(a, 7).num() / 255.0 : 0.0), 0.0, 1.0));
+        if (m == "setColorTransform") {  // (redMultiplier, ..., alphaMultiplier, redOffset, ..., alphaOffset)
+            float mul[4], off[4];
+            for (size_t c = 0; c < 4; ++c) {
+                mul[c] = a.size() > c ? float(arg(a, c).num()) : 1.0f;
+                off[c] = a.size() > c + 4 ? float(arg(a, c + 4).num()) : 0.0f;
+            }
+            s->setColorTransform(mul, off);
             return Value();
         }
         if (m == "addOffset") {
@@ -1208,7 +1208,7 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             if (m == "time") return Value(now);
             if (m == "cpuTime") return Value(double(std::clock()) / CLOCKS_PER_SEC);
-            if (m == "systemName") return Value(std::string(platform::kAndroid ? "Android" : "Linux"));
+            if (m == "systemName") return Value(std::string(platform::kAndroid ? "Android" : platform::kIOS ? "iOS" : "Linux"));
             if (m == "getEnv") return Value();
             if (m == "sleep") return Value();
             return Value();

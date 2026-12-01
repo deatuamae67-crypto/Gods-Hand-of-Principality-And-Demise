@@ -2115,14 +2115,14 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     for (std::string_view prefix : {"Lib.application.window.", "Application.current.window.", "Lib.current.window."}) {
         if (c.rfind(prefix, 0) != 0) continue;
         const std::string_view w = c.substr(prefix.size());
-        const Vector2 pos = platform::kAndroid ? Vector2{0, 0} : GetWindowPosition();
+        const Vector2 pos = platform::kMobile ? Vector2{0, 0} : GetWindowPosition();
         if (w == "width") return num(gameW_);
         if (w == "height") return num(gfx::H);
         if (w == "x") return num(pos.x);
         if (w == "y") return num(pos.y);
         if (w == "title") { out = std::string("God's Hand"); return true; }
         if (w == "fullscreen") return flag(IsWindowFullscreen());
-        if (w == "resizable") return flag(!platform::kAndroid);
+        if (w == "resizable") return flag(!platform::kMobile);
         if (w == "borderless" || w == "maximized" || w == "minimized") return flag(false);
         if (w == "frameRate") return num(s.fpsCap > 0 ? s.fpsCap : 240);
         return false;

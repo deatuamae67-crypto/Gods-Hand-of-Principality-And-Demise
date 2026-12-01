@@ -504,6 +504,10 @@ int l_addLuaSprite(lua_State* L) {
     scene::Scene& sc = SC(L);
     auto it = sc.objects.find(str(L, 1));
     if (it == sc.objects.end()) return 0;
+    // Psych adds through FlxGroup.add/insert, which leave a sprite already
+    // there where it is: setObjectOrder(tag, 1) before addLuaSprite(tag, true)
+    // keeps it at 1 (End of the World's white background, issue #49).
+    if (sc.contains(it->second)) return 0;
     if (boolean(L, 2, false)) sc.addFront(it->second);
     else sc.addBehindCharacters(it->second);
     return 0;
@@ -564,6 +568,7 @@ int l_addInstance(lua_State* L) {
     scene::Scene& sc = SC(L);
     auto it = sc.objects.find(str(L, 1));
     if (it == sc.objects.end()) return retBool(L, false);
+    if (sc.contains(it->second)) return retBool(L, true);  // already there: left where it is, as Flixel's add does
     if (boolean(L, 2, false)) sc.addFront(it->second);
     else sc.addBehindCharacters(it->second);
     return retBool(L, true);
@@ -756,7 +761,7 @@ int l_getTextWidth(lua_State* L) { Sprite* s = textObj(L); return retNum(L, s ? 
 int l_addLuaText(lua_State* L) {
     scene::Scene& sc = SC(L);
     auto it = sc.objects.find(str(L, 1));
-    if (it != sc.objects.end()) sc.addFront(it->second);
+    if (it != sc.objects.end() && !sc.contains(it->second)) sc.addFront(it->second);  // already there: left in place
     return 0;
 }
 

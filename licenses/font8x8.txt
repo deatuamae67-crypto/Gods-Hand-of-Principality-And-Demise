@@ -1,0 +1,12 @@
+font8x8 - 8x8 monochrome bitmap font for rendering
+Author: Daniel Hepper <daniel@hepper.net>
+License: Public Domain
+
+Based on font8_8.asm, 8x8 monochrome bitmap fonts for rendering, by Marcel
+Sondaar and International Business Machines (public domain VGA fonts),
+License: Public Domain.
+
+https://github.com/dhepper/font8x8
+
+God's Hand draws the letters of its PulseForge menu style with it
+(src/font8x8.inc: U+0020-U+007E, U+00A0-U+00FF and a few more).

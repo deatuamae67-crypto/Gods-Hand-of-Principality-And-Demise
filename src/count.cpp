@@ -8,7 +8,10 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <new>
+#include <stdexcept>
 
 namespace gh {
 
@@ -51,14 +54,15 @@ constexpr double kLog10Of2 = 0.30102999566398119521;
 
 }  // namespace
 
-const Count& Count::max() {
-    static const Count m = [] {
-        Count c;
-        c.w.fill(UINT64_MAX);
-        c.hi.assign(kMaxWords - kInline, UINT64_MAX);
-        return c;
-    }();
-    return m;
+Count Count::allOnes(size_t n) {
+    Count c;
+    if (n == 0) return c;
+    const size_t words = (n + 63) / 64;
+    c.grow(std::max(kInline, words));
+    for (size_t i = 0; i < words; ++i) c.at(i) = UINT64_MAX;
+    if (n % 64) c.at(words - 1) = (uint64_t(1) << (n % 64)) - 1;
+    c.trim();
+    return c;
 }
 
 size_t Count::bits() const {
@@ -66,15 +70,6 @@ size_t Count::bits() const {
     for (size_t i = kInline; i-- > 0;)
         if (w[i]) return i * 64 + size_t(64 - std::countl_zero(w[i]));
     return 0;
-}
-
-bool Count::isMax() const {
-    if (hi.size() != kMaxWords - kInline) return false;
-    for (uint64_t v : w)
-        if (v != UINT64_MAX) return false;
-    for (uint64_t v : hi)
-        if (v != UINT64_MAX) return false;
-    return true;
 }
 
 long long Count::satLL() const { return fits64() && w[0] <= uint64_t(LLONG_MAX) ? (long long)w[0] : LLONG_MAX; }
@@ -96,7 +91,7 @@ double Count::toDouble() const {
 
 Count Count::fromDouble(double v) {
     if (!(v >= 1.0)) return Count();
-    if (std::isinf(v)) return max();
+    if (std::isinf(v)) v = DBL_MAX;  // the largest a script's number says
     if (v < 18446744073709551616.0) return Count(uint64_t(v));
     int e = 0;
     const double m = std::frexp(v, &e);  // v = m * 2^e, m in [0.5, 1)
@@ -144,10 +139,7 @@ Count& Count::operator+=(const Count& o) {
     size_t j = 0;
     for (; j < o.hi.size(); ++j) hi[j] = addc(hi[j], o.hi[j], carry);
     for (; carry && j < hi.size(); ++j) carry = ++hi[j] == 0 ? 1 : 0;
-    if (carry) {
-        if (words() >= kMaxWords) return *this = max();
-        hi.push_back(1);
-    }
+    if (carry) hi.push_back(1);
     return *this;
 }
 
@@ -181,7 +173,6 @@ Count& Count::addTimes(const Count& k, uint64_t m) {
     }
     for (size_t i = kn; carry; ++i) {
         if (i >= words()) {
-            if (words() >= kMaxWords) return *this = max();
             hi.push_back(carry);
             break;
         }
@@ -203,7 +194,6 @@ Count Count::times(uint64_t m) const {
 Count& Count::shiftLeft(size_t n) {
     if (n == 0 || isZero()) return *this;
     const size_t b = bits();
-    if (n > kMaxBits || b + n > kMaxBits) return *this = max();
     const size_t ws = n / 64, bs = n % 64;
     grow(std::max(kInline, (b + n + 63) / 64));
     for (size_t i = words(); i-- > 0;) {
@@ -231,7 +221,7 @@ uint32_t Count::divSmall(uint32_t d) {
     return uint32_t(rem);
 }
 
-bool Count::mulAddSmall(uint64_t m, uint64_t a) {
+void Count::mulAddSmall(uint64_t m, uint64_t a) {
     uint64_t carry = a;
     const size_t n = words();
     for (size_t i = 0; i < n; ++i) {
@@ -242,12 +232,8 @@ bool Count::mulAddSmall(uint64_t m, uint64_t a) {
         at(i) = pl;
         carry = ph;
     }
-    if (carry) {
-        if (n >= kMaxWords) return false;
-        hi.push_back(carry);
-    }
+    if (carry) hi.push_back(carry);
     trim();
-    return true;
 }
 
 bool operator<(const Count& a, const Count& b) {
@@ -259,11 +245,52 @@ bool operator<(const Count& a, const Count& b) {
     return false;
 }
 
+#if defined(__SIZEOF_INT128__)
+uint64_t Count::divTen19() {
+    constexpr uint64_t d = 10000000000000000000ull;  // 10^19: its top bit is set, as the method wants
+    // Each word divided by multiplying with 10^19's reciprocal (Moeller and
+    // Granlund, "Improved division by invariant integers", 2011), not by a
+    // hardware division: a number of millions of digits turns to text some
+    // ten times faster.
+    using u128 = unsigned __int128;
+    static const uint64_t v = uint64_t(~u128(0) / d);  // floor((2^128 - 1) / d) - 2^64
+    uint64_t rem = 0;
+    for (size_t i = words(); i-- > 0;) {
+        uint64_t& x = at(i);
+        const u128 q = u128(v) * rem + ((u128(rem) << 64) | x);
+        uint64_t q1 = uint64_t(q >> 64) + 1;
+        uint64_t r = x - q1 * d;
+        if (r > uint64_t(q)) {
+            --q1;
+            r += d;
+        }
+        if (r >= d) {
+            ++q1;
+            r -= d;
+        }
+        x = q1;
+        rem = r;
+    }
+    trim();
+    return rem;
+}
+#endif
+
 std::string Count::str() const {
     if (fits64()) return std::to_string(w[0]);
     Count x = *this;
     std::string out;
-    out.reserve(size_t(double(bits()) * kLog10Of2) + 12);
+    out.reserve(size_t(double(bits()) * kLog10Of2) + 24);
+#if defined(__SIZEOF_INT128__)
+    while (!x.isZero()) {
+        uint64_t chunk = x.divTen19();  // nineteen digits at a time
+        for (int k = 0; k < 19; ++k) {
+            out += char('0' + chunk % 10);
+            chunk /= 10;
+            if (x.isZero() && chunk == 0) break;
+        }
+    }
+#else
     while (!x.isZero()) {
         uint32_t chunk = x.divSmall(1000000000u);  // nine digits at a time
         for (int k = 0; k < 9; ++k) {
@@ -272,6 +299,7 @@ std::string Count::str() const {
             if (x.isZero() && chunk == 0) break;
         }
     }
+#endif
     while (out.size() > 1 && out.back() == '0') out.pop_back();
     std::reverse(out.begin(), out.end());
     return out;
@@ -316,9 +344,66 @@ bool Count::parse(std::string_view s, Count& out) {
             v = v * 10 + uint64_t(s[i + k] - '0');
             p *= 10;
         }
-        if (!x.mulAddSmall(p, v)) return false;
+        x.mulAddSmall(p, v);
     }
     out = std::move(x);
+    return true;
+}
+
+bool Count::parseExpr(std::string_view s, Count& out) {
+    std::string t;
+    t.reserve(s.size());
+    for (char c : s)
+        if (c != ',' && c != '_' && c != ' ' && c != '\'') t += c;
+    const size_t caret = t.find('^');
+    if (caret == std::string::npos) return parse(t, out);
+    // base ^ exponent, then + or - a number.
+    const size_t sign = t.find_first_of("+-", caret + 1);
+    const size_t expEnd = sign == std::string::npos ? t.size() : sign;
+    Count base, exp, add;
+    if (!parse(std::string_view(t).substr(0, caret), base) || !parse(std::string_view(t).substr(caret + 1, expEnd - caret - 1), exp) ||
+        !base.fits64() || base.w[0] > 0xFFFFFFFFu || !exp.fits64())
+        return false;
+    if (sign != std::string::npos && !parse(std::string_view(t).substr(sign + 1), add)) return false;
+    const uint64_t b = base.w[0], e = exp.w[0];
+    try {
+        Count x(1);
+        if (b == 0) {
+            x = Count(e == 0 ? 1 : 0);
+        } else if (b > 1 && (b & (b - 1)) == 0) {  // a power of two: a shift, of any size the memory holds
+            const uint64_t step = uint64_t(std::countr_zero(b));
+            if (e > uint64_t(SIZE_MAX / 2) / step) return false;  // past any memory
+            x.shiftLeft(size_t(e * step));
+        } else if (b > 1) {
+            // Other bases multiply their way up, which takes the square of the
+            // number's length: up to 2^21 bits (some 631,000 digits, under a
+            // second), so that a typed number never stops the game.
+            if (std::log2(double(b)) * double(e) > double(uint64_t(1) << 21)) return false;
+            // As many bases at once as a 64-bit number holds, then the rest.
+            uint64_t chunk = 1, k = 0;
+            while (chunk <= UINT64_MAX / b) {
+                chunk *= b;
+                ++k;
+            }
+            for (uint64_t i = e / k; i > 0; --i) x.mulAddSmall(chunk, 0);
+            uint64_t r = 1;
+            for (uint64_t i = e % k; i > 0; --i) r *= b;
+            x.mulAddSmall(r, 0);
+        }
+        if (sign != std::string::npos) {
+            if (t[sign] == '+') {
+                x += add;
+            } else {
+                if (x < add) return false;  // below 0
+                x -= add;
+            }
+        }
+        out = std::move(x);
+    } catch (const std::bad_alloc&) {
+        return false;  // more than the memory holds
+    } catch (const std::length_error&) {
+        return false;
+    }
     return true;
 }
 
@@ -337,25 +422,19 @@ void Count::appendVarint(std::string& out) const {
 
 Count::Read Count::readVarint(const unsigned char*& p, const unsigned char* end, Count& out) {
     Count x;
-    bool tooLarge = false;
     for (size_t shift = 0;; shift += 7) {
         if (p >= end) return Read::Truncated;
         const unsigned char b = *p++;
         const uint64_t bits = b & 0x7F;
-        if (bits && !tooLarge) {
-            if (shift >= kMaxBits || (shift + 7 > kMaxBits && (bits >> (kMaxBits - shift)) != 0)) {
-                tooLarge = true;
-            } else {
-                const size_t word = shift / 64, off = shift % 64;
-                const uint64_t up = off > 57 ? bits >> (64 - off) : 0;
-                x.grow(word + (up ? 2 : 1));
-                x.at(word) |= bits << off;
-                if (up) x.at(word + 1) |= up;
-            }
+        if (bits) {
+            const size_t word = shift / 64, off = shift % 64;
+            const uint64_t up = off > 57 ? bits >> (64 - off) : 0;
+            x.grow(word + (up ? 2 : 1));
+            x.at(word) |= bits << off;
+            if (up) x.at(word + 1) |= up;
         }
         if (!(b & 0x80)) break;
     }
-    if (tooLarge) return Read::TooLarge;
     x.trim();
     out = std::move(x);
     return Read::Ok;

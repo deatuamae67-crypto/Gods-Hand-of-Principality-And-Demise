@@ -12,7 +12,7 @@
 #include "gfx.hpp"
 #include "platform.hpp"
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(GH_IOS)
 #include <objc/message.h>
 #include <objc/runtime.h>
 #endif
@@ -179,7 +179,7 @@ Image renderFor(int size, int layers, bool rounded, CharId who, float scale = 1.
     return img;
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(GH_IOS)
 // The Dock shows the program's own picture: NSApp.applicationIconImage, set
 // through the Objective-C runtime (the program has no app bundle).
 void setDockIcon(const Image& img) {
@@ -213,11 +213,11 @@ void draw(Rectangle box, int layers) {
 Image render(int size, int layers, bool rounded) { return renderFor(size, layers, rounded, CharId::Hand); }
 
 void applyToWindow() {
-    if (platform::kAndroid) return;  // the launcher's icon is the APK's
+    if (platform::kMobile) return;  // the home screen's icon is the app's own (APK, app bundle)
 #if defined(_WIN32)
     // The program's own icon resource (GLFW_ICON, src/windows/godshand.rc)
     // is the window's already, with a picture drawn for each size.
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) && !defined(GH_IOS)
     Image big = render(512, Both, true);
     setDockIcon(big);
     UnloadImage(big);

@@ -29,6 +29,7 @@
 #include "editor_ui.hpp"
 #include "keys.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 #include "raylib.h"
 #include "scene.hpp"
 #include "state_play.hpp"
@@ -56,6 +57,10 @@ const std::string kNoType;
 // "Compressed JSON" is JS Engine's "Save Compressed": the same JSON with no
 // spaces or line breaks (Json.stringify without indent), any engine reads it.
 enum SaveFormat { kSaveJson = 0, kSaveGhc = 1, kSaveBoth = 2, kSaveGhn = 3, kSaveJsonCompressed = 4 };
+// A JSON writes every note out as text (about 30 bytes each) and is built in
+// memory: more than this many notes are saved as .ghc, .ghb or .ghn, which
+// hold any number of them.
+constexpr uint64_t kMaxJsonNotes = uint64_t(1) << 31;
 
 // JSON with the spaces and line breaks between its tokens taken out (strings kept as they are).
 std::string minifyJson(const std::string& in) {
@@ -77,10 +82,6 @@ std::string minifyJson(const std::string& in) {
     }
     return out;
 }
-// A JSON chart (and a .ghc) lists a stack's notes one by one: past this many
-// notes, the chart is saved as a count chart instead.
-constexpr uint64_t kMaxListedNotes = uint64_t(1) << 31;
-
 // Built-in events (Psych Engine and JS Engine), with what their values do.
 struct EventInfo {
     const char* name;
@@ -127,7 +128,11 @@ const EventInfo kEvents[] = {
 struct EdNote {
     double t = 0;
     double len = 0;
-    uint32_t stack = 1;  // notes of the file stacked here (written back that many times)
+    // The notes stacked here, each one a note (written back that many times):
+    // up to 4,294,967,295 in the note itself; 0 for more, the editor's
+    // bigStacks_[big] then holding how many (any number: issue #36).
+    uint32_t stack = 1;
+    uint32_t big = 0;
     uint16_t type = 0;   // the editor's note type list (0: a normal note)
     uint16_t col = 0;    // 0..K-1 opponent, K..2K-1 player
     bool sel = false;
@@ -223,7 +228,10 @@ public:
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
-            std::ofstream(toPath(a.autoRun.editorExport), std::ios::binary) << buildJson(eventsInChart());
+            Count listed;
+            for (const EdNote& n : notes_) addStackTo(n, listed);
+            if (listed > Count(kMaxJsonNotes)) std::fprintf(stderr, "%s notes: more than a JSON is written with\n", listed.shown().c_str());
+            else std::ofstream(toPath(a.autoRun.editorExport), std::ios::binary) << buildJson(eventsInChart());
             a.quit = true;
             return;
         }
@@ -469,7 +477,9 @@ private:
         std::vector<uint16_t> ids(c.noteTypes.size());
         for (size_t i = 0; i < ids.size(); ++i) ids[i] = typeId(c.noteTypes[i]);
         const uint16_t hurt = typeId("Hurt Note");
-        countsCut_ = 0;
+        bigStacks_.clear();
+        bigLabels_.clear();
+        compressedSpam_ = c.compressedSpam;
         for (const Note& n : c.notes) {
             EdNote e;
             e.t = n.time;
@@ -477,10 +487,7 @@ private:
             e.len = n.length;
             e.type = n.type < ids.size() ? ids[n.type] : 0;
             if (e.type == 0 && n.kind == kMine) e.type = hurt;
-            // A stack of the editor holds up to 4,294,967,295 notes.
-            const Count k = c.countOf(n);
-            if (!k.fits64() || k.w[0] > UINT32_MAX) ++countsCut_;
-            e.stack = uint32_t(std::min<uint64_t>(std::max<uint64_t>(1, k.sat64()), UINT32_MAX));
+            setStack(e, c.countOf(n));  // any number of notes (issue #36)
             notes_.push_back(e);
         }
         sortNotes();
@@ -526,9 +533,8 @@ private:
         a.mixer.setTracks(inst_, voiceP_, voiceO_);
         a.mixer.setRate(1.0);
         if (entry_->builtin) flash("Built-in song: saving makes an editable copy in songs/");
-        if (countsCut_)
-            flash(fmtThousands((long long)countsCut_) + " notes count past 4,294,967,295 notes: the editor keeps that many (play the file for all)");
-        else if (autoCharted_) flash("Made by AutoChart: it saves as .ghac only, which no other engine reads");
+        if (autoCharted_) flash("Made by AutoChart: it saves as .ghac only, which no other engine reads");
+        else if (compressedSpam_) flash("Compressed spam (notes worth more than one): it saves as iutk .bin, its own format");
     }
 
     // Note types and events offered in the lists: the built-in ones, the
@@ -669,7 +675,7 @@ private:
     // What the info panel shows, counted again only after a change (a chart
     // of millions of notes is not walked every frame).
     struct Stats {
-        long long total = 0;
+        Count total;
         int selected = 0;
         size_t firstSel = size_t(-1);  // index of the first selected note
         double maxLen = 0;
@@ -679,7 +685,7 @@ private:
             Stats st;
             for (size_t i = 0; i < notes_.size(); ++i) {
                 const EdNote& n = notes_[i];
-                st.total += n.stack;
+                addStackTo(n, st.total);
                 if (n.sel && st.selected++ == 0) st.firstSel = i;
                 st.maxLen = std::max(st.maxLen, n.len);
             }
@@ -1287,9 +1293,9 @@ private:
         if (!notes_.empty()) last = sectionAt(notes_.back().t);
         if (!events_.empty()) last = std::max(last, sectionAt(events_.back().timeMs));
         std::string o;
-        long long total = 0;
-        for (const EdNote& n : notes_) total += n.stack;
-        o.reserve(bin ? size_t(last + 1) * 200 + 4096 : size_t(total) * 28 + 4096);
+        Count total;
+        for (const EdNote& n : notes_) addStackTo(n, total);
+        o.reserve(bin ? size_t(last + 1) * 200 + 4096 : size_t(std::min<uint64_t>(total.sat64(), kMaxJsonNotes)) * 28 + 4096);
         o += "{\"song\": {\n  \"song\": " + jsonStr(title_) + ",\n  \"bpm\": " + num(sections_.empty() ? 120 : sections_[0].bpm) +
              ",\n  \"speed\": " + num(speed_) + ",\n  \"needsVoices\": " + (needsVoices_ ? "true" : "false") +
              ",\n  \"player1\": " + jsonStr(player_) + ",\n  \"player2\": " + jsonStr(opponent_);
@@ -1323,13 +1329,21 @@ private:
                     // As num() writes them (6 decimals), so both files hold the same chart.
                     const double t6 = std::round(n.t * 1e6) / 1e6, l6 = std::round(n.len * 1e6) / 1e6;
                     const std::string& type = n.type ? typeNames_[n.type] : kNoType;
-                    for (uint32_t k = 0; k < (onceStacks_ ? 1 : std::max<uint32_t>(1, n.stack)); ++k) bin->add(t6, data, l6, type);
+                    // A stack: its notes listed one by one, kept as one note
+                    // counting them all (any number: .ghc 6 / .ghb 4).
+                    if (onceStacks_ || n.stack == 1) bin->add(t6, data, l6, type);
+                    else {
+                        Count small;
+                        bin->addCount(t6, data, l6, type, stackRef(n, small));
+                    }
                     continue;
                 }
                 std::string one = "[" + num(n.t) + ", " + std::to_string(data) + ", " + num(n.len);
                 if (n.type) one += ", " + jsonStr(typeNames_[n.type]);
                 one += "]";
-                for (uint32_t k = 0; k < (onceStacks_ ? 1 : std::max<uint32_t>(1, n.stack)); ++k) {  // stacked notes stay stacked
+                Count small;
+                const uint64_t times = onceStacks_ ? 1 : std::max<uint64_t>(1, stackRef(n, small).sat64());  // (a JSON: kMaxJsonNotes at most)
+                for (uint64_t k = 0; k < times; ++k) {  // stacked notes stay stacked
                     o += std::string(first ? "" : ", ") + one;
                     first = false;
                 }
@@ -1417,11 +1431,101 @@ private:
             size_t& i = at[col];
             while (i < v.size() && v[i]->t < n.time - 1.0) ++i;
             Count k;
-            for (; i < v.size() && std::fabs(v[i]->t - n.time) < 1.0; ++i) k += Count(std::max<uint32_t>(1, v[i]->stack));
+            for (; i < v.size() && std::fabs(v[i]->t - n.time) < 1.0; ++i) addStackTo(*v[i], k);
             if (!k.isZero()) out.setCount(n, k);
         }
         out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);  // the totals again
+        out.compressedSpam = compressedSpam_;  // what the chart came as (issue #51)
         return true;
+    }
+
+    // A chart with compressed spam (issue #51) is saved as iutk's .bin - God's
+    // Hand's formats and JSON list notes, never one worth more: over the .bin
+    // it came from, or beside the chart it came from (a count file of before
+    // 2.5.0, a .raid), which then steps aside as .bak, as save() moves an old
+    // .ghc, so that the .bin is the song's chart. True when a playtest began.
+    bool saveCompressedSpam(const std::string& jsonPath, bool playtest) {
+        App& a = app();
+        std::string src;
+        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
+            if (entry_->diffs[i] == diff_) src = entry_->chartPaths[i];
+        std::string bin;
+        if (endsWithI(src, ".bin")) bin = src;
+        else if (!src.empty() && src.find('#') == std::string::npos)
+            bin = src.substr(0, src.size() - pathStr(toPath(src).extension()).size()) + ".bin";
+        else bin = jsonPath.substr(0, jsonPath.size() - pathStr(toPath(jsonPath).extension()).size()) + ".bin";
+        Chart c;
+        std::string err;
+        std::error_code ec;
+        const fs::path bp = toPath(bin);
+        if (fs::exists(bp, ec) && !fs::exists(toPath(bin + ".bak"), ec)) fs::copy_file(bp, toPath(bin + ".bak"), ec);
+        if (!chartForCount(c, err, eventsInChart()) || !writeFnc1(bin, c, err)) {
+            flash(std::string(i18n::tr("This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: ")) + err);
+            return false;
+        }
+        // iutk's .bin holds no events: the song's events.json keeps them (made
+        // beside the .bin when the song had none and the chart has events).
+        std::string also;
+        if (!eventsInChart() || !events_.empty()) {
+            if (eventsFile_.empty()) eventsFile_ = pathStr(bp.parent_path() / "events.json");
+            eventsSeparate_ = true;
+            if (!writeEventsFile(eventsFile_)) {
+                flash(std::string(i18n::tr("The notes were saved, but not the events: events.json could not be written: ")) + eventsFile_);
+                return false;
+            }
+            also = " + events.json";
+        }
+        // The chart it came from steps aside (its first version kept as .bak).
+        if (!src.empty() && src != bin && src.find('#') == std::string::npos && fs::exists(toPath(src), ec)) {
+            const fs::path sp = toPath(src), bak = toPath(src + ".bak");
+            if (!fs::exists(bak, ec)) fs::rename(sp, bak, ec);
+            else fs::remove(sp, ec);
+        }
+        dirty_ = false;
+        flash(std::string(i18n::tr("Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): ")) +
+              pathStr(bp.filename()) + also);
+        // The song list again, so that Freeplay and the playtest play the .bin.
+        if (!rescanTo(bp)) return false;
+        if (playtest) {
+            stopPlay();
+            PlayRequest r;
+            r.songId = songId_;
+            r.diff = diff_;
+            a.change(makePlay(r));
+            return true;
+        }
+        return false;
+    }
+    // The songs scanned again (files came or went), and the editor on the song
+    // and difficulty whose chart is `chart`.
+    bool rescanTo(const fs::path& chart) {
+        App& a = app();
+        std::error_code ec;
+        auto ours = [&](const std::string& cp) { return !cp.empty() && fs::equivalent(toPath(cp), chart, ec); };
+        // The full preview's play screen points into the song list the scan
+        // replaces: it goes first, and is made again for the song as it is now.
+        if (full_) {
+            full_.reset();
+            reloadFull_ = true;
+        }
+        a.library.scan(a.base);
+        std::string id = songId_;
+        for (const SongEntry& s : a.library.songs())
+            for (const std::string& cp : s.chartPaths)
+                if (ours(cp)) id = s.id;
+        entry_ = a.library.find(id);
+        if (!entry_) return false;
+        songId_ = id;
+        for (size_t i = 0; i < entry_->chartPaths.size(); ++i)
+            if (ours(entry_->chartPaths[i])) diff_ = entry_->diffs[i];
+        return true;
+    }
+    // The song's events.json: what it held kept once (.bak), then the editor's events.
+    bool writeEventsFile(const std::string& file) {
+        std::error_code ec;
+        const fs::path ep = toPath(file);
+        if (fs::exists(ep, ec) && !fs::exists(toPath(file + ".bak"), ec)) fs::copy_file(ep, toPath(file + ".bak"), ec);
+        return writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
     }
 
     bool save(bool playtest) {
@@ -1444,10 +1548,11 @@ private:
         const bool wantJson = !wantGhn && saveFormat_ != kSaveGhc;
         const bool wantGhc = !wantGhn && (saveFormat_ == kSaveGhc || saveFormat_ == kSaveBoth);
         const bool hadJson = fs::exists(p, ec), hadGhc = fs::exists(gp, ec), hadGhn = fs::exists(np, ec);
-        uint64_t listed = 0;
-        for (const EdNote& n : notes_) listed += std::max<uint32_t>(1, n.stack);
-        if ((wantJson || wantGhc) && listed > kMaxListedNotes) {
-            flash("A JSON chart lists its " + fmtThousands((long long)listed) + " notes one by one: Save as Count .ghn (Song tab)");
+        Count listed;
+        for (const EdNote& n : notes_) addStackTo(n, listed);
+        if (compressedSpam_) return saveCompressedSpam(path, playtest);  // iutk .bin, the only place it goes (issue #51)
+        if (wantJson && listed > Count(kMaxJsonNotes)) {
+            flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
             return false;
         }
         // Each file as it was is kept once, as .bak.
@@ -1530,21 +1635,16 @@ private:
                     : keptBefore       ? "; the old .ghn was removed (its original is in .ghn.bak)"
                                        : "; the old .ghn is now .ghn.bak";
         }
-        if (!eventsInChart()) {
-            const fs::path ep = toPath(eventsFile_);
-            if (!fs::exists(toPath(eventsFile_ + ".bak"), ec)) fs::copy_file(ep, toPath(eventsFile_ + ".bak"), ec);
-            writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
-        }
+        if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
-        long long total = 0;
-        for (const EdNote& n : notes_) total += n.stack;
+        const Count total = listed;
         const bool hasGhc = fs::exists(gp, ec), hasJson = fs::exists(p, ec), hasGhn = fs::exists(np, ec);
         const std::string stem = pathStr(p.stem());
         const std::string wrote = wroteGhn                ? pathStr(np.filename())
                                   : wantJson && wroteGhc ? stem + ".json and .ghc"
                                   : wroteGhc             ? stem + kBinaryChartExt
                                                          : pathStr(p.filename());
-        flash("Saved " + wrote + " (" + (wroteGhn ? ghn.total.grouped() : fmtThousands(total)) + " notes, " +
+        flash("Saved " + wrote + " (" + (wroteGhn ? ghn.total.shown() : total.shown()) + " notes, " +
               std::to_string(events_.size()) + " events)" + note);
         // New files, or a .ghc gone: rescan so Freeplay (and the playtest)
         // see the chart the game will now play.
@@ -1704,6 +1804,7 @@ private:
             v.typed = n.type != 0;
             v.sel = n.sel;
             v.stack = n.stack;
+            if (n.stack != 1) v.count = stackLabel(n);
             vis_.push_back(v);
         }
         // Drawn texture by texture (each arrow direction has its own): a
@@ -1720,11 +1821,15 @@ private:
         float lastLabel[2 * kMaxKeys];  // "xN" (stacked notes) only where it has room
         std::fill(std::begin(lastLabel), std::end(lastLabel), -1e9f);
         for (const VisNote& v : vis_) {
-            if (v.stack <= 1) continue;
+            if (v.stack == 1) continue;
             const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
             if (std::fabs(v.y - lastLabel[c]) < 16.0f) continue;
             lastLabel[c] = v.y;
-            gfx::text(FontId::Ui, "x" + std::to_string(v.stack), v.cx + lw * 0.42f, v.y + 2, 14, kAccent, Align::Right, 1.0f);
+            // As small as it must be to stay in its lane (a count of 19,729 digits too).
+            const std::string label = "x" + v.count;
+            float size = 14;
+            if (const float w = gfx::measure(FontId::Ui, label, size).x; w > lw * 0.9f) size = std::max(7.0f, size * lw * 0.9f / w);
+            gfx::text(FontId::Ui, label, v.cx + lw * 0.42f, v.y + 2, size, kAccent, Align::Right, 1.0f);
         }
         vis_.clear();
         clipLanes(false);
@@ -1975,9 +2080,9 @@ private:
         // Stacked notes (a count chart's, of any size) go to the preview as
         // a .ghn - each stack one note counting for all of them, as the game
         // plays it - never written out one by one.
-        bool counted = autoCharted_;  // an AutoChart chart keeps its mark (the shame watermark) in the preview
+        bool counted = autoCharted_ || compressedSpam_;  // an AutoChart chart keeps its mark (the shame watermark) in the preview
         for (const EdNote& n : notes_)
-            if (n.stack > 1) {
+            if (n.stack != 1) {
                 counted = true;
                 break;
             }
@@ -1988,7 +2093,7 @@ private:
             std::string err;
             const bool built = chartForCount(c, err, true);
             c.autoCharted = autoCharted_;
-            if (!built || !writeGhn(path, c, err)) {
+            if (!built || !writeGhnPreview(path, c, err)) {  // compressed spam stays compressed spam (issue #51)
                 fullError_ = err.empty() ? "cannot write " + path : err;
                 return;
             }
@@ -2063,7 +2168,7 @@ private:
         line(TextFormat("Section %d  BPM %.2f", sec, bpmAt(cur_)));
         line(TextFormat("Snap 1/%d  Zoom %.2fx", kSnaps[snapIdx_], zoom_));
         const Stats& st = stats();
-        line("Notes " + fmtThousands(st.total));
+        line("Notes " + st.total.shown());
         line(TextFormat("Events %d", int(events_.size())));
         if (st.selected) line(TextFormat("Selected %d", st.selected), gfx::rgb(0x9AE6FF));
         y += 6;
@@ -2264,21 +2369,18 @@ private:
                     double len = n->len;
                     if (ui_.stepper(row(), "Hold (ms)", len, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f"))
                         applyToSelection([&](EdNote& e) { e.len = len; });
-                    double st = n->stack;
-                    if (ui_.stepper(row(), "Stacked notes", st, 1, 1, double(kMaxStack), "%.0f")) {
-                        const uint32_t k = uint32_t(std::clamp(st, 1.0, double(kMaxStack)));  // past INT_MAX too
-                        applyToSelection([&](EdNote& e) { e.stack = k; });
-                    }
+                    Count st = stackOf(*n);  // any number of notes, typed or stepped (issue #36)
+                    if (ui_.countStepper(row(), "Stacked notes", st)) applyToSelection([&](EdNote& e) { setStack(e, st); });
                     if (ui_.button(half(0), "Delete")) deleteSelection();
                     if (ui_.button(half(1), "Unselect")) clearSelection();
                     y += 30 + gap;
                 }
                 y += 6;
                 heading("Spam tools");
-                ui_.stepper(row(), "Stack amount", stackAmount_, 1, 1, double(kMaxStack), "%.0f");
+                ui_.countStepper(row(), "Stack amount", stackAmount_);
                 if (ui_.button(row(), "Stack the selected notes")) {
-                    const uint32_t k = uint32_t(std::clamp(stackAmount_, 1.0, double(kMaxStack)));
-                    applyToSelection([&](EdNote& e) { e.stack = k; });
+                    const Count k = stackAmount_;
+                    applyToSelection([&](EdNote& e) { setStack(e, k); });
                 }
                 static const std::vector<std::string> patterns = {"One lane", "Stairs up", "Stairs down", "Random", "Zigzag"};
                 static const std::vector<std::string> sides = {"Opponent", "Player", "Both"};
@@ -2473,7 +2575,7 @@ private:
             e.col = n.side ? keys_ + n.lane : n.lane;
             e.len = n.length;
             if (n.side == 1 && (n.flags & kFlagAlt)) e.type = typeId("Alt Animation");
-            e.stack = uint32_t(std::min<uint64_t>(std::max<uint64_t>(1, c.countOf(n).sat64()), UINT32_MAX));
+            setStack(e, c.countOf(n));
             notes_.push_back(e);
         }
         sortNotes();
@@ -2563,14 +2665,10 @@ private:
                 // This note and those after it within 1 ms of it.
                 double inMs = laneGap > 0 ? std::floor((1.0 - 1e-9) / laneGap) + 1 : count;
                 inMs = std::min(inMs, count - j);
-                for (double left = inMs; left > 0;) {  // stacks of at most kMaxStack
-                    const double k = std::min(left, double(kMaxStack));
-                    n.t = t;
-                    n.stack = uint32_t(k);
-                    notes_.push_back(n);
-                    left -= k;
-                    if (++added >= kMaxAdded) { cut = true; break; }
-                }
+                n.t = t;
+                setStack(n, Count::fromDouble(inMs));  // one stack, of any size, for the millisecond's notes
+                notes_.push_back(n);
+                if (++added >= kMaxAdded) cut = true;
                 if (cut) break;
                 j += inMs;
             }
@@ -2642,7 +2740,52 @@ private:
     bool backedUpGhc_ = false, backedUpGhn_ = false;
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
     bool autoCharted_ = false;  // made by AutoChart: saved as .ghac only
-    size_t countsCut_ = 0;     // notes read counting past 4,294,967,295, kept as that many
+    CountTable bigStacks_;      // stacks past 4,294,967,295 notes (EdNote::big)
+    std::vector<std::string> bigLabels_;  // their "x..." labels, made when first drawn
+    // The chart came with compressed spam (issue #51: iutk's .bin, .raid or a
+    // count file of God's Hand before 2.5.0): saved as iutk .bin, never as
+    // God's Hand's formats or JSON, which list notes.
+    bool compressedSpam_ = false;
+    Count stackOf(const EdNote& n) const {
+        if (n.stack) return Count(n.stack);
+        return n.big < bigStacks_.size() ? bigStacks_[n.big] : Count(1);
+    }
+    // The stack with no copy of a big one (a max-notes chart's are 8 KB each):
+    // the table's own, or `small` filled in.
+    const Count& stackRef(const EdNote& n, Count& small) const {
+        if (!n.stack && n.big < bigStacks_.size()) return bigStacks_[n.big];
+        small = Count(n.stack ? n.stack : 1);
+        return small;
+    }
+    void addStackTo(const EdNote& n, Count& sum) const {  // sum += the stack
+        if (n.stack) sum += Count(n.stack);
+        else if (n.big < bigStacks_.size()) sum += bigStacks_[n.big];
+        else sum += Count(1);
+    }
+    // "x..." over a stacked note, short ("4.2e9", "5.0e19725" past six
+    // digits): a big stack's worked out once, not every frame.
+    static std::string shortCount(const Count& c) {
+        std::string s = c.shown(6, 0);
+        if (const size_t e = s.find('e'); e != std::string::npos && e > 3) s.erase(3, e - 3);
+        return s;
+    }
+    std::string stackLabel(const EdNote& n) {
+        if (n.stack) return shortCount(Count(n.stack));
+        if (n.big >= bigStacks_.size()) return "1";
+        if (bigLabels_.size() < bigStacks_.size()) bigLabels_.resize(bigStacks_.size());
+        std::string& l = bigLabels_[n.big];
+        if (l.empty()) l = shortCount(bigStacks_[n.big]);
+        return l;
+    }
+    void setStack(EdNote& n, const Count& c) {
+        if (c.isZero() || (c.fits64() && c.w[0] <= kMaxStack)) {
+            n.stack = c.isZero() ? 1u : uint32_t(c.w[0]);
+            n.big = 0;
+        } else {
+            n.stack = 0;
+            n.big = bigStacks_.intern(c);
+        }
+    }
     int flpMode_ = 0;                     // several FL Studio files at once: 0 Auto, 1 overlaid, 2 one after another
     bool flpPicking_ = false;             // a phone's file manager is choosing them
     std::vector<std::string> pendingFlp_;  // chosen, to import on the next update
@@ -2652,7 +2795,8 @@ private:
     double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1;
     long selEvent_ = -1;
     double cur_ = 0, lastT_ = 0, speed_ = 1, flashAt_ = -10, escAt_ = -10;
-    double playRate_ = 1, instVol_ = 1, voiceVol_ = 1, stackAmount_ = 10, copyBack_ = 1;
+    double playRate_ = 1, instVol_ = 1, voiceVol_ = 1, copyBack_ = 1;
+    Count stackAmount_{10};  // Spam tools: notes a stack gets (any number)
     float zoom_ = 1.0f;
     float colScroll_ = 0;    // the first lane shown, on charts wider than the screen
     bool laneDrag_ = false;  // the lane bar is being dragged
@@ -2672,6 +2816,7 @@ private:
         int dir = 0;
         bool mine = false, typed = false, sel = false;
         uint32_t stack = 1;
+        std::string count;  // a stack's notes, as its label shows them
     };
     std::vector<VisNote> vis_;
     std::vector<std::string> typeNames_{""};  // EdNote::type -> name

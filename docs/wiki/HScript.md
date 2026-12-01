@@ -52,7 +52,7 @@ A name that is not known (a class God's Hand does not have) is `null` instead of
 | `getLuaObject(tag)` | A sprite or text made by Lua |
 | `debugPrint`, `trace` | Text on screen / in the log |
 | `FlxG` | `FlxG.width`, `FlxG.height`, `FlxG.camera`, `FlxG.cameras`, `FlxG.sound` (`FlxG.sound.play`, `FlxG.sound.music`), `FlxG.keys`, `FlxG.mouse`, `FlxG.random`, `FlxG.save`, `FlxG.fullscreen`, `FlxG.timeScale`... |
-| `FlxSprite`, `FlxText`, `FlxSkewedSprite`, `FlxBackdrop`, `ModchartSprite` | Sprites and texts: `new FlxSprite(x, y)`, `loadGraphic`, `frames`, `animation.addByPrefix`, `animation.play`, `makeGraphic`, `setGraphicSize`, `updateHitbox`, `screenCenter`, `velocity`, `acceleration`... |
+| `FlxSprite`, `FlxText`, `FlxSkewedSprite`, `FlxBackdrop`, `ModchartSprite` | Sprites and texts: `new FlxSprite(x, y)`, `loadGraphic`, `frames`, `animation.addByPrefix`, `animation.play`, `makeGraphic`, `setGraphicSize`, `updateHitbox`, `screenCenter`, `velocity`, `acceleration`, `colorTransform` (its multipliers and offsets, tweened as D&B's Colored_Apple event does: `FlxTween.tween(game.dad.colorTransform, {redOffset: 255, redMultiplier: 0}, 1)`), `setColorTransform`... |
 | `FlxGroup`, `FlxTypedGroup`, `FlxSpriteGroup`, `FlxTypedSpriteGroup`, `FlxContainer`, `FlxSpriteContainer`, `FlxTypedContainer` | Groups: `add`, `remove`, `members`, `forEach`, `length` |
 | `FlxCamera` | Cameras: `zoom`, `angle`, `alpha`, `scroll`, `shake`, `flash`, `fade`, `setFilters` |
 | `FlxTween`, `FlxEase`, `FlxTimer` | `FlxTween.tween(obj, {x: 100}, 1, {ease: FlxEase.sineInOut, onComplete: f})`, `FlxTween.color`, `new FlxTimer().start(1, f, loops)` |

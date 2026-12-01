@@ -126,7 +126,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (oder REPL
 Discord status	Discord-Status
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Was du spielst, in deinem Discord-Profil, während Discord auf diesem Computer läuft (wie PulseForge und Psych Engine es zeigen). Die Discord-Anwendungs-ID des Spiels kommt in die Einstellungsdatei (discordAppId), bis sie eingebaut ist.
 WR mode	WR-Modus
-For world-record runs: note multiplier events do nothing, and compressed charts (iutk .bin, .raid, count charts .ghn, .ghc/.ghb with counts) do not play. WR shows by the watermark.	Für Weltrekordversuche: Notenmultiplikator-Events tun nichts, und komprimierte Charts (iutk .bin, .raid, Zähl-Charts .ghn, .ghc/.ghb mit Zählungen) spielen nicht. WR erscheint beim Wasserzeichen.
+For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Für Weltrekordversuche: Charts mit Notenmultiplikatoren (Change-Note-Multiplier-Events) oder Compressed Spam (eine Note, die mehr als eine wert ist, wie sie iutk-.bin, .raid, .ghn, .ghc und .ghb enthalten können) werden nicht gespielt; jedes andere Chart, in jedem Format, schon. WR steht beim Wasserzeichen.
 Combo stacking	Combo stapeln
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Bewertungen und Combozahlen stapeln sich. AUS: nur die neueste, leichter zu lesen.
 Note splash opacity	Deckkraft der Note Splashes
@@ -134,6 +134,12 @@ How see-through the bursts on your best hits are.	Wie durchsichtig die Blitze be
 Note skin...	Noten-Skin...
 The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	Der Noten-Skin der Psych-Oberfläche, mit seinen Noten zu sehen: Default und die noteSkins/-Bilder deiner Psych-Kopie und jeder installierten Mod.
 Note colors...	Notenfarben...
+Note color preset	Notenfarben-Vorlage
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the beat. Psych note skins with fixed colours keep them.	Wie Noten in Songs gefärbt werden; Empfänger und Splashes leuchten in der Farbe der getroffenen Note. Normal: die Farben jeder Richtung (Notenfarben...). Nach Figur: die Lebensleistenfarbe der singenden Figur. Nach Quantisierung: die Taktunterteilung, auf die eine Note fällt (1/4 rot, 1/8 blau, 1/12 lila, 1/16 gelb...). Graustufen: grau. Regenbogen: ein Farbton, der sich mit dem Takt dreht. Psych-Skins mit festen Farben behalten sie.
+Char-Based	Nach Figur
+Quant-Based	Nach Quantisierung
+Grayscale	Graustufen
+Rainbow	Regenbogen
 The Psych interface's note colours, as in Psych's Note Colors menu.	Die Notenfarben der Psych-Oberfläche, wie in Psychs Note-Colors-Menü.
 Rating position X	Bewertungsposition X
 Where the ratings pop up (Psych's Adjust Combo).	Wo die Bewertungen erscheinen (Psychs Adjust Combo).
@@ -355,8 +361,8 @@ WEEK COMPLETE  -  	WOCHE GESCHAFFT  -
       R watch replay	      R Replay ansehen
 Song not found: 	Song nicht gefunden: 
 Cannot read replay 	Replay kann nicht gelesen werden: 
-WR mode: this chart packs its notes into counts (	WR-Modus: dieses Chart fasst seine Noten in Zählungen zusammen (
-), which world-record runs do not play. Options > WR mode turns it off.	), die Weltrekordversuche nicht spielen. Optionen > WR-Modus schaltet ihn aus.
+WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it.	WR-Modus: dieses Chart hat Notenmultiplikatoren (Change-Note-Multiplier-Events). Schalte den WR-Modus aus, um es zu spielen.
+WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.	WR-Modus: dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind). Schalte den WR-Modus aus, um es zu spielen.
 song 	Song 
 background video does not play: 	das Hintergrundvideo läuft nicht: 
 notes 	Noten 
@@ -676,3 +682,9 @@ ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor  
 ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
+Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den die Formate von God's Hand und JSON nicht aufnehmen): 
+A JSON writes each of its 	Ein JSON schreibt jede seiner 
+ notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 Noten als Text: als .ghc oder .ghn speichern (Reiter Song), die jede Anzahl aufnehmen
+Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format
+The notes were saved, but not the events: events.json could not be written: 	Die Noten wurden gespeichert, die Events nicht: events.json konnte nicht geschrieben werden: 

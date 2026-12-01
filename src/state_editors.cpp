@@ -38,6 +38,7 @@
 #include "lua_host.hpp"
 #include "process.hpp"
 #include "psych.hpp"
+#include "pulseforge_ui.hpp"
 #include "raylib.h"
 #include "scene.hpp"
 #include "scene_draw.hpp"
@@ -1035,21 +1036,18 @@ public:
     void draw() override {
         App& a = app();
         gfx::beginCanvas();
+        if (pf::on()) {
+            drawForge();
+            gfx::endCanvas();
+            return;
+        }
         drawMenuBackground(a.now, 0x6C8CFF, menuPulse());
         gfx::text(FontId::Title, "EDITORS", gfx::W / 2, 60, 64, kGold, Align::Center, 2.0f);
-        static const char* items[kItems] = {"Chart Editor", "Character Editor", "Stage Editor", "Event Editor", "Script Editor",
-                                            "Chart Converter"};
-        static const char* about[kItems] = {"A song of this mod (the one chosen in Freeplay if it is here)",
-                                            "Animations, offsets, image, icon and colours of a character",
-                                            "Zoom, where the characters stand and what the camera sees",
-                                            "New events for charts: a description and a Lua script",
-                                            "The mod's Lua and HScript scripts and its shaders",
-                                            "The mod's charts to binary .ghc files: much smaller, loaded faster"};
         for (int i = 0; i < kItems; ++i) {
             const bool on = i == sel_;
             const float y = 140.0f + i * 74.0f;
-            gfx::text(FontId::Title, items[i], gfx::W / 2, y, on ? 50.0f : 40.0f, on ? kGold : fade(kIvory, 0.55f), Align::Center, 2.0f);
-            if (on) gfx::text(FontId::Ui, about[i], gfx::W / 2, y + 50, 18, fade(kIvory, 0.85f), Align::Center, 1.5f);
+            gfx::text(FontId::Title, kNames[i], gfx::W / 2, y, on ? 50.0f : 40.0f, on ? kGold : fade(kIvory, 0.55f), Align::Center, 2.0f);
+            if (on) gfx::text(FontId::Ui, kAbout[i], gfx::W / 2, y + 50, 18, fade(kIvory, 0.85f), Align::Center, 1.5f);
         }
         const ModChoice m = currentMod();
         gfx::text(FontId::Ui, "<  Mod: " + modLabel(m) + "  >", gfx::W / 2, gfx::H - 112, 26, kIvory, Align::Center, 1.5f);
@@ -1061,7 +1059,44 @@ public:
 
 private:
     static constexpr int kItems = 6;
+    static constexpr const char* kNames[kItems] = {"Chart Editor", "Character Editor", "Stage Editor", "Event Editor", "Script Editor",
+                                                   "Chart Converter"};
+    static constexpr const char* kAbout[kItems] = {"A song of this mod (the one chosen in Freeplay if it is here)",
+                                                   "Animations, offsets, image, icon and colours of a character",
+                                                   "Zoom, where the characters stand and what the camera sees",
+                                                   "New events for charts: a description and a Lua script",
+                                                   "The mod's Lua and HScript scripts and its shaders",
+                                                   "The mod's charts to binary .ghc files: much smaller, loaded faster"};
     int sel_ = 0;
+
+    // PulseForge's FORGE TOOLS: the editors in its list panel, the chosen
+    // one's use under them and the mod they work on in the status band.
+    void drawForge() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette p = pf::palette();
+        pf::background(now);
+        pf::surface(pf::Surface::Editors, now);
+        pf::title("EDITORS");
+        if (!a.touchMode) pf::hint("UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back");
+        pf::volume();
+        pf::panel({150, 118, 980, 546});
+        pf::list(kItems, [](int i) { return std::string(i18n::trText(kNames[i])); }, sel_, {150, 130, 980, 360}, 54, 1.7f, now);
+        const std::vector<std::string> about = pf::wrap(kAbout[sel_], 1.2f, 900);
+        {
+            i18n::Untranslated already;
+            for (size_t k = 0; k < about.size() && k < 3; ++k) pf::text(about[k], 190, 506 + 16.0f * float(k), 1.2f, p.muted);
+        }
+        const ModChoice m = currentMod();
+        const int mods = int(modChoices().size());
+        const std::string mod = std::string(i18n::tr("Mod")) + ": " + modLabel(m);
+        {
+            i18n::Untranslated already;
+            pf::text(pf::fit(mods > 1 ? "<  " + mod + "  >" : mod, 1.45f, 900), 190, 574, 1.45f, p.title);
+            pf::text(pf::fit(std::string(i18n::tr("The editors save into ")) + m.roots[0], 1.0f, 900), 190, 604, 1.0f, p.muted);
+            pf::statusBar(pf::fit(std::string(i18n::trText(kNames[sel_])) + "  //  " + modLabel(m), 1.45f, gfx::W - 84), pf::kGood);
+        }
+    }
 
     void openChartEditor() {
         App& a = app();

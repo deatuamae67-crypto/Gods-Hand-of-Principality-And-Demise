@@ -95,6 +95,7 @@ void addCell(Chart& out, int32_t timeMs, int lane, const Count& count) {
     n.side = lane >= 4 ? 1 : 0;
     out.setCount(n, count);
     out.notes.push_back(n);
+    if (count > Count(1)) out.compressedSpam = true;  // a cell counting more than itself (issue #51)
 }
 
 bool readFnc1V2(InFile& f, Chart& out, std::string& err) {
@@ -483,6 +484,7 @@ bool literal(Cur& c, Run& run, bool relative, const Pattern* pat, const Ctx& ctx
         note.flags = uint8_t((attr[k] >> 2) & 0xFF & ~kFlagBigCount);
         note.type = uint16_t(type[k]);
         note.setCount32(stack[k]);
+        if (stack[k] > 1) run.out->compressedSpam = true;  // an event stacking more than itself (issue #51)
         run.keys = std::max(run.keys, int(lane[k]) + 1);
         run.out->notes.push_back(note);
     }
@@ -764,11 +766,13 @@ Shape shapeOf(const Chart& c, const Note& n) {
     return s;
 }
 
-// Version 2 when a count passes 2^256 - 1 (versions before 2.4.0 read none of those anyway).
+// Version 3 (2.5.0): a note's count is notes listed one by one - the same
+// note again, each one a note of the chart (issue #51) - laid out as version 2
+// (a count of 0: the one before's). Versions 1 and 2 held count charts' cells
+// (notes worth more than one: compressed spam) and are read as such.
 uint32_t ghnVersionFor(const Chart& c) {
-    for (const Count& k : c.bigCounts.values())
-        if (!k.hi.empty()) return 2;
-    return 1;
+    (void)c;
+    return 3;
 }
 
 std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first, uint32_t version) {
@@ -801,6 +805,7 @@ std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first
 struct Decoded {
     std::vector<Note> notes;
     CountTable big;  // counts too large for a note, by the notes' indexes (each different one once)
+    bool counted = false;  // a note counting more than one (in versions 1 and 2: compressed spam)
 };
 
 bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, int64_t first, uint32_t version, Decoded& out,
@@ -837,7 +842,6 @@ bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, i
         Count k;
         switch (Count::readVarint(c.p, c.end, k)) {
             case Count::Read::Truncated: err = "cut short"; return false;
-            case Count::Read::TooLarge: err = kCountTooLarge; return false;
             case Count::Read::Ok: break;
         }
         if (version >= 2 && k.isZero()) {  // the count of the note before
@@ -845,16 +849,14 @@ bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, i
             n.setCount32(beforeCount);
             continue;
         }
-        if (version < 2) {
-            if (k.isMax()) { err = kCountTooLarge; return false; }
-            k += Count(1);
-        }
+        if (version < 2) k += Count(1);
         if (k.fits64() && k.w[0] <= kMaxStack) {
             n.setCount32(uint32_t(k.w[0]));
         } else {
             n.flags = uint8_t(n.flags | kFlagBigCount);
             n.setCount32(out.big.intern(k));
         }
+        if (k > Count(1)) out.counted = true;
         beforeBig = (n.flags & kFlagBigCount) != 0;
         beforeCount = n.count32();
     }
@@ -895,9 +897,7 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         const Count k = countOf(n);
         if (few || e.shift == 0) {
             if (e.shift == 0) {
-                const Count all = k.times(e.copies);
-                if (all.isMax()) { err = kCountTooLarge; return false; }
-                addNote(n, double(t0) / 1e6, all);
+                addNote(n, double(t0) / 1e6, k.times(e.copies));
             } else {
                 for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, k);
                 foldIfLarge(out, foldedAt);
@@ -945,7 +945,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     const uint64_t dirOff = c.u64();
     const uint32_t dirSize = c.u32(), dirCrc = c.u32();
     const uint64_t dataOff = c.u64();
-    if (version < 1 || version > 2) { err = ".ghn version " + std::to_string(version) + " is newer than this game"; return false; }
+    if (version < 1 || version > 3) { err = ".ghn version " + std::to_string(version) + " is newer than this game"; return false; }
     // Meta.
     std::vector<unsigned char> meta;
     if (!raidfmt::readSection(f, metaOff, metaPacked, metaRaw, meta, err)) return false;
@@ -1028,6 +1028,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     size_t foldedAt = 0;
     for (uint32_t i = 0; i < blocks; ++i) {
         if (!errs[i].empty()) { err = ".ghn: block " + std::to_string(i) + ": " + errs[i]; return false; }
+        if (version < 3 && dec[i].counted) out.compressedSpam = true;  // a count chart's cells (issue #51)
         const Entry& e = entries[i];
         if (e.kind == 0) {
             const Decoded& b = dec[i];
@@ -1088,11 +1089,28 @@ size_t periodOf(const Chart& c) {
 
 }  // namespace
 
+namespace {
+bool writeGhnAs(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats, uint32_t version);
+}  // namespace
+
 bool writeGhn(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats) {
+    if (chart.compressedSpam) {
+        err = kCompressedSpamRefused;
+        return false;
+    }
+    return writeGhnAs(path, chart, err, stats, ghnfmt::ghnVersionFor(chart));
+}
+
+bool writeGhnPreview(const std::string& path, const Chart& chart, std::string& err) {
+    // Version 2 holds counts that are compressed spam, and is read as such.
+    return writeGhnAs(path, chart, err, nullptr, chart.compressedSpam ? 2u : ghnfmt::ghnVersionFor(chart));
+}
+
+namespace {
+bool writeGhnAs(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats, const uint32_t version) {
     using namespace ghnfmt;
     const std::string meta = metaOf(chart);
     const size_t n = chart.notes.size();
-    const uint32_t version = ghnVersionFor(chart);
     // Blocks of notes, a whole number of periods each when the chart repeats.
     size_t blockNotes = kBlockNotes;
     if (const size_t p = periodOf(chart)) blockNotes = p * std::max<size_t>(1, kBlockNotes / p);
@@ -1222,8 +1240,6 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
     }
     return true;
 }
-
-namespace {
 }  // namespace
 
 CountChartKind countChartKind(const std::string& path) {
@@ -1319,6 +1335,7 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
         return false;
     }
     sn = StreamedNotes{};
+    sn.compressedSpam = c.compressedSpam;  // the writers turn it away (issue #51)
     StreamedNotesBuilder b(sn);
     const double bpm0 = c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
     j = "{\"song\":{\"song\":" + esc(c.title) + ",\"bpm\":" + num(bpm0) + ",\"speed\":" + num(c.speed) +
@@ -1343,6 +1360,14 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     std::vector<Sec> secs;
     const double endMs = c.lengthMs + 1.0;
     if (!c.sections.empty()) {
+        // A chart whose sections start after the song does (one moved by
+        // --offset): a section of its own before them, as long as that time
+        // is in beats, so the sections after it - and the tempo changes they
+        // carry - keep their times (issue #52).
+        if (const double first = c.sections.front().timeMs; first > 0.5) {
+            const double beats = c.beatAt(first) - c.beatAt(0);
+            if (beats > 1e-6) secs.push_back({0, first, beats, c.bpmAt(0.01), c.focusAt(1) == 1, false, false, false});
+        }
         for (size_t i = 0; i < c.sections.size(); ++i) {
             const SectionInfo& si = c.sections[i];
             const double bpm = si.bpm > 0 ? si.bpm : c.bpmAt(si.timeMs + 0.01);
@@ -1434,8 +1459,12 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
         return false;
     }
     const uint32_t cells = uint32_t(ms * uint64_t(spec.lanes));
+    if (spec.total < Count(cells)) {
+        err = "a max-notes chart needs at least a note a millisecond on each lane (" + Count(cells).grouped() + ")";
+        return false;
+    }
     // An equal share each; the first cell also counts what is left over.
-    Count share = Count::max();
+    Count share = spec.total;
     const uint32_t rem = share.divSmall(cells);
     const Count first = share + Count(rem);
     uint32_t shareIdx = UINT32_MAX, firstIdx = UINT32_MAX;
@@ -1471,8 +1500,8 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
     out.focus.push_back({0, 1});
     out.rawNoteCount = cells;
     out.finalize(spec.bpm);
-    if (out.notes.size() != cells || out.playerNotes != Count::max() || !out.opponentNotes.isZero()) {
-        err = "the notes did not add up to 2^65,536 - 1";  // never: each millisecond is a note of its own
+    if (out.notes.size() != cells || out.playerNotes != spec.total || !out.opponentNotes.isZero()) {
+        err = "the notes did not add up to " + spec.total.shown();  // never: each millisecond is a note of its own
         return false;
     }
     return true;
@@ -1490,8 +1519,10 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     if (endsWithI(out, kCountChartExt)) ok = writeGhn(out, c, err);
     else if (endsWithI(out, kBinaryChartExt)) ok = writeChartAsGhc(out, c, err);
     else if (endsWithI(out, kBigitChartExt)) ok = writeChartAsGhb(out, c, err);
+    else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
+    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);      // 64-bit counts at most
     else {
-        err = "a max-notes chart is saved as .ghn, .ghc or .ghb: the other formats hold counts of 64 bits at most";
+        err = "a max-notes chart is saved as .ghn, .ghc or .ghb (any number of notes), .thr or .bin";
         ok = false;
     }
     if (!ok) {
@@ -1546,23 +1577,35 @@ void shiftChart(Chart& c, double ms) {
     for (size_t i = 0; i < c.focus.size(); ++i)
         if (i || c.focus[i].timeMs > 0) c.focus[i].timeMs += ms;  // the side at the start stays the start's
     for (size_t i = 1; i < c.tempo.size(); ++i) c.tempo[i].timeMs += ms;  // the first is the song's start
-    if (c.tempo.size() > 1) {  // beats again from the moved changes
-        for (size_t i = 1; i < c.tempo.size(); ++i)
-            c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
+    // The beats move with the notes (issue #52): moved later, the time before
+    // the chart's start gets a tempo making a whole number of beats, and the
+    // chart's own tempo goes on from there - its notes stay on their beats
+    // (Quant-Based colours, the camera's beat zoom, steps and sections).
+    if (ms > 0 && !c.tempo.empty() && c.tempo.front().bpm > 0) {
+        const double bpm = c.tempo.front().bpm;
+        const double beats = std::round(ms * bpm / 60000.0);
+        if (beats >= 1) {
+            c.tempo.insert(c.tempo.begin() + 1, TempoPoint{ms, bpm, beats});
+            c.tempo.front().bpm = beats * 60000.0 / ms;
+        }
     }
+    for (size_t i = 1; i < c.tempo.size(); ++i)  // beats again from the moved changes
+        c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
     c.lengthMs += ms;
 }
 
 }  // namespace
 
+WrRefusal wrModeRefusal(const Chart& c) {
+    for (const psych::ChartEvent& e : c.events)
+        if (toLower(e.name) == "change note multiplier") return WrRefusal::kMultipliers;
+    return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
+}
+
 int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     std::string err;
-    if (endsWithI(out, kThrExt)) {  // issue #36: threadripper's charts are read, not made - said before any reading
-        std::fprintf(stderr, "%s: God's Hand reads .thr charts but does not make them; write .ghn, .ghc, .ghb or .bin\n", out.c_str());
-        return 1;
-    }
     if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
         std::fprintf(stderr, "%s: an AutoChart chart plays only in God's Hand; it can only be saved as .ghac\n", in.c_str());
         return 1;
@@ -1630,6 +1673,15 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
                     seconds());
         return 0;
     }
+    if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
+        if (!writeThrChart(out, c, err)) {
+            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
+            return 1;
+        }
+        std::printf("%s -> %s (threadripper .thr): %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(),
+                    (c.playerNotes + c.opponentNotes).shown().c_str(), Count(fileSize(out)).grouped().c_str(), seconds());
+        return 0;
+    }
     if (endsWithI(out, ".bin")) {
         if (!writeFnc1(out, c, err)) {
             std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
@@ -1639,7 +1691,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
                     seconds());
         return 0;
     }
-    std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb or .bin\n", out.c_str());
+    std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb, .thr or .bin\n", out.c_str());
     return 1;
 }
 

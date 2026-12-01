@@ -58,13 +58,21 @@ public:
     // Psych 0.7 / JS Engine note skins are colour templates: the notes of a
     // direction are drawn between beginDir and endDir to get their colours.
     void beginDir(int dir) const;
+    // Note color presets (issue #50): between beginTinted and endDir the notes,
+    // holds and receptors of a colour template take the colour each one is
+    // given (`rgb`, 0xRRGGBB) as Psych's arrows show one - that colour, a white
+    // highlight and an outline a third as bright. It goes in the vertices, so
+    // notes of many colours are still drawn together. Skins with fixed colours
+    // keep theirs; `rgb` past 0xFFFFFF (notecolor::kOwn): the direction's own,
+    // with beginDir.
+    void beginTinted() const;
     void endDir() const;
-    bool note(int dir, Vector2 c, float size, float alpha, float angle) const;
+    bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
     Vector2 noteExtent(int dir, float size) const;
     // state: 0 idle, 1 pressed, 2 hit; t: seconds since the hit (its animation's frame).
-    bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t) const;
-    bool hold(int dir, float x, float y0, float y1, float width, float alpha) const;
+    bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u) const;
+    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u) const;
     bool rating(int which, Vector2 c, float scale, float alpha) const;  // 0 sick .. 3 shit
     bool combo(long long value, Vector2 c, float scale, float alpha) const;
     // The rating and digit pictures with their top-left corner at (x, y), as
@@ -118,10 +126,20 @@ private:
         float fx = 0, fy = 0, fw = 0, fh = 0;
         bool rotated = false;
     };
-    bool drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY = false) const;
+    bool drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY = false,
+                   uint32_t rgb = 0xFF000000u) const;
+    // The colour a piece is drawn with: white at `alpha`, or a preset's
+    // colour (rgb) on a colour template.
+    Color tintOf(float alpha, uint32_t rgb) const;
     bool loadNotes(const scene::Files& f);
     void unloadNotes();
     std::vector<Frame> frames(const std::string& prefix) const;
+    // Each direction's frames, found once per skin: a song draws thousands of
+    // notes a frame, and frames() looks through the whole atlas.
+    struct DirFrames {
+        std::vector<Frame> note, idle, confirm, press, piece, end;
+    };
+    DirFrames dirFrames_[4];
 
     bool active_ = false;
     uint32_t generation_ = 0;
@@ -136,6 +154,7 @@ private:
     Texture2D notes_{};
     bool template_ = false;  // RGB template skin (recoloured per direction)
     Shader paletteShader_{};
+    Shader tintShader_{};  // note color presets: the colour in each vertex
     int locR_ = -1, locG_ = -1, locB_ = -1;
     std::vector<std::pair<std::string, Frame>> atlas_;  // NOTE_assets frames by name
     Texture2D ratings_[4]{}, nums_[10]{}, count_[3]{}, bar_{}, timeBar_{};

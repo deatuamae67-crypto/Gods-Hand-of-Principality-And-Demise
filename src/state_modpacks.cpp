@@ -23,6 +23,7 @@
 #include "mod_sync.hpp"
 #include "net.hpp"
 #include "platform.hpp"
+#include "pulseforge_ui.hpp"
 #include "raylib.h"
 #include "sha256.hpp"
 #include "updater.hpp"
@@ -182,6 +183,11 @@ public:
     void draw() override {
         App& a = app();
         gfx::beginCanvas();
+        if (pf::on()) {
+            drawForge();
+            gfx::endCanvas();
+            return;
+        }
         drawMenuBackground(a.now, 0x5A3C8C, menuPulse());
         gfx::text(FontId::Title, "MOD PACKS", gfx::W / 2, 40, 54, gfx::rgb(0xFFE08A), Align::Center, 3);
         gfx::text(FontId::Ui, "Not all of these mods are by deatuamae67-crypto: the others belong to their creators", gfx::W / 2, 98,
@@ -218,20 +224,7 @@ public:
                 for (int i = first; i < int(rows_.size()) + 1 && y < 600; ++i) {
                     const PackStatus& p = rows_[size_t(i - 1)];
                     Color rc = gfx::fade(WHITE, 0.6f);
-                    std::string right;
-                    switch (p.kind) {
-                        case PackStatus::NotInstalled: right = p.zips.size() > 1 ? std::to_string(p.zips.size()) + " parts" : ""; break;
-                        case PackStatus::UpToDate: right = "installed"; break;
-                        case PackStatus::Changed:
-                            right = "CHANGED: " + (p.diffKnown ? p.diff.summary() : std::string("new version"));
-                            rc = gfx::rgb(0xFFD25A);
-                            break;
-                        case PackStatus::Gone:
-                            right = "TAKEN OFF THE RELEASE";
-                            rc = gfx::rgb(0xFF7A7A);
-                            break;
-                        case PackStatus::Unknown: right = "installed (not compared)"; break;
-                    }
+                    std::string right = rightText(p, rc);
                     if (right.size() > 58) right = right.substr(0, 55) + "...";
                     row(i, prettyName(p.folder), right, rc);
                 }
@@ -247,6 +240,131 @@ public:
                                          : "UP/DOWN select   ENTER download or see the changes   ESC back";
         gfx::text(FontId::Ui, help, gfx::W / 2, 670, 20, gfx::fade(WHITE, 0.55f), Align::Center);
         gfx::endCanvas();
+    }
+
+    // PulseForge's CONTENT VAULT: the packs in its list panel, what each is
+    // at the right, the release's word in the status band.
+    void drawForge() {
+        App& a = app();
+        const double now = a.now;
+        const pf::Palette pal = pf::palette();
+        pf::background(now);
+        pf::surface(pf::Surface::Mods, now);
+        pf::title("MOD PACKS");
+        std::string status, current;
+        bool busy;
+        {
+            std::lock_guard<std::mutex> lk(sh_->m);
+            status = sh_->status;
+            current = sh_->currentFile;
+            busy = sh_->busy;
+        }
+        if (!a.touchMode)
+            pf::hint(busy ? "Working... please wait"
+                     : detail_ ? "LEFT/RIGHT choose   ENTER do it   ESC back"
+                               : "UP/DOWN select   ENTER download or see the changes   ESC back");
+        pf::volume();
+        const Rectangle area{150, 118, 980, 546};
+        pf::panel(area);
+        pf::text("Not all of these mods are by deatuamae67-crypto: the others belong to their creators", 170, 130, 1.0f, pal.muted);
+        if (detail_) {
+            drawForgeDetail(area);
+        } else if (!rows_.empty()) {
+            int missing = 0, changed = 0;
+            for (const PackStatus& p : rows_) {
+                missing += p.kind == PackStatus::NotInstalled;
+                changed += p.kind == PackStatus::Changed || p.kind == PackStatus::Gone;
+            }
+            const std::string all = std::string(TextFormat(i18n::trf("%d missing"), missing)) +
+                                    (changed ? ", " + std::string(TextFormat(i18n::trf("%d changed"), changed)) : "");
+            pf::rows(int(rows_.size()) + 1, [&](int i) {
+                if (i == 0) return pf::Row{std::string(i18n::tr("Download every missing pack")), all, false, {}};
+                const PackStatus& p = rows_[size_t(i - 1)];
+                Color rc{0, 0, 0, 0};
+                std::string right = i18n::trText(rightText(p, rc));
+                return pf::Row{prettyName(p.folder), pf::fit(right, 1.15f, 420), false, rc};
+            }, sel_, {area.x, area.y + 34, area.width, area.height - 40}, 30, 1.15f, now);
+        } else if (checking_) {
+            pf::text("Looking at the mods release...", gfx::W / 2, 360, 1.45f, pal.muted, Align::Center);
+        }
+        if (busy && !current.empty()) status += TextFormat("  (%.1f MB)", double(fileSizeOf(current)) / 1e6);
+        pf::statusBar(pf::fit(std::string(i18n::trText(status)), 1.45f, gfx::W - 84), busy ? pal.accent : pf::kGood);
+    }
+
+    void drawForgeDetail(Rectangle area) {
+        const pf::Palette pal = pf::palette();
+        const PackStatus& p = detailPack_;
+        {
+            i18n::Untranslated asIs;
+            pf::text(pf::fit(pf::upper(prettyName(p.folder)), 2.0f, area.width - 80), area.x + 40, area.y + 60, 2.0f, pal.title);
+        }
+        float y = area.y + 104;
+        auto line = [&](const std::string& s, Color c, float scale = 1.15f) {
+            if (y > area.y + 400) return;
+            const std::string shown(i18n::trText(s));
+            i18n::Untranslated already;
+            pf::text(pf::fit(shown, scale, area.width - 80), area.x + 40, y, scale, c);
+            y += 8.0f * scale + 8;
+        };
+        switch (p.kind) {
+            case PackStatus::Changed:
+                line("Changed on the release since it was installed: " + (p.diffKnown ? p.diff.summary() : std::string("a new version")),
+                     Color{255, 210, 90, 255}, 1.3f);
+                break;
+            case PackStatus::Gone: line("No longer on the mods release.", pf::kBad, 1.3f); break;
+            case PackStatus::UpToDate: line("Installed, the same as on the release.", pal.text, 1.3f); break;
+            case PackStatus::Unknown:
+                line("Installed; not compared with the release" + (p.note.empty() ? std::string(".") : " (" + p.note + ")."), pal.text, 1.3f);
+                break;
+            default: break;
+        }
+        if (p.legacy) line("Installed before the game kept a record of the packs' files: installing it again starts one.", pal.muted);
+        auto names = [](const std::vector<std::string>& v) {
+            std::string s;
+            for (size_t i = 0; i < v.size() && i < 8; ++i) s += (i ? ", " : "") + prettyName(v[i]);
+            if (v.size() > 8) s += " and " + std::to_string(v.size() - 8) + " more";
+            return s;
+        };
+        if (p.diffKnown) {
+            if (!p.diff.songsAdded.empty()) line("Songs added: " + names(p.diff.songsAdded), pf::kGood);
+            if (!p.diff.songsRemoved.empty()) line("Songs removed: " + names(p.diff.songsRemoved), pf::kBad);
+            int shown = 0;
+            const int room = 9;
+            for (const std::string& f : p.diff.added)
+                if (shown++ < room) line("+ " + f, pf::kGood, 1.0f);
+            for (const std::string& f : p.diff.changed)
+                if (shown++ < room) line("~ " + f, Color{255, 224, 138, 255}, 1.0f);
+            for (const std::string& f : p.diff.removed)
+                if (shown++ < room) line("- " + f, pf::kBad, 1.0f);
+            if (shown > room) line("... and " + std::to_string(shown - room) + " more files", pal.muted, 1.0f);
+        }
+        if (undo_.exists) {
+            const std::string last = std::string(i18n::tr("Last change installed")) + " (" + dateOf(undo_.when) + "): " + undo_.summary;
+            i18n::Untranslated already;
+            pf::text(pf::fit(last, 1.0f, area.width - 80), area.x + 40, area.y + 432, 1.0f, pal.muted);
+        }
+        // The actions as PulseForge's buttons: the chosen one lit.
+        const float scale = 1.45f;
+        float total = 0;
+        std::vector<std::string> labels;
+        for (size_t i = 0; i < actions_.size(); ++i) {
+            std::string l = i18n::trText(label(actions_[i]));
+            if (actions_[i] == Act::Remove && confirm_ && int(i) == act_) l = i18n::trText("SURE? ENTER");
+            labels.push_back(l);
+            total += pf::width(l, scale) + 40 + 20;
+        }
+        float x = area.x + area.width / 2 - (total - 20) / 2;
+        const float by = area.y + area.height - 74;
+        i18n::Untranslated already;
+        for (size_t i = 0; i < labels.size(); ++i) {
+            const float w = pf::width(labels[i], scale) + 40;
+            const bool on = int(i) == act_;
+            DrawRectangleRec({x, by, w, 40}, on ? pal.selected : pal.header);
+            DrawRectangleLinesEx({x, by, w, 40}, 1, on ? pal.accent : Color{pal.accent.r, pal.accent.g, pal.accent.b, 90});
+            if (on) DrawRectangleRec({x, by, 4, 40}, pal.accent);
+            pf::text(labels[i], x + w / 2, by + 14, scale, on ? pal.title : pal.text, Align::Center);
+            x += w + 20;
+        }
     }
 
     ~ModPacksState() override {
@@ -289,6 +407,21 @@ private:
         if (modsync::loadRecord(app().base + "mods/", p.folder, r)) v.push_back(Act::Remove);
         v.push_back(Act::Back);
         return v;
+    }
+    // A pack's state, as its row shows it at the right (and the colour for it).
+    static std::string rightText(const PackStatus& p, Color& rc) {
+        switch (p.kind) {
+            case PackStatus::NotInstalled: return p.zips.size() > 1 ? std::to_string(p.zips.size()) + " parts" : "";
+            case PackStatus::UpToDate: return "installed";
+            case PackStatus::Changed:
+                rc = gfx::rgb(0xFFD25A);
+                return "CHANGED: " + (p.diffKnown ? p.diff.summary() : std::string("new version"));
+            case PackStatus::Gone:
+                rc = gfx::rgb(0xFF7A7A);
+                return "TAKEN OFF THE RELEASE";
+            case PackStatus::Unknown: return "installed (not compared)";
+        }
+        return {};
     }
     static const char* label(Act a) {
         switch (a) {

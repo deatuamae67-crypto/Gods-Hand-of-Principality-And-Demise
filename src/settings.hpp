@@ -62,6 +62,13 @@ struct Settings {
     int luaWarnings = 1;
     bool psychUi = true;       // "Psych Engine interface": songs' HUD from the Psych / JS Engine copy found (the default, issue #36)
     bool psychMenus = true;    // its "Psych menus": the menus laid out as Psych's too
+    // The menus when they are not Psych's (issue #36): 0 PulseForge's style
+    // (with its menu music from a PulseForge copy), 1 God's Hand's own.
+    int menuStyle = 0;
+    // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
+    // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
+    int notePreset = 0;
+    std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
     float healthBarAlpha = 1.0f;
@@ -77,8 +84,9 @@ struct Settings {
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
-    // WR mode (world-record runs): note multiplier events do nothing and charts
-    // that pack notes into counts (iutk .bin, .raid, .ghn, .ghc/.ghb cells) do not play.
+    // WR mode (world-record runs, issues #48 and #51): charts with note
+    // multipliers or compressed spam (see wrModeRefusal) do not play; a script's
+    // multiplier event does nothing.
     bool wrMode = false;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string discordAppId;   // the Discord application to show as (empty: the game's own)

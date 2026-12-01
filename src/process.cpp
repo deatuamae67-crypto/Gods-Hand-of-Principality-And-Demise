@@ -18,8 +18,12 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
-#elif defined(__ANDROID__)
-#include <sys/wait.h>  // no ffmpeg to run on Android (and posix_spawn needs API 28)
+#elif defined(__ANDROID__) || defined(GH_IOS)
+#include <sys/wait.h>  // no ffmpeg to run on a phone (Android: posix_spawn needs API 28; iOS runs no other programs)
+#if defined(GH_IOS)
+#include <cstring>
+#include <mach-o/dyld.h>
+#endif
 #else
 #include <csignal>
 #include <cstring>
@@ -57,6 +61,10 @@ int runProcess(const std::string& exe, const std::vector<std::string>& args) {
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return int(code);
+#elif defined(GH_IOS)
+    (void)exe;  // an iOS app cannot start another program
+    (void)args;
+    return -1;
 #else
     std::string cmd = "'" + exe + "'";
     for (const std::string& a : args) {
@@ -142,7 +150,7 @@ int PipeProcess::finish() {
     return int(code);
 }
 
-#elif defined(__ANDROID__)
+#elif defined(__ANDROID__) || defined(GH_IOS)
 
 bool PipeProcess::start(const std::string&, const std::vector<std::string>&, const std::string&) { return false; }
 bool PipeProcess::write(const void*, size_t) { return false; }
@@ -210,7 +218,7 @@ bool openWithSystem(const std::string& path) {
 #if defined(_WIN32)
     const std::wstring w = toPath(path).wstring();
     return reinterpret_cast<intptr_t>(ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
-#elif defined(__ANDROID__)
+#elif defined(__ANDROID__) || defined(GH_IOS)
     (void)path;
     return false;
 #else
@@ -239,7 +247,7 @@ bool relaunch(const std::string& exe, const std::vector<std::string>& args) {
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return true;
-#elif defined(__ANDROID__)
+#elif defined(__ANDROID__) || defined(GH_IOS)
     (void)exe;
     (void)args;
     return false;

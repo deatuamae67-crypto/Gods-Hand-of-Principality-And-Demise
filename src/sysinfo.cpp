@@ -27,8 +27,12 @@
 #elif defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION
 #include <CoreFoundation/CoreFoundation.h>
+#if defined(GH_IOS)
+#include <OpenGLES/ES2/gl.h>  // iPhone and iPad: OpenGL ES, and no I/O Registry for apps
+#else
 #include <IOKit/IOKitLib.h>
 #include <OpenGL/gl.h>
+#endif
 #include <mach/mach.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
@@ -576,6 +580,9 @@ bool windowsGpu(GpuUse& g) {
     }
     return true;
 }
+#elif defined(__APPLE__) && defined(GH_IOS)
+// iOS keeps the graphics chip's load from apps.
+void macGpu(GpuUse&) {}
 #elif defined(__APPLE__)
 // macOS: the graphics driver's PerformanceStatistics in the I/O Registry.
 long long cfNumber(CFDictionaryRef d, const char* key) {

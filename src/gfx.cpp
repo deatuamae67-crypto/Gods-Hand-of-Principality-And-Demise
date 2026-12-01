@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "gfx.hpp"
+#include "platform.hpp"
 #include "keys.hpp"
 
 #include <algorithm>
@@ -17,11 +18,26 @@
 namespace gh::gfx {
 
 namespace {
-Font g_title{}, g_ui{};
+
+// Smooth scaling: mipmaps and trilinear filtering. iOS's OpenGL ES 2 makes no
+// mipmaps for sizes that are not powers of two (raylib then falls back to
+// bilinear and leaves a GL error), so those are bilinear from the start there.
+void smoothTexture(Texture2D& t) {
+    const bool pot = t.width > 0 && t.height > 0 && (t.width & (t.width - 1)) == 0 && (t.height & (t.height - 1)) == 0;
+    if (platform::kIOS && !pot) {
+        SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
+        return;
+    }
+    GenTextureMipmaps(&t);
+    SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+}
+#include "font8x8.inc"
+Font g_title{}, g_ui{}, g_pixel{};
 bool g_titleOwned = false, g_uiOwned = false;
 Texture2D g_glow{};
 constexpr Rectangle kGlowSrc{0, 0, 128, 128};  // the glow's part of g_glow
 Texture2D g_note[5]{};
+Texture2D g_noteNeutral[2]{};  // arrow, diamond: white, for drawNoteColored's tint
 Texture2D g_receptor[2]{};  // arrow, diamond
 
 Color lerpColor(Color a, Color b, float t) {
@@ -81,8 +97,7 @@ Texture2D makeGlyph(int shape, Color base, bool receptor, int size) {
     }
     Texture2D t = LoadTextureFromImage(img);
     UnloadImage(img);
-    GenTextureMipmaps(&t);
-    SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(t);
     return t;
 }
 
@@ -95,21 +110,50 @@ Font loadFont(const std::string& path, int size, bool& owned) {
     cps.push_back(0x2026);  // ellipsis
     Font f = LoadFontEx(path.c_str(), size, cps.data(), int(cps.size()));
     if (!IsFontValid(f) || f.texture.id == 0) return GetFontDefault();
-    GenTextureMipmaps(&f.texture);
-    SetTextureFilter(f.texture, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(f.texture);
     owned = true;
+    return f;
+}
+
+// PulseForge's letters (its menus draw with SDL's 8x8 debug text): a picture
+// of the 8x8 glyphs, a pixel apart, drawn sharp at any size.
+Font makePixelFont() {
+    const int n = int(sizeof(kFont8x8) / sizeof(kFont8x8[0]));
+    constexpr int kCols = 16, kCell = 10;
+    const int rows = (n + kCols - 1) / kCols;
+    Image img = GenImageColor(kCols * kCell, rows * kCell, BLANK);
+    Color* px = static_cast<Color*>(img.data);
+    Font f{};
+    f.baseSize = 8;
+    f.glyphCount = n;
+    f.glyphPadding = 0;
+    f.recs = static_cast<Rectangle*>(RL_MALLOC(size_t(n) * sizeof(Rectangle)));
+    f.glyphs = static_cast<GlyphInfo*>(RL_CALLOC(size_t(n), sizeof(GlyphInfo)));
+    for (int i = 0; i < n; ++i) {
+        const int cx = (i % kCols) * kCell + 1, cy = (i / kCols) * kCell + 1;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                if ((kFont8x8[i].rows[y] >> x) & 1) px[(cy + y) * kCols * kCell + cx + x] = WHITE;
+        f.recs[i] = {float(cx), float(cy), 8, 8};
+        f.glyphs[i].value = int(kFont8x8[i].cp);
+        f.glyphs[i].advanceX = 8;
+    }
+    f.texture = LoadTextureFromImage(img);
+    UnloadImage(img);
+    SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
     return f;
 }
 
 }  // namespace
 
-const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : g_ui; }
+const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
 
 float randf(float lo, float hi) { return lo + (hi - lo) * float(std::rand()) / float(RAND_MAX); }
 
 void init(const std::string& baseDir) {
     g_title = loadFont(baseDir + "assets/fonts/LuckiestGuy-Regular.ttf", 112, g_titleOwned);
     g_ui = loadFont(baseDir + "assets/fonts/Rajdhani-Bold.ttf", 72, g_uiOwned);
+    g_pixel = makePixelFont();
 
     // The soft glow (a white disc fading out, 128 x 128, kGlowSrc) and, at
     // the other end of the same texture, a white square raylib draws its
@@ -132,11 +176,11 @@ void init(const std::string& baseDir) {
         for (int x = 192; x < 256; ++x) px[y * 256 + x] = WHITE;
     g_glow = LoadTextureFromImage(gi);
     UnloadImage(gi);
-    GenTextureMipmaps(&g_glow);
-    SetTextureFilter(g_glow, TEXTURE_FILTER_TRILINEAR);
+    smoothTexture(g_glow);
     SetShapesTexture(g_glow, {224, 32, 1, 1});  // the middle of the white square (192-255, 0-63)
 
     for (int d = 0; d < 5; ++d) g_note[d] = makeGlyph(d == kCenter ? 1 : 0, dirColor(d), false, 384);
+    for (int k = 0; k < 2; ++k) g_noteNeutral[k] = makeGlyph(k, WHITE, false, 384);
     g_receptor[0] = makeGlyph(0, WHITE, true, 384);
     g_receptor[1] = makeGlyph(1, WHITE, true, 384);
 }
@@ -144,9 +188,12 @@ void init(const std::string& baseDir) {
 void shutdown() {
     if (g_titleOwned) UnloadFont(g_title);
     if (g_uiOwned) UnloadFont(g_ui);
+    UnloadFont(g_pixel);
+    g_pixel = Font{};
     SetShapesTexture(Texture2D{}, Rectangle{});  // back to raylib's own white pixel
     UnloadTexture(g_glow);
     for (auto& t : g_note) UnloadTexture(t);
+    for (auto& t : g_noteNeutral) UnloadTexture(t);
     for (auto& t : g_receptor) UnloadTexture(t);
 }
 
@@ -719,6 +766,13 @@ void drawNote(int dir, Vector2 c, float size, float alpha, float scale, float ex
                    dirRotation(dir) + extraRotDeg, fade(WHITE, alpha));
 }
 
+void drawNoteColored(int dir, Vector2 c, float size, Color color, float alpha, float scale, float extraRotDeg) {
+    const Texture2D& t = g_noteNeutral[dir == kCenter ? 1 : 0];
+    const float s = size * scale;
+    DrawTexturePro(t, {0, 0, float(t.width), float(t.height)}, {c.x, c.y, s, s}, {s * 0.5f, s * 0.5f},
+                   dirRotation(dir) + extraRotDeg, fade(Color{color.r, color.g, color.b, 255}, alpha));
+}
+
 void drawReceptor(int dir, Vector2 c, float size, Color tint, float scale, float extraRotDeg) {
     const Texture2D& t = g_receptor[dir == kCenter ? 1 : 0];
     const float s = size * scale;
@@ -727,8 +781,11 @@ void drawReceptor(int dir, Vector2 c, float size, Color tint, float scale, float
 }
 
 void drawSustain(int dir, float x, float y0, float y1, float width, float alpha, bool capAtY1) {
+    drawSustain(dirColor(dir), x, y0, y1, width, alpha, capAtY1);
+}
+
+void drawSustain(Color base, float x, float y0, float y1, float width, float alpha, bool capAtY1) {
     if (std::fabs(y1 - y0) < 0.5f) return;
-    const Color base = dirColor(dir);
     const float top = std::min(y0, y1), h = std::fabs(y1 - y0);
     DrawRectangleRec({x - width * 0.5f - 3, top, width + 6, h}, fade(Color{22, 12, 38, 255}, alpha * 0.85f));
     DrawRectangleRec({x - width * 0.5f, top, width, h}, fade(brighten(base, -0.15f), alpha * 0.9f));

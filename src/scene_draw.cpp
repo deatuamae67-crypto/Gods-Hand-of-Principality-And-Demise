@@ -87,9 +87,36 @@ SceneRenderer::CompiledShader* SceneRenderer::shaderFor(const scene::Scene& sc, 
         errors.push_back("shader " + name + ": no fragment shader");
         return &cs;
     }
+    compile(cs, name, src->second.frag);
+    return &cs;
+}
+
+SceneRenderer::CompiledShader* SceneRenderer::colorTransformShader() {
+    static const std::string kName = "\x01" "colorTransform";  // no mod's shader file has this name
+    auto it = shaders_.find(kName);
+    if (it != shaders_.end()) return it->second.ok ? &it->second : nullptr;
+    CompiledShader& cs = shaders_[kName];
+    compile(cs, "colorTransform", "#pragma header\nvoid main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }\n");
+    return cs.ok ? &cs : nullptr;
+}
+
+void SceneRenderer::setColorTransform(CompiledShader& cs, const scene::Sprite* s) {
+    float mulM1[4] = {0, 0, 0, 0}, off[4] = {0, 0, 0, 0};
+    if (s && s->colorTransformed()) {
+        // With multipliers of its own, the tint goes in them (the vertex colour is then white).
+        if (s->ctOwn)
+            for (int c = 0; c < 3; ++c) mulM1[c] = s->ctMul[c] - 1.0f;
+        mulM1[3] = s->ctMul[3] - 1.0f;
+        for (int c = 0; c < 4; ++c) off[c] = s->ctOff[c] / 255.0f;
+    }
+    if (int l = loc(cs, "gh_ctMulM1"); l >= 0) SetShaderValue(cs.sh, l, mulM1, SHADER_UNIFORM_VEC4);
+    if (int l = loc(cs, "gh_ctOff"); l >= 0) SetShaderValue(cs.sh, l, off, SHADER_UNIFORM_VEC4);
+}
+
+void SceneRenderer::compile(CompiledShader& cs, const std::string& name, const std::string& frag) {
     const int gl = rlGetVersion();
     std::vector<UniformDefault> defaults;  // initial values GLSL ES 1.0 cannot hold
-    const std::string glsl = translateShader(src->second.frag,
+    const std::string glsl = translateShader(frag,
                                              gl == RL_OPENGL_ES_20 ? Glsl::Es100
                                              : gl == RL_OPENGL_21  ? Glsl::Legacy120
                                                                    : Glsl::Core330,
@@ -122,7 +149,6 @@ SceneRenderer::CompiledShader* SceneRenderer::shaderFor(const scene::Scene& sc, 
         if (p != std::string::npos) first = log.substr(p, log.find('\n', p) - p);
         errors.push_back("shader " + name + " failed to compile" + (first.empty() ? "" : ": " + first));
     }
-    return &cs;
 }
 
 int SceneRenderer::loc(CompiledShader& cs, const std::string& name) {
@@ -143,6 +169,7 @@ void SceneRenderer::applyUniforms(CompiledShader& cs, const scene::ShaderInstanc
     const int one = 1;
     if (int l = loc(cs, "hasTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
     if (int l = loc(cs, "hasColorTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
+    setColorTransform(cs, nullptr);
     for (const auto& [name, v] : inst.floats) {
         const int l = loc(cs, name);
         if (l < 0 || v.empty()) continue;
@@ -230,7 +257,7 @@ std::map<std::string, KeptTexture>& keptTextures() {
 
 // How much stays uploaded between songs: a phone shares its memory with the
 // graphics, so less there.
-size_t keptBudget() { return platform::kAndroid ? (size_t(640) << 20) : (size_t(2048) << 20); }
+size_t keptBudget() { return platform::kMobile ? (size_t(640) << 20) : (size_t(2048) << 20); }
 
 size_t texBytes(const Texture2D& t) { return size_t(std::max(0, t.width)) * size_t(std::max(0, t.height)) * 4; }
 
@@ -490,7 +517,9 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         }
     }
 
-    uint32_t tint = s.color & 0xFFFFFF;
+    // A colour transform with multipliers of its own carries the tint itself.
+    const bool ct = s.colorTransformed();
+    uint32_t tint = ct && s.ctOwn ? 0xFFFFFFu : s.color & 0xFFFFFF;
     Color col;
     if (g.solid) {
         const uint32_t sc = g.solidColor;
@@ -511,6 +540,18 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         // openfl_TextureSize: the bitmap's size (a makeGraphic's own width and height).
         applyUniforms(*shp, *s.shader, tex ? float(tex->width) : std::max(1.0f, f.w), tex ? float(tex->height) : std::max(1.0f, f.h),
                       false, *sc_);
+        if (ct) setColorTransform(*shp, &s);
+        setBlend(blend_, 5);
+    } else if (CompiledShader* cts = ct ? colorTransformShader() : nullptr) {
+        // No shader of its own: the colour transform's, premultiplied as a mod's shader is.
+        shp = cts;
+        rlDrawRenderBatchActive();
+        BeginShaderMode(shp->sh);
+        const int one = 1;
+        const float premul = 1.0f;
+        if (int l = loc(*shp, "gh_premul"); l >= 0) SetShaderValue(shp->sh, l, &premul, SHADER_UNIFORM_FLOAT);
+        if (int l = loc(*shp, "hasColorTransform"); l >= 0) SetShaderValue(shp->sh, l, &one, SHADER_UNIFORM_INT);
+        setColorTransform(*shp, &s);
         setBlend(blend_, 5);
     } else {
         setBlend(blend_, s.blend);
@@ -596,7 +637,10 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             u[0] = 0; v[0] = 0; u[1] = 1; v[1] = 0; u[2] = 1; v[2] = 1; u[3] = 0; v[3] = 1;
         }
         Color col;
-        const uint32_t tint = s.color & 0xFFFFFF;
+        // As drawSprite does: a colour transform with multipliers of its own
+        // carries the tint itself (its uniforms are set below).
+        const bool ct = s.colorTransformed();
+        const uint32_t tint = ct && s.ctOwn ? 0xFFFFFFu : s.color & 0xFFFFFF;
         if (g.solid) {
             const uint32_t c = g.solidColor;
             auto mul = [&](int sh) { return (unsigned char)(((c >> sh) & 255) * ((tint >> sh) & 255) / 255); };
@@ -609,6 +653,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         BeginShaderMode(chain[0].first->sh);
         applyUniforms(*chain[0].first, *chain[0].second, tex ? float(tex->width) : std::max(1.0f, f.w),
                       tex ? float(tex->height) : std::max(1.0f, f.h), false, sc);
+        if (ct) setColorTransform(*chain[0].first, &s);  // applyUniforms cleared it
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
         rlSetTexture(tex ? tex->id : rlGetTextureIdDefault());
         rlBegin(RL_QUADS);
@@ -766,9 +811,34 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             const auto& c = static_cast<const scene::Character&>(s);
             if (c.builtin) {
                 if (builtin) {
-                    setBlend(blend_, 0);
+                    // The game's own figures take color, alpha and colorTransform as a
+                    // sprite does (issue #49): the colour transform's shader over their shapes.
+                    const float a = c.alpha * cam.alpha;
+                    if (a <= 0.002f) continue;
+                    CompiledShader* cts = c.colorTransformed() || (c.color & 0xFFFFFF) != 0xFFFFFF || a < 1 ? colorTransformShader() : nullptr;
+                    if (cts) {
+                        rlDrawRenderBatchActive();
+                        BeginShaderMode(cts->sh);
+                        const int one = 1;
+                        const float premul = 1.0f;
+                        if (int l = loc(*cts, "gh_premul"); l >= 0) SetShaderValue(cts->sh, l, &premul, SHADER_UNIFORM_FLOAT);
+                        if (int l = loc(*cts, "hasColorTransform"); l >= 0) SetShaderValue(cts->sh, l, &one, SHADER_UNIFORM_INT);
+                        float mulM1[4], off[4];
+                        for (int k = 0; k < 3; ++k) mulM1[k] = c.ctMultiplier(k) - 1.0f;  // the tint too: the shapes keep their own colours
+                        mulM1[3] = c.ctMul[3] * a - 1.0f;
+                        for (int k = 0; k < 4; ++k) off[k] = c.ctOff[k] / 255.0f;
+                        if (int l = loc(*cts, "gh_ctMulM1"); l >= 0) SetShaderValue(cts->sh, l, mulM1, SHADER_UNIFORM_VEC4);
+                        if (int l = loc(*cts, "gh_ctOff"); l >= 0) SetShaderValue(cts->sh, l, off, SHADER_UNIFORM_VEC4);
+                        setBlend(blend_, 5);
+                    } else {
+                        setBlend(blend_, 0);
+                    }
                     const Vector2 feet = toScreen(cam, c.x + c.width * 0.5f, c.y + c.height, c.scrollX, c.scrollY);
                     builtin(c, feet, cam.zoom * std::fabs(c.scaleX));
+                    if (cts) {
+                        rlDrawRenderBatchActive();
+                        EndShaderMode();
+                    }
                 }
                 continue;
             }

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common.hpp"
+#include "count.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "input.hpp"
@@ -139,7 +140,7 @@ struct Ui {
             numText.clear();
             used = true;
             // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
+            if (platform::kMobile && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
         }
         if (askId == id) {
             std::string t;
@@ -180,6 +181,92 @@ struct Ui {
         gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
         return changed;
     }
+    // A count of any size (issue #36: the editor has no top): [-] value [+],
+    // or typed - digits, as many as wanted, or a power and what is added or
+    // taken away (2^65536-1, 10^100+7). At least 1.
+    bool countStepper(Rectangle r, const std::string& label, Count& v) {
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
+        const float bw = 28, vx = r.x + r.width - 150;
+        const Rectangle minus{vx, r.y, bw, r.height}, plus{r.x + r.width - bw, r.y, bw, r.height};
+        bool changed = false;
+        const bool shift = in && (in->isDown(KEY_LEFT_SHIFT) || in->isDown(KEY_RIGHT_SHIFT));
+        const Count s(shift ? 10 : 1);
+        auto down = [&] {
+            v = v > s ? v - s : Count(1);
+            changed = true;
+        };
+        if (button(minus, "-")) down();
+        if (button(plus, "+")) {
+            v += s;
+            changed = true;
+        }
+        const Rectangle mid{vx + bw + 2, r.y, 150 - 2 * bw - 4, r.height};
+        const std::string id = "cnt:" + label + "@" + std::to_string(int(r.x)) + "," + std::to_string(int(r.y));
+        auto commit = [&] {
+            Count c;
+            if (Count::parseExpr(numText, c) && !c.isZero()) {  // digits, or 2^65536-1, 10^100...
+                v = c;
+                changed = true;
+            }
+        };
+        if (numId == id && focus != id) {  // left by a click elsewhere: keep what was typed
+            commit();
+            numId.clear();
+        }
+        if (hover(mid) && click) {
+            focus = numId = id;
+            numText.clear();
+            used = true;
+            if (platform::kMobile && platform::askText(label.empty() ? std::string("Value") : label, v.str())) askId = id;
+        }
+        if (askId == id) {
+            std::string t;
+            const platform::TextAsk st = platform::textStatus(&t);
+            if (st != platform::TextAsk::Asking) {
+                if (st == platform::TextAsk::Done) {
+                    numText.clear();
+                    for (char c : t)
+                        if ((c >= '0' && c <= '9') || c == '^' || c == '+' || c == '-') numText += c;
+                    commit();
+                }
+                focus.clear();
+                numId.clear();
+                askId.clear();
+                platform::resetText();
+            }
+        }
+        const bool typing = focus == id;
+        if (typing && in) {
+            for (char32_t c : in->typed())
+                if ((c >= '0' && c <= '9') || c == '^' || c == '+' || c == '-') numText += char(c);
+            if (in->pressed(KEY_BACKSPACE) && !numText.empty()) numText.pop_back();
+            if (in->pressed(KEY_ESCAPE)) {
+                focus.clear();
+                numId.clear();
+            } else if (in->pressed(KEY_ENTER) || in->pressed(KEY_KP_ENTER) || in->pressed(KEY_TAB)) {
+                commit();
+                focus.clear();
+                numId.clear();
+            }
+        }
+        if (hover(mid) && wheel != 0 && !typing) {
+            if (wheel > 0) {
+                v += s;
+                changed = true;
+            } else {
+                down();
+            }
+            used = true;
+        }
+        box(mid, typing);
+        // Typed digits show their last few as they come; a count its first
+        // digits and its power of ten when it has more than fit.
+        const std::string shown = typing ? (numText.size() > 8 ? "..." + numText.substr(numText.size() - 8) : numText) +
+                                               (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "")
+                                         : v.shown(8, 0);
+        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        return changed;
+    }
     std::string numId, numText;  // the number box being typed into, and what was typed
     std::string askId;           // phones: the field whose system text box is open
     bool commitNumber(double& v) {
@@ -203,7 +290,7 @@ struct Ui {
             focus = id;
             used = true;
             // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kAndroid && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
+            if (platform::kMobile && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
         }
         if (askId == id) {
             std::string t;
