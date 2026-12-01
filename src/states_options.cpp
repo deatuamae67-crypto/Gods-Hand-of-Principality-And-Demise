@@ -725,11 +725,12 @@ private:
         }
     }
     // PulseForge's menu music: the copy chosen (desktop), or the folders
-    // looked in again (a phone: pulseforge/ in the game's files).
+    // looked in again (Android and iOS: pulseforge/ in the game's files,
+    // which the Files app reaches on iOS; neither picks a folder).
     void chooseForgeFolder() {
         App& a = app();
         gOptionsSubScreen = false;
-        if (platform::kAndroid) {
+        if (platform::kMobile) {
             a.findForgeMusic();
             a.chooseMenuMusic();
             a.notify(a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +

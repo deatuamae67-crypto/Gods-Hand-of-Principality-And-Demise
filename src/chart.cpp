@@ -242,7 +242,7 @@ void applyNoteType(std::string_view type, Note& n, Chart& c) {
         if (t.find(m) != std::string::npos) { n.kind = kMine; return; }
     if (t.find("no anim") != std::string::npos) n.flags |= kFlagNoAnim | kFlagNoMissAnim;
     if (t.find("alt") != std::string::npos) n.flags |= kFlagAlt;
-    if (t == "gf sing" || t == "gf") n.flags |= kFlagGF;
+    if (t == "gf sing" || t == "gf" || t.rfind("gf sing ", 0) == 0) n.flags |= kFlagGF;  // "GF Sing Alt Animation" too
     if (t == "hey!" || t == "hey") n.flags |= kFlagHey;
 }
 

@@ -637,7 +637,10 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             u[0] = 0; v[0] = 0; u[1] = 1; v[1] = 0; u[2] = 1; v[2] = 1; u[3] = 0; v[3] = 1;
         }
         Color col;
-        const uint32_t tint = s.color & 0xFFFFFF;
+        // As drawSprite does: a colour transform with multipliers of its own
+        // carries the tint itself (its uniforms are set below).
+        const bool ct = s.colorTransformed();
+        const uint32_t tint = ct && s.ctOwn ? 0xFFFFFFu : s.color & 0xFFFFFF;
         if (g.solid) {
             const uint32_t c = g.solidColor;
             auto mul = [&](int sh) { return (unsigned char)(((c >> sh) & 255) * ((tint >> sh) & 255) / 255); };
@@ -650,6 +653,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         BeginShaderMode(chain[0].first->sh);
         applyUniforms(*chain[0].first, *chain[0].second, tex ? float(tex->width) : std::max(1.0f, f.w),
                       tex ? float(tex->height) : std::max(1.0f, f.h), false, sc);
+        if (ct) setColorTransform(*chain[0].first, &s);  // applyUniforms cleared it
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
         rlSetTexture(tex ? tex->id : rlGetTextureIdDefault());
         rlBegin(RL_QUADS);

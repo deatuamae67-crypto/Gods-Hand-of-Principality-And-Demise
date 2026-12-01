@@ -611,9 +611,43 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     }
     const int keys = std::max(1, c.keys);
     const double bpm = c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
-    // Types: the plain note (null), then the chart's own.
+    auto esc = [](const std::string& v) {  // a JSON string
+        std::string o = "\"";
+        for (char ch : v) {
+            if (ch == '"' || ch == '\\') o += '\\';
+            if ((unsigned char)ch >= 0x20) o += ch;
+        }
+        return o + "\"";
+    };
+    // Types: the plain note (null), then the chart's own; then, for notes
+    // whose singer or animation came from their section or a flag of their
+    // own (Psych's gfSection, altAnim, a note's alt) rather than from a type,
+    // the type saying so - a .thr keeps a note's type and nothing else.
+    std::vector<std::string> typeNames = c.noteTypes;
+    if (typeNames.empty()) typeNames.push_back("");
+    auto typeIndex = [&](const std::string& name) {
+        for (size_t i = 1; i < typeNames.size(); ++i)
+            if (typeNames[i] == name) return uint16_t(i);
+        typeNames.push_back(name);
+        return uint16_t(typeNames.size() - 1);
+    };
+    bool needGf = false, needAlt = false, needBoth = false;
+    for (const Note& n : c.notes) {
+        if (n.type) continue;
+        const bool g = (n.flags & kFlagGF) != 0, al = (n.flags & kFlagAlt) != 0;
+        needGf = needGf || (g && !al);
+        needAlt = needAlt || (al && !g);
+        needBoth = needBoth || (g && al);
+    }
+    const uint16_t gfType = needGf ? typeIndex("GF Sing") : 0, altType = needAlt ? typeIndex("Alt Animation") : 0,
+                   bothType = needBoth ? typeIndex("GF Sing Alt Animation") : 0;
+    auto typeOf = [&](const Note& n) -> uint16_t {
+        if (n.type) return n.type;
+        const bool g = (n.flags & kFlagGF) != 0, al = (n.flags & kFlagAlt) != 0;
+        return g && al ? bothType : g ? gfType : al ? altType : 0;
+    };
     std::string types = "[null";
-    for (size_t i = 1; i < c.noteTypes.size(); ++i) types += ",\"" + c.noteTypes[i] + "\"";
+    for (size_t i = 1; i < typeNames.size(); ++i) types += "," + esc(typeNames[i]);
     types += "]";
     // Every counted note, a record each, by time (psych_v1: under keyCount is the player's).
     const uint64_t listed = total.w[0];
@@ -690,7 +724,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
             wrf64(r, n.time);
             wrf32(r + 8, n.length);
             wr16(r + 12, uint16_t(n.side ? n.lane : n.lane + keys));
-            wr16(r + 14, n.type);
+            wr16(r + 14, typeOf(n));
         }
         // Filtered: the same records, packed smaller. The header as
         // threadripper writes it: version 1, the record's size, the records,
@@ -765,14 +799,6 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         ok = mz_zip_writer_add_mem(&zip, "notes/sections.bin", s.data(), s.size(), MZ_DEFAULT_LEVEL);
     }
     if (ok) {
-        auto esc = [](const std::string& v) {
-            std::string o = "\"";
-            for (char ch : v) {
-                if (ch == '"' || ch == '\\') o += '\\';
-                if ((unsigned char)ch >= 0x20) o += ch;
-            }
-            return o + "\"";
-        };
         char num[64];
         std::snprintf(num, sizeof num, "%.17g", bpm);
         std::string meta = "{\"song\":{\"song\":" + esc(c.title) + ",\"bpm\":" + num;

@@ -2412,6 +2412,35 @@ void testThrCharts() {
         SCHECK(r.notes[2].kind == kMine && r.noteTypes[r.notes[2].type] == "Hurt Note");
         SCHECK(r.notes[3].lane == 1 && r.countOf(r.notes[3]) == Count(70000));
     }
+    // Type names that need escaping in the metadata, and notes whose GF
+    // singer or alt animation came from their section or a flag of their own
+    // rather than a type: kept as types, read back with the same flags.
+    {
+        Chart q;
+        q.keys = 4;
+        auto addq = [&](double t, int lane, int side, const std::string& type, uint8_t flags) {
+            Note n;
+            n.time = t;
+            n.lane = uint16_t(lane);
+            n.side = uint8_t(side);
+            if (!type.empty()) applyNoteType(type, n, q);
+            n.flags = uint8_t(n.flags | flags);
+            q.notes.push_back(n);
+        };
+        addq(0, 0, 1, "Say \"Hi\" \\ there", 0);
+        addq(100, 1, 1, "", kFlagGF);
+        addq(200, 2, 0, "", kFlagAlt);
+        addq(300, 3, 1, "", kFlagGF | kFlagAlt);
+        q.finalize(120);
+        Chart qr;
+        SCHECK(writeThrChart(str(base / "q.thr"), q, err) && loadChartFile(str(base / "q.thr"), "Normal", qr, err) && qr.notes.size() == 4);
+        if (qr.notes.size() == 4) {
+            SCHECK(qr.noteTypes[qr.notes[0].type] == "Say \"Hi\" \\ there");
+            SCHECK((qr.notes[1].flags & kFlagGF) && !(qr.notes[1].flags & kFlagAlt));
+            SCHECK((qr.notes[2].flags & kFlagAlt) && !(qr.notes[2].flags & kFlagGF));
+            SCHECK((qr.notes[3].flags & kFlagGF) && (qr.notes[3].flags & kFlagAlt));
+        }
+    }
     // strand's own layout, packed with Zstandard: noteData under keyCount on
     // the side of the section's mustHit (not psych_v1).
     auto sectionRec = [](uint64_t notes, bool must) {
