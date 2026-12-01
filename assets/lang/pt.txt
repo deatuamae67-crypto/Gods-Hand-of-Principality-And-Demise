@@ -692,3 +692,4 @@ Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats a
 A JSON writes each of its 	Um JSON escreve cada uma das suas 
  notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notas como texto: grava como .ghc ou .ghn (separador Song), que guardam qualquer número
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (notas que valem mais de uma): grava-se como .bin do iutk, o seu próprio formato
+The notes were saved, but not the events: events.json could not be written: 	As notas foram gravadas, mas os eventos não: não foi possível escrever o events.json: 

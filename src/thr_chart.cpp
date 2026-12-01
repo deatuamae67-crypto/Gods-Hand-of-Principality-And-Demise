@@ -680,13 +680,22 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     // rounding - is at it), so a change however close after a start still
     // ends a section there.
     constexpr double kSame = 1e-6;
-    size_t ti = 0;
+    size_t ti = 0, fi = 0;
     for (double t = 0; t <= endMs;) {
         while (ti < c.tempo.size() && c.tempo[ti].timeMs <= t + kSame) ++ti;
+        while (fi < c.focus.size() && c.focus[fi].timeMs <= t + kSame) ++fi;
         const double bpm = ti ? c.tempo[ti - 1].bpm : c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
         double len = 4 * 60000.0 / bpm;
         if (ti < c.tempo.size() && c.tempo[ti].timeMs < t + len) len = c.tempo[ti].timeMs - t;
-        secs.push_back({t, c.focusAt(t + 1) == 1, 0, len * bpm / 60000.0});
+        // The camera turning to the other side ends a section there too (a
+        // .thr keeps the side a section at a time, as Psych's mustHitSection).
+        const int side = c.focusAt(t + kSame);
+        for (size_t k = fi; k < c.focus.size() && c.focus[k].timeMs < t + len; ++k)
+            if (c.focus[k].side != side) {
+                len = c.focus[k].timeMs - t;
+                break;
+            }
+        secs.push_back({t, side == 1, 0, len * bpm / 60000.0});
         t += len;
     }
     for (const Note& n : c.notes) {

@@ -1455,10 +1455,29 @@ private:
             flash(std::string(i18n::tr("This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: ")) + err);
             return false;
         }
+        // iutk's .bin holds no events: the song's events.json keeps them (made
+        // beside the .bin when the song had none and the chart has events).
+        std::string also;
+        if (!eventsInChart() || !events_.empty()) {
+            if (eventsFile_.empty()) eventsFile_ = pathStr(bp.parent_path() / "events.json");
+            eventsSeparate_ = true;
+            if (!writeEventsFile(eventsFile_)) {
+                flash(std::string(i18n::tr("The notes were saved, but not the events: events.json could not be written: ")) + eventsFile_);
+                return false;
+            }
+            also = " + events.json";
+        }
         dirty_ = false;
         flash(std::string(i18n::tr("Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): ")) +
-              pathStr(bp.filename()));
+              pathStr(bp.filename()) + also);
         return true;
+    }
+    // The song's events.json: what it held kept once (.bak), then the editor's events.
+    bool writeEventsFile(const std::string& file) {
+        std::error_code ec;
+        const fs::path ep = toPath(file);
+        if (fs::exists(ep, ec) && !fs::exists(toPath(file + ".bak"), ec)) fs::copy_file(ep, toPath(file + ".bak"), ec);
+        return writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
     }
 
     bool save(bool playtest) {
@@ -1568,11 +1587,7 @@ private:
                     : keptBefore       ? "; the old .ghn was removed (its original is in .ghn.bak)"
                                        : "; the old .ghn is now .ghn.bak";
         }
-        if (!eventsInChart()) {
-            const fs::path ep = toPath(eventsFile_);
-            if (!fs::exists(toPath(eventsFile_ + ".bak"), ec)) fs::copy_file(ep, toPath(eventsFile_ + ".bak"), ec);
-            writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
-        }
+        if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
         const Count total = listed;
         const bool hasGhc = fs::exists(gp, ec), hasJson = fs::exists(p, ec), hasGhn = fs::exists(np, ec);

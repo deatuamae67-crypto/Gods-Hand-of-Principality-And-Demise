@@ -2441,6 +2441,25 @@ void testThrCharts() {
             SCHECK((qr.notes[3].flags & kFlagGF) && (qr.notes[3].flags & kFlagAlt));
         }
     }
+    // The camera turning inside a four-beat section (two beats in, at 120
+    // BPM) comes back where it turned, not a section later.
+    {
+        Chart cam;
+        cam.keys = 4;
+        for (double t : {0.0, 1500.0, 3500.0}) {
+            Note n;
+            n.time = t;
+            n.side = 1;
+            cam.notes.push_back(n);
+        }
+        cam.tempo = {{0, 120, 0}};
+        cam.focus = {{0, 1}, {1000, 0}, {3000, 1}};
+        cam.finalize(120);
+        Chart cr;
+        SCHECK(writeThrChart(str(base / "cam.thr"), cam, err) && loadChartFile(str(base / "cam.thr"), "Normal", cr, err));
+        SCHECK(cr.focusAt(500) == 1 && cr.focusAt(1500) == 0 && cr.focusAt(2500) == 0 && cr.focusAt(3500) == 1);
+        SCHECK(std::fabs(cr.msAtBeat(8) - 4000) < 1e-6);  // the beats are as they were
+    }
     // strand's own layout, packed with Zstandard: noteData under keyCount on
     // the side of the section's mustHit (not psych_v1).
     auto sectionRec = [](uint64_t notes, bool must) {
