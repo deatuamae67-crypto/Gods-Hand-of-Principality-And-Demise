@@ -1,6 +1,6 @@
 # Editors
 
-Main menu `7` opens the editors, as Psych Engine's Master Editor Menu. First pick the mod they work on (files are saved into it), then the editor. Every editor keeps the fields of a file it does not know, and ESC asks twice before leaving unsaved changes. See also: [Charts](Charts.md), [Lua API](Lua-API.md).
+Main menu `7` (on a phone or tablet: **EDITORS**, top right) opens the editors, as Psych Engine's Master Editor Menu. First pick the mod they work on (files are saved into it), then the editor. Every editor keeps the fields of a file it does not know, and ESC asks twice before leaving unsaved changes. See also: [Charts](Charts.md), [Lua API](Lua-API.md).
 
 | Editor | What it edits |
 |---|---|

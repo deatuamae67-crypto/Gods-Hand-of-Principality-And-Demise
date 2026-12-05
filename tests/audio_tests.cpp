@@ -392,6 +392,19 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(b.editorPreviewBox[0] == 312 && b.editorPreviewBox[1] == 190 && b.editorPreviewBox[2] == 555 && b.editorPreviewBox[3] == 456);
     const Settings fresh;
     ACHECK(fresh.editorPreview == 1 && !fresh.editorPreviewDown);  // the notes, as before
+    // Issues #54 and #57: the strum light up style (BPM-Based by default, as
+    // asked) and Rainbow's shift speed (JS Engine's 5 s by default), kept.
+    ACHECK(fresh.strumLitStyle == 0 && fresh.rainbowTime == 5.0f);
+    Settings c;
+    c.strumLitStyle = 1;
+    c.rainbowTime = 0.0f;  // once a beat
+    ACHECK(c.save(path));
+    Settings e;
+    ACHECK(e.load(path));
+    ACHECK(e.strumLitStyle == 1 && e.rainbowTime == 0.0f);
+    c.rainbowTime = 37.5f;
+    ACHECK(c.save(path));
+    ACHECK(e.load(path) && e.rainbowTime == 37.5f);
 }
 
 // threadripper's system figures (getCpuUsage, getCpuTemp...): the game's

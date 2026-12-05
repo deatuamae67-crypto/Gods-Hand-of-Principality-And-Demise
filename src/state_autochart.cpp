@@ -272,6 +272,7 @@ private:
         ui_.click = a.input.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()));
         ui_.rclick = a.input.mousePressed(MOUSE_BUTTON_RIGHT);
         ui_.wheel = a.input.wheel();
+        ui_.used = false;  // what a button did is the frame's own
     }
     void runActions() {
         std::vector<std::function<void()>> act;

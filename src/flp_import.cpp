@@ -212,6 +212,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                 const std::string plug = flString(data, len);
                 if (!fpcFound && !inMixer && plug == "FPC") {
                     out.chartChannel = int(lastChannel);
+                    out.chartChannelFpc = true;
                     fpcFound = true;
                 }
                 nameChannel(plug, 2);
@@ -273,7 +274,10 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
     return out;
 }
 
-bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
+bool flpChartPitch(uint32_t pitch) { return isChartPitch(pitch); }
+bool flpMarkPitch(uint32_t pitch) { return isSpecial(pitch); }
+
+bool readMidi(std::string_view bytes, FlpProject& out, std::string& err, bool tracks) {
     out = FlpProject();
     const auto* b = reinterpret_cast<const unsigned char*>(bytes.data());
     const size_t n = bytes.size();
@@ -287,6 +291,8 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
     out.patterns.push_back(FlpPattern{1, "", {}});
     out.channels.push_back(FlpChannel{0, "MIDI"});
     std::vector<FlpNote>& notes = out.patterns.back().notes;
+    std::vector<std::string> trackNames;  // tracks: each track's own name
+    int trackNo = -1;
     size_t i = 8 + be32(4);
     while (i + 8 <= n) {
         const uint32_t len = be32(i + 4);
@@ -295,6 +301,10 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
         const size_t end = std::min(n, p + size_t(len));
         i = p + size_t(len);
         if (!track) continue;
+        ++trackNo;
+        trackNames.emplace_back();
+        // tracks: a note's channel is its track's and MIDI channel's (16 a track).
+        const uint16_t base = uint16_t(std::min(trackNo, 4095) * 16);
         uint64_t t = 0;
         uint8_t status = 0;
         std::vector<std::vector<std::pair<uint64_t, uint8_t>>> on(16 * 128);  // channel x key: (start, velocity)
@@ -327,6 +337,8 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
                 } else if ((type == 0x03 || type == 0x01) && out.title.empty() && ml > 0 && ml < 200) {
                     out.title.assign(reinterpret_cast<const char*>(b + p), size_t(ml));
                 }
+                if (type == 0x03 && trackNames.back().empty() && ml > 0 && ml < 200)
+                    trackNames.back().assign(reinterpret_cast<const char*>(b + p), size_t(ml));
                 p += size_t(ml);
                 continue;
             }
@@ -352,6 +364,7 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
                 fn.duration = uint32_t(std::min<uint64_t>(t - v.front().first, UINT32_MAX));
                 fn.pitch = d1 & 0x7F;
                 fn.velocity = uint8_t(std::min<int>(128, v.front().second));
+                if (tracks) fn.channel = uint16_t(base + ch);
                 notes.push_back(fn);
                 v.erase(v.begin());
             }
@@ -363,16 +376,37 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err) {
                 fn.duration = uint32_t(std::min<uint64_t>(t - start, UINT32_MAX));
                 fn.pitch = uint32_t(k % 128);
                 fn.velocity = vel;
+                if (tracks) fn.channel = uint16_t(base + k / 128);
                 notes.push_back(fn);
             }
     }
     std::stable_sort(notes.begin(), notes.end(), [](const FlpNote& a, const FlpNote& c) { return a.time < c.time; });
     if (notes.empty()) { err = "no notes in the MIDI file"; return false; }
     if (!(out.bpm > 0)) out.bpm = 120;  // MIDI's own default
+    if (tracks) {
+        // The rack: a channel for each track's MIDI channel with notes, in
+        // order, named as its track (and its MIDI channel, when it has more).
+        std::vector<uint16_t> keys;
+        keys.reserve(notes.size());
+        for (const FlpNote& fn : notes) keys.push_back(fn.channel);
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        out.channels.clear();
+        for (size_t k = 0; k < keys.size(); ++k) {
+            const int tr = keys[k] / 16, ch = keys[k] % 16;
+            const bool more = (k > 0 && keys[k - 1] / 16 == tr) || (k + 1 < keys.size() && keys[k + 1] / 16 == tr);
+            std::string name = tr < int(trackNames.size()) && !trim(trackNames[size_t(tr)]).empty() ? trim(trackNames[size_t(tr)])
+                                                                                                   : "Track " + std::to_string(tr + 1);
+            if (more) name += " (channel " + std::to_string(ch + 1) + ")";
+            out.channels.push_back(FlpChannel{int(k), name});
+        }
+        for (FlpNote& fn : notes) fn.channel = uint16_t(std::lower_bound(keys.begin(), keys.end(), fn.channel) - keys.begin());
+        out.chartChannel = 0;
+    }
     return true;
 }
 
-bool readFlpFile(const std::string& path, FlpProject& out, std::string& err) {
+bool readFlpFile(const std::string& path, FlpProject& out, std::string& err, bool midiTracks) {
     std::string bytes;
     if (path == "-") {  // standard input
 #ifdef _WIN32
@@ -385,7 +419,7 @@ bool readFlpFile(const std::string& path, FlpProject& out, std::string& err) {
         return false;
     }
     // A MIDI file (SNIFF's own input; what FL Studio Mobile exports), by what it holds.
-    if (bytes.size() >= 4 && std::memcmp(bytes.data(), "MThd", 4) == 0) return readMidi(bytes, out, err);
+    if (bytes.size() >= 4 && std::memcmp(bytes.data(), "MThd", 4) == 0) return readMidi(bytes, out, err, midiTracks);
     return readFlp(bytes, out, err);
 }
 

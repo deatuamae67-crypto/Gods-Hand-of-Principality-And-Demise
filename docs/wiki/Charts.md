@@ -144,6 +144,24 @@ SNIFF reads one pattern of a project charted for it (its keys C3–D#3 and C4–
 
 The pack's songs play their own instrumentals with their videos as the background (no stage, no characters: see [Mods](Mods.md#a-songs-background-video)).
 
+## SNIFF on the main menu
+
+**SNIFF** on the main menu (on unless Options → INTERFACE → SNIFF is off) makes a song's chart from its **FL Studio projects** (`.flp`, `.fsc`) and **MIDI files** the way [SNIFF](https://github.com/JordanSantiagoYT/SNIFF) does — not AutoChart: nothing is guessed from the audio, every note comes from the files. Its song list opens a screen laid out as FL Studio, as AutoChart's is:
+
+- the **channel rack**: the song's sounds (to listen to: LISTEN) and **every channel** of the projects and MIDI files (a MIDI file's tracks apart, named as their tracks), each with its **role** and **ALT**:
+  - **SNIFF KEYS**: SNIFF's own chart — C3–D#3 the player's left, down, up and right, C4–D#4 the opponent's; F3 and F#3 point the camera at the player or the opponent from that section on, A3 and A#3 give that section's opponent or player notes their alt animation; any other key is left out (the status says how many);
+  - **PLAYER** / **OPPONENT**: every note of the channel is that side's, its lane the key's place in C, C#, D, D# (every octave alike), as the [whole-song conversion](#a-whole-fl-studio-project-as-one-chart) reads instruments;
+  - **OFF**: left out; **ALT**: every note of the channel with its alt animation.
+
+  The roles start as SNIFF would read the file: the FPC channel with SNIFF's keys (or, with no FPC, the first channel in SNIFF's keys with camera or alt marks) is SNIFF KEYS and the rest off; a MIDI file all in SNIFF's keys is SNIFF KEYS on every track; anything else by instrument (the first the player's, the second the opponent's, the others the player's, an "(Alt)" channel alt).
+- the **playlist**: each sound's waveform and each channel's notes where the song plays them, and a **tempo lane** whose BPM changes go at section starts (where a Psych chart keeps them): a click adds one, the wheel over one changes it, a right click removes it;
+- **the chart** under them, with the camera's side along its top, following every change;
+- along the top: the **difficulty** it is saved as, the **pattern** read (a SNIFF chart's pattern — the one named as the difficulty — or the whole song: the playlist's clips, or the patterns one after another), the **BPM** (SNIFF asks for the song's; FILE BPM takes the file's again) and the **scroll speed** (SNIFF's, the BPM / 50, or as set).
+
+Several files make one chart, overlaid or one after another (FILES: AUTO tells them apart as JSON merging does). **PLAY CHART** plays it over the song; **SAVE** writes it beside the song's charts as `<song>-sniff-<difficulty>` — **Psych's JSON** (what SNIFF makes, read by every engine), **`.ghc`** or **`.ghn`** — listed as "Sniff <difficulty>" of the song (a loose audio file in `songs/` gets a folder of its own, with its audio); **EDIT** opens it in the chart editor. No watermark: it is the song's chart, as SNIFF would make it. The song's FL Studio projects are found by themselves (its charts' projects, and the ones beside its charts or its audio, or in the mod's `data/<song>/`); **+ FLP / MIDI** adds others. A project too big to keep in memory (past 512 MB) is read as it converts, the whole song, with a progress bar.
+
+`godshand --sniff-studio <song id> [--diff <name>]` opens the screen for a song (ids: `--list-songs`).
+
 ## AutoChart (.ghac)
 
 Options → INTERFACE → **AutoChart** puts **AUTOCHART** on the main menu. Its song list opens a screen laid out as FL Studio:

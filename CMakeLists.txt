@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.5.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -148,6 +148,7 @@ add_library(gh_core STATIC
   src/song_scan.cpp
   src/flp_import.cpp
   src/flp_song.cpp
+  src/sniff.cpp
   src/lua_host.cpp
   src/replay.cpp
   src/mod_install.cpp
@@ -465,6 +466,7 @@ if(GH_BUILD_GAME)
     src/state_modpacks.cpp
     src/state_json_merge.cpp
     src/state_autochart.cpp
+    src/state_sniff.cpp
     src/autochart_train.cpp
     src/process.cpp
     src/net.cpp
