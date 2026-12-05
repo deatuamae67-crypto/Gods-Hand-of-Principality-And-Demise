@@ -188,6 +188,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                         bool all = true;
                         for (size_t k = 0; k + size <= len && all; k += size) all = rd16(data + k + 4) == 20480;
                         if (!all) continue;
+                        out.hasPlaylist = true;
                         for (size_t k = 0; k + size <= len; k += size) {
                             const unsigned char* r = data + k;
                             const uint16_t item = rd16(r + 6);
@@ -252,7 +253,7 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
             if (q.number == number) return &q;
         return nullptr;
     };
-    if (p.playlist.empty()) {
+    if (!p.arranged()) {
         for (const FlpPattern& q : p.patterns)
             for (const FlpNote& n : q.notes)
                 if (channel < 0 || n.channel == channel) out.push_back(n);

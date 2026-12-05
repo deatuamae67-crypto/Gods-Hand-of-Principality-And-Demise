@@ -40,14 +40,15 @@ double holdTicks(const FlpNote& n, int ppqn) {
 }
 
 // Every note of the project's pattern (or of the whole song: the playlist's
-// clips in place, or - with no playlist - the patterns one after another,
-// each to the end of its last bar, as flp_song.cpp plays them), by time.
+// clips in place - none, when it places audio clips alone - or, with no
+// playlist, the patterns one after another, each to the end of its last bar,
+// as flp_song.cpp plays them), by time.
 std::vector<FlpNote> notesOf(const FlpProject& p, int pattern) {
     std::vector<FlpNote> out;
     if (pattern != kFlpWholeSong) {
         for (const FlpPattern& q : p.patterns)
             if (q.number == pattern) out = q.notes;
-    } else if (!p.playlist.empty()) {
+    } else if (p.arranged()) {
         out = flpSongNotes(p, -1);
     } else {
         const uint64_t bar = std::max<uint64_t>(1, uint64_t(std::llround(p.ticksPerBeat() * 4)));
@@ -144,7 +145,7 @@ std::vector<int> sniffPatterns(const SniffSource& s) {
 }
 
 std::string sniffPatternLabel(const SniffSource& s, int pattern) {
-    if (pattern == kFlpWholeSong || !s.project) return s.project && !s.project->playlist.empty() ? "Whole song (playlist)" : "Whole song";
+    if (pattern == kFlpWholeSong || !s.project) return s.project && s.project->arranged() ? "Whole song (playlist)" : "Whole song";
     return flpPatternLabel(*s.project, pattern);
 }
 
@@ -279,6 +280,13 @@ bool sniffLoad(const std::string& path, SniffSource& out, std::string& err, cons
         }
     }
     sniffUsePattern(out, pattern);
+    // A playlist of audio clips alone plays no notes: the first pattern with notes (P changes it).
+    if (out.channels.empty() && pattern == kFlpWholeSong && !out.midi)
+        for (int q : sniffPatterns(out))
+            if (q != kFlpWholeSong) {
+                sniffUsePattern(out, q);
+                break;
+            }
     sniffDefaultRoles(out);
     if (out.channels.empty()) {
         err = out.name + ": no notes";

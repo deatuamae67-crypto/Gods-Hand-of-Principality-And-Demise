@@ -1292,13 +1292,16 @@ void PlayState::finish() {
     r.replay = replaying_;
     r.rate = rate_;
     r.color = entry_->color;
-    const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && rate_ >= 1.0;
+    // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
+    // not the song's: no score and no replay under the song's difficulty.
+    const bool ownChart = !req_.chartFile.empty();
+    const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : ""),
                                                 req_.diff), e);
     }
-    if (!replaying_ && !cfg_.botplay && !record_.events.empty()) {
+    if (!replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;

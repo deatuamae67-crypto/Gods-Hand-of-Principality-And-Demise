@@ -62,7 +62,9 @@ struct FlpProject {
     bool chartChannelFpc = false;  // it is an FPC (not just the first channel)
     std::vector<FlpPattern> patterns;
     std::vector<FlpChannel> channels;  // the rack, in order
-    std::vector<FlpClip> playlist;     // empty: the project has no arrangement
+    std::vector<FlpClip> playlist;     // the playlist's pattern clips
+    bool hasPlaylist = false;          // it has a playlist (of audio clips alone, it plays no notes)
+    bool arranged() const { return hasPlaylist || !playlist.empty(); }
 };
 
 // Every note of a channel as the song plays it, times in ticks from the

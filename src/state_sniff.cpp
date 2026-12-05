@@ -247,9 +247,11 @@ public:
         const std::vector<RowRef> rows = rowList();
         sel_ = rows.empty() ? 0 : std::clamp(sel_, 0, int(rows.size()) - 1);
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        // Its letters are shortcuts: the arrows alone move and change roles,
+        // ENTER alone plays (SPACE listens, S saves, A adds audio, D changes the difficulty).
         if (in.pressed(KEY_SPACE)) togglePlay();
         if (in.pressed(KEY_G)) dirty_ = true;
-        if (in.accept()) playChart();
+        if (in.enter()) playChart();
         if (in.pressed(KEY_S)) save();
         if (in.pressed(KEY_E)) edit();
         if (in.pressed(KEY_F)) addFiles();
@@ -257,18 +259,22 @@ public:
         if (in.pressed(KEY_O)) format_ = (format_ + 1) % 3;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
-        if (in.up()) sel_ = std::max(0, sel_ - 1);
-        if (in.down()) sel_ = std::min(int(rows.size()) - 1, sel_ + 1);
+        bool follow = false;  // the rack shows the row the keys chose (the wheel scrolls it freely)
+        if (in.arrowUp()) sel_ = std::max(0, sel_ - 1), follow = true;
+        if (in.arrowDown()) sel_ = std::max(0, std::min(int(rows.size()) - 1, sel_ + 1)), follow = true;
         if (!rows.empty()) {
             const RowRef r = rows[size_t(sel_)];
-            if (in.left()) cycleRole(r, -1);
-            if (in.right()) cycleRole(r, 1);
+            if (in.arrowLeft()) cycleRole(r, -1);
+            if (in.arrowRight()) cycleRole(r, 1);
             if (in.pressed(KEY_X)) toggleAlt(r);
             if (in.pressed(KEY_P)) changePattern(r.source >= 0 ? r.source : 0, shift ? -1 : 1);
             if (in.pressed(KEY_DELETE)) removeRow(r);
         }
-        if (sel_ < rackScroll_) rackScroll_ = sel_;
-        if (sel_ >= rackScroll_ + kRows) rackScroll_ = sel_ - kRows + 1;
+        if (follow) {
+            if (sel_ < rackScroll_) rackScroll_ = sel_;
+            if (sel_ >= rackScroll_ + kRows) rackScroll_ = sel_ - kRows + 1;
+        }
+        rackScroll_ = std::clamp(rackScroll_, 0, std::max(0, int(rows.size()) - kRows));
         playlistMouse();
         if (a.mixer.playing()) playMs_ = a.mixer.time(a.now) * 1000.0;
     }
@@ -455,14 +461,21 @@ private:
                 }
             } else if (ui_.rclick && hit > 0) {
                 std::lock_guard<std::mutex> lk(mtx_);
-                tempo_.erase(tempo_.begin() + hit);
-                changed();
+                if (hit < int(tempo_.size())) {
+                    std::vector<double> beats = tempoBeats();
+                    tempo_.erase(tempo_.begin() + hit);
+                    beats.erase(beats.begin() + hit);
+                    retime(beats);
+                    changed();
+                }
             } else if (hit >= 0 && ui_.wheel != 0) {
                 const bool shift = app().input.isDown(KEY_LEFT_SHIFT) || app().input.isDown(KEY_RIGHT_SHIFT);
                 std::lock_guard<std::mutex> lk(mtx_);
                 if (tempo_.empty()) tempo_.push_back({0, grid().bpmAt(0), 0});
+                const std::vector<double> beats = tempoBeats();
                 TempoPoint& t = tempo_[size_t(std::min<int>(hit, int(tempo_.size()) - 1))];
                 t.bpm = std::clamp(t.bpm + (ui_.wheel > 0 ? 1 : -1) * (shift ? 0.1 : 1.0), 1.0, 10000.0);
+                retime(beats);
                 ui_.wheel = 0;
                 changed();
             }
@@ -476,6 +489,19 @@ private:
     }
     void sortTempo() {
         std::stable_sort(tempo_.begin(), tempo_.end(), [](const TempoPoint& a, const TempoPoint& b) { return a.timeMs < b.timeMs; });
+    }
+    // Each BPM change's beat, and its time again from those beats: a change
+    // to an earlier BPM (or one removed) keeps the later ones on their
+    // sections' starts, where they were put (and where a Psych chart keeps them).
+    std::vector<double> tempoBeats() const {
+        std::vector<double> b(tempo_.size(), 0.0);
+        for (size_t i = 1; i < tempo_.size(); ++i)
+            b[i] = b[i - 1] + (tempo_[i].timeMs - tempo_[i - 1].timeMs) * tempo_[i - 1].bpm / 60000.0;
+        return b;
+    }
+    void retime(const std::vector<double>& beats) {
+        for (size_t i = 1; i < tempo_.size() && i < beats.size(); ++i)
+            tempo_[i].timeMs = tempo_[i - 1].timeMs + (beats[i] - beats[i - 1]) * 60000.0 / tempo_[i - 1].bpm;
     }
     // The tempo: as set, else the first file's (SNIFF's BPM), else 120.
     std::vector<TempoPoint> tempoShown() const {
@@ -767,6 +793,7 @@ private:
                 }
                 fo.altByName = s.channels.empty();  // the first reading: as the project names them
                 fo.bpm = opt.tempo.empty() ? 0 : opt.tempo.front().bpm;
+                fo.tempo = opt.tempo;  // with its BPM changes
                 fo.stop = &stop_;
                 FlpSongStats st;
                 r.ok = flpSongToChart(s.path, r.chart, r.err, fo, &st, [this](double p) { progress_ = p; });

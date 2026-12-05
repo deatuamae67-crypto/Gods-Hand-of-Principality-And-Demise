@@ -45,6 +45,10 @@ struct FlpSongOptions {
     // The song's tempo, as SNIFF asks for it: a project often keeps FL Studio's
     // own 120 while its song runs at another (0: the project's tempo).
     double bpm = 0;
+    // The song's tempo with its changes (the SNIFF screen's tempo lane: each
+    // at its time under the ones before it, as Chart::tempo keeps them); the
+    // first BPM given here is the song's (bpm's). Empty: bpm alone.
+    std::vector<TempoPoint> tempo;
     // Set from another thread: the conversion stops ("stopped") as soon as it sees it.
     const std::atomic<bool>* stop = nullptr;
 };

@@ -635,6 +635,56 @@ std::string makeFl26Song(bool playlist, bool audioOnly = false, int stepsPerBeat
     return f + ev;
 }
 
+// Two patterns and no playlist: pattern 1 two bars long by its second
+// channel's last note alone (tick 700, the opponent's), pattern 2 a player's
+// note at its start - at 768 ticks, 3200 ms at 150 BPM.
+std::string makeFlpTwoPatterns() {
+    std::string ev;
+    auto le = [](uint32_t v, int n) {
+        std::string r;
+        for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+        return r;
+    };
+    auto array = [&](uint8_t id, const std::string& data) {
+        ev += char(id);
+        size_t n = data.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += data;
+    };
+    auto utf16 = [](const std::string& a) {
+        std::string w;
+        for (char c : a) { w += c; w += char(0); }
+        return w + std::string(2, '\0');
+    };
+    auto note = [&](uint32_t t, uint16_t ch, uint8_t pitch) {
+        std::string r(24, '\0');
+        r.replace(0, 4, le(t, 4));
+        r.replace(6, 2, le(ch, 2));
+        r.replace(8, 4, le(24, 4));
+        r[12] = char(pitch);
+        r[21] = char(100);
+        return r;
+    };
+    array(0xC7, "21.2.3.4004");
+    ev += char(0x9C) + le(150000, 4);  // 150 BPM
+    for (uint16_t ch = 0; ch < 2; ++ch) {
+        ev += char(0x40) + le(ch, 2);
+        array(0xC9, utf16("Sampler"));
+        array(0xCB, utf16(ch ? "Dad" : "Boyfriend"));
+    }
+    ev += char(0x41) + le(1, 2);
+    array(0xE0, note(0, 0, 48) + note(700, 1, 60));
+    ev += char(0x41) + le(2, 2);
+    array(0xE0, note(0, 0, 49));
+    array(0xE1, std::string(16, '\0'));  // the mixer
+    return "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+}
+
 // A whole FL Studio project as one chart (issue #36's song): every note of
 // every channel, through every clip of the playlist, counted.
 void testFlpWholeSong() {
@@ -784,10 +834,31 @@ void testFlpWholeSong() {
         Chart pat;
         SCHECK(flpToChart(p16, 1, pat, err) && !pat.notes.empty() && std::fabs(pat.notes.back().time - 200) < 1e-6);
     }
-    // A playlist of audio clips alone plays no notes: no pattern is played for it.
+    // A playlist of audio clips alone plays no notes: no pattern is played for
+    // it - by the pattern reader too (it has a playlist, of no pattern clips).
     put(base / "audio.flp", makeFl26Song(true, true));
     Chart none;
     SCHECK(!flpSongToChart(str(base / "audio.flp"), none, err) && err == "the playlist plays no notes");
+    {
+        FlpProject ap;
+        SCHECK(readFlp(makeFl26Song(true, true), ap, err) && ap.hasPlaylist && ap.playlist.empty() && ap.arranged() &&
+               flpSongNotes(ap, -1).empty());
+        FlpProject lp;
+        SCHECK(readFlp(makeFl26Song(false), lp, err) && !lp.arranged() && flpSongNotes(lp, -1).size() == 9);
+    }
+    // No playlist: a channel left out changes the chart, never where the
+    // patterns play (pattern 2 stays at 768 ticks though pattern 1's notes
+    // past its first bar are all the channel's).
+    {
+        put(base / "two.flp", makeFlpTwoPatterns());
+        for (bool off : {false, true}) {
+            FlpSongOptions o;
+            if (off) o.offChannels = {1};
+            Chart t;
+            SCHECK(flpSongToChart(str(base / "two.flp"), t, err, o) && t.notes.size() == (off ? 2u : 3u) && !t.notes.empty() &&
+                   std::fabs(t.notes.back().time - 3200) < 1e-6 && t.notes.back().side == 1 && t.notes.back().lane == 1);
+        }
+    }
     // Cut short anywhere - in a note event, a name, the playlist - it is
     // refused, never converted in part.
     {
@@ -2727,6 +2798,44 @@ void testSniffScreen() {
         big.streamed = true;
         sniffStreamedRack(big, st.rack);
         SCHECK(big.channels.size() == 3 && big.channels[2].role == SniffRole::Opponent && big.channels[1].alt && big.channels[0].records == 5);
+    }
+    // The streamed reading follows the tempo lane's changes too, not its
+    // first BPM alone: the kept reading's notes, holds and sections (75 BPM
+    // from the second bar: beat 8 at 1600 + 4 x 800 ms).
+    {
+        SniffSource fresh;
+        SCHECK(sniffLoad(str(base / "song.flp"), fresh, err));
+        SniffOptions tp;
+        tp.tempo = {{0, 150, 0}, {1600, 75, 0}};
+        FlpSongOptions fo;
+        fo.bpm = 150;
+        fo.tempo = tp.tempo;
+        Chart kept, streamed;
+        SCHECK(sniffToChart({fresh}, tp, kept, err) && flpSongToChart(str(base / "song.flp"), streamed, err, fo) && sameNotes(kept, streamed));
+        SCHECK(streamed.tempo.size() == 2 && std::fabs(streamed.bpmAt(2000) - 75) < 1e-9 && streamed.sections.size() == kept.sections.size() &&
+               streamed.sections.size() == 3 && std::fabs(streamed.sections[2].timeMs - 4800) < 1e-6 &&
+               std::fabs(streamed.sections[2].bpm - 75) < 1e-9);
+        bool slowed = false;
+        for (const Note& n : streamed.notes) slowed = slowed || (n.side == 0 && n.lane == 2 && std::fabs(n.time - 4800) < 1e-6);
+        SCHECK(slowed);
+    }
+    // A playlist of audio clips alone plays no notes: the screen reads the
+    // project's first pattern (P changes it), not every pattern one after another.
+    {
+        put(base / "audio.flp", makeFl26Song(true, true));
+        SniffSource au;
+        SCHECK(sniffLoad(str(base / "audio.flp"), au, err) && au.pattern == 1 && au.channels.size() == 3 &&
+               sniffPatternLabel(au, kFlpWholeSong) == "Whole song (playlist)");
+        SniffSource whole = au;
+        sniffUsePattern(whole, kFlpWholeSong);
+        SCHECK(whole.channels.empty());
+        // No playlist, a channel left out: the patterns stay where they play, as the streamed reading has them.
+        put(base / "two.flp", makeFlpTwoPatterns());
+        SniffSource two;
+        SCHECK(sniffLoad(str(base / "two.flp"), two, err) && two.pattern == kFlpWholeSong && two.channels.size() == 2);
+        two.channels[1].role = SniffRole::Off;
+        Chart t;
+        SCHECK(sniffToChart({two}, {}, t, err) && t.notes.size() == 2 && std::fabs(t.notes.back().time - 3200) < 1e-6);
     }
 
     // Several files: overlaid (the same song twice: its notes on one
