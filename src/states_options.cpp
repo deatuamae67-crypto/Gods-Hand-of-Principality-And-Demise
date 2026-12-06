@@ -11,6 +11,7 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
+#include "note_splash.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -80,6 +81,7 @@ public:
         langIndex_ = 0;
         for (size_t k = 0; k < i18n::languages().size(); ++k)
             if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
+        findSplashSkins();
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -87,6 +89,8 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
+            {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
+             "hits all of them, not only the first. Off in WR mode.", &s.ezSpam},
             {Row::Number, "Rating offset", "How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset).",
              nullptr, &s.ratingOffset, -30, 30, 1},
             {Row::Number, "Sick! hit window", "The time you have for the best rating (SICK!), either side of the note.", nullptr,
@@ -110,6 +114,11 @@ public:
              "only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.", nullptr,
              nullptr, 0, 0, 0, &s.strumLitStyle, {0, 1}, {"BPM-Based", "Full-Anim"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
+            {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
+             "the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
+             "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
+             "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
+             {0, 1, 2, 3}, {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -161,6 +170,8 @@ public:
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
             {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
              &s.renderedNotes},
+            {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
+             &s.noteTotals},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
@@ -175,7 +186,20 @@ public:
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
              {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
             {Row::Number, "Health bar opacity", "The health bar and the icons.", nullptr, &s.healthBarAlpha, 0, 1, 0.1f},
+            {Row::Choice, "Icon bounce", "How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is "
+             "Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine "
+             "and Strident Crisis turn them too).", nullptr, nullptr, 0, 0, 0, &s.iconBounce, {0, 1, 2, 3, 4, 5, 6, 7},
+             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
+            {Row::Choice, "Showcase mode", "The song plays by itself, for videos, with part of the HUD, as JS Engine's Showcase "
+             "Mode: AMZ hides the score, BOTPLAY and the time bar; JS (V1) the score, BOTPLAY, the health bar and the icons; JS (V2) "
+             "the score, the health bar and the icons, with both sides' hits and notes per second where BOTPLAY goes; HaxePixel's "
+             "Version hides what JS (V1) hides and shows each side's notes per second, and both together, above where the health "
+             "bar was, as H-Slice does. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 3, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"}},
+            {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
+             "the notes hit, the notes per second and the video speed-up on the left, as JS Engine's showcase with Characters and "
+             "BG off - to key the notes over a video.", &s.showcaseGreen},
             {Row::Bool, "Watermark", "\"God's Hand Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
@@ -208,16 +232,22 @@ public:
                                           "and Psych Engine show it). The game's Discord application id goes in the settings file "
                                           "(discordAppId) until it is built in.",
              &s.discord},
-            {Row::Bool, "WR mode", "For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed "
-                                   "spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not "
-                                   "play; every other chart, in any format, does. WR shows by the watermark.",
+            {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
+                                   "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
+                                   "shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},
+            {Row::Choice, "  Note splash skin", "Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) "
+             "pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.",
+             nullptr, nullptr, 0, 0, 0, &splashSkinIdx_, splashSkinChoices(), splashSkins_},
             {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
              "pictures of your Psych copy and of every installed mod."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "
+             "Psych's, not those of Note colors... - and no note color preset.", &s.noteColorsOn},
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
@@ -399,6 +429,7 @@ public:
                     if (r.label == "VSync") platform::setVsync(a.settings.vsync);
                     if (r.b == &a.settings.antialiasing) psychUi().setSmooth(a.settings.antialiasing);  // the loaded pictures too
                     if (r.label == "Psych Engine interface") a.applyPsychUi();  // the best copy found among the mods
+                    if (r.b == &a.settings.noteColorsOn) a.applyNotePalette();
                     if (r.label == "  Psych menus") a.chooseMenuMusic();
                     changed = true;
                     changedAt_[size_t(sel_)] = a.now;  // Psych's checkbox animates
@@ -440,6 +471,8 @@ public:
             sfxPlay(Sfx::Scroll);
             const auto& langs = i18n::languages();
             a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
+            a.settings.splashSkin = splashSkinIdx_ <= 0 || size_t(splashSkinIdx_) >= splashSkins_.size() ? std::string()
+                                                                                                        : splashSkins_[size_t(splashSkinIdx_)];
             a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
@@ -800,6 +833,34 @@ private:
     int sel_ = 1, slot_ = 0;
     // Options > Language: 0 Auto, then i18n::languages() in order.
     int langIndex_ = 0;
+    // Psych 0.7.3's splash skins found (Options > Note splash skin): "Psych", then each one's name.
+    std::vector<std::string> splashSkins_;
+    int splashSkinIdx_ = 0;
+    void findSplashSkins() {
+        App& a = app();
+        std::vector<std::string> roots = psychUi().roots();
+        if (!a.psychFolderInUse.empty()) {
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""}) roots.push_back(base + sub);
+        }
+        for (const std::string& r : a.library.allAssetRoots()) roots.push_back(r);
+        splashSkins_ = {"Psych"};
+        for (std::string& n : splashSkinNames(roots)) splashSkins_.push_back(std::move(n));
+        const std::string& cur = a.settings.splashSkin;
+        splashSkinIdx_ = 0;
+        for (size_t k = 1; k < splashSkins_.size(); ++k)
+            if (equalsI(splashSkins_[k], cur)) splashSkinIdx_ = int(k);
+        if (!cur.empty() && splashSkinIdx_ == 0) {  // chosen before, not found now: kept
+            splashSkins_.push_back(cur);
+            splashSkinIdx_ = int(splashSkins_.size() - 1);
+        }
+    }
+    std::vector<int> splashSkinChoices() const {
+        std::vector<int> v(splashSkins_.size());
+        for (size_t k = 0; k < v.size(); ++k) v[k] = int(k);
+        return v;
+    }
     static std::vector<int> langChoices() {
         std::vector<int> v;
         for (size_t k = 0; k <= i18n::languages().size(); ++k) v.push_back(int(k));
@@ -1135,6 +1196,7 @@ public:
         const Settings& s = app().settings;
         for (int d = 0; d < 4; ++d)
             for (int k = 0; k < 3; ++k) hsv_[d][k] = toHsv(s.noteColors[d][k]);
+        psychUi().setPalette(s.noteColors);  // the colours being set, even with Enable note colors off
     }
     void update(double) override {
         App& a = app();
@@ -1142,6 +1204,7 @@ public:
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             a.saveSettings();
+            a.applyNotePalette();
             sfxPlay(Sfx::Cancel);
             a.change(makeOptions());
             return;

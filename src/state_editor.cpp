@@ -313,11 +313,17 @@ public:
         }
         if (wheel != 0 || in.pressed(KEY_UP) || in.pressed(KEY_DOWN) || in.pressed(KEY_W) || in.pressed(KEY_S)) {
             if (!(ctrl && in.pressed(KEY_S))) {
-                if (playing_) stopPlay();
                 int steps = wheel != 0 ? -int(std::round(wheel)) : (in.pressed(KEY_UP) || in.pressed(KEY_W) ? -1 : 1);
                 if (shift) steps *= 4;
-                const double b = snapBeat(beatAt(cur_)) + steps * snapBeats();
-                cur_ = std::max(0.0, msAtBeat(b));
+                stepBy(steps);
+            }
+        }
+        // A touchscreen's UP / DOWN held: on, a step at a time (issue #61).
+        if (holdDir_ != 0) {
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) holdDir_ = 0;
+            else if (a.now >= holdNext_) {
+                stepBy(holdDir_);
+                holdNext_ = a.now + 0.07;
             }
         }
         const int jump = shift ? 4 : 1;  // SHIFT: four sections at a time
@@ -1568,11 +1574,7 @@ private:
             if (voiceP_) writeWav(pathStr(p.parent_path() / "Voices-Player.wav"), *voiceP_);
             if (voiceO_) writeWav(pathStr(p.parent_path() / "Voices-Opponent.wav"), *voiceO_);
         } else if (entry_->autoChart && !entry_->inst.empty()) {
-            const fs::path audio = toPath(entry_->inst);
-            if (audio.parent_path() != p.parent_path()) {
-                const fs::path dst = p.parent_path() / toPath("Inst" + pathStr(audio.extension()));
-                if (!fs::exists(dst, ec)) fs::copy_file(audio, dst, ec);
-            }
+            keepSongAudio(entry_->inst, pathStr(p.parent_path()));  // where the song list finds a charted song's audio
         }
         if (wantJson) {
             backUp(p, backedUp_);
@@ -2151,6 +2153,13 @@ private:
         }
     }
 
+    // The chart a number of snaps further on (back, when negative).
+    void stepBy(int steps) {
+        if (playing_) stopPlay();
+        const double b = snapBeat(beatAt(cur_)) + steps * snapBeats();
+        cur_ = std::max(0.0, msAtBeat(b));
+    }
+
     void drawInfo() {
         const float x = 18;
         float y = 56;
@@ -2158,7 +2167,8 @@ private:
             gfx::text(FontId::Ui, s, x, y, size, c);
             y += size + 5;
         };
-        DrawRectangleRounded({8, 48, 232, 330}, 0.04f, 6, kPanel);
+        const bool touch = app().touchMode;
+        DrawRectangleRounded({8, 48, 232, touch ? 418.0f : 330.0f}, 0.04f, 6, kPanel);
         line(title_, kAccent, 22);
         line(diff_ + (dirty_ ? "  (unsaved)" : ""), gfx::fade(WHITE, 0.7f));
         const int sec = sectionAt(cur_);
@@ -2172,6 +2182,31 @@ private:
         line(TextFormat("Events %d", int(events_.size())));
         if (st.selected) line(TextFormat("Selected %d", st.selected), gfx::rgb(0x9AE6FF));
         y += 6;
+        if (touch) {
+            // Touchscreens (issue #61): the chart moves with these, as the
+            // wheel and the keys move it (UP and DOWN go on while held).
+            const float bw = 107, bh = 40, x2 = x - 6 + bw + 6;
+            if (ui_.button({x - 6, y, bw, bh}, "UP")) {
+                stepBy(-1);
+                holdDir_ = -1;
+                holdNext_ = app().now + 0.35;
+            }
+            if (ui_.button({x2, y, bw, bh}, "DOWN")) {
+                stepBy(1);
+                holdDir_ = 1;
+                holdNext_ = app().now + 0.35;
+            }
+            y += bh + 6;
+            if (ui_.button({x - 6, y, bw, bh}, "SECTION -")) gotoSection(std::max(0, sectionAt(cur_) - 1));
+            if (ui_.button({x2, y, bw, bh}, "SECTION +")) gotoSection(sectionAt(cur_) + 1);
+            y += bh + 6;
+            if (ui_.button({x - 6, y, bw, bh}, "ZOOM -")) zoom_ = std::max(0.25f, zoom_ / 1.25f);
+            if (ui_.button({x2, y, bw, bh}, "ZOOM +")) zoom_ = std::min(8.0f, zoom_ * 1.25f);
+            y += bh + 6;
+            if (ui_.button({x - 6, y, bw, bh}, "SNAP -")) snapIdx_ = std::max(0, snapIdx_ - 1);
+            if (ui_.button({x2, y, bw, bh}, "SNAP +")) snapIdx_ = std::min(int(std::size(kSnaps)) - 1, snapIdx_ + 1);
+            return;
+        }
         static const char* help[] = {"SPACE play", "Wheel/W/S move", "A/D section (SHIFT: 4)", "LEFT/RIGHT snap",
                                      "Click add/select", "SHIFT+drag select", "Ctrl+C/X/V copy, cut",
                                      "DEL delete", "M mirror", "Ctrl+Z/Y undo", "ENTER save+play"};
@@ -2746,6 +2781,8 @@ private:
     // count file of God's Hand before 2.5.0): saved as iutk .bin, never as
     // God's Hand's formats or JSON, which list notes.
     bool compressedSpam_ = false;
+    int holdDir_ = 0;        // a touchscreen's UP / DOWN held: the way it goes on
+    double holdNext_ = 0;    // and when the next step comes
     Count stackOf(const EdNote& n) const {
         if (n.stack) return Count(n.stack);
         return n.big < bigStacks_.size() ? bigStacks_[n.big] : Count(1);

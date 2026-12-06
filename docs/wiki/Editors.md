@@ -9,7 +9,7 @@ Main menu `7` (on a phone or tablet: **EDITORS**, top right) opens the editors, 
 | [Stage Editor](#stage-editor) | `stages/<name>.json` |
 | [Event Editor](#event-editor) | `custom_events/<name>.txt` and `.lua` |
 | [Script Editor](#script-editor) | The mod's Lua and HScript scripts and its shaders |
-| [Chart Converter](#chart-converter) | The mod's charts to binary `.ghc` files |
+| [Chart Converter](#chart-converter) | The mod's charts, in any format, to `.ghc`, `.ghb`, `.ghn` or Psych JSON |
 
 In the editors' panels, the `-` and `+` buttons and the mouse wheel step a number (SHIFT: 10 steps). A click on the number types a value in: ENTER or a click elsewhere keeps it, ESC drops it.
 
@@ -76,4 +76,4 @@ The mod's scripts (`.lua`, `.hx`, `.hxs`, `.hscript`) and shaders (`.frag`, `.ve
 
 ## Chart Converter
 
-Lists the mod's charts with their sizes. `ENTER` converts the one selected to `.ghc` and `A` converts them all, on a thread of its own. The JSON stays, for other engines; the game loads the `.ghc`. Each line shows how much smaller the file got and how long it took. See [Charts](Charts.md#binary-charts-ghc).
+Lists the mod's charts with their sizes, in any format the game reads (2.7.0): Psych's JSON, `.ghc`, `.ghb`, `.ghn`, `.thr`, the iutk engine's `.bin` and `.raid`. `F` chooses the format written - **`.ghc`** (loads fastest, the default), **`.ghb`** (the smallest), **`.ghn`** or **Psych JSON** (every engine reads it) - beside the chart, with the same name. `ENTER` converts the one selected and `A` converts them all (on touch screens, **CONVERT ALL** and **FORMAT**), on a thread of its own. The file read is the newest of the chart's other files (the one saved last): a `.thr` or `.ghn` is read as it is, with no JSON made from it first. The other files stay; when a chart is in several formats the game loads God's Hand's own (`.ghn`, then `.ghc`, then `.ghb`), and a `.thr`, `.bin` or `.raid` gives way to one made from it (not a `.thr` of several charts). Each line shows how much smaller the file got and how long it took. `.thr` and `.bin` are written by `godshand --convert`. See [Charts](Charts.md#binary-charts-ghc).

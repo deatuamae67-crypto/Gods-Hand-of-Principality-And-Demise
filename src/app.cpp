@@ -185,12 +185,21 @@ void App::psychUiForSong(const std::vector<std::string>& modRoots) {
     ui.applySounds();
 }
 
+void App::applyNotePalette() {
+    if (settings.noteColorsOn) {
+        psychUi().setPalette(settings.noteColors);
+    } else {
+        const Settings psych;
+        psychUi().setPalette(psych.noteColors);
+    }
+}
+
 void App::applyPsychUi() {
     PsychUi& ui = psychUi();
     ui.unload();
     ui.setNoteSkin(settings.noteSkin);       // Psych's Note Skins option
     ui.setSkinRoots(library.allAssetRoots());  // skins of every installed mod too
-    ui.setPalette(settings.noteColors);      // and its Note Colors
+    applyNotePalette();                      // and its Note Colors
     ui.setSmooth(settings.antialiasing);
     psychReport.clear();
     psychFolderInUse.clear();
@@ -463,6 +472,9 @@ int App::run(int argc, char** argv) {
         mods.botplay = settings.modBotplay;
         mods.practice = settings.modPractice;
         mods.mirror = settings.modMirror;
+        mods.noMultipliers = settings.modNoMultipliers;
+        mods.opponentDrain = settings.modOpponentDrain;
+        mods.drainLevel = settings.modDrainLevel;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
         freeplayDiff = settings.freeplayDiff;
@@ -608,6 +620,7 @@ int App::run(int argc, char** argv) {
             renderClock_ += step;
             now = renderClock_;
             input.poll(now);
+            if (touchMode) touch.update(input, now);  // STOP on a touchscreen (issue #63)
             dt = step;
             last = now;
             const double real = nowSec();
@@ -616,7 +629,7 @@ int App::run(int argc, char** argv) {
             frame();
             continue;
         }
-        now = nowSec() + clockShift_;
+        now = nowSec();
         input.poll(now);
         if (touchMode) touch.update(input, now);
         if (autoRun.enabled) autoPress();
@@ -1162,7 +1175,9 @@ void App::stopRender() {
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
-    clockShift_ = now - nowSec();  // the game's clock goes on from where the video ended
+    // The game's clock goes on from where the video ended - for the audio
+    // thread, the keys and the touches too (issue #66).
+    clockShift().store(clockShift().load() + (now - nowSec()));
     renderLabel.clear();
     if (path.empty()) notify("Rendering mode: " + err, 10.0);
     else std::printf("[render] %s\n", path.c_str());

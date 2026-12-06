@@ -126,7 +126,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (oder REPL
 Discord status	Discord-Status
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Was du spielst, in deinem Discord-Profil, während Discord auf diesem Computer läuft (wie PulseForge und Psych Engine es zeigen). Die Discord-Anwendungs-ID des Spiels kommt in die Einstellungsdatei (discordAppId), bis sie eingebaut ist.
 WR mode	WR-Modus
-For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Für Weltrekordversuche: Charts mit Notenmultiplikatoren (Change-Note-Multiplier-Events) oder Compressed Spam (eine Note, die mehr als eine wert ist, wie sie iutk-.bin, .raid, .ghn, .ghc und .ghb enthalten können) werden nicht gespielt; jedes andere Chart, in jedem Format, schon. WR steht beim Wasserzeichen.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Für Weltrekordläufe: jedes Chart wird gespielt, als hätte es keine Notenmultiplikatoren und keinen komprimierten Spam - Change-Note-Multiplier-Events tun nichts, und eine Note, die mehr als eine wert ist (wie in iutks .bin, .raid und älteren .ghn, .ghc und .ghb), zählt einmal - und Spammbarere Eingaben sind aus. WR steht beim Wasserzeichen.
 Combo stacking	Combo stapeln
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Bewertungen und Combozahlen stapeln sich. AUS: nur die neueste, leichter zu lesen.
 Note splash opacity	Deckkraft der Note Splashes
@@ -478,18 +478,18 @@ rendering 	nehme auf:
   |  %.2fx real time  |  %s	  |  %.2fx Echtzeit  |  %s
 STOP ends it	STOP beendet es
 ESC stops	ESC hält an
-The parts of a split chart, merged into one. No note limit: parts of any size.	Die Teile eines geteilten Charts, zu einem zusammengeführt. Kein Notenlimit: Teile jeder Größe.
+The parts of a split chart, in any format, merged into one. No note limit.	Die Teile eines geteilten Charts, in jedem Format, zu einem zusammengeführt. Kein Notenlimit.
 Merging...   ESC stop	Führe zusammen...   ESC anhalten
-A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   ENTER merge   ESC back	A Teile hinzufügen   O nach Namen sortieren   SHIFT+HOCH/RUNTER verschieben   ENTF entfernen   M Modus   ENTER zusammenführen   ESC zurück
+A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   X format   ENTER merge   ESC back	A Teile hinzufügen   O nach Namen sortieren   SHIFT+HOCH/RUNTER verschieben   ENTF entfernen   M Modus   X Format   ENTER zusammenführen   ESC zurück
 ADD PARTS	TEILE HINZUFÜGEN
 ORDER BY NAME	NACH NAMEN SORTIEREN
 MOVE UP	NACH OBEN
 MOVE DOWN	NACH UNTEN
-MERGE JSON	JSON ZUSAMMENFÜHREN
+MERGE	ZUSAMMENFÜHREN
 Choose the parts of the chart	Wähle die Teile des Charts
 Choose the parts in the file manager...	Wähle die Teile im Dateimanager...
 Copying the parts into the game's folder...	Kopiere die Teile in den Ordner des Spiels...
-No .json files in 	Keine .json-Dateien in 
+No charts in 	Keine Charts in 
 Add the parts first (A).	Füge zuerst die Teile hinzu (A).
 Still reading the parts...	Lese die Teile noch...
  is not a chart: remove it (DEL).	 ist kein Chart: entferne es (ENTF).
@@ -580,7 +580,7 @@ APPLY	ÜBERNEHMEN
 RESET	ZURÜCKSETZEN
 CANCEL	ABBRECHEN
 LEFT	LINKS
-DOWN	UNTEN
+DOWN	RUNTER
 UP	OBEN
 RIGHT	RECHTS
 Left	Links
@@ -633,12 +633,12 @@ The editors save into 	Die Editoren speichern in
 UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	HOCH/RUNTER wählen   LINKS/RECHTS Mod   ENTER öffnen   ESC zurück
 No song in this mod to chart: choose one in Freeplay and press 7 there	Kein Song in diesem Mod zum Charten: wähle einen in Freeplay und drücke dort 7
 mods/ (no mod)	mods/ (kein Mod)
-Binary charts (.ghc)   mod: 	Binäre Charts (.ghc)   Mod: 
-Each chart gets a .ghc beside its JSON (the JSON stays, for Psych). The game loads the .ghc.	Jeder Chart bekommt eine .ghc neben seinem JSON (das JSON bleibt, für Psych). Das Spiel lädt die .ghc.
+Chart converter   mod: 	Chart-Konverter   Mod: 
+Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.	Liest .json, .ghc, .ghb, .ghn, .thr, .bin und .raid: die neueste Datei des Charts.
 No charts in this mod.	Keine Charts in diesem Mod.
 Converting...   ESC stop	Konvertiere...   ESC stoppen
-UP/DOWN choose   ENTER convert this one   A convert all   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   ESC zurück
-only the .ghc	nur die .ghc
+UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   ESC zurück
+only the 	nur die 
 %.1fx smaller, %.2f s	%.1fx kleiner, %.2f s
 Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Tippen zum Bearbeiten   STRG+S speichern   STRG+Z rückgängig   STRG+N neues Skript   STRG+BILD AUF/AB Datei   Datei anklicken   ESC zurück
 Unsaved changes: ESC again to leave without saving (CTRL+S saves)	Ungespeicherte Änderungen: noch einmal ESC, um ohne Speichern zu gehen (STRG+S speichert)
@@ -748,3 +748,50 @@ SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its
 ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
 ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER open	ENTER öffnen
+Note multipliers   	Notenmultiplikatoren   
+Remove Note Multipliers	Multiplikatoren entfernen
+Keep Note Multipliers	Multiplikatoren behalten
+Note multipliers OFF: no multiplier events, compressed spam counted note by note	Multiplikatoren AUS: keine Multiplikator-Events, komprimierter Spam Note für Note gezählt
+  Enable note colors	  Notenfarben aktivieren
+JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - Psych's, not those of Note colors... - and no note color preset.	Enable Note Colors aus JS Engine. AUS: Noten behalten die Farben ihres Skins - die von Psych, nicht die aus Notenfarben... - und keine Notenfarben-Vorlage.
+  Note totals	  Notensummen
+With the note counter and Showcase Mode: the chart's total after the notes hit ("/ 12,345"). OFF: the count alone.	Mit dem Notenzähler und im Showcase Mode: die Gesamtzahl des Charts nach den getroffenen Noten ("/ 12,345"). AUS: nur die Anzahl.
+SECTION -	ABSCHNITT -
+SECTION +	ABSCHNITT +
+ZOOM -	ZOOM -
+ZOOM +	ZOOM +
+SNAP -	RASTER -
+SNAP +	RASTER +
+Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Tests auf Android und Ideen aus JS Engine: Strum-Leuchtstile, Regenbogen-Geschwindigkeit, Touch-Tasten, Showcase und Notenfarben-Vorlagen, und viele Korrekturen
+testing and ideas (Android)	Tests und Ideen (Android)
+Writes each chart as 	Schreibt jeden Chart als 
+God's Hand's binary chart: loads fastest.	God's Hands binärer Chart: lädt am schnellsten.
+God's Hand's bigit chart: the smallest file.	God's Hands Bigit-Chart: die kleinste Datei.
+God's Hand's count chart: notes of any number.	God's Hands Zähl-Chart: Noten in jeder Anzahl.
+Psych's JSON: every engine reads it.	Psychs JSON: jede Engine liest es.
+God's Hand's binary chart: loads fastest, no JSON made.	God's Hands binärer Chart: lädt am schnellsten, ohne JSON dazwischen.
+The threadripper engine's chart.	Der Chart der threadripper-Engine.
+The iutk engine's chart (FNC1).	Der Chart der iutk-Engine (FNC1).
+READ FROM	GELESEN AUS
+%s notes, %.2f s	%s Noten, %.2f s
+CONVERT ALL	ALLE KONVERTIEREN
+FORMAT	FORMAT
+FORMAT: 	FORMAT: 
+converting...	konvertiere...
+Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Teile in jedem Format, das das Spiel liest, gemischt: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.
+More spammable inputs	Spammbarere Eingaben
+As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Im WR-Modus aus.
+Icon bounce	Icon-Hüpfen
+How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Wie die Lebens-Icons bei jedem Schlag hüpfen, wie JS Engines Icon Bounce: New Psych ist Psychs eigenes; die anderen stammen aus älteren Engines und Mods (Dave and Bambi staucht sie je nach deinem Leben, Plank Engine und Strident Crisis drehen sie auch).
+Opponent health drain   	Lebensentzug durch den Gegner   
+Health drain level   %.1f	Stärke des Lebensentzugs   %.1f
+Health drain: each note the opponent hits takes some of your health (the level times it)	Lebensentzug: Jede Note, die der Gegner trifft, nimmt dir etwas Leben (mal der Stärke)
+Showcase mode	Showcase-Modus
+The song plays by itself, for videos, with part of the HUD, as JS Engine's Showcase Mode: AMZ hides the score, BOTPLAY and the time bar; JS (V1) the score, BOTPLAY, the health bar and the icons; JS (V2) the score, the health bar and the icons, with both sides' hits and notes per second where BOTPLAY goes; HaxePixel's Version hides what JS (V1) hides and shows each side's notes per second, and both together, above where the health bar was, as H-Slice does. Scores are not saved.	Der Song spielt sich selbst, für Videos, mit einem Teil des HUD, wie der Showcase Mode von JS Engine: AMZ blendet die Punktzahl, BOTPLAY und die Zeitleiste aus; JS (V1) die Punktzahl, BOTPLAY, die Lebensleiste und die Icons; JS (V2) die Punktzahl, die Lebensleiste und die Icons, mit den Treffern und Noten pro Sekunde beider Seiten an der Stelle von BOTPLAY; HaxePixels Version blendet aus, was JS (V1) ausblendet, und zeigt die Noten pro Sekunde jeder Seite und beider zusammen über der Stelle, wo die Lebensleiste war, wie H-Slice. Punktzahlen werden nicht gespeichert.
+  Showcase green screen	  Showcase-Greenscreen
+In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left, as JS Engine's showcase with Characters and BG off - to key the notes over a video.	Im Showcase-Modus: ein Greenscreen anstelle der Bühne und der Figuren, mit den getroffenen Noten, den Noten pro Sekunde und der Videobeschleunigung links, wie der Showcase von JS Engine mit ausgeschaltetem Characters and BG - um die Noten über ein Video zu keyen.
+HaxePixel's Version	HaxePixels Version
+  Splash style	  Stil der Note Splashes
+How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Wie die Splashes aussehen. Auto: die von Psych Engine mit der Psych-Oberfläche (die von 0.6.3, wenn die Mod des Songs nur das alte Bild hat), sonst die Lichtblitze von God's Hand. Psych 0.6.3 und Psych 0.7.3+: Bilder, Bildraten, Positionen und Farben dieser Versionen, aus der Mod des Songs, den anderen Mods oder deiner Psych-Kopie; auch die Splashes, die Skripte Notentypen geben (der elektrische der Hurt Note).
+  Note splash skin	  Skin der Note Splashes
+Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.	Der Note-Splashes-Skin von Psych 0.7.3: der von Psych selbst oder die noteSplashes-(Name)-Bilder deiner Psych-Kopie und der Mods (Vanilla, Diamond, Electric, Sparkles...). Der eigene splashSkin eines Charts hat Vorrang.

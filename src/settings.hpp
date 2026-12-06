@@ -13,6 +13,26 @@ namespace gh {
 
 constexpr int kPadBase = 1000;  // gamepad buttons are mapped to codes 1000+button
 
+// JS Engine's Icon Bounce types (issue #65), in its order.
+enum IconBounce : int {
+    kBounceSwing, kBounceDaveBambi, kBounceOldPsych, kBounceNewPsych, kBounceVsSteve, kBouncePlank, kBounceStrident, kBounceNone,
+    kIconBounceCount
+};
+inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
+                                                                  "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
+
+// Showcase Mode (issue #69): the song plays itself for videos, with the HUD
+// each preset leaves - JS Engine's two Showcase Styles (AMZ and JS: V1 as it
+// first came, V2 as it was until JS Engine moved it to a script) and
+// HaxePixel's (H-Slice's look).
+// How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
+// the Psych interface when their pictures are found, God's Hand's otherwise.
+enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
+inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"};
+
+enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
+inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -56,6 +76,17 @@ struct Settings {
     bool renderAudio = true;
     bool extraKeys = true;     // OFF: every chart has 4 keys, like Psych and JS Engine
     int noteCounter = 1;       // HUD note counter: 0 off, 1 your side, 2 both sides
+    bool noteTotals = true;    // the counter shows "/ the chart's total" (issue #70: OFF hides it)
+    // JS Engine (issue #65): More Spammable Inputs (a key hits every note of
+    // its lane in reach, when there are more than two), and the health icons'
+    // bounce (kIconBounceNames: New Psych by default).
+    bool ezSpam = false;
+    int iconBounce = kBounceNewPsych;
+    // Showcase Mode (kShowcaseNames) and its green screen: JS Engine's
+    // showcase with Characters and BG off - a green screen in place of the
+    // stage and the characters, with the hit counts on the left.
+    int showcase = kShowcaseOff;
+    bool showcaseGreen = false;
     // Mod script errors and warnings on screen: 0 always, 1 only for scripts
     // that set luaDebugMode (as in Psych), 2 never.
     int luaErrors = 0;
@@ -68,6 +99,10 @@ struct Settings {
     // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
     // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
     int notePreset = 0;
+    // JS Engine's "Enable Note Colors" (issue #53): OFF, notes keep the note
+    // skin's own colours - Psych's, not Note Colors' - and no preset.
+    bool noteColorsOn = true;
+    int colorPreset() const { return noteColorsOn ? notePreset : 0; }
     // Rainbow's shift speed (issue #57, JS Engine's "Rainbow Note Shift
     // Speed"): the seconds the hue takes to go once round, 0 to 100; 0: once a beat.
     float rainbowTime = 5.0f;
@@ -93,9 +128,10 @@ struct Settings {
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
-    // WR mode (world-record runs, issues #48 and #51): charts with note
-    // multipliers or compressed spam (see wrModeRefusal) do not play; a script's
-    // multiplier event does nothing.
+    // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
+    // as if it had no note multipliers or compressed spam - Change Note
+    // Multiplier events do nothing, and a note of the file worth more than
+    // itself counts once.
     bool wrMode = false;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string discordAppId;   // the Discord application to show as (empty: the game's own)
@@ -112,6 +148,9 @@ struct Settings {
     bool noReset = false;       // Psych's "Disable Reset Button" (R kills you during a song)
     bool antialiasing = true;   // smooth scaling of mod pictures (OFF: sharp pixels, as Psych's option)
     float splashAlpha = 0.6f;   // note splash opacity
+    int splashStyle = kSplashAuto;
+    // Psych 0.7.3's "Note Splashes" skin: images/noteSplashes/noteSplashes-<skin>.png ("" = Psych's own)
+    std::string splashSkin;
     // Psych's "Adjust Delay and Combo": rating x/y, combo digits x/y (pixels; y up).
     float comboOffset[4] = {0, 0, 0, 0};
     std::string noteSkin;       // Psych interface: images/noteSkins/NOTE_assets-<skin>.png ("" = default)
@@ -140,6 +179,9 @@ struct Settings {
     // Freeplay's modifiers (TAB) and the song last picked, kept like the rest.
     float modRate = 1.0f;
     bool modBotplay = false, modPractice = false, modMirror = false;
+    bool modNoMultipliers = false;  // Freeplay's Note multipliers OFF (issue #58)
+    bool modOpponentDrain = false;  // and JS Engine's Opponent Health Drain, Health Drain Level (issue #65)
+    float modDrainLevel = 1.0f;
     int modScrollType = 0;  // 0 the chart's, 1 multiplied, 2 constant
     float modScrollValue = 1.0f;
     std::string freeplaySong;  // its id

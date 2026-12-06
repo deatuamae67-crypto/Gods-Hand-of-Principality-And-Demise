@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -801,6 +802,8 @@ private:
                     r.stream = true;
                     r.rack = st.rack;
                     r.projectBpm = st.projectBpm;
+                    r.info.cameraMarks = size_t(std::min<uint64_t>(st.cameraMarks, SIZE_MAX));
+                    r.info.altMarks = size_t(std::min<uint64_t>(st.altMarks, SIZE_MAX));
                     r.chart.title = opt.title.empty() ? r.chart.title : opt.title;
                     r.chart.player = opt.player;
                     r.chart.opponent = opt.opponent;
@@ -950,13 +953,8 @@ private:
         }
         std::error_code ec;
         fs::create_directories(pathOf(dir), ec);
-        if (entry_->autoChart && !entry_->inst.empty()) {  // its audio goes with it
-            const fs::path audio = pathOf(entry_->inst);
-            if (audio.parent_path() != pathOf(dir).parent_path() && textOf(audio.parent_path()) + "/" != dir) {
-                const fs::path dst = pathOf(dir) / pathOf("Inst" + textOf(audio.extension()));
-                if (!fs::exists(dst, ec)) fs::copy_file(audio, dst, ec);
-            }
-        }
+        // Its audio goes with it, by the name the song list finds it by.
+        if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
         const char* exts[3] = {".json", kBinaryChartExt, kCountChartExt};
         const std::string path = stem + exts[format_];
@@ -983,7 +981,9 @@ private:
                     savedLabel_ = e.diffs[i];
                 }
         entry_ = a.library.find(songId_);
-        if (!entry_ && !savedSong_.empty()) {  // loose audio: now a song of its own folder
+        // An AutoChart song (loose audio, or a folder of audio alone) is now
+        // the song its chart was saved in: the screen goes on with that one.
+        if (!savedSong_.empty() && (!entry_ || entry_->autoChart)) {
             songId_ = savedSong_;
             entry_ = a.library.find(songId_);
         }

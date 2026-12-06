@@ -58,6 +58,12 @@ struct Modifiers {
     // 1 that times scrollValue, 2 scrollValue whatever the chart says.
     int scrollType = 0;
     double scrollValue = 1.0;
+    // Note multipliers off (issue #58): Change Note Multiplier events do
+    // nothing and compressed spam counts each of its notes once, as WR mode plays.
+    bool noMultipliers = false;
+    // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
+    bool opponentDrain = false;
+    double drainLevel = 1.0;
 };
 
 struct PlayRequest {
@@ -201,6 +207,9 @@ public:
     // Loads (or drops) the "Psych Engine" interface from settings: textures,
     // sounds and menu music. `psychReport` says what was found.
     void applyPsychUi();
+    // The Psych interface's note colours: Note Colors', or Psych's own with
+    // Enable note colors off (issue #53).
+    void applyNotePalette();
     std::string psychReport;
     std::string psychFolderInUse;  // the folder chosen, or the one found automatically
     // During a song: the Psych interface takes what the song's own mod has
@@ -238,7 +247,7 @@ private:
     void drawVolumeTray();
     double volumeShownAt_ = -10;
     double perfSince_ = 0;
-    double renderClock_ = 0, clockShift_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
+    double renderClock_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
     double renderT0_ = -1;  // the game clock when the recording started (-1: none yet)
     bool renderTried_ = false;
     bool screenProbed_ = false;  // iOS: what one frame drew, read back once (the CI's simulator check)

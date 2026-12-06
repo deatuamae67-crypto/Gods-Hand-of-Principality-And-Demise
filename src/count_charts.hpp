@@ -56,6 +56,7 @@
 #include <string>
 
 #include "chart.hpp"
+#include "chart_stream.hpp"
 
 namespace gh {
 
@@ -110,6 +111,10 @@ bool writeGhnPreview(const std::string& path, const Chart& chart, std::string& e
 bool writeChartAsGhc(const std::string& path, const Chart& chart, std::string& err, uint64_t* notes = nullptr);
 // The same notes as a bigit chart (.ghb, bigit_chart.hpp).
 bool writeChartAsGhb(const std::string& path, const Chart& chart, std::string& err, uint64_t* notes = nullptr);
+// What those two keep - a Psych chart's JSON without its notes, and the notes -
+// in memory (as a JSON chart is read: chart_stream.hpp): JSON merging takes a
+// chart of any format this way (issue #77).
+bool chartAsStreamed(const Chart& chart, std::string& json, StreamedNotes& sn, std::string& err);
 
 // Issue #36's max-notes charts: `total` notes (2^65,536 - 1 unless told
 // otherwise - the game's counts have no top), all on the player's side,
@@ -132,8 +137,8 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err);
 int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 
 // godshand --convert <chart> <out>: any chart the game reads to .ghn, .ghc,
-// .ghb, the iutk engine's .bin or the threadripper engine's .thr, by the
-// output's extension. Prints what it did; 0 when it worked. `title` (from
+// .ghb, the iutk engine's .bin, the threadripper engine's .thr or Psych's
+// JSON, by the output's extension. Prints what it did; 0 when it worked. `title` (from
 // --title) names the song, for a chart with none (an FL Studio project read
 // from standard input: "-#playlist", as a decompressor gives it); `offsetMs`
 // (--offset) moves the whole chart later (or earlier), to where its audio has it;
@@ -141,5 +146,15 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 // when the project keeps another (FL Studio's own 120).
 int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "", double offsetMs = 0,
                      double bpm = 0);
+// The same, quietly (the chart converter's screen, issue #78), and to Psych's
+// JSON as well (.json): what was written, or why not.
+struct ChartConvertInfo {
+    Count notes;            // the notes the chart holds
+    uint64_t outBytes = 0;  // the file written
+    double seconds = 0;
+    std::string detail;     // how the format kept them
+};
+bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info = nullptr,
+                  const std::string& title = "", double offsetMs = 0, double bpm = 0);
 
 }  // namespace gh

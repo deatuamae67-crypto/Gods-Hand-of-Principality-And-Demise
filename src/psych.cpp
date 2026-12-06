@@ -460,6 +460,17 @@ bool parseCharacter(std::string_view text, CharacterDef& out, std::string& err) 
     out.barColor = rgbFromArray(d, d.get(r, "healthbar_colors"), 0xA1A1A1);
     out.singDuration = Document::num(d.get(r, "sing_duration"), 4.0);
     readPsychAnims(d, d.get(r, "animations"), out.anims);
+    // JS Engine: a missing (or not a number) value keeps the default.
+    auto finite = [&](const char* key, double def) {
+        const double v = Document::num(d.get(r, key), def);
+        return std::isfinite(v) ? v : def;
+    };
+    out.healthDrain = Document::boolean(d.get(r, "health_drain"), false);
+    out.drainAmount = finite("drain_amount", 0.023);
+    out.drainFloor = finite("drain_floor", 0.1);
+    out.shakeScreen = Document::boolean(d.get(r, "shake_screen"), false);
+    out.shakeIntensity = finite("shake_intensity", 0.0075);
+    out.shakeDuration = finite("shake_duration", 0.1);
     return true;
 }
 

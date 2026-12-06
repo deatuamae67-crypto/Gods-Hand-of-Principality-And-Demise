@@ -1159,14 +1159,36 @@ void testBinaryChartsInMods() {
     fs::create_directories(mod / "data" / "alone");
     SCHECK(convertChartToBinary(str(base / "alone.json"), str(mod / "data" / "alone" / "alone.ghc"), err));
     SCHECK(convertChartToBinary(str(mod / "data" / "paired" / "paired.json"), str(mod / "data" / "paired" / "paired.ghc"), err));
+    // Issue #78: a .thr the chart converter wrote a .ghc from gives way to
+    // it; a JSON beside a .thr alone stays a chart of its own.
+    put(mod / "songs" / "thrsong" / "Inst.ogg", "x");
+    put(mod / "songs" / "both" / "Inst.ogg", "x");
+    {
+        Chart c;
+        SCHECK(loadChartFile(str(mod / "data" / "paired" / "paired-hard.json"), "Normal", c, err));
+        fs::create_directories(mod / "data" / "thrsong");
+        fs::create_directories(mod / "data" / "both");
+        SCHECK(writeThrChart(str(mod / "data" / "thrsong" / "thrsong.thr"), c, err) &&
+               writeThrChart(str(mod / "data" / "both" / "both.thr"), c, err));
+        put(mod / "data" / "both" / "both.json", legacyChart("Both", 8));
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(mod / "data" / "thrsong" / "thrsong.thr"), str(mod / "data" / "thrsong" / "thrsong.ghc"), err, &ci) &&
+               ci.notes == c.playerNotes + c.opponentNotes);
+    }
     SongScan s;
     scanModsDir(str(base / "mods"), s);
     const SongEntry* alone = nullptr;
     const SongEntry* paired = nullptr;
+    const SongEntry* thrsong = nullptr;
+    const SongEntry* both = nullptr;
     for (const SongEntry& e : s.songs) {
         if (e.songKey == "alone") alone = &e;
         if (e.songKey == "paired") paired = &e;
+        if (e.songKey == "thrsong") thrsong = &e;
+        if (e.songKey == "both") both = &e;
     }
+    SCHECK(thrsong && thrsong->diffs.size() == 1 && endsWithI(thrsong->chartPaths[0], "thrsong.ghc"));
+    SCHECK(both && both->diffs.size() == 2);
     SCHECK(alone && !alone->autoChart && alone->diffs.size() == 1 && alone->diffs[0] == "Normal" &&
            endsWithI(alone->chartPaths[0], ".ghc"));
     SCHECK(paired && paired->diffs.size() == 2 && paired->diffs[0] == "Normal" && endsWithI(paired->chartPaths[0], ".ghc") &&
@@ -1295,9 +1317,16 @@ void testIutkCharts() {
     SCHECK(v3.notes.size() == 4 && v3.notes[0].time == -40 && v3.countOf(v3.notes[2]) == Count(10000000000ull) &&
            v3.notes[2].lane == 2);
     // Its counts are compressed spam (issue #51): a note worth ten billion.
-    // WR mode turns it away, and God's Hand's formats and .thr, which list
-    // every note, do not take it: it stays an iutk .bin.
+    // God's Hand's formats and .thr, which list every note, do not take it:
+    // it stays an iutk .bin. WR mode (and Note multipliers OFF, issues #58
+    // and #68) plays it with each of its notes counted once.
     SCHECK(v3.compressedSpam && wrModeRefusal(v3) == WrRefusal::kCompressedSpam);
+    {
+        Chart once = v3;
+        once.countEachOnce();
+        SCHECK(once.notes.size() == 4 && once.playerNotes == Count(2) && once.opponentNotes == Count(2) &&
+               once.countOf(once.notes[2]) == Count(1) && once.bigCounts.empty() && once.notes[2].lane == 2);
+    }
     for (const char* ext : {".ghn", ".ghc", ".ghb", ".thr"}) {
         const fs::path out = base / (std::string("spam") + ext);
         SCHECK(convertChartFile(str(base / "Chart.bin"), str(out)) != 0 && !fs::exists(out));
@@ -2081,6 +2110,47 @@ void testAutoChartFiles() {
     scanSongsDir(str(base / "songs"), sc2);
     const SongEntry* f = byTitle(sc2, "Folder");
     SCHECK(f && std::find(f->diffs.begin(), f->diffs.end(), "AutoChart Easy") != f->diffs.end());
+    // SAVE for a loose file (SNIFF's, the chart editor's): its folder, its
+    // audio there as Inst - the folder's song keeps the id, the loose file's
+    // AutoChart is "~auto", so each opens as itself.
+    auto byId = [](const SongScan& s, const std::string& id) -> const SongEntry* {
+        const SongEntry* hit = nullptr;
+        int n = 0;
+        for (const SongEntry& x : s.songs)
+            if (x.id == id) hit = &x, ++n;
+        return n == 1 ? hit : nullptr;  // one song an id
+    };
+    fs::create_directories(base / "songs" / "Loose");
+    put(base / "songs" / "Loose" / "loose-sniff-normal.json",
+        R"({"song":{"song":"Loose","bpm":120,"notes":[{"sectionNotes":[[0,0,0]],"mustHitSection":true}]}})");
+    SCHECK(keepSongAudio(str(base / "songs" / "Loose.wav"), str(base / "songs" / "Loose") + "/") &&
+           fs::file_size(base / "songs" / "Loose" / "Inst.wav") == fs::file_size(base / "songs" / "Loose.wav"));
+    SongScan sc3;
+    scanSongsDir(str(base / "songs"), sc3);
+    const SongEntry* saved = byId(sc3, "custom:songs/loose");
+    const SongEntry* auto3 = byId(sc3, "custom:songs/loose~auto");
+    SCHECK(saved && !saved->autoChart && endsWith(saved->inst, "Inst.wav") && saved->diffs.size() == 1 && saved->diffs[0] == "Sniff Normal");
+    SCHECK(auto3 && auto3->autoChart && endsWith(auto3->inst, "Loose.wav") && auto3->diffs.back() == "AutoChart Hard");
+    SCHECK(byId(sc3, "custom:songs/folder") != nullptr);  // no loose file of its name: its id as before
+    // A folder of audio alone under another name: once a chart is saved in
+    // it, the audio is still found (as Inst, a link to it or a copy).
+    putWav(base / "songs" / "Tune" / "music.wav", 3);
+    SongScan sc4;
+    scanSongsDir(str(base / "songs"), sc4);
+    const SongEntry* tune = byId(sc4, "custom:songs/tune");
+    SCHECK(tune && tune->autoChart && endsWith(tune->inst, "music.wav"));
+    put(base / "songs" / "Tune" / "tune-sniff-hard.json",
+        R"({"song":{"song":"Tune","bpm":120,"notes":[{"sectionNotes":[[0,1,0]],"mustHitSection":true}]}})");
+    SCHECK(tune && keepSongAudio(tune->inst, str(base / "songs" / "Tune") + "/") && fs::exists(base / "songs" / "Tune" / "Inst.wav"));
+    SongScan sc5;
+    scanSongsDir(str(base / "songs"), sc5);
+    const SongEntry* tuned = byId(sc5, "custom:songs/tune");
+    SCHECK(tuned && !tuned->autoChart && endsWith(tuned->inst, "Inst.wav") && tuned->diffs.size() == 1);
+    // Audio already by a name the scan reads, where it is: nothing added.
+    SCHECK(keepSongAudio(str(base / "songs" / "Folder" / "Inst.wav"), str(base / "songs" / "Folder") + "/"));
+    size_t files = 0;
+    for (const auto& de : fs::directory_iterator(base / "songs" / "Folder")) files += de.is_regular_file() ? 1 : 0;
+    SCHECK(files == 3);  // folder.json, Inst.wav, folder-autochart-easy.ghac
     fs::remove_all(base);
 }
 
@@ -2332,9 +2402,19 @@ void testPulseForgeStyle() {
         s.menuStyle = 1;
         s.pulseForgeFolder = "/somewhere/PulseForge";
         s.notePreset = 2;  // Quant-Based (issue #50)
+        s.ezSpam = true;   // issue #65
+        s.iconBounce = kBouncePlank;
+        s.modOpponentDrain = true;
+        s.modDrainLevel = -0.5f;
+        s.showcase = kShowcaseHaxePixel;  // issue #69
+        s.showcaseGreen = true;
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
+        SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
+        SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
+        SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
+        SCHECK(std::string(kShowcaseNames[kShowcaseJsV2]) == "JS (V2)" && std::string(kShowcaseNames[kShowcaseAmz]) == "AMZ");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
     }
 #endif
@@ -2647,6 +2727,38 @@ void testJsonMerge() {
     put(base / "bad-3.json", "{\"song\":{\"song\":\"x\"}}");
     SCHECK(!mergeChartParts({str(base / "song-1.json"), str(base / "bad-3.json")}, str(base / "x.json"), MergeMode::Auto, res, err) &&
            err.find("bad-3") != std::string::npos);
+    // Issue #77: parts in any format the game reads - .ghc, .ghn, .thr, JSON,
+    // mixed - merged into any of its formats, every note where it was.
+    {
+        Chart p1, p2;
+        SCHECK(loadChartFile(str(base / "song-1.json"), "Normal", p1, err) && loadChartFile(str(base / "song-2.json"), "Normal", p2, err));
+        SCHECK(writeChartAsGhc(str(base / "fmt-1.ghc"), p1, err) && writeGhn(str(base / "fmt-2.ghn"), p2, err) &&
+               writeThrChart(str(base / "fmt-3.thr"), p2, err));
+        const MergePart g = inspectPart(str(base / "fmt-1.ghc")), t = inspectPart(str(base / "fmt-3.thr"));
+        SCHECK(g.ok && g.notes == 3 && t.ok && t.notes == 5);
+        for (const char* ext : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin"}) {
+            const std::string out = str(base / (std::string("mixed") + ext));
+            SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-2.ghn")}, out, MergeMode::Overlay, res, err));
+            SCHECK(res.notes == 8 && plays(out) == both);
+        }
+        SCHECK(mergeChartParts({str(base / "song-1.json"), str(base / "fmt-3.thr")}, str(base / "mixed2.ghc"), MergeMode::Overlay, res, err));
+        SCHECK(plays(str(base / "mixed2.ghc")) == both);
+        Chart mc;
+        SCHECK(loadChartFile(str(base / "mixed2.ghc"), "Normal", mc, err) && mc.events.size() == 1);
+        // Notes waiting on disk, into a .ghn.
+        g_mergeSpillAbove = 1;
+        SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-3.thr")}, str(base / "spilled.ghn"), MergeMode::Overlay, res, err));
+        SCHECK(res.notes == 8 && plays(str(base / "spilled.ghn")) == both);
+        g_mergeSpillAbove = size_t(1) << 20;
+        // A format the game does not write is refused before anything is read.
+        SCHECK(!mergeChartParts({str(base / "fmt-1.ghc")}, str(base / "x.txt"), MergeMode::Overlay, res, err) &&
+               err.find(".ghc") != std::string::npos && !fs::exists(base / "x.txt"));
+        // Issue #78: the chart converter writes Psych's JSON from any format too.
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "fmt-3.thr"), str(base / "back.json"), err, &ci) && ci.notes == Count(5) && ci.outBytes > 0);
+        SCHECK(plays(str(base / "back.json")) == plays(str(base / "song-2.json")));
+        SCHECK(!convertChart(str(base / "fmt-3.thr"), str(base / "back.txt"), err) && !fs::exists(base / "back.txt"));
+    }
     fs::remove_all(base);
 }
 
@@ -2754,6 +2866,26 @@ void testSniffScreen() {
         left = left || (n.side == 0 && n.lane == 0 && std::fabs(n.time - 7600) < 1e-6);
     }
     SCHECK(up && left);
+    // A project too big to keep, read as it converts, takes SNIFF's camera
+    // and alt marks as well: the same notes (A#3's alt on the player's down
+    // in the third section), sections and camera as the kept reading.
+    {
+        FlpSongOptions o;
+        o.keyChannels = {0};
+        o.offChannels = {1};
+        o.altByName = false;
+        FlpSongStats st;
+        Chart k;
+        SCHECK(flpSongToChart(str(base / "chart.flp"), k, err, o, &st) && sameNotes(wc, k) && st.cameraMarks == 2 && st.altMarks == 1 &&
+               wi.cameraMarks == 2 && wi.altMarks == 1);
+        SCHECK(k.sections.size() == wc.sections.size() && k.sections.size() == 5 && k.focus.size() == wc.focus.size());
+        bool same = true;
+        for (size_t i = 0; i < k.sections.size() && i < wc.sections.size(); ++i)
+            same = same && k.sections[i].mustHit == wc.sections[i].mustHit && k.sections[i].alt == wc.sections[i].alt;
+        bool altDown = false;
+        for (const Note& n : k.notes) altDown = altDown || (n.side == 1 && n.lane == 1 && std::fabs(n.time - 3200) < 1e-6 && (n.flags & kFlagAlt));
+        SCHECK(same && altDown && !k.sections[0].mustHit && k.sections[1].mustHit && k.sections[4].mustHit);
+    }
 
     // A song arranged on the playlist, by instrument: Boyfriend and its
     // (Alt) twin the player's, Dad the opponent's - the whole-song

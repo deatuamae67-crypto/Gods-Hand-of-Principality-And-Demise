@@ -12,6 +12,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Ghost tapping | When ON, pressing with no note to hit is not punished. | on / off |
 | Auto pause | The song pauses when the game's window loses focus (Psych's Auto Pause). | on / off |
 | Disable reset button | OFF: R during a song makes you lose at once, as in Psych. | on / off |
+| More spammable inputs | As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode. | on / off |
 | Rating offset | How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset). | -30 to 30 |
 | Sick! hit window | The time you have for the best rating (SICK!), either side of the note. | 15 to 45 |
 | Good hit window | The time you have for a GOOD. | 15 to 90 |
@@ -26,7 +27,15 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Opponent strums | Light up the opponent's receptors when they sing. | on / off |
 | Strum light up style | How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song. | BPM-Based (default), Full-Anim |
 | Note splashes | Bursts of light on SICK! hits. | on / off |
+| Splash style | How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too. See [Mods: note splashes](Mods.md#note-splashes). | Auto / God's Hand / Psych 0.6.3 / Psych 0.7.3+ |
 | Extra keys | Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine. | on / off |
+
+### Freeplay modifiers
+
+Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the game starts: playback rate, botplay, practice, play as the opponent, scroll speed and value, note multipliers, and JS Engine's health drain (issues #59 and #65):
+
+- **Opponent health drain**: each note the opponent hits takes a note's health (0.023, times the level) while your health is above 0.1 (in practice mode, whatever it is), as JS Engine's Opponent Health Drain.
+- **Health drain level**: -1 to 10, a tenth at a time (1 by default): how much the drain takes - this one's and that of characters whose JSON has `health_drain` (see [Mods](Mods.md#characters-that-drain-health)). Negative levels give health.
 
 ## Controls  (4 keys)
 
@@ -67,6 +76,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 |---|---|---|
 | Language | The game's language. Auto: the device's own (English when the game does not speak it). | Auto (device), English, Português, Español, Français, Deutsch, Italiano |
 | Note counter | Notes hit so far, under the score: your side only, or both sides added up. | Off, Your side, Both sides |
+| Note totals | With the note counter and in Showcase Mode's green screen: the chart's total after the notes hit ("Notes 8 / 425"). OFF: the count alone, shorter on charts of millions of notes. | on / off |
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
@@ -75,7 +85,10 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
 | Time bar | The bar at the top of the screen, as in Psych. | Time left, Time elapsed, Song name, Off |
 | Health bar opacity | The health bar and the icons. | 0 to 1 |
+| Icon bounce | How the health icons bounce on each beat, as JS Engine's Icon Bounce: **New Psych** is Psych's own (1.2 times, easing back); **Old Psych** grows them 30 pixels a beat and shrinks them fast; **Swing** squashes one and stretches the other, turning them, every other beat the other way; **VS Steve** grows them, turning them every other beat; **Dave and Bambi** squashes them by your health; **Strident Crisis** squashes and turns them; **Plank Engine** squashes them, springing back, and turns them every 4 beats; **None** keeps them still. | Swing, Dave and Bambi, Old Psych, New Psych, VS Steve, Plank Engine, Strident Crisis, None |
 | Hide HUD | Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD. | on / off |
+| Showcase mode | The song plays by itself, for videos, with part of the HUD, as JS Engine's Showcase Mode (scores are not saved; a replay keeps its own presses): **AMZ** hides the score, BOTPLAY and the time bar, keeping the health bar and the icons; **JS (V1)** - JS Engine's first showcase - hides the score, BOTPLAY, the health bar and the icons, keeping the time bar; **JS (V2)** - JS Engine's from 1.39 until it became a script - hides the score, the health bar and the icons and writes, where BOTPLAY goes (60 pixels further from the time bar), the opponent's hits / yours, each side's notes per second against its most and the note multipliers when an event set them; **HaxePixel's Version** hides what JS (V1) hides and shows, as H-Slice's Notes Per Second info, the opponent's, your and both sides' notes per second against their most, above where the health bar was. Scripts read it as JS Engine's `ClientPrefs.showcaseMode` and `ClientPrefs.showcaseST` (`AMZ`, else `JS`). | Off, AMZ, JS (V1), JS (V2), HaxePixel's Version |
+| Showcase green screen | In Showcase Mode: a green screen (Flixel's green, #008000) in place of the stage, the characters and the song's video, with JS Engine's counts on the left - notes hit out of the chart's, notes per second, the opponent's hits and notes per second, all hits and the video speed-up (1 / the playback rate) - as JS Engine's showcase with Characters and BG off, to key the notes over a video. Scripts read `ClientPrefs.charsAndBG` as off. | on / off |
 | Watermark | "God's Hand Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own. | on / off |
 | Menu background blur | Blurs the background of the main menu, Freeplay and the other menus. | on / off |
 | AutoChart | AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu. | on / off |
@@ -87,12 +100,14 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Score text zoom on hit | The score line grows a little on each note you hit, as in Psych. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
 | Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in. | on / off |
-| WR mode | For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark. A multiplier event a script triggers does nothing. | on / off |
+| WR mode | For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events (from the chart or a script) do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
+| Note splash skin | Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first. | Psych, then the skins found |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
 | Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu: R (or RESET) puts the note picked back to Psych's colours, T (or RESET ALL) all four; on a touchscreen a tap picks a note and a finger on a bar sets it. | - |
-| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on, as StepMania colours them (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). Grayscale: grey. Rainbow: a hue turning with the song, every note at one time in one colour, as JS Engine colours them (Rainbow shift speed). Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
+| Enable note colors | JS Engine's Enable Note Colors: OFF, notes keep the note skin's own colours - Psych's, not those of Note colors... (which keeps them for later) - and no Note color preset applies. | on / off |
+| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on since the last tempo change, in JS Engine's colours (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, 96th salmon, 128th lilac, 192nd mint... down to 6144ths). Grayscale: grey. Rainbow: a hue turning with the song, as JS Engine colours it: every note at one time in one colour, and each step of a hold in the colour of its own time (Rainbow shift speed). Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
 | Rainbow shift speed | With the Rainbow preset: the seconds the colours take to go once round, as JS Engine's Rainbow Note Shift Speed. 0: once a beat. SHIFT: steps of a second. | 0 to 100 s (5 s by default, as JS Engine) |
 | Rating position X | Where the ratings pop up (Psych's Adjust Combo). | -600 to 600 |
 | Rating position Y | - | -400 to 400 |

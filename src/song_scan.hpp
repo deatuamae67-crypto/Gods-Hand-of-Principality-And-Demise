@@ -52,6 +52,12 @@ struct SongScan {
 
 // The game's songs/ folder: loose audio (AutoChart) and song folders.
 void scanSongsDir(const std::string& songsDir, SongScan& out);
+// A chart saved for an AutoChart song (loose audio, or a folder of audio
+// alone) in `dir`: its audio, `audio`, under the name the scan finds a
+// charted song's audio by - <dir>/Inst.<ext>, a hard link where the disk has
+// them, else a copy - unless it is in `dir` already by such a name (Inst...,
+// or Voices..., which is read as the voices). False when it could not be put there.
+bool keepSongAudio(const std::string& audio, const std::string& dir);
 // Every enabled mod folder in modsDir (zips are unpacked before this).
 void scanModsDir(const std::string& modsDir, SongScan& out);
 // Where a song looks for the assets its own folders lack: the other asset

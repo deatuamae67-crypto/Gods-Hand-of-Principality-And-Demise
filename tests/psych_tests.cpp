@@ -22,6 +22,7 @@
 #include "chart.hpp"
 #include "common.hpp"
 #include "lua_host.hpp"
+#include "note_splash.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
 #include "lauxlib.h"
@@ -140,6 +141,13 @@ void testCharacterAndStage() {
     PCHECK(d.anims[1].indices.size() == 2 && d.anims[1].loop);
     PCHECK(!d.antialiasing && d.flipX && pnear(d.scale, 1.5) && pnear(d.posY, 350) && pnear(d.camY, -20));
     PCHECK(d.barColor == 0x31B0D1 && d.icon == "bf" && pnear(d.singDuration, 6.1));
+    // JS Engine's health drain and screen shake (issue #65): its defaults when left out.
+    PCHECK(!d.healthDrain && !d.shakeScreen && pnear(d.drainAmount, 0.023) && pnear(d.drainFloor, 0.1) &&
+           pnear(d.shakeIntensity, 0.0075) && pnear(d.shakeDuration, 0.1));
+    PCHECK(psych::parseCharacter(R"({"image": "characters/bambi", "health_drain": true, "drain_amount": 0.05, "drain_floor": 0.3,
+        "shake_screen": true, "shake_intensity": 0.02, "shake_duration": 0.25})", d, err));
+    PCHECK(d.healthDrain && d.shakeScreen && pnear(d.drainAmount, 0.05) && pnear(d.drainFloor, 0.3) && pnear(d.shakeIntensity, 0.02) &&
+           pnear(d.shakeDuration, 0.25));
 
     const char* vslice = R"({"version": "1.0.0", "name": "Pico", "renderType": "sparrow", "assetPath": "characters/Pico_Basic",
       "scale": 1, "healthIcon": {"id": "pico"}, "offsets": [0, -400], "cameraOffsets": [0, 0], "singTime": 8,
@@ -1029,6 +1037,15 @@ void testReplayDeterminism() {
     Replay judged;
     PCHECK(judged.load(path) && pnear(judged.windows[0], 20) && pnear(judged.windows[1], 90) && pnear(judged.windows[3], 100) &&
            pnear(judged.ratingOffset, -12.5));
+    // JS Engine's More Spammable Inputs, health drain and practice mode
+    // (issue #65) go with it too.
+    rec.ezSpam = true;
+    rec.opponentDrain = true;
+    rec.drainLevel = 2.5;
+    rec.practice = true;
+    PCHECK(rec.save(path));
+    Replay drained;
+    PCHECK(drained.load(path) && drained.ezSpam && drained.opponentDrain && pnear(drained.drainLevel, 2.5) && drained.practice);
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1036,6 +1053,7 @@ void testReplayDeterminism() {
     }
     Replay older;
     PCHECK(older.load(path) && pnear(older.windows[0], 45) && pnear(older.windows[3], 166) && pnear(older.ratingOffset, 0));
+    PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
     std::filesystem::remove(path);
 }
 
@@ -1766,6 +1784,128 @@ void testZipInstall() {
     fs::remove_all(root, ec);
 }
 
+// Psych's note splashes (issue #76): 0.7.3's .txt and 1.0's .json settings,
+// the animations each rule set finds in an atlas, the skins' names, the
+// colour swap 0.6.3 recolours with and the frame clock.
+void testNoteSplashes() {
+    SplashConfig t;
+    PCHECK(!parseSplashTxt("", t) && !parseSplashTxt("\n  \n", t));
+    PCHECK(parseSplashTxt("\xEF\xBB\xBFnote splash\r\n20 30\r\n\r\n-10 5\n3 4 extra\nx\n", t) && t.txt && !t.json &&
+           t.anim == "note splash" && t.fpsMin == 20 && t.fpsMax == 30 && t.offsets.size() == 3 &&
+           pnear(t.offsets[0].first, -10) && pnear(t.offsets[0].second, 5) && pnear(t.offsets[1].first, 3) &&
+           pnear(t.offsets[2].first, 0) && pnear(t.offsets[2].second, 0));
+    PCHECK(parseSplashTxt("splash\n", t) && t.anim == "splash" && t.fpsMin == 22 && t.fpsMax == 26 && t.offsets.empty());
+
+    SplashConfig j;
+    PCHECK(!parseSplashJson("[1, 2]", j) && !parseSplashJson("{", j));
+    PCHECK(parseSplashJson(R"({"animations": {
+        "purple1": {"prefix": "note splash purple 1", "noteData": 0, "indices": [], "offsets": [5, -3], "fps": [20, 30]},
+        "blue1": {"prefix": "note splash blue 1", "noteData": 1, "offsets": [0, 0], "fps": [24, 24]},
+        "purple2": {"prefix": "note splash purple 2", "noteData": 4, "fps": [26, 22]},
+        "nothing": {"prefix": "", "noteData": 2}},
+        "scale": 1.5, "allowRGB": false, "rgb": [null, {"r": 255, "g": -1, "b": 0}, null]})", j));
+    PCHECK(j.json && !j.txt && pnear(j.scale, 1.5) && !j.allowRGB && j.anims.size() == 3 && !j.rgbSet[0] && j.rgbSet[1] &&
+           !j.rgbSet[2] && j.rgb[1][0] == 255 && j.rgb[1][1] == -1 && j.rgb[1][2] == 0);
+    PCHECK(parseSplashJson(R"({"scale": -2})", j) && pnear(j.scale, 1) && j.allowRGB && j.anims.empty());
+
+    // An atlas with two variants for every direction and a third for purple only.
+    std::vector<psych::AtlasFrame> frames;
+    const char* colours[4] = {"purple", "blue", "green", "red"};
+    for (int n = 1; n <= 3; ++n)
+        for (int d = 0; d < 4; ++d) {
+            if (n == 3 && d > 0) continue;
+            for (int f = 0; f < 3; ++f) {
+                psych::AtlasFrame fr;
+                fr.name = std::string("note splash ") + colours[d] + " " + std::to_string(n) + "000" + std::to_string(f);
+                fr.w = fr.h = 100;
+                frames.push_back(fr);
+            }
+        }
+    const SplashSkin none73 = buildSplashSkin(frames, SplashConfig{}, SplashRules::Psych073);
+    bool ok = true;
+    for (int d = 0; d < 4; ++d)
+        ok = ok && none73.variants[d].size() == 2 && none73.variants[d][0].frames.size() == 3 &&
+             pnear(none73.variants[d][1].offX, 10 - 58) && pnear(none73.variants[d][1].offY, 10 - 55);
+    PCHECK(ok && !none73.empty());
+    SplashConfig two;
+    PCHECK(parseSplashTxt("note splash\n22 26\n1 2\n3 4\n", two));
+    const SplashSkin txt73 = buildSplashSkin(frames, two, SplashRules::Psych073);
+    PCHECK(txt73.variants[0].size() == 2 && pnear(txt73.variants[0][0].offX, 11) && pnear(txt73.variants[1][0].offX, 13) &&
+           pnear(txt73.variants[1][0].offY, 14) && pnear(txt73.variants[2][0].offX, 11) && pnear(txt73.variants[0][1].offY, 12));
+    SplashConfig bare;
+    PCHECK(parseSplashTxt("note splash\n", bare));
+    const SplashSkin bare73 = buildSplashSkin(frames, bare, SplashRules::Psych073);
+    PCHECK(bare73.variants[3].size() == 2 && pnear(bare73.variants[3][0].offX, 10) && pnear(bare73.variants[3][0].offY, 10));
+    const SplashSkin old63 = buildSplashSkin(frames, SplashConfig{}, SplashRules::Psych063);
+    PCHECK(old63.variants[0].size() == 2 && old63.variants[3].size() == 2 && old63.variants[0][0].fpsMin == 22 &&
+           old63.variants[0][0].fpsMax == 26 && pnear(old63.variants[0][0].offX, 10) && pnear(old63.variants[0][0].offY, 10));
+    PCHECK(buildSplashSkin(frames, bare, SplashRules::Psych063).variants[0].size() == 2);
+    SplashConfig other;
+    PCHECK(parseSplashTxt("other splash\n", other) && buildSplashSkin(frames, other, SplashRules::Psych073).empty());
+    PCHECK(parseSplashJson(R"({"animations": {
+        "purple1": {"prefix": "note splash purple 1", "noteData": 0, "offsets": [5, -3], "fps": [20, 30]},
+        "blue1": {"prefix": "note splash blue 1", "noteData": 1, "indices": [0, 2]},
+        "purple2": {"prefix": "note splash purple 2", "noteData": 4, "fps": [26, 22]},
+        "gone": {"prefix": "no such frames", "noteData": 3}}, "rgb": [null, null, {"r": 1, "g": 2, "b": 3}]})", j));
+    const SplashSkin js = buildSplashSkin(frames, j, SplashRules::Psych073);
+    PCHECK(js.variants[0].size() == 2 && js.variants[1].size() == 1 && js.variants[2].empty() && js.variants[3].empty() &&
+           pnear(js.variants[0][0].offX, 15) && pnear(js.variants[0][0].offY, 7) && js.variants[0][0].fpsMin == 20 &&
+           js.variants[0][0].fpsMax == 30 && js.variants[0][1].fpsMin == 26 && js.variants[0][1].fpsMax == 26 &&
+           js.variants[1][0].frames.size() == 2 && js.rgbSet[2] && js.rgb[2][2] == 3 && !js.rgbSet[0]);
+
+    PCHECK(isSplashTemplateKey("noteSplashes/noteSplashes") && isSplashTemplateKey("NOTESPLASHES/noteSplashes-electric") &&
+           !isSplashTemplateKey("noteSplashes") && !isSplashTemplateKey("HURTnoteSplashes"));
+    PCHECK(splashSkinPostfix("", false).empty() && splashSkinPostfix("Psych", true).empty() && splashSkinPostfix(" psych ", false).empty() &&
+           splashSkinPostfix("Vanilla", false) == "-vanilla" && splashSkinPostfix("My Skin", false) == "-my_skin" &&
+           splashSkinPostfix("My Skin", true) == "-my-skin" && splashSkinPostfix("  Diamond ", true) == "-diamond");
+
+    // The skins a folder offers: its list first, then the pictures no line names.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "gh_splash_skins";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "images" / "noteSplashes", ec);
+    {
+        std::ofstream(root / "images" / "noteSplashes" / "list.txt") << "Vanilla\nPsych\n\nMy Skin\nvanilla\n";
+        for (const char* f : {"noteSplashes-vanilla.png", "noteSplashes-electric.png", "noteSplashes-my_skin.png", "noteSplashes.png",
+                              "noteSplashes-sparkles.xml"})
+            std::ofstream(root / "images" / "noteSplashes" / f) << "x";
+    }
+    const std::vector<std::string> names = splashSkinNames({root.string(), (root / "missing").string(), ""});
+    PCHECK(names.size() == 3 && names[0] == "Vanilla" && names[1] == "My Skin" && names[2] == "electric");
+    fs::remove_all(root, ec);
+
+    // 0.6.3's colour swap: the same colour stays, red to green turns the hue a third.
+    float sw[3];
+    colorSwapBetween(0xC24B99, 0xC24B99, sw);
+    PCHECK(pnear(sw[0], 0) && pnear(sw[1], 0) && pnear(sw[2], 0));
+    colorSwapBetween(0xFF0000, 0x00FF00, sw);
+    PCHECK(pnear(sw[0], 1.0 / 3.0) && pnear(sw[1], 0) && pnear(sw[2], 0));
+    colorSwapBetween(0xFF0000, 0x800000, sw);
+    PCHECK(pnear(sw[0], 0) && pnear(sw[2], 128.0 / 255.0 - 1.0));
+    colorSwapBetween(0x000000, 0xFFFFFF, sw);
+    PCHECK(pnear(sw[2], 0));
+
+    // The clock: a frame each 1/fps seconds, -1 once it has played through.
+    SplashAnim an;
+    an.frames = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+    PCHECK(splashFrameAt(an, 24, 0) == 0 && splashFrameAt(an, 24, 0.1) == 2 && splashFrameAt(an, 24, -1) == 0 &&
+           splashFrameAt(an, 24, 8.5 / 24) == 8 && splashFrameAt(an, 24, 9.0 / 24 + 1e-9) == -1 && splashFrameAt(an, 0, 0.1) == 2 &&
+           splashFrameAt(SplashAnim{}, 24, 0) == -1);
+
+    // The same seed, the same variants and frame rates; every value in range.
+    uint32_t s1 = 1, s2 = 1, z = 0;
+    bool same = true, inRange = true, saw[2] = {false, false};
+    for (int i = 0; i < 1000; ++i) {
+        const int a = splashRandomInt(s1, 1, 2), b = splashRandomInt(s2, 1, 2);
+        same = same && a == b;
+        inRange = inRange && a >= 1 && a <= 2;
+        saw[a - 1] = true;
+    }
+    PCHECK(same && inRange && saw[0] && saw[1] && splashRandomInt(s1, 5, 5) == 5 && splashRandomInt(s1, 7, 3) == 7);
+    PCHECK(splashRandom(z) != 0 && z != 0);
+}
+
 // JS Engine's screen effects: its own GLSL, the parameters its Effect classes
 // set, and each one's clock (blocked glitch: "time" from its argument; VCR:
 // "iTime"; grain: "uTime" from 0 to 8).
@@ -1867,6 +2007,7 @@ void runExtraTests(bool audio) {
     testIssue49ColorEvents();
     testLuaExtras();
     testJsEngineEffects();
+    testNoteSplashes();
     if (!audio) return;
     // AutoChart on the built-in songs: report the tempo it hears.
     for (const SongDef& def : builtinSongs()) {

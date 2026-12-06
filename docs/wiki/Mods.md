@@ -28,11 +28,34 @@ The Psych Engine layout:
 | `weeks/` | Psych's week files. God's Hand lists every song of the mod in Freeplay; its Story mode has the game's own songs |
 | `data/settings.json` | The mod's settings, read with `getModSetting` |
 
+### Characters that drain health
+
+A character JSON can carry JS Engine's health drain and screen shake (issues #59 and #65), as JS Engine's character editor writes them:
+
+| Field | What it does | Default |
+|---|---|---|
+| `health_drain` | The character, as the opponent, takes health with each note it hits (not in practice mode) | `false` |
+| `drain_amount` | How much each note takes (times Freeplay's Health drain level) | `0.023` |
+| `drain_floor` | It stops taking once your health is down to this | `0.1` |
+| `shake_screen` | Each note the character hits shakes the game camera, and the HUD half as much (off with Flashing lights off) | `false` |
+| `shake_intensity` | How much (a fraction of the screen) | `0.0075` |
+| `shake_duration` | How long, in seconds | `0.1` |
+
+A Change Character event to or from such a character starts or stops the drain. Freeplay's Opponent health drain modifier takes its place while it is on.
+
 ### A song's background video
 
 A song with `Background.mpg` (or `.mpeg`, any letter case) in its `songs/<song>/` or `data/<song>/` folder plays it as its background, in time with the song: the video's frame is always the one at the song's position (it seeks with the song and stops with the pause), it fills the picture (what is past its edges is cut), it has no sound of its own, and it takes the place of the stage and of every character (the game camera's sprites). The HUD, notes and scripts' HUD sprites stay over it. It must be MPEG-1, which plays on every system without help, for example `ffmpeg -i video.mp4 -an -vf scale=640:360,fps=30 -c:v mpeg1video -b:v 900k -f mpeg Background.mpg`. The "charts made in sniff" pack's songs play this way.
 
 The game also finds songs in other layouts: mods inside mods; full game builds with charts in `assets/preload/data/` or `assets/shared/data/` and audio in `assets/songs/` (Psych 0.4–0.7, H-Slice, Psych EK); a build's own `mods/` folder; `data/charts/<song>/`; charts loose in `data/`; compiled builds inside source trees; PulseForge projects; and folders with only audio (AutoChart charts them). Identical copies of a chart are listed once.
+
+### Note splashes
+
+With the Psych interface, a SICK! hit makes Psych Engine's splash on its receptor instead of God's Hand's burst (Options → Splash style: Auto), from the first place Psych would find it: the song's mod, the other mods, then your Psych copy. The splashes sit between the receptors and the notes (`grpNoteSplashes`: hidden with the HUD, or by scripts, as in Psych), at Note splash opacity, and play at the place of the hit.
+
+- **Psych 0.6.3**, chosen when the song's mod has `images/noteSplashes.png` but not the new picture (or nothing else is found): its animations `note splash purple 1` to `note splash red 2`, one of the two at random, 24 frames a second give or take 2, in the picture's own colours turned round the colour wheel to the colour of the note hit, as 0.6.3's colour swap does.
+- **Psych 0.7.3 and 1.0**, from `images/noteSplashes/noteSplashes.png`: the settings next to the picture, 0.7.3's `.txt` (the animation's name, the lowest and highest frame rates, then an offset for each animation) or 1.0's `.json` (each animation by its `noteData`, with its `fps`, `offsets` and `indices`, and the picture's `scale`, `allowRGB` and `rgb`); as many variants as the picture has; its red, green and blue replaced by the colours of the note hit (Note colors..., or the note type's). Options → Note splash skin adds the skin's name (`noteSplashes-vanilla`, `-diamond`, `-electric`, `-sparkles` and those the mods bring, listed in `images/noteSplashes/list.txt` or found by their file names); a chart's own `splashSkin` goes first.
+- **Note types** give their notes their own splash as in Psych, through `setPropertyFromGroup('unspawnNotes', i, field, value)` (or `notes`) on their notes: 0.6.3's `noteSplashTexture`, `noteSplashDisabled`, `noteSplashHue`, `noteSplashSat`, `noteSplashBrt`; 0.7.3's and 1.0's `noteSplashData.texture`, `.disabled`, `.r`, `.g`, `.b`, `.a`, `.useRGBShader`, `.useGlobalShader`, and the note's `rgbShader.r`, `.g`, `.b`, `.enabled` (a chart's `disableNoteRGB` turns those off). Psych's own Hurt Note has its splash without a script: `HURTnoteSplashes` (0.6.3) or the red and black electric one (0.7.3 and later).
 
 ## Shared assets
 

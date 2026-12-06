@@ -72,6 +72,15 @@ struct SessionConfig {
     // its Rating Offset (positive: you have to hit later to be on time).
     double windows[kRatingCount] = {45.0, 90.0, 135.0, kMissWindowMs};
     double ratingOffset = 0;
+    // JS Engine's More Spammable Inputs (issue #65): a key pressed with more
+    // than two of its lane's notes in reach hits all of them, not the first.
+    bool ezSpam = false;
+    // JS Engine's health drain (issues #59 and #65): each note the opponent
+    // hits takes `drain` health (times its note multiplier) while the health
+    // is above drainFloor (times it too); drainAlways: whatever the health
+    // (Opponent Health Drain in practice). Negative gives health.
+    double drain = 0, drainFloor = 0.1;
+    bool drainAlways = false;
 };
 
 class Session {
@@ -98,7 +107,14 @@ public:
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
     // Each player/opponent hit counts this many notes (JS Engine "Change Note Multiplier").
     void setNoteMultiplier(int side, long long m) { mult_[side & 1] = std::max(1LL, m); }
+    long long noteMultiplier(int side) const { return mult_[side & 1]; }
     void setPractice(bool b) { cfg_.practice = b; }
+    // The opponent's drain, when its character changes (Change Character).
+    void setDrain(double perHit, double floor, bool always) {
+        cfg_.drain = perHit;
+        cfg_.drainFloor = floor;
+        cfg_.drainAlways = always;
+    }
     bool botplay() const { return cfg_.botplay; }
     bool keyHeld(int lane) const { return held_[lane]; }
 
@@ -111,7 +127,8 @@ public:
     Count combo, maxCombo, misses;
     std::array<Count, kRatingCount> counts{};
     Count opponentHits;
-    double health = 1.0;  // 0..2
+    double health = 1.0;     // 0..maxHealth
+    double maxHealth = 2.0;  // JS Engine's changeMaxHealth: health can go past Psych's 2
     void setHealth(double v) { health = 0; addHealth(v); }
     bool dead = false;
     Count judged() const;

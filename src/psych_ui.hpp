@@ -8,6 +8,7 @@
 // the game's own look.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -45,7 +46,11 @@ public:
     // Where else a note skin may be: every installed mod's folders.
     void setSkinRoots(std::vector<std::string> roots) { skinRoots_ = std::move(roots); }
     void setPalette(const uint32_t colors[4][3]);
+    // The note colours in use: direction dir's main colour (k 0), highlight (1) and outline (2), 0xRRGGBB.
+    uint32_t paletteColor(int dir, int k) const { return palette_[dir & 3][std::clamp(k, 0, 2)]; }
     bool active() const { return active_; }
+    // The note skin in use is a colour template (Psych 0.7's noteSkins/): its notes show the note colours.
+    bool colourTemplate() const { return active_ && template_; }
     // Changes whenever the notes may look different (loaded, skin, colours,
     // smoothing): pictures of notes made before are out of date.
     uint32_t generation() const { return generation_; }
@@ -75,7 +80,8 @@ public:
     double confirmSeconds(int dir) const;
     // state: 0 idle, 1 pressed, 2 hit; t: seconds since the hit (its animation's frame).
     bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u) const;
-    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u) const;
+    // cap false: a piece of a hold, its body alone (the Rainbow preset's holds change colour along them).
+    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true) const;
     bool rating(int which, Vector2 c, float scale, float alpha) const;  // 0 sick .. 3 shit
     bool combo(long long value, Vector2 c, float scale, float alpha) const;
     // The rating and digit pictures with their top-left corner at (x, y), as

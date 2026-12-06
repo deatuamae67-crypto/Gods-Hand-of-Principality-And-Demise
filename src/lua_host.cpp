@@ -287,9 +287,23 @@ int l_setPropertyFromGroup(lua_State* L) {
     const std::string group = str(L, 1);
     const int index = int(num(L, 2));
     const std::string field = str(L, 3);
-    const Value v = toValue(L, 4);
-    if (isNoteGroup(group)) G(L).noteSet(group, index, field, v);
-    else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(field, v);
+    auto set = [&](const std::string& f, const Value& v) {
+        if (isNoteGroup(group)) G(L).noteSet(group, index, f, v);
+        else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(f, v);
+    };
+    if (lua_type(L, 4) == LUA_TTABLE) {
+        // A table (Psych 0.7's noteSplashData, rgbShader...): each of its named fields.
+        lua_pushnil(L);
+        while (lua_next(L, 4) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                const Value v = toValue(L, -1);
+                if (!std::holds_alternative<std::monostate>(v)) set(field + "." + lua_tostring(L, -2), v);
+            }
+            lua_pop(L, 1);
+        }
+        return 0;
+    }
+    set(field, toValue(L, 4));
     return 0;
 }
 
@@ -1125,6 +1139,9 @@ int setGameNum(lua_State* L, const char* path, double v) { G(L).setGameProp(path
 int l_setHealth(lua_State* L) { return setGameNum(L, "health", num(L, 1)); }
 int l_addHealth(lua_State* L) { return setGameNum(L, "health", gameNum(L, "health") + num(L, 1)); }
 int l_getHealth(lua_State* L) { return retNum(L, gameNum(L, "health")); }
+// JS Engine: the health bar's top (2 in Psych); health can go up to it.
+int l_changeMaxHealth(lua_State* L) { return setGameNum(L, "maxHealth", num(L, 1)); }
+int l_getMaxHealth(lua_State* L) { return retNum(L, gameNum(L, "maxHealth")); }
 // Psych's addScore, setScore, addMisses... set the value and call RecalculateRating.
 int setStat(lua_State* L, const char* path, double v) {
     G(L).setGameProp(path, v);
@@ -1908,7 +1925,6 @@ int l_gamepadAnalogY(lua_State* L) { return retNum(L, G(L).gamepadAxis(int(num(L
 
 int l_addCombo(lua_State* L) { return setGameNum(L, "combo", gameNum(L, "combo") + num(L, 1)); }
 int l_getPlaybackSpeed(lua_State* L) { return retNum(L, gameNum(L, "playbackRate")); }
-int l_getMaxHealth(lua_State* L) { return retNum(L, 2); }
 int l_playsAsBF(lua_State* L) {
     Value v;
     return retBool(L, !(G(L).getGameProp("opponentChart", v) && scene::toBool(v)));
@@ -2344,6 +2360,7 @@ const Fn kFunctions[] = {
     {"keyboardReleased", l_keyboardReleased}, {"mouseClicked", l_mouseClicked}, {"mousePressed", l_mousePressed},
     {"mouseReleased", l_mouseReleased}, {"getMouseX", l_getMouseX}, {"getMouseY", l_getMouseY},
     {"setHealth", l_setHealth}, {"addHealth", l_addHealth}, {"getHealth", l_getHealth},
+    {"changeMaxHealth", l_changeMaxHealth}, {"getMaxHealth", l_getMaxHealth},
     {"addScore", l_addScore}, {"setScore", l_setScore}, {"getScore", l_getScore},
     {"addMisses", l_addMisses}, {"setMisses", l_setMisses}, {"getMisses", l_getMisses},
     {"addHits", l_addHits}, {"setHits", l_setHits}, {"getHits", l_getHits},
@@ -2387,8 +2404,8 @@ const Fn kFunctions[] = {
     {"anyGamepadPressed", l_anyGamepadPressed}, {"anyGamepadJustPressed", l_anyGamepadJustPressed},
     {"anyGamepadReleased", l_anyGamepadReleased}, {"gamepadAnalogX", l_gamepadAnalogX}, {"gamepadAnalogY", l_gamepadAnalogY},
     {"addCombo", l_addCombo}, {"addNPS", l_stubNil}, {"getPlaybackSpeed", l_getPlaybackSpeed},
-    {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil}, {"getMaxHealth", l_getMaxHealth},
-    {"changeMaxHealth", l_stubNil}, {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
+    {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil},
+    {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
     {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},

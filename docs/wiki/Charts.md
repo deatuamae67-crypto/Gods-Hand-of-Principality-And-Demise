@@ -7,7 +7,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | Format | Files |
 |---|---|
 | Psych Engine 0.4 to 0.7.3, JS Engine, Kade, the base game | `data/<song>/<song>-<difficulty>.json` (a `song` object with `notes` sections), `events.json` beside it; JS Engine's compressed JSON (its Save Compressed: no spaces or line breaks) too |
-| Psych Engine 1.0 | the same, with `"format": "psych_v1"` |
+| Psych Engine 1.0 | the same, with `"format": "psych_v1"`; the song's `splashSkin` (its note splashes, [Mods: note splashes](Mods.md#note-splashes)) and `disableNoteRGB` are read from both |
 | V-Slice (FNF 0.3+) | `<song>-chart.json` with `<song>-metadata.json` |
 | PulseForge | an exported `chart.json`, editor projects (`.pfchart.json`) and their autosaves |
 | FL Studio (SNIFF) | `.flp` and `.fsc` projects in a mod: one difficulty per pattern; or dropped on the chart editor, several at once making one chart. MIDI files (SNIFF's own input, and what FL Studio Mobile's `.flm` songs export) the same way. A whole project, every note through its playlist: `song.flp#playlist` (below) |
@@ -41,7 +41,7 @@ A `.ghc` file holds a Psych chart in a fraction of its JSON size and loads faste
 - **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) added a table of counts of any size for count charts' cells, and version 5 (2.4.1) a count that repeats the one before as one byte. **Version 6** (2.5.0) has version 5's layout, but what it holds is **notes listed one by one**: a note's stack byte (up to 255) or its number in the table (any size) is how many times that note comes, one after another — each one a note of the chart, never a note worth more (see [compressed spam](#compressed-spam)). Versions 4 and 5 held count charts' cells and are read as compressed spam. A chart with no run past 255 is still written as version 3, which every version of the game reads; versions 1 to 5 still open.
 - **How much smaller**: a spam chart of 3.42 million notes went from 201.1 MB of JSON to 2.4 MB (84.6× smaller, converted in 0.31 s) and loads in 150 ms instead of 240 ms. A small chart of 1,400 notes went from 34.5 KB to 2.6 KB (13.4× smaller).
 - **Making one**:
-  - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them. Each line shows how much smaller its file got.
+  - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them, from any format the game reads (see [the chart converter](Editors.md#chart-converter)). Each line shows how much smaller its file got.
   - the chart editor's Song tab, **Save as**: *Psych JSON*, *Binary .ghc* or *Both*. The `.ghc` is written straight from the notes, without writing the JSON first, so a chart too big to keep as JSON can be edited and saved as `.ghc` alone. A chart opens with the choice that matches its files (a `.ghc` alone saves as `.ghc`). Saving as Psych JSON while a `.ghc` is beside it moves the old `.ghc` aside (to `.ghc.bak`, or deletes it when the original is already kept there), because the game would otherwise go on playing the old one.
 - **Which file plays**: a `.ghc` alone is a chart like any JSON. When a song has both `<chart>.json` and `<chart>.ghc`, Freeplay lists the song once and plays the `.ghc`. Keep the JSON if other engines should still read the song; they do not know `.ghc`.
 
@@ -179,9 +179,11 @@ AutoChart's charts are saved only as **`.ghac`** (a `.ghn` with its own magic), 
 Options → INTERFACE → **JSON merging** puts **JSON MERGING** on the main menu: a chart split into parts (as players do to get past JS Engine's 16-million-note limit) merged back into one, with no limit on its notes.
 
 - **Picking the parts**: the system's file manager opens to pick them all at once (Windows' dialog, osascript on macOS, zenity or kdialog on Linux, the document picker on Android). The screen lists each part's notes, sections and time span, in name order (`song-1`, `song-2`, ..., `song-10`); SHIFT+UP/DOWN, the buttons or dragging reorder them.
+- **Any format** (2.7.0): the parts can be Psych's JSON, `.ghc`, `.ghb`, `.ghn`, `.thr`, the iutk engine's `.bin` or `.raid` - mixed as they come - with no JSON made from them first. `F` takes every chart in `<game folder>/merge/`.
+- **The format written** (**FORMAT**, `X`): Psych's **JSON** (every engine reads it), **`.ghc`** (loads fastest), **`.ghb`** (the smallest), **`.ghn`**, **`.thr`** or the iutk engine's **`.bin`**. God's Hand's formats are made straight from the parts, with no JSON in between: a fraction of the time and the size. The merged chart is named after the first part without its number (`bopeebo-hard-2` → `bopeebo-hard`), beside it, never over a file or beside a chart of that name in another format (then `-merged`).
 - **Two shapes of split chart**, found by themselves or chosen: **overlay** (each part is the whole song with some of its notes) and **append** (each part goes on after the one before; parts whose notes start again from 0 are moved after the others, with a BPM change where a part's tempo differs).
-- **MERGE JSON** shows its progress and can be stopped. The chart is written as it is made, a big part's notes waiting in a temporary file, so any number of notes merges in the memory of one part. Events are kept once, Psych 1.0 charts stay Psych 1.0, and an existing file is never written over.
-- From the command line: `godshand --merge <out.json> <part> ... [--merge-mode auto|overlay|append]`.
+- **MERGE** shows its progress and can be stopped. The chart is written as it is made, a big part's notes waiting in a temporary file, so any number of notes merges in the memory of one part. Events are kept once, Psych 1.0 charts stay Psych 1.0, and an existing file is never written over.
+- From the command line: `godshand --merge <out> <part> ... [--merge-mode auto|overlay|append]`, the format by `<out>`'s extension.
 
 ## Events
 
