@@ -75,7 +75,7 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 |---|---|---|
 | Language | The game's language. Auto: the device's own (English when the game does not speak it). | Auto (device), English, Português, Español, Français, Deutsch, Italiano |
 | Note counter | Notes hit so far, under the score: your side only, or both sides added up. | Off, Your side, Both sides |
-| Note totals | With the note counter: the chart's total after the notes hit ("Notes 8 / 425"). OFF: the count alone, shorter on charts of millions of notes. | on / off |
+| Note totals | With the note counter and in Showcase Mode's green screen: the chart's total after the notes hit ("Notes 8 / 425"). OFF: the count alone, shorter on charts of millions of notes. | on / off |
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |

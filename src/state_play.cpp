@@ -1797,13 +1797,17 @@ void PlayState::drawShowcase() {
     }
     if (greenScreen_) {
         const Count& mine = session_.judged();
-        std::string t = "Notes Hit: " + fmtThousands(mine) + " / " + fmtThousands(session_.totalPlayerNotes);
+        // Options > Note totals (issue #70): "/ the chart's total" after each count, or not.
+        const bool totals = s.noteTotals;
+        std::string t = "Notes Hit: " + fmtThousands(mine);
+        if (totals) t += " / " + fmtThousands(session_.totalPlayerNotes);
         if (showcase_ == kShowcaseJsV1)
             t += "\nNPS (Max): " + fmtThousands(nps_) + " (" + fmtThousands(maxNps_) + ")\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits) +
                  "\nOpponent NPS (Max): " + fmtThousands(npsOpp_) + " (" + fmtThousands(maxNpsOpp_) + ")";
         else
             t += "\nNPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_) + "\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits) +
-                 " / " + fmtThousands(session_.totalOpponentNotes) + "\nOpponent NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_);
+                 (totals ? " / " + fmtThousands(session_.totalOpponentNotes) : std::string()) + "\nOpponent NPS: " + fmtThousands(npsOpp_) + "/" +
+                 fmtThousands(maxNpsOpp_);
         t += "\nTotal Note Hits: " + fmtThousands(mine + session_.opponentHits) + "\nVideo Speedup: " +
              TextFormat("%.15g", 1.0 / std::max(0.01, rate_)) + "x";
         const float lh = vcr ? ui.lineHeight(42) : 40.0f;

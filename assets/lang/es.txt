@@ -761,7 +761,7 @@ Note multipliers OFF: no multiplier events, compressed spam counted note by note
   Enable note colors	  Activar colores de las notas
 JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - Psych's, not those of Note colors... - and no note color preset.	El Enable Note Colors de JS Engine. DESACTIVADO: las notas conservan los colores de su propia skin - los de Psych, no los de Colores de las notas... - y sin preajuste de colores.
   Note totals	  Totales de notas
-With the note counter: the chart's total after the notes hit ("/ 12,345"). OFF: the count alone.	Con el contador de notas: el total del chart después de las notas acertadas ("/ 12,345"). DESACTIVADO: solo la cuenta.
+With the note counter and Showcase Mode: the chart's total after the notes hit ("/ 12,345"). OFF: the count alone.	Con el contador de notas y el Showcase Mode: el total del chart después de las notas acertadas ("/ 12,345"). DESACTIVADO: solo la cuenta.
 SECTION -	SECCIÓN -
 SECTION +	SECCIÓN +
 ZOOM -	ZOOM -
