@@ -52,12 +52,20 @@ public:
     bool right() const { return nav_[3]; }
     bool accept() const;
     bool back() const;
+    // Screens whose letters are shortcuts (SNIFF, AutoChart): the arrows and
+    // the gamepad alone - not W/A/S/D - and ENTER without SPACE.
+    bool arrowUp() const { return arrow_[0]; }
+    bool arrowDown() const { return arrow_[1]; }
+    bool arrowLeft() const { return arrow_[2]; }
+    bool arrowRight() const { return arrow_[3]; }
+    bool enter() const;
 
 private:
     std::vector<InputEvent> pending_, frame_;
     bool down_[kMaxCodes] = {};
     bool virt_[kMaxCodes] = {};  // held by an on-screen button
     bool nav_[4] = {};
+    bool arrow_[4] = {};  // nav_ from the arrows and the gamepad (not the letters)
     unsigned char mousePend_[3] = {}, mouse_[3] = {};
     float wheelPend_ = 0, wheel_ = 0;
     std::u32string charsPend_, chars_;

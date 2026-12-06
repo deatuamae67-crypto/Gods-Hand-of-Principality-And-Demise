@@ -57,16 +57,23 @@ uint32_t quantColor(int quant) {
     }
 }
 
-uint32_t of(int preset, int side, int lane, double beat, double toleranceBeats, uint32_t singerColor) {
+double rainbowTurns(double ms, double beat, double cycleSeconds) {
+    return cycleSeconds > 0 ? ms / (cycleSeconds * 1000.0) : beat;
+}
+
+uint32_t of(int preset, int side, int lane, double beat, double toleranceBeats, uint32_t singerColor, double rainbowTurns) {
     switch (preset) {
         case kCharacter: return singerColor & 0xFFFFFFu;
         case kQuant: return quantColor(quantOf(beat, toleranceBeats));
         case kGrayscale: return 0xB4B4BE;
         case kRainbow: {
-            // A quarter turn a beat, lanes a little apart; in 15 degree steps,
-            // so notes close together share a colour (and a drawing).
-            const double hue = std::floor((beat * 90.0 + lane * 40.0 + side * 20.0) / 15.0) * 15.0;
-            return hueColor(hue);
+            // As JS Engine: every note at one time has one hue, from red round
+            // and back once a turn; in 15 degree steps, so notes close
+            // together share a colour (and a drawing).
+            (void)side;
+            (void)lane;
+            const double turn = rainbowTurns - std::floor(rainbowTurns);
+            return hueColor(std::floor(turn * 360.0 / 15.0 + 1e-9) * 15.0);
         }
         default: return kOwn;
     }

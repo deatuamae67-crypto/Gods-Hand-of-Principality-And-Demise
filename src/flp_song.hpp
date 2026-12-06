@@ -23,6 +23,7 @@
 // notes as it has (time, side, lane) cells. Reads FL Studio 20 to 26.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,9 +35,31 @@ namespace gh {
 
 struct FlpSongOptions {
     std::vector<int> playerChannels, opponentChannels;  // empty: by instrument, as above
+    // The SNIFF screen's channel rack: channels left out, channels whose
+    // every note takes its alt animation, and channels read with SNIFF's keys
+    // (C3-D#3 the player's lanes, C4-D#4 the opponent's; their other keys -
+    // the camera and alt marks - left out, the camera going to the side with
+    // more notes in each section).
+    std::vector<int> offChannels, altChannels, keyChannels;
+    bool altByName = true;  // false: only altChannels (and portamento notes) take the alt animation
     // The song's tempo, as SNIFF asks for it: a project often keeps FL Studio's
     // own 120 while its song runs at another (0: the project's tempo).
     double bpm = 0;
+    // The song's tempo with its changes (the SNIFF screen's tempo lane: each
+    // at its time under the ones before it, as Chart::tempo keeps them); the
+    // first BPM given here is the song's (bpm's). Empty: bpm alone.
+    std::vector<TempoPoint> tempo;
+    // Set from another thread: the conversion stops ("stopped") as soon as it sees it.
+    const std::atomic<bool>* stop = nullptr;
+};
+
+// A channel of the rack with notes, as the conversion gave it a side.
+struct FlpSongChannel {
+    int index = 0;
+    std::string name;
+    uint8_t side = 1;       // 0 the opponent's, 1 the player's
+    bool alt = false;       // an "(Alt)" channel
+    uint64_t records = 0;   // its note records in the patterns (saturating)
 };
 
 struct FlpSongStats {
@@ -51,6 +74,7 @@ struct FlpSongStats {
     uint64_t cells = 0;         // (time, side, lane, hold, alt) cells of the chart
     Count notes, player, opponent;
     std::vector<std::string> channels;  // the rack: "name (player)", ...
+    std::vector<FlpSongChannel> rack;   // the same, for the SNIFF screen
 };
 
 // progress: 0..1 through the file (may be empty).

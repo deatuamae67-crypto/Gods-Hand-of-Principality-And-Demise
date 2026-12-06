@@ -68,6 +68,14 @@ struct Settings {
     // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
     // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
     int notePreset = 0;
+    // Rainbow's shift speed (issue #57, JS Engine's "Rainbow Note Shift
+    // Speed"): the seconds the hue takes to go once round, 0 to 100; 0: once a beat.
+    float rainbowTime = 5.0f;
+    // How receptors light up on the opponent's and the bot's hits (issue #54,
+    // JS Engine's "Strum Light Up Style"): 0 BPM-Based (1.25 steps of the
+    // song's tempo, as Psych), 1 Full-Anim (the whole hit animation, however
+    // fast the song).
+    int strumLitStyle = 0;
     std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
@@ -79,6 +87,7 @@ struct Settings {
     bool autoChart = false;     // AUTOCHART on the main menu (issue #36: shown only when turned on)
     bool autoChartTrained = true;  // AutoChart charts with what it learned from the mods' charts (when it was trained)
     bool jsonMerging = false;   // JSON MERGING on the main menu (the same)
+    bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
     bool scoreZoom = true;      // the score line grows a little on each note you hit

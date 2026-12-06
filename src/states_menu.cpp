@@ -276,12 +276,13 @@ private:
 
 // -------------------------------------------------------------- Main menu --
 
-// RENDER MODE and AUTOCHART open the song list for recording a video or
-// for playing a chart made from the song's audio. AUTOCHART and JSON MERGING
-// are there only when they are turned on in Options. UPDATE appears when a
-// newer version is downloaded (Options: Auto-update), MOD PACKS when packs
-// you installed changed on the release.
-enum class MainItem { Story, Freeplay, Render, AutoChart, JsonMerge, ModPacks, Update, Options, Credits, Quit };
+// RENDER MODE, AUTOCHART and SNIFF open the song list for recording a video,
+// for playing a chart made from the song's audio, or for making the song's
+// chart from its FL Studio projects and MIDI files as SNIFF does. AUTOCHART
+// and JSON MERGING are there only when they are turned on in Options (SNIFF
+// unless it is turned off). UPDATE appears when a newer version is downloaded
+// (Options: Auto-update), MOD PACKS when packs you installed changed on the release.
+enum class MainItem { Story, Freeplay, Render, AutoChart, Sniff, JsonMerge, ModPacks, Update, Options, Credits, Quit };
 struct MainEntry {
     MainItem id;
     const char* label;
@@ -292,6 +293,7 @@ std::vector<MainEntry> mainItems() {
     std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"}};
     if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
     if (s.autoChart) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});
+    if (s.sniffMenu) v.push_back({MainItem::Sniff, "SNIFF", ""});
     if (s.jsonMerging) v.push_back({MainItem::JsonMerge, "JSON MERGING", ""});
     bool packsChanged;
     {
@@ -308,6 +310,13 @@ std::vector<MainEntry> mainItems() {
 
 class MainMenuState : public State {
 public:
+    // Touchscreens: the arrows, OK and BACK, and EDITORS (issue #56): the
+    // editors' menu, as 7 opens it on a keyboard (Psych's Master Editor Menu).
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.keys = {{"EDITORS", KEY_SEVEN}};
+        return t;
+    }
     void enter() override {
         items_ = mainItems();
         n_ = int(items_.size());
@@ -342,8 +351,10 @@ public:
                     case MainItem::Freeplay:
                     case MainItem::Render:
                     case MainItem::AutoChart:
+                    case MainItem::Sniff:
                         a.songListMode = id == MainItem::Render      ? App::SongListMode::Render
                                          : id == MainItem::AutoChart ? App::SongListMode::AutoChart
+                                         : id == MainItem::Sniff     ? App::SongListMode::Sniff
                                                                      : App::SongListMode::Play;
                         a.change(makeFreeplay());
                         break;
@@ -844,6 +855,13 @@ public:
             a.change(makeAutoChartStudio(list_[size_t(sel)]->id, diffIndex()));
             return;
         }
+        if (in.accept() && n > 0 && sniffMode()) {  // SNIFF: its screen, for this song and difficulty
+            const SongEntry* e = list_[size_t(sel)];
+            remember();
+            sfxPlay(Sfx::Confirm);
+            a.change(makeSniffStudio(e->id, diffsOf(e).empty() ? std::string("Normal") : diffsOf(e)[size_t(diffIndex())]));
+            return;
+        }
         if (in.accept() && n > 0) {
             const SongEntry* e = list_[size_t(sel)];
             if (!diffsOf(e).empty()) {
@@ -916,18 +934,20 @@ public:
             gfx::text(FontId::Ui, count, 766, 32, 20, fade(kIvory, 0.7f), Align::Right, 1.0f);
         }
         if (a.songListMode != App::SongListMode::Play) {
-            const bool render = a.songListMode == App::SongListMode::Render;
+            const bool render = a.songListMode == App::SongListMode::Render, sniff = sniffMode();
             const float by = psych ? 76 : 18;  // under Psych's score box
-            DrawRectangleRounded({830, by, 410, 46}, 0.4f, 8, render ? Color{120, 20, 30, 230} : Color{20, 70, 120, 230});
-            gfx::text(FontId::Title, render ? "RENDER MODE" : "AUTOCHART", 1035, by + 2, 26, WHITE, Align::Center, 2.0f);
+            DrawRectangleRounded({830, by, 410, 46}, 0.4f, 8,
+                                 render ? Color{120, 20, 30, 230} : sniff ? Color{150, 100, 10, 230} : Color{20, 70, 120, 230});
+            gfx::text(FontId::Title, render ? "RENDER MODE" : sniff ? "SNIFF" : "AUTOCHART", 1035, by + 2, 26, WHITE, Align::Center, 2.0f);
             if (!psych)
                 gfx::text(FontId::Ui,
-                          render ? "The song plays by itself and is saved as a video"
-                                 : "A chart made from the song's own audio",
+                          render  ? "The song plays by itself and is saved as a video"
+                          : sniff ? "Its chart from FL Studio projects and MIDI files, as SNIFF makes it"
+                                  : "A chart made from the song's own audio",
                           1035, 640, 18, fade(kIvory, 0.75f), Align::Center);
         }
         if (modsOpen_) drawMods();
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : "ENTER play";
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
         const std::string help = typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
                                  : query_.empty()
                                      ? std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
@@ -957,7 +977,7 @@ private:
         pf::surface(pf::Surface::Freeplay, now, acc);
         const bool render = a.songListMode == App::SongListMode::Render;
         const bool autoc = a.songListMode == App::SongListMode::AutoChart;
-        pf::title(render ? "RENDER MODE" : autoc ? "AUTOCHART" : "FREEPLAY", acc);
+        pf::title(render ? "RENDER MODE" : autoc ? "AUTOCHART" : sniffMode() ? "SNIFF" : "FREEPLAY", acc);
         pf::volume(acc);
         const int n = int(list_.size());
         const std::string diff = n > 0 && !diffsOf(list_[size_t(a.freeplaySel)]).empty()
@@ -979,7 +999,7 @@ private:
         const double now = a.now;
         const pf::Palette p = pf::palette(pf::kFreeplayAccent);
         const int n = int(list_.size());
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : "ENTER play";
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
         if (!a.touchMode)
             pf::hint(typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
                              : std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 editor   M mod packs   R rescan   ESC back");
@@ -1199,6 +1219,8 @@ private:
     }
     // AUTOCHART: every song in the three difficulties AutoChart makes.
     static bool autoMode() { return app().songListMode == App::SongListMode::AutoChart; }
+    // SNIFF: every song, in its own difficulties (the one its chart is made as).
+    static bool sniffMode() { return app().songListMode == App::SongListMode::Sniff; }
     static const std::vector<std::string>& diffsOf(const SongEntry* e) {
         static const std::vector<std::string> kAuto = {"Easy", "Normal", "Hard"};
         return autoMode() ? kAuto : e->diffs;

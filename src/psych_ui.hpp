@@ -70,6 +70,9 @@ public:
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
     Vector2 noteExtent(int dir, float size) const;
+    // How long a receptor's hit animation lasts (its confirm frames at 24 a
+    // second, as Psych plays them); 0 without the Psych interface or frames.
+    double confirmSeconds(int dir) const;
     // state: 0 idle, 1 pressed, 2 hit; t: seconds since the hit (its animation's frame).
     bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u) const;
     bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u) const;

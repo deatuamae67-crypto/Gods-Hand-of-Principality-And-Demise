@@ -499,6 +499,11 @@ Vector2 PsychUi::noteExtent(int dir, float size) const {
     return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
 }
 
+double PsychUi::confirmSeconds(int dir) const {
+    if (!active_ || dir < 0 || dir > 3) return 0;
+    return double(dirFrames_[dir].confirm.size()) / 24.0;
+}
+
 bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb) const {
     if (!active_ || dir < 0 || dir > 3) return false;
     const DirFrames& df = dirFrames_[dir];

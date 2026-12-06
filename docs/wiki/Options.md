@@ -24,6 +24,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Show timing (ms) | Shows how early or late each hit was. | on / off |
 | Opponent notes | OFF hides the opponent's receptors and notes, as Psych's Opponent Notes. | on / off |
 | Opponent strums | Light up the opponent's receptors when they sing. | on / off |
+| Strum light up style | How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song. | BPM-Based (default), Full-Anim |
 | Note splashes | Bursts of light on SICK! hits. | on / off |
 | Extra keys | Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine. | on / off |
 
@@ -79,6 +80,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Menu background blur | Blurs the background of the main menu, Freeplay and the other menus. | on / off |
 | AutoChart | AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu. | on / off |
 | AutoChart training | AutoChart places notes where the charts of your mods put them for sounds like those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the loudest sounds. | on / off |
+| SNIFF | SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio (see [Charts](Charts.md#sniff-on-the-main-menu)). OFF: it is not on the menu. | on (default) / off |
 | JSON merging | JSON MERGING on the main menu: a chart split into parts (as players do to get past JS Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu. | on / off |
 | Auto-update | At start, the game looks on GitHub for a newer version: it downloads it, checks it and installs it the next time the game starts (UPDATE on the main menu restarts it now; on Android, UPDATE opens the new version's download in the browser, to install from there). It also looks for changes in the mod packs you installed: MOD PACKS shows them, to install or remove. Your settings, scores and mods stay. OFF: it never looks. | on / off |
 | Audio visualizer | Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health. | on / off |
@@ -89,8 +91,9 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
-| Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu. | - |
-| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on, as StepMania colours them (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). Grayscale: grey. Rainbow: a hue turning with the beat, lanes a little apart. Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
+| Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu: R (or RESET) puts the note picked back to Psych's colours, T (or RESET ALL) all four; on a touchscreen a tap picks a note and a finger on a bar sets it. | - |
+| Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on, as StepMania colours them (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). Grayscale: grey. Rainbow: a hue turning with the song, every note at one time in one colour, as JS Engine colours them (Rainbow shift speed). Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
+| Rainbow shift speed | With the Rainbow preset: the seconds the colours take to go once round, as JS Engine's Rainbow Note Shift Speed. 0: once a beat. SHIFT: steps of a second. | 0 to 100 s (5 s by default, as JS Engine) |
 | Rating position X | Where the ratings pop up (Psych's Adjust Combo). | -600 to 600 |
 | Rating position Y | - | -400 to 400 |
 | Combo position X | Where the combo digits pop up. | -600 to 600 |

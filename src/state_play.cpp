@@ -787,8 +787,10 @@ uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags
         }
     }
     const double bpm = chart_.bpmAt(noteMs);
+    const double beat = chart_.beatAt(noteMs);
     // On a beat division within 2.5 ms (in beats at the tempo there).
-    return notecolor::of(preset, side, lane, chart_.beatAt(noteMs), bpm > 0 ? 2.5 * bpm / 60000.0 : 0.001, singerRgb);
+    return notecolor::of(preset, side, lane, beat, bpm > 0 ? 2.5 * bpm / 60000.0 : 0.001, singerRgb,
+                         notecolor::rainbowTurns(noteMs, beat, app().settings.rainbowTime));
 }
 
 void PlayState::strumConfirm(int side, int lane) {
@@ -797,9 +799,20 @@ void PlayState::strumConfirm(int side, int lane) {
     confirmAt_[side][lane] = now;
     // A note hit by the player's own key: lit while the key stays down. The
     // opponent's, the bot's and lanes with no key: 1.25 steps of the song's
-    // tempo (Psych: Conductor.stepCrochet * 1.25 / 1000 / playbackRate).
-    if (side == 1 && heldCount_[lane] > 0 && !cfg_.botplay) confirmHeld_[lane] = true;
-    else confirmUntil_[side][lane] = now + chart_.stepMs(songMs_) * 1.25 / 1000.0 / rate_;
+    // tempo (Psych: Conductor.stepCrochet * 1.25 / 1000 / playbackRate) -
+    // or, with Options > Strum light up style on Full-Anim (issue #54, as JS
+    // Engine's), at least until the hit animation has played through, however
+    // fast the song.
+    if (side == 1 && heldCount_[lane] > 0 && !cfg_.botplay) {
+        confirmHeld_[lane] = true;
+        return;
+    }
+    double lit = chart_.stepMs(songMs_) * 1.25 / 1000.0 / rate_;
+    if (app().settings.strumLitStyle == 1) {
+        const double anim = psychUi().confirmSeconds(gfx::laneDir(chart_.keysOf(side), lane));
+        lit = std::max(lit, anim > 0 ? anim : 1.0 / 6.0);  // God's Hand's own look: its flash (confirmGlow)
+    }
+    confirmUntil_[side][lane] = now + lit;
 }
 
 float PlayState::confirmGlow(int side, int lane, double* since) const {
@@ -1279,13 +1292,16 @@ void PlayState::finish() {
     r.replay = replaying_;
     r.rate = rate_;
     r.color = entry_->color;
-    const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && rate_ >= 1.0;
+    // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
+    // not the song's: no score and no replay under the song's difficulty.
+    const bool ownChart = !req_.chartFile.empty();
+    const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : ""),
                                                 req_.diff), e);
     }
-    if (!replaying_ && !cfg_.botplay && !record_.events.empty()) {
+    if (!replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;

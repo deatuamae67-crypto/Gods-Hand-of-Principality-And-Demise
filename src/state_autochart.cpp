@@ -198,19 +198,20 @@ public:
         if (loading_.load()) return;
         if (in.pressed(KEY_SPACE)) togglePlay();
         if (in.pressed(KEY_G)) generate();
-        if (in.accept()) playChart();
+        // Its letters are shortcuts: the arrows alone move, ENTER alone plays (SPACE listens).
+        if (in.enter()) playChart();
         if (in.pressed(KEY_S)) save();
         if (in.pressed(KEY_T)) train();
-        if (in.left()) {
+        if (in.arrowLeft()) {
             diff_ = (diff_ + 3) % 4;
             generate();
         }
-        if (in.right()) {
+        if (in.arrowRight()) {
             diff_ = (diff_ + 1) % 4;
             generate();
         }
-        if (in.up()) sel_ = std::max(0, sel_ - 1);
-        if (in.down()) sel_ = std::min(int(tracks_.size()) - 1, sel_ + 1);
+        if (in.arrowUp()) sel_ = std::max(0, sel_ - 1);
+        if (in.arrowDown()) sel_ = std::min(int(tracks_.size()) - 1, sel_ + 1);
         if (in.pressed(KEY_A)) addAudio();
         if (in.pressed(KEY_F)) addFlp();
         playlistMouse();
@@ -272,6 +273,7 @@ private:
         ui_.click = a.input.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()));
         ui_.rclick = a.input.mousePressed(MOUSE_BUTTON_RIGHT);
         ui_.wheel = a.input.wheel();
+        ui_.used = false;  // what a button did is the frame's own
     }
     void runActions() {
         std::vector<std::function<void()>> act;
@@ -568,7 +570,7 @@ private:
         if (p.bpm > 0 && tempo_.empty()) tempo_ = {{0, p.bpm, 0}};
         else if (p.bpm > 0 && tempo_.size() == 1) tempo_[0] = {0, p.bpm, 0};  // the project's tempo, from its start
         status_ = added ? std::to_string(added) + " channels of " + textOf(pathOf(path).filename()) + " added (" +
-                              std::to_string(int(p.bpm)) + " BPM" + (p.playlist.empty() ? "" : ", as its playlist places them") + ")."
+                              std::to_string(int(p.bpm)) + " BPM" + (p.arranged() ? ", as its playlist places them" : "") + ")."
                         : "No notes in that project's channels.";
     }
 

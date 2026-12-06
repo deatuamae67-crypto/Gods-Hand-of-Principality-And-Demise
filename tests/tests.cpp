@@ -697,12 +697,18 @@ static void testNoteColors() {
     CHECK(nc::quantOf(0.37, 0.002) == 0 && nc::quantOf(0.37, tol) == 32 && nc::quantOf(3.004, tol) == 4 && nc::quantOf(5.999, tol) == 4);
     CHECK(nc::quantColor(4) == 0xF23B3B && nc::quantColor(8) == 0x3B6BF2 && nc::quantColor(16) == 0xF2D43B && nc::quantColor(0) == 0x9C9CA8);
     // Normal keeps the notes' own colours; the others give one.
-    CHECK(nc::of(nc::kNormal, 1, 0, 1.0, tol, 0x123456) == nc::kOwn);
-    CHECK(nc::of(nc::kCharacter, 0, 2, 1.0, tol, 0xAF66CE) == 0xAF66CE && nc::of(nc::kCharacter, 1, 0, 7.3, tol, 0x31B0D1) == 0x31B0D1);
-    CHECK(nc::of(nc::kQuant, 1, 3, 4.5, tol, 0) == nc::quantColor(8) && nc::of(nc::kGrayscale, 0, 1, 2.2, tol, 0) == 0xB4B4BE);
-    // Rainbow: the hue turns with the beat, in 15 degree steps (one per frame of notes close together).
-    const uint32_t r0 = nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0), r1 = nc::of(nc::kRainbow, 0, 0, 1.0, tol, 0), r0b = nc::of(nc::kRainbow, 0, 0, 0.05, tol, 0);
-    CHECK(r0 == 0xFF0000 && r1 != r0 && r0b == r0 && r1 <= 0xFFFFFF && nc::of(nc::kRainbow, 1, 0, 0.0, tol, 0) != r0);  // the player's side a little apart
+    CHECK(nc::of(nc::kNormal, 1, 0, 1.0, tol, 0x123456, 0) == nc::kOwn);
+    CHECK(nc::of(nc::kCharacter, 0, 2, 1.0, tol, 0xAF66CE, 0) == 0xAF66CE && nc::of(nc::kCharacter, 1, 0, 7.3, tol, 0x31B0D1, 0) == 0x31B0D1);
+    CHECK(nc::of(nc::kQuant, 1, 3, 4.5, tol, 0, 0) == nc::quantColor(8) && nc::of(nc::kGrayscale, 0, 1, 2.2, tol, 0, 0) == 0xB4B4BE);
+    // Rainbow (issue #57, as JS Engine): once round every Rainbow shift speed
+    // seconds (hue = time / rainbowTime * 360), or once a beat at 0.
+    CHECK(nc::rainbowTurns(2500, 4.0, 5.0) == 0.5 && nc::rainbowTurns(2500, 4.25, 0) == 4.25 && nc::rainbowTurns(150000, 0, 100) == 1.5);
+    // One hue for every note at one time, whatever its side and lane; in 15
+    // degree steps (one drawing for notes close together).
+    const uint32_t r0 = nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0, 0.0);
+    CHECK(r0 == 0xFF0000 && nc::of(nc::kRainbow, 1, 3, 9.0, tol, 0, 0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 2, 7.0, tol, 0, 3.0) == r0);
+    CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, tol, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, tol, 0, 0.02) == r0);
+    CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, tol, 0, 0.0) == r0);
 }
 
 // Note counts of any size (issue #36): exact, with no top, never wrapping around.

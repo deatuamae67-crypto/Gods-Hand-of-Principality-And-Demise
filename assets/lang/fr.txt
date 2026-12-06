@@ -135,7 +135,7 @@ Note skin...	Skin des notes...
 The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	Le skin des notes de l'interface de Psych, avec ses notes visibles : Default et les images noteSkins/ de ta copie de Psych et de chaque mod installé.
 Note colors...	Couleurs des notes...
 Note color preset	Préréglage des couleurs des notes
-How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the beat. Psych note skins with fixed colours keep them.	Comment les notes sont colorées dans les chansons ; les récepteurs et les éclaboussures s'allument de la couleur de la note touchée. Normal : les couleurs de chaque direction (Couleurs des notes...). Par personnage : la couleur de la barre de vie du personnage qui chante. Par quantification : la division du temps où tombe la note (1/4 rouge, 1/8 bleu, 1/12 violet, 1/16 jaune...). Niveaux de gris : gris. Arc-en-ciel : une teinte qui tourne avec le temps. Les skins Psych aux couleurs fixes les gardent.
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.	Comment les notes sont colorées dans les chansons ; les récepteurs et les éclaboussures s'allument de la couleur de la note touchée. Normal : les couleurs de chaque direction (Couleurs des notes...). Par personnage : la couleur de la barre de vie du personnage qui chante. Par quantification : la division du temps où tombe la note (1/4 rouge, 1/8 bleu, 1/12 violet, 1/16 jaune...). Niveaux de gris : gris. Arc-en-ciel : une teinte qui tourne avec la chanson (Vitesse de l'arc-en-ciel). Les skins Psych aux couleurs fixes les gardent.
 Char-Based	Par personnage
 Quant-Based	Par quantification
 Grayscale	Niveaux de gris
@@ -214,7 +214,7 @@ Highlight	Reflet
 Outline	Contour
 Hue	Teinte
 Brightness	Luminosité
-Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back	Q/E ou clic : note   HAUT/BAS : barre   GAUCHE/DROITE changer (SHIFT plus vite)   R réinitialiser   ÉCHAP revenir
+Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back	Q/E ou clic : note   HAUT/BAS : barre   GAUCHE/DROITE changer (SHIFT plus vite)   R réinitialiser   T tout réinitialiser   ÉCHAP revenir
 PSYCH UI: ON	INTERFACE PSYCH : ACTIVÉE
 PSYCH UI: OFF	INTERFACE PSYCH : DÉSACTIVÉE
 NOTE SKIN	SKIN DES NOTES
@@ -673,3 +673,63 @@ A JSON writes each of its 	Un JSON écrit chacune de ses
  notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notes en texte : enregistre en .ghc ou .ghn (onglet Song), qui en gardent n'importe quel nombre
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (des notes qui valent plus d'une) : il s'enregistre en .bin d'iutk, son propre format
 The notes were saved, but not the events: events.json could not be written: 	Les notes ont été enregistrées, mais pas les événements : impossible d'écrire events.json : 
+Strum light up style	Style d'allumage des strums
+How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.	Comment les récepteurs s'allument quand l'adversaire ou le bot touche une note, comme le Strum Light Up Style de JS Engine. Selon le BPM : pendant un pas et quart du tempo de la chanson, comme dans Psych (une chanson rapide ne montre que le début de l'animation). Animation complète : toute l'animation de touche se joue, aussi rapide que soit la chanson.
+BPM-Based	Selon le BPM
+Full-Anim	Animation complète
+  Rainbow shift speed	  Vitesse de l'arc-en-ciel
+With the Rainbow preset: the seconds the colours take to go once round (JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.	Avec le préréglage Arc-en-ciel : les secondes que mettent les couleurs à faire un tour (le Rainbow Note Shift Speed de JS Engine). 0 : un tour par temps. Maintiens MAJ pour des pas d'une seconde.
+A beat	Un temps
+DIFFICULTY	DIFFICULTÉ
+PATTERN	MOTIF
+FILE BPM	BPM ORIG.
+SPEED	VITESSE
+CHANNEL RACK	RACK DE CANAUX
+role / alt	rôle / alt
+No files: add an FL Studio project or a MIDI file (F).	Aucun fichier : ajoute un projet FL Studio ou un fichier MIDI (F).
+SOUND (to listen to)	SON (à écouter)
+reading it: %d%%	lecture : %d%%
+its channels come with its first reading	ses canaux arrivent avec la première lecture
+PLAYER	JOUEUR
+OPPONENT	ADVERSAIRE
+SNIFF KEYS	TOUCHES SNIFF
+(a project this big shows its notes in the chart only)	(un projet aussi gros ne montre ses notes que dans le chart)
+opponent	adversaire
+player	joueur
+camera: top band	caméra : bande du haut
+SAVE (S)	SAUVER (S)
+EDIT (E)	ÉDITER (E)
+FILES: AUTO	FICHIERS : AUTO
+FILES: OVERLAID	FICHIERS : SUPERPOSÉS
+FILES: IN A ROW	FICHIERS : À LA SUITE
+Reading the project: %d%%	Lecture du projet : %d%%
+Making the chart...	Création du chart...
+No FL Studio project or MIDI file beside this song: add one (F).	Aucun projet FL Studio ni fichier MIDI à côté de cette chanson : ajoutes-en un (F).
+Reading the song's sounds and FL Studio files...	Lecture des sons de la chanson et des fichiers FL Studio...
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   ESC back	HAUT/BAS canal   GAUCHE/DROITE rôle   X alt   P motif   D difficulté   F ajouter des fichiers   ESPACE écouter   ENTRÉE jouer   S sauver   E éditer   ÉCHAP revenir
+A project this big is read whole: the whole song.	Un projet aussi gros se lit en entier : toute la chanson.
+BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Changement de BPM ajouté au début d'une section : la molette dessus le change, un clic droit le retire.
+%s is too big to read with other files: add it alone.	%s est trop gros pour être lu avec d'autres fichiers : ajoute-le seul.
+Choose FL Studio projects or MIDI files	Choisis des projets FL Studio ou des fichiers MIDI
+A project too big to keep in memory is read alone: remove the other files first (DEL).	Un projet trop gros pour la mémoire se lit seul : retire d'abord les autres fichiers (SUPPR).
+%d file(s) added: give each channel a role.	%d fichier(s) ajouté(s) : donne un rôle à chaque canal.
+%d sound(s) added, to listen to with the chart.	%d son(s) ajouté(s), à écouter avec le chart.
+player notes	notes du joueur
+opponent notes	notes de l'adversaire
+, camera from %d marks	, caméra d'après %d marques
+, files one after another	, fichiers à la suite
+, %d keys off the lanes left out	, %d touches hors des pistes laissées de côté
+Nothing to play yet: give a channel with notes a role.	Rien à jouer pour l'instant : donne un rôle à un canal avec des notes.
+This song has no folder to save in.	Cette chanson n'a pas de dossier où enregistrer.
+Wait for the chart to be made.	Attends que le chart soit fait.
+Nothing to save yet: give a channel with notes a role.	Rien à enregistrer pour l'instant : donne un rôle à un canal avec des notes.
+Saved %s.	Enregistré : %s.
+Saved %s: in the song list as %s.	Enregistré %s : dans la liste des chansons comme %s.
+Saved, but the song list does not list it here: open it from the song list's chart editor (7).	Enregistré, mais la liste des chansons ne l'affiche pas ici : ouvre-le depuis l'éditeur de charts de la liste (7).
+EDIT	ÉDITER
+BACK	RETOUR
+Its chart from FL Studio projects and MIDI files, as SNIFF makes it	Son chart à partir de projets FL Studio et de fichiers MIDI, comme SNIFF le fait
+SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, .ghc or .ghn. OFF: it is not on the menu.	SNIFF dans le menu principal : les projets FL Studio et fichiers MIDI d'une chanson transformés en son chart comme SNIFF les fait, sur un écran disposé comme FL Studio - chaque canal au joueur, à l'adversaire, aux touches propres à SNIFF (C3-D#3 et C4-D#4, avec les marques de caméra et d'alt) ou coupé - enregistré à côté des charts de la chanson en JSON de Psych, .ghc ou .ghn. DÉSACTIVÉ : il n'est pas dans le menu.
+ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTRÉE ouvrir   GAUCHE/DROITE difficulté   F chercher   TAB modificateurs   7 éditeur de charts   M packs de mods   R rechercher   ÉCHAP revenir
+ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTRÉE ouvrir   GAUCHE/DROITE difficulté   F chercher   ÉCHAP vider la recherche   TAB modificateurs   7 éditeur de charts
+ENTER open	ENTRÉE ouvrir

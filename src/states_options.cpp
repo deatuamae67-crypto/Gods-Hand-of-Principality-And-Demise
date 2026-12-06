@@ -105,6 +105,10 @@ public:
             {Row::Bool, "Show timing (ms)", "Shows how early or late each hit was.", &s.showTimings},
             {Row::Bool, "Opponent notes", "OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.", &s.opponentNotes},
             {Row::Bool, "Opponent strums", "Light up the opponent's receptors when they sing.", &s.opponentStrums},
+            {Row::Choice, "Strum light up style", "How receptors light up when the opponent or the bot hits a note, as JS "
+             "Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows "
+             "only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.", nullptr,
+             nullptr, 0, 0, 0, &s.strumLitStyle, {0, 1}, {"BPM-Based", "Full-Anim"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
@@ -180,6 +184,11 @@ public:
             {Row::Bool, "  AutoChart training", "AutoChart places notes where the charts of your mods put them for sounds like "
              "those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the "
              "loudest sounds.", &s.autoChartTrained},
+            {Row::Bool, "SNIFF", "SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as "
+             "SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own "
+             "keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, "
+             ".ghc or .ghn. OFF: it is not on the menu.",
+             &s.sniffMenu},
             {Row::Bool, "JSON merging", "JSON MERGING on the main menu: a chart split into parts (as players do to get past JS "
              "Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu.",
              &s.jsonMerging},
@@ -212,8 +221,11 @@ public:
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
-             "turning with the beat. Psych note skins with fixed colours keep them.", nullptr, nullptr, 0, 0, 0,
+             "turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.", nullptr, nullptr, 0, 0, 0,
              &s.notePreset, {0, 1, 2, 3, 4}, {"Normal", "Char-Based", "Quant-Based", "Grayscale", "Rainbow"}},
+            {Row::Number, "  Rainbow shift speed", "With the Rainbow preset: the seconds the colours take to go once round "
+             "(JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.", nullptr,
+             &s.rainbowTime, 0, 100, 0.1f},
             {Row::Number, "Rating position X", "Where the ratings pop up (Psych's Adjust Combo).", nullptr, &s.comboOffset[0], -600, 600, 1},
             {Row::Number, "Rating position Y", "", nullptr, &s.comboOffset[1], -400, 400, 1},
             {Row::Number, "Combo position X", "Where the combo digits pop up.", nullptr, &s.comboOffset[2], -600, 600, 1},
@@ -259,6 +271,8 @@ public:
             else if (r.label.find("hit window") != std::string::npos)
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "Safe frames") r.fmt = [](float v) { return std::string(TextFormat("%.1f", v)); };
+            else if (r.label == "  Rainbow shift speed")
+                r.fmt = [](float v) { return v <= 0.001f ? std::string(i18n::tr("A beat")) : std::string(TextFormat("%.1f s", v)); };
             else if (r.label.find("position") != std::string::npos)
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
@@ -1108,6 +1122,15 @@ private:
 // when it is on.
 class NoteColorsState : public State {
 public:
+    // Touchscreens (issue #55): RESET for the note picked (R) or for all four
+    // (T), and BACK. A tap on a note picks it, a finger on a bar sets it (the
+    // arrows would cover the colours on the left).
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.pad = false;
+        t.keys = {{"RESET", KEY_R}, {"RESET ALL", KEY_T}, {"BACK", KEY_ESCAPE}};
+        return t;
+    }
     void enter() override {
         const Settings& s = app().settings;
         for (int d = 0; d < 4; ++d)
@@ -1134,10 +1157,16 @@ public:
                               : clampv(v + step * (shift ? 0.1f : 0.02f), 0.0f, 1.0f);
             apply();
         }
-        if (in.pressed(KEY_R)) {  // this direction back to Psych's colours
+        if (in.pressed(KEY_R) || in.pressed(KEY_T)) {  // this direction (T: all four) back to Psych's colours
             const Settings d;
-            for (int k = 0; k < 3; ++k) hsv_[dir_][k] = toHsv(d.noteColors[dir_][k]);
-            apply();
+            const int picked = dir_;
+            for (int dir = 0; dir < 4; ++dir) {
+                if (dir != picked && !in.pressed(KEY_T)) continue;
+                dir_ = dir;
+                for (int k = 0; k < 3; ++k) hsv_[dir][k] = toHsv(d.noteColors[dir][k]);
+                apply();
+            }
+            dir_ = picked;
             sfxPlay(Sfx::Confirm);
         }
         // The mouse: a click on a note picks it; dragging a bar sets it.
@@ -1167,7 +1196,7 @@ public:
             if (forge) pf::sized(t, x, y, size, c, al);
             else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
         };
-        const char* keys = "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back";
+        const char* keys = "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back";
         if (forge) {
             pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
         } else {

@@ -59,9 +59,12 @@ struct FlpProject {
     double bpm = 0;         // 0: not in the file (.fsc scores)
     std::string title;
     int chartChannel = 0;   // the FPC channel (SNIFF's choice), else the first
+    bool chartChannelFpc = false;  // it is an FPC (not just the first channel)
     std::vector<FlpPattern> patterns;
     std::vector<FlpChannel> channels;  // the rack, in order
-    std::vector<FlpClip> playlist;     // empty: the project has no arrangement
+    std::vector<FlpClip> playlist;     // the playlist's pattern clips
+    bool hasPlaylist = false;          // it has a playlist (of audio clips alone, it plays no notes)
+    bool arranged() const { return hasPlaylist || !playlist.empty(); }
 };
 
 // Every note of a channel as the song plays it, times in ticks from the
@@ -73,11 +76,16 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err);
 // A MIDI file (SNIFF's own input, and what FL Studio Mobile exports from its
 // .flm songs) as a project of one pattern: every track's notes, the first tempo.
 // readFlpFile takes either, by what the file holds.
-bool readMidi(std::string_view bytes, FlpProject& out, std::string& err);
+// tracks: each track's MIDI channel apart, a channel of the project named as
+// the track (the SNIFF screen's rack), not every note in one channel.
+bool readMidi(std::string_view bytes, FlpProject& out, std::string& err, bool tracks = false);
 // Where a pattern clip starts in its pattern, in ticks, from its playlist
 // record's bytes 24-27 (whole ticks from FL Studio 20, -1 = none; a float before).
 double flpClipOffset(const unsigned char* p);
-bool readFlpFile(const std::string& path, FlpProject& out, std::string& err);
+bool readFlpFile(const std::string& path, FlpProject& out, std::string& err, bool midiTracks = false);
+// SNIFF's keys: C3-D#3 and C4-D#4 (the lanes), and the marks (F3, F#3, G#3, A3, A#3).
+bool flpChartPitch(uint32_t pitch);
+bool flpMarkPitch(uint32_t pitch);
 
 // The patterns holding chart notes, by number. Strict: nearly all of the
 // pattern's notes (90%) are SNIFF's keys, so a song's melody that happens to

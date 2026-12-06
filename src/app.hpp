@@ -154,7 +154,7 @@ public:
     // remembered menu positions
     int mainSel = 0, freeplaySel = 0, freeplayDiff = 1, storyDiff = 1;
     // What FREEPLAY, RENDER MODE or AUTOCHART on the main menu opened the song list for.
-    enum class SongListMode { Play, Render, AutoChart } songListMode = SongListMode::Play;
+    enum class SongListMode { Play, Render, AutoChart, Sniff } songListMode = SongListMode::Play;
 
     struct Automation {
         bool enabled = false;
@@ -166,6 +166,7 @@ public:
         std::string editorSong, editorExport;  // --editor <song> [diff], --editor-export <file>
         bool mergeGo = false;  // --state json-merge --merge-go: merges the parts in merge/ once they are read
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
+        std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)
         bool studioSave = false;  // --studio-save: it saves the first chart it makes
         // --press "2.5:enter,3:right": keys pressed at those seconds (screenshots of what they open).
         std::vector<std::pair<double, int>> presses;
@@ -322,6 +323,9 @@ std::unique_ptr<State> makeModPacks();
 std::unique_ptr<State> makeJsonMerge();  // Main menu: JSON MERGING (Options turns it on)
 // AUTOCHART: the song list, then this screen for the song picked (issue #36).
 std::unique_ptr<State> makeAutoChartStudio(const std::string& songId, int difficulty);
+// SNIFF: the song list, then this screen for the song picked - its FL Studio
+// projects and MIDI files made into its chart as SNIFF would (sniff.hpp).
+std::unique_ptr<State> makeSniffStudio(const std::string& songId, const std::string& difficulty);
 // Main menu: 7. The editors (state_editors.cpp), as Psych's Master Editor Menu.
 std::unique_ptr<State> makeEditorMenu();
 std::unique_ptr<State> makeCharacterEditor();

@@ -26,6 +26,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "sniff.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
 #include "json_merge.hpp"
@@ -634,6 +635,56 @@ std::string makeFl26Song(bool playlist, bool audioOnly = false, int stepsPerBeat
     return f + ev;
 }
 
+// Two patterns and no playlist: pattern 1 two bars long by its second
+// channel's last note alone (tick 700, the opponent's), pattern 2 a player's
+// note at its start - at 768 ticks, 3200 ms at 150 BPM.
+std::string makeFlpTwoPatterns() {
+    std::string ev;
+    auto le = [](uint32_t v, int n) {
+        std::string r;
+        for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+        return r;
+    };
+    auto array = [&](uint8_t id, const std::string& data) {
+        ev += char(id);
+        size_t n = data.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += data;
+    };
+    auto utf16 = [](const std::string& a) {
+        std::string w;
+        for (char c : a) { w += c; w += char(0); }
+        return w + std::string(2, '\0');
+    };
+    auto note = [&](uint32_t t, uint16_t ch, uint8_t pitch) {
+        std::string r(24, '\0');
+        r.replace(0, 4, le(t, 4));
+        r.replace(6, 2, le(ch, 2));
+        r.replace(8, 4, le(24, 4));
+        r[12] = char(pitch);
+        r[21] = char(100);
+        return r;
+    };
+    array(0xC7, "21.2.3.4004");
+    ev += char(0x9C) + le(150000, 4);  // 150 BPM
+    for (uint16_t ch = 0; ch < 2; ++ch) {
+        ev += char(0x40) + le(ch, 2);
+        array(0xC9, utf16("Sampler"));
+        array(0xCB, utf16(ch ? "Dad" : "Boyfriend"));
+    }
+    ev += char(0x41) + le(1, 2);
+    array(0xE0, note(0, 0, 48) + note(700, 1, 60));
+    ev += char(0x41) + le(2, 2);
+    array(0xE0, note(0, 0, 49));
+    array(0xE1, std::string(16, '\0'));  // the mixer
+    return "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+}
+
 // A whole FL Studio project as one chart (issue #36's song): every note of
 // every channel, through every clip of the playlist, counted.
 void testFlpWholeSong() {
@@ -783,10 +834,31 @@ void testFlpWholeSong() {
         Chart pat;
         SCHECK(flpToChart(p16, 1, pat, err) && !pat.notes.empty() && std::fabs(pat.notes.back().time - 200) < 1e-6);
     }
-    // A playlist of audio clips alone plays no notes: no pattern is played for it.
+    // A playlist of audio clips alone plays no notes: no pattern is played for
+    // it - by the pattern reader too (it has a playlist, of no pattern clips).
     put(base / "audio.flp", makeFl26Song(true, true));
     Chart none;
     SCHECK(!flpSongToChart(str(base / "audio.flp"), none, err) && err == "the playlist plays no notes");
+    {
+        FlpProject ap;
+        SCHECK(readFlp(makeFl26Song(true, true), ap, err) && ap.hasPlaylist && ap.playlist.empty() && ap.arranged() &&
+               flpSongNotes(ap, -1).empty());
+        FlpProject lp;
+        SCHECK(readFlp(makeFl26Song(false), lp, err) && !lp.arranged() && flpSongNotes(lp, -1).size() == 9);
+    }
+    // No playlist: a channel left out changes the chart, never where the
+    // patterns play (pattern 2 stays at 768 ticks though pattern 1's notes
+    // past its first bar are all the channel's).
+    {
+        put(base / "two.flp", makeFlpTwoPatterns());
+        for (bool off : {false, true}) {
+            FlpSongOptions o;
+            if (off) o.offChannels = {1};
+            Chart t;
+            SCHECK(flpSongToChart(str(base / "two.flp"), t, err, o) && t.notes.size() == (off ? 2u : 3u) && !t.notes.empty() &&
+                   std::fabs(t.notes.back().time - 3200) < 1e-6 && t.notes.back().side == 1 && t.notes.back().lane == 1);
+        }
+    }
     // Cut short anywhere - in a note event, a name, the playlist - it is
     // refused, never converted in part.
     {
@@ -2578,9 +2650,274 @@ void testJsonMerge() {
     fs::remove_all(base);
 }
 
+// A MIDI file of named tracks, 96 ticks a beat at 150 BPM: each note
+// (tick, pitch) a sixth of a beat long.
+std::string makeMidiTracks(const std::vector<std::pair<std::string, std::vector<std::pair<uint32_t, uint8_t>>>>& tracks) {
+    auto vlq = [](std::string& o, uint32_t v) {
+        char tmp[5];
+        int k = 0;
+        tmp[k++] = char(v & 0x7F);
+        while (v >>= 7) tmp[k++] = char(0x80 | (v & 0x7F));
+        while (k) o += tmp[--k];
+    };
+    std::string mid = std::string("MThd\0\0\0\x06\0\x01\0", 11) + char(tracks.size()) + std::string("\0", 1) + char(96);
+    for (size_t t = 0; t < tracks.size(); ++t) {
+        std::string trk;
+        if (t == 0) { vlq(trk, 0); trk += "\xFF\x51\x03"; trk += char(0x06); trk += char(0x1A); trk += char(0x80); }  // 150 BPM
+        vlq(trk, 0);
+        trk += "\xFF\x03";
+        trk += char(tracks[t].first.size());
+        trk += tracks[t].first;
+        uint32_t at = 0;
+        for (const auto& [tick, pitch] : tracks[t].second) {
+            vlq(trk, tick - at); trk += "\x90"; trk += char(pitch); trk += char(100);
+            vlq(trk, 16); trk += "\x80"; trk += char(pitch); trk += char(64);
+            at = tick + 16;
+        }
+        vlq(trk, 0);
+        trk += "\xFF\x2F";
+        trk += char(0);
+        mid += "MTrk";
+        for (int sh = 24; sh >= 0; sh -= 8) mid += char((trk.size() >> sh) & 0xFF);
+        mid += trk;
+    }
+    return mid;
+}
+
+// SNIFF on the main menu: FL Studio projects and MIDI files, every channel
+// with a role of its own (sniff.hpp).
+void testSniffScreen() {
+    const fs::path base = fs::temp_directory_path() / "gh_sniff_screen";
+    fs::remove_all(base);
+    put(base / "chart.flp", makeFlp());
+    put(base / "song.flp", makeFl26Song(true));
+    std::string err;
+    auto sameNotes = [](const Chart& a, const Chart& b) {
+        if (a.notes.size() != b.notes.size() || !(a.playerNotes == b.playerNotes) || !(a.opponentNotes == b.opponentNotes)) return false;
+        for (const Note& n : b.notes) {
+            bool found = false;
+            for (const Note& m : a.notes)
+                found = found || (std::fabs(m.time - n.time) < 1e-6 && m.side == n.side && m.lane == n.lane &&
+                                  std::fabs(m.length - n.length) < 1e-3 && (m.flags & kFlagAlt) == (n.flags & kFlagAlt) &&
+                                  a.countOf(m) == b.countOf(n));
+            if (!found) return false;
+        }
+        return true;
+    };
+
+    // A project of SNIFF charts: the FPC channel's pattern for the
+    // difficulty, read with SNIFF's keys - the same chart as SNIFF's own.
+    SniffSource s;
+    SCHECK(sniffLoad(str(base / "chart.flp"), s, err, "Hard") && !s.midi && !s.streamed && s.pattern == 1 && s.project);
+    SCHECK(s.channels.size() == 2 && s.channels[0].name == "FPC" && s.channels[1].name == "3x Osc");
+    SCHECK(s.channels[0].role == SniffRole::Keys && s.channels[1].role == SniffRole::Off && s.channels[0].size() == 8 && s.channels[1].size() == 1);
+    SCHECK(sniffPatterns(s) == std::vector<int>({kFlpWholeSong, 1, 2, 3}) && sniffPatternLabel(s, 1) == "Hard" &&
+           sniffPatternLabel(s, kFlpWholeSong) == "Whole song" && s.lengthBeats() == 12);
+    FlpProject p;
+    Chart ref;
+    SCHECK(readFlp(makeFlp(), p, err) && flpToChart(p, 1, ref, err));
+    Chart c;
+    SniffInfo info;
+    SCHECK(sniffToChart({s}, {}, c, err, &info) && sameNotes(c, ref));
+    SCHECK(c.sections.size() == 3 && !c.sections[0].mustHit && c.sections[1].mustHit && c.sections[2].mustHit);
+    SCHECK(info.cameraMarks == 2 && info.altMarks == 1 && info.skipped == 0 && !info.appended);
+    SCHECK(std::fabs(c.speed - 3.0) < 1e-9 && std::fabs(c.bpmAt(0) - 150) < 1e-9 && !c.compressedSpam && !c.autoCharted);
+    SniffSource easy;
+    SCHECK(sniffLoad(str(base / "chart.flp"), easy, err, "easy") && easy.pattern == 2);
+
+    // Another channel as the opponent's: its key's place in C, C#, D, D#
+    // (60: left), 100 ticks in (416.67 ms at 96 a beat and 150 BPM); ALT on it.
+    SniffSource r = s;
+    r.channels[1].role = SniffRole::Opponent;
+    r.channels[1].alt = true;
+    Chart c2;
+    SCHECK(sniffToChart({r}, {}, c2, err) && c2.opponentNotes == ref.opponentNotes + Count(1) && c2.playerNotes == ref.playerNotes);
+    bool found = false;
+    for (const Note& n : c2.notes) found = found || (n.side == 0 && n.lane == 0 && std::fabs(n.time - 12500.0 / 30) < 1e-6 && (n.flags & kFlagAlt));
+    SCHECK(found);
+    // Off everywhere: no chart.
+    r.channels[0].role = r.channels[1].role = SniffRole::Off;
+    SCHECK(!sniffToChart({r}, {}, c2, err) && !err.empty());
+
+    // The whole song, patterns one after another (no playlist), the roles
+    // kept: pattern 2's D3 a player's up at 12 beats, of pattern 3 only its
+    // C4 (an opponent's left, 19 beats in), its six other keys left out.
+    SniffSource w = s;
+    sniffUsePattern(w, kFlpWholeSong);
+    SCHECK(w.pattern == kFlpWholeSong && w.channels.size() == 2 && w.channels[0].role == SniffRole::Keys && w.channels[1].role == SniffRole::Off);
+    Chart wc;
+    SniffInfo wi;
+    SCHECK(sniffToChart({w}, {}, wc, err, &wi) && wc.notes.size() == 7 && wi.skipped == 6);
+    bool up = false, left = false;
+    for (const Note& n : wc.notes) {
+        up = up || (n.side == 1 && n.lane == 2 && std::fabs(n.time - 4800) < 1e-6);
+        left = left || (n.side == 0 && n.lane == 0 && std::fabs(n.time - 7600) < 1e-6);
+    }
+    SCHECK(up && left);
+
+    // A song arranged on the playlist, by instrument: Boyfriend and its
+    // (Alt) twin the player's, Dad the opponent's - the whole-song
+    // conversion's chart, note for note; and the sides swapped.
+    SniffSource song;
+    SCHECK(sniffLoad(str(base / "song.flp"), song, err) && song.pattern == kFlpWholeSong && song.channels.size() == 3);
+    SCHECK(song.channels[0].role == SniffRole::Player && !song.channels[0].alt && song.channels[1].role == SniffRole::Player &&
+           song.channels[1].alt && song.channels[2].role == SniffRole::Opponent && song.channels[2].name == "Dad");
+    Chart a, b;
+    SCHECK(sniffToChart({song}, {}, a, err) && flpSongToChart(str(base / "song.flp"), b, err) && sameNotes(a, b));
+    SCHECK(a.sections.size() == b.sections.size() && a.sections.size() == 3 && a.sections[0].mustHit && !a.sections[2].mustHit);
+    song.channels[0].role = song.channels[1].role = SniffRole::Opponent;
+    song.channels[2].role = SniffRole::Player;
+    FlpSongOptions so;
+    so.playerChannels = {2};
+    so.opponentChannels = {0, 1};
+    SCHECK(sniffToChart({song}, {}, a, err) && flpSongToChart(str(base / "song.flp"), b, err, so) && sameNotes(a, b) &&
+           a.playerNotes == Count(3) && a.opponentNotes == Count(8));
+
+    // The streamed reading (projects too big to keep) takes the same rack:
+    // channels left out, read with SNIFF's keys, alt only where asked.
+    {
+        FlpSongOptions o;
+        o.offChannels = {2};
+        o.keyChannels = {0};  // 48 and 49: the player's left and down, 63 the opponent's right
+        o.altByName = false;
+        o.altChannels = {0};
+        FlpSongStats st;
+        Chart k;
+        SCHECK(flpSongToChart(str(base / "song.flp"), k, err, o, &st) && st.rack.size() == 3);
+        SCHECK(st.rack.size() == 3 && st.rack[1].name == "Boyfriend (Alt)" && st.rack[1].alt && st.rack[2].side == 0 &&
+               st.rack[0].records == 5);
+        bool keysOk = true;
+        for (const Note& n : k.notes) {
+            if (n.side == 0) keysOk = keysOk && n.lane == 3 && (n.flags & kFlagAlt);  // 63: the opponent's right, its channel alt
+        }
+        SCHECK(keysOk && k.opponentNotes == Count(2) && k.playerNotes == Count(3 + 2 + 1));  // 3x48 + 50 twice (Alt channel, its alt off)
+        std::atomic<bool> stop{true};
+        o.stop = &stop;
+        SCHECK(!flpSongToChart(str(base / "song.flp"), k, err, o) && err == "stopped");
+        SniffSource big;
+        big.streamed = true;
+        sniffStreamedRack(big, st.rack);
+        SCHECK(big.channels.size() == 3 && big.channels[2].role == SniffRole::Opponent && big.channels[1].alt && big.channels[0].records == 5);
+    }
+    // The streamed reading follows the tempo lane's changes too, not its
+    // first BPM alone: the kept reading's notes, holds and sections (75 BPM
+    // from the second bar: beat 8 at 1600 + 4 x 800 ms).
+    {
+        SniffSource fresh;
+        SCHECK(sniffLoad(str(base / "song.flp"), fresh, err));
+        SniffOptions tp;
+        tp.tempo = {{0, 150, 0}, {1600, 75, 0}};
+        FlpSongOptions fo;
+        fo.bpm = 150;
+        fo.tempo = tp.tempo;
+        Chart kept, streamed;
+        SCHECK(sniffToChart({fresh}, tp, kept, err) && flpSongToChart(str(base / "song.flp"), streamed, err, fo) && sameNotes(kept, streamed));
+        SCHECK(streamed.tempo.size() == 2 && std::fabs(streamed.bpmAt(2000) - 75) < 1e-9 && streamed.sections.size() == kept.sections.size() &&
+               streamed.sections.size() == 3 && std::fabs(streamed.sections[2].timeMs - 4800) < 1e-6 &&
+               std::fabs(streamed.sections[2].bpm - 75) < 1e-9);
+        bool slowed = false;
+        for (const Note& n : streamed.notes) slowed = slowed || (n.side == 0 && n.lane == 2 && std::fabs(n.time - 4800) < 1e-6);
+        SCHECK(slowed);
+    }
+    // A playlist of audio clips alone plays no notes: the screen reads the
+    // project's first pattern (P changes it), not every pattern one after another.
+    {
+        put(base / "audio.flp", makeFl26Song(true, true));
+        SniffSource au;
+        SCHECK(sniffLoad(str(base / "audio.flp"), au, err) && au.pattern == 1 && au.channels.size() == 3 &&
+               sniffPatternLabel(au, kFlpWholeSong) == "Whole song (playlist)");
+        SniffSource whole = au;
+        sniffUsePattern(whole, kFlpWholeSong);
+        SCHECK(whole.channels.empty());
+        // No playlist, a channel left out: the patterns stay where they play, as the streamed reading has them.
+        put(base / "two.flp", makeFlpTwoPatterns());
+        SniffSource two;
+        SCHECK(sniffLoad(str(base / "two.flp"), two, err) && two.pattern == kFlpWholeSong && two.channels.size() == 2);
+        two.channels[1].role = SniffRole::Off;
+        Chart t;
+        SCHECK(sniffToChart({two}, {}, t, err) && t.notes.size() == 2 && std::fabs(t.notes.back().time - 3200) < 1e-6);
+    }
+
+    // Several files: overlaid (the same song twice: its notes on one
+    // another) or one after another (the second three bars on).
+    {
+        SniffSource s1 = s, s2 = s;
+        s2.name = "chart-2.flp";
+        Chart o;
+        SniffInfo oi;
+        SCHECK(sniffToChart({s1, s2}, {}, o, err, &oi) && !oi.appended && o.playerNotes == Count(6) && o.opponentNotes == Count(4) &&
+               o.notes.size() == 5);
+        SniffOptions ap;
+        ap.layout = 2;
+        SCHECK(sniffToChart({s1, s2}, ap, o, err, &oi) && oi.appended && oi.startBeat.size() == 2 && oi.startBeat[1] == 12 &&
+               o.notes.size() == 10 && o.sections.size() == 6);
+        SCHECK(o.sections.size() == 6 && !o.sections[3].mustHit && o.sections[4].mustHit && std::fabs(o.notes.back().time - 8000) < 1e-6);
+    }
+
+    // The tempo lane: 300 BPM from the second bar - tick 480 (beat 5) a bar
+    // at 150 and a beat at 300 in; the speed as set.
+    {
+        SniffOptions tp;
+        tp.tempo = {{0, 150, 0}, {1600, 300, 0}};
+        tp.speed = 2.5;
+        Chart t;
+        SCHECK(sniffToChart({s}, tp, t, err) && t.tempo.size() == 2 && std::fabs(t.speed - 2.5) < 1e-9);
+        bool at = false;
+        for (const Note& n : t.notes) at = at || (n.side == 1 && n.lane == 3 && std::fabs(n.time - 1800) < 1e-6);
+        SCHECK(at && t.sections.size() == 3 && std::fabs(t.sections[2].bpm - 300) < 1e-9 && std::fabs(t.sections[2].timeMs - 2400) < 1e-6);
+        // Psych's JSON keeps the change at its section.
+        SCHECK(writeSniffJson(str(base / "tempo.json"), t, err));
+        Chart back;
+        SCHECK(loadChartFile(str(base / "tempo.json"), "normal", back, err) && sameNotes(back, t));
+    }
+
+    // Psych's JSON (what SNIFF writes), read back as the same chart; the
+    // camera's side in each section.
+    SCHECK(writeSniffJson(str(base / "out.json"), c, err));
+    Chart back;
+    SCHECK(loadChartFile(str(base / "out.json"), "hard", back, err) && sameNotes(back, c));
+    SCHECK(back.sections.size() == 3 && !back.sections[0].mustHit && back.sections[1].mustHit && std::fabs(back.speed - 3.0) < 1e-9);
+    std::string text;
+    SCHECK(readTextFile(str(base / "out.json"), text) && text.find("\"player1\": \"bf\"") != std::string::npos &&
+           text.find("\"Alt Animation\"") != std::string::npos && text.find("\"mustHitSection\": false") != std::string::npos);
+    // .ghc and .ghn hold it too.
+    Chart viaGhc, viaGhn;
+    SCHECK(writeChartAsGhc(str(base / "out.ghc"), c, err) && loadChartFile(str(base / "out.ghc"), "hard", viaGhc, err) && sameNotes(viaGhc, c));
+    SCHECK(writeGhn(str(base / "out.ghn"), c, err) && loadChartFile(str(base / "out.ghn"), "hard", viaGhn, err) && sameNotes(viaGhn, c));
+
+    // MIDI: each track a channel of the rack, named as the track - by
+    // instrument when its notes are not SNIFF's keys (the first the
+    // player's, the next the opponent's), SNIFF KEYS when they all are.
+    {
+        put(base / "duet.mid", makeMidiTracks({{"Bf", {{0, 65}, {96, 66}}}, {"Dad", {{192, 70}}}}));
+        SniffSource m;
+        SCHECK(sniffLoad(str(base / "duet.mid"), m, err) && m.midi && m.channels.size() == 2 && m.channels[0].name == "Bf" &&
+               m.channels[1].name == "Dad" && m.channels[0].role == SniffRole::Player && m.channels[1].role == SniffRole::Opponent);
+        Chart mc;
+        SCHECK(sniffToChart({m}, {}, mc, err) && mc.notes.size() == 3 && mc.playerNotes == Count(2) && mc.opponentNotes == Count(1));
+        SCHECK(mc.notes.size() == 3 && mc.notes[0].lane == 1 && mc.notes[1].lane == 2 && mc.notes[2].side == 0 && mc.notes[2].lane == 2 &&
+               std::fabs(mc.notes[2].time - 800) < 1e-6);
+        put(base / "keys.mid", makeMidiTracks({{"Chart", {{0, 48}}}, {"More", {{96, 60}, {200, 53}}}}));
+        SniffSource k;
+        SCHECK(sniffLoad(str(base / "keys.mid"), k, err) && k.channels.size() == 2 && k.channels[0].role == SniffRole::Keys &&
+               k.channels[1].role == SniffRole::Keys);
+        Chart kc;
+        SCHECK(sniffToChart({k}, {}, kc, err) && kc.notes.size() == 2 && kc.playerNotes == Count(1) && kc.opponentNotes == Count(1));
+        // Read as before for everything else: one channel.
+        FlpProject one;
+        std::string bytes;
+        SCHECK(readTextFile(str(base / "duet.mid"), bytes) && readMidi(bytes, one, err) && one.channels.size() == 1 &&
+               one.patterns.size() == 1 && one.patterns[0].notes.size() == 3);
+    }
+    SniffSource missing;
+    SCHECK(!sniffLoad(str(base / "missing.flp"), missing, err) && !err.empty());
+    fs::remove_all(base);
+}
+
 void runScanTests() {
     testBinaryChartsInMods();
     testFlStudio();
+    testSniffScreen();
     testFlpSong();
     testFlpWholeSong();
     testLzmaAndThreadripper();

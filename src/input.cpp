@@ -68,17 +68,27 @@ void Input::beginFrame(double dt) {
         {KEY_RIGHT, KEY_D, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT},
     };
     for (int d = 0; d < 4; ++d) {
-        nav_[d] = false;
-        bool anyDown = false;
-        for (int c : navKeys[d]) {
-            if (pressed(c)) nav_[d] = true;
+        nav_[d] = arrow_[d] = false;
+        bool anyDown = false, arrowDown = false;
+        for (int i = 0; i < 3; ++i) {
+            const int c = navKeys[d][i];
+            const bool letter = i == 1;  // W, S, A, D
+            if (pressed(c)) {
+                nav_[d] = true;
+                arrow_[d] |= !letter;
+            }
             anyDown |= isDown(c);
+            arrowDown |= !letter && isDown(c);
         }
         if (anyDown) {
             held_[d] += dt;
             if (held_[d] > 0.38) {
                 repeatAcc_[d] += dt;
-                if (repeatAcc_[d] >= 0.065) { repeatAcc_[d] = 0; nav_[d] = true; }
+                if (repeatAcc_[d] >= 0.065) {
+                    repeatAcc_[d] = 0;
+                    nav_[d] = true;
+                    arrow_[d] |= arrowDown;
+                }
             }
         } else {
             held_[d] = 0;
@@ -93,6 +103,7 @@ void Input::clear() {
     for (int b = 0; b < 3; ++b) mouse_[b] = mousePend_[b] = 0;
     wheel_ = wheelPend_ = 0;
     for (bool& n : nav_) n = false;
+    for (bool& n : arrow_) n = false;
 }
 
 bool Input::pressed(int code) const {
@@ -107,10 +118,12 @@ int Input::firstPressed() const {
     return 0;
 }
 
-bool Input::accept() const {
-    return pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || pressed(KEY_SPACE) ||
-           pressed(kPadBase + GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || pressed(kPadBase + GAMEPAD_BUTTON_MIDDLE_RIGHT);
+bool Input::enter() const {
+    return pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || pressed(kPadBase + GAMEPAD_BUTTON_RIGHT_FACE_DOWN) ||
+           pressed(kPadBase + GAMEPAD_BUTTON_MIDDLE_RIGHT);
 }
+
+bool Input::accept() const { return enter() || pressed(KEY_SPACE); }
 
 bool Input::back() const {
     return pressed(KEY_ESCAPE) || pressed(KEY_BACKSPACE) || pressed(KEY_BACK) || pressed(kPadBase + GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);

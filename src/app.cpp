@@ -345,6 +345,9 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--autochart-studio")) {
             autoRun.enabled = true;
             autoRun.studioSong = next();
+        } else if (!std::strcmp(a, "--sniff-studio")) {
+            autoRun.enabled = true;
+            autoRun.sniffSong = next();
         } else if (!std::strcmp(a, "--train-autochart")) trainCli = true;
         else if (!std::strcmp(a, "--studio-save")) autoRun.studioSave = true;
         else if (!std::strcmp(a, "--make-icon")) makeIconDir = next();
@@ -558,10 +561,13 @@ int App::run(int argc, char** argv) {
         state_ = makePlay(r);
     } else if (!autoRun.editorSong.empty()) state_ = makeChartEditor(autoRun.editorSong, autoRun.diff);
     else if (!autoRun.studioSong.empty()) state_ = makeAutoChartStudio(autoRun.studioSong, 2);  // --autochart-studio <song>
+    else if (!autoRun.sniffSong.empty()) state_ = makeSniffStudio(autoRun.sniffSong, autoRun.diff);  // --sniff-studio <song> [--diff <name>]
     else if (autoRun.state == "menu") state_ = makeMainMenu();
     else if (autoRun.state == "freeplay") state_ = makeFreeplay();
-    else if (autoRun.state == "render-list" || autoRun.state == "autochart-list") {
-        songListMode = autoRun.state == "render-list" ? SongListMode::Render : SongListMode::AutoChart;
+    else if (autoRun.state == "render-list" || autoRun.state == "autochart-list" || autoRun.state == "sniff-list") {
+        songListMode = autoRun.state == "render-list"      ? SongListMode::Render
+                       : autoRun.state == "autochart-list" ? SongListMode::AutoChart
+                                                           : SongListMode::Sniff;
         state_ = makeFreeplay();
     }
     else if (autoRun.state == "story") state_ = makeStory();

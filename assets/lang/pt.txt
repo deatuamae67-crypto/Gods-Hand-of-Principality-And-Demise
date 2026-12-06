@@ -133,7 +133,7 @@ Note skin...	Skin das notas...
 The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	A skin das notas da interface da Psych, com as notas à vista: Default e as imagens noteSkins/ da tua cópia da Psych e de cada mod instalado.
 Note colors...	Cores das notas...
 Note color preset	Predefinição de cores das notas
-How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the beat. Psych note skins with fixed colours keep them.	Como as notas são coloridas nas músicas; os recetores e os splashes acendem na cor da nota atingida. Normal: as cores de cada direção (Cores das notas...). Por personagem: a cor da barra de vida de quem canta. Por quantização: a divisão do tempo em que a nota cai (1/4 vermelho, 1/8 azul, 1/12 roxo, 1/16 amarelo...). Tons de cinzento: cinzento. Arco-íris: uma cor que roda com o tempo. As skins da Psych com cores fixas mantêm-nas.
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.	Como as notas são coloridas nas músicas; os recetores e os splashes acendem na cor da nota atingida. Normal: as cores de cada direção (Cores das notas...). Por personagem: a cor da barra de vida de quem canta. Por quantização: a divisão do tempo em que a nota cai (1/4 vermelho, 1/8 azul, 1/12 roxo, 1/16 amarelo...). Tons de cinzento: cinzento. Arco-íris: uma cor que roda com a música (Velocidade do arco-íris). As skins da Psych com cores fixas mantêm-nas.
 Char-Based	Por personagem
 Quant-Based	Por quantização
 Grayscale	Tons de cinzento
@@ -213,7 +213,7 @@ Outline	Contorno
 Hue	Tom
 Saturation	Saturação
 Brightness	Brilho
-Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   ESC back	Q/E ou clique: nota   CIMA/BAIXO: barra   ESQUERDA/DIREITA mudar (SHIFT mais rápido)   R repor   ESC voltar
+Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back	Q/E ou clique: nota   CIMA/BAIXO: barra   ESQUERDA/DIREITA mudar (SHIFT mais rápido)   R repor   T repor tudo   ESC voltar
 PSYCH UI: ON	INTERFACE PSYCH: LIGADA
 PSYCH UI: OFF	INTERFACE PSYCH: DESLIGADA
 NOTE SKIN	SKIN DAS NOTAS
@@ -693,3 +693,63 @@ A JSON writes each of its 	Um JSON escreve cada uma das suas
  notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notas como texto: grava como .ghc ou .ghn (separador Song), que guardam qualquer número
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (notas que valem mais de uma): grava-se como .bin do iutk, o seu próprio formato
 The notes were saved, but not the events: events.json could not be written: 	As notas foram gravadas, mas os eventos não: não foi possível escrever o events.json: 
+Strum light up style	Estilo de acender dos strums
+How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.	Como os recetores acendem quando o adversário ou o bot acerta uma nota, como o Strum Light Up Style do JS Engine. Pelo BPM: durante um passo e um quarto do tempo da música, como na Psych (numa música rápida só se vê o início da animação). Animação completa: a animação de acerto toca inteira, por mais rápida que seja a música.
+BPM-Based	Pelo BPM
+Full-Anim	Animação completa
+  Rainbow shift speed	  Velocidade do arco-íris
+With the Rainbow preset: the seconds the colours take to go once round (JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.	Com a predefinição Arco-íris: os segundos que as cores levam a dar uma volta (o Rainbow Note Shift Speed do JS Engine). 0: uma volta por batida. Mantém SHIFT para passos de um segundo.
+A beat	Uma batida
+DIFFICULTY	DIFICULDADE
+PATTERN	PADRÃO
+FILE BPM	BPM ORIG.
+SPEED	VELOCIDADE
+CHANNEL RACK	RACK DE CANAIS
+role / alt	papel / alt
+No files: add an FL Studio project or a MIDI file (F).	Sem ficheiros: adiciona um projeto do FL Studio ou um ficheiro MIDI (F).
+SOUND (to listen to)	SOM (para ouvir)
+reading it: %d%%	a ler: %d%%
+its channels come with its first reading	os canais aparecem com a primeira leitura
+PLAYER	JOGADOR
+OPPONENT	ADVERSÁRIO
+SNIFF KEYS	TECLAS SNIFF
+(a project this big shows its notes in the chart only)	(um projeto deste tamanho só mostra as notas no chart)
+opponent	adversário
+player	jogador
+camera: top band	câmara: faixa de cima
+SAVE (S)	GRAVAR (S)
+EDIT (E)	EDITAR (E)
+FILES: AUTO	FICHEIROS: AUTO
+FILES: OVERLAID	FICHEIROS: SOBREPOSTOS
+FILES: IN A ROW	FICHEIROS: SEGUIDOS
+Reading the project: %d%%	A ler o projeto: %d%%
+Making the chart...	A fazer o chart...
+No FL Studio project or MIDI file beside this song: add one (F).	Nenhum projeto do FL Studio ou ficheiro MIDI junto desta música: adiciona um (F).
+Reading the song's sounds and FL Studio files...	A ler os sons da música e os ficheiros do FL Studio...
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   ESC back	CIMA/BAIXO canal   ESQ./DIR. papel   X alt   P padrão   D dificuldade   F juntar ficheiros   ESPAÇO ouvir   ENTER jogar   S gravar   E editar   ESC voltar
+A project this big is read whole: the whole song.	Um projeto deste tamanho lê-se inteiro: a música toda.
+BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Mudança de BPM no início de uma secção: a roda sobre ela muda-a, um clique direito tira-a.
+%s is too big to read with other files: add it alone.	%s é demasiado grande para ler com outros ficheiros: junta-o sozinho.
+Choose FL Studio projects or MIDI files	Escolhe projetos do FL Studio ou ficheiros MIDI
+A project too big to keep in memory is read alone: remove the other files first (DEL).	Um projeto demasiado grande para a memória lê-se sozinho: tira primeiro os outros ficheiros (DEL).
+%d file(s) added: give each channel a role.	%d ficheiro(s) adicionado(s): dá um papel a cada canal.
+%d sound(s) added, to listen to with the chart.	%d som(ns) adicionado(s), para ouvir com o chart.
+player notes	notas do jogador
+opponent notes	notas do adversário
+, camera from %d marks	, câmara de %d marcas
+, files one after another	, ficheiros seguidos
+, %d keys off the lanes left out	, %d teclas fora das pistas deixadas de fora
+Nothing to play yet: give a channel with notes a role.	Ainda nada para jogar: dá um papel a um canal com notas.
+This song has no folder to save in.	Esta música não tem pasta onde gravar.
+Wait for the chart to be made.	Espera que o chart fique feito.
+Nothing to save yet: give a channel with notes a role.	Ainda nada para gravar: dá um papel a um canal com notas.
+Saved %s.	Gravado %s.
+Saved %s: in the song list as %s.	Gravado %s: na lista de músicas como %s.
+Saved, but the song list does not list it here: open it from the song list's chart editor (7).	Gravado, mas a lista de músicas não o mostra aqui: abre-o no editor de charts da lista (7).
+EDIT	EDITAR
+BACK	VOLTAR
+Its chart from FL Studio projects and MIDI files, as SNIFF makes it	O seu chart a partir de projetos do FL Studio e ficheiros MIDI, como o SNIFF o faz
+SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, .ghc or .ghn. OFF: it is not on the menu.	SNIFF no menu principal: os projetos do FL Studio e ficheiros MIDI de uma música feitos no seu chart como o SNIFF os faz, num ecrã disposto como o FL Studio - cada canal do jogador, do adversário, das teclas do próprio SNIFF (C3-D#3 e C4-D#4, com as marcas de câmara e alt) ou desligado - gravado junto dos charts da música como JSON da Psych, .ghc ou .ghn. DESLIGADO: não está no menu.
+ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER abrir   ESQUERDA/DIREITA dificuldade   F procurar   TAB modificadores   7 editor de charts   M pacotes de mods   R reprocurar   ESC voltar
+ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER abrir   ESQUERDA/DIREITA dificuldade   F procurar   ESC limpar a procura   TAB modificadores   7 editor de charts
+ENTER open	ENTER abrir

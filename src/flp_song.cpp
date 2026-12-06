@@ -271,7 +271,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     // Every note counts: a project that ends before the size its data says
     // (cut short while copying, say) is refused, not converted in part.
     bool cut = false;
-    while ((toStreamEnd || in.pos() < dataEnd) && !cut) {
+    auto stopped = [&] { return opt.stop && opt.stop->load(std::memory_order_relaxed); };
+    while ((toStreamEnd || in.pos() < dataEnd) && !cut && !stopped()) {
         const int id = in.byte();
         if (id < 0) {
             if (!toStreamEnd) cut = true;  // a pipe ends where its data does (checked below)
@@ -337,6 +338,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
                 run = 0;
             };
             while (left >= kNoteBytes) {
+                if (stopped()) { cut = true; break; }
                 const size_t n = size_t(std::min<uint64_t>(left / kNoteBytes, per));
                 if (!in.get(chunk.data(), n * kNoteBytes)) { cut = true; break; }
                 left -= uint64_t(n) * kNoteBytes;
@@ -395,6 +397,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             clips.reserve(clips.size() + size_t(len / recSize));  // all of them at once, never doubled
             chunk.resize(recSize * 65536);
             while (left && !cut) {
+                if (stopped()) { cut = true; break; }
                 const size_t n = size_t(std::min<uint64_t>(left, chunk.size()));
                 if (!in.get(chunk.data(), n)) { cut = true; break; }
                 takeClips(chunk.data(), n);
@@ -446,6 +449,10 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         }
     }
     closeFile(f);
+    if (stopped()) {
+        err = "stopped";
+        return false;
+    }
     if (cut || (toStreamEnd ? ((in.pos() - dataStart) & 0xFFFFFFFFull) != dataLen32 : in.pos() < dataEnd)) {
         err = "an FL Studio project cut short";
         return false;
@@ -454,6 +461,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     if (!(st.bpm > 0)) st.bpm = 120;
     st.projectBpm = st.bpm;
     if (opt.bpm > 0) st.bpm = opt.bpm;  // the song's, given (SNIFF's BPM)
+    if (!opt.tempo.empty() && std::isfinite(opt.tempo.front().bpm) && opt.tempo.front().bpm > 0) st.bpm = opt.tempo.front().bpm;
     if (patterns.empty()) { err = "no notes in the project"; return false; }
 
     // Sides and alt by channel: a channel and its "(Alt)" twin are one
@@ -465,7 +473,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     std::vector<uint8_t> side(nch, 1), alt(nch, 0);
     std::vector<std::string> instruments;
     for (size_t c = 0; c < nch; ++c) {
-        alt[c] = isAltName(channelNames[c]) ? 1 : 0;
+        alt[c] = opt.altByName && isAltName(channelNames[c]) ? 1 : 0;
         if (!channelUsed[c]) continue;
         const std::string b = baseName(channelNames[c].empty() ? "Channel " + std::to_string(c) : channelNames[c]);
         auto it = std::find(instruments.begin(), instruments.end(), b);
@@ -476,10 +484,26 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     auto listed = [](const std::vector<int>& v, size_t c) { return std::find(v.begin(), v.end(), int(c)) != v.end(); };
     if (!opt.playerChannels.empty() || !opt.opponentChannels.empty())
         for (size_t c = 0; c < nch; ++c) side[c] = listed(opt.opponentChannels, c) ? 0 : listed(opt.playerChannels, c) ? 1 : side[c];
+    // The SNIFF screen's rack: channels left out, alt, read with SNIFF's keys.
+    std::vector<uint8_t> off(nch, 0), keys(nch, 0);
+    for (size_t c = 0; c < nch; ++c) {
+        off[c] = listed(opt.offChannels, c) ? 1 : 0;
+        keys[c] = listed(opt.keyChannels, c) ? 1 : 0;
+        if (listed(opt.altChannels, c)) alt[c] = 1;
+    }
+    std::vector<uint64_t> records(nch, 0);
+    for (const auto& [num, notes] : patterns)
+        for (const auto& [k, cnt] : notes) {
+            const size_t c = k.channel < nch ? k.channel : 0;
+            records[c] = records[c] + cnt < records[c] ? UINT64_MAX : records[c] + cnt;
+        }
     for (size_t c = 0; c < nch; ++c)
-        if (channelUsed[c])
+        if (channelUsed[c]) {
             st.channels.push_back(std::to_string(c) + " " + (channelNames[c].empty() ? std::string("(no name)") : channelNames[c]) +
-                                  (side[c] ? " - player" : " - opponent") + (alt[c] ? ", Alt Animation" : ""));
+                                  (off[c] ? " - left out" : keys[c] ? " - SNIFF keys" : side[c] ? " - player" : " - opponent") +
+                                  (alt[c] ? ", Alt Animation" : ""));
+            st.rack.push_back({int(c), channelNames[c], side[c], isAltName(channelNames[c]), records[c]});
+        }
 
     // A beat, what the tempo counts: ppq * stepsPerBeat / 4 ticks (a step is
     // always a quarter of the PPQ, so 16 steps a beat make a beat 4 PPQs).
@@ -488,18 +512,29 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     // Each pattern's notes as cells of its own (time in the pattern), sorted by time.
     struct PCell { uint32_t time, hold; uint16_t lane; uint8_t side, alt; uint64_t count; };
     std::map<int, std::vector<PCell>> pcells;
+    // Each pattern's end (its last note's tick + 1) from all its notes: a
+    // channel left out changes the chart, never where the patterns play.
+    std::map<int, uint32_t> patternEnd;
     const uint32_t step = uint32_t(st.ppq / 4);
     for (auto& [num, notes] : patterns) {
         std::vector<PCell>& v = pcells[num];
+        uint32_t& patEnd = patternEnd[num];
         v.reserve(notes.size());
         for (const auto& [k, cnt] : notes) {
+            patEnd = std::max(patEnd, k.time + 1);
             const size_t c = k.channel < nch ? k.channel : 0;
+            if (off[c]) continue;
             PCell p;
             p.time = k.time;
             // SNIFF's holds: played softly, or a beat long or more.
             p.hold = (k.velocity < 0x40 || k.duration >= uint32_t(st.ppq)) && k.duration > step ? k.duration - step : 0;
             p.lane = uint16_t(k.pitch % 4);
             p.side = side[c];
+            if (keys[c]) {  // SNIFF's keys: C3-D#3 the player's, C4-D#4 the opponent's
+                if (k.pitch >= 48 && k.pitch <= 51) p.side = 1, p.lane = uint16_t(k.pitch - 48);
+                else if (k.pitch >= 60 && k.pitch <= 63) p.side = 0, p.lane = uint16_t(k.pitch - 60);
+                else continue;
+            }
             p.alt = (alt[c] || k.porta) ? 1 : 0;
             p.count = cnt;
             v.push_back(p);
@@ -513,9 +548,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     // whose playlist has no pattern clips plays none of them).
     if (!havePlaylist) {
         uint64_t at = 0;
-        for (auto& [num, v] : pcells) {
-            uint32_t end = 0;
-            for (const PCell& p : v) end = std::max(end, p.time + 1);
+        for (const auto& [num, end] : patternEnd) {
             Clip c;
             c.position = uint32_t(std::min<uint64_t>(at, UINT32_MAX));
             c.pattern = num;
@@ -598,8 +631,22 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
 
     // The chart: one note per cell, counting as all of the cell's notes.
     const double msPerTick = 60000.0 / (st.bpm * beatTicks);
+    // The song's BPM changes (opt.tempo), when it has some: times by its grid.
+    Chart grid;
+    if (opt.tempo.size() > 1) {
+        for (const TempoPoint& t : opt.tempo)
+            grid.tempo.push_back({std::isfinite(t.timeMs) ? std::max(0.0, t.timeMs) : 0.0,
+                                  clampv(std::isfinite(t.bpm) ? t.bpm : st.bpm, 1.0, 100000.0), 0});
+        std::stable_sort(grid.tempo.begin(), grid.tempo.end(), [](const TempoPoint& a, const TempoPoint& b) { return a.timeMs < b.timeMs; });
+        grid.tempo.front().timeMs = 0;
+        grid.tempo.front().bpm = st.bpm;
+        grid.finalize(st.bpm);
+    }
+    const bool changes = grid.tempo.size() > 1;
+    auto msAt = [&](uint64_t tick) { return changes ? grid.msAtBeat(double(tick) / beatTicks) : double(tick) * msPerTick; };
     out.keys = 4;
-    out.tempo.push_back({0, st.bpm, 0});
+    if (changes) out.tempo = grid.tempo;
+    else out.tempo.push_back({0, st.bpm, 0});
     out.speed = clampv(st.bpm / 50.0, 0.5, 6.0);  // SNIFF's default scroll speed
     out.player = "bf";
     out.opponent = "dad";
@@ -609,8 +656,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     std::vector<std::array<Count, 2>> perSection;
     for (const Cell& c : cells) {
         Note n;
-        n.time = double(c.tick) * msPerTick;
-        n.length = float(double(c.hold) * msPerTick);
+        n.time = msAt(c.tick);
+        n.length = !changes ? float(double(c.hold) * msPerTick) : c.hold ? float(msAt(c.tick + c.hold) - n.time) : 0.0f;
         n.lane = c.lane;
         n.side = c.side;
         if (c.alt) n.flags |= kFlagAlt;
@@ -627,9 +674,10 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     const double secMs = double(secTicks) * msPerTick;
     for (size_t s = 0; s < perSection.size(); ++s) {
         const bool mustHit = !(perSection[s][0] > perSection[s][1]);
-        out.sections.push_back({double(s) * secMs, mustHit, false, false, 4, st.bpm});
+        const double at = changes ? msAt(uint64_t(s) * secTicks) : double(s) * secMs;
+        out.sections.push_back({at, mustHit, false, false, 4, changes ? grid.bpmAt(at) : st.bpm});
         const uint8_t sd = mustHit ? 1 : 0;
-        if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({double(s) * secMs, sd});
+        if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({at, sd});
     }
     if (out.title.empty() && path != "-") {
         std::string t = pathStr(toPath(path).filename());
