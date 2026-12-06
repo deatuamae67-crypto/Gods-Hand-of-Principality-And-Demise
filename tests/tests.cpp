@@ -1026,6 +1026,78 @@ static void testSession() {
         ov.release(0, 300);
         CHECK(state(1, 0) == kDropped && ov.misses == 1);
     }
+
+    // JS Engine's More Spammable Inputs (issue #65): a press with more than
+    // two of its lane's notes in reach hits all of them; with two, only one.
+    {
+        Chart sp;
+        sp.keys = 4;
+        auto add = [&](double t, int lane) {
+            Note n;
+            n.time = t;
+            n.lane = uint8_t(lane);
+            n.side = 1;
+            sp.notes.push_back(n);
+        };
+        for (int i = 0; i < 4; ++i) add(1000 + i * 10, 0);
+        add(3000, 1);
+        add(3010, 1);
+        sp.finalize(120);
+        Session e;
+        e.init(sp, SessionConfig{});
+        e.press(0, 1015);
+        CHECK(e.judged() == 1);
+        SessionConfig spam;
+        spam.ezSpam = true;
+        e.init(sp, spam);
+        e.press(0, 1015);
+        CHECK(e.judged() == 4 && e.combo == 4 && e.misses == 0);
+        e.press(1, 3005);
+        CHECK(e.judged() == 5);
+    }
+
+    // JS Engine's health drain (issues #59 and #65): each note the opponent
+    // hits takes its share while the health is above the floor (whatever it
+    // is, when asked); a negative share gives health; the bar's top can be
+    // raised (changeMaxHealth).
+    {
+        Chart d;
+        d.keys = 4;
+        for (int i = 0; i < 10; ++i) {
+            Note n;
+            n.time = 1000 + i * 100;
+            n.side = 0;
+            d.notes.push_back(n);
+        }
+        d.finalize(120);
+        Session e;
+        SessionConfig cfg;
+        cfg.drain = 0.023;
+        cfg.drainFloor = 0.9;
+        e.init(d, cfg);
+        e.update(1000);
+        CHECK(near(e.health, 1.0 - 0.023));
+        for (double t = 1100; t <= 2000; t += 100) e.update(t);
+        CHECK(e.health > 0.9 - 0.023 && e.health <= 0.9 + 1e-9 && !e.dead);  // it stops once past the floor
+        cfg.drainAlways = true;
+        e.init(d, cfg);
+        for (double t = 1000; t <= 2000; t += 100) e.update(t);
+        CHECK(near(e.health, 1.0 - 10 * 0.023));
+        cfg.drain = -0.05;
+        cfg.drainAlways = false;
+        e.init(d, cfg);
+        for (double t = 1000; t <= 2000; t += 100) e.update(t);
+        CHECK(near(e.health, 1.5));
+        e.setHealth(5);
+        CHECK(near(e.health, 2.0));
+        e.maxHealth = 3;
+        e.setHealth(5);
+        CHECK(near(e.health, 3.0));
+        e.setDrain(0, 0.1, false);  // a new opponent without health_drain
+        e.init(d, SessionConfig{});
+        for (double t = 1000; t <= 2000; t += 100) e.update(t);
+        CHECK(near(e.health, 1.0));
+    }
 }
 
 static void testComposer(bool audio, const char* wavDir) {

@@ -473,6 +473,8 @@ int App::run(int argc, char** argv) {
         mods.practice = settings.modPractice;
         mods.mirror = settings.modMirror;
         mods.noMultipliers = settings.modNoMultipliers;
+        mods.opponentDrain = settings.modOpponentDrain;
+        mods.drainLevel = settings.modDrainLevel;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
         freeplayDiff = settings.freeplayDiff;

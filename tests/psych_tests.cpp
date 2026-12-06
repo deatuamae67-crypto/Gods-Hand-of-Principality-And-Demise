@@ -140,6 +140,13 @@ void testCharacterAndStage() {
     PCHECK(d.anims[1].indices.size() == 2 && d.anims[1].loop);
     PCHECK(!d.antialiasing && d.flipX && pnear(d.scale, 1.5) && pnear(d.posY, 350) && pnear(d.camY, -20));
     PCHECK(d.barColor == 0x31B0D1 && d.icon == "bf" && pnear(d.singDuration, 6.1));
+    // JS Engine's health drain and screen shake (issue #65): its defaults when left out.
+    PCHECK(!d.healthDrain && !d.shakeScreen && pnear(d.drainAmount, 0.023) && pnear(d.drainFloor, 0.1) &&
+           pnear(d.shakeIntensity, 0.0075) && pnear(d.shakeDuration, 0.1));
+    PCHECK(psych::parseCharacter(R"({"image": "characters/bambi", "health_drain": true, "drain_amount": 0.05, "drain_floor": 0.3,
+        "shake_screen": true, "shake_intensity": 0.02, "shake_duration": 0.25})", d, err));
+    PCHECK(d.healthDrain && d.shakeScreen && pnear(d.drainAmount, 0.05) && pnear(d.drainFloor, 0.3) && pnear(d.shakeIntensity, 0.02) &&
+           pnear(d.shakeDuration, 0.25));
 
     const char* vslice = R"({"version": "1.0.0", "name": "Pico", "renderType": "sparrow", "assetPath": "characters/Pico_Basic",
       "scale": 1, "healthIcon": {"id": "pico"}, "offsets": [0, -400], "cameraOffsets": [0, 0], "singTime": 8,
@@ -1029,6 +1036,15 @@ void testReplayDeterminism() {
     Replay judged;
     PCHECK(judged.load(path) && pnear(judged.windows[0], 20) && pnear(judged.windows[1], 90) && pnear(judged.windows[3], 100) &&
            pnear(judged.ratingOffset, -12.5));
+    // JS Engine's More Spammable Inputs, health drain and practice mode
+    // (issue #65) go with it too.
+    rec.ezSpam = true;
+    rec.opponentDrain = true;
+    rec.drainLevel = 2.5;
+    rec.practice = true;
+    PCHECK(rec.save(path));
+    Replay drained;
+    PCHECK(drained.load(path) && drained.ezSpam && drained.opponentDrain && pnear(drained.drainLevel, 2.5) && drained.practice);
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1036,6 +1052,7 @@ void testReplayDeterminism() {
     }
     Replay older;
     PCHECK(older.load(path) && pnear(older.windows[0], 45) && pnear(older.windows[3], 166) && pnear(older.ratingOffset, 0));
+    PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
     std::filesystem::remove(path);
 }
 

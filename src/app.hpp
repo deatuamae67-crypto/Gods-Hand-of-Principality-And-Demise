@@ -61,6 +61,9 @@ struct Modifiers {
     // Note multipliers off (issue #58): Change Note Multiplier events do
     // nothing and compressed spam counts each of its notes once, as WR mode plays.
     bool noMultipliers = false;
+    // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
+    bool opponentDrain = false;
+    double drainLevel = 1.0;
 };
 
 struct PlayRequest {

@@ -81,6 +81,8 @@ bool Settings::load(const std::string& path) {
         else if (k == "extraKeys") extraKeys = b;
         else if (k == "noteCounter") noteCounter = clampv(int(d), 0, 2);
         else if (k == "noteTotals") noteTotals = b;
+        else if (k == "ezSpam") ezSpam = b;
+        else if (k == "iconBounce") iconBounce = clampv(int(d), 0, kIconBounceCount - 1);
         else if (k == "luaErrors") luaErrors = clampv(int(d), 0, 2);
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
@@ -152,6 +154,8 @@ bool Settings::load(const std::string& path) {
         else if (k == "modPractice") modPractice = b;
         else if (k == "modMirror") modMirror = b;
         else if (k == "modNoMultipliers") modNoMultipliers = b;
+        else if (k == "modOpponentDrain") modOpponentDrain = b;
+        else if (k == "modDrainLevel") modDrainLevel = clampv(float(d), -1.0f, 10.0f);
         else if (k == "modScrollType") modScrollType = clampv(int(d), 0, 2);
         else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
         else if (k == "freeplaySong") freeplaySong = v;
@@ -212,7 +216,8 @@ bool Settings::save(const std::string& path) const {
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
       << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset
-      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals << "\n";
+      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
+      << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel << "\n";
     return bool(f);
 }
 

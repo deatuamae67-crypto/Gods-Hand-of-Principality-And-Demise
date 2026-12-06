@@ -166,6 +166,10 @@ private:
     PsychHudLayout psychHudLayout() const;
     void initHudObjects();
     void updateHudObjects(double dt);
+    // JS Engine's Icon Bounce (issue #65): what a beat does to the icons, and
+    // what each frame does after it (the HUD objects in Psych songs).
+    void bopIcons(int beat);
+    void updateIconBounce(double dt);
     std::string psychScoreLine() const;
     void updateScoreText(bool miss);  // Psych's updateScore: preUpdateScore, the text, onUpdateScore
     void refreshScoreLine();          // the values changed by a script, without the callbacks
@@ -183,6 +187,9 @@ private:
     void psychUpdate(double dt);
     void psychDraw();
     void psychNoteHit(const GameEvent& ev, bool opponent);
+    // JS Engine's health drain (issues #59 and #65), from Freeplay's
+    // modifiers or the opponent's character: into cfg_ and the session.
+    void updateDrain();
     void psychMiss(const GameEvent& ev, bool ghost);
     void psychBeat(int b);
     void psychFocus(int side);
@@ -396,6 +403,21 @@ private:
     std::vector<Sound> oneShots_;
     Texture2D iconTex_[2] = {};
     int iconFrames_[2] = {0, 0};
+    // The icons' scale and turn (0: iconP2, the left one; 1: iconP1) - in
+    // Psych songs the HUD objects', copied in and out - and the tweens a beat
+    // starts on them (FlxTween's: from, to, time, length, ease).
+    struct IconTween {
+        float from = 0, to = 0;
+        double t = 0, dur = 0;
+        const char* ease = "linear";
+        bool on = false;
+    };
+    struct IconPose {
+        float sx = 1, sy = 1, angle = 0;
+        IconTween tsx, tsy, tangle;
+    };
+    IconPose iconPose_[2];
+    double iconResetTime_ = 0;  // Dave and Bambi's and Strident Crisis's way back
     bool hasPsychIcon_[2] = {false, false};
     uint32_t barColor_[2] = {0xFF0000, 0x66FF33};
     bool customBarColors_ = false;

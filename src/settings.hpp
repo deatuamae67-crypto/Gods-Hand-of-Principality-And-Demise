@@ -13,6 +13,14 @@ namespace gh {
 
 constexpr int kPadBase = 1000;  // gamepad buttons are mapped to codes 1000+button
 
+// JS Engine's Icon Bounce types (issue #65), in its order.
+enum IconBounce : int {
+    kBounceSwing, kBounceDaveBambi, kBounceOldPsych, kBounceNewPsych, kBounceVsSteve, kBouncePlank, kBounceStrident, kBounceNone,
+    kIconBounceCount
+};
+inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
+                                                                  "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -57,6 +65,11 @@ struct Settings {
     bool extraKeys = true;     // OFF: every chart has 4 keys, like Psych and JS Engine
     int noteCounter = 1;       // HUD note counter: 0 off, 1 your side, 2 both sides
     bool noteTotals = true;    // the counter shows "/ the chart's total" (issue #70: OFF hides it)
+    // JS Engine (issue #65): More Spammable Inputs (a key hits every note of
+    // its lane in reach, when there are more than two), and the health icons'
+    // bounce (kIconBounceNames: New Psych by default).
+    bool ezSpam = false;
+    int iconBounce = kBounceNewPsych;
     // Mod script errors and warnings on screen: 0 always, 1 only for scripts
     // that set luaDebugMode (as in Psych), 2 never.
     int luaErrors = 0;
@@ -147,6 +160,8 @@ struct Settings {
     float modRate = 1.0f;
     bool modBotplay = false, modPractice = false, modMirror = false;
     bool modNoMultipliers = false;  // Freeplay's Note multipliers OFF (issue #58)
+    bool modOpponentDrain = false;  // and JS Engine's Opponent Health Drain, Health Drain Level (issue #65)
+    float modDrainLevel = 1.0f;
     int modScrollType = 0;  // 0 the chart's, 1 multiplied, 2 constant
     float modScrollValue = 1.0f;
     std::string freeplaySong;  // its id

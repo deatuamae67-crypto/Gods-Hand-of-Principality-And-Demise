@@ -786,6 +786,9 @@ public:
                     m.scrollValue = m.scrollType == 1 ? clampv(m.scrollValue, 0.25, 5.0) : clampv(m.scrollValue, 0.5, 10.0);
                 }
                 if (modSel_ == 6) m.noMultipliers = !m.noMultipliers;
+                if (modSel_ == 7) m.opponentDrain = !m.opponentDrain;  // JS Engine's Opponent Health Drain (issue #65)
+                if (modSel_ == 8)  // its Health Drain Level: -1 to 10, a tenth at a time
+                    m.drainLevel = clampv(std::round((m.drainLevel + 0.1 * (dir ? dir : 1)) * 10.0) / 10.0, -1.0, 10.0);
                 // Kept for the next time the game starts, like the options.
                 Settings& s = a.settings;
                 s.modRate = float(m.rate);
@@ -793,6 +796,8 @@ public:
                 s.modPractice = m.practice;
                 s.modMirror = m.mirror;
                 s.modNoMultipliers = m.noMultipliers;
+                s.modOpponentDrain = m.opponentDrain;
+                s.modDrainLevel = float(m.drainLevel);
                 s.modScrollType = m.scrollType;
                 s.modScrollValue = float(m.scrollValue);
                 a.saveSettings();
@@ -1249,14 +1254,18 @@ private:
             std::string("Play as the opponent   ") + (m.mirror ? "ON" : "OFF"), std::string("Scroll speed   ") + scrollTypes[m.scrollType],
             m.scrollType == 0 ? std::string("Scroll value   -")
                               : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue)),
-            std::string(i18n::tr("Note multipliers   ")) + std::string(i18n::tr(m.noMultipliers || app().settings.wrMode ? "OFF" : "ON"))};
+            std::string(i18n::tr("Note multipliers   ")) + std::string(i18n::tr(m.noMultipliers || app().settings.wrMode ? "OFF" : "ON")),
+            std::string(i18n::tr("Opponent health drain   ")) + std::string(i18n::tr(m.opponentDrain ? "ON" : "OFF")),
+            TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel)};
         for (int i = 0; i < kModRows; ++i)
-            gfx::text(FontId::Ui, rows[i], 640, 222.0f + i * 50, 30, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
+            gfx::text(FontId::Ui, rows[i], 640, 214.0f + i * 40, 26, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
                       Align::Center, 1.5f);
-        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 560, 18,
+        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 572, 18,
                   fade(kIvory, 0.6f), Align::Center);
-        gfx::text(FontId::Ui, "Note multipliers OFF: no multiplier events, compressed spam counted note by note", 640, 584, 16,
-                  fade(kIvory, 0.5f), Align::Center);
+        gfx::text(FontId::Ui,
+                  modSel_ >= 7 ? "Health drain: each note the opponent hits takes some of your health (the level times it)"
+                               : "Note multipliers OFF: no multiplier events, compressed spam counted note by note",
+                  640, 594, 16, fade(kIvory, 0.5f), Align::Center);
     }
 
     std::vector<const SongEntry*> list_;
@@ -1268,7 +1277,7 @@ private:
     std::string pendingId_, previewId_;
     bool previewPlaying_ = false;
     bool modsOpen_ = false;
-    static constexpr int kModRows = 7;
+    static constexpr int kModRows = 9;
     int modSel_ = 0;
     bool importing_ = false;
     std::string query_;        // the search (empty: every song)

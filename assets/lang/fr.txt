@@ -126,7 +126,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY
 Discord status	Statut Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Ce à quoi tu joues, sur ton profil Discord, pendant que Discord tourne sur cet ordinateur (comme PulseForge et Psych Engine l'affichent). L'id de l'application Discord du jeu va dans le fichier de réglages (discordAppId) jusqu'à ce qu'il soit intégré.
 WR mode	Mode WR
-For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once. WR shows by the watermark.	Pour les records du monde : chaque chart se joue comme s'il n'avait ni multiplicateurs de notes ni spam compressé - les événements Change Note Multiplier ne font rien, et une note qui vaut plus d'une (comme celles du .bin d'iutk, du .raid et des anciens .ghn, .ghc et .ghb) compte une fois. WR s'affiche près du filigrane.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Pour les records du monde : chaque chart se joue comme s'il n'avait ni multiplicateurs de notes ni spam compressé - les événements Change Note Multiplier ne font rien, et une note qui vaut plus d'une (comme celles du .bin d'iutk, du .raid et des anciens .ghn, .ghc et .ghb) compte une fois - et les Entrées plus spammables sont désactivées. WR s'affiche près du filigrane.
 Combo stacking	Empiler le combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Les évaluations et les nombres du combo s'empilent. DÉSACTIVÉ : seulement le dernier, plus facile à lire.
 Note splash opacity	Opacité des note splashes
@@ -764,3 +764,10 @@ FORMAT	FORMAT
 FORMAT: 	FORMAT : 
 converting...	conversion...
 Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Des parties dans tout format que le jeu lit, mélangées : .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.
+More spammable inputs	Entrées plus spammables
+As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Comme dans JS Engine : une touche pressée avec plus de deux notes de sa colonne à portée les touche toutes, pas seulement la première. Désactivé en mode WR.
+Icon bounce	Rebond des icônes
+How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Comment les icônes de vie rebondissent à chaque temps, comme l'Icon Bounce de JS Engine : New Psych est celui de Psych ; les autres viennent d'anciens moteurs et de mods (Dave and Bambi les écrase selon ta vie, Plank Engine et Strident Crisis les font aussi tourner).
+Opponent health drain   	Drain de vie de l'adversaire   
+Health drain level   %.1f	Niveau du drain de vie   %.1f
+Health drain: each note the opponent hits takes some of your health (the level times it)	Drain de vie : chaque note que touche l'adversaire te prend un peu de vie (fois le niveau)

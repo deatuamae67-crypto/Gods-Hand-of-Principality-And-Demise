@@ -331,6 +331,7 @@ void PlayState::update(double dt) {
         if (psych_ && chart_.sections.empty() && !scene_->camForced && !vsliceFocus_) psychFocus(focus);
     }
     if (!psych_) {
+        updateIconBounce(dt);
         const bool focusLeft = (focus == 1) == playerLeft_;
         camFocus_.x = approach(camFocus_.x, focusLeft ? 540.0f : 740.0f, 2.4f, float(dt));
         camFocus_.y = approach(camFocus_.y, 370.0f, 2.4f, float(dt));
@@ -481,6 +482,7 @@ void PlayState::setup() {
     cfg_.windows[kMortal] = a.settings.badWindow;
     cfg_.windows[kSinful] = a.settings.safeFrames / 60.0 * 1000.0;
     cfg_.ratingOffset = a.settings.ratingOffset;
+    cfg_.ezSpam = a.settings.ezSpam && !a.settings.wrMode;  // WR runs hit notes one press at a time
     playerLeft_ = !req_.story && !req_.preview && a.mods.mirror;
     if (replaying_) {
         cfg_.botplay = false;
@@ -488,6 +490,7 @@ void PlayState::setup() {
         cfg_.ghostTapping = playback_.ghostTapping;
         for (int k = 0; k < kRatingCount; ++k) cfg_.windows[k] = playback_.windows[k];  // judged as it was played
         cfg_.ratingOffset = playback_.ratingOffset;
+        cfg_.ezSpam = playback_.ezSpam;
         playerLeft_ = playback_.mirror;
     }
     // Rendering mode: the song plays by itself and is recorded from here on.
@@ -547,6 +550,7 @@ void PlayState::setup() {
     creating_ = true;  // onCreate / onCreatePost: no note has come yet
     psych_ = !entry_->builtin && setupPsych();
     creating_ = false;
+    updateDrain();  // Freeplay's Opponent Health Drain, or the opponent's health_drain
     if (!psych_) layoutStrums();  // Psych mode laid them out before its scripts ran
     if (psych_) {
         leftColor_ = rgbColor(barColor_[0]);
@@ -1042,6 +1046,7 @@ void PlayState::onBeat(int b) {
         psychBeat(b);
         return;
     }
+    if (b >= 1) bopIcons(b);
     if (b >= 0 && b % 4 == 0 && a.settings.camZoom && zoomingOn_) {
         camZoom_ += 0.015f;
         hudZoom_ += 0.03f;
@@ -1329,6 +1334,10 @@ void PlayState::finish() {
         record_.keys = chart_.keys;
         for (int k = 0; k < kRatingCount; ++k) record_.windows[k] = cfg_.windows[k];
         record_.ratingOffset = cfg_.ratingOffset;
+        record_.ezSpam = cfg_.ezSpam;
+        record_.opponentDrain = !req_.story && !req_.preview && a.mods.opponentDrain;
+        record_.drainLevel = !req_.story && !req_.preview ? a.mods.drainLevel : 1.0;
+        record_.practice = cfg_.practice;
         record_.score = r.score.satLL();
         record_.acc = r.acc;
         record_.misses = r.misses.satLL();
@@ -1700,6 +1709,166 @@ void PlayState::initHudObjects() {
     updateScoreText(false);
 }
 
+namespace {
+const char* const kIconObjects[2] = {"iconP2", "iconP1"};
+}
+
+// JS Engine's bopIcons: what each beat does to the icons, as its Icon Bounce
+// option says (Psych's own is New Psych). 0 is iconP2 (the left icon), 1
+// iconP1. What JS Engine's frame update undoes right away is left out (Plank
+// Engine's offsets, Strident Crisis's scale tweens, VS Steve's squash).
+void PlayState::bopIcons(int beat) {
+    const int type = app().settings.iconBounce;
+    if (type == kBounceNone) return;
+    for (int i = 0; i < 2; ++i)
+        if (const scene::Sprite* o = hudObject(kIconObjects[i])) {
+            iconPose_[i].sx = o->scaleX;
+            iconPose_[i].sy = o->scaleY;
+            iconPose_[i].angle = o->angle;
+        }
+    IconPose& p1 = iconPose_[1];
+    IconPose& p2 = iconPose_[0];
+    const double crochet = 60000.0 / std::max(1.0, chart_.bpmAt(std::max(0.0, songMs_)));  // ms
+    const double rate = std::max(0.01, rate_);
+    const int gfSpeed = psych_ && scene_ ? std::max(1, int(std::lround(scene_->gfSpeed))) : 1;
+    auto tween = [](IconTween& tw, float from, float to, double dur, const char* ease) {
+        tw = IconTween{from, to, 0, std::max(1e-6, dur), ease, true};
+    };
+    auto toOne = [&](IconPose& p, double dur, const char* ease) {  // scale.x and scale.y back to 1
+        tween(p.tsx, p.sx, 1, dur, ease);
+        tween(p.tsy, p.sy, 1, dur, ease);
+    };
+    // Flixel's setGraphicSize on a 150-pixel icon: whole pixels.
+    auto resize = [](IconPose& p, double dw, double dh) {
+        p.sx = std::max(0.01f, float(std::floor(150.0 * p.sx + dw) / 150.0));
+        p.sy = std::max(0.01f, float(std::floor(150.0 * p.sy + dh) / 150.0));
+    };
+    switch (type) {
+        case kBounceSwing:
+        case kBounceVsSteve: {
+            const bool even = beat % (gfSpeed * 2) == 0;
+            p1.sx = p2.sx = 1.1f;
+            p1.sy = even ? 0.8f : 1.3f;
+            p2.sy = even ? 1.3f : 0.8f;
+            const double turn = crochet / 1300.0 / rate * gfSpeed;
+            if (type == kBounceSwing) {
+                tween(p1.tangle, even ? -15.0f : 15.0f, 0, turn, "quadOut");
+                tween(p2.tangle, even ? 15.0f : -15.0f, 0, turn, "quadOut");
+            } else if (!even) {
+                tween(p1.tangle, -15, 0, turn, "quadOut");
+                tween(p2.tangle, 15, 0, turn, "quadOut");
+            }
+            for (IconPose* p : {&p1, &p2}) toOne(*p, crochet / 1250.0 / rate * gfSpeed, "quadOut");
+            break;
+        }
+        case kBounceDaveBambi: {
+            const double funny = std::max(std::min(session_.health, session_.maxHealth * 0.95), 0.1);
+            const double other = 2 - funny + 0.1;
+            if (!playerLeft_) {
+                resize(p1, 50 * (funny + 0.1), -25 * funny);
+                resize(p2, 50 * other, -25 * other);
+            } else {
+                resize(p2, 50 * funny, -25 * funny);
+                resize(p1, 50 * other, -25 * other);
+            }
+            for (IconPose* p : {&p1, &p2}) p->tsx.on = p->tsy.on = false;
+            iconResetTime_ = 0.8;
+            break;
+        }
+        case kBounceOldPsych:
+            for (IconPose* p : {&p1, &p2}) {
+                p->sx = p->sy = float(std::floor(150.0 * p->sx + 30) / 150.0);
+                p->tsx.on = p->tsy.on = false;
+            }
+            break;
+        case kBounceStrident:
+            for (IconPose* p : {&p1, &p2}) {
+                p->sx = 1.1f;
+                p->sy = 0.8f;
+                p->tsx.on = p->tsy.on = false;
+            }
+            tween(p1.tangle, -15, 0, crochet / 1300.0 * gfSpeed, "quadOut");
+            tween(p2.tangle, 15, 0, crochet / 1300.0 * gfSpeed, "quadOut");
+            iconResetTime_ = 0.5;
+            break;
+        case kBouncePlank:
+            for (IconPose* p : {&p1, &p2}) {
+                p->sx = 1.3f;
+                p->sy = 0.75f;
+                p->tangle.on = false;  // FlxTween.cancelTweensOf
+                toOne(*p, crochet / 1000.0 / rate, "backOut");
+            }
+            if (beat % 4 == 0) {
+                tween(p1.tangle, -15, 0, crochet / 1000.0 / rate, "expoOut");
+                tween(p2.tangle, 15, 0, crochet / 1000.0 / rate, "expoOut");
+            }
+            break;
+        default:  // New Psych
+            for (IconPose* p : {&p1, &p2}) {
+                p->sx = p->sy = 1.2f;
+                p->tsx.on = p->tsy.on = false;
+            }
+            break;
+    }
+    for (int i = 0; i < 2; ++i) {
+        IconPose& p = iconPose_[i];
+        if (p.tangle.on) p.angle = p.tangle.from;
+        if (scene::Sprite* o = hudObject(kIconObjects[i])) {
+            o->scaleX = p.sx;
+            o->scaleY = p.sy;
+            o->angle = p.angle;
+        }
+    }
+}
+
+// JS Engine's updateIconsScale: the tweens a beat started, then how each
+// bounce type eases the icons back every frame.
+void PlayState::updateIconBounce(double dt) {
+    const int type = app().settings.iconBounce;
+    const double rate = std::max(0.01, rate_);
+    double back = -1;  // the part of the way from 1 kept this frame (-1: none)
+    if (type == kBounceOldPsych) back = std::clamp(1.0 - dt * 30.0 * rate, 0.0, 1.0);
+    else if (type == kBounceNewPsych || type == kBounceVsSteve) back = std::exp(-dt * 9.0 * rate);
+    else if (type == kBounceStrident || type == kBounceDaveBambi) {
+        const double len = type == kBounceStrident ? 0.5 : 0.8;
+        iconResetTime_ = std::max(0.0, iconResetTime_ - (type == kBounceStrident ? dt : dt / rate));
+        const double u = iconResetTime_ / len;
+        back = u * u * u * u;  // quartIn
+    }
+    for (int i = 0; i < 2; ++i) {
+        IconPose& p = iconPose_[i];
+        scene::Sprite* o = hudObject(kIconObjects[i]);
+        if (o) {
+            p.sx = o->scaleX;
+            p.sy = o->scaleY;
+            p.angle = o->angle;
+        }
+        auto step = [&](IconTween& tw, float& v) {
+            if (!tw.on) return;
+            tw.t += dt;
+            const double u = std::min(1.0, tw.t / tw.dur);
+            v = tw.from + (tw.to - tw.from) * float(psych::ease(tw.ease, u));
+            if (u >= 1) tw.on = false;
+        };
+        step(p.tsx, p.sx);
+        step(p.tsy, p.sy);
+        step(p.tangle, p.angle);
+        if (back >= 0) {
+            if (type == kBounceNewPsych || type == kBounceVsSteve) {
+                p.sx = p.sy = 1.0f + (p.sx - 1.0f) * float(back);  // JS Engine sets both from scale.x
+            } else {
+                p.sx = 1.0f + (p.sx - 1.0f) * float(back);
+                p.sy = 1.0f + (p.sy - 1.0f) * float(back);
+            }
+        }
+        if (o) {
+            o->scaleX = p.sx;
+            o->scaleY = p.sy;
+            o->angle = p.angle;
+        }
+    }
+}
+
 // What Psych's PlayState.update does to the HUD objects before onUpdatePost.
 void PlayState::updateHudObjects(double dt) {
     const Settings& s = app().settings;
@@ -1708,12 +1877,10 @@ void PlayState::updateHudObjects(double dt) {
     // bar's split (health 50% = the middle).
     scene::Sprite* p1 = hudObject("iconP1");
     scene::Sprite* p2 = hudObject("iconP2");
-    const float k = float(std::exp(-dt * 9.0 * rate_));
-    for (scene::Sprite* ic : {p1, p2})
-        if (ic) ic->scaleX = ic->scaleY = 1.0f + (ic->scaleX - 1.0f) * k;
+    updateIconBounce(dt);
     if (const scene::Sprite* bar = hudObject("healthBar")) {
         const float inset = psychUi().healthBarSize().x > 0 ? psychUi().barInset() : 3.0f;
-        const float hp = healthShown_ / 2.0f, leftFrac = playerLeft_ ? hp : 1.0f - hp;
+        const float hp = std::clamp(healthShown_ / float(session_.maxHealth), 0.0f, 1.0f), leftFrac = playerLeft_ ? hp : 1.0f - hp;
         const float center = bar->x + inset + (bar->width - 2 * inset) * leftFrac;
         if (p1) p1->x = iconHomeX_[1] = center + (150 * p1->scaleX - 150) * 0.5f - 26;
         if (p2) p2->x = iconHomeX_[0] = center - 150 * p2->scaleX * 0.5f - 52;
@@ -1849,7 +2016,7 @@ void PlayState::drawHud() {
     const Rectangle frame{home.x + barMoved.x, home.y + barMoved.y, home.width, home.height};
     const float inset = psychBar ? ui.barInset() : 5.0f;
     const float bx = frame.x + inset, by = frame.y + inset, bw = frame.width - 2 * inset, bh = frame.height - 2 * inset;
-    const float hp = healthShown_ / 2.0f;
+    const float hp = std::clamp(healthShown_ / float(session_.maxHealth), 0.0f, 1.0f);
     const float leftFrac = playerLeft_ ? hp : 1.0f - hp;
     const float split = bx + bw * leftFrac;  // Psych's barCenter
     // Health bar opacity: Psych songs start healthBar and the icons at that alpha.
@@ -1869,15 +2036,11 @@ void PlayState::drawHud() {
                        DrawRectangleRec({bx, by, bw, bh * 0.35f}, Color{255, 255, 255, (unsigned char)(40 * barAlpha)});
                    });
     }
-    const bool playerLosing = session_.health < 0.4, oppLosing = session_.health > 1.6;
+    // Psych's healthBar.percent under 20 / over 80 (of the health's top).
+    const bool playerLosing = session_.health < 0.2 * session_.maxHealth, oppLosing = session_.health > 0.8 * session_.maxHealth;
     // Psych: 150-pixel icons centred on the bar's top edge, beside the split,
-    // growing to 1.2 on each beat and easing back (exp(-9 t)). In Psych songs
-    // the icon objects carry that (updateHudObjects).
-    float bop = 1;
-    if (look && songStarted_ && !psych_) {
-        const double beat = std::floor(chart_.beatAt(songMs_));
-        if (beat >= 1) bop = 1.0f + 0.2f * float(std::exp(-0.009 * std::max(0.0, songMs_ - chart_.msAtBeat(beat))));
-    }
+    // bouncing on each beat as the Icon Bounce option says (bopIcons). In
+    // Psych songs the icon objects carry that (updateHudObjects).
     const float isz = 86.0f * (1.0f + 0.12f * beatPulse_);
     for (int i = 0; i < 2 && !hideOwn; ++i) {  // 0 = left (opponent side), 1 = right
         const char* name = i == 0 ? "iconP2" : "iconP1";
@@ -1887,31 +2050,36 @@ void PlayState::drawHud() {
         if (ia <= 0.002f) continue;
         const scene::Sprite* io = hudObject(name);
         Vector2 pos;
-        float scale = bop;
+        float sx = 1, sy = 1;
         if (io && look) {  // where the object is: its middle is 75 pixels in, whatever its scale
             pos = {io->x + 75, io->y + 75};
-            scale = io->scaleX;
+            sx = io->scaleX;
+            sy = io->scaleY;
         } else {
-            pos = look ? Vector2{i == 0 ? split - 75.0f * bop + 23.0f : split + 75.0f * bop - 26.0f, frame.y}
+            if (look && !io) {
+                sx = iconPose_[i].sx;
+                sy = iconPose_[i].sy;
+            }
+            pos = look ? Vector2{i == 0 ? split - 75.0f * sx + 23.0f : split + 75.0f * sx - 26.0f, frame.y}
                        : Vector2{split + (i == 0 ? -36.0f : 36.0f), by + bh * 0.5f};
             if (io) {
                 pos.x += io->x - iconHomeX_[i] - barMoved.x;
                 pos.y += io->y - hudHome_[name].y - barMoved.y;
             }
         }
-        const float angle = io ? io->angle : 0.0f;
+        const float angle = io ? io->angle : look ? iconPose_[i].angle : 0.0f;
         const bool flip = io ? io->flipX : i == 1;
         const bool losing = i == 0 ? (playerLeft_ ? playerLosing : oppLosing) : (playerLeft_ ? oppLosing : playerLosing);
         if (psych_ && hasPsychIcon_[i] && iconTex_[i].id) {
             const int frames = std::max(1, iconFrames_[i]);
             const float fw = float(iconTex_[i].width) / float(frames), fh = float(iconTex_[i].height);
             const int fi = losing && frames > 1 ? 1 : 0;
-            const float dw = look ? fw * scale : isz * 1.6f, dh = dw * fh / fw;
+            const float dw = look ? fw * sx : isz * 1.6f, dh = look ? fh * sy : dw * fh / fw;
             Rectangle src{fw * float(fi), 0, flip ? -fw : fw, fh};
             DrawTexturePro(iconTex_[i], src, {pos.x, pos.y, dw, dh}, {dw * 0.5f, dh * 0.5f}, angle, fade(WHITE, ia));
         } else {
             const CharacterState& cs = i == 0 ? left_ : right_;
-            turned(pos, angle, 1, 1, [&] { drawIcon(cs.id, cs.tint, pos, look ? 115.0f * scale : isz, losing, now, flip); });
+            turned(pos, angle, look ? sx : 1.0f, look ? sy : 1.0f, [&] { drawIcon(cs.id, cs.tint, pos, look ? 115.0f : isz, losing, now, flip); });
         }
     }
     // score line (Psych: 40 pixels under the bar's top; 36 in 0.6)

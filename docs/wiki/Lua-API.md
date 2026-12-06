@@ -243,14 +243,14 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `addScore(value)` | Adds to it. |
 | `changeCharacter(type, name)` | Swaps a character. |
 | `changeMania(keys)` | Kade extra keys: the song already plays with all its keys, so it only warns once. |
-| `changeMaxHealth(value)` | Accepted for compatibility; does nothing in God's Hand: the most health stays 2. |
+| `changeMaxHealth(value)` | JS Engine's: the most health there can be (the health bar's top; 2 by default): health past 2 - "over health". The health stays under it. |
 | `endSong()` | Ends the song now. |
 | `exitSong()` | Back to the menus. |
 | `getCharacterX(type)` | Where a character is. |
 | `getCharacterY(type)` | Where a character is. |
-| `getHealth()` | Health (0-2). |
+| `getHealth()` | Health (0 to the most there can be, 2 unless `changeMaxHealth` changed it). |
 | `getHits()` | Hits. |
-| `getMaxHealth()` | The most there can be. |
+| `getMaxHealth()` | The most there can be (2, or what `changeMaxHealth` set; `maxHealth` with `getProperty` / `setProperty` too). |
 | `getMisses()` | Misses. |
 | `getScore()` | The score. |
 | `getScreenHeight()` | The game's height: 720. |

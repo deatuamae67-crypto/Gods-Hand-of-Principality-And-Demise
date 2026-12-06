@@ -65,6 +65,13 @@ struct CharacterDef {
     uint32_t barColor = 0xA1A1A1;
     double singDuration = 4.0;
     std::vector<AnimDef> anims;
+    // JS Engine's health drain and screen shake (issues #59 and #65):
+    // health_drain - the character's hits as the opponent take drain_amount
+    // health each while it is above drain_floor; shake_screen - its hits shake
+    // the game camera (shake_intensity, shake_duration s) and the HUD (half).
+    bool healthDrain = false, shakeScreen = false;
+    double drainAmount = 0.023, drainFloor = 0.1;
+    double shakeIntensity = 0.0075, shakeDuration = 0.1;
     const AnimDef* find(std::string_view anim) const;
 };
 

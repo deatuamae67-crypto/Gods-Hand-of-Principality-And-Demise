@@ -794,6 +794,14 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
             }
         }
     }
+    // JS Engine: a character with shake_screen shakes the game camera with
+    // each of its hits, and the HUD half as much.
+    if (ch && ch->def.shakeScreen && ch->def.shakeIntensity != 0 && ch->def.shakeDuration > 0 && app().settings.flashing) {
+        const float dur = float(ch->def.shakeDuration / std::max(0.01, rate_));
+        sc.camGame.shakeIntensity = float(ch->def.shakeIntensity);
+        sc.camHud.shakeIntensity = float(ch->def.shakeIntensity * 0.5);
+        sc.camGame.shakeTime = sc.camHud.shakeTime = dur;
+    }
     holdRefresh_[side][ev.lane] = app().now;
     const std::string& type = chart_.noteTypes[ev.noteType < chart_.noteTypes.size() ? ev.noteType : 0];
     // A note hit on either side starts the camera bops and lets zoom events
@@ -840,9 +848,14 @@ void PlayState::psychMiss(const GameEvent& ev, bool ghost) {
 void PlayState::psychBeat(int b) {
     App& a = app();
     scene::Scene& sc = *scene_;
-    if (b >= 1)  // Psych's beatHit: the icons grow to 1.2 (updateHudObjects eases them back)
+    // Psych's beatHit: the icons grow to 1.2 (updateHudObjects eases them
+    // back); JS Engine's Icon Bounce types bounce them their own ways.
+    if (b >= 1) {
+        bool shown = false;
         for (const char* n : {"iconP1", "iconP2"})
-            if (scene::Sprite* o = hudObject(n)) o->scaleX = o->scaleY = 1.2f;
+            if (const scene::Sprite* o = hudObject(n)) shown |= o->visible;
+        if (shown) bopIcons(b);
+    }
     scripts_->setGlobal("curBeat", double(b));
     scripts_->setGlobal("curDecBeat", chart_.beatAt(songMs_));
     for (Character* c : {sc.bf.get(), sc.dad.get(), sc.gf.get()}) {
@@ -1583,6 +1596,33 @@ void PlayState::drawBotEnergy() {
     gfx::text(FontId::Ui, "BOT", x + 11, y0 - 34, 20, fade(kIvory, 0.8f * al), Align::Center, 1.5f);
 }
 
+// JS Engine's health drain (issues #59 and #65). Freeplay's Opponent Health
+// Drain: each note the opponent hits takes a note's health (0.023) times the
+// Health Drain Level, while the health is above 0.1 (in practice mode,
+// whatever it is). Without it, an opponent whose character has health_drain
+// takes its drain_amount (times the level) while the health is above its
+// drain_floor - not in practice mode. Replays drain as they were played.
+void PlayState::updateDrain() {
+    const App& a = app();
+    const bool freeplay = !req_.story && !req_.preview;
+    const bool oppDrain = replaying_ ? playback_.opponentDrain : freeplay && a.mods.opponentDrain;
+    const double level = replaying_ ? playback_.drainLevel : freeplay ? a.mods.drainLevel : 1.0;
+    const bool practice = replaying_ ? playback_.practice : cfg_.practice;
+    double perHit = 0, floor = 0.1;
+    if (oppDrain) {
+        perHit = 0.023 * level;
+    } else if (!practice && psych_ && scene_) {
+        if (const Character* opp = charForSide(0); opp && opp->def.healthDrain) {
+            perHit = opp->def.drainAmount * level;
+            floor = opp->def.drainFloor;
+        }
+    }
+    cfg_.drain = perHit;
+    cfg_.drainFloor = floor;
+    cfg_.drainAlways = oppDrain && practice;
+    session_.setDrain(cfg_.drain, cfg_.drainFloor, cfg_.drainAlways);
+}
+
 void PlayState::changeCharacter(int who, const std::string& name) {
     if (!psych_ || name.empty()) return;
     scene::Scene& sc = *scene_;
@@ -1616,7 +1656,10 @@ void PlayState::changeCharacter(int who, const std::string& name) {
         leftColor_ = Color{(unsigned char)(barColor_[0] >> 16), (unsigned char)(barColor_[0] >> 8), (unsigned char)barColor_[0], 255};
         rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
     }
-    if (who < 2) loadIcons();
+    if (who < 2) {
+        loadIcons();
+        updateDrain();  // the new opponent's health_drain
+    }
     if (scripts_) {
         scripts_->setGlobal(who == 0 ? "boyfriendName" : who == 1 ? "dadName" : "gfName", name);
         if (std::string f = sc.files.find("characters/" + name + ".lua"); !f.empty() && !scripts_->isLoaded(f)) scripts_->load(f);
@@ -2071,7 +2114,8 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     // The health bar's fill, 0 to 100 (Psych's Bar / Flixel's FlxBar.percent):
     // icon scripts swap to the losing face under 20.
     if (path == "healthBar.percent" || path == "healthBar.value")
-        return num(path == "healthBar.percent" ? std::clamp(session_.health / 2.0 * 100.0, 0.0, 100.0) : session_.health);
+        return num(path == "healthBar.percent" ? std::clamp(session_.health / session_.maxHealth * 100.0, 0.0, 100.0) : session_.health);
+    if (path == "maxHealth") return num(session_.maxHealth);
     if (path == "songScore") return num(session_.score.toDouble());
     if (path == "songMisses") return num(session_.misses.toDouble());
     if (path == "songHits") return num(session_.judged().toDouble());
@@ -2160,8 +2204,9 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.noteSplashes") return flag(s.noteSplashes);
     if (c == "ClientPrefs.enableColorShader" || c == "ClientPrefs.charsAndBG" || c == "ClientPrefs.showNotes") return flag(true);
     if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.ffmpegMode" || c == "ClientPrefs.showcaseMode" ||
-        c == "ClientPrefs.lessBotLag" || c == "ClientPrefs.ezSpam")
+        c == "ClientPrefs.lessBotLag")
         return flag(false);
+    if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
     // The player's own options, by Psych's names (ClientPrefs / ClientPrefs.data).
     if (c == "ClientPrefs.ratingOffset") return num(s.ratingOffset);
     if (c.rfind("ClientPrefs.comboOffset[", 0) == 0) {
@@ -2185,7 +2230,10 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
         out = std::string(songs[clampv(s.pauseMusic, 0, 2)]);
         return true;
     }
-    if (c == "ClientPrefs.iconBounceType") { out = std::string("Psych"); return true; }
+    if (c == "ClientPrefs.iconBounceType") {
+        out = std::string(kIconBounceNames[std::clamp(app().settings.iconBounce, 0, kIconBounceCount - 1)]);
+        return true;
+    }
     if (c == "ClientPrefs.downScroll") return flag(s.downscroll);
     if (c == "ClientPrefs.middleScroll") return flag(s.middlescroll);
     if (c == "ClientPrefs.ghostTapping") return flag(s.ghostTapping);
@@ -2225,7 +2273,14 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
 
 bool PlayState::setGameProp(std::string_view path, const Value& v) {
     const double d = scene::toNum(v);
-    if (path == "health") { session_.setHealth(clampv(d, 0.0, 2.0)); return true; }
+    if (path == "health") { session_.setHealth(clampv(d, 0.0, session_.maxHealth)); return true; }
+    if (path == "maxHealth") {  // JS Engine's changeMaxHealth: the bar's top, health kept under it
+        if (d > 0 && std::isfinite(d)) {
+            session_.maxHealth = d;
+            session_.setHealth(std::min(session_.health, d));
+        }
+        return true;
+    }
     // The score line shows what scripts set (it is drawn from these values).
     if (path == "songScore") { session_.score.set(d); scoreStale_ = true; return true; }
     if (path == "songMisses") { session_.misses = Count::fromDouble(d); scoreStale_ = true; return true; }

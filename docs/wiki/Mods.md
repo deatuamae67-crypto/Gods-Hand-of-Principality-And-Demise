@@ -28,6 +28,21 @@ The Psych Engine layout:
 | `weeks/` | Psych's week files. God's Hand lists every song of the mod in Freeplay; its Story mode has the game's own songs |
 | `data/settings.json` | The mod's settings, read with `getModSetting` |
 
+### Characters that drain health
+
+A character JSON can carry JS Engine's health drain and screen shake (issues #59 and #65), as JS Engine's character editor writes them:
+
+| Field | What it does | Default |
+|---|---|---|
+| `health_drain` | The character, as the opponent, takes health with each note it hits (not in practice mode) | `false` |
+| `drain_amount` | How much each note takes (times Freeplay's Health drain level) | `0.023` |
+| `drain_floor` | It stops taking once your health is down to this | `0.1` |
+| `shake_screen` | Each note the character hits shakes the game camera, and the HUD half as much (off with Flashing lights off) | `false` |
+| `shake_intensity` | How much (a fraction of the screen) | `0.0075` |
+| `shake_duration` | How long, in seconds | `0.1` |
+
+A Change Character event to or from such a character starts or stops the drain. Freeplay's Opponent health drain modifier takes its place while it is on.
+
 ### A song's background video
 
 A song with `Background.mpg` (or `.mpeg`, any letter case) in its `songs/<song>/` or `data/<song>/` folder plays it as its background, in time with the song: the video's frame is always the one at the song's position (it seeks with the song and stops with the pause), it fills the picture (what is past its edges is cut), it has no sound of its own, and it takes the place of the stage and of every character (the game camera's sprites). The HUD, notes and scripts' HUD sprites stay over it. It must be MPEG-1, which plays on every system without help, for example `ffmpeg -i video.mp4 -an -vf scale=640:360,fps=30 -c:v mpeg1video -b:v 900k -f mpeg Background.mpg`. The "charts made in sniff" pack's songs play this way.

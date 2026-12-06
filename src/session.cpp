@@ -66,7 +66,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
 }
 
 void Session::addHealth(double v) {
-    health = std::min(2.0, std::max(0.0, health + v));
+    health = std::min(maxHealth, std::max(0.0, health + v));
     if (health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
 }
 
@@ -151,6 +151,7 @@ void Session::press(int lane, double songMs) {
     const double win = cfg_.windows[kSinful] * cfg_.rate;  // Safe Frames
     const double mineWin = cfg_.windows[kDivine] * cfg_.rate;
     long long best = -1, mine = -1;
+    size_t reach = 0;  // More Spammable Inputs: the notes in reach, up to 3
     for (size_t j = cursor_[1][lane]; j < v.size() && v[j].t <= songMs + win; ++j) {
         const LaneNote& n = v[j];
         if (n.state != kPending || n.t < songMs - win) continue;
@@ -158,10 +159,14 @@ void Session::press(int lane, double songMs) {
             if (mine < 0 && std::fabs(n.t - songMs) <= mineWin) mine = (long long)j;
             continue;
         }
-        best = (long long)j;
-        break;
+        if (best < 0) best = (long long)j;
+        if (!cfg_.ezSpam || ++reach > 2) break;
     }
-    if (best >= 0) {
+    if (best >= 0 && reach > 2) {
+        // JS Engine: more than two in reach, every one of them is hit.
+        for (size_t j = size_t(best); j < v.size() && v[j].t <= songMs + win; ++j)
+            if (v[j].state == kPending && v[j].kind != kMine && v[j].t >= songMs - win) hitNote(lane, j, songMs, false);
+    } else if (best >= 0) {
         hitNote(lane, size_t(best), songMs, false);
     } else if (mine >= 0) {
         LaneNote& n = v[size_t(mine)];
@@ -307,6 +312,9 @@ void Session::update(double songMs) {
                     Count small;
                     const Count& c = countRef(n, small);
                     opponentHits.addTimes(c, uint64_t(mult_[0]));
+                    // JS Engine's health drain: once a note (a stack once, as a miss), times the multiplier.
+                    if (cfg_.drain != 0 && (cfg_.drainAlways || health > cfg_.drainFloor * double(mult_[0])))
+                        addHealth(-cfg_.drain * double(mult_[0]));
                     n.state = n.len > 0 ? kHolding : kHit;
                     if (n.len > 0) startHold(0, lane, oc, songMs);  // a sustain still running goes on
                     GameEvent e{};
