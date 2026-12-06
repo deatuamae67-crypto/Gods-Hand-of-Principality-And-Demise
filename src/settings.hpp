@@ -25,6 +25,11 @@ inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "
 // each preset leaves - JS Engine's two Showcase Styles (AMZ and JS: V1 as it
 // first came, V2 as it was until JS Engine moved it to a script) and
 // HaxePixel's (H-Slice's look).
+// How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
+// the Psych interface when their pictures are found, God's Hand's otherwise.
+enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
+inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"};
+
 enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
 
@@ -143,6 +148,9 @@ struct Settings {
     bool noReset = false;       // Psych's "Disable Reset Button" (R kills you during a song)
     bool antialiasing = true;   // smooth scaling of mod pictures (OFF: sharp pixels, as Psych's option)
     float splashAlpha = 0.6f;   // note splash opacity
+    int splashStyle = kSplashAuto;
+    // Psych 0.7.3's "Note Splashes" skin: images/noteSplashes/noteSplashes-<skin>.png ("" = Psych's own)
+    std::string splashSkin;
     // Psych's "Adjust Delay and Combo": rating x/y, combo digits x/y (pixels; y up).
     float comboOffset[4] = {0, 0, 0, 0};
     std::string noteSkin;       // Psych interface: images/noteSkins/NOTE_assets-<skin>.png ("" = default)

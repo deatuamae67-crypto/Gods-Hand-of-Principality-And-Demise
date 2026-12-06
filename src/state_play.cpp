@@ -143,6 +143,7 @@ PlayState::~PlayState() {
     releaseAudio();
     if (hudRt_.id && IsWindowReady()) UnloadRenderTexture(hudRt_);
     if (camRt_.id && IsWindowReady()) UnloadRenderTexture(camRt_);
+    unloadSplashShaders();
 }
 
 void PlayState::enter() {
@@ -573,6 +574,7 @@ void PlayState::setup() {
     creating_ = true;  // onCreate / onCreatePost: no note has come yet
     psych_ = !entry_->builtin && setupPsych();
     creating_ = false;
+    if (!splashReady_) setupSplashes();  // the built-in songs: Psych's splashes from the Psych copy
     updateDrain();  // Freeplay's Opponent Health Drain, or the opponent's health_drain
     if (!psych_) layoutStrums();  // Psych mode laid them out before its scripts ran
     if (psych_) {
@@ -674,6 +676,8 @@ void PlayState::restart() {
     sessionFresh_ = false;
     popups_.clear();
     fx_.clear();
+    splashes_.clear();
+    splashSeed_ = 1;  // the same splashes each time the song is played (or rendered)
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
             confirmAt_[s][l] = confirmUntil_[s][l] = 0;
@@ -993,7 +997,8 @@ void PlayState::handleNoteEvents() {
                 popup(ri.name, ratingColor(ev.rating),
                       a.settings.showTimings && !cfg_.botplay ? TextFormat("%+.0f ms", ev.errMs) : "");
                 if (ev.rating == kDivine && a.settings.noteSplashes && now - lastSplash_[ev.lane] > 0.06) {
-                    splash(1, ev.lane);
+                    // Psych's splash (its picture, rules and colours), else God's Hand's burst.
+                    if (!psychSplash(1, ev.lane, ev.noteType, confirmColor_[1][ev.lane])) splash(1, ev.lane);
                     lastSplash_[ev.lane] = now;
                 }
                 // Every note its own hitsound, on its sample of the song
@@ -1024,6 +1029,11 @@ void PlayState::handleNoteEvents() {
                 vis_.miss();
                 sfxPlay(Sfx::Mine);
                 minePulse_ = 1.0f;
+                // Psych: a note that hurts splashes when hit, whatever the rating (Hurt Note: the electric one).
+                if (a.settings.noteSplashes && splashRules_ >= 0 && now - lastSplash_[ev.lane] > 0.06) {
+                    psychSplash(1, ev.lane, ev.noteType, presetColor(1, ev.lane, ev.time));
+                    lastSplash_[ev.lane] = now;
+                }
                 popup("CURSED", kMissColor, "");
                 if (psych_) psychMiss(ev, false);
                 break;
@@ -1470,169 +1480,174 @@ void PlayState::drawLanes() {
         noteRaster_.flush();
         if (laneDir >= 0) beginLane(laneDir);
     };
-    for (int side = 0; side < 2; ++side) {
-        if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
-        for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
-            const scene::Strum& st = strum(side, lane);
-            const Vector2 c = strumCenter(side, lane);
-            const float sc = st.scaleX / 0.7f;
-            const float size = ns * std::fabs(sc);
-            const float alphaStrum = st.alpha;
-            const int dir = gfx::laneDir(chart_.keysOf(side), lane);
-            const Color col = gfx::dirColor(dir);
-            const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
-            if (rotated) {
-                if (cpuNotes) noteRaster_.flush();  // the notes so far go on screen unturned
-                rlDrawRenderBatchActive();
-                rlPushMatrix();
-                rlTranslatef(c.x, c.y, 0);
-                rlRotatef(st.direction - 90.0f, 0, 0, 1);
-                rlTranslatef(-c.x, -c.y, 0);
-            }
-            if (st.visible && alphaStrum > 0.001f) {
-                keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size}, -1);
-                double since = 0;
-                float conf = confirmGlow(side, lane, &since);
-                if (side == 0 && !s.opponentStrums) conf = 0;
-                const bool pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
-                const int sstate = conf > 0.01f ? 2 : pressed ? 1 : 0;
-                // Lit in the hit note's preset colour; pressed in the lane's
-                // colour now (Quant-Based: a key down is on no division).
-                const uint32_t lit = sstate == 2 ? confirmColor_[side][lane]
-                                     : sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
-                                                                                  : notecolor::kOwn;
-                if (sstate) {  // idle receptors stay grey
-                    if (lit == notecolor::kOwn) ui.beginDir(dir);
-                    else ui.beginTinted();
+    // Psych's layers: every receptor, then the note splashes, then the notes.
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) drawSplashes();
+        for (int side = 0; side < 2; ++side) {
+            if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
+            for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
+                const scene::Strum& st = strum(side, lane);
+                const Vector2 c = strumCenter(side, lane);
+                const float sc = st.scaleX / 0.7f;
+                const float size = ns * std::fabs(sc);
+                const float alphaStrum = st.alpha;
+                const int dir = gfx::laneDir(chart_.keysOf(side), lane);
+                const Color col = gfx::dirColor(dir);
+                const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
+                if (rotated) {
+                    if (cpuNotes) noteRaster_.flush();  // the notes so far go on screen unturned
+                    rlDrawRenderBatchActive();
+                    rlPushMatrix();
+                    rlTranslatef(c.x, c.y, 0);
+                    rlRotatef(st.direction - 90.0f, 0, 0, 1);
+                    rlTranslatef(-c.x, -c.y, 0);
                 }
-                const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, lit);
-                if (sstate) ui.endDir();
-                const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
-                if (drawn) {
-                    // the Psych Engine interface drew it
-                } else if (conf > 0.01f) {
-                    gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
-                    if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
-                    else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, st.angle);
-                } else if (pressed) {
-                    gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, st.angle);
-                } else {
-                    gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, st.angle);
-                }
-            }
-            const float dirSign = st.downScroll ? -1.0f : 1.0f;
-            const std::vector<LaneNote>& v = session_.lane(side, lane);
-            if (!v.empty()) {
-                beginLane(dir);  // this lane's colours (Psych colour-template skins)
-                const double tStart = songMs_ - reach * 0.5 - session_.maxSustain(side, lane);
-                const double tEnd = songMs_ + reach;
-                auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
-                auto hi = std::upper_bound(lo, v.end(), tEnd, [](double t, const LaneNote& n) { return t < n.t; });
-                const bool anyVis = !noteVis_.empty();
-                auto visOf = [&](const LaneNote& n) -> const NoteVis* {
-                    if (!anyVis) return nullptr;
-                    auto it = noteVis_.find(n.id);
-                    return it == noteVis_.end() ? nullptr : &it->second;
-                };
-                const float offY = (gfx::H + size) * 0.5f;
-                for (auto it = lo; it != hi; ++it) {
-                    const LaneNote& n = *it;
-                    if (n.len <= 0) continue;
-                    if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
-                    const NoteVis* nv = visOf(n);
-                    if (nv && !nv->visible) continue;
-                    const double mult = nv ? nv->multSpeed : 1.0;
-                    const double endT = n.t + n.len;
-                    const bool active = n.state == kHolding;
-                    const double startT = active ? std::max(n.t, songMs_) : n.t;
-                    const float y0 = active ? c.y : c.y + dirSign * float((startT - songMs_) * pxPerMs * mult);
-                    const float y1 = c.y + dirSign * float((endT - songMs_) * pxPerMs * mult);
-                    if ((dirSign > 0 && y1 < c.y - offY) || (dirSign < 0 && y1 > c.y + offY)) continue;
-                    const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
-                    const float hx = c.x + (nv ? nv->offsetX : 0.0f);
-                    keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f}, dir);
-                    const float ha = al * 0.85f + 0.15f * (al > 0);
-                    if (preset == notecolor::kRainbow && mult > 0 && std::isfinite(mult)) {
-                        // As JS Engine's hold pieces: each step of the hold in the
-                        // rainbow's colour at its time; the ones on screen, a few
-                        // pixels tall at least (and 256 at most).
-                        const double pxMs = pxPerMs * mult;
-                        double step = std::max(1.0, chart_.stepMs(n.t));
-                        const double lo = std::max(startT, songMs_ - (gfx::H + size) / pxMs);
-                        const double hi = std::min(endT, songMs_ + (gfx::H + size) / pxMs);
-                        if (step * pxMs < 3.0) step *= std::ceil(3.0 / (step * pxMs));
-                        if ((hi - lo) / step > 256.0) step = (hi - lo) / 256.0;
-                        auto yAt = [&](double t) { return t <= startT ? y0 : c.y + dirSign * float((t - songMs_) * pxMs); };
-                        for (double k = std::floor((lo - n.t) / step); hi > lo; k += 1.0) {
-                            const double a = n.t + k * step, b = a + step;
-                            if (a >= hi) break;
-                            const bool cap = b >= endT;
-                            const float ya = yAt(std::max(a, startT)), yb = cap ? y1 : yAt(b);
-                            const uint32_t pc = presetColor(side, lane, a, n.flags);
-                            if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pc, cap))
-                                gfx::drawSustain(rgbColor(pc), hx, ya, yb, size * 0.3f, ha, cap);
-                        }
+                if (pass == 0 && st.visible && alphaStrum > 0.001f) {
+                    keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size}, -1);
+                    double since = 0;
+                    float conf = confirmGlow(side, lane, &since);
+                    if (side == 0 && !s.opponentStrums) conf = 0;
+                    const bool pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
+                    const int sstate = conf > 0.01f ? 2 : pressed ? 1 : 0;
+                    // Lit in the hit note's preset colour; pressed in the lane's
+                    // colour now (Quant-Based: a key down is on no division).
+                    const uint32_t lit = sstate == 2 ? confirmColor_[side][lane]
+                                         : sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
+                                                                                      : notecolor::kOwn;
+                    if (sstate) {  // idle receptors stay grey
+                        if (lit == notecolor::kOwn) ui.beginDir(dir);
+                        else ui.beginTinted();
+                    }
+                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, lit);
+                    if (sstate) ui.endDir();
+                    const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
+                    if (drawn) {
+                        // the Psych Engine interface drew it
+                    } else if (conf > 0.01f) {
+                        gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
+                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                    } else if (pressed) {
+                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, st.angle);
                     } else {
-                        const uint32_t hc = presetColor(side, lane, n.t, n.flags);
-                        if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
-                            if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
-                            else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
-                        }
+                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, st.angle);
                     }
                 }
-                // Notes less than a pixel apart look the same drawn once, so a
-                // lane never draws more notes than it has pixels (spam charts
-                // stay smooth); with Note detail "Adaptive" the gap grows
-                // while the frame rate is too low. Every note is still played
-                // and counted.
-                // A lane showing mines is drawn whole on the GPU (mines are
-                // drawn there), so notes over and under them keep their order.
-                bool laneCpu = cpuNotes && !rotated && st.angle == 0.0f;
-                for (auto it = lo; laneCpu && it != hi; ++it)
-                    if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
-                const float minGap = noteGap_;
-                float lastY = 1e9f, lastY1 = 1e9f;
-                for (auto it = hi; it != lo;) {
-                    --it;
-                    const LaneNote& n = *it;
-                    if (n.state != kPending && n.state != kMissed) continue;
-                    const NoteVis* nv = visOf(n);
-                    if (nv && !nv->visible) continue;
-                    const double mult = nv ? nv->multSpeed : 1.0;
-                    const float y = c.y + dirSign * float((n.t - songMs_) * pxPerMs * mult);
-                    if (n.state == kMissed && std::fabs(y - c.y) > 200) continue;
-                    if (y < -size || y > gfx::H + size) {
-                        if (!rotated) continue;
-                    }
-                    if (std::fabs(y - lastY1) >= 1.0f || n.len > 0) {
-                        ++candidateNotes_;  // what every pixel would draw
-                        lastY1 = y;
-                    }
-                    if (std::fabs(y - lastY) < minGap && n.len <= 0) continue;
-                    lastY = y;
-                    ++drawnNotes_;
-                    const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
-                    if (al <= 0.002f) continue;
-                    const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
-                    if (n.kind == kMine) {
-                        keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f}, dir);
-                        drawMine(p, size, al, st.angle);
-                    } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags); laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
-                    } else {
-                        keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size}, dir);
-                        if (ui.note(dir, p, size, al, st.angle, nc)) {
-                        } else if (nc == notecolor::kOwn) {
-                            gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                const float dirSign = st.downScroll ? -1.0f : 1.0f;
+                const std::vector<LaneNote>& v = session_.lane(side, lane);
+                if (pass == 1 && !v.empty()) {
+                    beginLane(dir);  // this lane's colours (Psych colour-template skins)
+                    const double tStart = songMs_ - reach * 0.5 - session_.maxSustain(side, lane);
+                    const double tEnd = songMs_ + reach;
+                    auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
+                    auto hi = std::upper_bound(lo, v.end(), tEnd, [](double t, const LaneNote& n) { return t < n.t; });
+                    const bool anyVis = !noteVis_.empty();
+                    auto visOf = [&](const LaneNote& n) -> const NoteVis* {
+                        if (!anyVis) return nullptr;
+                        auto it = noteVis_.find(n.id);
+                        return it == noteVis_.end() ? nullptr : &it->second;
+                    };
+                    const float offY = (gfx::H + size) * 0.5f;
+                    for (auto it = lo; it != hi; ++it) {
+                        const LaneNote& n = *it;
+                        if (n.len <= 0) continue;
+                        if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
+                        const NoteVis* nv = visOf(n);
+                        if (nv && !nv->visible) continue;
+                        const double mult = nv ? nv->multSpeed : 1.0;
+                        const double endT = n.t + n.len;
+                        const bool active = n.state == kHolding;
+                        const double startT = active ? std::max(n.t, songMs_) : n.t;
+                        const float y0 = active ? c.y : c.y + dirSign * float((startT - songMs_) * pxPerMs * mult);
+                        const float y1 = c.y + dirSign * float((endT - songMs_) * pxPerMs * mult);
+                        if ((dirSign > 0 && y1 < c.y - offY) || (dirSign < 0 && y1 > c.y + offY)) continue;
+                        const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
+                        const float hx = c.x + (nv ? nv->offsetX : 0.0f);
+                        keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f}, dir);
+                        const float ha = al * 0.85f + 0.15f * (al > 0);
+                        if (preset == notecolor::kRainbow && mult > 0 && std::isfinite(mult)) {
+                            // As JS Engine's hold pieces: each step of the hold in the
+                            // rainbow's colour at its time; the ones on screen, a few
+                            // pixels tall at least (and 256 at most).
+                            const double pxMs = pxPerMs * mult;
+                            double step = std::max(1.0, chart_.stepMs(n.t));
+                            const double lo = std::max(startT, songMs_ - (gfx::H + size) / pxMs);
+                            const double hi = std::min(endT, songMs_ + (gfx::H + size) / pxMs);
+                            if (step * pxMs < 3.0) step *= std::ceil(3.0 / (step * pxMs));
+                            if ((hi - lo) / step > 256.0) step = (hi - lo) / 256.0;
+                            auto yAt = [&](double t) { return t <= startT ? y0 : c.y + dirSign * float((t - songMs_) * pxMs); };
+                            for (double k = std::floor((lo - n.t) / step); hi > lo; k += 1.0) {
+                                const double a = n.t + k * step, b = a + step;
+                                if (a >= hi) break;
+                                const bool cap = b >= endT;
+                                const float ya = yAt(std::max(a, startT)), yb = cap ? y1 : yAt(b);
+                                const uint32_t pc = presetColor(side, lane, a, n.flags);
+                                if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pc, cap))
+                                    gfx::drawSustain(rgbColor(pc), hx, ya, yb, size * 0.3f, ha, cap);
+                            }
                         } else {
-                            gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, st.angle);
+                            const uint32_t hc = presetColor(side, lane, n.t, n.flags);
+                            if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
+                                if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
+                                else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
+                            }
                         }
                     }
+                    // Notes less than a pixel apart look the same drawn once, so a
+                    // lane never draws more notes than it has pixels (spam charts
+                    // stay smooth); with Note detail "Adaptive" the gap grows
+                    // while the frame rate is too low. Every note is still played
+                    // and counted.
+                    // A lane showing mines is drawn whole on the GPU (mines are
+                    // drawn there), so notes over and under them keep their order.
+                    bool laneCpu = cpuNotes && !rotated && st.angle == 0.0f;
+                    for (auto it = lo; laneCpu && it != hi; ++it)
+                        if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
+                    const float minGap = noteGap_;
+                    float lastY = 1e9f, lastY1 = 1e9f;
+                    for (auto it = hi; it != lo;) {
+                        --it;
+                        const LaneNote& n = *it;
+                        if (n.state != kPending && n.state != kMissed) continue;
+                        const NoteVis* nv = visOf(n);
+                        if (nv && !nv->visible) continue;
+                        const double mult = nv ? nv->multSpeed : 1.0;
+                        const float y = c.y + dirSign * float((n.t - songMs_) * pxPerMs * mult);
+                        if (n.state == kMissed && std::fabs(y - c.y) > 200) continue;
+                        if (y < -size || y > gfx::H + size) {
+                            if (!rotated) continue;
+                        }
+                        if (std::fabs(y - lastY1) >= 1.0f || n.len > 0) {
+                            ++candidateNotes_;  // what every pixel would draw
+                            lastY1 = y;
+                        }
+                        if (std::fabs(y - lastY) < minGap && n.len <= 0) continue;
+                        lastY = y;
+                        ++drawnNotes_;
+                        const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
+                        if (al <= 0.002f) continue;
+                        const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
+                        if (n.kind == kMine) {
+                            keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f}, dir);
+                            drawMine(p, size, al, st.angle);
+                        } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
+                                   laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
+                        } else {
+                            keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size}, dir);
+                            if (ui.note(dir, p, size, al, st.angle, nc)) {
+                            } else if (nc == notecolor::kOwn) {
+                                gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                            } else {
+                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, st.angle);
+                            }
+                        }
+                    }
+                    ui.endDir();
                 }
-                ui.endDir();
-            }
-            if (rotated) {
-                rlDrawRenderBatchActive();
-                rlPopMatrix();
+                if (rotated) {
+                    rlDrawRenderBatchActive();
+                    rlPopMatrix();
+                }
             }
         }
     }

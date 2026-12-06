@@ -287,9 +287,23 @@ int l_setPropertyFromGroup(lua_State* L) {
     const std::string group = str(L, 1);
     const int index = int(num(L, 2));
     const std::string field = str(L, 3);
-    const Value v = toValue(L, 4);
-    if (isNoteGroup(group)) G(L).noteSet(group, index, field, v);
-    else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(field, v);
+    auto set = [&](const std::string& f, const Value& v) {
+        if (isNoteGroup(group)) G(L).noteSet(group, index, f, v);
+        else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(f, v);
+    };
+    if (lua_type(L, 4) == LUA_TTABLE) {
+        // A table (Psych 0.7's noteSplashData, rgbShader...): each of its named fields.
+        lua_pushnil(L);
+        while (lua_next(L, 4) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                const Value v = toValue(L, -1);
+                if (!std::holds_alternative<std::monostate>(v)) set(field + "." + lua_tostring(L, -2), v);
+            }
+            lua_pop(L, 1);
+        }
+        return 0;
+    }
+    set(field, toValue(L, 4));
     return 0;
 }
 

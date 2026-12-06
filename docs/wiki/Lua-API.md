@@ -94,7 +94,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `removeVar(name)` | Forgets it. |
 | `setProperty(path, value)` | Changes it (numbers given as text, and true/false, are converted as in Psych). A sprite's `colorTransform.redMultiplier` ... `alphaOffset` too, as Flixel draws them. |
 | `setPropertyFromClass(class, field, value)` | Changes it. |
-| `setPropertyFromGroup(group, index, field, value)` | Changes it. |
+| `setPropertyFromGroup(group, index, field, value)` | Changes it. A table sets several fields at once, as Psych 1.0 allows (`setPropertyFromGroup('unspawnNotes', i, 'noteSplashData', {texture = 'noteSplashes/noteSplashes-electric', r = 0xFF0000})`). A note's splash fields (`noteSplashTexture`, `noteSplashData.*`, `rgbShader.*`...: [Mods: note splashes](Mods.md#note-splashes)) are kept for every note of its type on its side, as note type scripts set them. |
 | `setVar(name, value)` | A variable shared by every script (Lua and HScript). |
 | `setX(object, x)` | Moves it (X). |
 | `setY(object, y)` | Moves it (Y). |

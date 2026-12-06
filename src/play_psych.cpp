@@ -356,11 +356,15 @@ void PlayState::setScriptGlobals() {
         while (!cur.empty() && cur.back() == '/') cur.pop_back();
         set("currentModDirectory", cur);
     }
-    set("noteSkin", std::string());
-    set("noteSkinPostfix", std::string());
-    set("splashSkin", std::string());
-    set("splashSkinPostfix", std::string());
-    set("splashAlpha", 1.0);
+    // Psych 0.7.3's: the player's note and splash skins (Options) and splash opacity.
+    {
+        const Settings& st = app().settings;
+        set("noteSkin", st.noteSkin.empty() ? std::string("Default") : st.noteSkin);
+        set("noteSkinPostfix", st.noteSkin.empty() ? std::string() : "-" + st.noteSkin);
+        set("splashSkin", st.splashSkin.empty() ? std::string("Psych") : st.splashSkin);
+        set("splashSkinPostfix", splashSkinPostfix(st.splashSkin, false));
+        set("splashAlpha", double(st.splashAlpha));
+    }
     set("buildTarget", std::string(
 #if defined(_WIN32)
         "windows"
@@ -642,6 +646,7 @@ bool PlayState::setupPsych() {
     layoutStrums();
     initHudObjects();  // healthBar, iconP1, scoreTxt...: Psych's places
 
+    setupSplashes();  // before the scripts: the splashes they give note types load with the song
     scripts_ = std::make_unique<ScriptHost>(sc, *this);
     scripts_->songDataDir = "data/" + entry_->songKey + "/";
     setScriptGlobals();
@@ -2229,6 +2234,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.autoPause") return flag(s.autoPause);
     if (c == "ClientPrefs.noReset") return flag(s.noReset);
     if (c == "ClientPrefs.splashAlpha") return num(s.splashAlpha);
+    if (c == "ClientPrefs.splashSkin") { out = s.splashSkin.empty() ? std::string("Psych") : s.splashSkin; return true; }
     if (c == "ClientPrefs.hitsoundVolume") return num(s.hitsoundVol);
     if (c == "ClientPrefs.noteSkin") { out = s.noteSkin.empty() ? std::string("Default") : s.noteSkin; return true; }
     if (c == "ClientPrefs.pauseMusic") {
@@ -2533,7 +2539,7 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
     if (f == "offsetY") { out = double(vis ? vis->offsetY : 0.0f); return true; }
     if (f == "multSpeed") { out = double(vis ? vis->multSpeed : 1.0f); return true; }
     if (f == "x") { out = double(strum(side, lane).x + (vis ? vis->offsetX : 0.0f)); return true; }
-    if (f == "texture") { out = std::string(); return true; }
+    if (getTypeLook(side, n->type, f, out)) return true;  // texture, rgbShader, noteSplashData... (the type's)
     if (f == "copyAlpha" || f == "copyX" || f == "copyY" || f == "copyAngle") { out = true; return true; }
     if (f == "lowPriority") { out = false; return true; }
     if (f == "hitHealth") { out = 0.023; return true; }
@@ -2552,7 +2558,8 @@ bool PlayState::noteSet(std::string_view group, int index, std::string_view f, c
         else if (f == "value2") e.v2 = scene::toStr(v);
         return true;
     }
-    LaneNote* n = noteRef(group, index);
+    int side = 0;
+    LaneNote* n = noteRef(group, index, &side);
     if (!n) return false;
     auto bit = [&](uint8_t b) {
         if (scene::toBool(v)) n->flags |= b;
@@ -2575,7 +2582,9 @@ bool PlayState::noteSet(std::string_view group, int index, std::string_view f, c
     if (f == "offsetX") { noteVis_[n->id].offsetX = float(scene::toNum(v)); return true; }
     if (f == "offsetY") { noteVis_[n->id].offsetY = float(scene::toNum(v)); return true; }
     if (f == "multSpeed") { noteVis_[n->id].multSpeed = float(std::max(0.05, scene::toNum(v, 1))); return true; }
-    return true;  // texture, copyX and friends: accepted, no visual change
+    // The note's picture, colours and splash (issues #76, #79): every note of its type on its side.
+    if (setTypeLook(side, n->type, f, v)) return true;
+    return true;  // copyX and friends: accepted, no visual change
 }
 
 void PlayState::healthBarColors(uint32_t left, uint32_t right) {

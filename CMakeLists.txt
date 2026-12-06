@@ -158,6 +158,7 @@ add_library(gh_core STATIC
   src/discord_rpc.cpp
   src/forge_music.cpp
   src/note_colors.cpp
+  src/note_splash.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp
@@ -458,6 +459,7 @@ if(GH_BUILD_GAME)
     src/states_options.cpp
     src/state_play.cpp
     src/play_psych.cpp
+    src/play_splash.cpp
     src/scene_draw.cpp
     src/video.cpp
     src/state_results.cpp

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "note_renderer.hpp"
+#include "note_splash.hpp"
 #include "app.hpp"
 #include "characters.hpp"
 #include "gfx.hpp"
@@ -368,6 +369,74 @@ private:
     // touchscreens each gets a button.
     std::vector<int> scriptKeys_;
     double lastSplash_[kMaxKeys] = {};
+
+    // ---- Psych's note splashes (play_splash.cpp, issue #76)
+    // What scripts gave the notes of a note type on a side (Psych's Note
+    // fields, set on any of its notes): their picture and colours (#79) and
+    // their splash. Unset colours are -1.
+    struct TypeLook {
+        std::string texture;  // the notes' picture in images/ ("" = the note skin)
+        int8_t rgbOn = -1;    // rgbShader.enabled (-1 unset)
+        int32_t rgb[3] = {-1, -1, -1};  // rgbShader.r/g/b, 0xRRGGBB
+        float swap[3] = {0, 0, 0};      // colorSwap.hue/saturation/brightness (Psych 0.6.3)
+        bool swapSet = false;
+        std::string splashTex;          // noteSplashTexture / noteSplashData.texture
+        bool splashOff = false;         // noteSplashDisabled / noteSplashData.disabled
+        float splashSwap[3] = {0, 0, 0};  // noteSplashHue/Sat/Brt (Psych 0.6.3)
+        bool splashSwapSet = false;
+        int32_t splashRgb[3] = {-1, -1, -1};  // noteSplashData.r/g/b
+        float splashA = -1;                   // noteSplashData.a
+        int8_t splashRgbOn = -1;              // noteSplashData.useRGBShader
+        bool splashGlobal = false;            // noteSplashData.useGlobalShader
+    };
+    std::map<uint32_t, TypeLook> typeLooks_;  // (side << 16) | note type
+    TypeLook* typeLook(int side, int type, bool create);
+    const TypeLook* typeLook(int side, int type) const;
+    bool setTypeLook(int side, int type, std::string_view field, const scene::Value& v);
+    bool getTypeLook(int side, int type, std::string_view field, scene::Value& out) const;
+    // A splash atlas: its pictures and the animations Psych's rules find in it.
+    struct SplashSheet {
+        std::string key;                 // as Psych names it ("noteSplashes/noteSplashes-electric")
+        std::vector<std::string> files;  // its textures
+        std::vector<psych::AtlasFrame> frames;
+        SplashSkin skin;
+        float originX = 0, originY = 0;  // the sprite's origin: half its first frame
+        bool tmpl = false;               // a colour template (images/noteSplashes/)
+    };
+    // A splash on screen: which animation, since when (song ms), how fast,
+    // and its colours - the picture's own (mode 0), a template's three
+    // (mode 1: p[0..8]) or Psych 0.6.3's colour swap (mode 2: p[0..2]).
+    struct LiveSplash {
+        int sheet = 0;
+        uint16_t lane = 0;
+        uint8_t side = 1, dir = 0, variant = 0, mode = 0;
+        double start = 0;
+        float x = 0, y = 0, k = 1;  // its receptor's centre and size when it came (Psych places it once)
+        float fps = 24, alpha = 0.6f;
+        float p[9] = {};
+    };
+    int splashRules_ = -1;  // a SplashRules, or -1: God's Hand's bursts
+    bool splashReady_ = false;
+    std::string splashDefault_, splashDefKey_;  // Psych's default splash, and with the skin chosen
+    std::vector<SplashSheet> splashSheets_;
+    std::map<std::string, int, std::less<>> splashSheetOf_;  // key -> sheet (-1: not found)
+    std::vector<LiveSplash> splashes_;
+    std::vector<uint32_t> splashOrder_;  // drawSplashes: the splashes by colour
+    uint32_t splashSeed_ = 1;
+    scene::Files splashFiles_;
+    std::unique_ptr<scene::GraphicCache> splashGfx_;
+    Shader splashPalette_{}, splashSwap_{};
+    int splashLoc_[4] = {-1, -1, -1, -1};  // palette r, g, b; swap hsb
+    bool splashShaders_ = false;
+    void setupSplashes();
+    void builtinTypeLooks();
+    int splashSheet(const std::string& key);  // -1 when there is no such atlas
+    // A Psych splash on a receptor for a note of `type` (`hitColour`: the
+    // colour it was drawn in, notecolor::kOwn for its direction's); false
+    // when God's Hand's bursts go instead.
+    bool psychSplash(int side, int lane, int type, uint32_t hitColour);
+    void drawSplashes();
+    void unloadSplashShaders();
     bool finished_ = false, songStarted_ = false, countdownStarted_ = false, endRequested_ = false;
     double songStartAt_ = -1;  // when the song started (Psych's time bar fades in)
     double scoreBopAt_ = -10;  // last note you hit (Psych's score text zoom)

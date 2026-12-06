@@ -27,6 +27,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Opponent strums | Light up the opponent's receptors when they sing. | on / off |
 | Strum light up style | How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song. | BPM-Based (default), Full-Anim |
 | Note splashes | Bursts of light on SICK! hits. | on / off |
+| Splash style | How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too. See [Mods: note splashes](Mods.md#note-splashes). | Auto / God's Hand / Psych 0.6.3 / Psych 0.7.3+ |
 | Extra keys | Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine. | on / off |
 
 ### Freeplay modifiers
@@ -102,6 +103,7 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | WR mode | For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events (from the chart or a script) do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
+| Note splash skin | Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first. | Psych, then the skins found |
 | Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
 | Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu: R (or RESET) puts the note picked back to Psych's colours, T (or RESET ALL) all four; on a touchscreen a tap picks a note and a finger on a bar sets it. | - |
 | Enable note colors | JS Engine's Enable Note Colors: OFF, notes keep the note skin's own colours - Psych's, not those of Note colors... (which keeps them for later) - and no Note color preset applies. | on / off |

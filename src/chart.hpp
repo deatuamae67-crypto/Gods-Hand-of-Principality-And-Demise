@@ -63,6 +63,11 @@ struct Chart {
     std::string opponent;  // character id (built-ins) or source name
     std::string player;
     std::string gf, stage;     // Psych scene fields (empty if absent)
+    // Psych's note and splash skins for the song ("arrowSkin", "splashSkin":
+    // pictures in images/, "" = the player's) and "disableNoteRGB" (Psych
+    // 0.7: the notes and splashes keep their pictures' own colours).
+    std::string arrowSkin, splashSkin;
+    bool disableNoteRGB = false;
     std::vector<std::string> noteTypes{""};
     std::vector<psych::ChartEvent> events;  // sorted by time
     int keys = 4;  // 1 to 1024 a side (the larger side's when they differ)
