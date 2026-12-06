@@ -21,6 +21,13 @@ enum IconBounce : int {
 inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
                                                                   "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
 
+// Showcase Mode (issue #69): the song plays itself for videos, with the HUD
+// each preset leaves - JS Engine's two Showcase Styles (AMZ and JS: V1 as it
+// first came, V2 as it was until JS Engine moved it to a script) and
+// HaxePixel's (H-Slice's look).
+enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
+inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -70,6 +77,11 @@ struct Settings {
     // bounce (kIconBounceNames: New Psych by default).
     bool ezSpam = false;
     int iconBounce = kBounceNewPsych;
+    // Showcase Mode (kShowcaseNames) and its green screen: JS Engine's
+    // showcase with Characters and BG off - a green screen in place of the
+    // stage and the characters, with the hit counts on the left.
+    int showcase = kShowcaseOff;
+    bool showcaseGreen = false;
     // Mod script errors and warnings on screen: 0 always, 1 only for scripts
     // that set luaDebugMode (as in Psych), 2 never.
     int luaErrors = 0;

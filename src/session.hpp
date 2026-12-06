@@ -107,6 +107,7 @@ public:
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
     // Each player/opponent hit counts this many notes (JS Engine "Change Note Multiplier").
     void setNoteMultiplier(int side, long long m) { mult_[side & 1] = std::max(1LL, m); }
+    long long noteMultiplier(int side) const { return mult_[side & 1]; }
     void setPractice(bool b) { cfg_.practice = b; }
     // The opponent's drain, when its character changes (Change Character).
     void setDrain(double perHit, double floor, bool always) {

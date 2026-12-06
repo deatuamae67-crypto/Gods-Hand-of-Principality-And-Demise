@@ -2406,11 +2406,15 @@ void testPulseForgeStyle() {
         s.iconBounce = kBouncePlank;
         s.modOpponentDrain = true;
         s.modDrainLevel = -0.5f;
+        s.showcase = kShowcaseHaxePixel;  // issue #69
+        s.showcaseGreen = true;
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
         SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
         SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
+        SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
+        SCHECK(std::string(kShowcaseNames[kShowcaseJsV2]) == "JS (V2)" && std::string(kShowcaseNames[kShowcaseAmz]) == "AMZ");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
     }
 #endif

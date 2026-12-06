@@ -83,6 +83,8 @@ bool Settings::load(const std::string& path) {
         else if (k == "noteTotals") noteTotals = b;
         else if (k == "ezSpam") ezSpam = b;
         else if (k == "iconBounce") iconBounce = clampv(int(d), 0, kIconBounceCount - 1);
+        else if (k == "showcase") showcase = clampv(int(d), 0, kShowcaseCount - 1);
+        else if (k == "showcaseGreen") showcaseGreen = b;
         else if (k == "luaErrors") luaErrors = clampv(int(d), 0, 2);
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
@@ -217,7 +219,8 @@ bool Settings::save(const std::string& path) const {
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
       << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset
       << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
-      << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel << "\n";
+      << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
+      << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\n";
     return bool(f);
 }
 

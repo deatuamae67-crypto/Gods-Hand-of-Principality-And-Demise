@@ -1727,7 +1727,7 @@ void PlayState::psychDraw() {
     scene::Scene& sc = *scene_;
     const double now = a.now;
     gfx::beginCanvas();
-    if (backdrop_) {
+    if (backdrop_ && !greenScreen_) {
         gfx::endCanvas();
         gfx::beginCanvas(0.94f, {640, 370});
         stage_.drawBack(now);
@@ -1804,7 +1804,10 @@ void PlayState::psychDraw() {
     };
     // The song's own background video takes the game camera's place: no
     // stage, no characters.
-    if (bgVideo_) drawBackgroundVideo();
+    // Showcase Mode's green screen (issue #69): neither (JS Engine's
+    // Characters and BG off, with its chroma screen).
+    if (greenScreen_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
+    else if (bgVideo_) drawBackgroundVideo();
     else pass(scene::Cam::Game, sc.camGame, false);
     if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
     pass(scene::Cam::Hud, sc.camHud, true);
@@ -2202,10 +2205,13 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "GameOverSubstate.loopSoundName") { out = std::string("gameOver"); return true; }
     if (c == "GameOverSubstate.endSoundName") { out = std::string("gameOverEnd"); return true; }
     if (c == "ClientPrefs.noteSplashes") return flag(s.noteSplashes);
-    if (c == "ClientPrefs.enableColorShader" || c == "ClientPrefs.charsAndBG" || c == "ClientPrefs.showNotes") return flag(true);
-    if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.ffmpegMode" || c == "ClientPrefs.showcaseMode" ||
-        c == "ClientPrefs.lessBotLag")
-        return flag(false);
+    if (c == "ClientPrefs.enableColorShader" || c == "ClientPrefs.showNotes") return flag(true);
+    if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.lessBotLag") return flag(false);
+    // Showcase Mode (issue #69): JS Engine's flags for it, and its rendering mode.
+    if (c == "ClientPrefs.showcaseMode") return flag(showcase_ != kShowcaseOff);
+    if (c == "ClientPrefs.showcaseST") { out = std::string(showcase_ == kShowcaseAmz ? "AMZ" : "JS"); return true; }
+    if (c == "ClientPrefs.charsAndBG") return flag(!greenScreen_);
+    if (c == "ClientPrefs.ffmpegMode") return flag(rendering_);
     if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
     // The player's own options, by Psych's names (ClientPrefs / ClientPrefs.data).
     if (c == "ClientPrefs.ratingOffset") return num(s.ratingOffset);

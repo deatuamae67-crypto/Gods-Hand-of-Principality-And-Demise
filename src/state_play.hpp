@@ -327,6 +327,15 @@ private:
     };
     std::deque<NpsMark> npsWindow_;
     Count nps_, maxNps_, npsOpp_, maxNpsOpp_;  // yours, the opponent's
+    Count maxNpsBoth_;                         // both sides together at most (HaxePixel's showcase)
+    // Options: Showcase mode (issue #69) for this song - the preset
+    // (kShowcase...) and its green screen.
+    int showcase_ = 0;
+    bool greenScreen_ = false;
+    static constexpr Color kShowcaseGreen{0, 128, 0, 255};  // FlxColor.GREEN
+    bool showcaseHides(const char* name) const;  // a HUD object the preset hides
+    std::string showcaseBotText() const;         // JS (V2): the hits and notes per second where BOTPLAY goes
+    void drawShowcase();                         // the preset's own text, over the HUD
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
     // rate stays under its target with thousands of notes on screen, halved

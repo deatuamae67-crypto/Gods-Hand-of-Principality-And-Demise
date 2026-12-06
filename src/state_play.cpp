@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "audio_decode.hpp"
@@ -35,6 +36,18 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
+
+// fn(line, index) for each line of a text.
+template <class Fn>
+void forEachLine(const std::string& text, Fn&& fn) {
+    size_t from = 0;
+    for (int i = 0;; ++i) {
+        const size_t to = text.find('\n', from);
+        fn(text.substr(from, to == std::string::npos ? std::string::npos : to - from), i);
+        if (to == std::string::npos) return;
+        from = to + 1;
+    }
+}
 // A HUD line too wide for the screen goes on to more lines at the same size
 // (issue #36: a count is never shrunk to fit): it breaks after a space or
 // between a number's groups of digits; a run with neither is cut where the
@@ -289,13 +302,14 @@ void PlayState::update(double dt) {
     handleNoteEvents();
     processChartEvents();
     adaptNoteGap();
-    if (a.settings.noteCounter > 0) {  // notes per second of each side
+    if (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff) {  // notes per second of each side
         npsWindow_.push_back({now, session_.judged(), session_.opponentHits});
         while (npsWindow_.size() > 1 && now - npsWindow_.front().t > 1.0) npsWindow_.pop_front();
         nps_ = session_.judged() - npsWindow_.front().player;
         npsOpp_ = session_.opponentHits - npsWindow_.front().opponent;
         maxNps_ = std::max(maxNps_, nps_);
         maxNpsOpp_ = std::max(maxNpsOpp_, npsOpp_);
+        maxNpsBoth_ = std::max(maxNpsBoth_, nps_ + npsOpp_);
     }
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
@@ -400,7 +414,11 @@ void PlayState::draw() {
             gfx::setViewWidth(gfx::W);
         }
     } else {
-        if (bgVideo_) {  // the song's video in place of the stage and the characters
+        if (greenScreen_) {  // Showcase Mode's green screen: no stage, no characters (issue #69)
+            gfx::beginCanvas();
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
+            gfx::endCanvas();
+        } else if (bgVideo_) {  // the song's video in place of the stage and the characters
             gfx::beginCanvas();
             drawBackgroundVideo();
             gfx::endCanvas();
@@ -416,7 +434,7 @@ void PlayState::draw() {
         }
 
         gfx::beginCanvas();
-        if (!bgVideo_) stage_.drawOverlay();
+        if (!bgVideo_ && !greenScreen_) stage_.drawOverlay();
         if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
         gfx::endCanvas();
 
@@ -484,6 +502,11 @@ void PlayState::setup() {
     cfg_.ratingOffset = a.settings.ratingOffset;
     cfg_.ezSpam = a.settings.ezSpam && !a.settings.wrMode;  // WR runs hit notes one press at a time
     playerLeft_ = !req_.story && !req_.preview && a.mods.mirror;
+    // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
+    // (a replay keeps its own presses); not in the chart editor's preview.
+    showcase_ = req_.preview ? 0 : a.settings.showcase;
+    greenScreen_ = showcase_ != kShowcaseOff && a.settings.showcaseGreen;
+    if (showcase_ != kShowcaseOff) cfg_.botplay = true;
     if (replaying_) {
         cfg_.botplay = false;
         cfg_.practice = true;  // a replay never ends early
@@ -676,7 +699,7 @@ void PlayState::restart() {
     camZoom_ = hudZoom_ = 1.0f;
     zoomingOn_ = false;
     npsWindow_.clear();
-    nps_ = maxNps_ = npsOpp_ = maxNpsOpp_ = Count();
+    nps_ = maxNps_ = npsOpp_ = maxNpsOpp_ = maxNpsBoth_ = Count();
     speedMult_ = 1.0;
     speedTweenDur_ = 0;
     left_.singUntil = right_.singUntil = -10;
@@ -1618,9 +1641,9 @@ void PlayState::drawLanes() {
 
 bool PlayState::hudShown(const char* name, float* alpha) const {
     if (alpha) *alpha = 1.0f;
-    if (!psych_) return true;
+    if (!psych_) return !showcaseHides(name);
     auto it = scene_->hud.find(name);
-    if (it == scene_->hud.end()) return true;
+    if (it == scene_->hud.end()) return !showcaseHides(name);
     if (alpha) *alpha = it->second->alpha;
     return it->second->visible && it->second->alpha > 0.002f;
 }
@@ -1705,12 +1728,93 @@ void PlayState::initHudObjects() {
         o->visible = cfg_.botplay || replaying_;
         o->text.text = botEngineText_ = replaying_ ? "REPLAY" : "BOTPLAY";
     }
+    // Showcase Mode (issue #69): the preset's objects hidden from the start
+    // (a script can show them again, as in JS Engine); JS (V2) writes its
+    // counts in BOTPLAY's place, 60 pixels further from the time bar.
+    for (const auto& kv : scene_->hud)
+        if (showcaseHides(kv.first.c_str())) kv.second->visible = false;
+    if (scene::Sprite* o = hudObject("botplayTxt"); o && showcase_ == kShowcaseJsV2) {
+        o->y += s.downscroll ? -60.0f : 60.0f;
+        hudHome_["botplayTxt"].y = o->y;
+        o->visible = true;
+    }
     updateHudObjects(0);
     updateScoreText(false);
 }
 
+bool PlayState::showcaseHides(const char* n) const {
+    auto any = [n](std::initializer_list<const char*> names) {
+        return std::any_of(names.begin(), names.end(), [n](const char* x) { return std::strcmp(n, x) == 0; });
+    };
+    switch (showcase_) {
+        case kShowcaseAmz: return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt"});
+        case kShowcaseJsV2: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseJsV1:
+        case kShowcaseHaxePixel: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2", "botplayTxt"});
+        default: return false;
+    }
+}
+
+// JS Engine 1.39's showcase BOTPLAY text: the opponent's hits / yours, then
+// each side's notes per second against its most, and the note multipliers
+// when a Change Note Multiplier event set one ("opponent's/yours" when they
+// differ).
+std::string PlayState::showcaseBotText() const {
+    std::string t = fmtThousands(session_.opponentHits) + "/" + fmtThousands(session_.judged()) + "\nNPS: " + fmtThousands(nps_) + "/" +
+                    fmtThousands(maxNps_) + "\nOpp NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_);
+    const long long opp = session_.noteMultiplier(0), mine = session_.noteMultiplier(1);
+    if (opp != 1 || mine != 1) t += "\nNote Multiplier: " + (opp == mine ? fmtThousands(mine) : fmtThousands(opp) + "/" + fmtThousands(mine));
+    return t;
+}
+
+// Showcase Mode's own text (issue #69), over the HUD. HaxePixel's Version:
+// H-Slice's Notes Per Second info - the opponent's, yours and both together,
+// each against its most, padded to line up - in vcr.ttf 32, centred 48
+// pixels over the health bar's top and going up 40 pixels a line past the
+// first (64 under it in downscroll). The green screen: JS Engine's hit
+// counts on the left in vcr.ttf 42, from the middle of the screen down (in
+// V1's words with JS (V1)).
+void PlayState::drawShowcase() {
+    if (showcase_ == kShowcaseOff) return;
+    const Settings& s = app().settings;
+    const PsychUi& ui = psychUi();
+    const bool vcr = ui.active() && ui.font();
+    auto line = [&](const std::string& t, float x, float y, float size, int align, float border) {
+        if (!(vcr && ui.text(t, x, y, size, WHITE, align, border)))
+            gfx::text(FontId::Ui, t, align < 0 ? x + 2 : x, y + 2, size * 0.8f, WHITE, align < 0 ? Align::Left : Align::Center, 2.0f);
+    };
+    if (showcase_ == kShowcaseHaxePixel) {
+        const Count v[6] = {npsOpp_, nps_, npsOpp_ + nps_, maxNpsOpp_, maxNps_, maxNpsBoth_};
+        size_t len = 0;
+        for (int i = 3; i < 6; ++i) len = std::max(len, v[i].str().size());
+        auto pad = [len](const Count& c) {
+            const std::string t = c.str();
+            return std::string(len > t.size() ? len - t.size() : 0, ' ') + t;
+        };
+        const float barY = psychHudLayout().bar.y, lh = vcr ? ui.lineHeight(32) : 30.0f;
+        const float y0 = s.downscroll ? barY + 64 : barY - 48 - 40.0f * 2;
+        for (int i = 0; i < 3; ++i) line(pad(v[i]) + "/" + pad(v[i + 3]), gfx::W * 0.5f, y0 + lh * float(i), 32, 0, 1.25f);
+    }
+    if (greenScreen_) {
+        const Count& mine = session_.judged();
+        std::string t = "Notes Hit: " + fmtThousands(mine) + " / " + fmtThousands(session_.totalPlayerNotes);
+        if (showcase_ == kShowcaseJsV1)
+            t += "\nNPS (Max): " + fmtThousands(nps_) + " (" + fmtThousands(maxNps_) + ")\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits) +
+                 "\nOpponent NPS (Max): " + fmtThousands(npsOpp_) + " (" + fmtThousands(maxNpsOpp_) + ")";
+        else
+            t += "\nNPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_) + "\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits) +
+                 " / " + fmtThousands(session_.totalOpponentNotes) + "\nOpponent NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_);
+        t += "\nTotal Note Hits: " + fmtThousands(mine + session_.opponentHits) + "\nVideo Speedup: " +
+             TextFormat("%.15g", 1.0 / std::max(0.01, rate_)) + "x";
+        const float lh = vcr ? ui.lineHeight(42) : 40.0f;
+        const float y0 = (gfx::H - (lh + 4)) * 0.5f;  // centred as its first line was when it was made
+        forEachLine(t, [&](const std::string& l, int i) { line(l, 0, y0 + lh * float(i), 42, -1, 2.0f); });
+    }
+}
+
 namespace {
 const char* const kIconObjects[2] = {"iconP2", "iconP1"};
+
 }
 
 // JS Engine's bopIcons: what each beat does to the icons, as its Icon Bounce
@@ -1915,6 +2019,9 @@ void PlayState::updateHudObjects(double dt) {
         botplaySine_ += 180.0 * dt;
         bt->alpha = std::clamp(1.0f - float(std::sin(kPi * botplaySine_ / 180.0)), 0.0f, 1.0f);
     }
+    // Showcase JS (V2): its counts in BOTPLAY's place, written every frame as JS Engine did.
+    if (showcase_ == kShowcaseJsV2)
+        if (scene::Sprite* bt = hudObject("botplayTxt")) bt->text.text = botEngineText_ = showcaseBotText();
 }
 
 std::string PlayState::psychScoreLine() const {
@@ -2179,29 +2286,45 @@ void PlayState::drawHud() {
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);
     // the time bar a quarter of the text's height under its top.
     const PsychHudLayout L = psychHudLayout();
+    // Flixel centres each line of a centred text on its own.
+    auto centred = [&](const std::string& text, float cx, float y, float size, Color c, float border) {
+        if (!psychText) return false;
+        const float lh = ui.lineHeight(size);
+        bool drawn = true;
+        forEachLine(text, [&](const std::string& line, int i) { drawn = ui.text(line, cx, y + lh * float(i), size, c, 0, border) && drawn; });
+        return drawn;
+    };
+    auto centredOwn = [&](const std::string& text, float cx, float y, float size, Color c) {
+        forEachLine(text, [&](const std::string& line, int i) {
+            gfx::text(FontId::Title, line, cx, y + (size + 4) * float(i), size, c, Align::Center, 2.0f);
+        });
+    };
+    const bool v2Counts = showcase_ == kShowcaseJsV2;  // Showcase JS (V2): its counts in BOTPLAY's place, whatever BOTPLAY's option says
     if (const scene::Sprite* bo = hudObject("botplayTxt")) {
         // Psych songs: the object (BOTPLAY, or what a script wrote and showed).
         float botAlpha = 1;
         const bool engineText = bo->text.text == botEngineText_;
-        if (hudShown("botplayTxt", &botAlpha) && (s.botplayText || !engineText) && !bo->text.text.empty()) {
+        if (hudShown("botplayTxt", &botAlpha) && (s.botplayText || !engineText || v2Counts) && !bo->text.text.empty()) {
             const Vector2 c{bo->x + bo->width * 0.5f, bo->y};
             turned({c.x, c.y + 16}, bo->angle, bo->scaleX, bo->scaleY, [&] {
                 // The game's own look: where its BOTPLAY goes (150, or 560 in
                 // downscroll: above the time bar, not on it), moved as the object is.
-                if (!(psychText && ui.text(bo->text.text, c.x, c.y, 32, fade(WHITE, botAlpha), 0, 1.25f)))
-                    gfx::text(FontId::Title, bo->text.text, c.x, c.y + (s.downscroll ? 560.0f : 150.0f) - L.botY, 40,
-                              fade(kGold, botAlpha), Align::Center, 2.0f);
+                if (!centred(bo->text.text, c.x, c.y, 32, fade(WHITE, botAlpha), 1.25f))
+                    centredOwn(bo->text.text, c.x, c.y + (s.downscroll ? 560.0f : 150.0f) - L.botY, v2Counts ? 26.0f : 40.0f,
+                               fade(kGold, botAlpha));
             });
         }
-    } else if ((cfg_.botplay || replaying_) && s.botplayText) {
-        const char* label = replaying_ ? "REPLAY" : "BOTPLAY";
+    } else if ((cfg_.botplay || replaying_) && (s.botplayText || v2Counts) && !showcaseHides("botplayTxt")) {
+        const std::string label = v2Counts ? showcaseBotText() : replaying_ ? "REPLAY" : "BOTPLAY";
+        const float lower = v2Counts ? (s.downscroll ? -60.0f : 60.0f) : 0.0f;
         // Psych: under the time bar (above it in downscroll), fading out and
         // back in over a second, then a second fully shown.
         const float al = std::clamp(1.0f - float(std::sin(kPi * (now - loadStart_))), 0.0f, 1.0f);
-        if (!(psychText && ui.text(label, gfx::W / 2, L.botY, 32, fade(WHITE, al), 0, 1.25f)))
-            gfx::text(FontId::Title, label, gfx::W / 2, s.downscroll ? 560 : 150, 40, fade(kGold, 0.55f + 0.35f * std::sin(float(now) * 3.0f)),
-                      Align::Center, 2.0f);
+        if (!centred(label, gfx::W / 2, L.botY + lower, 32, fade(WHITE, al), 1.25f))
+            centredOwn(label, gfx::W / 2, (s.downscroll ? 560 : 150) + lower, v2Counts ? 26.0f : 40.0f,
+                       fade(kGold, 0.55f + 0.35f * std::sin(float(now) * 3.0f)));
     }
+    drawShowcase();
     if (cfg_.practice && !replaying_ && !(s.noteCounter > 0 && scoreShown))
         gfx::text(FontId::Ui, "PRACTICE MODE", gfx::W / 2, home.y + 67, 20, fade(kGold, 0.8f), Align::Center, 1.5f);
     if (rate_ != 1.0) gfx::text(FontId::Ui, TextFormat("%.2fx", rate_), bx + bw + 60, by - 4, 24, kGold, Align::Left, 1.5f);

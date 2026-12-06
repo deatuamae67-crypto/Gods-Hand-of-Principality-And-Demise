@@ -184,6 +184,15 @@ public:
              "and Strident Crisis turn them too).", nullptr, nullptr, 0, 0, 0, &s.iconBounce, {0, 1, 2, 3, 4, 5, 6, 7},
              {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
+            {Row::Choice, "Showcase mode", "The song plays by itself, for videos, with part of the HUD, as JS Engine's Showcase "
+             "Mode: AMZ hides the score, BOTPLAY and the time bar; JS (V1) the score, BOTPLAY, the health bar and the icons; JS (V2) "
+             "the score, the health bar and the icons, with both sides' hits and notes per second where BOTPLAY goes; HaxePixel's "
+             "Version hides what JS (V1) hides and shows each side's notes per second, and both together, above where the health "
+             "bar was, as H-Slice does. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 3, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"}},
+            {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
+             "the notes hit, the notes per second and the video speed-up on the left, as JS Engine's showcase with Characters and "
+             "BG off - to key the notes over a video.", &s.showcaseGreen},
             {Row::Bool, "Watermark", "\"God's Hand Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
