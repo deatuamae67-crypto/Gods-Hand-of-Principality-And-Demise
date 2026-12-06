@@ -16,10 +16,14 @@
 #include <set>
 #include <tuple>
 
+#include "bigit_chart.hpp"
+#include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
+#include "count_charts.hpp"
 #include "json.hpp"
 #include "psych.hpp"
+#include "thr_chart.hpp"
 
 namespace gh {
 
@@ -61,8 +65,42 @@ struct Loaded {
     }
 };
 
-bool load(const std::string& path, Loaded& L, std::string& err) {
-    if (!streamChartSkeleton(path, L.skeleton, L.sn, err)) return false;
+// The first character past a byte-order mark and spaces: a JSON chart's is '{'.
+bool looksLikeJson(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    unsigned char b[256];
+    const size_t n = std::fread(b, 1, sizeof b, f);
+    std::fclose(f);
+    size_t i = n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? 3 : 0;
+    while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n')) ++i;
+    return i < n && b[i] == '{';
+}
+
+// A part in any format the game reads (issue #77: .ghc, .ghb, .ghn, .thr, the
+// iutk engine's .bin, .raid... as well as JSON), as merging keeps it: its
+// JSON without the notes, and the notes.
+bool readPart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err) {
+    if (isBinaryChart(path)) return readBinaryChart(path, skeleton, sn, err);
+    if (isBigitChart(path)) return readBigitChart(path, skeleton, sn, err);
+    if (!looksLikeJson(path)) {
+        Chart c;
+        return loadChartFile(path, "Normal", c, err) && chartAsStreamed(c, skeleton, sn, err);
+    }
+    return streamChartSkeleton(path, skeleton, sn, err);
+}
+
+uint64_t satAdd(uint64_t a, uint64_t b) { return UINT64_MAX - a < b ? UINT64_MAX : a + b; }
+
+// The notes of its file note i of a part stands for.
+Count countOf(const StreamedNotes& sn, const StreamedNote& n, size_t i) {
+    if (n.stack) return Count(n.stack);
+    const Count* c = sn.bigAt(i);
+    return c ? *c : Count(1);
+}
+
+// The part's sections and events, from its JSON.
+bool prepare(Loaded& L, std::string& err) {
     L.noteCount = L.sn.notes.size();
     if (!L.doc.parse(L.skeleton, &err)) return false;
     const json::Value& root = L.doc.root();
@@ -104,6 +142,8 @@ bool load(const std::string& path, Loaded& L, std::string& err) {
     psych::parseEvents(L.doc, L.events);
     return true;
 }
+
+bool load(const std::string& path, Loaded& L, std::string& err) { return readPart(path, L.skeleton, L.sn, err) && prepare(L, err); }
 
 // Numbers as short as they read back exactly.
 std::string fmtNum(double v) {
@@ -164,9 +204,11 @@ void writeValue(const json::Document& d, const json::Value& v, std::string& o) {
 
 // The merged chart, written as it is made: through a buffer, to a file
 // that only takes the chart's name once it is whole.
+// With `mem`, the text goes there instead (the JSON part of a .ghc, .ghb...).
 class Out {
 public:
-    explicit Out(const std::string& path) : path_(path), tmp_(path + ".part"), f_(std::fopen(tmp_.c_str(), "wb")) {}
+    explicit Out(const std::string& path, std::string* mem = nullptr)
+        : path_(path), tmp_(path + ".part"), f_(mem ? nullptr : std::fopen(tmp_.c_str(), "wb")), mem_(mem) {}
     ~Out() {
         if (f_) {
             std::fclose(f_);
@@ -174,8 +216,12 @@ public:
             fs::remove(u8p(tmp_), ec);
         }
     }
-    bool ok() const { return f_ && ok_; }
+    bool ok() const { return mem_ || (f_ && ok_); }
     void put(std::string_view s) {
+        if (mem_) {
+            mem_->append(s.data(), s.size());
+            return;
+        }
         buf_.append(s.data(), s.size());
         if (buf_.size() >= (size_t(8) << 20)) flush();
     }
@@ -185,6 +231,7 @@ public:
         buf_.clear();
     }
     bool finish() {
+        if (mem_) return true;
         flush();
         const bool closed = f_ && std::fclose(f_) == 0;
         f_ = nullptr;
@@ -198,6 +245,7 @@ public:
 private:
     std::string path_, tmp_;
     FILE* f_ = nullptr;
+    std::string* mem_ = nullptr;
     std::string buf_;
     bool ok_ = true;
     uint64_t bytes_ = 0;
@@ -248,18 +296,30 @@ private:
     size_t pos_ = 0;
 };
 
-// A note as Psych writes it, its stacked notes each written again (every
-// one of them counts).
-void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const StreamedNote& n, int data, double shiftMs) {
+// A note as Psych writes it, `times` times (the notes of the file it stands
+// for: every one of them counts).
+void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const StreamedNote& n, int data, double shiftMs, uint64_t times) {
     std::string one = "[" + fmtNum(n.time + shiftMs) + "," + std::to_string(data) + "," + fmtNum(double(n.length));
     if (n.typeIdx() && n.typeIdx() <= sn.types.size()) one += "," + quote(sn.types[n.typeIdx() - 1]);
     else if (n.alt()) one += ",true";
     one += "]";
-    for (unsigned k = 0; k < std::max<unsigned>(1, n.stack); ++k) {
+    for (uint64_t k = 0; k < std::max<uint64_t>(1, times); ++k) {
         if (!first) o += ',';
         first = false;
         o += one;
     }
+}
+
+// What the merged chart is written as, by its extension.
+enum class OutKind { Json, Ghc, Ghb, Ghn, Thr, Fnc1, None };
+OutKind outKindOf(const std::string& path) {
+    if (endsWithI(path, ".json")) return OutKind::Json;
+    if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;
+    if (endsWithI(path, kBigitChartExt)) return OutKind::Ghb;
+    if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;
+    if (endsWithI(path, kThrExt)) return OutKind::Thr;
+    if (endsWithI(path, ".bin")) return OutKind::Fnc1;
+    return OutKind::None;
 }
 
 void writeSectionHead(std::string& o, const Loaded::Sec& s) {
@@ -304,8 +364,9 @@ MergePart inspectPart(const std::string& path) {
     p.spanMs = L.secs.empty() ? 0 : L.secs.back().endMs;
     p.song = std::string(L.doc.strOr(L.doc.get(*L.song, "song"), ""));
     bool any = false;
-    for (const StreamedNote& n : L.sn.notes) {
-        p.notes += std::max<unsigned>(1, n.stack);
+    for (size_t i = 0; i < L.sn.notes.size(); ++i) {
+        const StreamedNote& n = L.sn.notes[i];
+        p.notes = satAdd(p.notes, countOf(L.sn, n, i).sat64());
         if (!any || n.time < p.firstMs) p.firstMs = n.time;
         if (!any || n.time > p.lastMs) p.lastMs = n.time;
         any = true;
@@ -343,6 +404,248 @@ MergeMode detectMergeMode(const std::vector<MergePart>& parts) {
     return MergeMode::Append;  // each part its own stretch, from 0
 }
 
+namespace {
+
+// What every part read for a merge holds, and how the merged chart is
+// written: the parts in this order, `out` by its extension.
+bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::unique_ptr<Spill>>& spills,
+                 const std::vector<MergePart>& info, const std::string& out, MergeMode mode, MergeResult& res, std::string& err,
+                 std::atomic<float>* progress, const std::atomic<bool>* cancel, std::chrono::steady_clock::time_point t0) {
+    auto step = [&](float f) {
+        if (progress) progress->store(f);
+    };
+    auto cancelled = [&] {
+        if (cancel && cancel->load()) {
+            err = "cancelled";
+            return true;
+        }
+        return false;
+    };
+    const OutKind kind = outKindOf(out);
+    if (kind == OutKind::None) {
+        err = "write the merged chart as .json, .ghc, .ghb, .ghn, .thr or .bin";
+        return false;
+    }
+    bool spam = false;
+    for (const auto& l : L) spam = spam || l->sn.compressedSpam;
+    if (spam && kind == OutKind::Json) {
+        err = "a part has compressed spam (notes worth more than one note), which a JSON cannot keep: merge it as the iutk engine's .bin";
+        return false;
+    }
+    if (mode == MergeMode::Auto) mode = detectMergeMode(info);
+    res.mode = mode;
+    // The notes [from, to) of part i, from memory or from its spill.
+    std::vector<StreamedNote> buf;
+    auto range = [&](size_t i, size_t from, size_t to) -> const StreamedNote* {
+        if (!spills[i]) return L[i]->sn.notes.data() + from;
+        if (!spills[i]->read(from, to, buf)) return nullptr;
+        return buf.data();
+    };
+
+    // A JSON is written as it is made; the other formats are made in memory
+    // (the JSON part as text, the notes listed) and written at the end.
+    const bool json = kind == OutKind::Json;
+    std::string skeleton;
+    StreamedNotes merged;
+    std::unique_ptr<StreamedNotesBuilder> builder;
+    if (!json) builder = std::make_unique<StreamedNotesBuilder>(merged);
+    Out o(out, json ? nullptr : &skeleton);
+    if (!o.ok()) {
+        err = "cannot write " + out;
+        return false;
+    }
+    const Loaded& head = *L[0];
+    // The song's fields, from the first part.
+    std::string s = head.rootSong ? "{" : "{\"song\":{";
+    {
+        bool first = true;
+        for (size_t i = 0; i < head.doc.size(*head.song); ++i) {
+            const std::string_view k = head.doc.keyAt(*head.song, i);
+            if (k == "notes" || k == "events") continue;
+            if (!first) s += ',';
+            first = false;
+            s += quote(k) + ':';
+            writeValue(head.doc, head.doc.valAt(*head.song, i), s);
+        }
+        s += std::string(first ? "" : ",") + "\"notes\":[";
+    }
+    o.put(s);
+    s.clear();
+    std::vector<psych::ChartEvent> events;
+    size_t sectionsOut = 0;
+    bool readOk = true, tooMany = false;
+    auto flip = [](int d, int k) { return d < k ? d + k : d < 2 * k ? d - k : d; };
+    auto drain = [&] {
+        if (s.size() >= (size_t(4) << 20)) {
+            o.put(s);
+            s.clear();
+        }
+    };
+    // A section's start: its notes follow (in a JSON) or go to the builder
+    // (the marker where its notes were, closed by the section's head).
+    auto openSection = [&] {
+        s += sectionsOut++ ? "," : "";
+        if (json) {
+            s += "{\"sectionNotes\":[";
+        } else {
+            std::string mark = builder->beginArray();
+            mark.pop_back();
+            s += "{\"sectionNotes\":" + mark;
+        }
+    };
+    // Note i of part p, as `d` (noteData), `shift` ms later.
+    auto emit = [&](const Loaded& l, const StreamedNote& n, size_t i, int d, double shift, bool& first) {
+        const Count c = countOf(l.sn, n, i);
+        if (json) {
+            const uint64_t times = c.sat64();
+            if (times > (uint64_t(1) << 32)) {
+                tooMany = true;  // a note that stands for more notes than a JSON is written with
+                return;
+            }
+            writeNote(s, first, l.sn, n, d, shift, times);
+        } else {
+            const std::string type = n.typeIdx() && n.typeIdx() <= l.sn.types.size() ? l.sn.types[n.typeIdx() - 1] : std::string();
+            builder->addCount(n.time + shift, d, double(n.length), type, c, n.alt());
+        }
+        res.notes = satAdd(res.notes, c.sat64());
+        drain();
+    };
+    if (mode == MergeMode::Overlay) {
+        size_t count = 0;
+        for (const auto& l : L) count = std::max(count, l->secs.size());
+        for (size_t i = 0; i < count && readOk && !tooMany; ++i) {
+            if ((i & 255) == 0 && cancelled()) return false;
+            const Loaded::Sec* h = nullptr;
+            for (const auto& l : L)
+                if (i < l->secs.size()) {
+                    h = &l->secs[i];
+                    break;
+                }
+            openSection();
+            bool first = true;
+            for (size_t p = 0; p < L.size(); ++p) {
+                const Loaded& l = *L[p];
+                if (i >= l.secs.size()) continue;
+                const Loaded::Sec& sec = l.secs[i];
+                size_t end = 0;
+                const size_t from = l.notesOf(sec.stream, end);
+                if (from >= end) continue;
+                const StreamedNote* notes = range(p, from, end);
+                if (!notes) {
+                    readOk = false;
+                    break;
+                }
+                for (size_t n = 0; n < end - from; ++n) {
+                    int d = notes[n].noteData();
+                    if (!l.v1 && sec.mustHit != h->mustHit) d = flip(d, l.keys);  // the same side as before
+                    emit(l, notes[n], from + n, d, 0, first);
+                }
+            }
+            writeSectionHead(s, *h);
+            drain();
+            step(0.6f + 0.4f * float(i + 1) / float(std::max<size_t>(1, count)));
+        }
+        // The same event in several parts (each part a copy of the song's events) once.
+        std::set<std::tuple<double, std::string, std::string, std::string>> seen;
+        for (const auto& l : L)
+            for (const psych::ChartEvent& e : l->events)
+                if (seen.insert({e.timeMs, e.name, e.v1, e.v2}).second) events.push_back(e);
+    } else {
+        double end = 0, bpmInForce = head.bpm;
+        for (size_t p = 0; p < L.size() && readOk && !tooMany; ++p) {
+            const Loaded& l = *L[p];
+            // A part whose notes start again from 0 goes where the parts before it end.
+            const double shift = (p > 0 && info[p].notes && info[p].firstMs < end - 1.0) ? end : 0.0;
+            for (size_t i = 0; i < l.secs.size() && readOk && !tooMany; ++i) {
+                if ((i & 255) == 0 && cancelled()) return false;
+                Loaded::Sec sec = l.secs[i];
+                if (p > 0 && i == 0 && std::fabs(sec.bpmInForce - bpmInForce) > 1e-9) {
+                    sec.changeBPM = true;  // the part's own tempo, where it starts
+                    sec.bpm = sec.bpmInForce;
+                }
+                bpmInForce = sec.bpmInForce;
+                openSection();
+                bool first = true;
+                size_t e = 0;
+                const size_t from = l.notesOf(sec.stream, e);
+                if (from < e) {
+                    const StreamedNote* notes = range(p, from, e);
+                    if (!notes) {
+                        readOk = false;
+                        break;
+                    }
+                    for (size_t n = 0; n < e - from; ++n) emit(l, notes[n], from + n, notes[n].noteData(), shift, first);
+                }
+                writeSectionHead(s, sec);
+                drain();
+            }
+            for (psych::ChartEvent e : l.events) {
+                e.timeMs += shift;
+                events.push_back(e);
+            }
+            end += l.secs.empty() ? 0 : l.secs.back().endMs;
+            step(0.6f + 0.4f * float(p + 1) / float(L.size()));
+        }
+    }
+    if (!readOk) {
+        err = "cannot read back a temporary file next to " + out;
+        return false;
+    }
+    if (tooMany) {
+        err = "a note stands for more notes than a JSON is written with: merge it as .ghc or .ghn";
+        return false;
+    }
+    std::stable_sort(events.begin(), events.end(), [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
+    s += "],\"events\":[";
+    for (size_t i = 0; i < events.size();) {
+        size_t j = i;
+        s += std::string(i ? "," : "") + "[" + fmtNum(events[i].timeMs) + ",[";
+        for (; j < events.size() && events[j].timeMs == events[i].timeMs; ++j)
+            s += std::string(j > i ? "," : "") + "[" + quote(events[j].name) + "," + quote(events[j].v1) + "," + quote(events[j].v2) + "]";
+        s += "]]";
+        i = j;
+        drain();
+    }
+    s += head.rootSong ? "]}\n" : "]}}\n";
+    o.put(s);
+    s.clear();
+    res.sections = sectionsOut;
+    res.events = events.size();
+    if (json) {
+        if (!o.finish()) {
+            err = "cannot write " + out + " (is the disk full?)";
+            return false;
+        }
+    } else {
+        builder->finish();
+        merged.compressedSpam = spam;
+        // The parts are not needed any more: their memory goes before the
+        // merged chart is written.
+        for (auto& l : L) l.reset();
+        bool ok = false;
+        if (kind == OutKind::Ghc) ok = writeBinaryChart(out, skeleton, merged, 3, err);
+        else if (kind == OutKind::Ghb) ok = writeBigitChart(out, skeleton, merged, err);
+        else {
+            Chart c;
+            ok = parseChartStreamed(skeleton, merged, "Normal", c, err, true);
+            if (ok) {
+                StreamedNotes().notes.swap(merged.notes);
+                ok = kind == OutKind::Ghn ? writeGhn(out, c, err) : kind == OutKind::Thr ? writeThrChart(out, c, err) : writeFnc1(out, c, err);
+            }
+        }
+        if (!ok) {
+            if (err.empty()) err = "cannot write " + out;
+            return false;
+        }
+    }
+    res.bytes = fileSize(out);
+    res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    step(1.0f);
+    return true;
+}
+
+}  // namespace
+
 bool mergeChartParts(const std::vector<std::string>& parts, const std::string& out, MergeMode mode, MergeResult& res,
                      std::string& err, std::atomic<float>* progress, const std::atomic<bool>* cancel) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -351,9 +654,10 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         err = "no parts";
         return false;
     }
-    auto step = [&](float f) {
-        if (progress) progress->store(f);
-    };
+    if (outKindOf(out) == OutKind::None) {
+        err = "write the merged chart as .json, .ghc, .ghb, .ghn, .thr or .bin";
+        return false;
+    }
     auto cancelled = [&] {
         if (cancel && cancel->load()) {
             err = "cancelled";
@@ -385,8 +689,9 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         p.sections = l.secs.size();
         p.spanMs = l.secs.empty() ? 0 : l.secs.back().endMs;
         bool any = false;
-        for (const StreamedNote& n : l.sn.notes) {
-            p.notes += std::max<unsigned>(1, n.stack);
+        for (size_t k = 0; k < l.sn.notes.size(); ++k) {
+            const StreamedNote& n = l.sn.notes[k];
+            p.notes = satAdd(p.notes, countOf(l.sn, n, k).sat64());
             if (!any || n.time < p.firstMs) p.firstMs = n.time;
             if (!any || n.time > p.lastMs) p.lastMs = n.time;
             any = true;
@@ -400,165 +705,26 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
             std::vector<StreamedNote>().swap(l.sn.notes);
         }
         readBytes += std::max<uint64_t>(1, fileSize(parts[i]));
-        step(0.6f * float(double(readBytes) / double(totalBytes)));
+        if (progress) progress->store(0.6f * float(double(readBytes) / double(totalBytes)));
     }
-    if (mode == MergeMode::Auto) mode = detectMergeMode(info);
-    res.mode = mode;
-    // The notes [from, to) of part i, from memory or from its spill.
-    std::vector<StreamedNote> buf;
-    auto range = [&](size_t i, size_t from, size_t to) -> const StreamedNote* {
-        if (!spills[i]) return L[i]->sn.notes.data() + from;
-        if (!spills[i]->read(from, to, buf)) return nullptr;
-        return buf.data();
-    };
+    return mergeLoaded(L, spills, info, out, mode, res, err, progress, cancel, t0);
+}
 
-    Out o(out);
-    if (!o.ok()) {
-        err = "cannot write " + out;
-        return false;
-    }
-    const Loaded& head = *L[0];
-    // The song's fields, from the first part.
-    std::string s = head.rootSong ? "{" : "{\"song\":{";
-    {
-        bool first = true;
-        for (size_t i = 0; i < head.doc.size(*head.song); ++i) {
-            const std::string_view k = head.doc.keyAt(*head.song, i);
-            if (k == "notes" || k == "events") continue;
-            if (!first) s += ',';
-            first = false;
-            s += quote(k) + ':';
-            writeValue(head.doc, head.doc.valAt(*head.song, i), s);
-        }
-        s += std::string(first ? "" : ",") + "\"notes\":[";
-    }
-    o.put(s);
-    s.clear();
-    std::vector<psych::ChartEvent> events;
-    size_t sectionsOut = 0;
-    bool readOk = true;
-    auto flip = [](int d, int k) { return d < k ? d + k : d < 2 * k ? d - k : d; };
-    auto drain = [&] {
-        if (s.size() >= (size_t(4) << 20)) {
-            o.put(s);
-            s.clear();
-        }
-    };
-    if (mode == MergeMode::Overlay) {
-        size_t count = 0;
-        for (const auto& l : L) count = std::max(count, l->secs.size());
-        for (size_t i = 0; i < count && readOk; ++i) {
-            if ((i & 255) == 0 && cancelled()) return false;
-            const Loaded::Sec* h = nullptr;
-            for (const auto& l : L)
-                if (i < l->secs.size()) {
-                    h = &l->secs[i];
-                    break;
-                }
-            s += sectionsOut++ ? ",{\"sectionNotes\":[" : "{\"sectionNotes\":[";
-            bool first = true;
-            for (size_t p = 0; p < L.size(); ++p) {
-                const Loaded& l = *L[p];
-                if (i >= l.secs.size()) continue;
-                const Loaded::Sec& sec = l.secs[i];
-                size_t end = 0;
-                const size_t from = l.notesOf(sec.stream, end);
-                if (from >= end) continue;
-                const StreamedNote* notes = range(p, from, end);
-                if (!notes) {
-                    readOk = false;
-                    break;
-                }
-                for (size_t n = 0; n < end - from; ++n) {
-                    int d = notes[n].noteData();
-                    if (!l.v1 && sec.mustHit != h->mustHit) d = flip(d, l.keys);  // the same side as before
-                    writeNote(s, first, l.sn, notes[n], d, 0);
-                    res.notes += std::max<unsigned>(1, notes[n].stack);
-                    drain();
-                }
-            }
-            writeSectionHead(s, *h);
-            drain();
-            step(0.6f + 0.4f * float(i + 1) / float(std::max<size_t>(1, count)));
-        }
-        // The same event in several parts (each part a copy of the song's events) once.
-        std::set<std::tuple<double, std::string, std::string, std::string>> seen;
-        for (const auto& l : L)
-            for (const psych::ChartEvent& e : l->events)
-                if (seen.insert({e.timeMs, e.name, e.v1, e.v2}).second) events.push_back(e);
-    } else {
-        double end = 0, bpmInForce = head.bpm;
-        for (size_t p = 0; p < L.size() && readOk; ++p) {
-            const Loaded& l = *L[p];
-            // A part whose notes start again from 0 goes where the parts before it end.
-            const double shift = (p > 0 && info[p].notes && info[p].firstMs < end - 1.0) ? end : 0.0;
-            for (size_t i = 0; i < l.secs.size() && readOk; ++i) {
-                if ((i & 255) == 0 && cancelled()) return false;
-                Loaded::Sec sec = l.secs[i];
-                if (p > 0 && i == 0 && std::fabs(sec.bpmInForce - bpmInForce) > 1e-9) {
-                    sec.changeBPM = true;  // the part's own tempo, where it starts
-                    sec.bpm = sec.bpmInForce;
-                }
-                bpmInForce = sec.bpmInForce;
-                s += sectionsOut++ ? ",{\"sectionNotes\":[" : "{\"sectionNotes\":[";
-                bool first = true;
-                size_t e = 0;
-                const size_t from = l.notesOf(sec.stream, e);
-                if (from < e) {
-                    const StreamedNote* notes = range(p, from, e);
-                    if (!notes) {
-                        readOk = false;
-                        break;
-                    }
-                    for (size_t n = 0; n < e - from; ++n) {
-                        writeNote(s, first, l.sn, notes[n], notes[n].noteData(), shift);
-                        res.notes += std::max<unsigned>(1, notes[n].stack);
-                        drain();
-                    }
-                }
-                writeSectionHead(s, sec);
-                drain();
-            }
-            for (psych::ChartEvent e : l.events) {
-                e.timeMs += shift;
-                events.push_back(e);
-            }
-            end += l.secs.empty() ? 0 : l.secs.back().endMs;
-            step(0.6f + 0.4f * float(p + 1) / float(L.size()));
-        }
-    }
-    if (!readOk) {
-        err = "cannot read back a temporary file next to " + out;
-        return false;
-    }
-    std::stable_sort(events.begin(), events.end(), [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
-    s += "],\"events\":[";
-    for (size_t i = 0; i < events.size();) {
-        size_t j = i;
-        s += std::string(i ? "," : "") + "[" + fmtNum(events[i].timeMs) + ",[";
-        for (; j < events.size() && events[j].timeMs == events[i].timeMs; ++j)
-            s += std::string(j > i ? "," : "") + "[" + quote(events[j].name) + "," + quote(events[j].v1) + "," + quote(events[j].v2) + "]";
-        s += "]]";
-        i = j;
-        drain();
-    }
-    s += head.rootSong ? "]}\n" : "]}}\n";
-    o.put(s);
-    res.sections = sectionsOut;
-    res.events = events.size();
-    if (!o.finish()) {
-        err = "cannot write " + out + " (is the disk full?)";
-        return false;
-    }
-    res.bytes = fileSize(out);
-    res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    step(1.0f);
-    return true;
+bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<std::unique_ptr<Loaded>> L;
+    L.push_back(std::make_unique<Loaded>());
+    Loaded& l = *L.back();
+    if (!chartAsStreamed(c, l.skeleton, l.sn, err) || !prepare(l, err)) return false;
+    std::vector<std::unique_ptr<Spill>> spills(1);
+    std::vector<MergePart> info(1);
+    MergeResult res;
+    return mergeLoaded(L, spills, info, path, MergeMode::Overlay, res, err, nullptr, nullptr, t0);
 }
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghc|.ghb|.ghn|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);

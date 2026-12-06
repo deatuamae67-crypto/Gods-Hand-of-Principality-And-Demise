@@ -520,7 +520,7 @@ bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, floa
     return drawFrame(df.idle[0], c, scale, alpha, angle);
 }
 
-bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb) const {
+bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb, bool cap) const {
     if (!active_ || dir < 0 || dir > 3 || y0 == y1) return false;
     const std::vector<Frame>& piece = dirFrames_[dir].piece;
     const std::vector<Frame>& end = dirFrames_[dir].end;
@@ -534,6 +534,16 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
     const float len = std::fabs(y1 - y0);
     const float capStart = down ? y1 - std::min(eh, len) : y1 + std::min(eh, len);
     const Color tint = tintOf(alpha * 0.6f, rgb);
+    if (!cap) {
+        // A piece of a hold: the body alone, from the middle of the piece's
+        // picture (its top and bottom rows, filtered with the atlas around
+        // them, would show a seam between pieces).
+        Rectangle mid = p.src;
+        mid.y += mid.height * 0.25f;
+        mid.height *= 0.5f;
+        if (len > 0.5f) DrawTexturePro(notes_, mid, {x - pw * 0.5f, std::min(y0, y1), pw, len}, {0, 0}, 0, tint);
+        return true;
+    }
     // Body: the piece stretched from the note to the cap.
     const float bodyLen = std::max(0.0f, len - eh);
     if (bodyLen > 0.5f) {

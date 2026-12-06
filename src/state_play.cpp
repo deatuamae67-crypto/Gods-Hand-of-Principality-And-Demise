@@ -184,17 +184,6 @@ void PlayState::update(double dt) {
     if (phase_ == Phase::Loading) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
-            // WR mode (issues #48 and #51): no chart with note multipliers or
-            // compressed spam plays; any other, in any format, does.
-            if (prep_.ok && a.settings.wrMode && !req_.preview) {
-                const WrRefusal why = wrModeRefusal(prep_.chart);
-                if (why != WrRefusal::kWrPlayable) {
-                    prep_.ok = false;
-                    prep_.error = why == WrRefusal::kMultipliers
-                                      ? "WR mode: this chart has note multipliers (Change Note Multiplier events). Turn WR mode off to play it."
-                                      : "WR mode: this chart has compressed spam (notes worth more than one). Turn WR mode off to play it.";
-                }
-            }
             if (!prep_.ok) {
                 phase_ = Phase::Error;
                 error_ = prep_.error;
@@ -461,9 +450,27 @@ void PlayState::draw() {
 
 // ------------------------------------------------------------------- setup --
 
+bool PlayState::noMultipliers() const {
+    return !req_.preview && (app().settings.wrMode || app().mods.noMultipliers);
+}
+
+std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
+    std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart", "Options"};
+    if (chartHasMultipliers_ && !app().settings.wrMode)
+        v.push_back(app().mods.noMultipliers ? "Keep Note Multipliers" : "Remove Note Multipliers");
+    v.push_back("Exit to menu");
+    return v;
+}
+
 void PlayState::setup() {
     App& a = app();
     chart_ = std::move(prep_.chart);
+    // Note multipliers and compressed spam (issues #58 and #68): with WR mode
+    // or Note multipliers OFF the chart plays as if it had neither -
+    // Change Note Multiplier events do nothing (event()), and each note of a
+    // file that packs notes into counts counts once.
+    chartHasMultipliers_ = chart_.compressedSpam || wrModeRefusal(chart_) == WrRefusal::kMultipliers;
+    if (noMultipliers() && chart_.compressedSpam) chart_.countEachOnce();
     cfg_.ghostTapping = a.settings.ghostTapping;
     cfg_.botplay = (!req_.story && a.mods.botplay) || req_.preview;  // the editor's preview plays itself
     cfg_.practice = !req_.story && !req_.preview && a.mods.practice;
@@ -774,7 +781,7 @@ void PlayState::strumHit(int side, int lane, double noteMs, uint8_t flags) {
 }
 
 uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags) const {
-    const int preset = app().settings.notePreset;
+    const int preset = app().settings.colorPreset();
     if (preset == notecolor::kNormal) return notecolor::kOwn;
     // Char-Based: the singer's health bar colour (Girlfriend's for her notes).
     uint32_t singerRgb = 0;
@@ -786,11 +793,12 @@ uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags
             singerRgb = uint32_t(singer.r) << 16 | uint32_t(singer.g) << 8 | uint32_t(singer.b);
         }
     }
-    const double bpm = chart_.bpmAt(noteMs);
-    const double beat = chart_.beatAt(noteMs);
-    // On a beat division within 2.5 ms (in beats at the tempo there).
-    return notecolor::of(preset, side, lane, beat, bpm > 0 ? 2.5 * bpm / 60000.0 : 0.001, singerRgb,
-                         notecolor::rainbowTurns(noteMs, beat, app().settings.rainbowTime));
+    // Quant-Based: the beat division from the tempo change before the note
+    // (JS Engine's). Rainbow: any hue, or 6 degree steps when the processor
+    // draws the notes (a picture each colour).
+    const double turns = preset == notecolor::kRainbow ? notecolor::rainbowTurns(noteMs, chart_.beatAt(noteMs), app().settings.rainbowTime) : 0;
+    return notecolor::of(preset, side, lane, preset == notecolor::kQuant ? chart_.beatsSinceTempoChange(noteMs) : 0, singerRgb, turns,
+                         noteRaster_.cpu() ? 6.0 : 0.0);
 }
 
 void PlayState::strumConfirm(int side, int lane) {
@@ -1176,7 +1184,9 @@ void PlayState::resume() {
 
 void PlayState::updatePause() {
     App& a = app();
-    const int n = kPauseItems;
+    const std::vector<std::string> items = pauseItems(false);
+    const int n = int(items.size());
+    pauseSel_ = clampv(pauseSel_, 0, n - 1);
     pauseScroll_ = approach(pauseScroll_, float(pauseSel_), 12.0f, float(a.dt));
     if (pauseMusic_.stream.buffer) {
         pauseMusicVol_ = std::min(0.5f, pauseMusicVol_ + 0.01f * float(a.dt));  // as slowly as Psych's
@@ -1188,10 +1198,18 @@ void PlayState::updatePause() {
     if (a.input.back()) { resume(); return; }
     if (a.input.accept()) {
         sfxPlay(Sfx::Confirm);
-        if (pauseSel_ == 0) resume();
-        else if (pauseSel_ == 1) restartSong();
-        else if (pauseSel_ == 2) openOptions();
-        else exitToMenu();
+        const std::string& it = items[size_t(pauseSel_)];
+        if (it == "Resume") resume();
+        else if (it == "Restart") restartSong();
+        else if (it == "Options") openOptions();
+        else if (it == "Remove Note Multipliers" || it == "Keep Note Multipliers") {
+            // The song again from the start, with the multipliers off (or back on).
+            a.mods.noMultipliers = !a.mods.noMultipliers;
+            a.settings.modNoMultipliers = a.mods.noMultipliers;
+            a.saveSettings();
+            mixer().stop();
+            a.change(makePlay(req_));
+        } else exitToMenu();
     }
 }
 
@@ -1405,7 +1423,7 @@ void PlayState::drawLanes() {
     // (presetColor), or kOwn (its direction's). A Psych colour-template skin
     // then draws each lane in its direction's colours, or in the colour each
     // note brings (the tinted shader: no break between notes of two colours).
-    const int preset = app().settings.notePreset;
+    const int preset = app().settings.colorPreset();
     auto beginLane = [&](int laneDir) {
         if (preset == notecolor::kNormal) ui.beginDir(laneDir);
         else ui.beginTinted();
@@ -1501,11 +1519,33 @@ void PlayState::drawLanes() {
                     const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                     const float hx = c.x + (nv ? nv->offsetX : 0.0f);
                     keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f}, dir);
-                    const uint32_t hc = presetColor(side, lane, n.t, n.flags);
-                    if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
-                        const float ha = al * 0.85f + 0.15f * (al > 0);
-                        if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
-                        else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
+                    const float ha = al * 0.85f + 0.15f * (al > 0);
+                    if (preset == notecolor::kRainbow && mult > 0 && std::isfinite(mult)) {
+                        // As JS Engine's hold pieces: each step of the hold in the
+                        // rainbow's colour at its time; the ones on screen, a few
+                        // pixels tall at least (and 256 at most).
+                        const double pxMs = pxPerMs * mult;
+                        double step = std::max(1.0, chart_.stepMs(n.t));
+                        const double lo = std::max(startT, songMs_ - (gfx::H + size) / pxMs);
+                        const double hi = std::min(endT, songMs_ + (gfx::H + size) / pxMs);
+                        if (step * pxMs < 3.0) step *= std::ceil(3.0 / (step * pxMs));
+                        if ((hi - lo) / step > 256.0) step = (hi - lo) / 256.0;
+                        auto yAt = [&](double t) { return t <= startT ? y0 : c.y + dirSign * float((t - songMs_) * pxMs); };
+                        for (double k = std::floor((lo - n.t) / step); hi > lo; k += 1.0) {
+                            const double a = n.t + k * step, b = a + step;
+                            if (a >= hi) break;
+                            const bool cap = b >= endT;
+                            const float ya = yAt(std::max(a, startT)), yb = cap ? y1 : yAt(b);
+                            const uint32_t pc = presetColor(side, lane, a, n.flags);
+                            if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pc, cap))
+                                gfx::drawSustain(rgbColor(pc), hx, ya, yb, size * 0.3f, ha, cap);
+                        }
+                    } else {
+                        const uint32_t hc = presetColor(side, lane, n.t, n.flags);
+                        if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
+                            if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
+                            else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
+                        }
                     }
                 }
                 // Notes less than a pixel apart look the same drawn once, so a
@@ -1890,12 +1930,15 @@ void PlayState::drawHud() {
     const float counterSize = psychText ? 16.0f : 18.0f, counterLh = psychText ? ui.lineHeight(16) : 21.0f;
     if (s.noteCounter > 0 && scoreShown) {
         std::string line;
+        // Options > Note counter totals (issue #70): "/ the chart's total" after the count, or not.
+        const bool totals = s.noteTotals;
         if (s.noteCounter == 2) {
             const Count opp = session_.opponentHits, mine = session_.judged();
-            line = "Notes " + fmtThousands(opp) + " + " + fmtThousands(mine) + " = " + fmtThousands(opp + mine) + " / " +
-                   fmtThousands(session_.totalPlayerNotes + session_.totalOpponentNotes);
+            line = "Notes " + fmtThousands(opp) + " + " + fmtThousands(mine) + " = " + fmtThousands(opp + mine);
+            if (totals) line += " / " + fmtThousands(session_.totalPlayerNotes + session_.totalOpponentNotes);
         } else {
-            line = "Notes " + fmtThousands(session_.judged()) + " / " + fmtThousands(session_.totalPlayerNotes);
+            line = "Notes " + fmtThousands(session_.judged());
+            if (totals) line += " / " + fmtThousands(session_.totalPlayerNotes);
         }
         if (s.noteCounter == 2)  // each side on its own: opponent / yours
             line += "   |   NPS " + fmtThousands(npsOpp_) + " / " + fmtThousands(nps_) + " (max " + fmtThousands(maxNpsOpp_) + " / " +
@@ -2174,10 +2217,11 @@ void PlayState::drawPause() {
     DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{6, 4, 12, 190});
     gfx::glowText(FontId::Title, "PAUSED", gfx::W / 2, 140, 80, kGold, Color{255, 170, 60, 255});
     gfx::text(FontId::Ui, chart_.title + "  -  " + req_.diff, gfx::W / 2, 250, 30, kIvory, Align::Center, 1.5f);
-    static const char* items[kPauseItems] = {"Resume", "Restart", "Options", "Exit to menu"};
-    for (int i = 0; i < kPauseItems; ++i) {
+    const std::vector<std::string> items = pauseItems(false);
+    const float gap = items.size() > 4 ? 58.0f : 70.0f;
+    for (int i = 0; i < int(items.size()); ++i) {
         const bool on = i == pauseSel_;
-        gfx::text(FontId::Title, items[i], gfx::W / 2, 340.0f + i * 70, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
+        gfx::text(FontId::Title, items[size_t(i)], gfx::W / 2, 330.0f + i * gap, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
                   Align::Center, 2.0f);
     }
 }
@@ -2199,10 +2243,10 @@ void PlayState::drawForgePause() {
         i18n::Untranslated asIs;
         pf::text(pf::fit(what, 1.15f, box.width - 80), box.x + 40, box.y + 80, 1.15f, p.muted);
     }
-    static const char* items[kPauseItems] = {"Resume", "Restart", "Options", "Exit to menu"};
     std::vector<std::string> rows;
-    for (const char* it : items) rows.push_back(std::string(i18n::trText(it)));
-    pf::list(rows, pauseSel_, {box.x, box.y + 112, box.width, 4 * 44.0f + 8}, 44, 1.6f, now);
+    for (const std::string& it : pauseItems(false)) rows.push_back(std::string(i18n::trText(it)));
+    const float rowH = rows.size() > 4 ? 36.0f : 44.0f;
+    pf::list(rows, pauseSel_, {box.x, box.y + 112, box.width, float(rows.size()) * rowH + 8}, rowH, rows.size() > 4 ? 1.35f : 1.6f, now);
     std::string flags;
     if (cfg_.practice) flags += std::string(i18n::tr("PRACTICE MODE")) + "  ";
     if (cfg_.botplay) flags += std::string(i18n::tr("BOTPLAY")) + "  ";
@@ -2234,13 +2278,13 @@ void PlayState::drawPsychPause() {
     }
     if (cfg_.practice) pm::vcr("PRACTICE MODE", gfx::W - 20, 15.0f + 101.0f, 32, WHITE, 1, 0);
     if (cfg_.botplay) pm::vcr("BOTPLAY", gfx::W - 20, 15.0f + (cfg_.practice ? 133.0f : 101.0f), 32, WHITE, 1, 0);
-    static const char* items[kPauseItems] = {"Resume", "Restart Song", "Options", "Exit to menu"};
-    for (int i = 0; i < kPauseItems; ++i) {
+    const std::vector<std::string> items = pauseItems(true);
+    for (int i = 0; i < int(items.size()); ++i) {
         const float target = float(i) - pauseScroll_;
         const float x = 90 + target * 20, y = 320 + target * 156;
         if (y < -100 || y > gfx::H + 40) continue;
         const float al = i == pauseSel_ ? 1.0f : 0.6f;
-        pm::bold(items[i], x, y, 70, al);
+        pm::bold(items[size_t(i)], x, y, 70, al);
     }
 }
 

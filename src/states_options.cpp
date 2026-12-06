@@ -161,6 +161,8 @@ public:
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
             {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
              &s.renderedNotes},
+            {Row::Bool, "  Note totals", "With the note counter: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
+             &s.noteTotals},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
@@ -208,9 +210,9 @@ public:
                                           "and Psych Engine show it). The game's Discord application id goes in the settings file "
                                           "(discordAppId) until it is built in.",
              &s.discord},
-            {Row::Bool, "WR mode", "For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed "
-                                   "spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not "
-                                   "play; every other chart, in any format, does. WR shows by the watermark.",
+            {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
+                                   "and older .ghn, .ghc and .ghb can hold) counts once. WR shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
@@ -218,6 +220,8 @@ public:
             {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
              "pictures of your Psych copy and of every installed mod."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "
+             "Psych's, not those of Note colors... - and no note color preset.", &s.noteColorsOn},
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
@@ -399,6 +403,7 @@ public:
                     if (r.label == "VSync") platform::setVsync(a.settings.vsync);
                     if (r.b == &a.settings.antialiasing) psychUi().setSmooth(a.settings.antialiasing);  // the loaded pictures too
                     if (r.label == "Psych Engine interface") a.applyPsychUi();  // the best copy found among the mods
+                    if (r.b == &a.settings.noteColorsOn) a.applyNotePalette();
                     if (r.label == "  Psych menus") a.chooseMenuMusic();
                     changed = true;
                     changedAt_[size_t(sel_)] = a.now;  // Psych's checkbox animates
@@ -1135,6 +1140,7 @@ public:
         const Settings& s = app().settings;
         for (int d = 0; d < 4; ++d)
             for (int k = 0; k < 3; ++k) hsv_[d][k] = toHsv(s.noteColors[d][k]);
+        psychUi().setPalette(s.noteColors);  // the colours being set, even with Enable note colors off
     }
     void update(double) override {
         App& a = app();
@@ -1142,6 +1148,7 @@ public:
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             a.saveSettings();
+            a.applyNotePalette();
             sfxPlay(Sfx::Cancel);
             a.change(makeOptions());
             return;

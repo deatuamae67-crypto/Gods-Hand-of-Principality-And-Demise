@@ -785,12 +785,14 @@ public:
                     m.scrollValue = std::round((m.scrollValue + step * (dir ? dir : 1)) / step) * step;
                     m.scrollValue = m.scrollType == 1 ? clampv(m.scrollValue, 0.25, 5.0) : clampv(m.scrollValue, 0.5, 10.0);
                 }
+                if (modSel_ == 6) m.noMultipliers = !m.noMultipliers;
                 // Kept for the next time the game starts, like the options.
                 Settings& s = a.settings;
                 s.modRate = float(m.rate);
                 s.modBotplay = m.botplay;
                 s.modPractice = m.practice;
                 s.modMirror = m.mirror;
+                s.modNoMultipliers = m.noMultipliers;
                 s.modScrollType = m.scrollType;
                 s.modScrollValue = float(m.scrollValue);
                 a.saveSettings();
@@ -1238,7 +1240,7 @@ private:
     void drawMods() {
         const Modifiers& m = app().mods;
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{0, 0, 0, 150});
-        DrawRectangleRounded({370, 140, 540, 430}, 0.08f, 12, Color{16, 10, 30, 245});
+        DrawRectangleRounded({370, 140, 540, 480}, 0.08f, 12, Color{16, 10, 30, 245});
         gfx::text(FontId::Title, "MODIFIERS", 640, 158, 38, kGold, Align::Center, 2.0f);
         static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
         const std::string rows[kModRows] = {
@@ -1246,12 +1248,15 @@ private:
             std::string("Practice (no death)   ") + (m.practice ? "ON" : "OFF"),
             std::string("Play as the opponent   ") + (m.mirror ? "ON" : "OFF"), std::string("Scroll speed   ") + scrollTypes[m.scrollType],
             m.scrollType == 0 ? std::string("Scroll value   -")
-                              : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue))};
+                              : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue)),
+            std::string(i18n::tr("Note multipliers   ")) + std::string(i18n::tr(m.noMultipliers || app().settings.wrMode ? "OFF" : "ON"))};
         for (int i = 0; i < kModRows; ++i)
             gfx::text(FontId::Ui, rows[i], 640, 222.0f + i * 50, 30, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
                       Align::Center, 1.5f);
-        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 532, 18,
+        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 560, 18,
                   fade(kIvory, 0.6f), Align::Center);
+        gfx::text(FontId::Ui, "Note multipliers OFF: no multiplier events, compressed spam counted note by note", 640, 584, 16,
+                  fade(kIvory, 0.5f), Align::Center);
     }
 
     std::vector<const SongEntry*> list_;
@@ -1263,7 +1268,7 @@ private:
     std::string pendingId_, previewId_;
     bool previewPlaying_ = false;
     bool modsOpen_ = false;
-    static constexpr int kModRows = 6;
+    static constexpr int kModRows = 7;
     int modSel_ = 0;
     bool importing_ = false;
     std::string query_;        // the search (empty: every song)
@@ -1475,6 +1480,8 @@ private:
         {"toazp", "Contributor to God's Hand", 0xFFA45C, "toazp", "contributor"},
         {"TofpFL", "Contributor to God's Hand; R-Slice and Universal FNF Sprite Studio are among the engines it learned from",
          0x4CD7E0, "tofpfl", "contributor"},
+        {"andrekane", "Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, "
+                      "showcase and note colour presets, and many fixes", 0x7ED957, "andrekane", "testing and ideas (Android)"},
         {"Engine inspired by", "", 0},
         {"ShadowMario", "Psych Engine: the interface, the scripts and the menus God's Hand follows", 0xFF5DA0},
         {"JordanSantiagoYT", "JS Engine, SNIFF (MIDI to chart), Mods for JS Engine, and his engine forks (ZS Engine, "

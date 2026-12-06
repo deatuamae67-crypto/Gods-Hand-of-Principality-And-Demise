@@ -125,7 +125,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (o REPLAY)
 Discord status	Estado en Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Lo que juegas, en tu perfil de Discord, mientras Discord se ejecuta en este ordenador (como lo muestran PulseForge y Psych Engine). El id de la aplicación de Discord del juego va en el archivo de ajustes (discordAppId) hasta que venga incluido.
 WR mode	Modo WR
-For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Para intentos de récord mundial: los charts con multiplicadores de notas (eventos Change Note Multiplier) o compressed spam (una nota que vale más de una, que .bin de iutk, .raid, .ghn, .ghc y .ghb pueden guardar) no se juegan; cualquier otro chart, en cualquier formato, sí. WR aparece junto a la marca de agua.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once. WR shows by the watermark.	Para intentos de récord mundial: todos los charts se juegan como si no tuvieran multiplicadores de notas ni spam comprimido - los eventos Change Note Multiplier no hacen nada, y una nota que vale más de una (como las del .bin de iutk, el .raid y los .ghn, .ghc y .ghb antiguos) cuenta una vez. WR aparece junto a la marca de agua.
 Combo stacking	Apilar el combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Las valoraciones y los números del combo se apilan. DESACTIVADO: solo el último, más fácil de leer.
 Note splash opacity	Opacidad de los note splashes
@@ -477,18 +477,18 @@ rendering 	grabando
   |  %.2fx real time  |  %s	  |  %.2fx tiempo real  |  %s
 STOP ends it	PARAR termina
 ESC stops	ESC detiene
-The parts of a split chart, merged into one. No note limit: parts of any size.	Las partes de un chart dividido, unidas en uno. Sin límite de notas: partes de cualquier tamaño.
+The parts of a split chart, in any format, merged into one. No note limit.	Las partes de un chart dividido, en cualquier formato, unidas en uno. Sin límite de notas.
 Merging...   ESC stop	Uniendo...   ESC parar
-A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   ENTER merge   ESC back	A añadir partes   O ordenar por nombre   SHIFT+ARRIBA/ABAJO mover   DEL quitar   M modo   ENTER unir   ESC volver
+A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   X format   ENTER merge   ESC back	A añadir partes   O ordenar por nombre   SHIFT+ARRIBA/ABAJO mover   DEL quitar   M modo   X formato   ENTER unir   ESC volver
 ADD PARTS	AÑADIR PARTES
 ORDER BY NAME	ORDENAR POR NOMBRE
 MOVE UP	SUBIR
 MOVE DOWN	BAJAR
-MERGE JSON	UNIR EL JSON
+MERGE	UNIR
 Choose the parts of the chart	Elige las partes del chart
 Choose the parts in the file manager...	Elige las partes en el gestor de archivos...
 Copying the parts into the game's folder...	Copiando las partes a la carpeta del juego...
-No .json files in 	Ningún archivo .json en 
+No charts in 	Ningún chart en 
 Add the parts first (A).	Añade primero las partes (A).
 Still reading the parts...	Todavía leyendo las partes...
  is not a chart: remove it (DEL).	 no es un chart: quítalo (DEL).
@@ -639,12 +639,12 @@ The editors save into 	Los editores guardan en
 UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	ARRIBA/ABAJO elegir   IZQUIERDA/DERECHA mod   ENTER abrir   ESC volver
 No song in this mod to chart: choose one in Freeplay and press 7 there	Ninguna canción de este mod para hacer chart: elige una en Freeplay y pulsa 7 allí
 mods/ (no mod)	mods/ (sin mod)
-Binary charts (.ghc)   mod: 	Charts binarios (.ghc)   mod: 
-Each chart gets a .ghc beside its JSON (the JSON stays, for Psych). The game loads the .ghc.	Cada chart recibe un .ghc junto a su JSON (el JSON se queda, para Psych). El juego carga el .ghc.
+Chart converter   mod: 	Conversor de charts   mod: 
+Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.	Lee .json, .ghc, .ghb, .ghn, .thr, .bin y .raid: el más reciente de los archivos del chart.
 No charts in this mod.	No hay charts en este mod.
 Converting...   ESC stop	Convirtiendo...   ESC detener
-UP/DOWN choose   ENTER convert this one   A convert all   ESC back	ARRIBA/ABAJO elegir   ENTER convertir este   A convertir todos   ESC volver
-only the .ghc	solo el .ghc
+UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	ARRIBA/ABAJO elegir   ENTER convertir este   A convertir todos   F formato   ESC volver
+only the 	solo el 
 %.1fx smaller, %.2f s	%.1fx más pequeño, %.2f s
 Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Escribe para editar   CTRL+S guardar   CTRL+Z deshacer   CTRL+N nuevo script   CTRL+PGUP/PGDN archivo   haz clic en un archivo   ESC volver
 Unsaved changes: ESC again to leave without saving (CTRL+S saves)	Cambios sin guardar: ESC otra vez para salir sin guardar (CTRL+S guarda)
@@ -754,3 +754,34 @@ SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its
 ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER abrir   IZQUIERDA/DERECHA dificultad   F buscar   TAB modificadores   7 editor de charts   M paquetes de mods   R volver a buscar   ESC volver
 ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER abrir   IZQUIERDA/DERECHA dificultad   F buscar   ESC limpiar la búsqueda   TAB modificadores   7 editor de charts
 ENTER open	ENTER abrir
+Note multipliers   	Multiplicadores de notas   
+Remove Note Multipliers	Quitar multiplicadores de notas
+Keep Note Multipliers	Mantener multiplicadores de notas
+Note multipliers OFF: no multiplier events, compressed spam counted note by note	Multiplicadores DESACTIVADOS: sin eventos de multiplicador, spam comprimido contado nota a nota
+  Enable note colors	  Activar colores de las notas
+JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - Psych's, not those of Note colors... - and no note color preset.	El Enable Note Colors de JS Engine. DESACTIVADO: las notas conservan los colores de su propia skin - los de Psych, no los de Colores de las notas... - y sin preajuste de colores.
+  Note totals	  Totales de notas
+With the note counter: the chart's total after the notes hit ("/ 12,345"). OFF: the count alone.	Con el contador de notas: el total del chart después de las notas acertadas ("/ 12,345"). DESACTIVADO: solo la cuenta.
+SECTION -	SECCIÓN -
+SECTION +	SECCIÓN +
+ZOOM -	ZOOM -
+ZOOM +	ZOOM +
+SNAP -	REJILLA -
+SNAP +	REJILLA +
+Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Pruebas en Android e ideas de JS Engine: estilos de encendido de los strums, velocidad del arcoíris, botones táctiles, showcase y preajustes de colores de las notas, y muchas correcciones
+testing and ideas (Android)	pruebas e ideas (Android)
+Writes each chart as 	Escribe cada chart como 
+God's Hand's binary chart: loads fastest.	El chart binario de God's Hand: carga más rápido.
+God's Hand's bigit chart: the smallest file.	El chart bigit de God's Hand: el archivo más pequeño.
+God's Hand's count chart: notes of any number.	El chart de conteos de God's Hand: notas en cualquier número.
+Psych's JSON: every engine reads it.	El JSON de Psych: todos los motores lo leen.
+God's Hand's binary chart: loads fastest, no JSON made.	El chart binario de God's Hand: carga más rápido, sin JSON de por medio.
+The threadripper engine's chart.	El chart del motor threadripper.
+The iutk engine's chart (FNC1).	El chart del motor iutk (FNC1).
+READ FROM	LEÍDO DE
+%s notes, %.2f s	%s notas, %.2f s
+CONVERT ALL	CONVERTIR TODOS
+FORMAT	FORMATO
+FORMAT: 	FORMATO: 
+converting...	convirtiendo...
+Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Partes en cualquier formato que el juego lee, mezcladas: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.

@@ -508,6 +508,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     // A beat, what the tempo counts: ppq * stepsPerBeat / 4 ticks (a step is
     // always a quarter of the PPQ, so 16 steps a beat make a beat 4 PPQs).
     const double beatTicks = double(st.ppq) * double(st.stepsPerBeat) / 4.0;
+    const uint64_t secTicks = std::max<uint64_t>(1, uint64_t(std::llround(beatTicks * 4)));  // a section: four beats
 
     // Each pattern's notes as cells of its own (time in the pattern), sorted by time.
     struct PCell { uint32_t time, hold; uint16_t lane; uint8_t side, alt; uint64_t count; };
@@ -516,6 +517,10 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     // channel left out changes the chart, never where the patterns play.
     std::map<int, uint32_t> patternEnd;
     const uint32_t step = uint32_t(st.ppq / 4);
+    // SNIFF's marks on the channels read with its keys, by pattern: F3 / F#3
+    // the camera, A3 / A#3 a section's alt (56, a tempo change, is the tempo lane's).
+    struct PMark { uint32_t time; uint8_t pitch; };
+    std::map<int, std::vector<PMark>> pmarks;
     for (auto& [num, notes] : patterns) {
         std::vector<PCell>& v = pcells[num];
         uint32_t& patEnd = patternEnd[num];
@@ -533,14 +538,21 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             if (keys[c]) {  // SNIFF's keys: C3-D#3 the player's, C4-D#4 the opponent's
                 if (k.pitch >= 48 && k.pitch <= 51) p.side = 1, p.lane = uint16_t(k.pitch - 48);
                 else if (k.pitch >= 60 && k.pitch <= 63) p.side = 0, p.lane = uint16_t(k.pitch - 60);
-                else continue;
+                else {
+                    if (k.pitch == 53 || k.pitch == 54 || k.pitch == 57 || k.pitch == 58) pmarks[num].push_back({k.time, k.pitch});
+                    continue;
+                }
             }
-            p.alt = (alt[c] || k.porta) ? 1 : 0;
+            // Portamento: an instrument's alt (SNIFF's keys take theirs from the channel and the A3 / A#3 marks).
+            p.alt = (alt[c] || (k.porta && !keys[c])) ? 1 : 0;
             p.count = cnt;
             v.push_back(p);
         }
         notes = PatternNotes();  // its memory back
         std::sort(v.begin(), v.end(), [](const PCell& a, const PCell& b) { return a.time < b.time; });
+        if (const auto m = pmarks.find(num); m != pmarks.end())
+            std::sort(m->second.begin(), m->second.end(),
+                      [](const PMark& a, const PMark& b) { return a.time != b.time ? a.time < b.time : a.pitch < b.pitch; });
     }
 
     // The playlist plays them: each clip its window of its pattern. A
@@ -569,6 +581,34 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         }
         clips.resize(w);
     }
+    // SNIFF's marks as the playlist plays them, by section: the camera from
+    // the section's last F3 / F#3, its alt from A3 (the opponent's) and A#3
+    // (the player's) - as sniffToChart reads a project it keeps.
+    struct SecMark { uint64_t camTick = 0; int8_t camera = -1; uint8_t alt = 0; };  // alt: 1 the opponent's, 2 the player's
+    std::map<uint64_t, SecMark> secMarks;
+    auto addSat = [](uint64_t& a, uint64_t b) { a = a + b < a ? UINT64_MAX : a + b; };
+    for (const Clip& c : clips) {
+        const auto it = pmarks.find(c.pattern);
+        if (it == pmarks.end()) continue;
+        const std::vector<PMark>& v = it->second;
+        const double from = c.start, to = c.start + double(c.length);
+        auto first = std::lower_bound(v.begin(), v.end(), from, [](const PMark& m, double t) { return double(m.time) < t; });
+        for (auto m = first; m != v.end() && double(m->time) < to; ++m) {
+            const uint64_t tick = uint64_t(c.position) + uint64_t(double(m->time) - from);
+            SecMark& sm = secMarks[tick / secTicks];
+            if (m->pitch == 53 || m->pitch == 54) {
+                if (sm.camera < 0 || tick >= sm.camTick) sm.camera = m->pitch == 53 ? 1 : 0, sm.camTick = tick;
+                addSat(st.cameraMarks, c.times);
+            } else {
+                sm.alt |= m->pitch == 57 ? 1 : 2;
+                addSat(st.altMarks, c.times);
+            }
+        }
+    }
+    pmarks.clear();
+    std::vector<std::pair<uint64_t, uint8_t>> altSecs;  // the sections with alt marks, for the notes placed below
+    for (const auto& [sec, sm] : secMarks)
+        if (sm.alt) altSecs.push_back({sec, sm.alt});
     // Each clip's window of its pattern, added up where cells fall on one
     // another - in batches, sorted and merged, so a playlist of tens of
     // millions of clips (issue #36's 467 GB project) never holds all its
@@ -617,8 +657,13 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         const double from = c.start, to = c.start + double(c.length);
         auto first = std::lower_bound(v.begin(), v.end(), from, [](const PCell& p, double t) { return double(p.time) < t; });
         for (auto p = first; p != v.end() && double(p->time) < to; ++p) {
-            batch.push_back({uint64_t(c.position) + uint64_t(double(p->time) - from), p->hold, p->lane, p->side, p->alt,
-                             U128::mul(p->count, c.times)});
+            const uint64_t tick = uint64_t(c.position) + uint64_t(double(p->time) - from);
+            uint8_t alt = p->alt;
+            if (!alt && !altSecs.empty()) {
+                const auto a = std::lower_bound(altSecs.begin(), altSecs.end(), std::make_pair(tick / secTicks, uint8_t(0)));
+                if (a != altSecs.end() && a->first == tick / secTicks && (a->second & (p->side ? 2 : 1))) alt = 1;
+            }
+            batch.push_back({tick, p->hold, p->lane, p->side, alt, U128::mul(p->count, c.times)});
             if (batch.size() == kBatch) mergeBatch();
         }
     }
@@ -652,7 +697,6 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     out.opponent = "dad";
     out.gf = "gf";
     out.notes.reserve(cells.size());
-    const uint64_t secTicks = std::max<uint64_t>(1, uint64_t(std::llround(beatTicks * 4)));
     std::vector<std::array<Count, 2>> perSection;
     for (const Cell& c : cells) {
         Note n;
@@ -670,12 +714,20 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         perSection[s][c.side] += cnt;
     }
     st.notes = st.player + st.opponent;
-    // Sections of four beats; the camera on the side with more notes in each.
+    // Sections of four beats (to the last note or mark): the camera from the
+    // F3 / F#3 marks, or - with none - on the side with more notes in each.
     const double secMs = double(secTicks) * msPerTick;
+    if (!secMarks.empty() && perSection.size() <= secMarks.rbegin()->first) perSection.resize(size_t(secMarks.rbegin()->first) + 1);
+    const bool marked = st.cameraMarks > 0;
+    bool mustHit = true;
+    auto mark = secMarks.begin();
     for (size_t s = 0; s < perSection.size(); ++s) {
-        const bool mustHit = !(perSection[s][0] > perSection[s][1]);
+        while (mark != secMarks.end() && mark->first < s) ++mark;
+        const SecMark* sm = mark != secMarks.end() && mark->first == s ? &mark->second : nullptr;
+        if (!marked) mustHit = !(perSection[s][0] > perSection[s][1]);
+        else if (sm && sm->camera >= 0) mustHit = sm->camera == 1;
         const double at = changes ? msAt(uint64_t(s) * secTicks) : double(s) * secMs;
-        out.sections.push_back({at, mustHit, false, false, 4, changes ? grid.bpmAt(at) : st.bpm});
+        out.sections.push_back({at, mustHit, false, sm && (sm->alt & 1), 4, changes ? grid.bpmAt(at) : st.bpm});
         const uint8_t sd = mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({at, sd});
     }

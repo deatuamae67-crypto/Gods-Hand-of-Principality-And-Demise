@@ -80,12 +80,14 @@ bool Settings::load(const std::string& path) {
         else if (k == "renderAudio") renderAudio = b;
         else if (k == "extraKeys") extraKeys = b;
         else if (k == "noteCounter") noteCounter = clampv(int(d), 0, 2);
+        else if (k == "noteTotals") noteTotals = b;
         else if (k == "luaErrors") luaErrors = clampv(int(d), 0, 2);
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
         else if (k == "psychMenus") { psychMenus = b; hasPsychMenus = true; }
         else if (k == "menuStyle") menuStyle = clampv(int(d), 0, 1);
         else if (k == "notePreset") notePreset = clampv(int(d), 0, 4);
+        else if (k == "noteColorsOn") noteColorsOn = d != 0;
         else if (k == "rainbowTime") rainbowTime = std::isfinite(d) ? clampv(float(d), 0.0f, 100.0f) : 5.0f;
         else if (k == "strumLitStyle") strumLitStyle = clampv(int(d), 0, 1);
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
@@ -149,6 +151,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "modBotplay") modBotplay = b;
         else if (k == "modPractice") modPractice = b;
         else if (k == "modMirror") modMirror = b;
+        else if (k == "modNoMultipliers") modNoMultipliers = b;
         else if (k == "modScrollType") modScrollType = clampv(int(d), 0, 2);
         else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
         else if (k == "freeplaySong") freeplaySong = v;
@@ -206,10 +209,10 @@ bool Settings::save(const std::string& path) const {
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
       << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewDown=" << editorPreviewDown
       << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
-      << "\nmodMirror=" << modMirror << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
+      << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
       << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset
-      << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\n";
+      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals << "\n";
     return bool(f);
 }
 

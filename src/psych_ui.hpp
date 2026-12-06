@@ -75,7 +75,8 @@ public:
     double confirmSeconds(int dir) const;
     // state: 0 idle, 1 pressed, 2 hit; t: seconds since the hit (its animation's frame).
     bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u) const;
-    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u) const;
+    // cap false: a piece of a hold, its body alone (the Rainbow preset's holds change colour along them).
+    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true) const;
     bool rating(int which, Vector2 c, float scale, float alpha) const;  // 0 sick .. 3 shit
     bool combo(long long value, Vector2 c, float scale, float alpha) const;
     // The rating and digit pictures with their top-left corner at (x, y), as

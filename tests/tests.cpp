@@ -686,29 +686,39 @@ static void testDiscord() {
 #endif
 }
 
-// Issue #50: the note color presets.
+// Issue #50: the note color presets; Quant-Based and Rainbow as JS Engine's (issue #75).
 static void testNoteColors() {
     namespace nc = notecolor;
-    const double tol = 0.01;  // in beats
-    // Coarsest division first: on the beat is a 4th, half way an 8th...
-    CHECK(nc::quantOf(3.0, tol) == 4 && nc::quantOf(3.5, tol) == 8 && nc::quantOf(2.0 + 1.0 / 3, tol) == 12 && nc::quantOf(2.25, tol) == 16);
-    CHECK(nc::quantOf(1.0 / 6, tol) == 24 && nc::quantOf(0.125, tol) == 32 && nc::quantOf(1.0 / 12, tol) == 48 && nc::quantOf(1.0 / 16, tol) == 64);
-    // 0.37 is 0.005 beats from 0.375 (3/8 of a beat: a 32nd): off every line at a tighter tolerance; just off the beat is still a 4th.
-    CHECK(nc::quantOf(0.37, 0.002) == 0 && nc::quantOf(0.37, tol) == 32 && nc::quantOf(3.004, tol) == 4 && nc::quantOf(5.999, tol) == 4);
-    CHECK(nc::quantColor(4) == 0xF23B3B && nc::quantColor(8) == 0x3B6BF2 && nc::quantColor(16) == 0xF2D43B && nc::quantColor(0) == 0x9C9CA8);
+    // JS Engine's quants: the beat (from the tempo change before the note) in
+    // 1536ths, the coarsest of its 20 divisions it falls on.
+    CHECK(nc::quantOf(3.0) == 4 && nc::quantOf(3.5) == 8 && nc::quantOf(2.0 + 1.0 / 3) == 12 && nc::quantOf(2.25) == 16);
+    CHECK(nc::quantOf(1.0 / 6) == 24 && nc::quantOf(0.125) == 32 && nc::quantOf(1.0 / 12) == 48 && nc::quantOf(1.0 / 16) == 64);
+    CHECK(nc::quantOf(1.0 / 24) == 96 && nc::quantOf(1.0 / 32) == 128 && nc::quantOf(1.0 / 48) == 192 && nc::quantOf(1.0 / 1536) == 6144);
+    // 0.37 beats is 568 1536ths (8 x 71): a 768th; a hair off the beat (under a 3072nd of a beat) is still on it.
+    CHECK(nc::quantOf(0.37) == 768 && nc::quantOf(3.0002) == 4 && nc::quantOf(-1.0) == 4 && nc::quantOf(std::nan("")) == 4);
+    CHECK(nc::quantColor(4) == 0xF9393F && nc::quantColor(8) == 0x3A48F5 && nc::quantColor(12) == 0xB200FF && nc::quantColor(16) == 0xFFD800);
+    CHECK(nc::quantColor(1536) == 0x000000 && nc::quantColor(6144) == 0xFF6A00 && nc::quantColor(7) == nc::quantColor(4));
+    // The beat is counted from the tempo change before the note (JS Engine's latestBpmChange).
+    {
+        Chart t;
+        t.tempo = {{0, 120, 0}, {1100, 240, 2.2}};
+        CHECK(std::fabs(t.beatsSinceTempoChange(500) - 1.0) < 1e-9 && std::fabs(t.beatsSinceTempoChange(1600) - 2.0) < 1e-9);
+        CHECK(nc::quantOf(t.beatsSinceTempoChange(1600)) == 4 && nc::quantOf(t.beatAt(1600)) != 4);  // 4.2 beats into the song
+    }
     // Normal keeps the notes' own colours; the others give one.
-    CHECK(nc::of(nc::kNormal, 1, 0, 1.0, tol, 0x123456, 0) == nc::kOwn);
-    CHECK(nc::of(nc::kCharacter, 0, 2, 1.0, tol, 0xAF66CE, 0) == 0xAF66CE && nc::of(nc::kCharacter, 1, 0, 7.3, tol, 0x31B0D1, 0) == 0x31B0D1);
-    CHECK(nc::of(nc::kQuant, 1, 3, 4.5, tol, 0, 0) == nc::quantColor(8) && nc::of(nc::kGrayscale, 0, 1, 2.2, tol, 0, 0) == 0xB4B4BE);
+    CHECK(nc::of(nc::kNormal, 1, 0, 1.0, 0x123456, 0) == nc::kOwn);
+    CHECK(nc::of(nc::kCharacter, 0, 2, 1.0, 0xAF66CE, 0) == 0xAF66CE && nc::of(nc::kCharacter, 1, 0, 7.3, 0x31B0D1, 0) == 0x31B0D1);
+    CHECK(nc::of(nc::kQuant, 1, 3, 4.5, 0, 0) == nc::quantColor(8) && nc::of(nc::kGrayscale, 0, 1, 2.2, 0, 0) == 0xA0A0A0);
     // Rainbow (issue #57, as JS Engine): once round every Rainbow shift speed
     // seconds (hue = time / rainbowTime * 360), or once a beat at 0.
     CHECK(nc::rainbowTurns(2500, 4.0, 5.0) == 0.5 && nc::rainbowTurns(2500, 4.25, 0) == 4.25 && nc::rainbowTurns(150000, 0, 100) == 1.5);
-    // One hue for every note at one time, whatever its side and lane; in 15
-    // degree steps (one drawing for notes close together).
-    const uint32_t r0 = nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0, 0.0);
-    CHECK(r0 == 0xFF0000 && nc::of(nc::kRainbow, 1, 3, 9.0, tol, 0, 0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 2, 7.0, tol, 0, 3.0) == r0);
-    CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, tol, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, tol, 0, 0.02) == r0);
-    CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, tol, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, tol, 0, 0.0) == r0);
+    // One hue for every note at one time, whatever its side and lane, any hue
+    // (issue #75) - or in steps, for the CPU note renderer.
+    const uint32_t r0 = nc::of(nc::kRainbow, 0, 0, 0.0, 0, 0.0);
+    CHECK(r0 == 0xFF0000 && nc::of(nc::kRainbow, 1, 3, 9.0, 0, 0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 2, 7.0, 0, 3.0) == r0);
+    CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02) == 0xFF1F00);
+    CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 6.0) == 0xFF1900 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 15.0) == r0);
+    CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
 }
 
 // Note counts of any size (issue #36): exact, with no top, never wrapping around.

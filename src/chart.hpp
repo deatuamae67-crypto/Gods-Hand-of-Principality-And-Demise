@@ -110,12 +110,18 @@ struct Chart {
     double bpmAt(double ms) const;
     double beatAt(double ms) const;
     double msAtBeat(double beat) const;
+    // Beats since the tempo change in force at `ms` (where JS Engine counts a
+    // note's beat division from).
+    double beatsSinceTempoChange(double ms) const;
     double stepMs(double ms) const { return 15000.0 / bpmAt(ms); }
     int focusAt(double ms) const;  // side the camera should follow
     int sectionAt(double ms) const;  // index into sections (-1: before the first, or none)
 
     // Sorts notes, removes stacked duplicates, fills tempo beats and stats.
     void finalize(double baseBpm);
+    // Each note of the chart counts once (compressed spam played as its notes
+    // are listed: WR mode and Remove note multipliers, issues #58 and #68).
+    void countEachOnce();
     void mirror();  // swap player/opponent (play as the opponent)
     uint16_t typeIndex(const std::string& name);
 };

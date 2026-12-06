@@ -39,7 +39,10 @@ public:
     TouchLayout touchLayout() const override;
     bool keepsPictures() const override { return true; }
     bool motionBlurred() const override { return true; }
-    static constexpr int kPauseItems = 4;  // Resume, Restart, Options, Exit to menu
+    // Resume, Restart, Options, [Remove / Keep Note Multipliers,] Exit to menu
+    // (the multipliers' item only for a chart that has them, issue #58).
+    std::vector<std::string> pauseItems(bool psychNames) const;
+    bool noMultipliers() const;  // WR mode, or Note multipliers OFF (issues #58 and #68)
     void openChartEditor();
     void openOptions();
     // The chart editor's preview (PlayRequest::preview): the song's position,
@@ -333,6 +336,7 @@ private:
     double gapTooMuch_[6] = {};  // notes on screen with which gap 2^k was too slow
     gfx::Particles fx_;
     int pauseSel_ = 0, deadSel_ = 0;
+    bool chartHasMultipliers_ = false;  // Change Note Multiplier events or compressed spam
     float pauseScroll_ = 0;  // the Psych pause menu's items glide to the selection
     double pausedAt_ = 0;
     Music pauseMusic_{};     // Psych's breakfast, fading in while paused

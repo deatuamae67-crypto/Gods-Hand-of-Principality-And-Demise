@@ -21,6 +21,7 @@
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "json.hpp"
+#include "json_merge.hpp"
 #include "keys.hpp"
 #include "miniz.h"
 
@@ -1434,6 +1435,10 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
 }
 }  // namespace
 
+bool chartAsStreamed(const Chart& c, std::string& json, StreamedNotes& sn, std::string& err) {
+    return chartToStreamed(c, json, sn, err, nullptr);
+}
+
 bool writeChartAsGhc(const std::string& path, const Chart& c, std::string& err, uint64_t* notesOut) {
     std::string j;
     StreamedNotes sn;
@@ -1602,97 +1607,93 @@ WrRefusal wrModeRefusal(const Chart& c) {
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
 }
 
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
+bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
+                  double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
-    auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
-    std::string err;
+    auto done = [&](const Count& notes, std::string detail) {
+        if (info) {
+            info->notes = notes;
+            info->outBytes = fileSize(out);
+            info->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            info->detail = std::move(detail);
+        }
+        return true;
+    };
     if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
-        std::fprintf(stderr, "%s: an AutoChart chart plays only in God's Hand; it can only be saved as .ghac\n", in.c_str());
-        return 1;
+        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
+        return false;
     }
     const bool toBigit = endsWithI(out, kBigitChartExt);
     std::string flpFile;
     int flpPattern = -1;
     const bool fromFlp = flpChartPath(in, flpFile, flpPattern);
     if (bpm > 0 && !(fromFlp && flpPattern == kFlpWholeSong)) {
-        std::fprintf(stderr, "--bpm is the tempo of an FL Studio project's song (song.flp#playlist)\n");
-        return 1;
+        err = "--bpm is the tempo of an FL Studio project's song (song.flp#playlist)";
+        return false;
     }
     const bool edit = !title.empty() || offsetMs != 0;  // the chart is changed on the way: read whole
+    auto load = [&](Chart& c) {
+        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err)))
+            return false;
+        if (!title.empty()) c.title = title;
+        shiftChart(c, offsetMs);
+        return true;
+    };
     if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp || edit)) {
         // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
         // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
         Chart c;
-        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err))) {
-            std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
-            return 1;
-        }
-        if (!title.empty()) c.title = title;
-        shiftChart(c, offsetMs);
-        if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) {
-            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s: %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).shown().c_str(),
-                    Count(fileSize(out)).grouped().c_str(), seconds());
-        return 0;
+        if (!load(c)) return false;
+        if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) return false;
+        return done(c.playerNotes + c.opponentNotes, "");
     }
-    if (endsWithI(out, kBinaryChartExt) || toBigit) {
+    if (endsWithI(out, kBinaryChartExt) || toBigit) {  // a JSON (or .ghc, .ghb): its notes as they are, never all in a Chart
         ConvertStats st;
-        if (!(toBigit ? convertChartToBigit(in, out, err, &st) : convertChartToBinary(in, out, err, &st))) {
-            std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s: %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(), Count(st.notes).grouped().c_str(),
-                    Count(st.outBytes).grouped().c_str(), seconds());
-        return 0;
+        if (!(toBigit ? convertChartToBigit(in, out, err, &st) : convertChartToBinary(in, out, err, &st))) return false;
+        return done(Count(st.notes), "");
     }
     Chart c;
-    if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err))) {
-        std::fprintf(stderr, "%s: %s\n", in.c_str(), err.c_str());
-        return 1;
-    }
-    if (!title.empty()) c.title = title;
-    shiftChart(c, offsetMs);
+    if (!load(c)) return false;
     if (!c.autoCharted && endsWithI(out, kAutoChartExt)) {
-        std::fprintf(stderr, "%s: .ghac is AutoChart's own format; save a charted song as .ghn\n", out.c_str());
-        return 1;
+        err = ".ghac is AutoChart's own format; save a charted song as .ghn";
+        return false;
     }
     if (c.autoCharted && !endsWithI(out, kAutoChartExt)) {
-        std::fprintf(stderr, "%s: an AutoChart chart plays only in God's Hand; it can only be saved as .ghac\n", in.c_str());
-        return 1;
+        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
+        return false;
     }
     if (endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
         GhnStats st;
-        if (!writeGhn(out, c, err, &st)) {
-            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s: %s notes in %s (%u blocks, %u repeated), %s bytes, %.2f s\n", in.c_str(), out.c_str(),
-                    st.total.shown().c_str(), Count(st.notes).grouped().c_str(), st.blocks, st.repeats, Count(st.bytes).grouped().c_str(),
-                    seconds());
-        return 0;
+        if (!writeGhn(out, c, err, &st)) return false;
+        return done(st.total, "in " + Count(st.notes).grouped() + " (" + std::to_string(st.blocks) + " blocks, " + std::to_string(st.repeats) +
+                                  " repeated)");
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
-        if (!writeThrChart(out, c, err)) {
-            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s (threadripper .thr): %s notes, %s bytes, %.2f s\n", in.c_str(), out.c_str(),
-                    (c.playerNotes + c.opponentNotes).shown().c_str(), Count(fileSize(out)).grouped().c_str(), seconds());
-        return 0;
+        if (!writeThrChart(out, c, err)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(threadripper .thr)");
     }
     if (endsWithI(out, ".bin")) {
-        if (!writeFnc1(out, c, err)) {
-            std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
-            return 1;
-        }
-        std::printf("%s -> %s (iutk FNC1): %s notes, %.2f s\n", in.c_str(), out.c_str(), (c.playerNotes + c.opponentNotes).shown().c_str(),
-                    seconds());
-        return 0;
+        if (!writeFnc1(out, c, err)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(iutk FNC1)");
     }
-    std::fprintf(stderr, "%s: write .ghn, .ghc, .ghb, .thr or .bin\n", out.c_str());
-    return 1;
+    if (endsWithI(out, ".json")) {  // Psych's JSON, which every FNF engine reads (issue #78)
+        if (!writeChartAsJson(out, c, err)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
+    }
+    err = "write .ghn, .ghc, .ghb, .thr, .bin or .json";
+    return false;
+}
+
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
+    std::string err;
+    ChartConvertInfo info;
+    if (!convertChart(in, out, err, &info, title, offsetMs, bpm)) {
+        std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
+        return 1;
+    }
+    std::printf("%s -> %s: %s notes%s%s, %s bytes, %.2f s\n", in.c_str(), out.c_str(), info.notes.shown().c_str(),
+                info.detail.empty() ? "" : " ", info.detail.c_str(), Count(info.outBytes).grouped().c_str(), info.seconds);
+    return 0;
 }
 
 }  // namespace gh

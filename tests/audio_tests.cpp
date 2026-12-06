@@ -405,6 +405,14 @@ void testEditorPreviewSettings(const std::string& dir) {
     c.rainbowTime = 37.5f;
     ACHECK(c.save(path));
     ACHECK(e.load(path) && e.rainbowTime == 37.5f);
+    // Issue #53: Enable note colors (on by default, as JS Engine's), kept;
+    // off, no preset is used whatever is chosen.
+    ACHECK(fresh.noteColorsOn && e.noteColorsOn);
+    c.notePreset = 4;
+    c.noteColorsOn = false;
+    ACHECK(c.save(path) && e.load(path) && !e.noteColorsOn && e.notePreset == 4 && e.colorPreset() == 0);
+    e.noteColorsOn = true;
+    ACHECK(e.colorPreset() == 4);
 }
 
 // threadripper's system figures (getCpuUsage, getCpuTemp...): the game's

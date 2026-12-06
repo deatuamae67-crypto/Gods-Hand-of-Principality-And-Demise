@@ -51,6 +51,12 @@ double Chart::beatAt(double ms) const {
     return p.beat + (ms - p.timeMs) * p.bpm / 60000.0;
 }
 
+double Chart::beatsSinceTempoChange(double ms) const {
+    if (tempo.empty()) return ms * 120.0 / 60000.0;
+    const TempoPoint& p = tempo[tempoIndexAtMs(tempo, ms)];
+    return (ms - p.timeMs) * p.bpm / 60000.0;
+}
+
 double Chart::msAtBeat(double beat) const {
     if (tempo.empty()) return beat * 60000.0 / 120.0;
     size_t lo = 0, hi = tempo.size();
@@ -122,6 +128,18 @@ void Chart::setCount(Note& n, const Count& c) {
     } else {
         setBigCount(n, bigCounts.intern(c));
     }
+}
+
+void Chart::countEachOnce() {
+    uint64_t sides[2] = {0, 0};
+    for (Note& n : notes) {
+        n.flags &= ~kFlagBigCount;
+        n.setCount32(1);
+        ++sides[n.side & 1];
+    }
+    bigCounts.clear();
+    opponentNotes = Count(sides[0]);
+    playerNotes = Count(sides[1]);
 }
 
 void Chart::finalize(double baseBpm) {

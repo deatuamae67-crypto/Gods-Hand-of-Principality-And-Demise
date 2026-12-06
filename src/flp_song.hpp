@@ -37,9 +37,10 @@ struct FlpSongOptions {
     std::vector<int> playerChannels, opponentChannels;  // empty: by instrument, as above
     // The SNIFF screen's channel rack: channels left out, channels whose
     // every note takes its alt animation, and channels read with SNIFF's keys
-    // (C3-D#3 the player's lanes, C4-D#4 the opponent's; their other keys -
-    // the camera and alt marks - left out, the camera going to the side with
-    // more notes in each section).
+    // (C3-D#3 the player's lanes, C4-D#4 the opponent's; F3 / F#3 point the
+    // camera at the player / the opponent from that section on, A3 / A#3 give
+    // the section's opponent / player notes their alt animation - as
+    // sniffToChart reads them; their other keys left out).
     std::vector<int> offChannels, altChannels, keyChannels;
     bool altByName = true;  // false: only altChannels (and portamento notes) take the alt animation
     // The song's tempo, as SNIFF asks for it: a project often keeps FL Studio's
@@ -72,6 +73,7 @@ struct FlpSongStats {
     uint64_t clips = 0;         // pattern clips the playlist plays (the same clip stacked: each time)
     uint64_t playlistClips = 0; // the playlist's pattern clips as saved (0: no playlist)
     uint64_t cells = 0;         // (time, side, lane, hold, alt) cells of the chart
+    uint64_t cameraMarks = 0, altMarks = 0;  // SNIFF's F3 / F#3 and A3 / A#3 marks, as the playlist plays them
     Count notes, player, opponent;
     std::vector<std::string> channels;  // the rack: "name (player)", ...
     std::vector<FlpSongChannel> rack;   // the same, for the SNIFF screen

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -19,11 +20,20 @@ namespace gh {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// How far the game's clock is moved from the steady clock: the Render Mode
+// plays in video time, and when a video ends the game's clock goes on from
+// there (App::stopRender), for every thread alike (issue #66: the audio
+// thread, the keys and the touches kept the steady clock, and a song after a
+// stopped recording ran behind its own audio).
+inline std::atomic<double>& clockShift() {
+    static std::atomic<double> shift{0.0};
+    return shift;
+}
 // Monotonic clock in seconds. Used by input timestamps, the audio thread and
 // the song clock so that all of them share one time base.
 inline double nowSec() {
     using namespace std::chrono;
-    return duration<double>(steady_clock::now().time_since_epoch()).count();
+    return duration<double>(steady_clock::now().time_since_epoch()).count() + clockShift().load(std::memory_order_relaxed);
 }
 
 template <class T> inline T clampv(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }

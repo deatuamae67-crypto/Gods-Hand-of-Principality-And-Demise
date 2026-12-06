@@ -56,6 +56,7 @@ struct Settings {
     bool renderAudio = true;
     bool extraKeys = true;     // OFF: every chart has 4 keys, like Psych and JS Engine
     int noteCounter = 1;       // HUD note counter: 0 off, 1 your side, 2 both sides
+    bool noteTotals = true;    // the counter shows "/ the chart's total" (issue #70: OFF hides it)
     // Mod script errors and warnings on screen: 0 always, 1 only for scripts
     // that set luaDebugMode (as in Psych), 2 never.
     int luaErrors = 0;
@@ -68,6 +69,10 @@ struct Settings {
     // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
     // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
     int notePreset = 0;
+    // JS Engine's "Enable Note Colors" (issue #53): OFF, notes keep the note
+    // skin's own colours - Psych's, not Note Colors' - and no preset.
+    bool noteColorsOn = true;
+    int colorPreset() const { return noteColorsOn ? notePreset : 0; }
     // Rainbow's shift speed (issue #57, JS Engine's "Rainbow Note Shift
     // Speed"): the seconds the hue takes to go once round, 0 to 100; 0: once a beat.
     float rainbowTime = 5.0f;
@@ -93,9 +98,10 @@ struct Settings {
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
-    // WR mode (world-record runs, issues #48 and #51): charts with note
-    // multipliers or compressed spam (see wrModeRefusal) do not play; a script's
-    // multiplier event does nothing.
+    // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
+    // as if it had no note multipliers or compressed spam - Change Note
+    // Multiplier events do nothing, and a note of the file worth more than
+    // itself counts once.
     bool wrMode = false;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string discordAppId;   // the Discord application to show as (empty: the game's own)
@@ -140,6 +146,7 @@ struct Settings {
     // Freeplay's modifiers (TAB) and the song last picked, kept like the rest.
     float modRate = 1.0f;
     bool modBotplay = false, modPractice = false, modMirror = false;
+    bool modNoMultipliers = false;  // Freeplay's Note multipliers OFF (issue #58)
     int modScrollType = 0;  // 0 the chart's, 1 multiplied, 2 constant
     float modScrollValue = 1.0f;
     std::string freeplaySong;  // its id

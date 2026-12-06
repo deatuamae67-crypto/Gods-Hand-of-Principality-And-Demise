@@ -5,7 +5,10 @@
 // JSON MERGING (issue #36), on the main menu when Options turns it on: the
 // parts of a split chart - picked in the system's file manager - in a list
 // the player puts in order (the game orders them by "song-1", "song-2", ...
-// first), then merged into one Psych chart with no limit on its notes.
+// first), then merged into one chart with no limit on its notes. The parts
+// can be in any format the game reads, mixed, and the chart is written as
+// the player chooses (issue #77): Psych's JSON, or straight to .ghc, .ghb,
+// .ghn, .thr or .bin, with no JSON made on the way.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -77,10 +80,37 @@ void hints(const char* s) {
 
 bool isSep(char c) { return c == '-' || c == '_' || c == ' ' || c == '.'; }
 
+// The formats a part can be in (issue #77), for the file manager and merge/.
+constexpr const char* kPartPattern = "*.json;*.ghc;*.ghb;*.ghn;*.thr;*.bin;*.raid";
+bool partFile(const std::string& p) {
+    for (const char* e : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".raid"})
+        if (endsWithI(p, e)) return true;
+    return false;
+}
+
+// What the merged chart is written as (X), and what that is for.
+struct OutFormat {
+    const char* ext;
+    const char* what;
+};
+constexpr OutFormat kOutFormats[] = {
+    {".json", "Psych's JSON: every engine reads it."},
+    {".ghc", "God's Hand's binary chart: loads fastest, no JSON made."},
+    {".ghb", "God's Hand's bigit chart: the smallest file."},
+    {".ghn", "God's Hand's count chart: notes of any number."},
+    {".thr", "The threadripper engine's chart."},
+    {".bin", "The iutk engine's chart (FNC1)."},
+};
+int& outFormat() {  // the one chosen, kept while the game runs
+    static int f = 0;
+    return f;
+}
+
 // The merged chart's name: the first part's without its number ("bopeebo-hard-2"
-// -> "bopeebo-hard", "song part 3" -> "song"), beside it, never over a file
-// that is there.
-std::string outputFor(const std::vector<std::string>& parts) {
+// -> "bopeebo-hard", "song part 3" -> "song") and with the format's
+// extension, beside it, never over a file that is there - or beside a chart
+// of that name in another format, which the game would take for the same.
+std::string outputFor(const std::vector<std::string>& parts, const std::string& ext) {
     const fs::path first = pathOf(parts.front());
     std::string stem = textOf(first.stem());
     size_t e = stem.size();
@@ -94,11 +124,15 @@ std::string outputFor(const std::vector<std::string>& parts) {
         if (e > 0) stem.resize(e);
     }
     const fs::path dir = first.parent_path();
-    std::error_code ec;
-    fs::path out = dir / pathOf(stem + ".json");
-    for (int k = 1; fs::exists(out, ec); ++k)
-        out = dir / pathOf(stem + (k == 1 ? std::string("-merged") : "-merged-" + std::to_string(k)) + ".json");
-    return textOf(out);
+    auto taken = [&](const std::string& name) {
+        std::error_code ec;
+        for (const char* e : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".raid"})
+            if (fs::exists(dir / pathOf(name + e), ec)) return true;
+        return false;
+    };
+    std::string name = stem;
+    for (int k = 1; taken(name); ++k) name = stem + (k == 1 ? std::string("-merged") : "-merged-" + std::to_string(k));
+    return textOf(dir / pathOf(name + ext));
 }
 
 class JsonMergeState : public State {
@@ -161,6 +195,7 @@ public:
         if (in.pressed(KEY_F)) addFolder();
         if (in.pressed(KEY_O)) orderByName();
         if (in.pressed(KEY_M)) cycleMode();
+        if (in.pressed(KEY_X)) cycleFormat();
         if (in.pressed(KEY_C)) clearAll();
         if (in.accept() || in.pressed(KEY_G)) merge();
         mouse();
@@ -171,14 +206,14 @@ public:
         drawMenuBackground(a.now, 0x5CA0FF, menuPulse());
         DrawRectangleRec({24, 20, gfx::W - 48, gfx::H - 70}, fade(BLACK, 0.62f));
         gfx::text(FontId::Title, "JSON MERGING", 44, 30, 34, kGold, Align::Left, 2.0f);
-        gfx::text(FontId::Ui, "The parts of a split chart, merged into one. No note limit: parts of any size.", 360, 42, 18,
+        gfx::text(FontId::Ui, "The parts of a split chart, in any format, merged into one. No note limit.", 360, 42, 18,
                   fade(kIvory, 0.8f));
         std::lock_guard<std::mutex> lk(mtx_);
         drawList();
         drawSide();
         ui_.used = false;
         hints(merging_.load() ? "Merging...   ESC stop"
-                              : "A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   ENTER merge   ESC back");
+                              : "A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   X format   ENTER merge   ESC back");
         gfx::endCanvas();
     }
     TouchLayout touchLayout() const override {
@@ -189,7 +224,7 @@ public:
             return t;
         }
         t.keys = {{"ADD PARTS", KEY_A}, {"ORDER BY NAME", KEY_O}, {"MOVE UP", KEY_PAGE_UP}, {"MOVE DOWN", KEY_PAGE_DOWN},
-                  {"REMOVE", KEY_DELETE}, {"MODE", KEY_M}, {"MERGE JSON", KEY_G}};
+                  {"REMOVE", KEY_DELETE}, {"MODE", KEY_M}, {"FORMAT", KEY_X}, {"MERGE", KEY_G}};
         return t;
     }
 
@@ -259,17 +294,22 @@ private:
         result_.clear();
         sfxPlay(Sfx::Scroll);
     }
+    void cycleFormat() {
+        outFormat() = (outFormat() + 1) % int(std::size(kOutFormats));
+        result_.clear();
+        sfxPlay(Sfx::Scroll);
+    }
 
     // ------------------------------------------------------ adding parts --
     void addParts() {
         if (platform::touchFirst()) {  // Android: the picker copies them into merge/ (pollAndroidPick)
             platform::resetImport();
             picking_ = true;
-            platform::pickFiles("Choose the parts of the chart", "*.json");
+            platform::pickFiles("Choose the parts of the chart", kPartPattern);
             note_ = "Choose the parts in the file manager...";
             return;
         }
-        add(platform::pickFiles("Choose the parts of the chart", "*.json"));
+        add(platform::pickFiles("Choose the parts of the chart", kPartPattern));
     }
     void pollAndroidPick() {
         if (!picking_) return;
@@ -290,10 +330,10 @@ private:
         std::error_code ec;
         for (const auto& e : fs::directory_iterator(pathOf(mergeFolder()), ec)) {
             const std::string p = textOf(e.path());
-            if (e.is_regular_file(ec) && endsWithI(p, ".json")) files.push_back(p);
+            if (e.is_regular_file(ec) && partFile(p)) files.push_back(p);
         }
         if (files.empty()) {
-            note_ = std::string(i18n::tr("No .json files in ")) + platform::displayPath(mergeFolder());
+            note_ = std::string(i18n::tr("No charts in ")) + platform::displayPath(mergeFolder());
             return;
         }
         add(files);
@@ -386,7 +426,7 @@ private:
                 }
                 paths.push_back(r.part.path);
             }
-            out_ = outputFor(paths);
+            out_ = outputFor(paths, kOutFormats[outFormat()].ext);
             result_.clear();
             note_.clear();
         }
@@ -470,6 +510,8 @@ private:
                       kListY + 52, 18, fade(kIvory, 0.75f));
             gfx::text(FontId::Ui, "The game puts them in order by their names (song-1, song-2, ...); move them as you like.",
                       kListX + 20, kListY + 80, 18, fade(kIvory, 0.75f));
+            gfx::text(FontId::Ui, "Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.", kListX + 20,
+                      kListY + 136, 18, fade(kIvory, 0.75f));
             gfx::text(FontId::Ui, "No file manager? Put them in " + platform::displayPath(app().base + "merge/") + " and press F.",
                       kListX + 20, kListY + 108, 18, fade(kIvory, 0.75f));
         }
@@ -536,6 +578,10 @@ private:
                                                : "The game tells from the parts.",
                   x, y - 4, 15, fade(kIvory, 0.7f));
         y += 22;
+        const OutFormat& of = kOutFormats[outFormat()];
+        if (btn((std::string(i18n::tr("FORMAT: ")) + of.ext + "  (X)").c_str())) pending_ = KEY_X;
+        gfx::text(FontId::Ui, of.what, x, y - 4, 15, fade(kIvory, 0.7f));
+        y += 22;
         const Rectangle go{x, y, w, 52};
         const bool can = !rows_.empty() && !busy;
         if (can) {
@@ -549,7 +595,7 @@ private:
         } else {
             ui_.box(go);
         }
-        gfx::text(FontId::Title, "MERGE JSON", go.x + go.width * 0.5f, go.y + 10, 30, can ? WHITE : fade(kIvory, 0.35f),
+        gfx::text(FontId::Title, "MERGE", go.x + go.width * 0.5f, go.y + 10, 30, can ? WHITE : fade(kIvory, 0.35f),
                   Align::Center, 2.0f);
         y += 66;
         if (merging_.load()) {
@@ -625,6 +671,7 @@ private:
                 case KEY_PAGE_DOWN: move(+1); break;
                 case KEY_DELETE: remove(); break;
                 case KEY_M: cycleMode(); break;
+                case KEY_X: cycleFormat(); break;
                 case KEY_G: merge(); break;
                 default: break;
             }
