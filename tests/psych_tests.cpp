@@ -1959,6 +1959,68 @@ void testJsEngineEffects() {
     }
 }
 
+// Issue #79: note types', characters' and receptors' own note skins.
+void testNoteTypeSkins() {
+    // Four 8x8 arrows side by side.
+    const int W = 32, H = 8;
+    std::vector<uint8_t> px(size_t(W) * H * 4, 0);
+    auto paint = [&](int d, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+        for (int y = 0; y < H; ++y)
+            for (int x = d * 8; x < d * 8 + 8; ++x) {
+                uint8_t* p = &px[(size_t(y) * W + size_t(x)) * 4];
+                p[0] = r;
+                p[1] = g;
+                p[2] = b;
+                p[3] = a;
+            }
+    };
+    const int rect[4][4] = {{0, 0, 8, 8}, {8, 0, 8, 8}, {16, 0, 8, 8}, {24, 0, 8, 8}};
+    // A colour template: every arrow the same pure red (Psych 0.7's noteSkins).
+    for (int d = 0; d < 4; ++d) paint(d, 255, 0, 0);
+    NoteHeads m = measureNoteHeads(px.data(), W, H, rect);
+    PCHECK(m.count[0] == 64 && m.count[3] == 64 && pnear(m.purity[2], 1) && pnear(m.mean[1][0], 1) && pnear(m.mean[1][1], 0));
+    PCHECK(templateHeads(m) && !colouredHeads(m) && noteSkinIsTemplate(m, "mods/x/images/BREAK_assets.png"));
+    // Psych 0.6.3's arrows in their own colours: not one, even in a noteskins/ folder (JS Engine's Classic).
+    paint(0, 0xC2, 0x4B, 0x99);
+    paint(1, 0x00, 0xFF, 0xFF);
+    paint(2, 0x12, 0xFA, 0x05);
+    paint(3, 0xF9, 0x39, 0x3F);
+    m = measureNoteHeads(px.data(), W, H, rect);
+    PCHECK(!templateHeads(m) && colouredHeads(m) && !noteSkinIsTemplate(m, "C:\\mods\\x\\images\\NoteSkins\\NOTE_assets-classic.png"));
+    // Dark arrows alike (0.6.3's HURTNOTE_assets): not pure, so not one -
+    // unless kept in noteskins/ (where JS Engine keeps its templates).
+    for (int d = 0; d < 4; ++d) paint(d, 0x20, 0x10, 0x10);
+    m = measureNoteHeads(px.data(), W, H, rect);
+    PCHECK(!templateHeads(m) && !colouredHeads(m) && !noteSkinIsTemplate(m, "images/HURTNOTE_assets.png") &&
+           noteSkinIsTemplate(m, "images\\NOTESKINS\\NOTE_assets.png"));
+    // See-through pixels are not counted; an arrow hardly seen decides nothing.
+    paint(2, 255, 0, 0, 100);
+    m = measureNoteHeads(px.data(), W, H, rect);
+    PCHECK(m.count[2] == 0 && !templateHeads(m) && !colouredHeads(m));
+    // Rectangles past the picture are cut to it.
+    const int outside[4][4] = {{-8, -8, 16, 16}, {30, 0, 8, 8}, {40, 0, 8, 8}, {0, 6, 8, 8}};
+    m = measureNoteHeads(px.data(), W, H, outside);
+    PCHECK(m.count[0] == 64 && m.count[1] == 16 && m.count[2] == 0 && m.count[3] == 16);
+    m = measureNoteHeads(nullptr, W, H, rect);
+    PCHECK(m.count[0] == 0 && !templateHeads(m) && !colouredHeads(m));
+
+    // JS Engine's character noteskin (images/noteskins/<name>.png for its side's notes).
+    psych::CharacterDef d;
+    std::string err;
+    PCHECK(psych::parseCharacter(R"({"image": "characters/bambi", "noteskin": " NOTE_assets-chip "})", d, err) &&
+           d.noteskin == "NOTE_assets-chip");
+    PCHECK(psych::parseCharacter(R"({"image": "characters/bf", "noteskin": "  "})", d, err) && d.noteskin.empty());
+    PCHECK(psych::parseCharacter(R"({"image": "characters/gf"})", d, err) && d.noteskin.empty());
+
+    // A script's texture for a receptor.
+    scene::Strum st;
+    scene::Value v;
+    PCHECK(st.texture.empty() && st.get("texture", v) && scene::toStr(v).empty());
+    PCHECK(st.set("texture", scene::Value(std::string(" noteskins/Chip "))) && st.texture == "noteskins/Chip");
+    PCHECK(st.get("texture", v) && scene::toStr(v) == "noteskins/Chip");
+    PCHECK(st.set("texture", scene::Value(std::string())) && st.texture.empty());
+}
+
 // The engine's own Lua (base-game stages and the events engines have built
 // in) compiles, and the event table says which events it keeps for itself.
 void testBuiltinScripts() {
@@ -2008,6 +2070,7 @@ void runExtraTests(bool audio) {
     testLuaExtras();
     testJsEngineEffects();
     testNoteSplashes();
+    testNoteTypeSkins();
     if (!audio) return;
     // AutoChart on the built-in songs: report the tempo it hears.
     for (const SongDef& def : builtinSongs()) {

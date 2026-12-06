@@ -394,6 +394,35 @@ private:
     const TypeLook* typeLook(int side, int type) const;
     bool setTypeLook(int side, int type, std::string_view field, const scene::Value& v);
     bool getTypeLook(int side, int type, std::string_view field, scene::Value& out) const;
+    // How the notes of a note type are drawn (issue #79): their own note skin
+    // (a script's texture, Psych's HURTNOTE_assets, a JS Engine character's
+    // noteskin, the chart's arrowSkin) and colours.
+    struct NoteLook {
+        int skin = -1;                  // PsychUi::extraSkin, -1: the note skin in use
+        bool tmpl = false;              // that skin is a colour template
+        bool own = false;               // drawn in its picture's own colours (rgbShader off, noteskins)
+        int32_t rgb[3] = {-1, -1, -1};  // fixed parts of the note's colours (rgbShader.r/g/b)
+        bool swap = false;              // Psych 0.6.3's colour swap
+        float hsb[3] = {0, 0, 0};
+    };
+    std::vector<NoteLook> noteLooks_;
+    std::vector<int16_t> noteLookOf_[2];  // per side, by note type: index into noteLooks_ (-1: the usual look)
+    int sideSkin_[2] = {-1, -1};          // a side's own skin (its character's noteskin, the chart's arrowSkin)
+    bool sideOwn_[2] = {false, false};    // ... drawn in its own colours (a JS Engine noteskin)
+    int sideLook_[2] = {-1, -1};          // ... its look (for note types without their own)
+    std::string sideSkinKey_[2];
+    uint32_t looksGen_ = 1, looksBuilt_ = 0, looksUiGen_ = 0, looksEpoch_ = 0;
+    int noteRules_ = -1;  // SplashRules for note types' own looks (the note skin's), -1 without the Psych interface
+    std::map<std::string, int, std::less<>> skinOfKey_;  // a texture key -> its PsychUi skin
+    int skinForKey(std::string_view key);
+    void refreshNoteLooks();
+    const NoteLook* noteLookOf(int side, int type) const {
+        if (noteLooks_.empty()) return nullptr;
+        const std::vector<int16_t>& v = noteLookOf_[side & 1];
+        const int i = size_t(type) < v.size() ? v[size_t(type)] : sideLook_[side & 1];
+        return i >= 0 ? &noteLooks_[size_t(i)] : nullptr;
+    }
+    int strumSkin(int side, const scene::Strum& st) { return st.texture.empty() ? sideSkin_[side & 1] : skinForKey(st.texture); }
     // A splash atlas: its pictures and the animations Psych's rules find in it.
     struct SplashSheet {
         std::string key;                 // as Psych names it ("noteSplashes/noteSplashes-electric")

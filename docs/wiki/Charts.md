@@ -7,7 +7,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | Format | Files |
 |---|---|
 | Psych Engine 0.4 to 0.7.3, JS Engine, Kade, the base game | `data/<song>/<song>-<difficulty>.json` (a `song` object with `notes` sections), `events.json` beside it; JS Engine's compressed JSON (its Save Compressed: no spaces or line breaks) too |
-| Psych Engine 1.0 | the same, with `"format": "psych_v1"`; the song's `splashSkin` (its note splashes, [Mods: note splashes](Mods.md#note-splashes)) and `disableNoteRGB` are read from both |
+| Psych Engine 1.0 | the same, with `"format": "psych_v1"`; the song's `arrowSkin` (its note skin, [Mods: note types' own note skins](Mods.md#note-types-own-note-skins)), `splashSkin` (its note splashes, [Mods: note splashes](Mods.md#note-splashes)) and `disableNoteRGB` are read from both |
 | V-Slice (FNF 0.3+) | `<song>-chart.json` with `<song>-metadata.json` |
 | PulseForge | an exported `chart.json`, editor projects (`.pfchart.json`) and their autosaves |
 | FL Studio (SNIFF) | `.flp` and `.fsc` projects in a mod: one difficulty per pattern; or dropped on the chart editor, several at once making one chart. MIDI files (SNIFF's own input, and what FL Studio Mobile's `.flm` songs export) the same way. A whole project, every note through its playlist: `song.flp#playlist` (below) |

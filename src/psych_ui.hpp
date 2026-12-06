@@ -72,16 +72,46 @@ public:
     // with beginDir.
     void beginTinted() const;
     void endDir() const;
-    bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u) const;
+    // skin: one of extraSkin()'s, -1 the note skin in use.
+    bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
-    Vector2 noteExtent(int dir, float size) const;
+    Vector2 noteExtent(int dir, float size, int skin = -1) const;
     // How long a receptor's hit animation lasts (its confirm frames at 24 a
     // second, as Psych plays them); 0 without the Psych interface or frames.
     double confirmSeconds(int dir) const;
     // state: 0 idle, 1 pressed, 2 hit; t: seconds since the hit (its animation's frame).
-    bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u) const;
+    bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u,
+               int skin = -1) const;
     // cap false: a piece of a hold, its body alone (the Rainbow preset's holds change colour along them).
-    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true) const;
+    bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true,
+              int skin = -1) const;
+
+    // Other note skins a song uses (issue #79): note types' textures, JS
+    // Engine characters' noteskins, receptors' scripted textures. extraSkin
+    // loads a NOTE_assets-like atlas by its picture's path once and gives its
+    // number for note(), hold() and strum(); -1 when it is missing (or is the
+    // skin in use): those notes keep the skin in use. Drawn even without the
+    // Psych interface, at the size the skin in use (or Psych's 0.7) gives a
+    // picture of that size. Kept until clearExtraSkins().
+    int extraSkin(const std::string& png);
+    void clearExtraSkins();
+    // Changes with clearExtraSkins: numbers kept from before mean nothing then.
+    uint32_t extraEpoch() const { return extraEpoch_; }
+    // Whether a skin (-1: the one in use) is a colour template, as its arrows show.
+    bool skinTemplate(int skin) const;
+    // Whether a skin (-1: the one in use) has direction dir's note (what 0),
+    // receptor (1) or hold (2).
+    bool hasPiece(int skin, int dir, int what) const;
+    // The note skin in use's picture ("" without the interface).
+    const std::string& notePath() const { return notePath_; }
+    // Between beginColours (or beginSwap) and endColours, whatever is drawn
+    // takes three colours in place of a template's red, green and blue
+    // (0xRRGGBB, as Psych's RGB shader: a note type's rgbShader), or has
+    // Psych 0.6.3's colour swap (hue turned, saturation added, brightness
+    // times 1 + b), whichever skin it comes from.
+    void beginColours(const uint32_t c[3]) const;
+    void beginSwap(const float hsb[3]) const;
+    void endColours() const;
     bool rating(int which, Vector2 c, float scale, float alpha) const;  // 0 sick .. 3 shit
     bool combo(long long value, Vector2 c, float scale, float alpha) const;
     // The rating and digit pictures with their top-left corner at (x, y), as
@@ -135,20 +165,42 @@ private:
         float fx = 0, fy = 0, fw = 0, fh = 0;
         bool rotated = false;
     };
-    bool drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY = false,
-                   uint32_t rgb = 0xFF000000u) const;
+    bool drawFrame(const Texture2D& tex, bool tmpl, const Frame& f, Vector2 c, float scale, float alpha, float angle,
+                   bool flipY = false, uint32_t rgb = 0xFF000000u) const;
     // The colour a piece is drawn with: white at `alpha`, or a preset's
     // colour (rgb) on a colour template.
-    Color tintOf(float alpha, uint32_t rgb) const;
+    Color tintOf(float alpha, uint32_t rgb, bool tmpl) const;
     bool loadNotes(const scene::Files& f);
     void unloadNotes();
-    std::vector<Frame> frames(const std::string& prefix) const;
+    using AtlasList = std::vector<std::pair<std::string, Frame>>;
+    static std::vector<Frame> frames(const AtlasList& atlas, const std::string& prefix);
+    std::vector<Frame> frames(const std::string& prefix) const { return frames(atlas_, prefix); }
     // Each direction's frames, found once per skin: a song draws thousands of
     // notes a frame, and frames() looks through the whole atlas.
     struct DirFrames {
         std::vector<Frame> note, idle, confirm, press, piece, end;
     };
+    static void findDirFrames(const AtlasList& atlas, DirFrames out[4]);
     DirFrames dirFrames_[4];
+    std::string notePath_;
+    struct ExtraSkin {
+        std::string path;
+        Texture2D tex{};
+        bool tmpl = false;
+        DirFrames dirs[4];
+    };
+    std::vector<ExtraSkin> extra_;
+    uint32_t extraEpoch_ = 1;
+    const DirFrames* dirsOf(int skin, int dir) const;
+    const Texture2D& texOf(int skin) const { return skin < 0 ? notes_ : extra_[size_t(skin)].tex; }
+    bool tmplOf(int skin) const { return skin < 0 ? template_ : extra_[size_t(skin)].tmpl; }
+    // The width a picture of width `own` is scaled from: the skin in use's
+    // arrow (Psych scales every note picture by the same 0.7).
+    float refWidth(int dir, float own, bool receptor) const;
+    mutable Shader colourShader_{}, swapShader_{};
+    mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1;
+    mutable bool extraShaders_ = false;
+    bool loadExtraShaders() const;
 
     bool active_ = false;
     uint32_t generation_ = 0;

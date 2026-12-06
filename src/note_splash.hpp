@@ -102,6 +102,27 @@ void colorSwapBetween(uint32_t from, uint32_t to, float out[3]);
 // second, or -1 once it has played through (Psych kills it then).
 int splashFrameAt(const SplashAnim& a, double fps, double seconds);
 
+// Note types' and characters' own note skins (issue #79): whether a note
+// atlas is a colour template, from its four arrows' pixels. Psych 0.7's
+// templates draw every arrow alike in pure red, green and blue, which the
+// note's three colours replace; older pictures (and JS Engine's Classic skin,
+// though it sits in noteskins/) have their own: purple, blue, green and red.
+struct NoteHeads {
+    float mean[4][3] = {};  // each arrow's average colour (0 to 1) over its opaque pixels
+    float purity[4] = {};   // the share of those in a single pure channel
+    int count[4] = {};
+};
+// rect[d]: direction d's arrow as stored in the picture (x, y, width, height).
+NoteHeads measureNoteHeads(const uint8_t* rgba, int w, int h, const int rect[4][4]);
+// A colour template: all four arrows pure and alike.
+bool templateHeads(const NoteHeads& m);
+// Clearly a picture with its own colours: arrows of different colours.
+bool colouredHeads(const NoteHeads& m);
+// Whether a note skin is recoloured: a template by its pixels, or one in a
+// noteSkins/ folder (as Psych 0.7 and JS Engine keep them) whose arrows do
+// not show colours of their own.
+bool noteSkinIsTemplate(const NoteHeads& m, std::string_view path);
+
 // Random numbers for the splashes' variants and frame rates (xorshift32):
 // the same song played again, or rendered, picks the same ones.
 inline uint32_t splashRandom(uint32_t& s) {

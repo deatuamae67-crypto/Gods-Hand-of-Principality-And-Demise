@@ -1470,15 +1470,96 @@ void PlayState::drawLanes() {
         if (preset == notecolor::kNormal) ui.beginDir(laneDir);
         else ui.beginTinted();
     };
+    // Note types' own looks (issue #79): the shader a lane's notes are drawn
+    // under - the lane's (beginLane: the note skin in use), none (a picture
+    // in its own colours), a note type's fixed colours or Psych 0.6.3's
+    // colour swap - changed only between notes that need another one.
+    refreshNoteLooks();
+    const bool anyLooks = !noteLooks_.empty();
+    const bool mainTmpl = ui.skinTemplate(-1);
+    enum class LaneSh : uint8_t { Off, Lane, None, Colours, Swap };
+    LaneSh cur = LaneSh::Off;
+    int curDir = -1;
+    uint32_t curC[3] = {0, 0, 0};
+    float curH[3] = {0, 0, 0};
+    auto shLeave = [&] {
+        if (cur == LaneSh::Lane) ui.endDir();
+        else if (cur == LaneSh::Colours || cur == LaneSh::Swap) ui.endColours();
+    };
+    auto shEnter = [&] {
+        if (cur == LaneSh::Lane) beginLane(curDir);
+        else if (cur == LaneSh::Colours) ui.beginColours(curC);
+        else if (cur == LaneSh::Swap) ui.beginSwap(curH);
+    };
+    auto useSh = [&](LaneSh want, const uint32_t* c = nullptr, const float* h = nullptr) {
+        if (want == LaneSh::None && !mainTmpl) want = LaneSh::Lane;  // no shader in either
+        if (want == cur && (want != LaneSh::Colours || std::equal(c, c + 3, curC)) && (want != LaneSh::Swap || std::equal(h, h + 3, curH)))
+            return;
+        shLeave();
+        cur = want;
+        if (c) std::copy(c, c + 3, curC);
+        if (h) std::copy(h, h + 3, curH);
+        shEnter();
+    };
+    // A note's three colours on a template: its direction's (Note colors...),
+    // or a preset's colour with a white highlight and an outline a third as
+    // bright; a note type's fixed parts over them.
+    auto lookColours = [&](int laneDir, uint32_t nc, const NoteLook& L, uint32_t c[3]) {
+        if (nc > 0xFFFFFFu) {
+            for (int k = 0; k < 3; ++k) c[k] = ui.paletteColor(laneDir, k);
+        } else {
+            c[0] = nc;
+            c[1] = 0xFFFFFF;
+            c[2] = ((((nc >> 16) & 255) * 3 / 10) << 16) | ((((nc >> 8) & 255) * 3 / 10) << 8) | ((nc & 255) * 3 / 10);
+        }
+        for (int k = 0; k < 3; ++k)
+            if (L.rgb[k] >= 0) c[k] = uint32_t(L.rgb[k]);
+    };
+    // The shader for a note of look L (nullptr: the usual one); gives the
+    // skin to draw it from and the colour to pass (nc only under the lane's).
+    auto prepare = [&](const NoteLook* L, int laneDir, uint32_t nc, uint32_t& rgbOut) -> int {
+        rgbOut = notecolor::kOwn;
+        if (!L) {
+            useSh(LaneSh::Lane);
+            rgbOut = nc;
+            return -1;
+        }
+        if (!L->tmpl) {  // its own colours, swapped as Psych 0.6.3's colorSwap does
+            if (L->swap && (L->hsb[0] != 0.0f || L->hsb[1] != 0.0f || L->hsb[2] != 0.0f)) useSh(LaneSh::Swap, nullptr, L->hsb);
+            else useSh(LaneSh::None);
+            return L->skin;
+        }
+        if (L->own) {
+            useSh(LaneSh::None);
+            return L->skin;
+        }
+        if (L->rgb[0] < 0 && L->rgb[1] < 0 && L->rgb[2] < 0 && mainTmpl) {
+            useSh(LaneSh::Lane);
+            rgbOut = nc;
+            return L->skin;
+        }
+        uint32_t c[3];
+        lookColours(laneDir, nc, *L, c);
+        useSh(LaneSh::Colours, c);
+        return L->skin;
+    };
+    // A note's look; a mine takes only one of its own type's (the game's
+    // mine otherwise), not its side's.
+    auto lookFor = [&](int sd, const LaneNote& n) -> const NoteLook* {
+        if (!anyLooks) return nullptr;
+        const NoteLook* L = noteLookOf(sd, n.type);
+        if (L && n.kind == kMine && sideLook_[sd & 1] >= 0 && L == &noteLooks_[size_t(sideLook_[sd & 1])]) return nullptr;
+        return L;
+    };
     // With a CPU note renderer, what the GPU draws over notes collected
     // earlier (a receptor, a hold, a mine, a turned note) puts those notes on
-    // screen first, so what covers what stays as before. laneDir >= 0: that
-    // lane's colours are on (no shader may be active while the notes go).
-    auto keepOrder = [&](Rectangle r, int laneDir) {
+    // screen first, so what covers what stays as before (no shader may be
+    // active while the notes go).
+    auto keepOrder = [&](Rectangle r) {
         if (!cpuNotes || !noteRaster_.covers(r)) return;
-        if (laneDir >= 0) ui.endDir();
+        shLeave();
         noteRaster_.flush();
-        if (laneDir >= 0) beginLane(laneDir);
+        shEnter();
     };
     // Psych's layers: every receptor, then the note splashes, then the notes.
     for (int pass = 0; pass < 2; ++pass) {
@@ -1503,7 +1584,7 @@ void PlayState::drawLanes() {
                     rlTranslatef(-c.x, -c.y, 0);
                 }
                 if (pass == 0 && st.visible && alphaStrum > 0.001f) {
-                    keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size}, -1);
+                    keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size});
                     double since = 0;
                     float conf = confirmGlow(side, lane, &since);
                     if (side == 0 && !s.opponentStrums) conf = 0;
@@ -1514,12 +1595,24 @@ void PlayState::drawLanes() {
                     const uint32_t lit = sstate == 2 ? confirmColor_[side][lane]
                                          : sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
                                                                                       : notecolor::kOwn;
-                    if (sstate) {  // idle receptors stay grey
+                    // Its own skin (a script's texture, its character's
+                    // noteskin...); lit in the note colours when that is a
+                    // template, its own colours when not.
+                    int sk = anyLooks || !st.texture.empty() ? strumSkin(side, st) : -1;
+                    if (sk >= 0 && !ui.hasPiece(sk, dir, 1)) sk = -1;
+                    const bool skOwn = chart_.disableNoteRGB || (sk >= 0 && (!ui.skinTemplate(sk) || (st.texture.empty() && sideOwn_[side])));
+                    const int strumSh = !sstate || skOwn ? 0 : sk < 0 || mainTmpl ? 1 : 2;  // idle receptors stay grey
+                    if (strumSh == 1) {
                         if (lit == notecolor::kOwn) ui.beginDir(dir);
                         else ui.beginTinted();
+                    } else if (strumSh == 2) {
+                        uint32_t cc[3];
+                        lookColours(dir, lit, NoteLook{}, cc);
+                        ui.beginColours(cc);
                     }
-                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, lit);
-                    if (sstate) ui.endDir();
+                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
+                    if (strumSh == 1) ui.endDir();
+                    else if (strumSh == 2) ui.endColours();
                     const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
                     if (drawn) {
                         // the Psych Engine interface drew it
@@ -1536,7 +1629,9 @@ void PlayState::drawLanes() {
                 const float dirSign = st.downScroll ? -1.0f : 1.0f;
                 const std::vector<LaneNote>& v = session_.lane(side, lane);
                 if (pass == 1 && !v.empty()) {
-                    beginLane(dir);  // this lane's colours (Psych colour-template skins)
+                    cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
+                    curDir = dir;
+                    beginLane(dir);
                     const double tStart = songMs_ - reach * 0.5 - session_.maxSustain(side, lane);
                     const double tEnd = songMs_ + reach;
                     auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
@@ -1563,7 +1658,9 @@ void PlayState::drawLanes() {
                         if ((dirSign > 0 && y1 < c.y - offY) || (dirSign < 0 && y1 > c.y + offY)) continue;
                         const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         const float hx = c.x + (nv ? nv->offsetX : 0.0f);
-                        keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f}, dir);
+                        keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f});
+                        const NoteLook* look = lookFor(side, n);
+                        if (look && !ui.hasPiece(look->skin, dir, 2)) look = nullptr;
                         const float ha = al * 0.85f + 0.15f * (al > 0);
                         if (preset == notecolor::kRainbow && mult > 0 && std::isfinite(mult)) {
                             // As JS Engine's hold pieces: each step of the hold in the
@@ -1582,12 +1679,16 @@ void PlayState::drawLanes() {
                                 const bool cap = b >= endT;
                                 const float ya = yAt(std::max(a, startT)), yb = cap ? y1 : yAt(b);
                                 const uint32_t pc = presetColor(side, lane, a, n.flags);
-                                if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pc, cap))
+                                uint32_t pr = pc;
+                                const int sk = prepare(look, dir, pc, pr);
+                                if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pr, cap, sk))
                                     gfx::drawSustain(rgbColor(pc), hx, ya, yb, size * 0.3f, ha, cap);
                             }
                         } else {
                             const uint32_t hc = presetColor(side, lane, n.t, n.flags);
-                            if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hc)) {
+                            uint32_t hr = hc;
+                            const int sk = prepare(look, dir, hc, hr);
+                            if (!ui.hold(dir, hx, y0, y1, size * 0.3f, al, hr, true, sk)) {
                                 if (hc == notecolor::kOwn) gfx::drawSustain(dir, hx, y0, y1, size * 0.3f, ha, true);
                                 else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
                             }
@@ -1627,14 +1728,19 @@ void PlayState::drawLanes() {
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         if (al <= 0.002f) continue;
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
-                        if (n.kind == kMine) {
-                            keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f}, dir);
+                        const NoteLook* look = lookFor(side, n);
+                        if (look && !ui.hasPiece(look->skin, dir, 0)) look = nullptr;
+                        if (n.kind == kMine && !look) {  // the game's own mine, in its own colours
+                            keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f});
+                            useSh(LaneSh::None);
                             drawMine(p, size, al, st.angle);
                         } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
-                                   laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
+                                   !look && laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
                         } else {
-                            keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size}, dir);
-                            if (ui.note(dir, p, size, al, st.angle, nc)) {
+                            keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size});
+                            uint32_t nr = nc;
+                            const int sk = prepare(look, dir, nc, nr);
+                            if (ui.note(dir, p, size, al, st.angle, nr, sk)) {
                             } else if (nc == notecolor::kOwn) {
                                 gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
                             } else {
@@ -1642,7 +1748,8 @@ void PlayState::drawLanes() {
                             }
                         }
                     }
-                    ui.endDir();
+                    shLeave();
+                    cur = LaneSh::Off;
                 }
                 if (rotated) {
                     rlDrawRenderBatchActive();

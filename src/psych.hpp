@@ -72,6 +72,9 @@ struct CharacterDef {
     bool healthDrain = false, shakeScreen = false;
     double drainAmount = 0.023, drainFloor = 0.1;
     double shakeIntensity = 0.0075, shakeDuration = 0.1;
+    // JS Engine's noteskin (issue #79): the notes and receptors of the
+    // character's side drawn with images/noteskins/<noteskin>.png.
+    std::string noteskin;
     const AnimDef* find(std::string_view anim) const;
 };
 

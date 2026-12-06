@@ -836,6 +836,7 @@ bool Strum::get(std::string_view f, Value& out) const {
     if (f == "scale.y") { out = double(scaleY); return true; }
     if (f == "direction") { out = double(direction); return true; }
     if (f == "downScroll") { out = downScroll; return true; }
+    if (f == "texture") { out = texture; return true; }
     return false;
 }
 
@@ -850,6 +851,7 @@ bool Strum::set(std::string_view f, const Value& v) {
     if (f == "scale.y") { scaleY = d; return true; }
     if (f == "direction") { direction = d; return true; }
     if (f == "downScroll") { downScroll = toBool(v); return true; }
+    if (f == "texture") { texture = trim(toStr(v)); return true; }
     return false;
 }
 

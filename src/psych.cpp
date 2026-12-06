@@ -471,6 +471,7 @@ bool parseCharacter(std::string_view text, CharacterDef& out, std::string& err) 
     out.shakeScreen = Document::boolean(d.get(r, "shake_screen"), false);
     out.shakeIntensity = finite("shake_intensity", 0.0075);
     out.shakeDuration = finite("shake_duration", 0.1);
+    out.noteskin = trim(strOf(d, d.get(r, "noteskin"), ""));
     return true;
 }
 

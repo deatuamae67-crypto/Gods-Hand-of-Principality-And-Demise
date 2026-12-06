@@ -122,19 +122,26 @@ bool PlayState::setTypeLook(int side, int type, std::string_view f, const scene:
         if (splashReady_ && splashRules_ >= 0 && !look().splashTex.empty()) splashSheet(look().splashTex);  // loaded now, not at the hit
     };
     if (f == "texture") {
-        look().texture = trim(scene::toStr(v));
+        const std::string tex = trim(scene::toStr(v));
+        if (look().texture != tex) {
+            look().texture = tex;
+            ++looksGen_;
+            if (!tex.empty()) skinForKey(tex);  // loaded now, not when the note comes
+        }
         return true;
     }
     if (f.rfind("rgbShader.", 0) == 0) {
         const std::string_view k = f.substr(10);
         if (k == "enabled") look().rgbOn = scene::toBool(v, true) ? 1 : 0;
         else if (const int i = rgbIndex(k); i >= 0) look().rgb[i] = scriptColour(v);
+        ++looksGen_;
         return true;
     }
     if (f == "colorSwap.hue" || f == "colorSwap.saturation" || f == "colorSwap.brightness") {
         const int i = f == "colorSwap.hue" ? 0 : f == "colorSwap.saturation" ? 1 : 2;
         look().swap[i] = float(scene::toNum(v));
         look().swapSet = true;
+        ++looksGen_;
         return true;
     }
     if (f == "noteSplashTexture") {
@@ -183,28 +190,35 @@ bool PlayState::getTypeLook(int side, int type, std::string_view f, scene::Value
 }
 
 // Psych's own Hurt Note: 0.6.3 gives it HURTNOTE_assets and HURTnoteSplashes;
-// 0.7.3 and later its black and red colours and the electric splash.
+// 0.7.3 and later its black and red colours and the electric splash. Its
+// notes follow the note skin in use (a template: 0.7.3's colours), its
+// splash the splashes' rules.
 void PlayState::builtinTypeLooks() {
+    if (noteRules_ < 0 && splashRules_ < 0) return;
     for (size_t t = 0; t < chart_.noteTypes.size(); ++t) {
         if (!equalsI(chart_.noteTypes[t], "Hurt Note")) continue;
         for (int side = 0; side < 2; ++side) {
             if (typeLook(side, int(t))) continue;  // a script's look stays
             TypeLook& L = *typeLook(side, int(t), true);
-            if (splashRules_ == int(SplashRules::Psych063)) {
+            if (noteRules_ == int(SplashRules::Psych063)) {
                 L.texture = "HURTNOTE_assets";
                 L.swapSet = true;
-                L.splashTex = "HURTnoteSplashes";
-                L.splashSwapSet = true;
-            } else {
+            } else if (noteRules_ == int(SplashRules::Psych073)) {
                 L.rgb[0] = 0x101010;
                 L.rgb[1] = 0xFF0000;
                 L.rgb[2] = 0x990022;
+            }
+            if (splashRules_ == int(SplashRules::Psych063)) {
+                L.splashTex = "HURTnoteSplashes";
+                L.splashSwapSet = true;
+            } else if (splashRules_ == int(SplashRules::Psych073)) {
                 L.splashTex = "noteSplashes/noteSplashes-electric";
                 L.splashRgb[0] = 0xFF0000;
                 L.splashRgb[1] = 0x101010;
             }
         }
     }
+    ++looksGen_;
 }
 
 // --------------------------------------------------------------- set up --
@@ -217,6 +231,14 @@ void PlayState::setupSplashes() {
     splashSheets_.clear();
     splashSheetOf_.clear();
     splashes_.clear();
+    // Note types' own skins (issue #79): this song's, from now.
+    psychUi().clearExtraSkins();
+    skinOfKey_.clear();
+    looksEpoch_ = psychUi().extraEpoch();
+    ++looksGen_;
+    // They follow the note skin in use: a colour template is Psych 0.7.3's
+    // and later, a picture with its own colours 0.6.3's.
+    noteRules_ = !psychUi().active() ? -1 : psychUi().skinTemplate(-1) ? int(SplashRules::Psych073) : int(SplashRules::Psych063);
     // Where Psych would look: the song's mod, then the other mods, the Psych
     // copy and the folders the interface was read from.
     std::vector<std::string> shared = scene_->files.sharedRoots();
@@ -260,17 +282,111 @@ void PlayState::setupSplashes() {
                 break;
             }
         }
-    } else {
-        return;  // God's Hand's bursts
     }
-    if (splashSheet(splashDefKey_) < 0 && splashSheet(splashDefault_) < 0) {
+    if (splashRules_ >= 0 && splashSheet(splashDefKey_) < 0 && splashSheet(splashDefault_) < 0)
         splashRules_ = -1;  // no picture: God's Hand's bursts
-        return;
-    }
-    if (!chart_.splashSkin.empty()) splashSheet(chart_.splashSkin);
+    if (splashRules_ >= 0 && !chart_.splashSkin.empty()) splashSheet(chart_.splashSkin);
     builtinTypeLooks();
-    for (const auto& [key, look] : typeLooks_)
+    for (const auto& [key, look] : typeLooks_) {
         if (!look.splashTex.empty()) splashSheet(look.splashTex);
+        if (!look.texture.empty()) skinForKey(look.texture);
+    }
+}
+
+// ------------------------------------------- note types' skins (#79) --
+
+// A note picture as Psych finds it: images/<key><note skin postfix>.png
+// (Psych 0.7.3 tries the chosen skin's first), else images/<key>.png - in the
+// song's mod, the other mods or the Psych copy.
+int PlayState::skinForKey(std::string_view key0) {
+    if (!splashReady_) return -1;
+    if (psychUi().extraEpoch() != looksEpoch_) {  // another song cleared them
+        skinOfKey_.clear();
+        looksEpoch_ = psychUi().extraEpoch();
+        ++looksGen_;
+    }
+    if (auto it = skinOfKey_.find(key0); it != skinOfKey_.end()) return it->second;
+    std::string key = trim(key0);
+    for (char& c : key)
+        if (c == '\\') c = '/';
+    int idx = -1;
+    if (!key.empty()) {
+        std::string png;
+        const std::string& skin = app().settings.noteSkin;
+        if (!skin.empty()) {
+            std::string post = "-" + toLower(trim(skin));
+            for (char& c : post)
+                if (c == ' ') c = '_';
+            png = splashFiles_.find("images/" + key + post + ".png");
+        }
+        if (png.empty()) png = splashFiles_.find("images/" + key + ".png");
+        if (png.empty() && endsWithI(key, ".png")) png = splashFiles_.find("images/" + key);
+        if (!png.empty()) idx = psychUi().extraSkin(png);
+    }
+    skinOfKey_.emplace(std::string(key0), idx);
+    return idx;
+}
+
+// What each note type of each side is drawn with, made again when a script
+// changes a look, a side's character (its noteskin) or the note skin changes.
+void PlayState::refreshNoteLooks() {
+    const PsychUi& ui = psychUi();
+    if (ui.extraEpoch() != looksEpoch_) skinForKey({});  // clears what another song left
+    for (int side = 0; side < 2; ++side) {
+        // JS Engine: a character's noteskin (images/noteskins/<name>.png).
+        std::string key;
+        if (const scene::Character* ch = charForSide(side); ch && !ch->def.noteskin.empty()) key = "noteskins/" + ch->def.noteskin;
+        if (key != sideSkinKey_[side]) {
+            sideSkinKey_[side] = std::move(key);
+            ++looksGen_;
+        }
+    }
+    if (looksBuilt_ == looksGen_ && looksUiGen_ == ui.generation()) return;
+    looksBuilt_ = looksGen_;
+    looksUiGen_ = ui.generation();
+    noteLooks_.clear();
+    // The chart's arrowSkin (Psych's SONG.arrowSkin) for both sides, unless
+    // it names the usual picture.
+    int chartSkin = -1;
+    if (std::string a = toLower(trim(chart_.arrowSkin)); !a.empty() && a != "note_assets" && a != "noteskins/note_assets")
+        chartSkin = skinForKey(chart_.arrowSkin);
+    const size_t types = std::max<size_t>(1, chart_.noteTypes.size());
+    for (int side = 0; side < 2; ++side) {
+        const int charSkin = sideSkinKey_[side].empty() ? -1 : skinForKey(sideSkinKey_[side]);
+        sideSkin_[side] = charSkin >= 0 ? charSkin : chartSkin;
+        sideOwn_[side] = charSkin >= 0;  // JS Engine draws a noteskin without the note colours
+        sideLook_[side] = -1;
+        // A chart's disableNoteRGB: a colour template's notes and receptors
+        // as the picture is (Psych 0.7.3 and later).
+        if (sideSkin_[side] >= 0 || (chart_.disableNoteRGB && ui.skinTemplate(-1))) {
+            NoteLook L;
+            L.skin = sideSkin_[side];
+            L.tmpl = ui.skinTemplate(L.skin);
+            L.own = sideOwn_[side] || chart_.disableNoteRGB;
+            sideLook_[side] = int(noteLooks_.size());
+            noteLooks_.push_back(L);
+        }
+        std::vector<int16_t>& of = noteLookOf_[side];
+        of.assign(types, int16_t(sideLook_[side]));
+        for (size_t t = 0; t < types && noteLooks_.size() < 30000; ++t) {
+            const TypeLook* T = typeLook(side, int(t));
+            if (!T) continue;
+            NoteLook L;
+            const int own = T->texture.empty() ? -1 : skinForKey(T->texture);
+            L.skin = own >= 0 ? own : sideSkin_[side];
+            L.tmpl = ui.skinTemplate(L.skin);
+            L.own = T->rgbOn == 0 || chart_.disableNoteRGB || (own < 0 && sideOwn_[side]);
+            for (int k = 0; k < 3; ++k) L.rgb[k] = T->rgb[k];
+            L.swap = T->swapSet && (T->swap[0] != 0 || T->swap[1] != 0 || T->swap[2] != 0);
+            for (int k = 0; k < 3; ++k) L.hsb[k] = T->swap[k];
+            // Nothing to change from the usual look: none of its own.
+            const bool fixed = L.rgb[0] >= 0 || L.rgb[1] >= 0 || L.rgb[2] >= 0;
+            const bool differs = L.skin >= 0 || (L.tmpl && (L.own || fixed)) || (L.swap && !L.tmpl);
+            if (!differs) continue;
+            of[t] = int16_t(noteLooks_.size());
+            noteLooks_.push_back(L);
+        }
+    }
 }
 
 int PlayState::splashSheet(const std::string& key) {

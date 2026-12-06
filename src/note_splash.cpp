@@ -276,6 +276,68 @@ void colorSwapBetween(uint32_t from, uint32_t to, float out[3]) {
     out[2] = v0 > 0 ? v1 / v0 - 1.0f : 0.0f;
 }
 
+NoteHeads measureNoteHeads(const uint8_t* rgba, int w, int h, const int rect[4][4]) {
+    NoteHeads m;
+    if (!rgba || w <= 0 || h <= 0) return m;
+    for (int d = 0; d < 4; ++d) {
+        const int x0 = std::clamp(rect[d][0], 0, w), y0 = std::clamp(rect[d][1], 0, h);
+        const int x1 = std::clamp(rect[d][0] + rect[d][2], 0, w), y1 = std::clamp(rect[d][1] + rect[d][3], 0, h);
+        double sum[3] = {0, 0, 0};
+        int n = 0, pure = 0;
+        for (int y = y0; y < y1; ++y) {
+            const uint8_t* p = rgba + (size_t(y) * size_t(w) + size_t(x0)) * 4;
+            for (int x = x0; x < x1; ++x, p += 4) {
+                if (p[3] <= 128) continue;
+                ++n;
+                sum[0] += p[0];
+                sum[1] += p[1];
+                sum[2] += p[2];
+                const int mx = std::max({p[0], p[1], p[2]});
+                const int mid = int(p[0]) + p[1] + p[2] - mx - std::min({p[0], p[1], p[2]});
+                if (mx >= 96 && mid * 4 <= mx) ++pure;
+            }
+        }
+        m.count[d] = n;
+        if (n > 0) {
+            for (int k = 0; k < 3; ++k) m.mean[d][k] = float(sum[k] / n / 255.0);
+            m.purity[d] = float(pure) / float(n);
+        }
+    }
+    return m;
+}
+
+namespace {
+// The largest gap between two arrows' average colours, in any channel.
+float headsSpread(const NoteHeads& m) {
+    float gap = 0;
+    for (int a = 0; a < 4; ++a)
+        for (int b = a + 1; b < 4; ++b)
+            for (int k = 0; k < 3; ++k) gap = std::max(gap, std::fabs(m.mean[a][k] - m.mean[b][k]));
+    return gap;
+}
+bool headsSeen(const NoteHeads& m) {
+    for (int c : m.count)
+        if (c < 16) return false;
+    return true;
+}
+}  // namespace
+
+bool templateHeads(const NoteHeads& m) {
+    if (!headsSeen(m)) return false;
+    for (float p : m.purity)
+        if (p < 0.8f) return false;
+    return headsSpread(m) <= 0.12f;
+}
+
+bool colouredHeads(const NoteHeads& m) { return headsSeen(m) && headsSpread(m) > 0.25f; }
+
+bool noteSkinIsTemplate(const NoteHeads& m, std::string_view path) {
+    if (templateHeads(m)) return true;
+    std::string l = toLower(path);
+    std::replace(l.begin(), l.end(), '\\', '/');
+    return l.find("noteskins/") != std::string::npos && !colouredHeads(m);
+}
+
 int splashFrameAt(const SplashAnim& a, double fps, double seconds) {
     if (a.frames.empty()) return -1;
     if (!(fps > 0)) fps = 24;
