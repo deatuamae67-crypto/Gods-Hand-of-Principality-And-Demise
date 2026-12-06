@@ -335,8 +335,11 @@ private:
     bool greenScreen_ = false;
     static constexpr Color kShowcaseGreen{0, 128, 0, 255};  // FlxColor.GREEN
     bool showcaseHides(const char* name) const;  // a HUD object the preset hides
-    std::string showcaseBotText() const;         // JS (V2): the hits and notes per second where BOTPLAY goes
-    void drawShowcase();                         // the preset's own text, over the HUD
+    std::string showcaseBotText() const;         // JS (V1): the hits and notes per second where BOTPLAY goes
+    void drawShowcase();                         // the preset's own counts, over the HUD
+    void drawShowcaseSides();                    // JS (V2): each side's under its receptors, both in the middle
+    void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes in the top-left corner
+    void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
     // rate stays under its target with thousands of notes on screen, halved

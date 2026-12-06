@@ -21,15 +21,16 @@ enum IconBounce : int {
 inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
                                                                   "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
 
-// Showcase Mode (issue #69): the song plays itself for videos, with the HUD
-// each preset leaves - JS Engine's two Showcase Styles (AMZ and JS: V1 as it
-// first came, V2 as it was until JS Engine moved it to a script) and
-// HaxePixel's (H-Slice's look).
 // How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
 // the Psych interface when their pictures are found, God's Hand's otherwise.
 enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
 inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"};
 
+// Showcase Mode (issues #69 and #85): the song plays itself for videos, each
+// preset with its own look - AMZ the notes alone; JS (V1) the hits and notes
+// per second where BOTPLAY goes, never fading; JS (V2) each side's under its
+// receptors, in its health bar colour, and both together in the middle;
+// HaxePixel's Version a row of boxes in the top-left corner.
 enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
 

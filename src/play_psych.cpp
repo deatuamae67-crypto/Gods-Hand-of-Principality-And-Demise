@@ -1547,7 +1547,9 @@ void PlayState::updateJsEngine(double dt) {
 
 void PlayState::drawNotices() {
     const double now = app().now;
+    // Showcase AMZ is the notes alone (issue #85): no credits or toasts, only what waits for OK.
     for (const Notice& n : notices_) {
+        if (showcase_ == kShowcaseAmz) break;
         const double age = now - n.t0;
         if (n.kind == 0) {  // credits: slides in from the left, waits, slides back
             const float w = std::max(360.0f, gfx::measure(FontId::Title, n.title, 34).x + 60);
@@ -1589,7 +1591,7 @@ void PlayState::drawNotices() {
 }
 
 void PlayState::drawBotEnergy() {
-    if (energyAlpha_ <= 0.01f) return;
+    if (energyAlpha_ <= 0.01f || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
     const float al = energyAlpha_;
     const float x = gameW_ - 60, y0 = 160, h = 400;
     const float fill = float(clampv(botEnergy_ / 2.0, 0.0, 1.0));

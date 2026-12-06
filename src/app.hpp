@@ -240,6 +240,9 @@ public:
     // Deaths on the song played last (Psych's "Blueballed" in the pause menu).
     int blueballed = 0;
     std::string blueballedSong;
+    // Where the FPS counter ended on the window last frame, in window pixels:
+    // 0 when it is off, and while a song is recorded (the video has none).
+    float fpsPanelBottom() const { return fpsPanelBottom_; }
 
 private:
     void frame();
@@ -280,6 +283,7 @@ private:
     void drawFpsPanel();
     double statsAt_ = -10, cpuAt_ = 0, cpuSecs_ = 0;
     float fpsPanelW_ = 0, fpsPanelH_ = 0;  // the FPS panel's size (it fits its lines)
+    float fpsPanelBottom_ = 0;             // fpsPanelBottom()
     RenderTexture2D fpsPanelRt_{};         // the panel's picture, drawn ten times a second
     double fpsPanelAt_ = -10;
     float fpsPanelScale_ = 0;

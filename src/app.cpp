@@ -932,6 +932,7 @@ void App::frame() {
 void App::drawFpsPanel() {
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
+    fpsPanelBottom_ = 0;
     if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
@@ -995,6 +996,7 @@ void App::drawFpsPanel() {
     // whatever size the texture was made at.
     const Texture2D& t = fpsPanelRt_.texture;
     DrawTexturePro(t, {0, float(t.height) - ph, pw, -ph}, {px, py, pw, ph}, {0, 0}, 0, WHITE);
+    if (!rec) fpsPanelBottom_ = py + ph;
 }
 
 // The panel's picture: its lines (wrapped to the screen), sized to fit them.
