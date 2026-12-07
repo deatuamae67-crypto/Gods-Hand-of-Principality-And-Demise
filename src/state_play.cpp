@@ -668,6 +668,7 @@ void PlayState::layoutStrums() {
             }
             st.defX = st.x;
             st.defY = st.y;
+            st.defScale = st.scaleX;
         }
     }
 }

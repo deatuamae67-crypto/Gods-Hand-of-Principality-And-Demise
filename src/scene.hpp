@@ -261,6 +261,7 @@ struct Strum {
     float x = 0, y = 0, alpha = 1, angle = 0, scaleX = 0.7f, scaleY = 0.7f, direction = 90;
     bool visible = true, downScroll = false;
     float defX = 0, defY = 0;
+    float defScale = 0.7f;  // its scale when nothing changed it (JS Engine's noteTweenScaleX/Y count from it)
     // A script's picture for it (Psych's texture, issue #79): images/<texture>.png; "" its side's.
     std::string texture;
     bool get(std::string_view field, Value& out) const;

@@ -119,8 +119,8 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `noteTweenAlpha(tag, note, value, duration, ease)` | A receptor's alpha (0-3 the opponent's, 4-7 yours). |
 | `noteTweenAngle(tag, note, value, duration, ease)` | A receptor's angle (0-3 the opponent's, 4-7 yours). |
 | `noteTweenDirection(tag, note, value, duration, ease)` | A receptor's direction (0-3 the opponent's, 4-7 yours). |
-| `noteTweenScaleX(tag, note, value, duration, ease)` | A receptor's scale.x (0-3 the opponent's, 4-7 yours). |
-| `noteTweenScaleY(tag, note, value, duration, ease)` | A receptor's scale.y (0-3 the opponent's, 4-7 yours). |
+| `noteTweenScaleX(tag, note, value, duration, ease)` | A receptor's width against its normal size, as JS Engine's: 1 is its own size, 1.2 a fifth bigger (scale.x goes to the value × 0.7). 0-3 the opponent's, 4-7 yours. |
+| `noteTweenScaleY(tag, note, value, duration, ease)` | A receptor's height against its normal size, as `noteTweenScaleX`. |
 | `noteTweenX(tag, note, value, duration, ease)` | A receptor's x (0-3 the opponent's, 4-7 yours). |
 | `noteTweenY(tag, note, value, duration, ease)` | A receptor's y (0-3 the opponent's, 4-7 yours). |
 | `runTimer(tag, time, loops)` | onTimerCompleted(tag, loopsDone, loopsLeft) after time seconds, loops times (0: forever). |

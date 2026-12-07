@@ -851,8 +851,21 @@ int l_noteTweenY(lua_State* L) { return noteTween(L, "y"); }
 int l_noteTweenAngle(lua_State* L) { return noteTween(L, "angle"); }
 int l_noteTweenAlpha(lua_State* L) { return noteTween(L, "alpha"); }
 int l_noteTweenDirection(lua_State* L) { return noteTween(L, "direction"); }
-int l_noteTweenScaleX(lua_State* L) { return noteTween(L, "scale.x"); }
-int l_noteTweenScaleY(lua_State* L) { return noteTween(L, "scale.y"); }
+// JS Engine's noteTweenScaleX/Y (issue #62): the value is a size against
+// the receptor's own (JS Engine tweens scale to value * 0.7, a receptor's
+// scale) - Hellbreaker Remake's bops go to 1.2 and back to 1, its size.
+int noteTweenScale(lua_State* L, const char* field) {
+    const std::string tag = tagArg(L, 1);
+    SC(L).cancelTween(tag);
+    const int n = int(SC(L).strums.size());
+    if (n == 0) return 0;
+    const int note = ((int(num(L, 2)) % n) + n) % n;
+    const double to = num(L, 3) * double(SC(L).strums[size_t(note)].defScale);
+    startFieldTween(L, tag, strumPath(L, note), field, to, num(L, 4, 1), str(L, 5, "linear"));
+    return 0;
+}
+int l_noteTweenScaleX(lua_State* L) { return noteTweenScale(L, "scale.x"); }
+int l_noteTweenScaleY(lua_State* L) { return noteTweenScale(L, "scale.y"); }
 
 int l_startTween(lua_State* L) {
     scene::Tween tw;

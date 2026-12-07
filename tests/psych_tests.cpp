@@ -510,6 +510,19 @@ void testLua() {
     host.call("onBeatHit");
     PCHECK(game.twists == 2);
 
+    // JS Engine's noteTweenScaleX/Y count from a receptor's own size, scale
+    // 0.7 (issue #62: Hellbreaker Remake's bops, 1.2 then back to 1).
+    PCHECK(host.loadString("bop.lua", R"LUA(
+        function onSectionHit()
+            noteTweenScaleX('bigX', 0, 1.2, 0.001, 'expoOut')
+            noteTweenScaleY('backY', 5, 1, 0.2, 'expoOut')
+        end)LUA"));
+    sc.strums[5].scaleY = 0.84f;
+    host.call("onSectionHit");
+    sc.update(0.5, 100, false);
+    // (Flixel's expoOut stops at 99.9% of the way.)
+    PCHECK(pnear(sc.strums[0].scaleX, 0.84f, 0.001f) && pnear(sc.strums[5].scaleY, 0.7f, 0.001f) && pnear(sc.strums[0].scaleY, 0.7f));
+
     // Warnings and errors say whether the script set luaDebugMode (Psych only
     // shows them on screen then; Options > DEBUG decides here).
     game.notices.clear();
