@@ -200,9 +200,6 @@ public:
             {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
              "with PulseForge's menu music) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
              {"PulseForge", "God's Hand"}},
-            {Row::Action, "  PulseForge music...", "In PulseForge's style the menus play PulseForge's menu tracks in a random order: "
-             "those of your PulseForge copy (its assets/menu folder; choose it, or drop it on this window; one beside the game is "
-             "found by itself), or the ones fetched from PulseForge's GitHub page."},
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
              "page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.",
              &s.pulseForgeDownload},
@@ -254,12 +251,8 @@ public:
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
-                                          "and Psych Engine show it). It needs the game's application on Discord: see Discord "
-                                          "application id below.",
+                                          "and Psych Engine show it).",
              &s.discord},
-            {Row::Action, "  Discord application id...", "Discord shows a game's status only through its application on Discord's "
-             "Developer Portal (discord.com/developers/applications): copy that application's Application ID, then press this to "
-             "paste it. Until one is built into the game, the status shows nothing without it."},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
                                    "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
                                    "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
@@ -341,37 +334,6 @@ public:
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
-            if (r.label == "  PulseForge music...") {
-                r.action = [this] { chooseForgeFolder(); };
-                r.value = [] {
-                    const App& a = app();
-                    if (a.forgeFetch.busy())  // being fetched (issue #64)
-                        return std::string(TextFormat(i18n::trf("fetching %d of %d"), a.forgeFetch.ready(), a.forgeFetch.total()));
-                    const size_t n = a.forgeTracks.size();
-                    return n == 0 ? std::string(i18n::tr("none")) : std::string(TextFormat(i18n::trf(n == 1 ? "%d track" : "%d tracks"), int(n)));
-                };
-            }
-            if (r.label == "  Discord application id...") {  // issue #81
-                r.action = [] {
-                    App& a = app();
-                    const char* clip = GetClipboardText();
-                    const std::string id = trim(clip ? clip : "");
-                    if (!discord::validAppId(id)) {
-                        a.notify("Copy the Application ID from Discord's Developer Portal first (a number of 17 to 20 digits)", 8.0);
-                        return;
-                    }
-                    a.settings.discordAppId = id;
-                    a.settings.discord = true;
-                    a.saveSettings();
-                    a.notify("Discord application id set", 4.0);
-                    sfxPlay(Sfx::Confirm);
-                };
-                r.value = [] {
-                    const App& a = app();
-                    if (!a.settings.discordAppId.empty()) return a.settings.discordAppId;
-                    return std::string(i18n::tr(*discord::kDefaultAppId ? "built in" : "none"));
-                };
-            }
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Note skin...") {
@@ -424,8 +386,7 @@ public:
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
             if (dropped.count > 0 && DirectoryExists(dropped.paths[0])) {
-                if (rows_[size_t(sel_)].label == "  PulseForge music...") setForgeFolder(dropped.paths[0]);
-                else setFolder(dropped.paths[0]);
+                setFolder(dropped.paths[0]);
             }
             UnloadDroppedFiles(dropped);
         }
@@ -829,35 +790,6 @@ private:
             a.settings.psychUi = false;
             a.psychReport = "No folder chosen (you can also drop the folder on this window)";
         }
-    }
-    // PulseForge's menu music: the copy chosen (desktop), or the folders
-    // looked in again (Android and iOS: pulseforge/ in the game's files,
-    // which the Files app reaches on iOS; neither picks a folder).
-    void chooseForgeFolder() {
-        App& a = app();
-        gOptionsSubScreen = false;
-        if (platform::kMobile) {
-            a.findForgeMusic();
-            a.chooseMenuMusic();
-            a.notify(a.forgeFetch.busy()       ? std::string(TextFormat(i18n::trf("Fetching PulseForge's music: %d of %d tracks"),
-                                                                        a.forgeFetch.ready(), a.forgeFetch.total()))
-                     : a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +
-                                                   platform::displayPath(platform::dataDir() + "pulseforge/")
-                                             : TextFormat(i18n::trf("%d tracks"), int(a.forgeTracks.size())),
-                     8.0);
-            return;
-        }
-        const std::string path = platform::pickFolder("Choose your PulseForge folder");
-        if (!path.empty()) setForgeFolder(path);
-    }
-    void setForgeFolder(const std::string& path) {
-        App& a = app();
-        a.settings.pulseForgeFolder = path;
-        a.findForgeMusic();
-        if (a.forgeTracks.empty()) a.notify("No menu music in that folder (PulseForge keeps it in assets/menu)", 6.0);
-        a.chooseMenuMusic();
-        a.saveSettings();
-        sfxPlay(Sfx::Confirm);
     }
     void setFolder(const std::string& path) {
         App& a = app();

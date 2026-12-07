@@ -801,8 +801,7 @@ void App::frame() {
     // Discord status, once a second: what the screen says it is.
     if (now - presenceAt_ >= 1.0 || now < presenceAt_) {
         presenceAt_ = now;
-        const std::string id = settings.discord ? (settings.discordAppId.empty() ? std::string(discord::kDefaultAppId) : settings.discordAppId)
-                                                : std::string();
+        const std::string id = settings.discord ? std::string(discord::kAppId) : std::string();
         if (id != presenceId_) {
             presenceId_ = id;
             discord::start(id);

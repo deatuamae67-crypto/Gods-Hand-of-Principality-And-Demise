@@ -16,23 +16,22 @@
 
 namespace gh::discord {
 
-// The application God's Hand shows as on Discord (its name, "God's Hand",
-// and its pictures: "icon"). Settings' discordAppId replaces it.
-extern const char* const kDefaultAppId;
+// The application God's Hand shows as on Discord (issue #81: the owner's,
+// made on Discord's Developer Portal; Discord shows its name, "Gods Hand").
+extern const char* const kAppId;
+// The picture beside the status: the game's icon in its GitHub repository.
+// Discord takes a picture's address as well as an uploaded asset's name.
+extern const char* const kIconUrl;
 
 struct Activity {
     std::string details, state;              // the two lines under the game's name
     int64_t startEpoch = 0, endEpoch = 0;    // seconds since 1970; 0: none ("elapsed" / "left")
-    std::string largeImage = "icon", largeText;
+    std::string largeImage = kIconUrl, largeText;
     bool operator==(const Activity& o) const {
         return details == o.details && state == o.state && startEpoch == o.startEpoch && endEpoch == o.endEpoch &&
                largeImage == o.largeImage && largeText == o.largeText;
     }
 };
-
-// An application id as Discord's Developer Portal gives it: a number of 17
-// to 20 digits (issue #81: pasted in Options until one is built in).
-bool validAppId(const std::string& id);
 
 // Starts (or restarts with another id) the presence; an empty id stops it.
 void start(const std::string& appId);

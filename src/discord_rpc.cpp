@@ -31,9 +31,11 @@
 
 namespace gh::discord {
 
-// No application yet: Options > Discord status says so. The owner's Discord
-// application id goes here (or in the settings file, discordAppId=...).
-const char* const kDefaultAppId = "";
+// The owner's application (issue #81). An application id is public: it only
+// names the application whose name and pictures Discord shows.
+const char* const kAppId = "1579560991270903880";
+const char* const kIconUrl =
+    "https://raw.githubusercontent.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/main/ios/icons/AppIcon1024.png";
 
 std::string jsonString(const std::string& s, size_t maxBytes) {
     // Discord takes 128 bytes a field: cut before that, on a whole UTF-8 character.
@@ -330,12 +332,5 @@ void stop() {
 }
 
 bool connected() { return g_connected; }
-
-bool validAppId(const std::string& id) {
-    if (id.size() < 17 || id.size() > 20) return false;
-    for (const char c : id)
-        if (c < '0' || c > '9') return false;
-    return true;
-}
 
 }  // namespace gh::discord

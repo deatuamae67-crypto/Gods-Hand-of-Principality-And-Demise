@@ -124,7 +124,7 @@ The score line grows a little on each note you hit, as in Psych.	Die Punktezeile
 Botplay text	Botplay-Text
 BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (oder REPLAY) auf dem Bildschirm, während das Spiel von selbst spielt.
 Discord status	Discord-Status
-What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). It needs the game's application on Discord: see Discord application id below.	Was du spielst, in deinem Discord-Profil, während Discord auf diesem Computer läuft (wie PulseForge und Psych Engine es zeigen). Dafür braucht es die Anwendung des Spiels auf Discord: siehe Discord-Anwendungs-ID weiter unten.
+What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it).	Was du spielst, in deinem Discord-Profil, während Discord auf diesem Computer läuft (wie PulseForge und Psych Engine es zeigen).
 WR mode	WR-Modus
 For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Für Weltrekordläufe: jedes Chart wird gespielt, als hätte es keine Notenmultiplikatoren und keinen komprimierten Spam - Change-Note-Multiplier-Events tun nichts, und eine Note, die mehr als eine wert ist (wie in iutks .bin, .raid und älteren .ghn, .ghc und .ghb), zählt einmal - und Spammbarere Eingaben sind aus. WR steht beim Wasserzeichen.
 Combo stacking	Combo stapeln
@@ -809,17 +809,8 @@ Static	Statisch
 Eccentric	Exzentrisch
 Menu style	Menüstil
 The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own.	Die Menüs, wenn es nicht die von Psych sind: die von PulseForge (seine indigofarbenen Felder, Schienen und 8x8-Buchstaben, mit der Menümusik von PulseForge) oder die von God's Hand.
-  PulseForge music...	  PulseForge-Musik...
-In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of your PulseForge copy (its assets/menu folder; choose it, or drop it on this window; one beside the game is found by itself), or the ones fetched from PulseForge's GitHub page.	Im Stil von PulseForge spielen die Menüs die Menütitel von PulseForge in zufälliger Reihenfolge: die deiner PulseForge-Kopie (ihr Ordner assets/menu; wähle ihn aus oder ziehe ihn auf dieses Fenster; eine Kopie neben dem Spiel wird von selbst gefunden) oder die von der GitHub-Seite von PulseForge geladenen.
   Download PulseForge music	  PulseForge-Musik herunterladen
 With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Ohne PulseForge-Kopie: Die Menütitel von PulseForge werden einmal von seiner GitHub-Seite in den Datenordner des Spiels geladen (etwa 46 MB). AUS: Stattdessen spielt die Musik von God's Hand.
-fetching %d of %d	lade %d von %d
-Fetching PulseForge's music: %d of %d tracks	Lade die Musik von PulseForge: %d von %d Titeln
-  Discord application id...	  Discord-Anwendungs-ID...
-Discord shows a game's status only through its application on Discord's Developer Portal (discord.com/developers/applications): copy that application's Application ID, then press this to paste it. Until one is built into the game, the status shows nothing without it.	Discord zeigt den Status eines Spiels nur über seine Anwendung im Developer Portal von Discord (discord.com/developers/applications): Kopiere die Application ID dieser Anwendung und drücke dann hier, um sie einzufügen. Solange keine ins Spiel eingebaut ist, zeigt der Status ohne sie nichts.
-Copy the Application ID from Discord's Developer Portal first (a number of 17 to 20 digits)	Kopiere zuerst die Application ID aus dem Developer Portal von Discord (eine Zahl mit 17 bis 20 Ziffern)
-Discord application id set	Discord-Anwendungs-ID gesetzt
-built in	eingebaut
 Player strums	Strums des Spielers
 Light up your receptors when you hit a note, as JS Engine's Light Player Strums.	Lässt deine Empfänger leuchten, wenn du eine Note triffst, wie Light Player Strums von JS Engine.
 Botplay strums	Botplay-Strums

@@ -170,7 +170,6 @@ struct Settings {
     // itself counts once.
     bool wrMode = false;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
-    std::string discordAppId;   // the Discord application to show as (empty: the game's own)
     std::string language = "auto";  // "auto": the device's; else "en", "pt", "es", "fr", "de", "it"
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
     bool opponentNotes = true;  // OFF: the opponent's receptors and notes are hidden
