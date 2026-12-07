@@ -345,12 +345,15 @@ void PlayState::update(double dt) {
         const int sec = chart_.sectionAt(songMs_);
         if (sec > lastSection_) onSection(sec);
     }
+    const bool holdOnce = a.settings.sustainAnim == 1;
     for (int side = 0; side < 2; ++side)
         for (int l = 0; l < chart_.keys; ++l)
             if (session_.isHolding(side, l)) {
                 // Psych hits a hold's pieces one step apart, each starting the
-                // receptor's animation over.
-                if (now - confirmAt_[side][l] >= chart_.stepMs(songMs_) / 1000.0 / rate_) strumConfirm(side, l);
+                // receptor's animation over; JS Engine's own style (Sustain
+                // animation: Once) keeps the first one lit to the end.
+                if (holdOnce) strumKeepLit(side, l);
+                else if (now - confirmAt_[side][l] >= chart_.stepMs(songMs_) / 1000.0 / rate_) strumConfirm(side, l);
                 CharacterState& c = charOf(side);
                 c.singUntil = std::max(c.singUntil, now + 0.12);
             }
@@ -474,6 +477,11 @@ void PlayState::draw() {
     }
 
     gfx::beginCanvas();
+    // HaxePixel's boxes (issue #96): over the whole picture, as the
+    // watermark - the HUD camera's fades, alpha, zoom and shaders, and
+    // whatever camOther covers the screen with, leave them be. Before the
+    // visualizer, which steps aside for them.
+    if (showcase_ == kShowcaseHaxePixel && !cutscene_) drawShowcaseBoxes();
     drawVisualizer();
     drawWatermark();
     drawShameWatermark();
@@ -902,6 +910,21 @@ void PlayState::strumConfirm(int side, int lane) {
         lit = std::max(lit, anim > 0 ? anim : 1.0 / 6.0);  // God's Hand's own look: its flash (confirmGlow)
     }
     confirmUntil_[side][lane] = now + lit;
+}
+
+// A held note's receptor stays lit without starting its hit over.
+void PlayState::strumKeepLit(int side, int lane) {
+    if (lane < 0 || lane >= kMaxKeys) return;
+    const double now = app().now;
+    if (side == 1 && heldCount_[lane] > 0 && !cfg_.botplay) {
+        confirmHeld_[lane] = true;
+        return;
+    }
+    if (now >= confirmUntil_[side][lane]) {  // not lit (a script or the start of the hold): lit as a hit
+        strumConfirm(side, lane);
+        return;
+    }
+    confirmUntil_[side][lane] = std::max(confirmUntil_[side][lane], now + chart_.stepMs(songMs_) * 1.25 / 1000.0 / rate_);
 }
 
 float PlayState::confirmGlow(int side, int lane, double* since) const {
@@ -1689,8 +1712,11 @@ void PlayState::drawLanes() {
         noteRaster_.flush();
         shEnter();
     };
-    // Psych's layers: every receptor, then the note splashes, then the notes.
-    for (int pass = 0; pass < 2; ++pass) {
+    // Psych's layers: every receptor, then the note splashes, then the notes;
+    // with Holds under receptors (issue #91) the held notes' trails first.
+    const bool holdsUnder = s.holdsUnder;
+    psychUi().holdAlpha = s.holdsOpaque ? 1.0f : 0.6f;
+    for (int pass = holdsUnder ? -1 : 0; pass < 2; ++pass) {
         if (pass == 1) drawSplashes();
         for (int side = 0; side < 2; ++side) {
             if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
@@ -1715,7 +1741,7 @@ void PlayState::drawLanes() {
                     keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size});
                     double since = 0;
                     float conf = confirmGlow(side, lane, &since);
-                    if (side == 0 && !s.opponentStrums) conf = 0;
+                    if (side == 0 ? !s.opponentStrums : !(cfg_.botplay ? s.botStrums : s.playerStrums)) conf = 0;
                     const bool pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
                     const int sstate = conf > 0.01f ? 2 : pressed ? 1 : 0;
                     // Lit in the hit note's preset colour; pressed in the lane's
@@ -1756,7 +1782,7 @@ void PlayState::drawLanes() {
                 }
                 const float dirSign = st.downScroll ? -1.0f : 1.0f;
                 const std::vector<LaneNote>& v = session_.lane(side, lane);
-                if (pass == 1 && !v.empty()) {
+                if (pass != 0 && !v.empty()) {
                     cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
                     curDir = dir;
                     beginLane(dir);
@@ -1771,7 +1797,7 @@ void PlayState::drawLanes() {
                         return it == noteVis_.end() ? nullptr : &it->second;
                     };
                     const float offY = (gfx::H + size) * 0.5f;
-                    for (auto it = lo; it != hi; ++it) {
+                    for (auto it = lo; (pass == -1 || !holdsUnder) && it != hi; ++it) {
                         const LaneNote& n = *it;
                         if (n.len <= 0) continue;
                         if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
@@ -1830,6 +1856,7 @@ void PlayState::drawLanes() {
                     // A lane showing mines is drawn whole on the GPU (mines are
                     // drawn there), so notes over and under them keep their order.
                     bool laneCpu = cpuNotes && !rotated && st.angle == 0.0f;
+                    if (pass == -1) hi = lo;  // the trails alone this time
                     for (auto it = lo; laneCpu && it != hi; ++it)
                         if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
                     const float minGap = noteGap_;
@@ -2004,7 +2031,8 @@ bool PlayState::showcaseHides(const char* n) const {
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2",
                         "comboGroup"});
         case kShowcaseJsV1: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
-        case kShowcaseJsV2: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseJsV2:
+        case kShowcaseJsV2White: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseHaxePixel:
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         default: return false;
@@ -2031,9 +2059,10 @@ std::string PlayState::showcaseBotText() const {
 // always there - wider counts get smaller letters to fit between the
 // receptors - or under (over) yours when receptors are in the middle
 // (middlescroll). With note multipliers, each block's "NM:" line goes under
-// it (over it in downscroll).
-// HaxePixel's Version: a row of dark boxes along the top of the screen, in
-// downscroll too - the left character's notes per second against its most,
+// it (over it in downscroll). JS (V2 White Text): all of it in white.
+// HaxePixel's Version (drawShowcaseBoxes, over the whole picture, not
+// here): a row of dark boxes along the top of the screen, in downscroll
+// too - the left character's notes per second against its most,
 // its hits, all hits, the right character's hits and its notes per second
 // against its most - in pixel letters, grouped with dots; the note
 // multipliers in boxes under the hits, as wide as them. Centred, or after
@@ -2046,8 +2075,7 @@ void PlayState::drawShowcase() {
     const Settings& s = app().settings;
     const PsychUi& ui = psychUi();
     const bool vcr = ui.active() && ui.font();
-    if (showcase_ == kShowcaseJsV2) drawShowcaseSides();
-    if (showcase_ == kShowcaseHaxePixel) drawShowcaseBoxes();
+    if (showcase_ == kShowcaseJsV2 || showcase_ == kShowcaseJsV2White) drawShowcaseSides();
     if (greenScreen_ && showcase_ != kShowcaseAmz) {
         const Count& mine = session_.judged();
         // Options > Note totals (issue #70): "/ the chart's total" after each count, or not.
@@ -2136,7 +2164,11 @@ void PlayState::drawShowcaseSides() {
     }
     // The side's own colour: the left part of the health bar is the left
     // character's (the player's when playing as the opponent).
-    auto colourOf = [&](int side) { return (side == 1) == playerLeft_ ? leftColor_ : rightColor_; };
+    // JS (V2 White Text) (issue #98): white on both sides.
+    auto colourOf = [&](int side) {
+        if (showcase_ == kShowcaseJsV2White) return WHITE;
+        return (side == 1) == playerLeft_ ? leftColor_ : rightColor_;
+    };
     // A block's lines: its hits and its notes per second against its most,
     // and "NM:" under them (over them in downscroll) with note multipliers.
     const bool nm = showcaseNm();

@@ -30,9 +30,11 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Go
 // preset with its own look - AMZ the notes alone; JS (V1) the hits and notes
 // per second where BOTPLAY goes, never fading; JS (V2) each side's under its
 // receptors, in its health bar colour, and both together in the middle;
-// HaxePixel's Version a row of boxes in the top-left corner.
-enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
-inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
+// HaxePixel's Version a row of boxes along the top, over the whole picture
+// as the watermark (issue #96); JS (V2 White Text) JS (V2) in white (issue
+// #98) - last, so the numbers saved before it stay the same presets.
+enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseJsV2White, kShowcaseCount };
+inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version", "JS (V2 White Text)"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -78,7 +80,7 @@ struct Settings {
     int renderSize = 0;       // 0 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160
     int renderFps = 60;
     int renderEncoder = 7;    // renderEncoders(); 7: Auto (the graphics card's encoder when it works, else x264)
-    int renderBitrate = 20;   // Mbps
+    int renderBitrate = 20;   // Mbps; 0 lossless (issue #94)
     bool renderAudio = true;
     bool extraKeys = true;     // OFF: every chart has 4 keys, like Psych and JS Engine
     int noteCounter = 1;       // HUD note counter: 0 off, 1 your side, 2 both sides
@@ -129,6 +131,19 @@ struct Settings {
     // song's tempo, as Psych), 1 Full-Anim (the whole hit animation, however
     // fast the song).
     int strumLitStyle = 0;
+    // Your receptors lighting up on your hits and on the bot's (issue #93,
+    // JS Engine's "Light Player Strums" and "Light Botplay Strums").
+    bool playerStrums = true;
+    bool botStrums = true;
+    // Held notes (issue #99): 0 the singer's pose and the receptor's hit
+    // start over at each step of the hold, as Psych (JS Engine's "Old
+    // Sustain Note Style"); 1 they play once and stay until the note ends,
+    // as JS Engine.
+    int sustainAnim = 0;
+    // Held notes' trails (issue #91): whole instead of Psych's 60%, and
+    // under the receptors (the receptor drawn over its hold).
+    bool holdsOpaque = false;
+    bool holdsUnder = false;
     std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
     // PulseForge's menu music fetched from its GitHub repository when no copy
     // has it (issue #64; about 46 MB, once, into the data folder's pulseforge/).

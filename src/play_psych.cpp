@@ -776,7 +776,17 @@ void PlayState::psychHoldRefresh() {
             if (ch && !(n.flags & kFlagNoAnim)) {
                 std::string anim = singAnim(side, l, n.flags);
                 if ((n.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, l, 0);
-                ch->sing(anim);
+                if (app().settings.sustainAnim == 1) {
+                    ch->holdTimer = 0;  // JS Engine: the note's pose stays, not started over
+                } else {
+                    // Psych: each piece starts the pose over, or plays the
+                    // character's "-hold" pose once (Psych 1.0).
+                    const std::string hold = anim + "-hold";
+                    const bool hasHold = !ch->builtin && ch->hasAnim(hold);
+                    const std::string cur = ch->builtin ? ch->lastAnim : ch->curAnimName();
+                    if (hasHold && (cur == hold || cur == hold + "-loop")) ch->holdTimer = 0;
+                    else ch->sing(hasHold ? hold : anim);
+                }
             }
             crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";

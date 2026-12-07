@@ -15,7 +15,9 @@
 // The chart follows every change; PLAY CHART plays it, SAVE writes it beside
 // the song's charts as the difficulty "Sniff <difficulty>" - Psych's JSON
 // (what SNIFF makes), .ghc or .ghn - and EDIT opens it in the chart editor.
-// No watermark: it is the song's chart as SNIFF would make it.
+// No watermark: it is the song's chart as SNIFF would make it. COUNT (C)
+// counts the chosen FL Studio file's notes as FL Studio plays its playlist
+// (flp_count.hpp, issue #97), on its own thread, and shows the report.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -38,6 +40,7 @@
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "editor_ui.hpp"
+#include "flp_count.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "gfx.hpp"
@@ -77,6 +80,13 @@ void hints(const char* s) {
     if (app().touchMode) return;
     DrawRectangleRec({0, gfx::H - 26, gfx::W, 26}, Color{0, 0, 0, 170});
     gfx::text(FontId::Ui, s, gfx::W / 2, gfx::H - 23, 16, Color{220, 214, 235, 255}, Align::Center);
+}
+
+// The first n bytes of s, not cutting a letter of another alphabet in two.
+std::string headOf(const std::string& s, size_t n) {
+    n = std::min(n, s.size());
+    while (n > 0 && n < s.size() && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return s.substr(0, n);
 }
 
 bool startsWithI(std::string_view s, std::string_view p) { return s.size() >= p.size() && equalsI(s.substr(0, p.size()), p); }
@@ -159,8 +169,10 @@ public:
     SniffStudio(std::string songId, std::string diff) : songId_(std::move(songId)), diff_(plainDiff(std::move(diff))) {}
     ~SniffStudio() override {
         stop_ = true;
+        countStop_ = true;
         if (loader_.joinable()) loader_.join();
         if (generator_.joinable()) generator_.join();
+        if (counter_.joinable()) counter_.join();
         app().mixer.stop();
         app().mixer.clear();
     }
@@ -224,6 +236,7 @@ public:
         pollPick();
         if (loader_.joinable() && !loading_.load()) loader_.join();
         if (generator_.joinable() && !generating_.load()) takeResult();
+        if (counter_.joinable() && !counting_.load()) counter_.join();
         if (dirty_ && !loading_.load()) {
             if (generating_.load()) {
                 if (streaming_) stop_ = true;  // a long reading: again with the change
@@ -235,6 +248,15 @@ public:
         if (a.autoRun.studioSave && !studioSaved_ && !chart_.notes.empty() && !generating_.load() && !dirty_) {
             studioSaved_ = true;
             save();
+        }
+        if (countShown_) {  // the count's report: it takes the keys until closed
+            countKeys();
+            return;
+        }
+        // --studio-count: counts the first file's notes once it is read (screenshots).
+        if (a.autoRun.studioCount && !studioCounted_ && !loading_.load() && !sources_.empty()) {
+            studioCounted_ = true;
+            startCount();
         }
         if (in.back()) {
             stop_ = true;
@@ -260,6 +282,7 @@ public:
         if (in.pressed(KEY_O)) format_ = (format_ + 1) % 3;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
+        if (in.pressed(KEY_C)) startCount();
         bool follow = false;  // the rack shows the row the keys chose (the wheel scrolls it freely)
         if (in.arrowUp()) sel_ = std::max(0, sel_ - 1), follow = true;
         if (in.arrowDown()) sel_ = std::max(0, std::min(int(rows.size()) - 1, sel_ + 1)), follow = true;
@@ -284,24 +307,36 @@ public:
         gfx::beginCanvas();
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{24, 22, 30, 255});
         std::lock_guard<std::mutex> lk(mtx_);
+        const bool click = ui_.click;
+        if (countShown_) ui_.click = false;  // the screen under the report takes no clicks
         drawTop();
         drawRack();
         drawPlaylist();
         drawChartLane();
         drawBottom();
+        ui_.click = click;
         if (loading_.load()) {
             DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.6f));
             gfx::text(FontId::Title, "Reading the song's sounds and FL Studio files...", gfx::W / 2, gfx::H / 2 - 20, 28, kIvory, Align::Center, 2.0f);
         }
-        hints("UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   "
-              "E edit   ESC back");
+        if (countShown_) {
+            drawCount();
+            hints("UP/DOWN scroll   C, ENTER or ESC close");
+        } else {
+            hints("UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   "
+                  "E edit   C count   ESC back");
+        }
         gfx::endCanvas();
     }
 
     TouchLayout touchLayout() const override {
         TouchLayout t;
+        if (countShown_) {  // the arrows scroll the report
+            t.keys = {{"CLOSE", KEY_C}};
+            return t;
+        }
         t.pad = false;
-        t.keys = {{"PLAY CHART", KEY_ENTER}, {"SAVE", KEY_S}, {"EDIT", KEY_E}, {"LISTEN", KEY_SPACE}, {"BACK", KEY_ESCAPE}};
+        t.keys = {{"PLAY CHART", KEY_ENTER}, {"SAVE", KEY_S}, {"EDIT", KEY_E}, {"LISTEN", KEY_SPACE}, {"COUNT", KEY_C}, {"BACK", KEY_ESCAPE}};
         return t;
     }
 
@@ -1007,6 +1042,151 @@ private:
         app().change(makeChartEditor(savedSong_, savedLabel_));
     }
 
+    // ------------------------------------------------------------- count --
+    // The chosen FL Studio file's notes, as FL Studio plays its playlist
+    // (issue #97): counted on a thread of their own, the report shown over the screen.
+    void startCount() {
+        if (counting_.load()) {
+            countShown_ = true;
+            return;
+        }
+        const int src = selectedSource();
+        if (src < 0) {
+            status_ = "Nothing to count: add an FL Studio project (F).";
+            return;
+        }
+        const SniffSource& s = sources_[size_t(src)];
+        if (s.midi) {
+            status_ = "COUNT reads FL Studio projects: a MIDI file's notes are in its channels' counts.";
+            return;
+        }
+        if (counter_.joinable()) counter_.join();
+        const std::string path = s.path, name = s.name;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            countLines_.clear();
+            countName_ = name;
+        }
+        countScroll_ = 0;
+        countShown_ = true;
+        countStop_ = false;
+        countProgress_ = 0;
+        counting_ = true;
+        sfxPlay(Sfx::Confirm);
+        counter_ = std::thread([this, path, name] {
+            FlpCountResult r;
+            std::string err;
+            FlpCountOptions o;
+            o.stop = &countStop_;
+            const bool ok = flpCountNotes(path, r, err, o, [this](double p) { countProgress_ = p; });
+            std::vector<std::string> lines = ok ? flpCountReport(r, name) : std::vector<std::string>{name + ": " + std::string(i18n::tr(err))};
+            std::lock_guard<std::mutex> lk(mtx_);
+            countFirstPattern_ = lines.size() - (ok ? r.patterns.size() : 0);
+            countLines_ = std::move(lines);
+            countWrapped_.clear();
+            countKinds_.clear();
+            counting_ = false;
+        });
+    }
+    static constexpr int kCountRows = 22;  // report lines shown at once
+    void countKeys() {
+        Input& in = app().input;
+        int rows = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            rows = int(countWrapped_.size());
+        }
+        if (in.arrowUp()) --countScroll_;
+        if (in.arrowDown()) ++countScroll_;
+        if (in.pressed(KEY_PAGE_UP)) countScroll_ -= kCountRows - 1;
+        if (in.pressed(KEY_PAGE_DOWN)) countScroll_ += kCountRows - 1;
+        if (in.pressed(KEY_HOME)) countScroll_ = 0;
+        if (in.pressed(KEY_END)) countScroll_ = rows;
+        countScroll_ -= int(ui_.wheel) * 3;
+        countScroll_ = std::clamp(countScroll_, 0, std::max(0, rows - kCountRows));
+        if (in.back() || in.pressed(KEY_C) || in.enter()) closeCount();
+    }
+    void closeCount() {
+        if (counting_.load()) countStop_ = true;  // closed while counting: stopped
+        countShown_ = false;
+        sfxPlay(Sfx::Cancel);
+    }
+    // The report, each line wrapped to the panel's width (made again when it changes).
+    void wrapCount(float width) {
+        if (!countWrapped_.empty() || countLines_.empty()) return;
+        const i18n::Untranslated asIs;  // the report is in the game's language already
+        for (size_t k = 0; k < countLines_.size(); ++k) {
+            std::string rest = countLines_[k];
+            const uint8_t kind = k == 0 ? 0 : k >= countFirstPattern_ ? 2 : 1;
+            bool first = true;
+            while (!rest.empty()) {
+                const std::string lead = first ? "" : "    ";
+                size_t fit = rest.size();
+                while (fit > 1 && gfx::measure(FontId::Ui, lead + headOf(rest, fit), 16).x > width) {
+                    const size_t sp = rest.rfind(' ', fit - 1);
+                    fit = sp != std::string::npos && sp > 0 ? sp : fit - 1;
+                }
+                fit = headOf(rest, fit).size();
+                if (fit == 0)  // one letter at least
+                    for (fit = 1; fit < rest.size() && (static_cast<unsigned char>(rest[fit]) & 0xC0) == 0x80;) ++fit;
+                countWrapped_.push_back(lead + rest.substr(0, fit));
+                countKinds_.push_back(kind);
+                rest = trim(rest.substr(fit));
+                first = false;
+            }
+        }
+    }
+    void drawCount() {
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.72f));
+        const Rectangle p{50, 30, gfx::W - 100, gfx::H - 86};
+        DrawRectangleRec(p, Color{32, 30, 42, 252});
+        DrawRectangleLinesEx(p, 2, kGold);
+        gfx::text(FontId::Title, "NOTE COUNT", p.x + 18, p.y + 10, 26, kGold, Align::Left, 2.0f);
+        gfx::text(FontId::Ui, "as FL Studio plays the playlist - after twiddlefinger4734's FLPBM Counter", p.x + p.width - 18, p.y + 18, 14,
+                  fade(kIvory, 0.55f), Align::Right);
+        const float top = p.y + 52, lineH = 21;
+        if (counting_.load()) {
+            const double v = std::clamp(countProgress_.load(), 0.0, 1.0);
+            gfx::text(FontId::Ui, TextFormat(i18n::trf("Counting %s: %d%%"), countName_.c_str(), int(v * 100)), p.x + p.width / 2, top + 150, 20,
+                      kIvory, Align::Center);
+            const Rectangle bar{p.x + 80, top + 186, p.width - 160, 10};
+            DrawRectangleRec(bar, fade(BLACK, 0.6f));
+            DrawRectangleRec({bar.x, bar.y, bar.width * float(v), bar.height}, kGold);
+            gfx::text(FontId::Ui, "A project of gigabytes takes a little while: closing it stops the count.", p.x + p.width / 2, top + 210, 15,
+                      fade(kIvory, 0.6f), Align::Center);
+        } else {
+            wrapCount(p.width - 60);
+            const int rows = int(countWrapped_.size());
+            countScroll_ = std::clamp(countScroll_, 0, std::max(0, rows - kCountRows));
+            for (int i = 0; i < kCountRows && countScroll_ + i < rows; ++i) {
+                const size_t at = size_t(countScroll_ + i);
+                const uint8_t kind = at < countKinds_.size() ? countKinds_[at] : 1;  // the file, a total, a pattern
+                const i18n::Untranslated asIs;  // already in the game's language
+                gfx::text(FontId::Ui, countWrapped_[at], p.x + 22, top + float(i) * lineH, 16,
+                          kind == 0 ? kGold : kind == 2 ? fade(kIvory, 0.75f) : kIvory);
+            }
+            if (rows > kCountRows) {  // where the view is
+                const float h = kCountRows * lineH, th = std::max(20.0f, h * float(kCountRows) / float(rows));
+                const float ty = top + (h - th) * float(countScroll_) / float(rows - kCountRows);
+                DrawRectangleRec({p.x + p.width - 14, top, 6, h}, fade(BLACK, 0.5f));
+                DrawRectangleRec({p.x + p.width - 14, ty, 6, th}, fade(kGold, 0.8f));
+            }
+        }
+        const float by = p.y + p.height - 46;
+        if (button({p.x + p.width - 168, by, 150, 34}, counting_.load() ? "STOP (C)" : "CLOSE (C)")) later([this] { closeCount(); });
+        if (!counting_.load() && !countLines_.empty() && !platform::touchFirst() &&
+            button({p.x + p.width - 326, by, 150, 34}, "COPY"))
+            later([this] {
+                std::string all;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    for (const std::string& l : countLines_) all += l + "\n";
+                }
+                SetClipboardText(all.c_str());
+                status_ = "The count's report is on the clipboard.";
+            });
+    }
+
     // -------------------------------------------------------------- draw --
     bool button(Rectangle r, const std::string& label, bool enabled = true, bool on = false, Color fill = {0, 0, 0, 0}) {
         if (!enabled || loading_.load()) {
@@ -1312,6 +1492,9 @@ private:
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;
+        const int src = selectedSource();
+        if (button({x, kBottomY, 108, 38}, "COUNT (C)", src >= 0 && !sources_[size_t(src)].midi)) later([this] { startCount(); });
+        x += 114;
         if (sources_.size() > 1) {
             if (button({x, kBottomY, 196, 38}, kLayoutNames[layout_])) later([this] { changeLayout(); });
             x += 202;
@@ -1319,7 +1502,9 @@ private:
         std::string s = generating_.load() ? (streaming_ ? std::string(TextFormat(i18n::trf("Reading the project: %d%%"), int(progress_.load() * 100)))
                                                          : std::string(i18n::tr("Making the chart...")))
                                            : status_;
-        if (s.size() > 96) s = s.substr(0, 94) + "..";
+        if (counting_.load() && !countShown_)
+            s = TextFormat(i18n::trf("Counting %s: %d%%"), countName_.c_str(), int(std::clamp(countProgress_.load(), 0.0, 1.0) * 100));
+        while (s.size() > 4 && gfx::measure(FontId::Ui, s, 15).x > gfx::W - x - 14) s = headOf(s, s.size() - 4) + "..";
         const bool bad = s.rfind("No chart", 0) == 0 || s.rfind("Not saved", 0) == 0 || s.rfind("Cannot", 0) == 0;
         gfx::text(FontId::Ui, s, x + 4, kBottomY + 11, 15, bad ? kBad : kIvory);
     }
@@ -1337,7 +1522,7 @@ private:
     SniffInfo info_;
     Result result_;
     std::string status_, savedSong_, savedLabel_;
-    bool dirty_ = false, savedFresh_ = false, studioSaved_ = false, streaming_ = false;
+    bool dirty_ = false, savedFresh_ = false, studioSaved_ = false, studioCounted_ = false, streaming_ = false;
     double viewMs_ = -500, msPerPx_ = 20, playMs_ = 0;
     std::map<const void*, std::pair<uint32_t, uint32_t>> pitchRange_;
     Ui ui_;
@@ -1346,6 +1531,16 @@ private:
     std::thread loader_, generator_;
     std::atomic<bool> loading_{false}, generating_{false}, stop_{false};
     std::atomic<double> progress_{0};
+    // The note count (issue #97): its thread, and the report (under mtx_).
+    std::thread counter_;
+    std::atomic<bool> counting_{false}, countStop_{false};
+    std::atomic<double> countProgress_{0};
+    std::vector<std::string> countLines_, countWrapped_;
+    std::vector<uint8_t> countKinds_;  // each wrapped line's: 0 the file, 1 a total, 2 a pattern
+    size_t countFirstPattern_ = 0;     // the report's first pattern line
+    std::string countName_;
+    bool countShown_ = false;
+    int countScroll_ = 0;
 };
 
 }  // namespace

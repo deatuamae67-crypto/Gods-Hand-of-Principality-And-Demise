@@ -240,12 +240,19 @@ bool AndroidEncoder::start(const std::string& path, int width, int height, int f
         d.release();
         return false;
     }
-    // The pixel layouts every Android encoder takes: NV12, else I420.
-    if (d.configureVideo(kColorSemiPlanar, bitrateMbps)) {
-        d.semiPlanar = true;
-    } else if (d.configureVideo(kColorPlanar, bitrateMbps)) {
-        d.semiPlanar = false;
-    } else {
+    // The pixel layouts every Android encoder takes: NV12, else I420. Lossless
+    // (0, issue #94): phones' encoders have none, so the most they take.
+    bool configured = false;
+    for (const int mbps : bitrateMbps > 0 ? std::vector<int>{bitrateMbps} : std::vector<int>{150, 80, 40}) {
+        if (d.configureVideo(kColorSemiPlanar, mbps)) {
+            d.semiPlanar = configured = true;
+        } else if (d.configureVideo(kColorPlanar, mbps)) {
+            d.semiPlanar = false;
+            configured = true;
+        }
+        if (configured) break;
+    }
+    if (!configured) {
         err = "this device cannot encode " + std::to_string(d.w) + "x" + std::to_string(d.h) + " video (try a smaller video size)";
         d.release();
         return false;

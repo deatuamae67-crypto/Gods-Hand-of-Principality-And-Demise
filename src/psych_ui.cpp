@@ -714,7 +714,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
     const bool down = y1 > y0;
     const float len = std::fabs(y1 - y0);
     const float capStart = down ? y1 - std::min(eh, len) : y1 + std::min(eh, len);
-    const Color tint = tintOf(alpha * 0.6f, rgb, tmplOf(skin));
+    const Color tint = tintOf(alpha * holdAlpha, rgb, tmplOf(skin));
     if (!cap) {
         // A piece of a hold: the body alone, from the middle of the piece's
         // picture (its top and bottom rows, filtered with the atlas around

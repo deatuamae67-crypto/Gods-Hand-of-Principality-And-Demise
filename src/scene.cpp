@@ -674,37 +674,14 @@ void Character::playAnim(const std::string& n, bool force, bool rev, int startFr
 
 void Character::sing(const std::string& anim) {
     holdTimer = 0;
-    if (builtin) {
-        playAnim(anim, true);
-        return;
-    }
-    const Anim* a = curAnim();
-    const double frameSec = 1.0 / std::max(1.0, a ? a->fps : 24.0);
-    const double since = now - lastAnimAt;
-    const bool singing = lastAnim.rfind("sing", 0) == 0 && !specialAnim;
-    if (singing && anim == lastAnim && !finished && since < 2 * frameSec) {
-        pendingSing.clear();  // the same pose: let it play on
-        return;
-    }
-    if (singing && anim != lastAnim && since < frameSec) {
-        pendingSing = anim;  // another direction too soon: after this frame
-        return;
-    }
-    pendingSing.clear();
+    // Every note starts the pose over, as Psych and JS Engine do (issue #92:
+    // spam shows as spam). The same pose twice in one frame is one start.
+    if (!builtin && anim == lastAnim && now == lastAnimAt && !specialAnim) return;
     playAnim(anim, true);
 }
 
 void Character::updateChar(double dt, double stepMs, bool playerHolding) {
     now += dt;
-    if (!pendingSing.empty()) {
-        const Anim* a = curAnim();
-        if (specialAnim || lastAnim.rfind("sing", 0) != 0) pendingSing.clear();  // a script or an event took over
-        else if (now - lastAnimAt >= 1.0 / std::max(1.0, a ? a->fps : 24.0)) {
-            playAnim(pendingSing, true);
-            pendingSing.clear();
-            holdTimer = 0;
-        }
-    }
     const std::string an = builtin ? lastAnim : curAnimName();
     const bool animDone = builtin ? (now - lastAnimAt > 0.4) : finished;
     if (heyTimer > 0) {

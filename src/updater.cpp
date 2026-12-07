@@ -96,7 +96,9 @@ std::string assetName() {
 #if defined(__ANDROID__)
     return "GodsHand-android.apk";
 #elif defined(_WIN32) && defined(GH_WINDOWS_LEGACY)
-    return "GodsHand-windows-vista-7-x86.zip";
+    return "GodsHand-windows-vista-x86.zip";  // 2.6.0 and before: windows-vista-7-x86 (the release keeps that name too)
+#elif defined(_WIN32) && defined(GH_WINDOWS_7)
+    return "GodsHand-windows-7-x64.zip";
 #elif defined(_WIN64) && (defined(_M_ARM64) || defined(__aarch64__))
     return "GodsHand-windows-arm64.zip";
 #elif defined(_WIN64)

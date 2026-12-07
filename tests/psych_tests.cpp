@@ -280,9 +280,9 @@ void testSceneModel() {
     PCHECK(pnear(c.offsetX, 12));
     c.updateChar(0.5, 100, false);  // 0.5 s > 100 ms * 0.0011 * 4: back to dancing
     PCHECK(c.curAnimName().rfind("dance", 0) == 0);
-    // Fast songs and spam (issue #36): a note's pose is not started over at
-    // every note (its frames play), another direction waits for the frame to
-    // end, and at 1000 BPM the pose stays 0.2 s (Psych's would be 0.066 s).
+    // Spam (issue #92): every note starts its pose over, as Psych and JS
+    // Engine do (the same pose twice in one frame is one start); at 1000 BPM
+    // the pose stays 0.2 s (issue #36: Psych's would be 0.066 s).
     {
         scene::Character k;
         k.setGraphic(fakeAtlas(4, 100, 100));
@@ -300,18 +300,17 @@ void testSceneModel() {
             k.updateChar(dt, 15.0, false);  // 1000 BPM
         };
         k.sing("singLEFT");
-        for (int i = 0; i < 6; ++i) {  // a note every 10 ms
-            tick(0.01);
-            k.sing("singLEFT");
-        }
+        tick(0.06);
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 1);  // it moved on
-        tick(0.03);
-        k.sing("singLEFT");  // two frames shown: it starts over
+        k.sing("singLEFT");  // the next note: from the start
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
-        k.sing("singRIGHT");  // at once: after this frame
-        PCHECK(k.curAnimName() == "singLEFT" && k.pendingSing == "singRIGHT");
-        tick(0.05);
-        PCHECK(k.curAnimName() == "singRIGHT" && k.pendingSing.empty());
+        tick(0.06);
+        k.sing("singRIGHT");  // another direction: at once
+        PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0);
+        tick(0.06);
+        k.sing("singRIGHT");
+        k.sing("singRIGHT");  // twice in one frame: still one start
+        PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0 && k.holdTimer == 0);
         tick(0.1);
         PCHECK(k.curAnimName() == "singRIGHT");  // 0.1 s: still singing
         tick(0.15);

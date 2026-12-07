@@ -7,6 +7,7 @@
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
 #include "count_charts.hpp"
+#include "flp_count.hpp"
 #include "json_merge.hpp"
 #include "performance.hpp"
 #include "scene_draw.hpp"
@@ -364,6 +365,10 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--list-songs")) listSongs = true;
         else if (!std::strcmp(a, "--check-charts")) checkCharts = true;
         else if (!std::strcmp(a, "--check-scripts")) checkScriptsDir = next();
+        else if (!std::strcmp(a, "--count-flp")) countFlp = next();
+        else if (!std::strcmp(a, "--with-muted")) countWithMuted = true;  // --count-flp: muted clips counted too
+        else if (!std::strcmp(a, "--sha256")) countSha = true;            // --count-flp: the file's SHA-256 too
+        else if (!std::strcmp(a, "--no-patterns")) countPatterns = false; // --count-flp: no line per pattern
         else if (!std::strcmp(a, "--convert")) {
             convertIn = next();
             convertOut = next();
@@ -390,6 +395,7 @@ int App::run(int argc, char** argv) {
             autoRun.sniffSong = next();
         } else if (!std::strcmp(a, "--train-autochart")) trainCli = true;
         else if (!std::strcmp(a, "--studio-save")) autoRun.studioSave = true;
+        else if (!std::strcmp(a, "--studio-count")) autoRun.studioCount = true;
         else if (!std::strcmp(a, "--make-icon")) makeIconDir = next();
         else if (!std::strcmp(a, "--update")) updateCli = true;  // looks for an update now, without the window
         else if (!std::strcmp(a, "--update-from")) updateApi = next();  // another server than GitHub's API (tests)
@@ -400,6 +406,21 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
+    if (!countFlp.empty()) {  // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]
+        FlpCountOptions o;
+        o.skipMuted = !countWithMuted;
+        o.sha256 = countSha;
+        FlpCountResult r;
+        std::string err;
+        if (!flpCountNotes(countFlp, r, err, o)) {
+            std::fprintf(stderr, "%s: %s\n", countFlp.c_str(), err.c_str());
+            return 1;
+        }
+        std::string name = countFlp;
+        if (const size_t slash = name.find_last_of("/\\"); slash != std::string::npos) name = name.substr(slash + 1);
+        for (const std::string& line : flpCountReport(r, name, countPatterns)) std::printf("%s\n", line.c_str());
+        return 0;
+    }
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {

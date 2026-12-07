@@ -133,6 +133,10 @@ public:
     double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
+    // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]: the
+    // notes an FL Studio project plays (issue #97), without the window.
+    std::string countFlp;
+    bool countWithMuted = false, countSha = false, countPatterns = true;
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
     std::string maxNotesTotal;           // --notes <total>: its notes (2^65,536 - 1 unless given; digits or 2^N-1, 10^100...)
     MaxNotesSpec maxNotes;
@@ -178,6 +182,7 @@ public:
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
         std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)
         bool studioSave = false;  // --studio-save: it saves the first chart it makes
+        bool studioCount = false;  // --studio-count: it counts the first file's notes (COUNT)
         // --press "2.5:enter,3:right": keys pressed at those seconds (screenshots of what they open).
         std::vector<std::pair<double, int>> presses;
         size_t pressIndex = 0;

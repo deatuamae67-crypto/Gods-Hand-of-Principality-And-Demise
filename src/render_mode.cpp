@@ -144,6 +144,25 @@ std::vector<std::string> renderVideoArgs(const RenderOptions& o, const std::stri
     std::vector<std::string> a = {"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
                                   std::to_string(o.width) + "x" + std::to_string(o.height), "-r", std::to_string(o.fps), "-i", "-",
                                   "-vf", "vflip"};
+    if (o.bitrateMbps <= 0) {
+        // Lossless (issue #94): every pixel as drawn, in RGB (no colour
+        // conversion or halved colour), by the processor's encoder of the
+        // chosen format - graphics cards' encoders have no reliable lossless.
+        switch (o.encoder) {
+            case 1:
+            case 4:
+                a.insert(a.end(), {"-c:v", "libx265", "-preset", "fast", "-x265-params", "lossless=1:log-level=error", "-pix_fmt",
+                                   "gbrp", "-tag:v", "hvc1"});
+                break;
+            case 2:
+                a.insert(a.end(), {"-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+                                   "-pix_fmt", "gbrp"});
+                break;
+            default: a.insert(a.end(), {"-c:v", "libx264rgb", "-preset", "veryfast", "-qp", "0", "-pix_fmt", "bgr0"}); break;
+        }
+        a.push_back(out);
+        return a;
+    }
     switch (o.encoder) {
         case 1: a.insert(a.end(), {"-c:v", "libx265", "-preset", "fast", "-b:v", br, "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}); break;
         case 2:
@@ -168,7 +187,9 @@ std::vector<std::string> renderMuxArgs(const RenderOptions& o, const std::string
     const bool webm = o.encoder == 2;
     std::vector<std::string> a = {"-hide_banner", "-loglevel", "error", "-y", "-i", video, "-i", wav, "-map", "0:v", "-map", "1:a",
                                   "-c:v", "copy"};
-    if (webm) a.insert(a.end(), {"-c:a", "libopus", "-b:a", "160k"});
+    const bool lossless = o.bitrateMbps <= 0;  // the sound too: Apple Lossless (a WebM holds only Opus)
+    if (webm) a.insert(a.end(), {"-c:a", "libopus", "-b:a", lossless ? "320k" : "160k"});
+    else if (lossless) a.insert(a.end(), {"-c:a", "alac", "-movflags", "+faststart"});
     else a.insert(a.end(), {"-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"});
     a.insert(a.end(), {"-shortest", out});
     return a;

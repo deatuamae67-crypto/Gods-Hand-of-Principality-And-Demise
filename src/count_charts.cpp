@@ -379,7 +379,7 @@ void metaChart(const json::Document& d, const json::Value& r, Chart& out) {
             const json::Value& s = d.at(*se, i);
             out.sections.push_back({json::Document::num(d.get(s, "timeMs"), 0), json::Document::boolean(d.get(s, "mustHit"), true),
                                     json::Document::boolean(d.get(s, "gf"), false), json::Document::boolean(d.get(s, "alt"), false),
-                                    json::Document::num(d.get(s, "beats"), 4), json::Document::num(d.get(s, "bpm"), 0)});
+                                    json::Document::num(d.get(s, "beats"), 4), json::Document::num(d.get(s, "bpm"), 0), {}});
         }
 }
 
@@ -1501,7 +1501,7 @@ bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err) {
         }
     // Bars of four beats, every one the player's.
     const double bar = 4 * 60000.0 / spec.bpm;
-    for (double t = 0; t <= to; t += bar) out.sections.push_back({t, true, false, false, 4, spec.bpm});
+    for (double t = 0; t <= to; t += bar) out.sections.push_back({t, true, false, false, 4, spec.bpm, {}});
     out.focus.push_back({0, 1});
     out.rawNoteCount = cells;
     out.finalize(spec.bpm);

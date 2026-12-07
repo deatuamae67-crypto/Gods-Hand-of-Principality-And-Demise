@@ -109,10 +109,18 @@ public:
             {Row::Bool, "Show timing (ms)", "Shows how early or late each hit was.", &s.showTimings},
             {Row::Bool, "Opponent notes", "OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.", &s.opponentNotes},
             {Row::Bool, "Opponent strums", "Light up the opponent's receptors when they sing.", &s.opponentStrums},
+            {Row::Bool, "Player strums", "Light up your receptors when you hit a note, as JS Engine's Light Player Strums.",
+             &s.playerStrums},
+            {Row::Bool, "Botplay strums", "Light up your receptors when the bot hits a note, as JS Engine's Light Botplay Strums.",
+             &s.botStrums},
             {Row::Choice, "Strum light up style", "How receptors light up when the opponent or the bot hits a note, as JS "
              "Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows "
              "only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.", nullptr,
              nullptr, 0, 0, 0, &s.strumLitStyle, {0, 1}, {"BPM-Based", "Full-Anim"}},
+            {Row::Choice, "Sustain animation", "How the singer and the receptor move while a note is held. Every step: the pose "
+             "and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: "
+             "they play once and stay until the note ends, as JS Engine.", nullptr, nullptr, 0, 0, 0, &s.sustainAnim, {0, 1},
+             {"Every step", "Once"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
              "the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
@@ -210,9 +218,10 @@ public:
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
              "notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits "
              "and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; "
-             "HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right "
-             "side's hits, its notes per second). Scores are not saved.", nullptr, nullptr, 0, 0, 0,
-             &s.showcase, {0, 1, 2, 3, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"}},
+             "JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes "
+             "per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the "
+             "watermark: fades and HUD zooms leave it be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 3, 5, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
              "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
@@ -265,6 +274,9 @@ public:
             {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
              "pictures of your Psych copy and of every installed mod."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
+            {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
+             "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
             {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "
              "Psych's, not those of Note colors... - and no note color preset.", &s.noteColorsOn},
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
@@ -292,8 +304,11 @@ public:
              "else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.", nullptr, nullptr, 0, 0, 0,
              &s.renderEncoder, {7, 0, 1, 2, 3, 4, 5, 6},
              {"Auto", "H.264 (x264)", "H.265 (x265)", "VP9 (WebM)", "H.264 NVIDIA", "H.265 NVIDIA", "H.264 AMD", "H.264 Intel"}},
-            {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more.", nullptr, nullptr, 0,
-             0, 0, &s.renderBitrate, {5, 10, 20, 40, 80}, {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps"}},
+            {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every "
+             "frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and "
+             "YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.",
+             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 0},
+             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "Lossless"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
             {Row::Header, "AUDIO", ""},
             {Row::Number, "Master volume", "", nullptr, &s.masterVol, 0, 1, 0.05f},
@@ -1454,6 +1469,7 @@ public:
     }
     void draw() override {
         App& a = app();
+        psychUi().holdAlpha = a.settings.holdsOpaque ? 1.0f : 0.6f;
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
         const bool forge = pf::on();

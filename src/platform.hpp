@@ -35,7 +35,9 @@ constexpr const char* kName =
 #elif defined(GH_IOS)
     "iOS";
 #elif defined(_WIN32) && defined(GH_WINDOWS_LEGACY)
-    "Windows Legacy";  // the Vista/7 and OpenGL 2.1 build
+    "Windows Vista";  // the 32-bit, OpenGL 2.1 build (Vista and later)
+#elif defined(_WIN32) && defined(GH_WINDOWS_7)
+    "Windows 7";  // the 64-bit build for Windows 7 (issue #100)
 #elif defined(_WIN32)
     "Windows";
 #elif defined(__APPLE__)

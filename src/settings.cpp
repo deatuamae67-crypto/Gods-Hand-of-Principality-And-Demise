@@ -76,7 +76,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "renderSize") renderSize = clampv(int(d), 0, 3);
         else if (k == "renderFps") renderFps = clampv(int(d), 1, 1000);
         else if (k == "renderEncoder") renderEncoder = clampv(int(d), 0, 7);
-        else if (k == "renderBitrate") renderBitrate = clampv(int(d), 1, 500);
+        else if (k == "renderBitrate") renderBitrate = clampv(int(d), 0, 500);
         else if (k == "renderAudio") renderAudio = b;
         else if (k == "extraKeys") extraKeys = b;
         else if (k == "noteCounter") noteCounter = clampv(int(d), 0, 2);
@@ -101,6 +101,11 @@ bool Settings::load(const std::string& path) {
         else if (k == "noteColorsOn") noteColorsOn = d != 0;
         else if (k == "rainbowTime") rainbowTime = std::isfinite(d) ? clampv(float(d), 0.0f, 100.0f) : 5.0f;
         else if (k == "strumLitStyle") strumLitStyle = clampv(int(d), 0, 1);
+        else if (k == "playerStrums") playerStrums = b;
+        else if (k == "botStrums") botStrums = b;
+        else if (k == "sustainAnim") sustainAnim = clampv(int(d), 0, 1);
+        else if (k == "holdsOpaque") holdsOpaque = b;
+        else if (k == "holdsUnder") holdsUnder = b;
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
         else if (k == "pulseForgeDownload") pulseForgeDownload = b;
         else if (k == "hitPopups") hitPopups = b;
@@ -255,7 +260,7 @@ bool Settings::save(const std::string& path) const {
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
       << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
-      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
+      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nplayerStrums=" << playerStrums << "\nbotStrums=" << botStrums << "\nsustainAnim=" << sustainAnim << "\nholdsOpaque=" << holdsOpaque << "\nholdsUnder=" << holdsUnder << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
       << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
       << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin
       << "\ndoubleGhost=" << doubleGhost << "\ndoubleGhostZoom=" << doubleGhostZoom << "\ncrossFadeMode=" << crossFadeMode

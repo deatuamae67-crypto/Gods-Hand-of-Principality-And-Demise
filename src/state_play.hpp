@@ -339,6 +339,7 @@ private:
     // direction's own.
     uint32_t confirmColor_[2][kMaxKeys] = {};
     void strumConfirm(int side, int lane);
+    void strumKeepLit(int side, int lane);
     void strumHit(int side, int lane, double noteMs, uint8_t flags);  // a note hit: lit in its colour
     // The preset's colour for a note of this song (notecolor::of; flags: the
     // note's, kFlagGF for Girlfriend's), kOwn with Normal.

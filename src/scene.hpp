@@ -216,7 +216,6 @@ public:
     // starts over only after two frames of it, and a new direction comes at
     // most once a frame (the latest one waits for its turn).
     void sing(const std::string& anim);
-    std::string pendingSing;
     // JS Engine's Double Note Ghosts (issue #74): the row (a 48th of a beat)
     // of the chord it sang last, so it takes a chord's first pose once
     // (Character.mostRecentRow).

@@ -26,6 +26,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "flp_count.hpp"
 #include "sniff.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
@@ -692,6 +693,157 @@ std::string makeFlpTwoPatterns() {
 
 // A whole FL Studio project as one chart (issue #36's song): every note of
 // every channel, through every clip of the playlist, counted.
+// The FL Studio note counter (issue #97): a project whose playlist has a
+// muted clip, a clip stacked on another, one starting under another of its
+// pattern, a window from the middle of its pattern, a clip past its
+// pattern's last bar, an audio clip and a pattern with no notes; a second
+// arrangement; stacked copies of a note.
+struct FlpCountClip {
+    uint32_t pos, len;
+    uint16_t item;  // 20480 + the pattern (20480 or less: audio)
+    int32_t start;  // -1: from the pattern's start
+    bool muted;
+};
+std::string makeFlpCount(int current, bool playlists, bool emptyList = false) {
+    std::string ev;
+    auto le = [](uint32_t v, int n) {
+        std::string r;
+        for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+        return r;
+    };
+    auto word = [&](uint8_t id, uint16_t v) { ev += char(id) + le(v, 2); };
+    auto array = [&](uint8_t id, const std::string& data) {
+        ev += char(id);
+        size_t n = data.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += data;
+    };
+    auto utf16 = [](const std::string& a) {
+        std::string w;
+        for (char c : a) { w += c; w += char(0); }
+        return w + std::string(2, '\0');
+    };
+    auto notes = [&](std::initializer_list<std::array<uint32_t, 4>> v) {  // tick, channel, key, length
+        std::string d;
+        for (const auto& n : v) {
+            std::string r(24, '\0');
+            r.replace(0, 4, le(n[0], 4));
+            r.replace(6, 2, le(n[1], 2));
+            r.replace(8, 4, le(n[3], 4));
+            r.replace(12, 2, le(n[2], 2));
+            r[21] = char(100);
+            d += r;
+        }
+        return d;
+    };
+    auto clips = [&](std::initializer_list<FlpCountClip> v) {
+        std::string d;
+        for (const FlpCountClip& c : v) {
+            std::string r(88, '\0');
+            r.replace(0, 4, le(c.pos, 4));
+            r.replace(4, 2, le(20480, 2));
+            r.replace(6, 2, le(c.item, 2));
+            r.replace(8, 4, le(c.len, 4));
+            r.replace(18, 2, le(c.muted ? 0x2040 : 0x40, 2));
+            r.replace(24, 4, le(uint32_t(c.start), 4));
+            d += r;
+        }
+        return d;
+    };
+    array(0xC7, "26.1.3.5570");
+    ev += char(0xAC) + le(7, 4) + char(4) + std::string("\1\2\3\4", 4);  // FL Studio 25+: a dword, then 4 bytes
+    word(0x41, 1);
+    array(0xC1, utf16("Lead"));
+    array(0xE0, notes({{0, 0, 60, 24}, {0, 0, 60, 24}, {0, 0, 64, 24}, {96, 0, 60, 24}}));  // a stacked copy at 0
+    array(0xE0, notes({{192, 0, 62, 24}, {288, 0, 60, 24}}));  // the same pattern's notes in a second event
+    word(0x41, 2);
+    array(0xE0, notes({{0, 1, 50, 24}, {96, 1, 52, 24}}));
+    if (playlists) {
+        word(0x63, 0);
+        array(0xF1, utf16("Arrangement"));
+        array(0xE9, emptyList ? std::string() : clips({{0, 384, 20481, -1, false},     // plays all six notes
+                                                       {0, 384, 20481, -1, false},     // stacked on it: nothing
+                                                       {192, 384, 20481, 0, false},    // starts under the first: from 384
+                                                       {1000, 96, 20481, 96, false},   // ticks 96-192 of the pattern
+                                                       {2000, 384, 20481, -1, true},   // muted
+                                                       {0, 384, 20483, -1, false},     // pattern 3: no notes
+                                                       {500, 384, 20480, -1, false},   // an audio clip
+                                                       {3000, 800, 20481, -1, false}}));  // past the pattern's last bar
+        word(0x63, 1);
+        array(0xE9, clips({{0, 384, 20482, -1, false}}));
+        word(0x64, uint16_t(current));  // FL Studio saves the open arrangement last
+    }
+    return "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+}
+
+void testFlpCount() {
+    i18n::setLanguage("en", "", "");  // the report in English
+    const fs::path base = fs::temp_directory_path() / "gh_flp_count";
+    fs::remove_all(base);
+    put(base / "song.flp", makeFlpCount(0, true));
+    put(base / "second.flp", makeFlpCount(1, true));
+    put(base / "patterns.flp", makeFlpCount(0, false));
+    put(base / "empty.flp", makeFlpCount(0, true, true));
+    std::string err;
+    FlpCountResult r;
+    std::vector<double> progress;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, {}, [&](double v) { progress.push_back(v); }));
+    SCHECK(r.version == "26.1.3.5570" && r.ppq == 96 && r.noteRecords == 8 && r.playlist && r.arrangements == 2 && r.arrangement == 0);
+    SCHECK(r.clipRecord == 88 && r.clips == 7 && r.muted == 1 && r.silent == 1 && r.cut == 1 && r.longer == 1 && r.otherClips == 1);
+    // Played: the first clip's 6, the cut one's 2 (ticks 192 and 288), the
+    // window's 1, the long one's 6; unique, each clip less the copy it takes.
+    SCHECK(r.played == Count(15) && r.uniquePlayed == Count(13) && r.everyClip == Count(31));
+    SCHECK(r.bars == 10);  // to tick 3800, the long clip's end
+    SCHECK(r.unused == std::vector<int>{2} && r.emptyPlayed == std::vector<int>{3});
+    SCHECK(r.patterns.size() == 3 && r.patterns[0].number == 1 && r.patterns[0].name == "Lead" && r.patterns[0].notes == 6 &&
+           r.patterns[0].unique == 5 && r.patterns[0].clips == 6 && r.patterns[1].clips == 0 && r.patterns[2].notes == 0);
+    SCHECK(!progress.empty() && progress.back() == 1.0 && std::is_sorted(progress.begin(), progress.end()));
+    const std::vector<std::string> lines = flpCountReport(r, "song.flp");
+    auto has = [&](const std::string& t) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(t) != std::string::npos; });
+    };
+    SCHECK(has("Notes FL Studio plays: 15") && has("Unique notes: 13 (2 stacked copies") && has("Muted clips: 1 (left out") &&
+           has("1 play nothing, 1 play only past it") && has(": 31") && has("never play: 2") && has("with no notes: 3") &&
+           has("Length: 10 bars") && has("Pattern 1 \"Lead\": 6 notes (5 unique), 6 clips, 1 muted, 1 silent, 1 cut - plays 15 (13 unique)"));
+    // Muted clips counted when asked: the muted one plays its 6 notes (5 unique).
+    FlpCountOptions withMuted;
+    withMuted.skipMuted = false;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, withMuted) && r.played == Count(21) && r.uniquePlayed == Count(18) &&
+           r.everyClip == Count(31) && r.muted == 1);
+    // The second arrangement open: pattern 2 plays, pattern 1 does not.
+    SCHECK(flpCountNotes(str(base / "second.flp"), r, err) && r.arrangement == 1 && r.clips == 1 && r.played == Count(2) &&
+           r.unused == std::vector<int>{1} && r.emptyPlayed.empty() && r.bars == 1);
+    // No playlist (or an empty one): each pattern once, one after another.
+    for (const char* f : {"patterns.flp", "empty.flp"}) {
+        SCHECK(flpCountNotes(str(base / f), r, err) && !r.playlist && r.played == Count(8) && r.uniquePlayed == Count(7) &&
+               r.everyClip == Count(8) && r.bars == 2 && r.unused.empty());
+        const std::vector<std::string> once = flpCountReport(r, f, false);
+        SCHECK(std::find(once.begin(), once.end(), "No playlist: each pattern counted once, one after another") != once.end() &&
+               std::find(once.begin(), once.end(), "Notes: 8") != once.end() && once.back().rfind("Counted in ", 0) == 0);
+    }
+    // The SHA-256 too, when asked; a file cut short, not an FL project, or stopped: refused.
+    FlpCountOptions sha;
+    sha.sha256 = true;
+    std::string hex;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, sha) && sha256File(str(base / "song.flp"), hex) && r.sha256 == hex);
+    const std::string whole = makeFlpCount(0, true);
+    put(base / "cut.flp", whole.substr(0, whole.size() - 40));
+    SCHECK(!flpCountNotes(str(base / "cut.flp"), r, err) && err == "an FL Studio project cut short");
+    put(base / "nope.flp", "MThd not an FL project");
+    SCHECK(!flpCountNotes(str(base / "nope.flp"), r, err) && err == "not an FL Studio project");
+    SCHECK(!flpCountNotes(str(base / "missing.flp"), r, err));
+    std::atomic<bool> stop{true};
+    FlpCountOptions stopped;
+    stopped.stop = &stop;
+    SCHECK(!flpCountNotes(str(base / "song.flp"), r, err, stopped) && err == "stopped");
+    fs::remove_all(base);
+}
+
 void testFlpWholeSong() {
     // Where a clip starts in its pattern: whole ticks from FL Studio 20,
     // -1 for none; a float before.
@@ -2503,6 +2655,11 @@ void testPulseForgeStyle() {
         s.crossFadeLimitBf = 3;
         s.crossFadeLimitOpp = 7;
         s.pulseForgeDownload = false;  // issue #64
+        s.playerStrums = false;  // issue #93
+        s.botStrums = false;
+        s.sustainAnim = 1;  // issue #99
+        s.holdsOpaque = s.holdsUnder = true;  // issue #91
+        s.renderBitrate = 0;  // issue #94: lossless
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
@@ -2521,6 +2678,17 @@ void testPulseForgeStyle() {
         SCHECK((Count(uint64_t(4341004)) + Count(uint64_t(4282588))).shown(80, '.') == "8.623.592");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
         SCHECK(!r.pulseForgeDownload && Settings().pulseForgeDownload);
+        SCHECK(!r.playerStrums && !r.botStrums && r.sustainAnim == 1);
+        SCHECK(Settings().playerStrums && Settings().botStrums && Settings().sustainAnim == 0);
+        SCHECK(r.holdsOpaque && r.holdsUnder && !Settings().holdsOpaque && !Settings().holdsUnder);
+        SCHECK(r.renderBitrate == 0 && Settings().renderBitrate == 20);
+        // JS (V2 White Text) (issue #98) after the presets saved before it, which keep their numbers.
+        SCHECK(kShowcaseHaxePixel == 4 && kShowcaseJsV2White == 5 && kShowcaseCount == 6);
+        SCHECK(std::string(kShowcaseNames[kShowcaseJsV2White]) == "JS (V2 White Text)" &&
+               std::string(kShowcaseNames[kShowcaseHaxePixel]) == "HaxePixel's Version");
+        s.showcase = kShowcaseJsV2White;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseJsV2White);
     }
 #endif
     // Every character of the language tables has a letter.
@@ -3157,6 +3325,7 @@ void runScanTests() {
     testSniffScreen();
     testFlpSong();
     testFlpWholeSong();
+    testFlpCount();
     testLzmaAndThreadripper();
     testLanguages();
     testPulseForgeStyle();

@@ -733,6 +733,18 @@ private:
         notes_.insert(at, n);
     }
 
+    // Each column's hold trails as runs (issue #95): overlapping holds joined
+    // into one, so a column full of holds draws one trail and only the runs
+    // in view are looked at, however long the longest hold.
+    std::vector<std::vector<std::pair<double, double>>> holdRuns_;
+    // The runs of column `col` that reach into [from, to].
+    template <class F>
+    void forHoldRuns(int col, double from, double to, F f) const {
+        if (col < 0 || size_t(col) >= holdRuns_.size()) return;
+        const std::vector<std::pair<double, double>>& r = holdRuns_[size_t(col)];
+        auto it = std::lower_bound(r.begin(), r.end(), from, [](const std::pair<double, double>& x, double v) { return x.second < v; });
+        for (; it != r.end() && it->first <= to; ++it) f(it->first, it->second);
+    }
     // What the info panel shows, counted again only after a change (a chart
     // of millions of notes is not walked every frame).
     struct Stats {
@@ -744,11 +756,18 @@ private:
     const Stats& stats() {
         if (notes_.size() != statsSize_ || statsDirty_) {
             Stats st;
+            for (std::vector<std::pair<double, double>>& r : holdRuns_) r.clear();
             for (size_t i = 0; i < notes_.size(); ++i) {
                 const EdNote& n = notes_[i];
                 addStackTo(n, st.total);
                 if (n.sel && st.selected++ == 0) st.firstSel = i;
                 st.maxLen = std::max(st.maxLen, n.len);
+                if (n.len > 0 && n.col < 2 * kMaxKeys) {  // notes_ go by time: each column's runs too
+                    if (holdRuns_.size() <= n.col) holdRuns_.resize(size_t(n.col) + 1);
+                    std::vector<std::pair<double, double>>& r = holdRuns_[n.col];
+                    if (!r.empty() && n.t < r.back().second) r.back().second = std::max(r.back().second, n.t + n.len);
+                    else r.push_back({n.t, n.t + n.len});
+                }
             }
             stats_ = st;
             statsSize_ = notes_.size();
@@ -1833,18 +1852,16 @@ private:
         float lastY[2 * kMaxKeys];
         std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         clipLanes(true);
-        if (st.maxLen > 0) {
-            auto it = std::lower_bound(notes_.begin(), notes_.end(), tTop - st.maxLen, byTime);
-            for (; it != notes_.end() && it->t <= tBot; ++it) {
-                const EdNote& n = *it;
-                if (n.len <= 0 || n.t + n.len < tTop || n.col < c0 || n.col >= c1) continue;
-                const int lane = n.col % keys_;
-                const int dir = gfx::laneDir(keys_, lane);
-                const float cx = x0 + (n.col + 0.5f) * lw;
-                const float y = ly + float((n.t - cur_) * pp), yEnd = ly + float((n.t + n.len - cur_) * pp);
-                gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, y, yEnd, lw * 0.32f, 0.85f, true);
+        if (st.maxLen > 0)
+            for (int col = c0; col < c1; ++col) {
+                const int dir = gfx::laneDir(keys_, col % keys_);
+                const float cx = x0 + (col + 0.5f) * lw;
+                forHoldRuns(col, tTop, tBot, [&](double a, double b) {
+                    const float y = ly + float((a - cur_) * pp), yEnd = ly + float((b - cur_) * pp);
+                    gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, std::max(y, -40.0f), std::min(yEnd, gfx::H + 40.0f),
+                                     lw * 0.32f, 0.85f, yEnd < gfx::H + 40);
+                });
             }
-        }
         // A note is ~lw tall: one every few pixels per column looks the same
         // as one per pixel, at a fraction of the drawing.
         const float rowPx = std::max(1.0f, lw * 0.08f);
@@ -2061,7 +2078,6 @@ private:
         const double pp = 0.45 * speed_ * (lw / 112.0) * 1.6;  // pixels per ms, as Psych scales it
         const float sign = down ? -1.0f : 1.0f;
         const double ahead = (down ? recY - box.y : box.y + box.height - recY) / pp;
-        const double behind = (down ? box.y + box.height - recY : recY - box.y) / pp;
         const Vector2 o = gfx::canvasOrigin();
         const float cs = gfx::canvasScale();
         BeginScissorMode(int(o.x + box.x * cs), int(o.y + box.y * cs), int(box.width * cs), int(box.height * cs));
@@ -2070,18 +2086,24 @@ private:
         float lastY[2 * kMaxKeys];
         std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         const Stats& st = stats();
-        auto r = notesIn(cur_ - behind - st.maxLen, cur_ + ahead);
+        if (st.maxLen > 0)  // the holds still to play, as runs (issue #95)
+            for (int col = 0; col < cols; ++col) {
+                const int dir = gfx::laneDir(keys_, col % keys_);
+                const float cx = x0 + (col + 0.5f) * lw;
+                forHoldRuns(col, cur_, cur_ + ahead, [&](double a, double b) {
+                    if (b <= cur_) return;
+                    const float y0 = a < cur_ ? recY : recY + sign * float((a - cur_) * pp);
+                    const float yEnd = recY + sign * float((std::min(b, cur_ + ahead + 200.0) - cur_) * pp);
+                    gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, y0, yEnd, lw * 0.3f, 0.8f, b <= cur_ + ahead + 200.0);
+                });
+            }
+        auto r = notesIn(cur_ - 1, cur_ + ahead);
         for (auto it = r.first; it != r.second; ++it) {
             const EdNote& n = *it;
             if (n.col >= 2 * kMaxKeys) continue;
             const float y = recY + sign * float((n.t - cur_) * pp);
             const float cx = x0 + (n.col + 0.5f) * lw;
             const int dir = gfx::laneDir(keys_, n.col % keys_);
-            if (n.len > 0) {
-                const float yEnd = recY + sign * float((n.t + n.len - cur_) * pp);
-                const float y0 = n.t < cur_ ? recY : y;
-                if (n.t + n.len > cur_) gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, y0, yEnd, lw * 0.3f, 0.8f, true);
-            }
             if (n.t < cur_ - 1 || std::fabs(y - lastY[n.col]) < 2.0f) continue;  // played already / same pixel row
             lastY[n.col] = y;
             VisNote v;

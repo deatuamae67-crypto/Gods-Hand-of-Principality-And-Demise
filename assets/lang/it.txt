@@ -157,7 +157,7 @@ Video frame rate	Frame al secondo del video
 Video encoder	Codificatore video
 Auto: the graphics card's own encoder when this computer has one that works (much faster), else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.	Auto: il codificatore della scheda grafica quando questo computer ne ha uno che funziona (molto più veloce), altrimenti x264. x264 e x265 usano il processore; quelli di NVIDIA, AMD e Intel la scheda grafica.
 Video bitrate	Bitrate del video
-Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more.	Più alto è più nitido e più grande. I chart di spam si muovono molto: 20 Mbps o più.
+Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.	Più alto è più nitido e più grande. I chart di spam si muovono molto: 20 Mbps o più. Senza perdita: ogni fotogramma esattamente come disegnato e il suono in Apple Lossless, dal processore (file molte volte più grandi; VLC, mpv e YouTube li accettano, alcuni lettori ed editor no). Android non ha un codificatore senza perdita: il suo più nitido al suo posto.
 Video audio	Audio del video
 The song (instrumental and voices) in the video.	La canzone (strumentale e voci) nel video.
 Master volume	Volume generale
@@ -724,7 +724,7 @@ Reading the project: %d%%	Lettura del progetto: %d%%
 Making the chart...	Creazione del chart...
 No FL Studio project or MIDI file beside this song: add one (F).	Nessun progetto di FL Studio o file MIDI accanto a questa canzone: aggiungine uno (F).
 Reading the song's sounds and FL Studio files...	Lettura dei suoni della canzone e dei file di FL Studio...
-UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   ESC back	SU/GIÙ canale   SINISTRA/DESTRA ruolo   X alt   P pattern   D difficoltà   F aggiungi file   SPAZIO ascolta   INVIO gioca   S salva   E modifica   ESC torna
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   ESC back	SU/GIÙ canale   SINISTRA/DESTRA ruolo   X alt   P pattern   D difficoltà   F aggiungi file   SPAZIO ascolta   INVIO gioca   S salva   E modifica   C conta   ESC torna
 A project this big is read whole: the whole song.	Un progetto così grande si legge intero: tutta la canzone.
 BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Cambio di BPM aggiunto all'inizio di una sezione: la rotella sopra lo cambia, un clic destro lo toglie.
 %s is too big to read with other files: add it alone.	%s è troppo grande per leggerlo con altri file: aggiungilo da solo.
@@ -790,7 +790,7 @@ Opponent health drain   	Drenaggio di vita dell'avversario
 Health drain level   %.1f	Livello del drenaggio di vita   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Drenaggio di vita: ogni nota che l'avversario colpisce ti toglie un po' di vita (per il livello)
 Showcase mode	Modalità showcase
-The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second). Scores are not saved.	La canzone si suona da sola, per i video, come lo Showcase Mode di JS Engine: AMZ mostra solo le note; JS (V1) le note colpite e le note al secondo di entrambi i lati al posto del BOTPLAY, senza lampeggiare; JS (V2) le note colpite e le note al secondo di ogni lato sotto i suoi ricettori, nel colore della sua parte della barra della vita, e quelle dei due lati insieme al centro; la Versione di HaxePixel una fila di riquadri in alto (le note al secondo del lato sinistro, le sue note colpite, tutte le note colpite, quelle del lato destro, le sue note al secondo). I punteggi non vengono salvati.
+The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the watermark: fades and HUD zooms leave it be. Scores are not saved.	La canzone si suona da sola, per i video, come lo Showcase Mode di JS Engine: AMZ mostra solo le note; JS (V1) le note colpite e le note al secondo di entrambi i lati al posto del BOTPLAY, senza lampeggiare; JS (V2) le note colpite e le note al secondo di ogni lato sotto i suoi ricettori, nel colore della sua parte della barra della vita, e quelle dei due lati insieme al centro; JS (V2 Testo Bianco) lo stesso, tutto in bianco; la Versione di HaxePixel una fila di riquadri in alto (le note al secondo del lato sinistro, le sue note colpite, tutte le note colpite, quelle del lato destro, le sue note al secondo), sopra tutta l'immagine come la filigrana: le dissolvenze e gli zoom dell'HUD non la toccano. I punteggi non vengono salvati.
   Showcase green screen	  Green screen dello showcase
 In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	In modalità showcase: un green screen al posto dello scenario e dei personaggi, con le note colpite, le note al secondo e l'accelerazione del video a sinistra (non con AMZ: solo le note), come lo showcase di JS Engine con Characters and BG disattivato - per scontornare le note su un video.
 HaxePixel's Version	Versione di HaxePixel
@@ -823,3 +823,70 @@ Discord shows a game's status only through its application on Discord's Develope
 Copy the Application ID from Discord's Developer Portal first (a number of 17 to 20 digits)	Copia prima l'Application ID dal Developer Portal di Discord (un numero da 17 a 20 cifre)
 Discord application id set	Id dell'applicazione Discord impostato
 built in	incluso
+Player strums	Strum del giocatore
+Light up your receptors when you hit a note, as JS Engine's Light Player Strums.	Illumina i tuoi ricettori quando colpisci una nota, come il Light Player Strums di JS Engine.
+Botplay strums	Strum del botplay
+Light up your receptors when the bot hits a note, as JS Engine's Light Botplay Strums.	Illumina i tuoi ricettori quando il bot colpisce una nota, come il Light Botplay Strums di JS Engine.
+Sustain animation	Animazione delle note lunghe
+How the singer and the receptor move while a note is held. Every step: the pose and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: they play once and stay until the note ends, as JS Engine.	Come si muovono il cantante e il ricettore mentre una nota è tenuta. A ogni step: la posa e il colpo del ricettore ricominciano a ogni step della nota, come in Psych (l'Old Sustain Note Style di JS Engine). Una volta: si riproducono una volta e restano finché la nota non finisce, come in JS Engine.
+Every step	A ogni step
+Once	Una volta
+JS (V2 White Text)	JS (V2 Testo Bianco)
+Full opacity holds	Note lunghe opache
+Held notes' trails drawn whole instead of Psych's 60%.	Le scie delle note lunghe disegnate per intero invece del 60% di Psych.
+Holds under receptors	Note lunghe sotto i ricettori
+Held notes' trails go under the receptors, which are drawn over them (hold overlap) instead of Psych's trails over the receptors.	Le scie delle note lunghe passano sotto i ricettori, disegnati sopra di esse (hold overlap), invece delle scie di Psych sopra i ricettori.
+Lossless	Senza perdita
+UP/DOWN scroll   C, ENTER or ESC close	SU/GIÙ scorri   C, INVIO o ESC chiudi
+CLOSE	CHIUDI
+COUNT	CONTA
+Nothing to count: add an FL Studio project (F).	Niente da contare: aggiungi un progetto di FL Studio (F).
+COUNT reads FL Studio projects: a MIDI file's notes are in its channels' counts.	CONTA legge i progetti di FL Studio: le note di un file MIDI sono nei conteggi dei suoi canali.
+NOTE COUNT	CONTEGGIO DELLE NOTE
+as FL Studio plays the playlist - after twiddlefinger4734's FLPBM Counter	come FL Studio suona la playlist - dal FLPBM Counter di twiddlefinger4734
+Counting %s: %d%%	Conteggio di %s: %d%%
+A project of gigabytes takes a little while: closing it stops the count.	Un progetto di gigabyte richiede un po' di tempo: chiudere questo ferma il conteggio.
+STOP (C)	FERMA (C)
+CLOSE (C)	CHIUDI (C)
+COPY	COPIA
+COUNT (C)	CONTA (C)
+The count's report is on the clipboard.	Il resoconto del conteggio è negli appunti.
+%s: FL Studio project, %s, PPQ %d	%s: progetto di FL Studio, %s, PPQ %d
+%s: FL Studio %s project, %s, PPQ %d	%s: progetto di FL Studio %s, %s, PPQ %d
+Notes in the patterns: %s (%s patterns with notes)	Note nei pattern: %s (%s pattern con note)
+Playlist: %s pattern clips	Playlist: %s clip di pattern
+ (and %s audio and automation clips)	 (e %s clip audio e di automazione)
+, arrangement %d of %d (the one FL Studio has open)	, arrangiamento %d di %d (quello che FL Studio ha aperto)
+Muted clips: %s (left out, as FL Studio leaves them)	Clip silenziati: %s (lasciati fuori, come li lascia FL Studio)
+Muted clips: %s (counted as if they played)	Clip silenziati: %s (contati come se suonassero)
+Clips under an earlier clip of their pattern: %s play nothing, %s play only past it (a pattern plays once at a time)	Clip sotto un clip precedente del loro pattern: %s non suonano niente, %s suonano solo dopo di esso (un pattern suona una volta alla volta)
+Clips reaching past their pattern's last bar: %s (counted to the pattern's end)	Clip che vanno oltre l'ultima battuta del loro pattern: %s (contati fino alla fine del pattern)
+Notes FL Studio plays: %s	Note che FL Studio suona: %s
+No playlist: each pattern counted once, one after another	Nessuna playlist: ogni pattern contato una volta, uno dopo l'altro
+Notes: %s	Note: %s
+Unique notes: %s	Note uniche: %s
+ (%s stacked copies - the same channel, key and length at one tick - left out)	 (%s copie impilate - stesso canale, tasto e durata nello stesso tick - lasciate fuori)
+Every clip counted whole, muted and stacked ones too (as SNIFF's whole-song conversion reads the playlist): %s	Ogni clip contato per intero, anche quelli silenziati e impilati (come la conversione dell'intera canzone di SNIFF legge la playlist): %s
+Length: %s bar	Durata: %s battuta
+Length: %s bars	Durata: %s battute
+Patterns with notes that never play: %s	Pattern con note che non suonano mai: %s
+Patterns played with no notes: %s	Pattern suonati senza note: %s
+Counted in %.2f s	Contato in %.2f s
+Pattern %d	Pattern %d
+: %s notes	: %s note
+ (%s unique)	 (%s uniche)
+, %s clip	, %s clip
+, %s clips	, %s clip
+, %s muted	, %s silenziati
+, %s silent	, %s muti
+, %s cut	, %s tagliati
+ - plays %s	 - suona %s
+ and %d more	 e altri %d
+cannot read the file	impossibile leggere il file
+not an FL Studio project	non è un progetto di FL Studio
+an FL Studio project cut short	un progetto di FL Studio troncato prima della fine
+an FL Studio project without data	un progetto di FL Studio senza dati
+the playlist's clips are of a size this version does not know	i clip della playlist hanno una dimensione che questa versione non conosce
+stopped	fermato
+twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (il CONTA di SNIFF)
+FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: il CONTA di SNIFF conta le note di un progetto di FL Studio come FL Studio suona la sua playlist, come fa lui

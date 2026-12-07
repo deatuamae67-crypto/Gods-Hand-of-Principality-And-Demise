@@ -727,7 +727,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         if (!marked) mustHit = !(perSection[s][0] > perSection[s][1]);
         else if (sm && sm->camera >= 0) mustHit = sm->camera == 1;
         const double at = changes ? msAt(uint64_t(s) * secTicks) : double(s) * secMs;
-        out.sections.push_back({at, mustHit, false, sm && (sm->alt & 1), 4, changes ? grid.bpmAt(at) : st.bpm});
+        out.sections.push_back({at, mustHit, false, sm && (sm->alt & 1), 4, changes ? grid.bpmAt(at) : st.bpm, {}});
         const uint8_t sd = mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != sd) out.focus.push_back({at, sd});
     }

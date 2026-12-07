@@ -25,15 +25,18 @@ namespace {
 uint16_t rd16(const unsigned char* p) { return uint16_t(p[0] | p[1] << 8); }
 uint32_t rd32(const unsigned char* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 
-// FL Studio 12 and later write names in UTF-16; older versions in ASCII.
-// Latin text in UTF-16 has a zero in nearly every other byte.
-std::string flString(const unsigned char* p, size_t n) {
+}  // namespace
+
+// FL Studio 12 and later write names in UTF-16, ending in a 16-bit zero;
+// older versions in ASCII. Latin text in UTF-16 also has a zero in nearly
+// every other byte (a name saved without its ending zero).
+std::string flpText(const unsigned char* p, size_t n) {
     size_t odd = 0, oddZero = 0;
     for (size_t i = 1; i < n; i += 2) {
         ++odd;
         oddZero += p[i] == 0;
     }
-    const bool wide = n >= 4 && n % 2 == 0 && oddZero * 4 >= odd * 3;
+    const bool wide = n >= 2 && n % 2 == 0 && ((p[n - 1] == 0 && p[n - 2] == 0) || (n >= 4 && oddZero * 4 >= odd * 3));
     std::string out;
     if (wide) {
         for (size_t i = 0; i + 1 < n; i += 2) {
@@ -48,6 +51,8 @@ std::string flString(const unsigned char* p, size_t n) {
     }
     return trim(out);
 }
+
+namespace {
 
 enum : uint8_t {
     kGenChannel = 0x40,  // word: a channel of the rack starts
@@ -168,10 +173,10 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                 }
                 break;
             case kMixerParams: inMixer = true; break;
-            case kChanNameOld: nameChannel(flString(data, len), 3); break;
-            case kChanName: nameChannel(flString(data, len), 3); break;
+            case kChanNameOld: nameChannel(flpText(data, len), 3); break;
+            case kChanName: nameChannel(flpText(data, len), 3); break;
             case kSampleFile: {
-                std::string f = flString(data, len);
+                std::string f = flpText(data, len);
                 const size_t slash = f.find_last_of("/\\");
                 if (slash != std::string::npos) f = f.substr(slash + 1);
                 nameChannel(f, 1);
@@ -208,9 +213,9 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
             case kTempo: out.bpm = value / 1000.0; break;
             case kStepsPerBeat: if (value >= 1 && value <= 64) out.stepsPerBeat = int(value); break;
             case kOldTempo: if (out.bpm <= 0) out.bpm = value; break;
-            case kTitle: out.title = flString(data, len); break;
+            case kTitle: out.title = flpText(data, len); break;
             case kPlugName: {
-                const std::string plug = flString(data, len);
+                const std::string plug = flpText(data, len);
                 if (!fpcFound && !inMixer && plug == "FPC") {
                     out.chartChannel = int(lastChannel);
                     out.chartChannelFpc = true;
@@ -220,7 +225,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                 break;
             }
             case kPatName:
-                if (prevId == kPatStart) pattern(int(prevValue)).name = flString(data, len);
+                if (prevId == kPatStart) pattern(int(prevValue)).name = flpText(data, len);
                 break;
             case kNoteData: {
                 FlpPattern& p = pattern(prevId == kPatStart ? int(prevValue) : 0);
@@ -511,7 +516,7 @@ bool flpToChart(const FlpProject& p, int pattern, Chart& out, std::string& err, 
     }
     const double sectionMs = 4 * 60000.0 / bpm;
     for (size_t s = 0; s < secs.size(); ++s) {
-        out.sections.push_back({double(s) * sectionMs, secs[s].mustHit, false, secs[s].altOpp, 4, bpm});
+        out.sections.push_back({double(s) * sectionMs, secs[s].mustHit, false, secs[s].altOpp, 4, bpm, {}});
         const uint8_t side = secs[s].mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != side) out.focus.push_back({double(s) * sectionMs, side});
     }
@@ -599,7 +604,7 @@ bool flpFilesToChart(const std::vector<std::string>& files, const std::string& d
     const size_t secs = size_t(std::max(1.0, std::ceil((std::max(end, lastEnd) + 1.0) / secMs)));
     std::vector<std::array<Count, 2>> per(secs);
     for (const Note& n : out.notes) per[std::min(secs - 1, size_t(std::max(0.0, n.time) / secMs))][n.side & 1] += out.countOf(n);
-    for (size_t s = 0; s < secs; ++s) out.sections.push_back({double(s) * secMs, !(per[s][0] > per[s][1]), false, false, 4, tempo});
+    for (size_t s = 0; s < secs; ++s) out.sections.push_back({double(s) * secMs, !(per[s][0] > per[s][1]), false, false, 4, tempo, {}});
     out.rawNoteCount = out.notes.size();
     out.finalize(tempo);
     return true;

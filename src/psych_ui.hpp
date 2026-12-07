@@ -83,6 +83,8 @@ public:
     bool strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb = 0xFF000000u,
                int skin = -1) const;
     // cap false: a piece of a hold, its body alone (the Rainbow preset's holds change colour along them).
+    // Drawn at holdAlpha of `alpha`: Psych's 60%, or whole (Options: Full opacity holds, issue #91).
+    float holdAlpha = 0.6f;
     bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true,
               int skin = -1) const;
 
