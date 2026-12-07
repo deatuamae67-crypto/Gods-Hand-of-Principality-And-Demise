@@ -23,6 +23,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 #include "scene.hpp"
+#include "scene_draw.hpp"
 #include "shader_glsl.hpp"
 
 namespace gh {
@@ -33,15 +34,6 @@ namespace fs = std::filesystem;
 std::string pathStr(const fs::path& p) {
     auto s = p.u8string();
     return std::string(s.begin(), s.end());
-}
-
-std::string* g_log = nullptr;
-void captureLog(int level, const char* text, va_list args) {
-    if (!g_log || level < LOG_WARNING) return;
-    char buf[1024];
-    std::vsnprintf(buf, sizeof buf, text, args);
-    *g_log += buf;
-    *g_log += '\n';
 }
 
 // A Lua string literal starting at s[i] ('...', "..." or [[...]] / [=[...]=]):
@@ -208,18 +200,11 @@ int checkScripts(const std::string& dir) {
         SetTraceLogLevel(LOG_WARNING);
         SetConfigFlags(FLAG_WINDOW_HIDDEN);
         InitWindow(64, 64, "check-scripts");
-        const int gl = rlGetVersion();
-        const Glsl target = gl == RL_OPENGL_ES_20 ? Glsl::Es100 : gl == RL_OPENGL_21 ? Glsl::Legacy120 : Glsl::Core330;
         for (const fs::path& p : frag) {
             std::string code;
             if (!scene::readFile(pathStr(p), code)) continue;
-            const std::string glsl = translateShader(code, target);
             std::string log;
-            g_log = &log;
-            SetTraceLogCallback(captureLog);
-            const Shader sh = LoadShaderFromMemory(nullptr, glsl.c_str());
-            SetTraceLogCallback(nullptr);
-            g_log = nullptr;
+            const Shader sh = loadOpenflShader(code, nullptr, &log);  // as songs load them
             const bool ok = sh.id != 0 && sh.id != rlGetShaderIdDefault();
             if (ok) {
                 UnloadShader(sh);

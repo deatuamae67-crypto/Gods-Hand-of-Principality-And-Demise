@@ -741,6 +741,10 @@ void PlayState::restart() {
     camFocus_ = {640, 370};
     camZoom_ = hudZoom_ = 1.0f;
     zoomingOn_ = false;
+    camTwist_ = twisted_ = false;  // JS Engine's Camera Twist starts over
+    twistIntensity_ = 0;
+    twistIntensity2_ = 3;
+    twistAmount_ = twistShit_ = 1;
     npsWindow_.clear();
     nps_ = maxNps_ = npsOpp_ = maxNpsOpp_ = maxNpsBoth_ = Count();
     speedMult_ = 1.0;

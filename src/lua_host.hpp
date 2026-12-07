@@ -99,6 +99,9 @@ public:
     // Psych's changeDiscordPresence: the Discord status's two lines while the song plays.
     virtual void discordPresence(const std::string& details, const std::string& state) {}
     virtual std::string cpuTempSource() { return ""; }
+    // JS Engine's PlayState.doTwist(): both cameras tilt by camTwistIntensity,
+    // the other way each time, and ease back.
+    virtual void doTwist() {}
 };
 
 class ScriptHost {

@@ -1292,7 +1292,7 @@ int bridgeCall(lua_State* L, const std::string& root, const std::string& objPath
 int l_callMethod(lua_State* L) {
     const std::string full = str(L, 1);
     const size_t dot = full.rfind('.');
-    if (dot == std::string::npos) { lua_pushnil(L); return 1; }
+    if (dot == std::string::npos) return bridgeCall(L, "game", "", full, 2);  // PlayState's own: callMethod('doTwist')
     const std::string objName = full.substr(0, dot), method = full.substr(dot + 1);
     std::vector<Value> args = lua_istable(L, 2) ? [&] {
         std::vector<Value> out;

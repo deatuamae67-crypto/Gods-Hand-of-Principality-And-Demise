@@ -16,6 +16,18 @@
 
 namespace gh {
 
+struct UniformDefault;
+
+// A mod's OpenFL fragment shader made into a GPU shader for this context:
+// GLSL 330 or 120 on computers; on OpenGL ES the GLSL ES 3.00 translation
+// when the device takes it (nearly all phones do), then GLSL ES 1.0, both
+// with the int-to-float conversions desktop compilers make by themselves
+// written out (issues #60, #72), and last GLSL ES 1.0 as written. defaults:
+// the uniforms' initial values to set; log: the compiler's message of the
+// first try when none compiles. A shader with id 0 or raylib's default id
+// did not compile.
+Shader loadOpenflShader(const std::string& frag, std::vector<UniformDefault>* defaults, std::string* log);
+
 class SceneRenderer {
 public:
     ~SceneRenderer();

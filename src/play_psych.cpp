@@ -973,24 +973,45 @@ void PlayState::psychBeat(int b) {
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
     }
     const int gfSpeed = std::max(1, int(std::lround(sc.gfSpeed)));
-    if (camTwist_ && b >= 0 && b % gfSpeed == 0) {
-        // JS Engine "Camera Twist": both cameras tilt one way, then the other, easing back.
-        const float angle = float(twistIntensity_ * (twisted_ ? -1 : 1));
-        twisted_ = !twisted_;
-        const double bpm = chart_.bpmAt(std::max(0.0, songMs_));
-        for (const char* cam : {"camHUD", "camGame"}) {
-            sc.setProp(std::string(cam) + ".angle", double(angle));
-            scene::Tween tw;
-            tw.tag = std::string("__twist") + cam;
-            tw.target = cam;
-            tw.fields.push_back({"angle", 0, 0, false});
-            tw.dur = 45.0 / std::max(1.0, bpm) * gfSpeed / rate_;
-            tw.ease = "circOut";
-            sc.tween(std::move(tw));
-        }
-    }
+    if (camTwist_ && b >= 0 && b % gfSpeed == 0) doTwist();
     scripts_->call("onBeatHit", {Value(double(b))});  // the beat argument is a PulseForge extension
     if (scripts_->kadeMode) scripts_->call("beatHit", {Value(double(b))});
+}
+
+// FlxTween.cancelTweensOf(camera): every tween of it, whatever its tag
+// (scripts name the game camera camGame, game.camGame or FlxG.camera).
+static void cancelCameraTweens(scene::Scene& sc, std::string_view cam) {
+    const bool game = cam == "camGame";
+    sc.tweens.erase(std::remove_if(sc.tweens.begin(), sc.tweens.end(),
+                                   [&](const scene::Tween& t) {
+                                       std::string_view w = t.target;
+                                       if (w.rfind("game.", 0) == 0) w.remove_prefix(5);
+                                       return w == cam || (game && (w == "FlxG.camera" || w == "camera"));
+                                   }),
+                    sc.tweens.end());
+}
+
+// JS Engine's PlayState.doTwist(): on the beats of its Camera Twist event,
+// and when scripts call it (HSB SYSTEM's fadeEvents.lua, runHaxeCode
+// 'game.doTwist();' after setting camTwistIntensity).
+void PlayState::doTwist() {
+    if (!scene_) return;
+    scene::Scene& sc = *scene_;
+    twistShit_ = twistAmount_ * twistIntensity_ * (twisted_ ? -1 : 1);
+    twisted_ = !twisted_;
+    const double bpm = chart_.bpmAt(std::max(0.0, songMs_));
+    const int gfSpeed = std::max(1, int(std::lround(sc.gfSpeed)));
+    for (const char* cam : {"camHUD", "camGame"}) {
+        cancelCameraTweens(sc, cam);
+        sc.setProp(std::string(cam) + ".angle", twistShit_);
+        scene::Tween tw;
+        tw.tag = std::string("__twist") + cam;
+        tw.target = cam;
+        tw.fields.push_back({"angle", 0, 0, false});
+        tw.dur = 45.0 / std::max(1.0, bpm) * gfSpeed / rate_;
+        tw.ease = "circOut";
+        sc.tween(std::move(tw));
+    }
 }
 
 void PlayState::psychFocus(int side) {
@@ -1450,11 +1471,13 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         if (sc) sc->camZoomingMult = numOr(v2, 1);
         return true;
     }
-    if (n == "Camera Twist") {
+    if (n == "Camera Twist") {  // JS Engine: value 1 camTwistIntensity, value 2 camTwistIntensity2 (0 stops)
         twistIntensity_ = numOr(v1, 0);
-        camTwist_ = numOr(v2, 0) != 0;
+        twistIntensity2_ = numOr(v2, 0);
+        camTwist_ = twistIntensity2_ != 0;
         if (!camTwist_ && sc) {
             for (const char* cam : {"camHUD", "camGame"}) {
+                cancelCameraTweens(*sc, cam);
                 scene::Tween tw;
                 tw.tag = std::string("__twist") + cam;
                 tw.target = cam;
@@ -2237,6 +2260,12 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "ratingFC") { out = ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_; return true; }
     if (path == "songSpeed") return num(scrollSpeed());
     if (path == "playbackRate") return num(rate_);
+    if (path == "camTwist") return flag(camTwist_);  // JS Engine's Camera Twist
+    if (path == "twisted") return flag(twisted_);
+    if (path == "camTwistIntensity") return num(twistIntensity_);
+    if (path == "camTwistIntensity2") return num(twistIntensity2_);
+    if (path == "twistAmount") return num(twistAmount_);
+    if (path == "twistShit") return num(twistShit_);
     if (path == "opponentChart" || path == "opponentMode") return flag(playerLeft_);
     if (path == "cpuControlled" || path == "botPlay") return flag(session_.botplay());
     if (path == "practiceMode") return flag(cfg_.practice);
@@ -2408,6 +2437,12 @@ bool PlayState::setGameProp(std::string_view path, const Value& v) {
     if (path == "ratingName") { ratingNameOverride_ = scene::toStr(v); scoreStale_ = true; return true; }
     if (path == "ratingFC") { ratingFcOverride_ = scene::toStr(v); scoreStale_ = true; return true; }
     if (path == "ratingPercent") return true;
+    if (path == "camTwist") { camTwist_ = scene::toBool(v); return true; }
+    if (path == "twisted") { twisted_ = scene::toBool(v); return true; }
+    if (path == "camTwistIntensity") { twistIntensity_ = d; return true; }
+    if (path == "camTwistIntensity2") { twistIntensity2_ = d; return true; }
+    if (path == "twistAmount") { twistAmount_ = d; return true; }
+    if (path == "twistShit") { twistShit_ = d; return true; }
     if (path == "songSpeed") {
         const Settings& s = app().settings;
         const double base = s.scrollSpeed > 0.001f ? s.scrollSpeed : chart_.speed;

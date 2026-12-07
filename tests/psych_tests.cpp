@@ -72,6 +72,8 @@ struct StubGame : ScriptGame {
         prints.push_back(t);
     }
     void startCountdown() override { ++countdownStarts; }
+    int twists = 0;
+    void doTwist() override { ++twists; }
     std::string saveRoot;
     std::string saveDir() override { return saveRoot; }
     scene::Scene* scene = nullptr;  // for extra characters (HScript new Character)
@@ -497,6 +499,16 @@ void testLua() {
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
     host.call("onBeatHit");
     PCHECK(!game.prints.empty() && std::atof(game.prints.back().c_str()) >= 0.1 && std::atof(game.prints.back().c_str()) < 5);
+
+    // JS Engine's PlayState.doTwist() from scripts (issue #60, HSB SYSTEM's
+    // fadeEvents.lua): runHaxeCode('game.doTwist();') and callMethod('doTwist').
+    PCHECK(host.loadString("twist.lua", R"LUA(
+        function onBeatHit()
+            runHaxeCode('game.doTwist();')
+            callMethod('doTwist', {''})
+        end)LUA"));
+    host.call("onBeatHit");
+    PCHECK(game.twists == 2);
 
     // Warnings and errors say whether the script set luaDebugMode (Psych only
     // shows them on screen then; Options > DEBUG decides here).
@@ -1471,6 +1483,45 @@ void testShaderTranslation() {
     const std::string own = translateShader("#define texture flixel_texture2D\nvoid main() { gl_FragColor = texture(bitmap, openfl_TextureCoordv); }\n");
     PCHECK(own.find("#define gh_userTexture flixel_texture2D") != std::string::npos);
 
+    // Issues #60/#72: GLSL ES does not turn ints into floats as desktop GLSL
+    // does, so phones failed shaders PCs ran. The conversions are written out.
+    PCHECK(explicitConversions("void main() { float a = 1; vec2 uv = openfl_TextureCoordv * 2; gl_FragColor = vec4(a); }\n", false) ==
+           "void main() { float a = 1.0; vec2 uv = openfl_TextureCoordv * 2.0; gl_FragColor = vec4(a); }\n");
+    PCHECK(explicitConversions("void main() { int i = 3; float x = 2.0; float y = x * i; gl_FragColor = vec4(y); }\n", false)
+               .find("float y = x * float(i);") != std::string::npos);
+    PCHECK(explicitConversions("#define N 10\nvoid main() { float x = 0.5 * N; gl_FragColor = vec4(x); }\n", false)
+               .find("0.5 * float(N)") != std::string::npos);
+    PCHECK(explicitConversions("float f(float v) { return v * 2; }\nvoid main() { gl_FragColor = vec4(f(1)); }\n", false) ==
+           "float f(float v) { return v * 2.0; }\nvoid main() { gl_FragColor = vec4(f(1.0)); }\n");
+    // Built-ins: sin and max on a float get floats, int min stays int,
+    // constructors already convert.
+    PCHECK(explicitConversions("void main() { vec3 c = vec3(1, 0, 0); float s = sin(1); float m = max(0.5, 1); int k = min(2, 3); "
+                               "gl_FragColor = vec4(c * s * m, k); }\n",
+                               false) == "void main() { vec3 c = vec3(1, 0, 0); float s = sin(1.0); float m = max(0.5, 1.0); int k = min(2, 3); "
+                                         "gl_FragColor = vec4(c * s * m, k); }\n");
+    PCHECK(explicitConversions("void main() { float a[3] = float[3](1, 2, 3); float x = 0.0; x += 1; if (x > 0) x = 2; "
+                               "for (int i = 0; i < 3; i++) x /= 2; gl_FragColor = vec4(a[0] + x); }\n",
+                               false) == "void main() { float a[3] = float[3](1.0, 2.0, 3.0); float x = 0.0; x += 1.0; if (x > 0.0) x = 2.0; "
+                                         "for (int i = 0; i < 3; i++) x /= 2.0; gl_FragColor = vec4(a[0] + x); }\n");
+    // GLSL ES 1.0 has no "f" suffix; 3.00 keeps it.
+    PCHECK(explicitConversions("void main() { float x = 1.0f; gl_FragColor = vec4(x); }\n", true).find("float x = 1.0;") != std::string::npos);
+    PCHECK(explicitConversions("void main() { float x = 1.0f; gl_FragColor = vec4(x); }\n", false).find("float x = 1.0f;") != std::string::npos);
+    // What it cannot read (an unknown type, a syntax error) comes back as it was.
+    const char* unknown = "void main() { Foo f; f.a = 1; gl_FragColor = vec4(f.a); }\n";
+    const char* broken = "void main() { float x = ; }\n";
+    PCHECK(explicitConversions(unknown, false) == unknown && explicitConversions(broken, true) == broken);
+    // GLSL ES 3.00 (phones with OpenGL ES 3): texture(), uint and bit operations.
+    const std::string es3 = translateShader("#pragma header\nvoid main() { float k = 2; gl_FragColor = texture2D(bitmap, openfl_TextureCoordv) * k; }\n",
+                                            Glsl::Es300);
+    PCHECK(es3.rfind("#version 300 es", 0) == 0 && es3.find("out vec4 gh_FragColor;") != std::string::npos);
+    PCHECK(es3.find("in vec2 fragTexCoord;") != std::string::npos && es3.find("varying") == std::string::npos);
+    PCHECK(es3.find("float k = 2.0;") != std::string::npos && es3.find("mat4 inverse(mat4 m)") == std::string::npos);
+    PCHECK(translateShader("#pragma header\nvoid main() { float k = 2; gl_FragColor = vec4(k); }\n", Glsl::Es300, nullptr, false)
+               .find("float k = 2;") != std::string::npos);
+    // Desktop GLSL converts by itself: nothing written there.
+    PCHECK(translateShader("#pragma header\nvoid main() { float k = 2; gl_FragColor = vec4(k); }\n", Glsl::Core330).find("float k = 2;") !=
+           std::string::npos);
+
     // Lua with an `end` too many, or too few.
     lua_State* L = luaL_newstate();
     int fixes = 0;
@@ -1999,7 +2050,7 @@ void testJsEngineEffects() {
                           "__fx_distort", "__fx_pulse", "__fx_invert", "__fx_greyscale", "__fx_3d", "__fx_bloom", "__fx_blocked"}) {
         const std::string_view src = fx::source(n);
         PCHECK(!src.empty() && src.find("void main") != std::string_view::npos);
-        for (Glsl target : {Glsl::Core330, Glsl::Es100, Glsl::Legacy120}) {
+        for (Glsl target : {Glsl::Core330, Glsl::Es100, Glsl::Es300, Glsl::Legacy120}) {
             const std::string g = translateShader(src, target);
             PCHECK(g.find("gh_FragColor") != std::string::npos && g.find("#pragma header") == std::string::npos);
         }

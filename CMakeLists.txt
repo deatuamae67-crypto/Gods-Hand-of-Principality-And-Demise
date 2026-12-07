@@ -133,6 +133,7 @@ add_library(gh_core STATIC
   src/basegame.cpp
   src/builtin_events.cpp
   src/shader_glsl.cpp
+  src/glsl_types.cpp
   src/effects.cpp
   src/hscript.cpp
   src/hscript_bridge.cpp

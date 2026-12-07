@@ -231,6 +231,7 @@ private:
     bool makeExtraCharacter(const std::string& tag, const std::string& name, bool isPlayer, float x, float y) override;
     bool playVideoOnTop(const std::string& tag, const std::string& name, bool loop) override;
     double systemStat(std::string_view what) override;
+    void doTwist() override;
     void discordPresence(const std::string& details, const std::string& state) override {
         scriptDetails_ = details;
         scriptState_ = state;
@@ -572,8 +573,10 @@ private:
     bool zoomEventBoost_ = false;  // a zoom event is easing defaultCamZoom: the camera follows it 7x faster
     bool vsliceFocus_ = false;     // the chart moves the camera with V-Slice FocusCamera events
     // JS Engine events
+    // JS Engine's Camera Twist: camTwist, twisted, camTwistIntensity,
+    // camTwistIntensity2, twistAmount and twistShit, which scripts read and set.
     bool camTwist_ = false, twisted_ = false;
-    double twistIntensity_ = 0;
+    double twistIntensity_ = 0, twistIntensity2_ = 3, twistAmount_ = 1, twistShit_ = 1;
     // Dek Engine's "Camera rotate on": the game camera sways, value 2 degrees
     // each way, value 1 how fast (radians a second of song), until "Camera rotate off".
     bool camRotate_ = false;
