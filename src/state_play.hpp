@@ -206,6 +206,15 @@ private:
     void focusWho(int who);            // camera on 0 bf, 1 dad, 2 gf (Psych moveCamera)
     void moveCameraSection(int sec);   // Psych moveCameraSection
     void psychHoldRefresh();
+    // JS Engine's ghosts (issue #74). doubleGhostHit: a note of a chord makes
+    // the singer take the chord's first pose and its ghost sing this one
+    // (true: it set the singer's pose). crossFadeHit: Cross Fade sections and
+    // notes leave faded copies of their singers.
+    bool doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim);
+    void crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent);
+    int ghostChecks_[2] = {};               // chords looked for this frame, a side (JS Engine: 4 at most)
+    std::vector<uint8_t> crossFadeSections_;  // the chart's sections with crossFade on (JS Engine 2026)
+    int crossFadeTypes_[2] = {-1, -1};        // the "Cross Fade" and "GF Cross Fade" note types (-1: none)
     void handleBuiltinEvent(const psych::ChartEvent& e);
     bool handleSliceEvent(const psych::ChartEvent& e);  // V-Slice and P-Slice camera and scroll events
     void moveCameraFollow(float x, float y, const std::string& ease, double seconds);

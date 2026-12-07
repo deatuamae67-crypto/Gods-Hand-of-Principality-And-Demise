@@ -85,6 +85,11 @@ bool Settings::load(const std::string& path) {
         else if (k == "iconBounce") iconBounce = clampv(int(d), 0, kIconBounceCount - 1);
         else if (k == "showcase") showcase = clampv(int(d), 0, kShowcaseCount - 1);
         else if (k == "showcaseGreen") showcaseGreen = b;
+        else if (k == "doubleGhost") doubleGhost = b;
+        else if (k == "doubleGhostZoom") doubleGhostZoom = b;
+        else if (k == "crossFadeMode") crossFadeMode = clampv(int(d), 0, kCrossFadeModeCount - 1);
+        else if (k == "crossFadeLimitBf") crossFadeLimitBf = clampv(int(d), 1, 10);
+        else if (k == "crossFadeLimitOpp") crossFadeLimitOpp = clampv(int(d), 1, 10);
         else if (k == "splashStyle") splashStyle = clampv(int(d), 0, kSplashStyleCount - 1);
         else if (k == "splashSkin") splashSkin = v;
         else if (k == "luaErrors") luaErrors = clampv(int(d), 0, 2);
@@ -249,6 +254,8 @@ bool Settings::save(const std::string& path) const {
       << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
       << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
       << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin
+      << "\ndoubleGhost=" << doubleGhost << "\ndoubleGhostZoom=" << doubleGhostZoom << "\ncrossFadeMode=" << crossFadeMode
+      << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
       << "\n";
     return bool(f);
 }

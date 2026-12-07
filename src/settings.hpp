@@ -34,6 +34,11 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Go
 enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseCount };
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"};
 
+// JS Engine's CrossFade modes (issue #74), in its order: how the faded
+// copies a Cross Fade section or note leaves of its singer move.
+enum CrossFadeMode : int { kCrossFadeMasses, kCrossFadeStatic, kCrossFadeEccentric, kCrossFadeOff, kCrossFadeModeCount };
+inline constexpr const char* kCrossFadeNames[kCrossFadeModeCount] = {"Mid-Fight Masses", "Static", "Eccentric", "Off"};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -88,6 +93,18 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // JS Engine's afterimages of the singers (issue #74). Double Note Ghosts
+    // (VS Impostor's, in JS Engine until 2024): a singer hitting two or more
+    // notes at once takes the first one's pose while a copy of it, in its
+    // health bar colour, sings another and fades; with doubleGhostZoom the
+    // camera bumps in a little each time. CrossFade (JS Engine 2026): each hit
+    // in a Cross Fade section, or of a Cross Fade note, leaves a faded copy of
+    // the singer (kCrossFadeNames), at most crossFadeLimitBf of yours and
+    // crossFadeLimitOpp of the opponent's (and of GF's) at once.
+    bool doubleGhost = true;
+    bool doubleGhostZoom = true;
+    int crossFadeMode = kCrossFadeMasses;
+    int crossFadeLimitBf = 1, crossFadeLimitOpp = 4;
     // Mod script errors and warnings on screen: 0 always, 1 only for scripts
     // that set luaDebugMode (as in Psych), 2 never.
     int luaErrors = 0;

@@ -798,3 +798,15 @@ HaxePixel's Version	Versione di HaxePixel
 How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Come appaiono gli splash. Auto: quelli di Psych Engine con l'interfaccia di Psych (quelli della 0.6.3 quando il mod della canzone ha solo l'immagine vecchia), i lampi di God's Hand altrimenti. Psych 0.6.3 e Psych 0.7.3+: le immagini, velocità, posizioni e colori di quelle versioni, dal mod della canzone, dagli altri mod o dalla tua copia di Psych; anche gli splash che gli script danno ai tipi di nota (quello elettrico della Hurt Note).
   Note splash skin	  Skin dei note splash
 Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.	La skin Note Splashes di Psych 0.7.3: quella di Psych, oppure le immagini noteSplashes-(nome) della tua copia di Psych e dei mod (Vanilla, Diamond, Electric, Sparkles...). Lo splashSkin del chart stesso ha la precedenza.
+Double note ghosts	Fantasmi delle note doppie
+When a singer hits two notes or more at once, it takes the first one's pose while a copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).	Quando un personaggio colpisce due o più note insieme, prende la posa della prima mentre una sua copia, del colore della sua barra della vita, ne canta un'altra e svanisce, come i Double Note Ghosts di JS Engine (da VS Impostor).
+  Ghost camera zoom	  Zoom della telecamera con i fantasmi
+With Double note ghosts and Camera zoom on beat: the camera bumps in a little with each ghost, as in JS Engine.	Con Fantasmi delle note doppie e Zoom della telecamera sul battito: la telecamera si avvicina un po' a ogni fantasma, come in JS Engine.
+CrossFade mode	Modalità CrossFade
+Charts' Cross Fade sections and notes (JS Engine): each hit leaves a faded copy of the singer. Mid-Fight Masses: a little to the side, drifting off; Static: in one place; Eccentric: further and faster; Off: none.	Le sezioni e le note Cross Fade dei chart (JS Engine): ogni colpo lascia una copia sbiadita di chi canta. Mid-Fight Masses: un po' di lato, allontanandosi; Statico: in un punto; Eccentrico: più lontano e più veloce; Disattivo: nessuna.
+  Your CrossFade limit	  Il tuo limite CrossFade
+How many CrossFade copies of your singer can show at once (JS Engine's BF CrossFade Limit).	Quante copie CrossFade del tuo personaggio possono apparire insieme (il BF CrossFade Limit di JS Engine).
+  Opponent CrossFade limit	  Limite CrossFade dell'avversario
+How many CrossFade copies of the opponent, and of GF, can show at once.	Quante copie CrossFade dell'avversario, e di GF, possono apparire insieme.
+Static	Statico
+Eccentric	Eccentrico

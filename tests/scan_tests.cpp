@@ -2408,6 +2408,10 @@ void testPulseForgeStyle() {
         s.modDrainLevel = -0.5f;
         s.showcase = kShowcaseHaxePixel;  // issue #69
         s.showcaseGreen = true;
+        s.doubleGhost = s.doubleGhostZoom = false;  // issue #74
+        s.crossFadeMode = kCrossFadeEccentric;
+        s.crossFadeLimitBf = 3;
+        s.crossFadeLimitOpp = 7;
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
@@ -2415,6 +2419,11 @@ void testPulseForgeStyle() {
         SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
         SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
         SCHECK(std::string(kShowcaseNames[kShowcaseJsV2]) == "JS (V2)" && std::string(kShowcaseNames[kShowcaseAmz]) == "AMZ");
+        SCHECK(!r.doubleGhost && !r.doubleGhostZoom && r.crossFadeMode == kCrossFadeEccentric && r.crossFadeLimitBf == 3 &&
+               r.crossFadeLimitOpp == 7);
+        SCHECK(Settings().doubleGhost && Settings().doubleGhostZoom && Settings().crossFadeMode == kCrossFadeMasses &&
+               Settings().crossFadeLimitBf == 1 && Settings().crossFadeLimitOpp == 4);
+        SCHECK(std::string(kCrossFadeNames[kCrossFadeMasses]) == "Mid-Fight Masses" && std::string(kCrossFadeNames[kCrossFadeOff]) == "Off");
         // HaxePixel's boxes group the thousands with dots (issue #85): 4.340.992, any size.
         SCHECK(Count(uint64_t(4340992)).shown(80, '.') == "4.340.992" && Count(uint64_t(0)).shown(80, '.') == "0");
         SCHECK(Count(uint64_t(999)).shown(80, '.') == "999" && Count(uint64_t(1000)).shown(80, '.') == "1.000");

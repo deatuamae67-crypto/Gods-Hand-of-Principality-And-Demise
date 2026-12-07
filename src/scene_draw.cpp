@@ -802,6 +802,13 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             }
             continue;
         }
+        // A character's ghosts (issue #74) just behind it, its CrossFade
+        // copies under its Double Note Ghost (as JS Engine adds their groups),
+        // whether or not the character itself shows.
+        if (s.kind == scene::Kind::Character && !sc.ghosts.empty())
+            for (int pass = 0; pass < 2; ++pass)
+                for (const scene::Ghost& g : sc.ghosts)
+                    if (g.owner == &s && g.spr.cam == which && (g.group == scene::kGhostDouble) == (pass == 1)) drawSprite(g.spr, cam);
         if (s.cam != which || !s.visible) continue;
         if (s.kind == scene::Kind::Text) {
             drawText(s, cam);

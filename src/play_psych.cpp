@@ -730,6 +730,7 @@ void PlayState::loadIcons() {
 void PlayState::psychUpdate(double dt) {
     App& a = app();
     scene::Scene& sc = *scene_;
+    ghostChecks_[0] = ghostChecks_[1] = 0;
     for (int l = 0; l < kMaxKeys; ++l) {
         prevKeys_[l] = keyNow_[l];
         keyNow_[l] = heldCount_[l] > 0;
@@ -777,6 +778,7 @@ void PlayState::psychHoldRefresh() {
                 if ((n.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, l, 0);
                 ch->sing(anim);
             }
+            crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";
             if (noteCallbacksFor(n.type))
                 scripts_->call(fn, {Value(double(n.id)), Value(double(l)), Value(chart_.noteTypes[n.type]), Value(true)});
@@ -790,7 +792,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
     if (ch && !(ev.flags & kFlagNoAnim)) {
         std::string anim = singAnim(side, ev.lane, ev.flags);
         if ((ev.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
-        ch->sing(anim);
+        if (!doubleGhostHit(ev, side, *ch, anim)) ch->sing(anim);
         if (ev.flags & kFlagHey) {
             const char* chk = ch == sc.gf.get() ? "cheer" : "hey";
             if (ch->hasAnim(chk)) {
@@ -809,6 +811,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         sc.camGame.shakeTime = sc.camHud.shakeTime = dur;
     }
     holdRefresh_[side][ev.lane] = app().now;
+    crossFadeHit(ev.noteType, ev.flags, opponent);
     const std::string& type = chart_.noteTypes[ev.noteType < chart_.noteTypes.size() ? ev.noteType : 0];
     // A note hit on either side starts the camera bops and lets zoom events
     // ease back (Psych / JS Engine: camZooming; Tutorial keeps its own zoom).
@@ -821,6 +824,100 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         lastCombo_ = session_.combo;
         if (noteCallbacksFor(ev.noteType))
             scripts_->call("goodNoteHit", {Value(double(ev.id)), Value(double(ev.lane)), Value(type), Value(false)});
+    }
+}
+
+bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim) {
+    const Settings& s = app().settings;
+    if (!s.doubleGhost || ch.builtin || !ch.graphic || greenScreen_ || ghostChecks_[side] >= 4) return false;
+    ++ghostChecks_[side];
+    // JS Engine's rows: a 48th of a beat (Conductor.secsToRow); a chord is
+    // two notes or more of the side in one (a stack counts each of its notes).
+    const double t = ev.time;
+    const long long row = std::llround(chart_.beatAt(t) * 48.0);
+    const double rowMs = 60000.0 / std::max(1.0, chart_.bpmAt(t)) / 48.0;
+    int first = -1;
+    uint64_t notes = 0;
+    for (int l = 0; l < chart_.keysOf(side) && l < kMaxKeys; ++l) {
+        const std::vector<LaneNote>& v = session_.lane(side, l);
+        auto it = std::lower_bound(v.begin(), v.end(), t - rowMs, [](const LaneNote& n, double x) { return n.t < x; });
+        for (; it != v.end() && it->t <= t + rowMs; ++it)
+            if (std::llround(chart_.beatAt(it->t) * 48.0) == row) {
+                if (first < 0) first = l;
+                notes += (it->flags & kFlagBigCount) ? 2 : std::max<uint32_t>(1, it->stack);
+                break;
+            }
+    }
+    if (notes < 2 || first < 0) return false;
+    // The singer takes the chord's first note's pose once a row; the ghost
+    // sings this note (every note of the player's chords, the first one hit
+    // of the opponent's), in the singer's health bar colour made lighter.
+    const bool newRow = ch.ghostRow != row;
+    if (newRow) {
+        const std::string firstAnim = singAnim(side, first, 0);
+        ch.sing(ch.hasAnim(firstAnim) ? firstAnim : anim);
+    }
+    if (side == 1 || newRow) {
+        auto up = [](uint32_t c, int sh) { return std::min(255u, ((c >> sh) & 255u) + 50u) << sh; };
+        const uint32_t tint = up(ch.barColor, 16) | up(ch.barColor, 8) | up(ch.barColor, 0);
+        scene_->doubleGhost(ch, side == 1 ? singAnim(side, ev.lane, 0) : anim, tint);
+        scene::Scene& sc = *scene_;
+        if (s.doubleGhostZoom && s.camZoom && sc.camZooming && sc.camGame.zoom < 1.35f) {
+            sc.camGame.zoom += 0.0075f;
+            sc.camHud.zoom += 0.015f;
+        }
+    }
+    ch.ghostRow = row;
+    return true;
+}
+
+void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
+    const Settings& s = app().settings;
+    if (s.crossFadeMode == kCrossFadeOff || greenScreen_) return;
+    const bool typeBf = noteType && int(noteType) == crossFadeTypes_[0], typeGf = noteType && int(noteType) == crossFadeTypes_[1];
+    bool section = false;
+    if (!crossFadeSections_.empty()) {
+        const int sec = chart_.sectionAt(std::max(0.0, songMs_));
+        section = sec >= 0 && size_t(sec) < crossFadeSections_.size() && crossFadeSections_[size_t(sec)];
+    }
+    if (!section && !typeBf && !typeGf) return;
+    scene::Scene& sc = *scene_;
+    // CrossFade.hx's colours: Week 1-7's characters their own, others their
+    // health bar colour darker by 0x33 each.
+    auto tintOf = [](const scene::Character& c) -> uint32_t {
+        const std::string& n = c.name;
+        if (n == "bf" || n == "bf-car" || n == "bf-christmas") return 0x1b008c;
+        if (n == "gf-pixel") return 0xa5004d;
+        if (n == "monster" || n == "monster-christmas") return 0x981b3a;
+        if (n == "pico" || n == "pico-player") return 0x2c8c00;
+        if (n == "bf-holding-gf") return scene::Scene::coin() ? 0x1b008c : 0xa5004d;
+        if (n == "spooky") return scene::Scene::coin() ? 0x777777 : 0x925500;
+        if (n == "bf-pixel" || n == "bf-pixel-opponent") return 0x00368c;
+        if (n == "senpai" || n == "senpai-angry") return 0xffaa6f;
+        if (n == "tankman" || n == "tankman-player") return 0x000000;
+        auto down = [&](int sh) { return uint32_t(std::max(0, int((c.barColor >> sh) & 255u) - 0x33)) << sh; };
+        return down(16) | down(8) | down(0);
+    };
+    auto fade = [&](scene::Character* c, uint8_t group, bool isDad) {
+        if (!c || c->builtin) return;
+        uint32_t tint = tintOf(*c);
+        if (c->name == "parents-christmas") {
+            const int sec = chart_.sectionAt(std::max(0.0, songMs_));
+            tint = sec >= 0 && size_t(sec) < chart_.sections.size() && chart_.sections[size_t(sec)].alt ? 0x882952 : 0x6a3381;
+        }
+        const int limit = group == scene::kGhostCrossBf ? s.crossFadeLimitBf : s.crossFadeLimitOpp;
+        sc.crossFade(*c, group, limit, s.crossFadeMode, isDad, tint);
+    };
+    const bool anim = !(flags & kFlagNoAnim);
+    if (!opponent) {
+        // goodNoteHit: the note types with the animation, the section always.
+        if (anim && typeBf) fade(sc.bf.get(), scene::kGhostCrossBf, false);
+        if (anim && typeGf) fade(sc.gf.get(), scene::kGhostCrossGf, false);
+        if (section) fade(sc.bf.get(), scene::kGhostCrossBf, false);
+    } else if (anim) {
+        if (section) fade(sc.dad.get(), scene::kGhostCrossOpp, true);
+        if (typeBf) fade(sc.dad.get(), scene::kGhostCrossOpp, true);
+        if (typeGf) fade(sc.gf.get(), scene::kGhostCrossGf, false);
     }
 }
 

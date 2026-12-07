@@ -908,6 +908,125 @@ void Scene::addFront(const SpritePtr& s) {
 void Scene::remove(const SpritePtr& s) {
     order.erase(std::remove(order.begin(), order.end(), s), order.end());
     s->inScene = false;
+    if (s->kind == Kind::Character)  // its ghosts go with it
+        ghosts.erase(std::remove_if(ghosts.begin(), ghosts.end(), [&](const Ghost& g) { return g.owner == s.get(); }),
+                     ghosts.end());
+}
+
+// ---------------------------------------------------------------- ghosts --
+
+namespace {
+// What a ghost starts from: the singer's frames, place, flips and scale
+// (and the offset and origin that place its frame as the singer's).
+void ghostFrom(Sprite& g, const Character& c) {
+    g.kind = Kind::Sprite;
+    g.graphic = c.graphic;
+    g.x = c.x;
+    g.y = c.y;
+    g.width = c.width;
+    g.height = c.height;
+    g.frameW = c.frameW;
+    g.frameH = c.frameH;
+    g.offsetX = c.offsetX;
+    g.offsetY = c.offsetY;
+    g.originX = c.originX;
+    g.originY = c.originY;
+    g.scaleX = c.scaleX;
+    g.scaleY = c.scaleY;
+    g.scrollX = c.scrollX;
+    g.scrollY = c.scrollY;
+    g.flipX = c.flipX;
+    g.flipY = c.flipY;
+    g.antialiasing = c.antialiasing;
+    g.cam = c.cam;
+    g.frame = c.frame;
+}
+
+// FlxG.random for the ghosts: xorshift32, 0 <= r < 1.
+float ghostRandom() {
+    static uint32_t st = 0x9E3779B9u;
+    st ^= st << 13;
+    st ^= st >> 17;
+    st ^= st << 5;
+    return float(st >> 8) / float(1u << 24);
+}
+float ghostRange(float lo, float hi) { return lo + (hi - lo) * ghostRandom(); }
+}  // namespace
+
+bool Scene::coin() { return ghostRandom() < 0.5f; }
+
+void Scene::doubleGhost(const Character& c, const std::string& anim, uint32_t tint) {
+    if (!c.graphic) return;
+    const Anim* a = nullptr;
+    for (const Anim& x : c.anims)
+        if (x.name == anim) { a = &x; break; }
+    if (!a) return;
+    Ghost* g = nullptr;
+    for (Ghost& x : ghosts)
+        if (x.group == kGhostDouble && x.owner == &c) { g = &x; break; }
+    if (!g) {
+        ghosts.emplace_back();
+        g = &ghosts.back();
+        g->owner = &c;
+        g->group = kGhostDouble;
+    }
+    ghostFrom(g->spr, c);
+    g->spr.anims.assign(1, *a);
+    g->spr.cur = -1;
+    g->spr.play(a->name, true);
+    g->spr.color = tint & 0xFFFFFF;
+    g->spr.velX = g->spr.velY = 0;
+    g->alpha0 = g->spr.alpha = 0.8f;
+    g->life = 0.75;
+    g->t = 0;
+}
+
+bool Scene::crossFade(const Character& c, uint8_t group, int limit, int mode, bool isDad, uint32_t tint) {
+    const Anim* a = c.curAnim();
+    if (!c.graphic || !a || a->frames.empty()) return false;
+    int n = 0;
+    for (const Ghost& x : ghosts) n += x.group == group;
+    if (n >= limit) return false;
+    Ghost g;
+    g.owner = &c;
+    g.group = group;
+    ghostFrom(g.spr, c);
+    // CrossFade.hx: the singer's animation now as "cur", at 24 fps, from the
+    // frame it shows, once; the singer's offset as it is.
+    Anim cur;
+    cur.name = "cur";
+    cur.frames = a->frames;
+    cur.fps = 24;
+    g.spr.anims.push_back(std::move(cur));
+    g.spr.play("cur", true, false, c.animFrame);
+    g.spr.offsetX = c.offsetX;
+    g.spr.offsetY = c.offsetY;
+    float dx, dy, velo = 12 * 5;
+    switch (mode) {
+        case 1:  // Static
+            dx = 60;
+            dy = -50;
+            velo = 0;
+            break;
+        case 2:  // Eccentric
+            dx = ghostRange(-20, 90);
+            dy = ghostRange(-80, 80);
+            velo = 12 * 8;
+            break;
+        default:  // Mid-Fight Masses
+            dx = ghostRange(0, 60);
+            dy = ghostRange(-50, 50);
+            break;
+    }
+    g.spr.x = c.x + dx;
+    g.spr.y = c.y + dy;
+    const bool most = ghostRandom() < 0.7f;  // FlxG.random.bool(70)
+    g.spr.velX = (isDad ? (most ? -velo : velo) : (most ? velo : -velo));
+    g.spr.color = tint & 0xFFFFFF;
+    g.alpha0 = g.spr.alpha = 0.3f;
+    g.life = 0.35;
+    ghosts.push_back(std::move(g));
+    return true;
 }
 
 int Scene::indexOf(std::string_view name) const {
@@ -1172,6 +1291,19 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
         if (!c) continue;
         c->updateAnim(dt);
         c->updateChar(dt, stepMs, c == bf.get() && playerHolding);
+    }
+    // Ghosts (issue #74): they play on, drift and fade, and go when faded.
+    for (size_t i = 0; i < ghosts.size();) {
+        Ghost& g = ghosts[i];
+        g.t += dt;
+        if (g.t >= g.life) {
+            ghosts.erase(ghosts.begin() + std::ptrdiff_t(i));
+            continue;
+        }
+        g.spr.alpha = g.alpha0 * float(1.0 - g.t / g.life);
+        g.spr.updateAnim(dt);
+        g.spr.updateMotion(dt);
+        ++i;
     }
     camGame.update(dt, frameSeed * 7919u);
     camHud.update(dt, frameSeed * 104729u);

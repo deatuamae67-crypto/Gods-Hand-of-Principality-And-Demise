@@ -319,6 +319,53 @@ void testSceneModel() {
         PCHECK(k.curAnimName() == "singRIGHT");
     }
 
+    // JS Engine's Double Note Ghosts and CrossFade (issue #74): a ghost is a
+    // copy of the singer's frames that fades and goes, one Double ghost per
+    // singer, CrossFade copies up to their group's limit.
+    {
+        scene::Scene gs;
+        auto ch = std::make_shared<scene::Character>();
+        ch->kind = scene::Kind::Character;
+        ch->setGraphic(fakeAtlas(4, 100, 100));
+        for (const char* n : {"singLEFT", "singRIGHT"}) {
+            scene::Anim an;
+            an.name = n;
+            an.frames = {0, 1, 2, 3};
+            an.fps = 24;
+            ch->addAnim(an);
+        }
+        ch->x = 50;
+        ch->y = 60;
+        gs.bf = ch;
+        gs.order = {ch};
+        ch->playAnim("singLEFT", true);
+        gs.doubleGhost(*ch, "missing", 0xFF0000);  // no such pose: no ghost
+        PCHECK(gs.ghosts.empty());
+        gs.doubleGhost(*ch, "singRIGHT", 0x8040FF);
+        gs.doubleGhost(*ch, "singRIGHT", 0x8040FF);  // the singer's one ghost starts over
+        PCHECK(gs.ghosts.size() == 1 && gs.ghosts[0].owner == ch.get() && gs.ghosts[0].group == scene::kGhostDouble);
+        PCHECK(gs.ghosts[0].spr.curAnimName() == "singRIGHT" && gs.ghosts[0].spr.color == 0x8040FFu &&
+               pnear(gs.ghosts[0].spr.alpha, 0.8) && pnear(gs.ghosts[0].spr.x, 50) && pnear(gs.ghosts[0].spr.y, 60));
+        PCHECK(ch->curAnimName() == "singLEFT");  // the singer keeps its own pose
+        PCHECK(gs.crossFade(*ch, scene::kGhostCrossBf, 1, 1, false, 0x1B008C));  // Static: +60, -50, still
+        PCHECK(!gs.crossFade(*ch, scene::kGhostCrossBf, 1, 1, false, 0x1B008C));  // the limit is reached
+        PCHECK(gs.ghosts.size() == 2 && pnear(gs.ghosts[1].spr.x, 110) && pnear(gs.ghosts[1].spr.y, 10) &&
+               pnear(gs.ghosts[1].spr.alpha, 0.3) && pnear(gs.ghosts[1].spr.velX, 0));
+        for (int i = 0; i < 20; ++i) PCHECK(gs.crossFade(*ch, scene::kGhostCrossOpp, 99, 0, true, 0));
+        PCHECK(gs.ghosts.size() == 22);
+        for (size_t i = 2; i < gs.ghosts.size(); ++i) {  // Mid-Fight Masses: 0..60 right, -50..50 down, drifting at 60 px/s
+            const scene::Sprite& g = gs.ghosts[i].spr;
+            PCHECK(g.x >= 50 && g.x <= 110 && g.y >= 10 && g.y <= 110 && pnear(std::fabs(g.velX), 60));
+        }
+        gs.update(0.375, 100, false);  // the CrossFade copies (0.35 s) are gone, the Double ghost half faded
+        PCHECK(gs.ghosts.size() == 1 && pnear(gs.ghosts[0].spr.alpha, 0.4));
+        gs.update(0.4, 100, false);
+        PCHECK(gs.ghosts.empty());
+        gs.doubleGhost(*ch, "singLEFT", 0);
+        gs.remove(ch);  // a removed singer takes its ghosts along
+        PCHECK(gs.ghosts.empty());
+    }
+
     scene::Scene sc;
     auto spr = std::make_shared<scene::Sprite>();
     spr->tag = "box";

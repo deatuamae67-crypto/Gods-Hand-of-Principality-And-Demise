@@ -146,6 +146,19 @@ public:
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
+            {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
+             "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
+             &s.doubleGhost},
+            {Row::Bool, "  Ghost camera zoom", "With Double note ghosts and Camera zoom on beat: the camera bumps in a little with "
+             "each ghost, as in JS Engine.", &s.doubleGhostZoom},
+            {Row::Choice, "CrossFade mode", "Charts' Cross Fade sections and notes (JS Engine): each hit leaves a faded copy of "
+             "the singer. Mid-Fight Masses: a little to the side, drifting off; Static: in one place; Eccentric: further and "
+             "faster; Off: none.", nullptr, nullptr, 0, 0, 0, &s.crossFadeMode, {0, 1, 2, 3},
+             {"Mid-Fight Masses", "Static", "Eccentric", "Off"}},
+            {Row::Choice, "  Your CrossFade limit", "How many CrossFade copies of your singer can show at once (JS Engine's BF "
+             "CrossFade Limit).", nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitBf, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+            {Row::Choice, "  Opponent CrossFade limit", "How many CrossFade copies of the opponent, and of GF, can show at once.",
+             nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitOpp, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
             {Row::Bool, "Shaders", "Mod shaders and screen effects. OFF is faster on weak devices.", &s.shaders},
             {Row::Bool, "Anti-aliasing", "Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).",
              &s.antialiasing},

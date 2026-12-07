@@ -508,6 +508,20 @@ void PlayState::setup() {
     chartNmEvents_ = wrModeRefusal(chart_) == WrRefusal::kMultipliers;
     chartHasMultipliers_ = chart_.compressedSpam || chartNmEvents_;
     if (noMultipliers() && chart_.compressedSpam) chart_.countEachOnce();
+    // JS Engine's CrossFade (issue #74): the sections with crossFade on, and
+    // the Cross Fade note types.
+    crossFadeSections_.clear();
+    for (size_t i = 0; i < chart_.sections.size(); ++i)
+        if (chart_.sections[i].extras.find("crossFade") != std::string::npos &&
+            edtools::sectionFlag(chart_.sections[i].extras, "crossFade")) {
+            crossFadeSections_.resize(chart_.sections.size(), 0);
+            crossFadeSections_[i] = 1;
+        }
+    crossFadeTypes_[0] = crossFadeTypes_[1] = -1;
+    for (size_t i = 1; i < chart_.noteTypes.size(); ++i) {
+        if (chart_.noteTypes[i] == "Cross Fade") crossFadeTypes_[0] = int(i);
+        if (chart_.noteTypes[i] == "GF Cross Fade") crossFadeTypes_[1] = int(i);
+    }
     cfg_.ghostTapping = a.settings.ghostTapping;
     cfg_.botplay = (!req_.story && a.mods.botplay) || req_.preview;  // the editor's preview plays itself
     cfg_.practice = !req_.story && !req_.preview && a.mods.practice;
@@ -696,6 +710,11 @@ void PlayState::restart() {
     splashes_.clear();
     std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start narrow again
     visYield_ = false;
+    if (scene_) {  // no ghosts left from the last try (issue #74)
+        scene_->ghosts.clear();
+        for (scene::Character* c : {scene_->bf.get(), scene_->dad.get(), scene_->gf.get()})
+            if (c) c->ghostRow = -(1LL << 62);
+    }
     splashSeed_ = 1;  // the same splashes each time the song is played (or rendered)
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
