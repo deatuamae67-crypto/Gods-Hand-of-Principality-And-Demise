@@ -314,9 +314,25 @@ int App::run(int argc, char** argv) {
                 if (c == std::string::npos) continue;
                 const std::string k = toLower(trim(item.substr(c + 1)));
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
-                         : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : 0;
+                         : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
+                         : k == "del" ? KEY_DELETE : 0;
+                if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
+                    code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
                 if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code});
+            }
+        }
+        else if (!std::strcmp(a, "--click")) {
+            for (const std::string& item : splitCommas(next())) {
+                Automation::Click c;
+                char kind[16] = "";
+                if (std::sscanf(item.c_str(), "%lf:%f:%f:%15s", &c.t, &c.x, &c.y, kind) < 3) continue;
+                if (kind[0] == 'r') c.button = 1;
+                else if (kind[0] == 'w') {
+                    c.button = -1;
+                    c.wheel = float(std::atof(kind + 1));
+                }
+                autoRun.clicks.push_back(c);
             }
         }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
@@ -513,7 +529,7 @@ int App::run(int argc, char** argv) {
     device::beforeWindow();  // a laptop's fast graphics card, before the OpenGL context exists
     // Android: the whole screen, whatever its size.
     InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
-               "God's Hand of Principality and Demise");
+               kWindowTitle);
     platform::afterWindowInit();
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
     device::startGame(frameBudget());    // the system told a game runs (game scheduling, GameMode, performance hints)
@@ -933,6 +949,7 @@ void App::drawFpsPanel() {
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
     fpsPanelBottom_ = 0;
+    fpsPanelRect_ = {};
     if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
@@ -996,7 +1013,10 @@ void App::drawFpsPanel() {
     // whatever size the texture was made at.
     const Texture2D& t = fpsPanelRt_.texture;
     DrawTexturePro(t, {0, float(t.height) - ph, pw, -ph}, {px, py, pw, ph}, {0, 0}, 0, WHITE);
-    if (!rec) fpsPanelBottom_ = py + ph;
+    if (!rec) {
+        fpsPanelBottom_ = py + ph;
+        fpsPanelRect_ = {px, py, pw, ph};
+    }
 }
 
 // The panel's picture: its lines (wrapped to the screen), sized to fit them.
@@ -1213,6 +1233,15 @@ void App::autoPress() {
     if (autoRun.pressIndex < autoRun.presses.size() && now - startTime >= autoRun.presses[autoRun.pressIndex].first) {
         autoRun.held = autoRun.presses[autoRun.pressIndex++].second;
         input.setVirtual(autoRun.held, true, now);
+    }
+    // --click: the pointer goes there (canvas coordinates), then the button or the wheel.
+    while (autoRun.clickIndex < autoRun.clicks.size() && now - startTime >= autoRun.clicks[autoRun.clickIndex].t) {
+        const Automation::Click& c = autoRun.clicks[autoRun.clickIndex++];
+        const Vector2 o = gfx::canvasOrigin();
+        const float s = gfx::canvasScale();
+        SetMousePosition(int(o.x + c.x * s), int(o.y + c.y * s));
+        if (c.button < 0) input.injectWheel(c.wheel);
+        else input.injectClick(c.button);
     }
 }
 

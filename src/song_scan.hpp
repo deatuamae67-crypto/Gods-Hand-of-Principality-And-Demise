@@ -71,6 +71,8 @@ std::vector<std::string> sharedRootsFor(const SongScan& scan, const SongEntry& e
 // chart names no character or no folder has an icon for it. Reads only the
 // chart's first and last 96 KB, so it is quick for charts of any size.
 std::string findSongIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots);
+// A character's health icon (the chart editor's Lil' Buddies), looked up the same way.
+std::string findCharacterIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots, const std::string& character);
 
 // Length of an audio file from its headers (WAV, Ogg Vorbis/Opus, MP3, FLAC,
 // QOA), in seconds; -1 when it cannot tell.

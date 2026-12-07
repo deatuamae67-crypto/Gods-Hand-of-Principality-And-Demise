@@ -176,6 +176,22 @@ struct Settings {
     int editorPreview = 1;
     bool editorPreviewDown = false;
     float editorPreviewBox[4] = {12, 478, 228, 230};
+    // The chart editor's own settings (issue #86): autosave (on, every so
+    // many minutes, how many kept), the theme (0 Default, 1 Light, 2 Dark,
+    // 3 Custom) and its colours (lanes, camera side, background), the View
+    // options (snap lines 1, note type names 2, NPS graph 4, Lil' Buddies 8,
+    // events lane locked 16, Vortex 32), the waveform (0 none, 1 the
+    // instrumental, 2 the player's voices, 3 the opponent's), the wheel off
+    // the snap, no unsaved-changes warning, undo steps, the metronome.
+    bool editorAutosave = true;
+    int editorAutosaveMin = 2, editorAutosaveMax = 10;
+    int editorTheme = 0;
+    unsigned editorCustom[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
+    unsigned editorView = 15;
+    int editorWave = 0;
+    bool editorFreeScroll = false, editorNoWarn = false;
+    int editorUndo = 100;
+    float editorMetroVol = 0.5f, editorMetroOffset = 0;
     bool muted = false;  // the 0 key (the volume keys bring the sound back)
     // Freeplay's modifiers (TAB) and the song last picked, kept like the rest.
     float modRate = 1.0f;

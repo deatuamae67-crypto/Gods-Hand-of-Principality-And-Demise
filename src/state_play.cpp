@@ -6,6 +6,7 @@
 #include "state_play.hpp"
 
 #include "autochart.hpp"
+#include "chart_tools.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
@@ -136,6 +137,7 @@ PlayState::PlayState(PlayRequest r) : req_(std::move(r)) {
 
 PlayState::~PlayState() {
     stopRendering();
+    if (titleSet_ && IsWindowReady()) SetWindowTitle(kWindowTitle);  // the game's own name again
     if (uiFromMod_) app().psychUiForSong({});  // the interface as it was
     stopPauseMusic();
     freePauseShot();
@@ -282,18 +284,23 @@ void PlayState::update(double dt) {
     // The audio offset is for the player's ears; a recording is in sync by
     // itself; the editor's preview follows the editor's clock.
     // A jump ahead in the editor: the notes in between pass by, unjudged.
+    // Psych 1.0: the chart's time is the audio's plus the song's offset.
     if (req_.preview && previewMs_ - songMs_ > 1500.0) session_.skipTo(previewMs_);
-    songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
-    if (bgVideo_) bgVideo_->syncTo(std::max(0.0, songMs_) / 1000.0);
+    const double songOff = chart_.songOffsetMs;
+    songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
+    if (bgVideo_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);
     if (rendering_) {
         const int at = int(std::max(0.0, songMs_) / 1000.0), len = int(std::max(songEndMs(), chart_.lengthMs) / 1000.0);
         a.renderLabel = TextFormat("%d:%02d / %d:%02d", at / 60, at % 60, len / 60, len % 60);
     }
     if (!req_.preview) handleInput();
     if (phase_ != Phase::Playing) return;
-    if (!songStarted_ && songMs_ >= 0) {
+    if (!songStarted_ && songMs_ >= songOff) {  // the music starts
         songStarted_ = true;
         songStartAt_ = now;
+        // JS Engine: the song's credit (songCredit) slides in as it starts.
+        if (const std::string credit = edtools::extraText(chart_.songExtras, "songCredit"); !credit.empty() && !req_.preview)
+            notices_.push_back({chart_.title.empty() && entry_ ? entry_->title : chart_.title, credit, now, 0});
         // Psych's song takes the place of the music a script played before it
         // (FlxG.sound.music): a character selector's tune stops here.
         if (psych_) soundCommand("__music", "stop", 0, 0, 0);
@@ -319,6 +326,15 @@ void PlayState::update(double dt) {
     if (beat != lastBeat_) {
         for (int b = std::max(lastBeat_ + 1, beat - 3); b <= beat; ++b) onBeat(b);
         lastBeat_ = beat;
+    }
+    // The countdown counts to the music's start (the song's offset away).
+    if (const int cb = int(std::floor(chart_.beatAt(songMs_ - songOff))); cb != lastCount_) {
+        for (int b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
+            if (b >= -4 && b <= -1) {
+                sfxPlay(Sfx(int(Sfx::Count3) + (b + 4)));
+                if (scripts_) scripts_->call("onCountdownTick", {scene::Value(double(b + 4))});
+            }
+        lastCount_ = cb;
     }
     const int step = int(std::floor(beatF * 4.0));
     if (step != lastStep_) {
@@ -489,7 +505,8 @@ void PlayState::setup() {
     // or Note multipliers OFF the chart plays as if it had neither -
     // Change Note Multiplier events do nothing (event()), and each note of a
     // file that packs notes into counts counts once.
-    chartHasMultipliers_ = chart_.compressedSpam || wrModeRefusal(chart_) == WrRefusal::kMultipliers;
+    chartNmEvents_ = wrModeRefusal(chart_) == WrRefusal::kMultipliers;
+    chartHasMultipliers_ = chart_.compressedSpam || chartNmEvents_;
     if (noMultipliers() && chart_.compressedSpam) chart_.countEachOnce();
     cfg_.ghostTapping = a.settings.ghostTapping;
     cfg_.botplay = (!req_.story && a.mods.botplay) || req_.preview;  // the editor's preview plays itself
@@ -677,6 +694,8 @@ void PlayState::restart() {
     popups_.clear();
     fx_.clear();
     splashes_.clear();
+    std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start narrow again
+    visYield_ = false;
     splashSeed_ = 1;  // the same splashes each time the song is played (or rendered)
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
@@ -690,6 +709,7 @@ void PlayState::restart() {
     leadMs_ = 60000.0 / chart_.bpmAt(0) * 5.0;
     lastBeat_ = int(std::floor(chart_.beatAt(-leadMs_))) - 1;
     lastStep_ = lastBeat_ * 4 + 3;
+    lastCount_ = lastBeat_;
     lastSection_ = chart_.sections.empty() ? -100000 : 0;  // Psych: sectionHit from section 1 on
     lastFocus_ = -1;
     eventIdx_ = 0;
@@ -711,6 +731,10 @@ void PlayState::restart() {
     finished_ = songStarted_ = countdownStarted_ = endRequested_ = false;
     scriptKeys_.clear();
     if (!req_.preview) a.input.clear();
+    // JS Engine: the song names the window (windowName), as long as it plays.
+    if (const std::string wn = edtools::extraText(chart_.songExtras, "windowName"); !wn.empty() && !req_.preview)
+        setWindowTitle(wn + " - " + (chart_.title.empty() && entry_ ? entry_->title : chart_.title) +
+                       (req_.story ? " (Story Mode)" : " (Freeplay)"));
     if (psych_ && scripts_ && scripts_->callStops("onStartCountdown")) {
         if (!req_.preview) mixer().stop();
         phase_ = Phase::Waiting;
@@ -730,6 +754,7 @@ void PlayState::startPreview() {
     session_.skipTo(req_.previewFromMs);
     const double beatF = chart_.beatAt(std::max(0.0, req_.previewFromMs));
     lastBeat_ = int(std::floor(beatF)) - 1;
+    lastCount_ = 0;  // no countdown
     lastStep_ = int(std::floor(beatF * 4.0)) - 1;
     phase_ = Phase::Playing;
     if (scripts_) {
@@ -773,9 +798,10 @@ void PlayState::handleInput() {
             debugOverlay_ = !debugOverlay_;
             continue;
         }
-        // 7: this song in the chart editor, as in Psych (unless 7 is a lane).
+        // 7: this song in the chart editor, as in Psych (unless 7 is a lane),
+        // or what the song makes it do (JS Engine's event7).
         if (e.down && (e.code == KEY_SEVEN || e.code == KEY_KP_7) && !keyReserved(e.code) && !replaying_ && !cutscene_) {
-            openChartEditor();
+            if (!songKey7()) openChartEditor();
             return;
         }
         // R: Psych's Reset button, an instant loss (unless R is a lane, Options:
@@ -1004,7 +1030,8 @@ void PlayState::handleNoteEvents() {
                 // Every note its own hitsound, on its sample of the song
                 // (the moment of the press; the note's own time for bots).
                 if (a.settings.hitsoundVol > 0 && !req_.preview)
-                    mixer().hitAt((ev.time + ev.errMs * rate_) / 1000.0, 0, a.settings.hitsoundVol, double(ev.stack));
+                    mixer().hitAt((ev.time - chart_.songOffsetMs + ev.errMs * rate_) / 1000.0, 0, a.settings.hitsoundVol,
+                                  double(ev.stack));
                 if (psych_) psychNoteHit(ev, false);
                 scoreDirty_ = true;
                 scoreDirtyMiss_ = false;
@@ -1065,10 +1092,6 @@ void PlayState::processChartEvents() {
 
 void PlayState::onBeat(int b) {
     App& a = app();
-    if (b >= -4 && b <= -1) {
-        sfxPlay(Sfx(int(Sfx::Count3) + (b + 4)));
-        if (scripts_) scripts_->call("onCountdownTick", {scene::Value(double(b + 4))});
-    }
     left_.beat(a.now);
     right_.beat(a.now);
     stage_.onBeat(b);
@@ -1259,7 +1282,10 @@ void PlayState::die() {
     deadAt_ = a.now;
     deadSel_ = 0;
     mixer().fadeTo(0.0f, 0.5f);
-    sfxPlay(Sfx::Death);
+    // Psych: the game over's sounds can be the song's own (gameOverSound...) or a script's.
+    if (const std::string s = gameOverName("deathSoundName"); psych_ && s != "fnf_loss_sfx") playSound(s, 1.0, "", false);
+    else sfxPlay(Sfx::Death);
+    deadLoop_ = false;
     charOf(1).miss(1, a.now);
     charOf(1).dead = true;
     if (scripts_) scripts_->call("onGameOverStart");
@@ -1267,9 +1293,87 @@ void PlayState::die() {
 
 void PlayState::updateDead() {
     App& a = app();
+    // A loop of the song's own (gameOverLoop) once the death has played, as Psych does.
+    if (!deadLoop_ && psych_ && a.now - deadAt_ >= 2.5) {
+        deadLoop_ = true;
+        if (const std::string s = gameOverName("loopSoundName"); s != "gameOver") playSound(s, 1.0, "__gameover", true);
+    }
     if (a.now - deadAt_ < 0.8) return;
-    if (a.input.accept()) { sfxPlay(Sfx::Confirm); restartSong(); }
-    else if (a.input.back()) exitToMenu();
+    if (a.input.accept()) {
+        soundCommand("__gameover", "stop", 0, 0, 0);
+        if (const std::string s = gameOverName("endSoundName"); psych_ && s != "gameOverEnd") playSound(s, 1.0, "", false);
+        else sfxPlay(Sfx::Confirm);
+        restartSong();
+    } else if (a.input.back()) exitToMenu();
+}
+
+// The game over's names (GameOverSubstate): a script's, else the song's
+// (Psych 1.0's gameOverChar, gameOverSound, gameOverLoop, gameOverEnd), else Psych's.
+std::string PlayState::gameOverName(std::string_view var) const {
+    const std::string cls = "GameOverSubstate." + std::string(var);
+    if (auto it = classVars_.find(cls); it != classVars_.end()) {
+        const std::string v = scene::toStr(it->second);
+        if (!v.empty()) return v;
+    }
+    const char* key = var == "characterName" ? "gameOverChar" : var == "deathSoundName" ? "gameOverSound"
+                    : var == "loopSoundName" ? "gameOverLoop" : "gameOverEnd";
+    std::string v = edtools::extraText(chart_.songExtras, key);
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
+    if (!v.empty()) return v;
+    return var == "characterName" ? "bf-dead" : var == "deathSoundName" ? "fnf_loss_sfx" : var == "loopSoundName" ? "gameOver" : "gameOverEnd";
+}
+
+// JS Engine's event7: what 7 does in this song instead of opening the chart
+// editor (false: nothing, the editor opens).
+bool PlayState::songKey7() {
+    const std::string what = edtools::extraText(chart_.songExtras, "event7");
+    const std::string value = edtools::extraText(chart_.songExtras, "event7Value");
+    if (what.empty() || what == "None" || what == "---") return false;
+    App& a = app();
+    if (what == "Game Over") {
+        if (!cfg_.practice) {
+            session_.setHealth(0);
+            session_.dead = true;
+        }
+        return true;
+    }
+    if (what == "Go to Song") {  // that song of the same mod, at this difficulty
+        std::string id = toLower(trim(value));
+        std::replace(id.begin(), id.end(), ' ', '-');
+        const size_t slash = req_.songId.rfind('/');
+        id = (slash == std::string::npos ? std::string() : req_.songId.substr(0, slash + 1)) + id;
+        const SongEntry* to = id.empty() ? nullptr : a.library.find(id);
+        if (!to) {
+            notices_.push_back({"Go to Song", "No song \"" + value + "\" here.", a.now, 1});
+            return true;
+        }
+        PlayRequest r = req_;
+        r.songId = id;
+        r.replayPath.clear();
+        if (std::find(to->diffs.begin(), to->diffs.end(), r.diff) == to->diffs.end() && !to->diffs.empty()) r.diff = to->diffs.front();
+        stopRendering();
+        if (scripts_) scripts_->call("onDestroy");
+        mixer().stop();
+        a.change(makePlay(r));
+        return true;
+    }
+    if (what == "Close Game") {
+        a.quit = true;
+        return true;
+    }
+    if (what == "Play Video") {  // the song stops, the video plays, then the game closes
+        mixer().stop();
+        if (startVideo(value, false)) closeAfterVideo_ = true;
+        else a.quit = true;
+        return true;
+    }
+    return false;
+}
+
+void PlayState::setWindowTitle(const std::string& title) {
+    if (platform::kMobile || req_.preview || !IsWindowReady()) return;
+    SetWindowTitle(title.c_str());
+    titleSet_ = true;
 }
 
 void PlayState::stopRendering() {
@@ -1895,16 +1999,21 @@ std::string PlayState::showcaseBotText() const {
     return t;
 }
 
-// Showcase Mode's own counts (issues #69 and #85), over the HUD.
+// Showcase Mode's own counts (issues #69, #85, #88 and #89), over the HUD.
 // JS (V2): under each side's receptors (over them in downscroll), centred on
 // them, its hits and its notes per second against its most, in vcr.ttf 24
 // in the colour of its character's part of the health bar; both sides
-// together in white in the middle of the screen, on the receptors' line, or
-// under (over) yours when the middle is taken (middlescroll).
-// HaxePixel's Version: a row of dark boxes in the top-left corner - misses /
-// combo, your hits, all hits, the opponent's, and both sides' notes per
-// second against their most - in pixel letters, grouped with dots; under the
-// FPS counter while it is on the window (a recorded video has none).
+// together in white in the middle of the screen, on the receptors' line,
+// always there - wider counts get smaller letters to fit between the
+// receptors - or under (over) yours when receptors are in the middle
+// (middlescroll). With note multipliers, each block's "NM:" line goes under
+// it (over it in downscroll).
+// HaxePixel's Version: a row of dark boxes along the top of the screen, in
+// downscroll too - the left character's notes per second against its most,
+// its hits, all hits, the right character's hits and its notes per second
+// against its most - in pixel letters, grouped with dots; the note
+// multipliers in smaller boxes under the hits. Centred, or after (under)
+// the FPS counter while it is on the window there (a recorded video has none).
 // The green screen: JS Engine's hit counts on the left in vcr.ttf 42, from
 // the middle of the screen down (not with AMZ: the notes alone).
 void PlayState::drawShowcase() {
@@ -1931,6 +2040,13 @@ void PlayState::drawShowcase() {
     }
 }
 
+// The note multipliers' counts (issue #89): for a chart with Change Note
+// Multiplier events (or once something sets one), not in WR mode or with
+// the multipliers removed - every hit counts one note then.
+bool PlayState::showcaseNm() const {
+    return !noMultipliers() && (chartNmEvents_ || session_.noteMultiplier(0) != 1 || session_.noteMultiplier(1) != 1);
+}
+
 // A line of the showcase's own text: vcr.ttf with a black outline in Psych's
 // look, the game's own letters otherwise. align: -1 left, 0 centred.
 void PlayState::showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const {
@@ -1939,15 +2055,16 @@ void PlayState::showcaseText(const std::string& t, float x, float y, float size,
         gfx::text(FontId::Ui, t, align < 0 ? x + 2 : x, y + 2, size * 0.8f, c, align < 0 ? Align::Left : Align::Center, 2.0f);
 }
 
-// JS (V2)'s counts (issue #85): one block of two lines a side, where its
-// receptors are now (scripts move them), and both sides' in the middle.
+// JS (V2)'s counts (issue #85): one block a side, where its receptors are
+// now (scripts move them), and both sides' in the middle.
 void PlayState::drawShowcaseSides() {
     const Settings& s = app().settings;
     const PsychUi& ui = psychUi();
     const bool vcr = ui.active() && ui.font();
     constexpr float kSize = 24, kGap = 8;
-    const float lh = vcr ? ui.lineHeight(kSize) : 26.0f;
-    auto width = [&](const std::string& t) { return vcr ? ui.textWidth(t, kSize) : gfx::measure(FontId::Ui, t, kSize * 0.8f).x; };
+    auto lineH = [&](float size) { return vcr ? ui.lineHeight(size) : 26.0f * size / kSize; };
+    auto width = [&](const std::string& t, float size) { return vcr ? ui.textWidth(t, size) : gfx::measure(FontId::Ui, t, size * 0.8f).x; };
+    const float lh = lineH(kSize);
     // Each side's first group of receptors, left to right (middlescroll
     // splits the opponent's in two): its middle and its top and bottom.
     struct Group {
@@ -1959,7 +2076,8 @@ void PlayState::drawShowcaseSides() {
     struct Lane {
         float x, y, half;
     };
-    static std::vector<Lane> lanes;  // kept from frame to frame: no allocation once it has grown
+    static std::vector<Lane> lanes, all;  // kept from frame to frame: no allocation once they have grown
+    all.clear();
     for (int side = 0; side < 2; ++side) {
         if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes off - no receptors to go under
         lanes.clear();
@@ -1970,6 +2088,7 @@ void PlayState::drawShowcaseSides() {
             lanes.push_back({c.x, c.y, ns * std::fabs(st.scaleX / 0.7f) * 0.5f});
         }
         if (lanes.empty()) continue;
+        all.insert(all.end(), lanes.begin(), lanes.end());
         std::sort(lanes.begin(), lanes.end(), [](const Lane& a, const Lane& b) { return a.x < b.x; });
         Group& G = g[side];
         G.shown = true;
@@ -1993,47 +2112,121 @@ void PlayState::drawShowcaseSides() {
     // The side's own colour: the left part of the health bar is the left
     // character's (the player's when playing as the opponent).
     auto colourOf = [&](int side) { return (side == 1) == playerLeft_ ? leftColor_ : rightColor_; };
-    const std::string lines[3][2] = {
-        {fmtThousands(session_.opponentHits), fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_)},
-        {fmtThousands(session_.judged()), fmtThousands(nps_) + "/" + fmtThousands(maxNps_)},
-        {fmtThousands(session_.opponentHits + session_.judged()), fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_)}};
+    // A block's lines: its hits and its notes per second against its most,
+    // and "NM:" under them (over them in downscroll) with note multipliers.
+    const bool nm = showcaseNm();
+    const long long mult[2] = {session_.noteMultiplier(0), session_.noteMultiplier(1)};
+    std::string lines[3][3] = {
+        {fmtThousands(session_.opponentHits), fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), "NM: " + fmtThousands(mult[0])},
+        {fmtThousands(session_.judged()), fmtThousands(nps_) + "/" + fmtThousands(maxNps_), "NM: " + fmtThousands(mult[1])},
+        {fmtThousands(session_.opponentHits + session_.judged()), fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_),
+         "NM: " + fmtThousands(Count(uint64_t(mult[0])) + Count(uint64_t(mult[1])))}};
+    const int n = nm ? 3 : 2;
+    const int first = nm && s.downscroll ? 1 : 0;  // the hits' line in the block: NM goes first in downscroll
+    if (nm && s.downscroll)
+        for (auto& l : lines) std::rotate(l, l + 2, l + 3);  // NM, hits, notes per second
     // A block's first line's top: under the receptors, or over them in downscroll.
-    auto blockTop = [&](const Group& G) { return s.downscroll ? G.top - kGap - 2 * lh : G.bottom + kGap; };
+    auto blockTop = [&](const Group& G) { return s.downscroll ? G.top - kGap - float(n) * lh : G.bottom + kGap; };
     for (int side = 0; side < 2; ++side) {
         if (!g[side].shown) continue;
         const float y = blockTop(g[side]);
-        for (int i = 0; i < 2; ++i) showcaseText(lines[side][i], g[side].x, y + lh * float(i), kSize, colourOf(side), 0, 2.0f);
+        for (int i = 0; i < n; ++i) showcaseText(lines[side][i], g[side].x, y + lh * float(i), kSize, colourOf(side), 0, 2.0f);
     }
-    // Both sides: in the middle of the screen, its first line on the
-    // receptors' line, unless a group of receptors is there.
+    // Both sides: in the middle of the screen, the hits on the receptors'
+    // line, whatever their size (issue #88) - smaller letters when they
+    // would cover receptors there (down to half size), under (over) yours
+    // only when receptors sit in the middle themselves (middlescroll).
     const Group& home = g[1].shown ? g[1] : g[0];
-    const float half = std::max(width(lines[2][0]), width(lines[2][1])) * 0.5f + kGap;
-    float mx = gfx::W * 0.5f, my = (home.shown ? home.mid : s.downscroll ? gfx::H - 112.0f : 112.0f) - lh * 0.5f;
-    bool taken = false;
-    for (const Group& G : g)
-        if (G.shown && mx + half > G.left && mx - half < G.right) taken = true;
-    if (taken && home.shown) {
-        mx = home.x;
-        my = s.downscroll ? blockTop(home) - kGap - 2 * lh : blockTop(home) + 2 * lh + kGap;
+    const float cx = gfx::W * 0.5f;
+    float size = kSize, mx = cx;
+    float my = (home.shown ? home.mid : s.downscroll ? gfx::H - 112.0f : 112.0f) - lh * (0.5f + float(first));
+    float lo = 0, hi = gfx::W;  // the free span around the middle, on the block's lines
+    bool middle = false;        // receptors in the middle of the screen
+    for (const Lane& l : all) {
+        if (l.y + l.half < my || l.y - l.half > my + float(n) * lh) continue;  // above or under the block
+        if (l.x + l.half <= cx) lo = std::max(lo, l.x + l.half);
+        else if (l.x - l.half >= cx) hi = std::min(hi, l.x - l.half);
+        else middle = true;
     }
-    for (int i = 0; i < 2; ++i) showcaseText(lines[2][i], mx, my + lh * float(i), kSize, WHITE, 0, 2.0f);
+    if (middle && home.shown) {
+        mx = home.x;
+        my = s.downscroll ? blockTop(home) - kGap - float(n) * lh : blockTop(home) + float(n) * lh + kGap;
+    } else {
+        // Centred on the middle: room for twice the nearer side's span.
+        const float room = 2.0f * std::min(cx - lo, hi - cx) - 2 * kGap;
+        float widest = 0;
+        for (int i = 0; i < n; ++i) widest = std::max(widest, width(lines[2][i], kSize));
+        if (widest > room && widest > 0) {
+            size = kSize * clampv(room / widest, 0.5f, 1.0f);
+            my += (lh - lineH(size)) * (0.5f + float(first));  // the hits stay on the receptors' line
+        }
+    }
+    const float lh2 = lineH(size);
+    for (int i = 0; i < n; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
 }
 
-// HaxePixel's Version's boxes (issue #85), left to right in the top-left corner.
+// HaxePixel's Version's boxes (issues #85 and #88), along the top of the
+// screen in downscroll too: the left character's notes per second / its
+// most, its hits, all hits, the right character's hits, its notes per
+// second / its most; the note multipliers (issue #89) under the hits.
+// A box keeps the widest it has been this song, so the row never jitters
+// as the counts change; it is centred between the FPS counter and the
+// visualizer, which steps aside when the row needs its place.
 void PlayState::drawShowcaseBoxes() {
     auto dots = [](const Count& c) { return c.shown(80, '.'); };
-    const Count both = session_.judged() + session_.opponentHits;
-    const std::string box[5] = {dots(session_.misses) + " / " + dots(session_.combo), dots(session_.judged()), dots(both),
-                                dots(session_.opponentHits), dots(nps_ + npsOpp_) + " / " + dots(maxNpsBoth_)};
-    constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10;
-    float top = kMargin;
-    if (const float pb = app().fpsPanelBottom(); pb > 0)  // under the FPS counter, in this picture's units
-        top = std::max(top, (pb - gfx::canvasOrigin().y) / std::max(0.01f, gfx::canvasScale()) + 4);
-    float x = kMargin;
-    for (const std::string& t : box) {
-        const float w = gfx::measure(FontId::Pixel, t, kText).x + 2 * kPadX;
-        DrawRectangleRounded({x, top, w, kH}, 0.2f, 4, Color{0, 0, 0, 135});
-        gfx::text(FontId::Pixel, t, x + kPadX, top + (kH - kText) * 0.5f, kText, Color{235, 235, 240, 255}, Align::Left);
+    const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
+    const Count hits[2] = {session_.opponentHits, session_.judged()};
+    const Count* nps[2] = {&npsOpp_, &nps_};
+    const Count* most[2] = {&maxNpsOpp_, &maxNps_};
+    const std::string box[5] = {dots(*nps[L]) + " / " + dots(*most[L]), dots(hits[L]), dots(hits[0] + hits[1]), dots(hits[R]),
+                                dots(*nps[R]) + " / " + dots(*most[R])};
+    constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
+    constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};
+    const bool nm = showcaseNm();
+    float tw[5], row = -kGap;
+    for (int i = 0; i < 5; ++i) {
+        tw[i] = gfx::measure(FontId::Pixel, box[i], kText).x;
+        boxW_[i] = std::max(boxW_[i], tw[i] + 2 * kPadX);
+        row += boxW_[i] + kGap;
+    }
+    const float rowH = nm ? kH + kNmGap + kNmH : kH;
+    // The room along the top: after the FPS counter on the window (in this
+    // picture's units) when it is up there, before the visualizer.
+    float lo = kMargin, hi = gfx::W - kMargin, top = kMargin, under = 0;
+    if (const Rectangle fr = app().fpsPanelRect(); fr.width > 0 && fr.height > 0) {
+        const Vector2 o = gfx::canvasOrigin();
+        const float k = 1.0f / std::max(0.01f, gfx::canvasScale());
+        if ((fr.y - o.y) * k < top + rowH) {
+            lo = std::max(lo, (fr.x + fr.width - o.x) * k + kGap);
+            under = (fr.y + fr.height - o.y) * k + 4;
+        }
+    }
+    const Settings& s = app().settings;
+    visYield_ = false;
+    if (s.visualizer && !s.hideHud) {
+        const float vx = visualizerArea().x - kGap;
+        if (row <= vx - lo) hi = std::min(hi, vx);
+        else visYield_ = true;  // too wide for the room beside it: the visualizer steps aside
+    }
+    float x = clampv((gfx::W - row) * 0.5f, lo, std::max(lo, hi - row));
+    if (row > hi - lo && under > 0) {  // too wide even so: under the FPS counter, across the screen
+        top = std::max(top, under);
+        x = std::max(kMargin, (gfx::W - row) * 0.5f);
+    }
+    float nmRight = -1e9f;  // the last multiplier box's right edge: they never overlap
+    for (int i = 0; i < 5; ++i) {
+        const float w = boxW_[i];
+        DrawRectangleRounded({x, top, w, kH}, 0.2f, 4, kBox);
+        gfx::text(FontId::Pixel, box[i], x + (w - tw[i]) * 0.5f, top + (kH - kText) * 0.5f, kText, kInk, Align::Left);
+        if (nm && i >= 1 && i <= 3) {  // under the hits: the left side's, both sides' together, the right side's
+            const long long m0 = session_.noteMultiplier(0), m1 = session_.noteMultiplier(1);
+            const std::string t = "NM: " + dots(i == 2 ? Count(uint64_t(m0)) + Count(uint64_t(m1)) : Count(uint64_t(i == 1 ? (L ? m1 : m0) : (R ? m1 : m0))));
+            const float ntw = gfx::measure(FontId::Pixel, t, kText).x, nw = ntw + 2 * kPadX;
+            const float bx = std::max(x + (w - nw) * 0.5f, nmRight + kNmGap);
+            DrawRectangleRounded({bx, top + kH + kNmGap, nw, kNmH}, 0.2f, 4, kBox);
+            gfx::text(FontId::Pixel, t, bx + kPadX, top + kH + kNmGap + (kNmH - kText) * 0.5f, kText, kInk, Align::Left);
+            nmRight = bx + nw;
+        }
         x += w + kGap;
     }
 }
@@ -2703,9 +2896,9 @@ void PlayState::drawUnderNotes() {
             }
         }
     }
-    // countdown
-    if (songMs_ < 0 && phase_ == Phase::Playing) {
-        const double bf = chart_.beatAt(songMs_);
+    // countdown (to the music's start)
+    if (songMs_ - chart_.songOffsetMs < 0 && phase_ == Phase::Playing) {
+        const double bf = chart_.beatAt(songMs_ - chart_.songOffsetMs);
         const int b = int(std::floor(bf));
         const float frac = float(bf - b);
         static const char* words[4] = {"3", "2", "1", "GO!"};
@@ -2858,6 +3051,7 @@ void PlayState::drawVisualizer() const {
     const Settings& s = a.settings;
     // Not in Showcase AMZ: the notes alone (issue #85).
     if (!s.visualizer || s.hideHud || showcase_ == kShowcaseAmz || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
+    if (visYield_ && showcase_ == kShowcaseHaxePixel) return;  // HaxePixel's boxes need the top of the screen (drawShowcaseBoxes)
     float alpha = 1;
     if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
     vis_.draw(visualizerArea(), alpha);

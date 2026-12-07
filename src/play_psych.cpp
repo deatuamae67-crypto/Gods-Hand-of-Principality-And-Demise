@@ -12,6 +12,7 @@
 
 #include "basegame.hpp"
 #include "builtin_events.hpp"
+#include "chart_tools.hpp"
 #include "common.hpp"
 #include "effects.hpp"
 #include "platform.hpp"
@@ -1469,7 +1470,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     }
     if (n == "Credits Popup") {
         notices_.push_back({v1.size() > 1 ? e.v1 : (chart_.title.empty() ? entry_->title : chart_.title),
-                            v2.size() > 1 ? e.v2 : std::string(), a.now, 0});
+                            v2.size() > 1 ? e.v2 : edtools::extraText(chart_.songExtras, "songCredit"), a.now, 0});
         return true;
     }
     if (n == "Windows Notification") {
@@ -2089,6 +2090,10 @@ bool PlayState::updateVideos(double dt) {
     if (done) {
         cutscene_.reset();
         inCutscene_ = false;
+        if (closeAfterVideo_) {  // JS Engine's event7 "Play Video"
+            a.quit = true;
+            return true;
+        }
         waitStart_ = a.now;
         if (scripts_) scripts_->call("onVideoFinished", {Value(std::string("cutscene"))});
         startAndEnd();
@@ -2195,7 +2200,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "FlxG.game.ticks") return num(a.now * 1000.0);
     if (c == "FlxG.autoPause") return flag(true);
     if (c == "Conductor.safeZoneOffset") return num(cfg_.windows[kSinful]);
-    if (c == "Conductor.offset") return num(0);
+    if (c == "Conductor.offset") return num(chart_.songOffsetMs / std::max(0.01, rate_));  // Psych 1.0: SONG.offset / playbackRate
     if (c == "PlayState.deathCounter" || c == "PlayState.storyWeek" || c == "PlayState.campaignScore" ||
         c == "PlayState.campaignMisses")
         return num(0);
@@ -2207,10 +2212,13 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "PlayState.SONG.stage") { out = stageName_; return true; }
     if (c == "PlayState.SONG.needsVoices") return flag(prep_.voiceP != nullptr || prep_.voiceO != nullptr);
     if (c == "MainMenuState.psychEngineVersion") { out = std::string("0.7.3"); return true; }
-    if (c == "GameOverSubstate.characterName") { out = std::string("bf-dead"); return true; }
-    if (c == "GameOverSubstate.deathSoundName") { out = std::string("fnf_loss_sfx"); return true; }
-    if (c == "GameOverSubstate.loopSoundName") { out = std::string("gameOver"); return true; }
-    if (c == "GameOverSubstate.endSoundName") { out = std::string("gameOverEnd"); return true; }
+    if (c.rfind("GameOverSubstate.", 0) == 0) {
+        const std::string_view v = c.substr(17);
+        if (v == "characterName" || v == "deathSoundName" || v == "loopSoundName" || v == "endSoundName") {
+            out = gameOverName(v);
+            return true;
+        }
+    }
     if (c == "ClientPrefs.noteSplashes") return flag(s.noteSplashes);
     if (c == "ClientPrefs.enableColorShader" || c == "ClientPrefs.showNotes") return flag(true);
     if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.lessBotLag") return flag(false);
@@ -2329,6 +2337,8 @@ bool PlayState::setGameProp(std::string_view path, const Value& v) {
     // Live values (song position, music, input) are not overwritten by a stored copy.
     for (std::string_view live : {"Conductor.", "FlxG.sound.", "FlxG.mouse.", "FlxG.keys.", "FlxG.elapsed", "FlxG.game."})
         if (c.rfind(live, 0) == 0) return true;
+    // A script naming the window: so it is (the game's name comes back when the song ends).
+    if (c.size() >= 12 && c.substr(c.size() - 12) == "window.title") setWindowTitle(scene::toStr(v));
     classVars_[std::string(c)] = v;  // window position, title, GameOverSubstate names...: kept for reading back
     return true;
 }
@@ -2654,8 +2664,9 @@ std::string PlayState::modsDir() { return app().base + "mods/"; }
 // JS Engine loopTheSong: back to `ms`, the notes from there on can be played again.
 void PlayState::loopSong(double ms) {
     ms = clampv(ms, 0.0, std::max(0.0, chart_.lengthMs));
-    mixer().play(ms / 1000.0);
+    mixer().play((ms - chart_.songOffsetMs) / 1000.0);  // the audio's time
     songMs_ = ms;
+    lastCount_ = int(std::floor(chart_.beatAt(ms - chart_.songOffsetMs)));
     session_.rewindTo(ms);
     eventIdx_ = size_t(std::lower_bound(chart_.events.begin(), chart_.events.end(), ms,
                                         [](const psych::ChartEvent& e, double t) { return e.timeMs < t; }) -

@@ -32,6 +32,11 @@ public:
     void clear();
     // On-screen buttons: hold or release a key as if it were pressed for real.
     void setVirtual(int code, bool down, double now);
+    // Testing (--click): a press and release of a mouse button, or wheel notches, this frame.
+    void injectClick(int button) {
+        if (button >= 0 && button < 3) mousePend_[button] |= 3;
+    }
+    void injectWheel(float notches) { wheelPend_ += notches; }
 
     const std::vector<InputEvent>& events() const { return frame_; }
     bool pressed(int code) const;

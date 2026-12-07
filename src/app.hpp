@@ -66,6 +66,9 @@ struct Modifiers {
     double drainLevel = 1.0;
 };
 
+// The window's name (a song can rename it while it plays).
+inline constexpr const char* kWindowTitle = "God's Hand of Principality and Demise";
+
 struct PlayRequest {
     std::string songId, diff;
     bool story = false;
@@ -178,6 +181,16 @@ public:
         std::vector<std::pair<double, int>> presses;
         size_t pressIndex = 0;
         int held = 0;
+        // --click "2:900:60,3:400:300:r,4:1000:400:w-3": a left click (r: right,
+        // wN: the wheel N notches) at those seconds, at canvas coordinates.
+        struct Click {
+            double t = 0;
+            float x = 0, y = 0;
+            int button = 0;  // 0 left, 1 right, -1 the wheel
+            float wheel = 0;
+        };
+        std::vector<Click> clicks;
+        size_t clickIndex = 0;
     } autoRun;
 
     // Runs the game with a fresh App (Android can call main() again in the
@@ -243,6 +256,8 @@ public:
     // Where the FPS counter ended on the window last frame, in window pixels:
     // 0 when it is off, and while a song is recorded (the video has none).
     float fpsPanelBottom() const { return fpsPanelBottom_; }
+    // The counter's box on the window last frame (window pixels; empty when it is off or recording).
+    Rectangle fpsPanelRect() const { return fpsPanelRect_; }
 
 private:
     void frame();
@@ -284,6 +299,7 @@ private:
     double statsAt_ = -10, cpuAt_ = 0, cpuSecs_ = 0;
     float fpsPanelW_ = 0, fpsPanelH_ = 0;  // the FPS panel's size (it fits its lines)
     float fpsPanelBottom_ = 0;             // fpsPanelBottom()
+    Rectangle fpsPanelRect_{};             // fpsPanelRect()
     RenderTexture2D fpsPanelRt_{};         // the panel's picture, drawn ten times a second
     double fpsPanelAt_ = -10;
     float fpsPanelScale_ = 0;

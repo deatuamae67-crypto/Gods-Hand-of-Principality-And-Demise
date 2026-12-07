@@ -152,6 +152,22 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorPreviewDown") editorPreviewDown = b;
         else if (k == "editorPreviewBox")
             std::sscanf(v.c_str(), "%f,%f,%f,%f", &editorPreviewBox[0], &editorPreviewBox[1], &editorPreviewBox[2], &editorPreviewBox[3]);
+        else if (k == "editorAutosave") editorAutosave = b;
+        else if (k == "editorAutosaveMin") editorAutosaveMin = clampv(int(d), 1, 120);
+        else if (k == "editorAutosaveMax") editorAutosaveMax = clampv(int(d), 1, 100);
+        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 3);
+        else if (k == "editorCustom") {
+            unsigned cc[3] = {};
+            if (std::sscanf(v.c_str(), "%x,%x,%x", &cc[0], &cc[1], &cc[2]) == 3)
+                for (int i = 0; i < 3; ++i) editorCustom[i] = cc[i] & 0xFFFFFFu;
+        }
+        else if (k == "editorView") editorView = unsigned(clampv(int(d), 0, 255));
+        else if (k == "editorWave") editorWave = clampv(int(d), 0, 3);
+        else if (k == "editorFreeScroll") editorFreeScroll = b;
+        else if (k == "editorNoWarn") editorNoWarn = b;
+        else if (k == "editorUndo") editorUndo = clampv(int(d), 1, 10000);
+        else if (k == "editorMetroVol") editorMetroVol = clampv(float(d), 0.0f, 1.0f);
+        else if (k == "editorMetroOffset") editorMetroOffset = clampv(float(d), -1000.0f, 1000.0f);
         else if (k == "muted") muted = b;
         else if (k == "modRate") modRate = clampv(float(d), 0.5f, 2.0f);
         else if (k == "modBotplay") modBotplay = b;
@@ -175,6 +191,12 @@ bool Settings::load(const std::string& path) {
     // settings saved before it; turning it off afterwards stays.
     if (!hasRenderedNotes) showFps = true;
     return true;
+}
+
+static std::string editorCustomText(const Settings& s) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%06X,%06X,%06X", s.editorCustom[0] & 0xFFFFFFu, s.editorCustom[1] & 0xFFFFFFu, s.editorCustom[2] & 0xFFFFFFu);
+    return b;
 }
 
 static std::string noteColorText(const Settings& s) {
@@ -216,7 +238,11 @@ bool Settings::save(const std::string& path) const {
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
       << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewDown=" << editorPreviewDown
-      << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
+      << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\neditorAutosave=" << editorAutosave << "\neditorAutosaveMin=" << editorAutosaveMin
+      << "\neditorAutosaveMax=" << editorAutosaveMax << "\neditorTheme=" << editorTheme << "\neditorCustom=" << editorCustomText(*this)
+      << "\neditorView=" << editorView << "\neditorWave=" << editorWave << "\neditorFreeScroll=" << editorFreeScroll
+      << "\neditorNoWarn=" << editorNoWarn << "\neditorUndo=" << editorUndo << "\neditorMetroVol=" << editorMetroVol
+      << "\neditorMetroOffset=" << editorMetroOffset << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
       << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset

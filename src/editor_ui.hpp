@@ -81,13 +81,46 @@ struct Ui {
     std::string dropId, dropChanged;
     Rectangle dropRect{};
     std::vector<std::string> dropOpts;
-    int dropCur = 0, dropPicked = 0;  // the item shown when it opened; the one clicked
+    int dropCur = 0, dropPicked = 0;  // the item shown when it opened (-1: none); the one clicked
     float dropScroll = 0;
     bool dropJustOpened = false;  // the click that opened it must not close it
+    bool dropMenu = false;        // a menu's list: separators, ticks and shortcuts
+    int dropRows = 12;            // rows shown at once
     static constexpr int kDropRows = 12;
+    // A panel scrolled under a fixed part: the widgets are drawn within
+    // `clip` and only see the mouse there.
+    bool clipOn = false;
+    Rectangle clip{};
 
-    // Widgets under an open list do not see the mouse.
-    bool hover(Rectangle r) const { return CheckCollisionPointRec(mouse, r) && !(!dropId.empty() && CheckCollisionPointRec(mouse, dropRect)); }
+    // Widgets under an open list, or outside the panel's clip, do not see the mouse.
+    bool hover(Rectangle r) const {
+        return CheckCollisionPointRec(mouse, r) && !(!dropId.empty() && CheckCollisionPointRec(mouse, dropRect)) &&
+               (!clipOn || CheckCollisionPointRec(mouse, clip));
+    }
+    // A widget's own clipping, within the panel's (raylib's scissor does not nest).
+    void scissor(Rectangle r) const {
+        if (clipOn) {
+            const float x0 = std::max(r.x, clip.x), y0 = std::max(r.y, clip.y);
+            const float x1 = std::min(r.x + r.width, clip.x + clip.width), y1 = std::min(r.y + r.height, clip.y + clip.height);
+            r = {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+        }
+        const Vector2 o = gfx::canvasOrigin();
+        const float cs = gfx::canvasScale();
+        BeginScissorMode(int(o.x + r.x * cs), int(o.y + r.y * cs), int(r.width * cs), int(r.height * cs));
+    }
+    void unscissor() const {
+        if (clipOn) scissor(clip);
+        else EndScissorMode();
+    }
+    void beginClip(Rectangle r) {
+        clip = r;
+        clipOn = true;
+        scissor(r);
+    }
+    void endClip() {
+        clipOn = false;
+        EndScissorMode();
+    }
     void box(Rectangle r, bool on = false, bool hot = false) const {
         DrawRectangleRounded(r, 0.25f, 6, on ? Color{90, 66, 140, 255} : hot ? Color{58, 44, 88, 255} : Color{36, 28, 56, 255});
         DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.5f, on ? kAccent : Color{110, 92, 150, 200});
@@ -277,11 +310,11 @@ struct Ui {
         return true;
     }
     // A text field: click to type, ENTER or a click elsewhere to finish.
-    bool text(const std::string& id, Rectangle r, const std::string& label, std::string& s) {
+    bool text(const std::string& id, Rectangle r, const std::string& label, std::string& s, float labelW = 92) {
         float fx = r.x;
         if (!label.empty()) {
             gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
-            fx = r.x + 92;
+            fx = r.x + labelW;
         }
         const Rectangle f{fx, r.y, r.x + r.width - fx, r.height};
         const bool h = hover(f);
@@ -319,13 +352,12 @@ struct Ui {
             }
             if (in->pressed(KEY_ENTER) || in->pressed(KEY_KP_ENTER) || in->pressed(KEY_TAB)) focus.clear();
         }
-        BeginScissorMode(int(gfx::canvasOrigin().x + (f.x + 4) * gfx::canvasScale()), int(gfx::canvasOrigin().y + f.y * gfx::canvasScale()),
-                         int((f.width - 8) * gfx::canvasScale()), int(f.height * gfx::canvasScale()));
+        scissor({f.x + 4, f.y, f.width - 8, f.height});
         const std::string shown = s + (on && std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "");
         const i18n::Untranslated asTyped;  // what the player typed, as typed
         const float tw = gfx::measure(FontId::Ui, shown, 18).x;
         gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, kInk);
-        EndScissorMode();
+        unscissor();
         return changed;
     }
     // label  [option  v]   A click opens the list (wheel to scroll it); a click
@@ -346,10 +378,9 @@ struct Ui {
         const bool h = hover(f);
         box(f, open, h);
         const std::string& o = opts[size_t(idx)];
-        BeginScissorMode(int(gfx::canvasOrigin().x + (f.x + 4) * gfx::canvasScale()), int(gfx::canvasOrigin().y + f.y * gfx::canvasScale()),
-                         int((f.width - 30) * gfx::canvasScale()), int(f.height * gfx::canvasScale()));
+        scissor({f.x + 4, f.y, f.width - 30, f.height});
         gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, f.x + 8, f.y + (f.height - 18) * 0.5f, 18, kInk);
-        EndScissorMode();
+        unscissor();
         gfx::text(FontId::Ui, open ? "^" : "v", f.x + f.width - 14, f.y + (f.height - 18) * 0.5f, 18, kAccent, Align::Center);
         if (h && click) {
             used = true;
@@ -361,6 +392,8 @@ struct Ui {
                 dropOpts = opts;
                 dropCur = idx;
                 dropJustOpened = true;
+                dropMenu = false;
+                dropRows = kDropRows;
                 const int rows = std::min(kDropRows, int(opts.size()));
                 const float rh = 24, listH = rows * rh + 6;
                 const float below = f.y + f.height + 2;
@@ -370,22 +403,83 @@ struct Ui {
         }
         return changed;
     }
+    // A menu bar's button: a click opens its items ("-" a line between
+    // groups; "[x] " or "[ ] " first: a ticked or unticked item; "\t" puts
+    // a shortcut on the right). While one menu is open, going over another
+    // opens that one. The item picked comes back the frame after (-1: none).
+    int menu(const std::string& id, Rectangle r, const std::string& label, const std::vector<std::string>& items, float listW = 300) {
+        const int picked = listPicked(id);
+        const bool open = dropId == id;
+        const bool h = CheckCollisionPointRec(mouse, r) && (!clipOn || CheckCollisionPointRec(mouse, clip));
+        box(r, open, h);
+        gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        const bool switchTo = h && !open && dropMenu && !dropId.empty();
+        if ((h && click) || switchTo) {
+            used = used || click;
+            focus.clear();
+            if (open) dropId.clear();
+            else openList(id, {r.x, r.y + r.height + 2, listW, 0}, items, true);
+        }
+        return picked;
+    }
+    // Opens a list under `at` (a menu's, or one an action opens: the autosaves to choose from).
+    void openList(const std::string& id, Rectangle at, const std::vector<std::string>& items, bool menuStyle) {
+        if (items.empty()) return;
+        dropId = id;
+        dropOpts = items;
+        dropCur = -1;
+        dropMenu = menuStyle;
+        dropJustOpened = true;
+        dropRows = std::min(menuStyle ? 26 : kDropRows, int(items.size()));
+        const float listH = dropRows * 24.0f + 6;
+        dropRect = {at.x, std::max(4.0f, std::min(at.y, gfx::H - 8 - listH)), at.width, listH};
+        dropScroll = 0;
+    }
+    // The item picked in the list `id` last frame (-1: none).
+    int listPicked(const std::string& id) {
+        if (dropChanged != id) return -1;
+        dropChanged.clear();
+        return dropPicked;
+    }
     // Draws the open list (after the rest of the panel) and handles its clicks.
     void overlays() {
         if (dropId.empty()) return;
-        const int n = int(dropOpts.size()), rows = std::min(kDropRows, n);
+        const int n = int(dropOpts.size()), rows = std::min(dropRows, n);
         const bool over = CheckCollisionPointRec(mouse, dropRect);
         if (over && wheel != 0) dropScroll = std::clamp(dropScroll - wheel * 3, 0.0f, float(std::max(0, n - rows)));
-        DrawRectangleRec({dropRect.x - 2, dropRect.y - 2, dropRect.width + 4, dropRect.height + 4}, Color{6, 4, 12, 250});
+        DrawRectangleRec({dropRect.x - 2, dropRect.y - 2, dropRect.width + 4, dropRect.height + 4}, Color{6, 4, 12, 255});
         DrawRectangleLinesEx(dropRect, 1.5f, kAccent);
         const float rh = 24;
         const int first = int(dropScroll);
         for (int k = 0; k < rows && first + k < n; ++k) {
             const int i = first + k;
             const Rectangle it{dropRect.x + 3, dropRect.y + 3 + k * rh, dropRect.width - 6, rh};
+            const std::string& o = dropOpts[size_t(i)];
+            if (dropMenu && o == "-") {  // a line between groups
+                DrawRectangleRec({it.x + 6, it.y + rh * 0.5f - 0.5f, it.width - 12, 1}, Color{110, 92, 150, 200});
+                continue;
+            }
             const bool h = CheckCollisionPointRec(mouse, it);
             if (i == dropCur || h) DrawRectangleRec(it, i == dropCur ? Color{90, 66, 140, 255} : Color{58, 44, 88, 255});
-            gfx::text(FontId::Ui, dropOpts[size_t(i)].empty() ? "(normal)" : dropOpts[size_t(i)], it.x + 6, it.y + 3, 18, kInk);
+            if (dropMenu) {
+                std::string label = o, keys;
+                float tx = it.x + 8;
+                if (label.rfind("[x] ", 0) == 0 || label.rfind("[ ] ", 0) == 0) {
+                    const Rectangle b{it.x + 6, it.y + 4, 16, 16};
+                    DrawRectangleRoundedLinesEx(b, 0.25f, 4, 1.5f, Color{150, 130, 200, 230});
+                    if (label[1] == 'x') DrawRectangleRounded({b.x + 4, b.y + 4, 8, 8}, 0.3f, 4, kAccent);
+                    label.erase(0, 4);
+                    tx = it.x + 30;
+                }
+                if (const size_t tab = label.find('\t'); tab != std::string::npos) {
+                    keys = label.substr(tab + 1);
+                    label.erase(tab);
+                }
+                gfx::text(FontId::Ui, label, tx, it.y + 3, 18, kInk);
+                if (!keys.empty()) gfx::text(FontId::Ui, keys, it.x + it.width - 8, it.y + 5, 15, kDim, Align::Right);
+            } else {
+                gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, it.x + 6, it.y + 3, 18, kInk);
+            }
             if (h && click) {
                 dropPicked = i;
                 dropChanged = dropId;
@@ -399,7 +493,10 @@ struct Ui {
             DrawRectangleRec({dropRect.x + dropRect.width - 5, by, 3, bh}, kDim);
         }
         if (over && click) used = true;
-        if ((click && !over && !dropJustOpened) || (in && in->pressed(KEY_ESCAPE))) dropId.clear();
+        if ((click && !over && !dropJustOpened) || (in && in->pressed(KEY_ESCAPE))) {
+            if (dropMenu && click) used = true;  // the click that closes a menu does nothing else
+            dropId.clear();
+        }
         dropJustOpened = false;
     }
 

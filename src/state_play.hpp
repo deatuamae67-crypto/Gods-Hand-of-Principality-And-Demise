@@ -52,6 +52,15 @@ public:
     bool previewReady() const { return phase_ == Phase::Playing || phase_ == Phase::Ending; }
     bool previewFailed() const { return phase_ == Phase::Error; }
     const std::string& previewError() const { return error_; }
+    // The game camera (Psych's camGame) for the advanced event editor (issue
+    // #87): its scroll and zoom; false for a song without a Psych stage.
+    bool previewCamera(float& scrollX, float& scrollY, float& zoom) const {
+        if (!psych_ || !scene_ || !previewReady()) return false;
+        scrollX = scene_->camGame.scrollX;
+        scrollY = scene_->camGame.scrollY;
+        zoom = scene_->camGame.zoom;
+        return true;
+    }
     // Keys bound to a lane are notes, not volume keys.
     bool keyReserved(int key) const override {
         return key > 0 && key < int(keyLane_.size()) && keyLane_[size_t(key)] >= 0;
@@ -229,8 +238,8 @@ private:
     void presence(discord::Activity& a) const override;
     std::string scriptDetails_, scriptState_;  // a script's own Discord status lines
     mutable int64_t presenceEnd_ = 0;  // Discord's "left": kept still while the song runs on time
-    double songEndMs() const {
-        return audioLenMs_ > 0 ? audioLenMs_ : chart_.lengthMs;
+    double songEndMs() const {  // the audio's end, on the chart's clock (Psych 1.0's offset)
+        return audioLenMs_ > 0 ? audioLenMs_ + chart_.songOffsetMs : chart_.lengthMs;
     }
     double shownLengthMs() const { return fakeLenMs_ >= 0 ? fakeLenMs_ : songEndMs(); }
     void startPreview();
@@ -294,6 +303,13 @@ private:
     float gameW_ = gfx::W;  // Flixel's FlxG.width (scripts may narrow the picture)
     std::map<std::string, scene::Value, std::less<>> classVars_;  // openfl/lime window values and friends
     int lastBeat_ = -100000, lastStep_ = -100000, lastSection_ = -100000, lastFocus_ = -1;
+    int lastCount_ = -100000;  // the countdown's beat (to the music's start)
+    bool closeAfterVideo_ = false;  // JS Engine's event7 "Play Video": the game closes after it
+    bool titleSet_ = false;         // the window has the song's name (windowName, a script)
+    bool deadLoop_ = false;         // the game over's loop started
+    bool songKey7();
+    void setWindowTitle(const std::string& title);
+    std::string gameOverName(std::string_view var) const;
     double scriptBpm_ = 0;  // the tempo the scripts were last told (curBpm)
     bool sessionFresh_ = false;  // made in setup, before the scripts: restart() keeps it
     bool creating_ = false;      // the scripts' onCreate/onCreatePost: every note is still to come
@@ -338,7 +354,10 @@ private:
     std::string showcaseBotText() const;         // JS (V1): the hits and notes per second where BOTPLAY goes
     void drawShowcase();                         // the preset's own counts, over the HUD
     void drawShowcaseSides();                    // JS (V2): each side's under its receptors, both in the middle
-    void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes in the top-left corner
+    void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes along the top
+    bool showcaseNm() const;                     // the note multipliers' "NM:" counts are shown (issue #89)
+    float boxW_[5] = {};                         // HaxePixel's boxes: the widest each has been this song
+    bool visYield_ = false;                      // HaxePixel's row took the visualizer's place this frame
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
@@ -357,6 +376,7 @@ private:
     gfx::Particles fx_;
     int pauseSel_ = 0, deadSel_ = 0;
     bool chartHasMultipliers_ = false;  // Change Note Multiplier events or compressed spam
+    bool chartNmEvents_ = false;        // Change Note Multiplier events
     float pauseScroll_ = 0;  // the Psych pause menu's items glide to the selection
     double pausedAt_ = 0;
     Music pauseMusic_{};     // Psych's breakfast, fading in while paused

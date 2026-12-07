@@ -1204,6 +1204,11 @@ std::string findSongIcon(const SongEntry& e, const std::vector<std::string>& sha
         if (!character.empty()) break;
     }
     if (character.empty()) return "";
+    return findCharacterIcon(e, sharedRoots, character);
+}
+
+std::string findCharacterIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots, const std::string& character) {
+    if (character.empty()) return "";
     scene::Files files;
     files.setRoots(e.assetRoots);
     files.setSharedRoots(sharedRoots);

@@ -3,6 +3,8 @@
 
 #include "json.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -262,6 +264,71 @@ const Value* Document::get(const Value& obj, std::string_view key) const {
         if (str(k) == key) return &vals_[kids_[obj.r.start + 2 * i + 1]];
     }
     return nullptr;
+}
+
+void Document::dumpString(std::string_view s, std::string& out) {
+    out += '"';
+    for (const char ch : s) {
+        const unsigned char c = (unsigned char)ch;
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += ch;
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c == '\t') {
+            out += "\\t";
+        } else if (c == '\r') {
+            out += "\\r";
+        } else if (c < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", unsigned(c));
+            out += b;
+        } else {
+            out += ch;
+        }
+    }
+    out += '"';
+}
+
+// The shortest digits that read back as the same number.
+void Document::dumpNumber(double d, std::string& out) {
+    if (!std::isfinite(d)) {
+        out += "0";
+        return;
+    }
+    char b[40];
+    for (int prec = 1; prec <= 17; ++prec) {
+        std::snprintf(b, sizeof b, "%.*g", prec, d);
+        if (std::strtod(b, nullptr) == d) break;
+    }
+    out += b;
+}
+
+void Document::dump(const Value& v, std::string& out) const {
+    switch (v.type) {
+        case Type::Null: out += "null"; break;
+        case Type::Bool: out += v.b ? "true" : "false"; break;
+        case Type::Number: dumpNumber(v.num, out); break;
+        case Type::String: dumpString(str(v), out); break;
+        case Type::Array:
+            out += '[';
+            for (uint32_t i = 0; i < v.r.count; ++i) {
+                if (i) out += ',';
+                dump(vals_[kids_[v.r.start + i]], out);
+            }
+            out += ']';
+            break;
+        case Type::Object:
+            out += '{';
+            for (uint32_t i = 0; i < v.r.count; ++i) {
+                if (i) out += ',';
+                dumpString(str(vals_[kids_[v.r.start + 2 * i]]), out);
+                out += ':';
+                dump(vals_[kids_[v.r.start + 2 * i + 1]], out);
+            }
+            out += '}';
+            break;
+    }
 }
 
 }  // namespace json

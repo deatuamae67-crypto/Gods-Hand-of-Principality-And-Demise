@@ -56,6 +56,10 @@ public:
     std::string_view strOr(const Value* v, std::string_view def) const {
         return (v && v->type == Type::String) ? str(*v) : def;
     }
+    // A value written back as JSON text (no spaces); appended to `out`.
+    void dump(const Value& v, std::string& out) const;
+    static void dumpString(std::string_view s, std::string& out);
+    static void dumpNumber(double d, std::string& out);
 
 private:
     uint32_t parseValue(int depth);
