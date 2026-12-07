@@ -116,7 +116,10 @@ bool Settings::load(const std::string& path) {
         else if (k == "visualizer") visualizer = b;
         else if (k == "scoreZoom") scoreZoom = b;
         else if (k == "botplayText") botplayText = b;
-        else if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        // Two chains, not one: Visual C++ stops at 128 nested blocks and every
+        // "else if" is one more (each key matches one name only, so splitting
+        // changes nothing).
+        if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
         else if (k == "wrMode") wrMode = b;
         else if (k == "discord") discord = b;
         else if (k == "discordAppId") discordAppId = v;
