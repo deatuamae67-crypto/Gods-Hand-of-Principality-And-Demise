@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <map>
 #include <numeric>
@@ -765,6 +766,141 @@ void setExtraNum(Extras& x, std::string_view key, double v, double def) {
     std::string j;
     if (std::isfinite(v) && v != def) json::Document::dumpNumber(v, j);
     setExtraJson(x, key, j);
+}
+
+// ------------------------------------------------ lengths and windows --
+namespace {
+
+// An object of the extras (key -> JSON text), its keys in order.
+std::vector<std::pair<std::string, std::string>> extraObject(const Extras& x, std::string_view key) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const auto it = findExtra(x, key);
+    if (it == x.end()) return out;
+    json::Document d;
+    if (!d.parse(it->second) || d.root().type != json::Type::Object) return out;
+    for (size_t i = 0; i < d.size(d.root()); ++i) {
+        std::string v;
+        d.dump(d.valAt(d.root(), i), v);
+        out.emplace_back(std::string(d.keyAt(d.root(), i)), std::move(v));
+    }
+    return out;
+}
+void setExtraObject(Extras& x, std::string_view key, const std::vector<std::pair<std::string, std::string>>& kv) {
+    std::string j;
+    if (!kv.empty()) {
+        j = "{";
+        for (size_t i = 0; i < kv.size(); ++i) {
+            if (i) j += ", ";
+            json::Document::dumpString(kv[i].first, j);
+            j += ": " + kv[i].second;
+        }
+        j += "}";
+    }
+    setExtraJson(x, key, j);
+}
+bool validLengthCode(std::string_view c) {
+    return c == "-" || (c.size() == 3 && c[0] == 'v' && (c[1] == '1' || c[1] == '2') && (c[2] == 's' || c[2] == 't'));
+}
+
+}  // namespace
+
+std::string describedLength(std::string_view help) {
+    auto lower = [](std::string_view s) {
+        std::string o(s);
+        for (char& c : o) c = (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
+        return o;
+    };
+    const std::string text = lower(help);
+    size_t from = 0;
+    while (from < text.size()) {
+        size_t nl = text.find('\n', from);
+        if (nl == std::string::npos) nl = text.size();
+        std::string_view line(text.data() + from, nl - from);
+        from = nl + 1;
+        size_t p = 0;
+        while (p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '-' || line[p] == '*')) ++p;
+        line.remove_prefix(p);
+        // "Value 1", "value1", "Val 2", "V2", then what it is.
+        size_t n = 0;
+        for (const char* label : {"value", "val", "v"})
+            if (line.substr(0, std::strlen(label)) == label) {
+                n = std::strlen(label);
+                break;
+            }
+        if (n == 0) continue;
+        while (n < line.size() && line[n] == ' ') ++n;
+        if (n >= line.size() || (line[n] != '1' && line[n] != '2')) continue;
+        const char which = line[n++];
+        if (n < line.size() && line[n] >= '0' && line[n] <= '9') continue;  // "Value 10"
+        while (n < line.size() && (line[n] == ' ' || line[n] == ':' || line[n] == '=' || line[n] == '-' || line[n] == ')' ||
+                                   line[n] == '.' || line[n] == '\t'))
+            ++n;
+        const std::string_view what = line.substr(n);
+        // Only a description that starts by saying it is a length: "Set 'ease,
+        // duration' type" or "Type (step, beat), Length of that type" are not.
+        bool len = false;
+        for (const char* w : {"duration", "seconds", "second", "secs", "how long", "time in seconds", "length in seconds",
+                              "length (s", "time (s"})
+            len = len || what.substr(0, std::strlen(w)) == w;
+        if (!len) continue;
+        const std::string_view head = what.substr(0, 40);
+        const bool steps = head.find("step") != std::string_view::npos && head.find("second") == std::string_view::npos;
+        return std::string("v") + which + (steps ? "t" : "s");
+    }
+    return {};
+}
+
+std::string eventLengthCode(const Extras& x, std::string_view name) {
+    for (const auto& [k, v] : extraObject(x, "ghEventLengths"))
+        if (k == name) {
+            json::Document d;
+            if (!d.parse(v) || d.root().type != json::Type::String) return {};
+            const std::string c(d.str(d.root()));
+            return validLengthCode(c) ? c : std::string();
+        }
+    return {};
+}
+
+void setEventLengthCode(Extras& x, std::string_view name, const std::string& code) {
+    auto kv = extraObject(x, "ghEventLengths");
+    kv.erase(std::remove_if(kv.begin(), kv.end(), [&](const auto& p) { return p.first == name; }), kv.end());
+    if (validLengthCode(code)) {
+        std::string j;
+        json::Document::dumpString(code, j);
+        kv.emplace_back(std::string(name), std::move(j));
+    }
+    setExtraObject(x, "ghEventLengths", kv);
+}
+
+std::vector<ScriptWindow> scriptWindows(const Extras& x) {
+    std::vector<ScriptWindow> out;
+    for (const auto& [k, v] : extraObject(x, "ghScriptTimes")) {
+        json::Document d;
+        if (!d.parse(v) || d.root().type != json::Type::Array || d.size(d.root()) < 1) continue;
+        ScriptWindow w;
+        w.file = k;
+        w.startMs = std::max(0.0, json::Document::num(&d.at(d.root(), 0), 0.0));
+        w.endMs = d.size(d.root()) > 1 ? json::Document::num(&d.at(d.root(), 1), -1.0) : -1.0;
+        if (!std::isfinite(w.startMs)) w.startMs = 0;
+        if (!std::isfinite(w.endMs) || w.endMs < 0) w.endMs = -1;
+        out.push_back(std::move(w));
+    }
+    return out;
+}
+
+void setScriptWindows(Extras& x, const std::vector<ScriptWindow>& w) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    for (const ScriptWindow& s : w) {
+        if (s.file.empty() || (s.startMs <= 0 && s.endMs < 0)) continue;  // the whole song: as any engine runs it
+        if (std::any_of(kv.begin(), kv.end(), [&](const auto& p) { return p.first == s.file; })) continue;
+        std::string j = "[";
+        json::Document::dumpNumber(std::max(0.0, s.startMs), j);
+        j += ", ";
+        json::Document::dumpNumber(s.endMs < 0 ? -1.0 : s.endMs, j);
+        j += "]";
+        kv.emplace_back(s.file, std::move(j));
+    }
+    setExtraObject(x, "ghScriptTimes", kv);
 }
 
 bool sectionFlag(const std::string& extras, std::string_view key) {

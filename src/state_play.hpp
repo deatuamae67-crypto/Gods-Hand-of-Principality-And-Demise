@@ -192,6 +192,18 @@ private:
     scene::CharacterPtr makeCharacter(const std::string& name, bool isPlayer, int slot);
     void placeCharacter(scene::Character& c, int slot);
     void loadScripts(bool afterHud);
+    // The song's scripts that run for part of it (the chart's ghScriptTimes,
+    // set on the advanced editor's timeline: issue #102), loaded when the
+    // song reaches their start (onCreate, onCreatePost, the events pushed)
+    // and stopped at their end.
+    struct ScriptSpan {
+        std::string path;
+        double startMs = 0, endMs = -1;
+        bool started = false, stopped = false;
+    };
+    std::vector<ScriptSpan> scriptSpans_;
+    bool spansSeen_ = false;
+    void updateScriptSpans();
     void setScriptGlobals();
     void updateStatGlobals();
     void psychUpdate(double dt);

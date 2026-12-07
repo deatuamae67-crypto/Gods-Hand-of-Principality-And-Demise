@@ -238,6 +238,47 @@ void testExtras() {
     CHECK(none == "\"crossFade\": true");
 }
 
+// Issue #102: the lengths custom events' descriptions give, the chart's
+// own choice of them, and when the song's scripts run.
+void testLengths() {
+    // As custom_events/*.txt of JS Engine mods put them.
+    CHECK(describedLength("Tweens HUD zoom addition\n\nValue 1: Zoom Addition\n\nValue 2: Duration\n\nValue 3 (split in value 2): Tween") ==
+          "v2s");
+    CHECK(describedLength("Value 1: How long it takes to fade.\nValue 2: Alpha to fade to.") == "v1s");
+    CHECK(describedLength("jumpscares the player with a flash!\n\nValue 1: duration of the flash\n\nValue 2: Color") == "v1s");
+    CHECK(describedLength("Value 1 - Seconds the apple stays\nValue 2: colour") == "v1s");
+    CHECK(describedLength("v2: duration in steps") == "v2t" && describedLength("Value 2: Length in seconds (steps ignored)") == "v2s");
+    // Not lengths: a type and "a length of that type", the duration on the next line, value 10.
+    CHECK(describedLength("Value 1: Type (step, beat, measure), Length of that type, Intensity\nValue 2: Values to trigger").empty());
+    CHECK(describedLength("Changes the Tweens -\n Value 1:\n   Set 'ease' type OR Set 'ease, duration' type\n Value 2:\n   Set 'duration'").empty());
+    CHECK(describedLength("Value 10: duration").empty() && describedLength("").empty());
+    // The chart's choice, per event name, kept beside the song's other keys.
+    Extras x = {{"offset", "12"}};
+    CHECK(eventLengthCode(x, "Hud Fade").empty());
+    setEventLengthCode(x, "Hud Fade", "v2t");
+    setEventLengthCode(x, "Flash \"Camera\"", "-");
+    setEventLengthCode(x, "Bad", "v3s");  // not a length code: nothing written
+    CHECK(eventLengthCode(x, "Hud Fade") == "v2t" && eventLengthCode(x, "Flash \"Camera\"") == "-" && eventLengthCode(x, "Bad").empty());
+    CHECK(x.size() == 2 && x[0].first == "offset" && x[1].first == "ghEventLengths");
+    setEventLengthCode(x, "Hud Fade", "v1s");
+    CHECK(eventLengthCode(x, "Hud Fade") == "v1s");
+    setEventLengthCode(x, "Hud Fade", "");
+    setEventLengthCode(x, "Flash \"Camera\"", "");
+    CHECK(x.size() == 1 && eventLengthCode(x, "Hud Fade").empty());  // none left: the key goes
+    // When scripts run: those running all song long are not written.
+    std::vector<ScriptWindow> w = {{"intro.lua", 0, 5000.5}, {"drop.hx", 12000, -1}, {"always.lua", 0, -1}};
+    setScriptWindows(x, w);
+    const std::vector<ScriptWindow> r = scriptWindows(x);
+    CHECK(r.size() == 2 && r[0].file == "intro.lua" && r[0].startMs == 0 && r[0].endMs == 5000.5);
+    CHECK(r[1].file == "drop.hx" && r[1].startMs == 12000 && r[1].endMs == -1);
+    Extras bad = {{"ghScriptTimes", "{\"a.lua\": [-50, -3], \"b.lua\": \"x\", \"c.lua\": [100]}"}};
+    const std::vector<ScriptWindow> rb = scriptWindows(bad);
+    CHECK(rb.size() == 2 && rb[0].file == "a.lua" && rb[0].startMs == 0 && rb[0].endMs == -1 && rb[1].file == "c.lua" &&
+          rb[1].startMs == 100 && rb[1].endMs == -1);
+    setScriptWindows(x, {});
+    CHECK(x.size() == 1 && scriptWindows(x).empty());
+}
+
 void testViews() {
     // NPS: 10 player notes in the first second, a stack of 5 opponent notes.
     Notes n;
@@ -301,6 +342,7 @@ void runEditorTests() {
     testEcho();
     testEventFields();
     testExtras();
+    testLengths();
     testViews();
     testVSlice();
 }

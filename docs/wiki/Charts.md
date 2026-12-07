@@ -203,6 +203,13 @@ Options → INTERFACE → **JSON merging** puts **JSON MERGING** on the main men
 
 Events come from the chart's own `events` list and from `events.json` beside it. Psych's events, JS Engine's (Set/Tween Camera Zoom, Camera Bopping, Camera Twist, Change Note Multiplier, Rainbow Eyesore...) and V-Slice's (FocusCamera, ZoomCamera, SetCameraBop) are built in. Any other event runs the mod's `custom_events/<name>.lua` (see [Callbacks](Callbacks.md#events)).
 
+God's Hand keeps two keys of its own in a chart's `song` object (issue #102), which other engines leave alone:
+
+| Key | What | Example |
+|---|---|---|
+| `ghScriptTimes` | when the song's own scripts (`data/<song>/`) run: start and end in milliseconds; an end below 0 is the song's end; a script not listed runs all song long | `{"intro.lua": [0, 12000], "drop.hx": [45000, -1]}` |
+| `ghEventLengths` | which value of a custom event is how long it lasts: `v1s` / `v2s` (value 1 / 2 in seconds), `v1t` / `v2t` (in steps), `-` (at once); a name not listed takes its description's | `{"Hud Fade": "v1s", "Colored_Apple": "v2s"}` |
+
 Dek Engine (Vs Dek V2) builds some events into its executable, so its songs use them with no script. God's Hand plays these, unless the mod has a `custom_events` script of the same name:
 
 | Event | Value 1 | Value 2 |

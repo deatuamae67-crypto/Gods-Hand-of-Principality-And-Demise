@@ -125,7 +125,7 @@ EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, i
 // ---------------------------------------------------------------- events --
 // What an event's values mean, for editing them field by field (issue #87):
 // a value whole, or one of its comma-separated parts.
-enum class FieldKind : uint8_t { Text, Number, Seconds, EndStep, Choice };
+enum class FieldKind : uint8_t { Text, Number, Seconds, EndStep, Choice, Steps };  // Steps: how many it lasts
 struct EventField {
     const char* label;
     uint8_t value;   // 1 or 2
@@ -164,6 +164,31 @@ void setExtraJson(Extras& x, std::string_view key, const std::string& json);
 void setExtraText(Extras& x, std::string_view key, const std::string& text);
 void setExtraBool(Extras& x, std::string_view key, bool v, bool def = false);
 void setExtraNum(Extras& x, std::string_view key, double v, double def = 0);
+// ----------------------------------------------- lengths and windows --
+// Issue #102: a length for the events that have none built in, and the
+// song's own scripts on the advanced editor's timeline, each running from a
+// time for as long as wanted.
+//
+// The value a custom event's description (custom_events/<name>.txt) calls
+// its length, as a length code: "v2s" for "Value 2: Duration", "v1s" for
+// "Value 1: How long it takes to fade" or "Value 1 Seconds", "v2t" for
+// "Value 2: Duration in steps"; "" when it names none.
+std::string describedLength(std::string_view help);
+// The length the chart gives events of a name, God's Hand's "ghEventLengths"
+// ({"name": "v1s"}): value 1 or 2, in seconds (s) or steps (t), or "-" for
+// none; "" when the chart says nothing (then its description decides).
+std::string eventLengthCode(const Extras& x, std::string_view name);
+void setEventLengthCode(Extras& x, std::string_view name, const std::string& code);  // "" takes it out
+// When the song's own scripts (data/<song>/) run, God's Hand's
+// "ghScriptTimes" ({"file.lua": [startMs, endMs]}): one starts at startMs
+// (loaded then) and stops at endMs (below 0: with the song).
+struct ScriptWindow {
+    std::string file;
+    double startMs = 0, endMs = -1;
+};
+std::vector<ScriptWindow> scriptWindows(const Extras& x);
+void setScriptWindows(Extras& x, const std::vector<ScriptWindow>& w);  // those running all song long are left out
+
 // A section's other keys, as EdSection::extras holds them ("key": value, ...):
 // a true/false one (JS Engine's crossFade).
 bool sectionFlag(const std::string& extras, std::string_view key);

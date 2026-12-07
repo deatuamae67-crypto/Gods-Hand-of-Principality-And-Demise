@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <unordered_map>
 
@@ -480,6 +481,9 @@ private:
         double speed = 1;
         bool full = true;
         double a = 0, b = 0;
+        // The scripts' times and the events' lengths (issue #102): only these
+        // of the song's other keys, which the Data tab changes on its own.
+        std::string scriptTimes, eventLengths;
     };
 
 
@@ -495,6 +499,8 @@ private:
         gf_ = c.gf;
         stage_ = c.stage;
         songExtras_ = c.songExtras;  // the song's other keys (Psych 1.0, JS Engine...), written back as they came
+        lenCache_.clear();
+        syncScriptClips();
         sections_.clear();
         notes_.clear();
         events_.clear();
@@ -628,6 +634,7 @@ private:
                 }
             }
         for (const psych::ChartEvent& e : events_) addUnique(eventNames_, e.name);
+        lenCache_.clear();  // the lengths their descriptions give
     }
 
     // ------------------------------------------------------------ timing --
@@ -795,6 +802,8 @@ private:
         st.sections = sections_;
         st.events = events_;
         st.speed = speed_;
+        st.scriptTimes = rawExtra("ghScriptTimes");
+        st.eventLengths = rawExtra("ghEventLengths");
         st.full = a <= -1e299 && b >= 1e299;
         st.a = a;
         st.b = b;
@@ -824,6 +833,8 @@ private:
         back.sections = sections_;
         back.events = events_;
         back.speed = speed_;
+        back.scriptTimes = rawExtra("ghScriptTimes");
+        back.eventLengths = rawExtra("ghEventLengths");
         back.full = st.full;
         back.a = st.a;
         back.b = st.b;
@@ -840,6 +851,10 @@ private:
         sections_ = std::move(st.sections);
         events_ = std::move(st.events);
         speed_ = st.speed;
+        edtools::setExtraJson(songExtras_, "ghScriptTimes", st.scriptTimes);
+        edtools::setExtraJson(songExtras_, "ghEventLengths", st.eventLengths);
+        lenCache_.clear();
+        syncScriptClips();
         from.pop_back();
         to.push_back(std::move(back));
         rebuildStarts();
@@ -847,6 +862,12 @@ private:
         advSel_.clear();
         dirty_ = statsDirty_ = true;
         flash(what);
+    }
+    // A song key as its JSON text ("" when absent).
+    std::string rawExtra(std::string_view key) const {
+        for (const auto& [k, v] : songExtras_)
+            if (k == key) return v;
+        return {};
     }
     void undo() { restore(undo_, redo_, "Undo"); }
     void redo() { restore(redo_, undo_, "Redo"); }
@@ -2731,7 +2752,7 @@ private:
                     if (ui_.text("ev1", row(), "Value 1", e->v1)) eventEdited(before);
                     if (ui_.text("ev2", row(), "Value 2", e->v2)) eventEdited(before);
                     drawEventHelp(e->name, y);
-                    if (const edtools::EventField* d = edtools::durationField(e->name))
+                    if (const edtools::EventField* d = durField(e->name))
                         note(TextFormat("Lasts until %.0f ms (%s)", eventEndMs(*e), d->label));
                     if (ui_.button(half(0), "Add here")) {
                         snapshot();
@@ -3133,13 +3154,57 @@ private:
     }
     // Where an event ends (its seconds, or the step it lasts to); its own time for one with no length.
     double eventEndMs(const psych::ChartEvent& e) {
-        const edtools::EventField* f = edtools::durationField(e.name);
+        const edtools::EventField* f = durField(e.name);
         if (!f) return e.timeMs;
         const std::string t = edtools::fieldText(*f, e.v1, e.v2);
         const char* src = t.empty() ? f->def : t.c_str();
         const double v = std::strtod(src, nullptr);
+        if (!std::isfinite(v)) return e.timeMs;
         if (f->kind == edtools::FieldKind::EndStep) return std::max(e.timeMs, msAtBeat(v / 4.0));
+        if (f->kind == edtools::FieldKind::Steps) return msAtBeat(beatAt(e.timeMs) + std::max(0.0, v) / 4.0);
         return e.timeMs + std::max(0.0, v) * 1000.0;
+    }
+    // ---------------------------------------------- lengths (issue #102) --
+    // The field holding an event's length: a built-in event's own; for any
+    // other, the value the chart says (ghEventLengths), else the one its
+    // description calls a duration. nullptr: it happens at once.
+    const edtools::EventField* durField(const std::string& name) {
+        if (const edtools::EventField* f = edtools::durationField(name)) return f;
+        size_t n = 0;
+        if (edtools::eventFields(name, n)) return nullptr;  // a built-in event with no length
+        auto it = lenCache_.find(name);
+        if (it == lenCache_.end()) {
+            const std::string code = lengthCode(name);
+            std::optional<edtools::EventField> f;
+            if (code.size() == 3) {
+                const bool steps = code[2] == 't';
+                f = edtools::EventField{steps ? "Steps" : "Seconds", uint8_t(code[1] - '0'), 0,
+                                        steps ? edtools::FieldKind::Steps : edtools::FieldKind::Seconds, nullptr, "", true};
+            }
+            it = lenCache_.emplace(name, f).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    }
+    // Which value of a custom event is its length ("v1s", "v2t"...; "-" none):
+    // the chart's choice, else its description's.
+    std::string describedCode(const std::string& name) const {
+        const auto h = eventHelp_.find(name);
+        return h == eventHelp_.end() ? std::string() : edtools::describedLength(h->second);
+    }
+    std::string lengthCode(const std::string& name) const {
+        const std::string c = edtools::eventLengthCode(songExtras_, name);
+        return c.empty() ? describedCode(name) : c;
+    }
+    // A length written into its field. A custom event's is the text before
+    // the first comma of its value, the rest of the value kept as it was.
+    void writeLength(psych::ChartEvent& e, const edtools::EventField& f, const std::string& text) {
+        if (edtools::durationField(e.name)) {
+            edtools::setFieldText(f, e.v1, e.v2, text);
+            return;
+        }
+        std::string& v = f.value == 2 ? e.v2 : e.v1;
+        const size_t comma = v.find(',');
+        v = comma == std::string::npos ? text : text + v.substr(comma);
     }
     // The selected event was edited (a field, a value typed): edits of it
     // close together are one undo step, not one a key.
@@ -3759,7 +3824,8 @@ private:
             {"L", "loop on / off"},                     {"Click a clip", "select it (SHIFT: more)"},
             {"Drag a clip", "when (ALT: off the snap)"}, {"Drag a clip's end", "how long it lasts"},
             {"Drag on empty space", "select a box"},    {"Double click a track", "a new event there"},
-            {"Right click a clip", "remove it"},        {"Wheel", "move in time"},
+            {"Right click a clip", "remove it"},        {"Drag a script (top)", "when it runs"},
+            {"Drag a script's ends", "when it starts / stops"}, {"Wheel", "move in time"},
             {"Ctrl + wheel, - / =", "zoom (to 1 us a pixel)"}, {"SHIFT + wheel", "the tracks"},
             {"HOME / F", "the whole song / the selected"}, {"LEFT / RIGHT", "a pixel on (SHIFT: a snap)"},
             {", / .", "previous / next event"},          {"Ctrl+C / X / V", "copy / cut / paste at the line"},
@@ -3821,6 +3887,7 @@ private:
         advSel_.erase(std::remove_if(advSel_.begin(), advSel_.end(), [&](long i) { return i < 0 || i >= long(events_.size()); }),
                       advSel_.end());
         if (selEvent_ >= long(events_.size())) selEvent_ = -1;
+        if (scriptSel_ >= long(scriptClips_.size())) scriptSel_ = -1;
     }
 
     void setAdvanced(bool on) {
@@ -3888,6 +3955,11 @@ private:
     }
     // The selected events (or the line) on the screen, filling most of it.
     void frameSelection() {
+        if (scriptSel_ >= 0 && advSel_.empty()) {
+            const ScriptClip& c = scriptClips_[size_t(scriptSel_)];
+            tlFrame(c.startMs, scriptEnd(c));
+            return;
+        }
         if (advSel_.empty()) {
             tlStart_ = cur_ - tlW() * 0.5 / tlPpm_;
             tlClamp();
@@ -3953,7 +4025,11 @@ private:
             }
         tlNames_.swap(names);
         tlColours_.clear();
-        for (const std::string& n : tlNames_) tlColours_.push_back(tlColour(n));
+        tlHasLen_.clear();
+        for (const std::string& n : tlNames_) {
+            tlColours_.push_back(tlColour(n));
+            tlHasLen_.push_back(durField(n) != nullptr);
+        }
         tlCounts_.assign(tlNames_.size(), 0);
         tlRow_.resize(events_.size());
         tlEnd_.resize(events_.size());
@@ -3979,6 +4055,7 @@ private:
     bool tlSelected(long i) const { return std::binary_search(advSel_.begin(), advSel_.end(), i); }
     // Only this one; with add, this one in (or out, when it was in).
     void tlSelect(long i, bool add) {
+        scriptSel_ = -1;
         if (!add) advSel_.clear();
         const auto it = std::lower_bound(advSel_.begin(), advSel_.end(), i);
         if (it != advSel_.end() && *it == i) {
@@ -3991,6 +4068,7 @@ private:
     void tlUnselect() {
         advSel_.clear();
         selEvent_ = -1;
+        scriptSel_ = -1;
     }
     // The events in time order again, the selection following them.
     void resortEvents() {
@@ -4029,14 +4107,82 @@ private:
     // A clip's end dragged: its seconds, or the step it lasts to.
     void setEventEnd(long i, double endMs) {
         psych::ChartEvent& e = events_[size_t(i)];
-        const edtools::EventField* f = edtools::durationField(e.name);
+        const edtools::EventField* f = durField(e.name);
         if (!f) return;
         endMs = std::max(endMs, e.timeMs);
         const std::string v = f->kind == edtools::FieldKind::EndStep ? fieldNum(std::round(beatAt(endMs) * 4.0 * 1e4) / 1e4)
-                                                                      : fieldNum(std::round((endMs - e.timeMs) * 1e3) / 1e6);
-        edtools::setFieldText(*f, e.v1, e.v2, v);
+                              : f->kind == edtools::FieldKind::Steps
+                                  ? fieldNum(std::round((beatAt(endMs) - beatAt(e.timeMs)) * 4.0 * 1e4) / 1e4)
+                                  : fieldNum(std::round((endMs - e.timeMs) * 1e3) / 1e6);
+        writeLength(e, *f, v);
         dirty_ = statsDirty_ = true;
         edited();
+    }
+    // ------------------------------------- the song's scripts (issue #102) --
+    // The song's own scripts (data/<song>/) on the timeline, each a clip of
+    // when it runs: from its start (loaded then) to its end (stopped), saved
+    // in the chart as ghScriptTimes.
+    struct ScriptClip {
+        std::string file;
+        double startMs = 0, endMs = -1;  // endMs below 0: with the song
+    };
+    void syncScriptClips() {
+        std::vector<std::string> files;
+        if (entry_ && !entry_->dataDir.empty()) {
+            std::error_code ec;
+            for (fs::directory_iterator it(toPath(entry_->dataDir), ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code e2;
+                const std::string n = pathStr(it->path().filename());
+                if (it->is_regular_file(e2) &&
+                    (endsWithI(n, ".lua") || endsWithI(n, ".hx") || endsWithI(n, ".hscript") || endsWithI(n, ".hxs")))
+                    files.push_back(n);
+            }
+        }
+        std::sort(files.begin(), files.end());
+        const std::vector<edtools::ScriptWindow> w = edtools::scriptWindows(songExtras_);
+        scriptClips_.clear();
+        for (const std::string& f : files) {
+            ScriptClip c;
+            c.file = f;
+            for (const edtools::ScriptWindow& x : w)
+                if (x.file == f) {
+                    c.startMs = x.startMs;
+                    c.endMs = x.endMs;
+                }
+            scriptClips_.push_back(std::move(c));
+        }
+        if (scriptSel_ >= long(scriptClips_.size())) scriptSel_ = -1;
+    }
+    double scriptEnd(const ScriptClip& c) { return c.endMs < 0 ? std::max(songLength(), c.startMs) : c.endMs; }
+    // A script's time: from a (none before the song) to b (below 0: the
+    // song's end). Changes close together (a button held) are one undo step.
+    void setScriptSpan(long k, double a, double b, bool merge = false) {
+        if (k < 0 || k >= long(scriptClips_.size())) return;
+        ScriptClip& c = scriptClips_[size_t(k)];
+        a = std::max(0.0, a);
+        b = b < 0 ? -1.0 : std::max(a, b);
+        if (a == c.startMs && b == c.endMs) return;
+        const double now = app().now;
+        if (!(merge && now - nudgeAt_ < 0.6)) snapshot();
+        nudgeAt_ = merge ? now : -10;
+        c.startMs = a;
+        c.endMs = b;
+        std::vector<edtools::ScriptWindow> w = edtools::scriptWindows(songExtras_);  // others' (no such file here) kept
+        w.erase(std::remove_if(w.begin(), w.end(),
+                               [&](const edtools::ScriptWindow& x) {
+                                   return std::any_of(scriptClips_.begin(), scriptClips_.end(),
+                                                      [&](const ScriptClip& s2) { return s2.file == x.file; });
+                               }),
+                w.end());
+        for (const ScriptClip& s2 : scriptClips_) w.push_back({s2.file, s2.startMs, s2.endMs});
+        edtools::setScriptWindows(songExtras_, w);
+        dirty_ = true;
+        edited();
+    }
+    void scriptSelect(long k) {
+        advSel_.clear();
+        selEvent_ = -1;
+        scriptSel_ = k;
     }
     void advDelete() {
         if (advSel_.empty()) return;
@@ -4127,7 +4273,11 @@ private:
     }
     // The loop: the selected events (a moment before and after), else what the timeline shows.
     void setLoop() {
-        if (!advSel_.empty()) {
+        if (scriptSel_ >= 0 && advSel_.empty()) {
+            const ScriptClip& c = scriptClips_[size_t(scriptSel_)];
+            loopA_ = c.startMs;
+            loopB_ = std::max(c.startMs + 100.0, scriptEnd(c));
+        } else if (!advSel_.empty()) {
             double a = 1e300, b = -1e300;
             for (long i : advSel_) {
                 a = std::min(a, events_[size_t(i)].timeMs);
@@ -4187,6 +4337,7 @@ private:
         }
         if ((ctrl && in.pressed(KEY_S)) || in.pressed(KEY_F2)) save(false);
         if (ctrl && in.pressed(KEY_A)) {
+            scriptSel_ = -1;
             advSel_.resize(events_.size());
             std::iota(advSel_.begin(), advSel_.end(), 0L);
             selEvent_ = advSel_.empty() ? -1 : 0;
@@ -4206,6 +4357,10 @@ private:
             const double by = shift ? 60000.0 / bpmAt(cur_) * snapBeats() : 1.0 / tlPpm_;
             if (!advSel_.empty() && !alt) {
                 moveSelected(dir * by, true);
+            } else if (scriptSel_ >= 0 && !alt) {
+                const ScriptClip& c = scriptClips_[size_t(scriptSel_)];
+                const double d = std::max(dir * by, -c.startMs);
+                setScriptSpan(scriptSel_, c.startMs + d, c.endMs < 0 ? -1.0 : c.endMs + d, true);
             } else {
                 if (playing_) stopPlay();
                 cur_ = std::max(0.0, cur_ + dir * by);
@@ -4216,7 +4371,7 @@ private:
         }
         if (in.back() && !in.pressed(KEY_BACKSPACE) && ui_.dropId.empty()) {  // ESC: the help, the selection, then back
             if (help_) help_ = false;
-            else if (!advSel_.empty()) tlUnselect();
+            else if (!advSel_.empty() || scriptSel_ >= 0) tlUnselect();
             else setAdvanced(false);
         }
         // While it plays: the loop, and the timeline turning its page.
@@ -4482,8 +4637,93 @@ private:
         };
         // Each part stops (break) where the events change order or count: what
         // it holds of them is no longer right; the next frame shows them again.
+        // Buttons that change a length or a time: a snap, or a millisecond, less or more.
+        auto steps4 = [&](double& by, bool& merge) {
+            const std::string s = TextFormat("1/%d", kSnaps[snapIdx_]);
+            if (ui_.button(quarter(0), "-" + s)) by = -snapMs;
+            if (ui_.button(quarter(1), "-1 ms")) by = -1, merge = true;
+            if (ui_.button(quarter(2), "+1 ms")) by = 1, merge = true;
+            if (ui_.button(quarter(3), "+" + s)) by = snapMs;
+            y += 30 + gap;
+        };
         do {
-        if (advSel_.size() == 1) {
+        if (scriptSel_ >= 0 && advSel_.empty() && size_t(scriptSel_) < scriptClips_.size()) {
+            // A script of the song (issue #102): when it runs.
+            const long k = scriptSel_;
+            const ScriptClip c = scriptClips_[size_t(k)];
+            const double end = scriptEnd(c);
+            heading(c.file);
+            note("The song's script: it starts (loads) at its");
+            note("start and stops at its end.");
+            heading("When");
+            double a = c.startMs;
+            if (ui_.stepper(row(), "Starts at (ms)", a, snapMs, 0, kNoTop, "%.3f")) {  // moved, its length kept
+                const double by = std::max(0.0, a) - c.startMs;
+                setScriptSpan(k, c.startMs + by, c.endMs < 0 ? -1.0 : c.endMs + by, true);
+                break;
+            }
+            note(fmtClock(c.startMs, 6) + TextFormat("   step %.4f", beatAt(c.startMs) * 4.0));
+            {
+                double by = 0;
+                bool merge = false;
+                steps4(by, merge);
+                by = std::max(by, -c.startMs);
+                if (by != 0) {
+                    setScriptSpan(k, c.startMs + by, c.endMs < 0 ? -1.0 : c.endMs + by, merge);
+                    break;
+                }
+            }
+            heading("How long");
+            bool toEnd = c.endMs < 0;
+            if (ui_.check(row(), "Until the song ends", toEnd)) {
+                setScriptSpan(k, c.startMs, toEnd ? -1.0 : end);
+                break;
+            }
+            double len = end - c.startMs;
+            if (ui_.stepper(row(), "Length (ms)", len, snapMs, 0, kNoTop, "%.3f")) {
+                setScriptSpan(k, c.startMs, c.startMs + std::max(0.0, len), true);
+                break;
+            }
+            double st = (beatAt(end) - beatAt(c.startMs)) * 4.0;
+            if (ui_.stepper(row(), "Length (steps)", st, snapBeats() * 4.0, 0, kNoTop, "%.4f")) {
+                setScriptSpan(k, c.startMs, msAtBeat(beatAt(c.startMs) + std::max(0.0, st) / 4.0), true);
+                break;
+            }
+            {
+                double by = 0;
+                bool merge = false;
+                steps4(by, merge);
+                if (by != 0) {
+                    setScriptSpan(k, c.startMs, std::max(c.startMs, end + by), merge);
+                    break;
+                }
+            }
+            note(c.endMs < 0 ? "Until the song ends (" + fmtClock(end, 3) + ")" : "Until " + fmtClock(end, 3));
+            if (c.endMs >= 0 && c.endMs <= c.startMs) note("No length: the game never runs it.");
+            if (ui_.button(half(0), "Start at the line")) {  // moved there, its length kept
+                const double by = cur_ - c.startMs;
+                setScriptSpan(k, cur_, c.endMs < 0 ? -1.0 : c.endMs + by);
+                break;
+            }
+            if (ui_.button(half(1), "End at the line")) {
+                if (cur_ > c.startMs) setScriptSpan(k, c.startMs, cur_);
+                else flash("The line is before its start");
+                break;
+            }
+            y += 30 + gap;
+            if (ui_.button(half(0), "The whole song")) {
+                setScriptSpan(k, 0, -1);
+                break;
+            }
+            if (ui_.button(half(1), "Line to it")) {
+                if (playing_) stopPlay();
+                cur_ = c.startMs;
+            }
+            y += 30 + gap;
+            if (ui_.button(half(0), "Play it (P)")) playSelection();
+            if (ui_.button(half(1), "Frame it (F)")) frameSelection();
+            y += 30 + gap;
+        } else if (advSel_.size() == 1) {
             const long i = advSel_.front();
             selEvent_ = i;
             psych::ChartEvent& e = events_[size_t(i)];
@@ -4507,14 +4747,53 @@ private:
             }
             note(fmtClock(e.timeMs, 6) + TextFormat("   step %.4f", beatAt(e.timeMs) * 4.0));
             if (nudges()) break;
-            const edtools::EventField* d = edtools::durationField(e.name);
+            size_t nFields = 0;
+            const bool custom = edtools::eventFields(e.name, nFields) == nullptr;
+            if (custom) {  // issue #102: which of its values is how long it lasts
+                heading("How long");
+                static const char* const kCodes[] = {"-", "v1s", "v2s", "v1t", "v2t"};
+                static const std::vector<std::string> kLens{"At once", "Value 1, seconds", "Value 2, seconds", "Value 1, steps",
+                                                            "Value 2, steps"};
+                const std::string code = lengthCode(e.name);
+                int li = 0;
+                for (int q = 1; q < 5; ++q)
+                    if (code == kCodes[q]) li = q;
+                if (ui_.dropdown("alen", row(), "Its length", kLens, li, 92)) {
+                    snapshot();
+                    const std::string desc = describedCode(e.name);
+                    // Only what differs from its description is written in the chart.
+                    edtools::setEventLengthCode(songExtras_, e.name, kCodes[li] == (desc.empty() ? std::string("-") : desc) ? "" : kCodes[li]);
+                    lenCache_.clear();
+                    dirty_ = statsDirty_ = true;
+                    edited();
+                    break;
+                }
+                note(edtools::eventLengthCode(songExtras_, e.name).empty() && !describedCode(e.name).empty()
+                         ? "As its description says; for every " + e.name
+                         : "For every " + e.name + " of the chart");
+            }
+            const edtools::EventField* d = durField(e.name);
             const double endMs = std::max(e.timeMs, eventEndMs(e));
             if (d) {
-                heading("How long");
+                if (!custom) heading("How long");
                 double len = endMs - e.timeMs;
                 if (ui_.stepper(row(), "Length (ms)", len, snapMs, 0, kNoTop, "%.3f")) {
                     const psych::ChartEvent before = e;
                     setEventEnd(i, e.timeMs + std::max(0.0, len));
+                    eventEdited(before);
+                }
+                double st = (beatAt(endMs) - beatAt(e.timeMs)) * 4.0;
+                if (ui_.stepper(row(), "Length (steps)", st, snapBeats() * 4.0, 0, kNoTop, "%.4f")) {
+                    const psych::ChartEvent before = e;
+                    setEventEnd(i, msAtBeat(beatAt(e.timeMs) + std::max(0.0, st) / 4.0));
+                    eventEdited(before);
+                }
+                double by = 0;
+                bool merge = false;
+                steps4(by, merge);
+                if (by != 0) {
+                    const psych::ChartEvent before = e;
+                    setEventEnd(i, std::max(e.timeMs, endMs + by));
                     eventEdited(before);
                 }
                 note(std::string(d->label) + ": until " + fmtClock(endMs, 3));
@@ -4558,6 +4837,35 @@ private:
             note("From " + fmtClock(a, 3) + " to " + fmtClock(b, 3));
             heading("When");
             if (nudges()) break;
+            long withLen = -1;  // the first that has a length: all of them that have one get its length
+            for (long i : advSel_)
+                if (durField(events_[size_t(i)].name)) {
+                    withLen = i;
+                    break;
+                }
+            if (withLen >= 0) {
+                heading("How long");
+                const psych::ChartEvent& f = events_[size_t(withLen)];
+                const double len0 = std::max(f.timeMs, eventEndMs(f)) - f.timeMs;
+                double len = len0;
+                double by = 0;
+                bool merge = false;
+                if (ui_.stepper(row(), "Length (ms)", len, snapMs, 0, kNoTop, "%.3f")) by = std::max(0.0, len) - len0;
+                const bool typed = by != 0 || len != len0;
+                steps4(by, merge);
+                if (typed || by != 0) {
+                    const double now = app().now;
+                    if (!(merge && now - nudgeAt_ < 0.6)) snapshot();
+                    nudgeAt_ = merge ? now : -10;
+                    for (long i : advSel_) {
+                        const psych::ChartEvent& g = events_[size_t(i)];
+                        if (!durField(g.name)) continue;
+                        const double l = typed ? std::max(0.0, len) : std::max(g.timeMs, eventEndMs(g)) - g.timeMs + by;
+                        setEventEnd(i, g.timeMs + std::max(0.0, l));
+                    }
+                }
+                note("Each one that has a length");
+            }
             if (ui_.button(row(), "Spread them evenly")) {
                 spreadSelection();
                 break;
@@ -4607,6 +4915,7 @@ private:
             note("Drag it: when; drag its end: how long.");
             note("Double click a track: a new one there.");
             note("Right click: remove. ALT: off the snap.");
+            note("Scripts (top): drag them, or their ends.");
             note("CTRL + wheel: zoom, down to 1 us a pixel.");
             note("P: play the selected, looped. F1: keys.");
         }
@@ -4628,10 +4937,14 @@ private:
         const bool shift = ui_.in && (ui_.in->isDown(KEY_LEFT_SHIFT) || ui_.in->isDown(KEY_RIGHT_SHIFT));
         const bool alt = ui_.in && (ui_.in->isDown(KEY_LEFT_ALT) || ui_.in->isDown(KEY_RIGHT_ALT));
         DrawRectangleRounded({8, top, gfx::W - 16, gfx::H - 8 - top}, 0.02f, 6, kPanel);
-        const int nRows = int(tlNames_.size());
+        // The tracks: the song's own scripts first (issue #102: when each one
+        // runs), then one for each event name.
+        const int nS = int(scriptClips_.size()), nRows = int(tlNames_.size()), nAll = nS + nRows;
         const float shownRows = std::floor(rowsH / kTlRowH);
-        const float maxRows = std::max(0.0f, float(nRows) - shownRows);
+        const float maxRows = std::max(0.0f, float(nAll) - shownRows);
         const bool over = live && m.x >= 8 && m.x <= gfx::W - 8 && m.y >= top && m.y <= gfx::H - 8;
+        const float grab = platform::touchFirst() ? 12.0f : 5.0f;  // how near a clip's end grabs it (a finger: nearer)
+        static const Color kScriptInk{140, 220, 255, 255};
         // The wheel: in time; CTRL (or over the ruler) zooms; SHIFT (or over the names) the tracks.
         if (over && ui_.wheel != 0 && !ui_.used) {
             if (m.x < x0 || shift) tlRowScroll_ -= ui_.wheel * 2;
@@ -4644,7 +4957,7 @@ private:
         }
         tlRowScroll_ = clampv(tlRowScroll_, 0.0f, maxRows);
         // Dragging near an edge carries the timeline along.
-        if (tlDrag_ == 1 || tlDrag_ == 2 || tlDrag_ == 4) {
+        if (tlDrag_ == 1 || tlDrag_ == 2 || tlDrag_ == 4 || tlDrag_ >= 7) {
             if (m.x > x1 - 14) tlStart_ += 10.0 / tlPpm_;
             else if (m.x < x0 + 14) tlStart_ -= 10.0 / tlPpm_;
             tlClamp();
@@ -4693,9 +5006,18 @@ private:
         const int firstRow = int(tlRowScroll_);
         auto rowY = [&](int r) { return rowsY + (float(r) - tlRowScroll_) * kTlRowH; };
         clipTo(8, rowsY, gfx::W - 16, rowsH);
-        for (int r = firstRow; r < nRows && rowY(r) < rowsY + rowsH; ++r) {
-            const float y = rowY(r);
-            if (r % 2 == 0) DrawRectangleRec({x0, y, x1 - x0, kTlRowH}, Color{255, 255, 255, 8});
+        for (int d = firstRow; d < nAll && rowY(d) < rowsY + rowsH; ++d) {
+            const float y = rowY(d);
+            if (d % 2 == 0) DrawRectangleRec({x0, y, x1 - x0, kTlRowH}, Color{255, 255, 255, 8});
+            if (d < nS) {  // a script: its file
+                DrawRectangleRec({10, y + 1, kTlLabelW - 4, kTlRowH - 2}, Color{16, 32, 42, 255});
+                DrawRectangleRec({10, y + 1, 4, kTlRowH - 2}, kScriptInk);
+                clipTo(16, std::max(rowsY, y), kTlLabelW - 10, kTlRowH);
+                gfx::text(FontId::Ui, scriptClips_[size_t(d)].file, 18, y + 4, 15, kScriptInk);
+                clipTo(8, rowsY, gfx::W - 16, rowsH);
+                continue;
+            }
+            const int r = d - nS;
             DrawRectangleRec({10, y + 1, kTlLabelW - 4, kTlRowH - 2}, Color{30, 22, 48, 255});
             DrawRectangleRec({10, y + 1, 4, kTlRowH - 2}, tlColours_[size_t(r)]);
             clipTo(16, std::max(rowsY, y), kTlLabelW - 44, kTlRowH);
@@ -4710,11 +5032,15 @@ private:
                 return;  // the events changed: drawn again next frame
             }
         }
+        if (nS > 0 && nRows > 0) {  // a line between the scripts and the events
+            const float ly = rowY(nS);
+            if (ly > rowsY && ly < rowsY + rowsH) DrawRectangleRec({10, ly - 1, gfx::W - 30, 1}, Color{110, 200, 230, 90});
+        }
         // The clips on screen: those not selected in time order, then the selected ones (on top).
         struct Clip {
             long i;
             float xa, xb;
-            int row;
+            int row;  // the track on screen (the scripts' come first)
             bool sel;
         };
         std::vector<Clip> clips;
@@ -4724,11 +5050,11 @@ private:
                                              [](const psych::ChartEvent& e, double v) { return e.timeMs < v; });
             const auto hi = std::upper_bound(events_.begin(), events_.end(), t1 + 1.0,
                                              [](double v, const psych::ChartEvent& e) { return v < e.timeMs; });
-            const int lastRow = std::min(nRows - 1, firstRow + int(shownRows) + 1);
-            std::vector<float> lastX(size_t(std::max(1, nRows)), -1e9f);
+            const int lastRow = std::min(nAll - 1, firstRow + int(shownRows) + 1);
+            std::vector<float> lastX(size_t(std::max(1, nAll)), -1e9f);
             for (auto it = lo; it < hi; ++it) {
                 const long i = long(it - events_.begin());
-                const int r = tlRow_[size_t(i)];
+                const int r = nS + tlRow_[size_t(i)];
                 if (r < firstRow || r > lastRow || tlSelected(i)) continue;
                 const float xa = tlX(it->timeMs), xb = tlX(tlEnd_[size_t(i)]);
                 if (xb < x0 - 8) continue;
@@ -4739,7 +5065,7 @@ private:
             for (long i : advSel_) {
                 double ta = events_[size_t(i)].timeMs + moveBy, tb = tlEnd_[size_t(i)] + moveBy;
                 if (tlDrag_ == 2 && i == tlStretch_) tb = tlStretchEnd_;
-                const int r = tlRow_[size_t(i)];
+                const int r = nS + tlRow_[size_t(i)];
                 if (r < firstRow || r > lastRow) continue;
                 const float xa = tlX(ta), xb = tlX(tb);
                 if (xb < x0 - 8 || xa > x1 + 8) continue;
@@ -4749,28 +5075,50 @@ private:
         // Room for each clip's words: up to the next clip of its track.
         std::vector<float> room(clips.size(), 160.0f);
         {
-            std::vector<float> next(size_t(std::max(1, nRows)), 1e9f);
+            std::vector<float> next(size_t(std::max(1, nAll)), 1e9f);
             for (size_t k = clips.size(); k-- > 0;) {
                 if (clips[k].sel) continue;
                 room[k] = next[size_t(clips[k].row)] - clips[k].xa - 12;
                 next[size_t(clips[k].row)] = clips[k].xa;
             }
         }
-        // The mouse over a clip, its end (a length to drag), or a track's empty space.
+        // A script's clip on screen: from its start to its end (at least a grip wide).
+        auto scriptX = [&](const ScriptClip& c, float& xa, float& xb) {
+            xa = tlX(c.startMs);
+            xb = std::max(tlX(scriptEnd(c)), xa + 8);
+        };
+        // The end of an event that has a length, to drag: past its diamond when it is short.
+        auto endGrip = [&](const Clip& c) { return std::max(c.xb, c.xa + 8 + grab); };
+        // The mouse over a clip, its end (a length to drag), a script's clip (1
+        // its body, 2 its start, 3 its end), or a track's empty space.
         long hotClip = -1;
         bool hotEnd = false;
-        int hotRow = -1;
-        if (live && m.x >= x0 && m.x <= x1 && m.y >= rowsY && m.y < rowsY + rowsH) {
-            const int r = int(std::floor((m.y - rowsY) / kTlRowH + tlRowScroll_));
-            if (r >= 0 && r < nRows) hotRow = r;
-            for (size_t k = clips.size(); k-- > 0;) {
+        int hotRow = -1, hotScript = -1, hotPart = 0;
+        bool onScripts = false;
+        if (live && m.x >= x0 - grab && m.x <= x1 + grab && m.y >= rowsY && m.y < rowsY + rowsH) {
+            const int d = int(std::floor((m.y - rowsY) / kTlRowH + tlRowScroll_));
+            if (d >= 0 && d < nS) {
+                onScripts = true;
+                float xa = 0, xb = 0;
+                scriptX(scriptClips_[size_t(d)], xa, xb);
+                const float reach = std::min(grab, (xb - xa) * 0.3f);  // the ends' grips inside it: the body keeps the middle
+                if (m.x >= xa - grab && m.x <= xb + grab) {
+                    hotScript = d;
+                    hotPart = m.x < xa + reach ? 2 : m.x > xb - reach ? 3 : 1;
+                }
+            } else if (d >= nS && d < nAll) {
+                hotRow = d - nS;
+            }
+            for (size_t k = clips.size(); hotRow >= 0 && k-- > 0;) {
                 const Clip& c = clips[k];
-                if (c.row != hotRow) continue;
-                const bool hasLen = edtools::durationField(events_[size_t(c.i)].name) != nullptr;
-                if (hasLen && c.xb - c.xa >= 10 && m.x >= c.xb - 5 && m.x <= c.xb + 4) {
-                    hotClip = c.i;
-                    hotEnd = true;
-                    break;
+                if (c.row != nS + hotRow) continue;
+                if (tlHasLen_[size_t(hotRow)]) {
+                    const float ex = endGrip(c);
+                    if (m.x >= ex - grab && m.x <= ex + grab) {
+                        hotClip = c.i;
+                        hotEnd = true;
+                        break;
+                    }
                 }
                 if (m.x >= c.xa - 6 && m.x <= std::max(c.xa + 6, c.xb)) {
                     hotClip = c.i;
@@ -4780,20 +5128,51 @@ private:
         }
         // ---- the clips
         clipTo(x0, rowsY, x1 - x0, rowsH);
+        for (int d = std::max(0, firstRow); d < nS && rowY(d) < rowsY + rowsH; ++d) {  // the scripts
+            const ScriptClip& c = scriptClips_[size_t(d)];
+            float xa = 0, xb = 0;
+            scriptX(c, xa, xb);
+            if (xb < x0 - 8 || xa > x1 + 8) continue;
+            const float y = rowY(d) + 3, h = kTlRowH - 6;
+            const bool sel = scriptSel_ == d, hot = hotScript == d;
+            const bool on = cur_ >= c.startMs && cur_ <= scriptEnd(c);
+            const bool never = c.endMs >= 0 && c.endMs <= c.startMs;  // the game never runs it
+            const Rectangle body{xa, y, xb - xa, h};
+            DrawRectangleRounded(body, 0.35f, 4, gfx::fade(kScriptInk, never ? 0.18f : sel ? 0.8f : on ? 0.6f : 0.42f));
+            if (sel || hot || on) DrawRectangleRoundedLinesEx(body, 0.35f, 4, sel ? 2.0f : 1.0f, sel ? kAccent : WHITE);
+            // Its grips: the start and the end, each to drag.
+            const Color gs = hot && hotPart == 2 ? kAccent : gfx::fade(WHITE, 0.75f), ge = hot && hotPart == 3 ? kAccent : gfx::fade(WHITE, 0.75f);
+            DrawRectangleRounded({xa + 1, y + 3, 3, h - 6}, 1.0f, 2, gs);
+            DrawRectangleRounded({xb - 4, y + 3, 3, h - 6}, 1.0f, 2, ge);
+            if (c.endMs < 0 && xb >= x0 && xb <= x1)  // to the song's end: an arrow on it
+                DrawTriangle({xb + 2, y + 3}, {xb + 2, y + h - 3}, {xb + 8, y + h * 0.5f}, ge);
+            const std::string words = never ? c.file + "  (never runs)" : c.file;
+            const float lx = std::max(x0, xa + 8), lr = std::min(xb - 6, x1);
+            if (lr - lx >= 24) {
+                clipTo(lx, rowsY, lr - lx, rowsH);
+                gfx::text(FontId::Ui, words, lx + 1, y + 1, 14, sel ? WHITE : Color{10, 24, 32, 255});
+                clipTo(x0, rowsY, x1 - x0, rowsH);
+            }
+        }
         for (size_t k = 0; k < clips.size(); ++k) {
             const Clip& c = clips[k];
             const psych::ChartEvent& e = events_[size_t(c.i)];
+            const int r = c.row - nS;
             const float y = rowY(c.row) + 3, h = kTlRowH - 6, cy = y + h * 0.5f;
-            const Color col = tlColours_[size_t(c.row)];
+            const Color col = tlColours_[size_t(r)];
             const double ta = e.timeMs + (c.sel ? moveBy : 0.0);
             const bool on = cur_ >= ta && cur_ <= ta + (tlEnd_[size_t(c.i)] - e.timeMs) && tlEnd_[size_t(c.i)] > e.timeMs;
             const bool hot = c.i == hotClip;
+            const bool hasLen = tlHasLen_[size_t(r)] != 0;
             if (c.xb - c.xa >= 3) {  // its length
                 const Rectangle body{c.xa, y, c.xb - c.xa, h};
                 DrawRectangleRounded(body, 0.35f, 4, gfx::fade(col, c.sel ? 0.85f : on ? 0.7f : 0.5f));
                 if (c.sel || hot || on) DrawRectangleRoundedLinesEx(body, 0.35f, 4, c.sel ? 2.0f : 1.0f, c.sel ? kAccent : WHITE);
-                if (edtools::durationField(e.name) && body.width >= 10)
-                    DrawRectangleRounded({c.xb - 4, y + 3, 3, h - 6}, 1.0f, 2, hot && hotEnd ? kAccent : gfx::fade(WHITE, 0.7f));
+            }
+            // Its end to drag: on the clip, else (short, selected or under the mouse) just past its diamond.
+            if (hasLen && (c.xb - c.xa >= 8 + grab || c.sel || hot)) {
+                const float ex = endGrip(c);
+                DrawRectangleRounded({ex - 4, y + 3, 3, h - 6}, 1.0f, 2, hot && hotEnd ? kAccent : gfx::fade(WHITE, 0.7f));
             }
             // its time: a diamond, exactly there
             DrawPoly({c.xa, cy}, 4, 7, 0, c.sel ? kAccent : col);
@@ -4828,13 +5207,13 @@ private:
         // A scroll bar for the tracks when they do not all fit.
         if (maxRows > 0) {
             const Rectangle bar{gfx::W - 16, rowsY, 6, rowsH};
-            const float th = std::max(20.0f, rowsH * shownRows / float(nRows));
+            const float th = std::max(20.0f, rowsH * shownRows / float(nAll));
             DrawRectangleRounded(bar, 1.0f, 4, Color{36, 28, 56, 255});
             DrawRectangleRounded({bar.x, bar.y + (rowsH - th) * tlRowScroll_ / maxRows, bar.width, th}, 1.0f, 4, Color{150, 120, 220, 255});
         }
-        if (nRows == 0)
-            gfx::text(FontId::Ui, "No events yet: add one in the inspector, or double click here.", (x0 + x1) * 0.5f, rowsY + 30, 16, kDim,
-                      Align::Center);
+        if (nRows == 0 && rowY(nS) < rowsY + rowsH - 20)
+            gfx::text(FontId::Ui, "No events yet: add one in the inspector, or double click here.", (x0 + x1) * 0.5f, rowY(nS) + 30, 16,
+                      kDim, Align::Center);
 
         // ---- the mouse
         const double now = app().now;
@@ -4848,6 +5227,22 @@ private:
                 tlDrag_ = 3;
                 if (playing_) stopPlay();
                 ui_.used = true;
+            } else if (hotScript >= 0) {  // a script: selected; dragged, when it runs
+                ui_.used = true;
+                const ScriptClip& c = scriptClips_[size_t(hotScript)];
+                if (dbl) {  // a double click: the line to its start
+                    if (playing_) stopPlay();
+                    cur_ = c.startMs;
+                } else {
+                    scriptSelect(hotScript);
+                    tlDrag_ = 6 + hotPart;  // 7 moved, 8 its start, 9 its end
+                    scriptDragIdx_ = hotScript;
+                    scriptDragA_ = c.startMs;
+                    scriptDragB_ = c.endMs;
+                    tlGrabMs_ = tlMs(m.x);
+                    tlGrabX_ = m.x;
+                    tlMoved_ = false;
+                }
             } else if (m.x >= x0 && m.x <= x1 && m.y >= rowsY && m.y < rowsY + rowsH) {
                 ui_.used = true;
                 if (hotClip >= 0 && dbl) {  // a double click on a clip: the line to it
@@ -4872,7 +5267,7 @@ private:
                         tlSelMin_ = 1e300;
                         for (long i : advSel_) tlSelMin_ = std::min(tlSelMin_, events_[size_t(i)].timeMs);
                     }
-                } else if (dbl) {  // a double click on empty space: a new event there
+                } else if (dbl && !onScripts) {  // a double click on empty space: a new event there
                     const double at = tlSnap(std::max(0.0, tlMs(m.x)), alt);
                     psych::ChartEvent e;
                     if (hotRow >= 0) {
@@ -4928,6 +5323,38 @@ private:
             } else {
                 tlDrag_ = 0;
             }
+        } else if (tlDrag_ >= 7 && tlDrag_ <= 9) {  // a script: shown where it goes, set when let go
+            if (scriptDragIdx_ < 0 || scriptDragIdx_ >= nS) {
+                tlDrag_ = 0;
+            } else {
+                ScriptClip& c = scriptClips_[size_t(scriptDragIdx_)];
+                const double song = songLength(), at = tlMs(m.x);
+                if (!tlMoved_ && std::fabs(m.x - tlGrabX_) < 3) {  // a click is not a drag
+                    c.startMs = scriptDragA_;
+                    c.endMs = scriptDragB_;
+                } else {
+                    tlMoved_ = true;
+                    if (tlDrag_ == 7) {
+                        const double a = std::max(0.0, tlSnap(scriptDragA_ + (at - tlGrabMs_), alt)), by = a - scriptDragA_;
+                        c.startMs = a;
+                        c.endMs = scriptDragB_ < 0 ? -1.0 : scriptDragB_ + by;
+                    } else if (tlDrag_ == 8) {
+                        const double limit = scriptDragB_ < 0 ? std::max(song, 0.0) : scriptDragB_;
+                        c.startMs = clampv(tlSnap(at, alt), 0.0, limit);
+                    } else {
+                        const double b = tlSnap(at, alt);
+                        c.endMs = b >= song - 0.5 ? -1.0 : std::max(c.startMs + 1.0, b);  // past the song's end: with it
+                    }
+                }
+                if (!down) {
+                    tlDrag_ = 0;
+                    const double a = c.startMs, b = c.endMs;
+                    c.startMs = scriptDragA_;
+                    c.endMs = scriptDragB_;
+                    if (tlMoved_) setScriptSpan(scriptDragIdx_, a, b);
+                    scriptDragIdx_ = -1;
+                }
+            }
         } else if (tlDrag_ == 4) {
             const Rectangle b{std::min(tlBox_.x, m.x), std::min(tlBox_.y, m.y), std::fabs(m.x - tlBox_.x), std::fabs(m.y - tlBox_.y)};
             DrawRectangleRec(b, Color{255, 214, 120, 40});
@@ -4935,8 +5362,8 @@ private:
             if (!down) {
                 tlDrag_ = 0;
                 const double ta = tlMs(std::max(x0, b.x)), tb = tlMs(std::min(x1, b.x + b.width));
-                const int ra = int(std::floor((b.y - rowsY) / kTlRowH + tlRowScroll_));
-                const int rb = int(std::floor((b.y + b.height - rowsY) / kTlRowH + tlRowScroll_));
+                const int ra = int(std::floor((b.y - rowsY) / kTlRowH + tlRowScroll_)) - nS;
+                const int rb = int(std::floor((b.y + b.height - rowsY) / kTlRowH + tlRowScroll_)) - nS;
                 const auto lo = std::lower_bound(events_.begin(), events_.end(), ta - tlLongest_ - 1.0,
                                                  [](const psych::ChartEvent& e, double v) { return e.timeMs < v; });
                 for (auto it = lo; it != events_.end() && it->timeMs <= tb; ++it) {
@@ -4946,15 +5373,25 @@ private:
                     if (!tlSelected(i)) advSel_.insert(std::lower_bound(advSel_.begin(), advSel_.end(), i), i);
                 }
                 selEvent_ = advSel_.empty() ? -1 : advSel_.front();
+                if (!advSel_.empty()) scriptSel_ = -1;
             }
         }
         // What the clip under the mouse is.
+        std::string tip;
         if (hotClip >= 0 && tlDrag_ == 0) {
             const psych::ChartEvent& e = events_[size_t(hotClip)];
-            std::string tip = e.name + "  " + fmtClock(e.timeMs, tlDecimals());
+            tip = e.name + "  " + fmtClock(e.timeMs, tlDecimals());
             if (tlEnd_[size_t(hotClip)] > e.timeMs) tip += " to " + fmtClock(tlEnd_[size_t(hotClip)], tlDecimals());
             if (!e.v1.empty() || !e.v2.empty()) tip += "  (" + e.v1 + (e.v2.empty() ? "" : " | " + e.v2) + ")";
             if (hotEnd) tip += "  - drag: how long";
+        } else if (hotScript >= 0 && (tlDrag_ == 0 || tlDrag_ >= 7)) {
+            const ScriptClip& c = scriptClips_[size_t(hotScript)];
+            const int part = tlDrag_ >= 7 ? tlDrag_ - 6 : hotPart;
+            tip = c.file + "  " + fmtClock(c.startMs, tlDecimals()) + " to " +
+                  (c.endMs < 0 ? std::string("the song's end") : fmtClock(c.endMs, tlDecimals()));
+            tip += part == 2 ? "  - drag: when it starts" : part == 3 ? "  - drag: when it stops" : "  - drag: when it runs";
+        }
+        if (!tip.empty()) {
             const float tw = gfx::measure(FontId::Ui, tip, 15).x + 16;
             const float tx = clampv(m.x + 14, 8.0f, gfx::W - 8 - tw), ty = std::max(top + 2, m.y - 30);
             DrawRectangleRounded({tx, ty, tw, 24}, 0.3f, 4, Color{6, 4, 12, 240});
@@ -5446,10 +5883,20 @@ private:
     size_t tlCount_ = size_t(-1);
     std::vector<std::string> tlNames_;
     std::vector<Color> tlColours_;
+    std::vector<uint8_t> tlHasLen_;  // the track's events have a length (to drag)
     std::vector<size_t> tlCounts_;
     std::vector<uint16_t> tlRow_;
     std::vector<double> tlEnd_;
     double tlLongest_ = 0;
+    // Issue #102: the length field of each custom event name (none: it
+    // happens at once), and the song's scripts as clips above the events
+    // (scriptSel_ the selected one; drags 7 a script moved, 8 its start, 9
+    // its end, from scriptDragA_ / B_ where it was grabbed).
+    std::map<std::string, std::optional<edtools::EventField>> lenCache_;
+    std::vector<ScriptClip> scriptClips_;
+    long scriptSel_ = -1;
+    int scriptDragIdx_ = -1;
+    double scriptDragA_ = 0, scriptDragB_ = 0;
     // What the system's file picker is choosing: FL Studio files, a chart, events.
     enum PickKind { kPickFlp = 0, kPickChart = 1, kPickEvents = 2 };
     int pickKind_ = kPickFlp;

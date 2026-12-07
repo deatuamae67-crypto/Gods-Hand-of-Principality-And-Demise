@@ -2842,6 +2842,29 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
     return true;
 }
 
+void ScriptHost::callIn(const std::string& path, const char* fn, const std::vector<Value>& args) {
+    for (size_t i = 0; i < scripts_.size(); ++i) {
+        Script& s = *scripts_[i];
+        if (s.path == path && !s.closed) callOne(s, fn, args, nullptr, nullptr);
+    }
+    for (size_t i = 0; i < hxScripts_.size(); ++i) {
+        HxScript& s = *hxScripts_[i];
+        if (s.path != path || s.closed || !s.ip->hasFunction(fn)) continue;
+        std::vector<hx::Value> hargs;
+        for (const Value& a : args) hargs.push_back(hx::Interp::fromScene(a));
+        hx::Value r;
+        std::string err;
+        if (!s.ip->call(fn, hargs, r, err)) reportError(err);
+    }
+}
+
+void ScriptHost::close(const std::string& path) {
+    for (auto& s : scripts_)
+        if (s->path == path) s->closed = true;
+    for (auto& s : hxScripts_)
+        if (s->path == path) s->closed = true;
+}
+
 std::string ScriptHost::call(const char* fn, const std::vector<Value>& args) {
     std::string result;
     if (!std::strcmp(fn, "onUpdate") && !args.empty()) hxShared->update(scene::toNum(args[0]));

@@ -469,7 +469,52 @@ void PlayState::loadScripts(bool afterHud) {
         if (!files.empty()) scriptedEvents_.push_back(e.name);
         for (const std::string& f : files) L.load(f);
     }
-    for (const std::string& f : luaFilesIn(entry_->dataDir)) L.load(f);
+    // The song's own scripts; those the chart gives a time of their own wait for it.
+    const std::vector<edtools::ScriptWindow> spans = edtools::scriptWindows(chart_.songExtras);
+    for (const std::string& f : luaFilesIn(entry_->dataDir)) {
+        const std::string name = pathStr(toPath(f).filename());
+        const auto w = std::find_if(spans.begin(), spans.end(), [&](const edtools::ScriptWindow& x) { return x.file == name; });
+        if (w == spans.end()) {
+            L.load(f);
+            continue;
+        }
+        if (w->endMs >= 0 && w->endMs <= w->startMs) continue;  // no time at all: it never runs
+        ScriptSpan sp;
+        sp.path = f;
+        sp.startMs = w->startMs;
+        sp.endMs = w->endMs;
+        sp.started = w->startMs <= 0;
+        if (sp.started) L.load(f);
+        scriptSpans_.push_back(std::move(sp));
+    }
+}
+
+void PlayState::updateScriptSpans() {
+    // Playing from the middle (the editor's preview): a script whose time is
+    // all before that never runs - nothing to make and undo at once.
+    const bool first = !spansSeen_;
+    spansSeen_ = true;
+    for (ScriptSpan& sp : scriptSpans_) {
+        if (first && !sp.started && sp.endMs >= 0 && songMs_ >= sp.endMs) {
+            sp.started = sp.stopped = true;
+            continue;
+        }
+        if (!sp.started && songMs_ >= sp.startMs) {
+            sp.started = true;
+            if (extraKeysScript(sp.path)) continue;
+            scripts_->load(sp.path);  // its top level and onCreate
+            for (const psych::ChartEvent& e : chart_.events)
+                scripts_->callIn(sp.path, "onEventPushed", {Value(e.name), Value(e.v1), Value(e.v2), Value(e.timeMs)});
+            scripts_->callIn(sp.path, "onCreatePost");
+            if (songStarted_) scripts_->callIn(sp.path, "onSongStart");
+            scripts_->dispatchCompletions();
+        }
+        if (sp.started && !sp.stopped && sp.endMs >= 0 && songMs_ >= sp.endMs) {
+            sp.stopped = true;
+            scripts_->callIn(sp.path, "onDestroy");  // as Psych's scripts hear when they go: what they made can go too
+            scripts_->close(sp.path);
+        }
+    }
 }
 
 bool PlayState::setupPsych() {
@@ -739,6 +784,7 @@ void PlayState::psychUpdate(double dt) {
         prevMouse_[b] = mouseNow_[b];
         mouseNow_[b] = IsMouseButtonDown(b);
     }
+    if (!scriptSpans_.empty()) updateScriptSpans();
     scripts_->setGlobal("curDecBeat", chart_.beatAt(songMs_));
     scripts_->call("onUpdate", {Value(dt)});
     bool holding = false;
