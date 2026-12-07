@@ -365,6 +365,21 @@ void testSceneModel() {
         gs.doubleGhost(*ch, "singLEFT", 0);
         gs.remove(ch);  // a removed singer takes its ghosts along
         PCHECK(gs.ghosts.empty());
+
+        // Psych's Toggle Trail event (issue #74) copies the singer's atlas and
+        // the frame it shows into a new sprite, by name.
+        ch->def.images = {"characters/BOYFRIEND", "characters/BF_extra"};
+        scene::Value v;
+        PCHECK(ch->get("imageFile", v) && scene::toStr(v) == "characters/BOYFRIEND,characters/BF_extra");
+        ch->playAnim("singRIGHT", true);
+        ch->updateAnim(0.1);  // two frames on
+        PCHECK(ch->get("animation.frameName", v) && scene::toStr(v) == "anim002");
+        scene::Sprite trail;
+        trail.setGraphic(fakeAtlas(4, 100, 100));
+        PCHECK(trail.set("animation.frameName", v) && trail.frame == 2 && trail.finished);
+        PCHECK(trail.set("animation.frameName", scene::Value(std::string("nothing"))) && trail.frame == 2);
+        scene::Sprite bare;  // no atlas: no frame name
+        PCHECK(bare.get("animation.frameName", v) && scene::toStr(v).empty());
     }
 
     scene::Scene sc;

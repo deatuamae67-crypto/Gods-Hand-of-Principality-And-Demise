@@ -84,7 +84,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 |---|---|
 | `callMethod(path, args)` | Psych 0.7: calls a method of an object (`'boyfriend.playAnim'`, {'hey', true}). |
 | `callMethodFromClass(class, method, args)` | Psych 0.7: calls a static method. |
-| `getProperty(path)` | Any value by path: `'boyfriend.x'`, `'camGame.zoom'`, `'iconP1.alpha'`, `'tag.scale.x'`, `'playerStrums.members[0].y'`... |
+| `getProperty(path)` | Any value by path: `'boyfriend.x'`, `'camGame.zoom'`, `'iconP1.alpha'`, `'tag.scale.x'`, `'playerStrums.members[0].y'`, `'boyfriend.imageFile'` (the character's atlas), `'tag.animation.frameName'` (the frame shown, by its atlas name; setting it shows that frame) - what Psych's Toggle Trail event copies... |
 | `getPropertyFromClass(class, field)` | A static field: `ClientPrefs.downScroll`, `Conductor.songPosition`, `flixel.FlxG.camera.zoom`... |
 | `getPropertyFromGroup(group, index, field)` | A field of a member: `notes`, `unspawnNotes`, `playerStrums`, `opponentStrums`, `strumLineNotes`... |
 | `getPropertyFromObject(object, property)` | getProperty('object.property'), as some engines name it. |

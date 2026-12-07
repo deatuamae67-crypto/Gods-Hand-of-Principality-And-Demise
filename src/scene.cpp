@@ -558,6 +558,10 @@ bool Sprite::get(std::string_view f, Value& out) const {
     if (f == "animation.curAnim.frameRate") return num(curAnim() ? curAnim()->fps : 0.0);
     if (f == "animation.curAnim.paused" || f == "animation.paused") { out = paused; return true; }
     if (f == "animation.frameIndex") return num(frame);
+    if (f == "animation.frameName") {  // the frame shown, by its atlas name (Psych's Toggle Trail copies it: issue #74)
+        out = graphic && frame >= 0 && frame < int(graphic->frames.size()) ? graphic->frames[size_t(frame)].name : std::string();
+        return true;
+    }
     if (f == "text") { out = text.text; return true; }
     if (f == "size") return num(text.size);
     if (f == "borderSize") return num(text.borderSize);
@@ -628,6 +632,18 @@ bool Sprite::set(std::string_view f, const Value& v) {
     }
     if (f == "animation.frameIndex") {
         if (graphic) frame = clampv(int(d), 0, int(graphic->frames.size()) - 1);
+        return true;
+    }
+    if (f == "animation.frameName") {  // Flixel: that frame of the atlas, the animation stopped
+        const std::string n = toStr(v);
+        if (graphic)
+            for (size_t i = 0; i < graphic->frames.size(); ++i)
+                if (graphic->frames[i].name == n) {
+                    cur = -1;
+                    frame = int(i);
+                    finished = true;
+                    break;
+                }
         return true;
     }
     if (f == "text") { text.text = toStr(v); return true; }
@@ -725,6 +741,12 @@ bool Character::get(std::string_view f, Value& out) const {
     if (f == "idleSuffix") { out = idleSuffix; return true; }
     if (f == "singDuration") { out = singDuration; return true; }
     if (f == "curCharacter") { out = name; return true; }
+    if (f == "imageFile") {  // the JSON's image: its atlases, "a,b" for several (issue #74's Toggle Trail loads it)
+        std::string s;
+        for (const std::string& i : def.images) s += (s.empty() ? "" : ",") + i;
+        out = s;
+        return true;
+    }
     if (f == "healthIcon") { out = icon; return true; }
     if (f == "isPlayer") { out = isPlayer; return true; }
     if (f == "hasMissAnimations") { out = hasMiss; return true; }

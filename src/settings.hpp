@@ -102,8 +102,9 @@ struct Settings {
     // camera bumps in a little each time. CrossFade (JS Engine 2026): each hit
     // in a Cross Fade section, or of a Cross Fade note, leaves a faded copy of
     // the singer (kCrossFadeNames), at most crossFadeLimitBf of yours and
-    // crossFadeLimitOpp of the opponent's (and of GF's) at once.
-    bool doubleGhost = true;
+    // crossFadeLimitOpp of the opponent's (and of GF's) at once. Double Note
+    // Ghosts are off until chosen (issue #74: JS Engine players asked for it).
+    bool doubleGhost = false;
     bool doubleGhostZoom = true;
     int crossFadeMode = kCrossFadeMasses;
     int crossFadeLimitBf = 1, crossFadeLimitOpp = 4;
