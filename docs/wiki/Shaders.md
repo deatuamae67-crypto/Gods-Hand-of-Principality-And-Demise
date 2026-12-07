@@ -4,7 +4,9 @@ God's Hand runs the fragment shaders of Psych Engine and Flixel mods, on sprites
 
 ## Writing one
 
-A shader is `shaders/<name>.frag` in the mod, written as for Psych Engine: OpenFL's GLSL ES 1.0 style with `#pragma header`, `bitmap`, `openfl_TextureCoordv`, `openfl_TextureSize`, `flixel_texture2D` and `gl_FragColor`. The game turns it into GLSL 330 on computers and GLSL ES on Android, so the same file works everywhere.
+A shader is `shaders/<name>.frag` in the mod, written as for Psych Engine: OpenFL's GLSL ES 1.0 style with `#pragma header`, `bitmap`, `openfl_TextureCoordv`, `openfl_TextureSize`, `flixel_texture2D` and `gl_FragColor`. The game turns it into GLSL 330 on computers and GLSL ES on phones (Android, iOS), so the same file works everywhere.
+
+On phones the shader is made as GLSL ES 3.00 where the device has OpenGL ES 3 (nearly every phone): it has the bit operations, `uint`, `round` and the integer `min`/`max` that newer shaders use. GLSL ES is stricter than the GLSL of computers: it never turns an int into a float by itself, so `float a = 1;`, `uv * 2`, `pow(x, 2)` or `time * i` fail there while a computer runs them. The game writes those conversions out before the phone sees the shader (`1.0`, `2.0`, `float(i)`), so a mod's shader that works on a computer works on a phone too. If a device cannot make it as 3.00, it tries GLSL ES 1.0 (with the same conversions, then as it was).
 
 ```glsl
 #pragma header

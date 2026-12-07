@@ -26,6 +26,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "flp_count.hpp"
 #include "sniff.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
@@ -35,6 +36,11 @@
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
 #include "forge_music.hpp"
+#include "sha256.hpp"
+#ifdef GH_AUDIO_TESTS
+#include "forge_fetch.hpp"
+#include "net.hpp"
+#endif
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -687,6 +693,157 @@ std::string makeFlpTwoPatterns() {
 
 // A whole FL Studio project as one chart (issue #36's song): every note of
 // every channel, through every clip of the playlist, counted.
+// The FL Studio note counter (issue #97): a project whose playlist has a
+// muted clip, a clip stacked on another, one starting under another of its
+// pattern, a window from the middle of its pattern, a clip past its
+// pattern's last bar, an audio clip and a pattern with no notes; a second
+// arrangement; stacked copies of a note.
+struct FlpCountClip {
+    uint32_t pos, len;
+    uint16_t item;  // 20480 + the pattern (20480 or less: audio)
+    int32_t start;  // -1: from the pattern's start
+    bool muted;
+};
+std::string makeFlpCount(int current, bool playlists, bool emptyList = false) {
+    std::string ev;
+    auto le = [](uint32_t v, int n) {
+        std::string r;
+        for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+        return r;
+    };
+    auto word = [&](uint8_t id, uint16_t v) { ev += char(id) + le(v, 2); };
+    auto array = [&](uint8_t id, const std::string& data) {
+        ev += char(id);
+        size_t n = data.size();
+        do {
+            uint8_t c = uint8_t(n & 0x7F);
+            n >>= 7;
+            if (n) c |= 0x80;
+            ev += char(c);
+        } while (n);
+        ev += data;
+    };
+    auto utf16 = [](const std::string& a) {
+        std::string w;
+        for (char c : a) { w += c; w += char(0); }
+        return w + std::string(2, '\0');
+    };
+    auto notes = [&](std::initializer_list<std::array<uint32_t, 4>> v) {  // tick, channel, key, length
+        std::string d;
+        for (const auto& n : v) {
+            std::string r(24, '\0');
+            r.replace(0, 4, le(n[0], 4));
+            r.replace(6, 2, le(n[1], 2));
+            r.replace(8, 4, le(n[3], 4));
+            r.replace(12, 2, le(n[2], 2));
+            r[21] = char(100);
+            d += r;
+        }
+        return d;
+    };
+    auto clips = [&](std::initializer_list<FlpCountClip> v) {
+        std::string d;
+        for (const FlpCountClip& c : v) {
+            std::string r(88, '\0');
+            r.replace(0, 4, le(c.pos, 4));
+            r.replace(4, 2, le(20480, 2));
+            r.replace(6, 2, le(c.item, 2));
+            r.replace(8, 4, le(c.len, 4));
+            r.replace(18, 2, le(c.muted ? 0x2040 : 0x40, 2));
+            r.replace(24, 4, le(uint32_t(c.start), 4));
+            d += r;
+        }
+        return d;
+    };
+    array(0xC7, "26.1.3.5570");
+    ev += char(0xAC) + le(7, 4) + char(4) + std::string("\1\2\3\4", 4);  // FL Studio 25+: a dword, then 4 bytes
+    word(0x41, 1);
+    array(0xC1, utf16("Lead"));
+    array(0xE0, notes({{0, 0, 60, 24}, {0, 0, 60, 24}, {0, 0, 64, 24}, {96, 0, 60, 24}}));  // a stacked copy at 0
+    array(0xE0, notes({{192, 0, 62, 24}, {288, 0, 60, 24}}));  // the same pattern's notes in a second event
+    word(0x41, 2);
+    array(0xE0, notes({{0, 1, 50, 24}, {96, 1, 52, 24}}));
+    if (playlists) {
+        word(0x63, 0);
+        array(0xF1, utf16("Arrangement"));
+        array(0xE9, emptyList ? std::string() : clips({{0, 384, 20481, -1, false},     // plays all six notes
+                                                       {0, 384, 20481, -1, false},     // stacked on it: nothing
+                                                       {192, 384, 20481, 0, false},    // starts under the first: from 384
+                                                       {1000, 96, 20481, 96, false},   // ticks 96-192 of the pattern
+                                                       {2000, 384, 20481, -1, true},   // muted
+                                                       {0, 384, 20483, -1, false},     // pattern 3: no notes
+                                                       {500, 384, 20480, -1, false},   // an audio clip
+                                                       {3000, 800, 20481, -1, false}}));  // past the pattern's last bar
+        word(0x63, 1);
+        array(0xE9, clips({{0, 384, 20482, -1, false}}));
+        word(0x64, uint16_t(current));  // FL Studio saves the open arrangement last
+    }
+    return "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+}
+
+void testFlpCount() {
+    i18n::setLanguage("en", "", "");  // the report in English
+    const fs::path base = fs::temp_directory_path() / "gh_flp_count";
+    fs::remove_all(base);
+    put(base / "song.flp", makeFlpCount(0, true));
+    put(base / "second.flp", makeFlpCount(1, true));
+    put(base / "patterns.flp", makeFlpCount(0, false));
+    put(base / "empty.flp", makeFlpCount(0, true, true));
+    std::string err;
+    FlpCountResult r;
+    std::vector<double> progress;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, {}, [&](double v) { progress.push_back(v); }));
+    SCHECK(r.version == "26.1.3.5570" && r.ppq == 96 && r.noteRecords == 8 && r.playlist && r.arrangements == 2 && r.arrangement == 0);
+    SCHECK(r.clipRecord == 88 && r.clips == 7 && r.muted == 1 && r.silent == 1 && r.cut == 1 && r.longer == 1 && r.otherClips == 1);
+    // Played: the first clip's 6, the cut one's 2 (ticks 192 and 288), the
+    // window's 1, the long one's 6; unique, each clip less the copy it takes.
+    SCHECK(r.played == Count(15) && r.uniquePlayed == Count(13) && r.everyClip == Count(31));
+    SCHECK(r.bars == 10);  // to tick 3800, the long clip's end
+    SCHECK(r.unused == std::vector<int>{2} && r.emptyPlayed == std::vector<int>{3});
+    SCHECK(r.patterns.size() == 3 && r.patterns[0].number == 1 && r.patterns[0].name == "Lead" && r.patterns[0].notes == 6 &&
+           r.patterns[0].unique == 5 && r.patterns[0].clips == 6 && r.patterns[1].clips == 0 && r.patterns[2].notes == 0);
+    SCHECK(!progress.empty() && progress.back() == 1.0 && std::is_sorted(progress.begin(), progress.end()));
+    const std::vector<std::string> lines = flpCountReport(r, "song.flp");
+    auto has = [&](const std::string& t) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(t) != std::string::npos; });
+    };
+    SCHECK(has("Notes FL Studio plays: 15") && has("Unique notes: 13 (2 stacked copies") && has("Muted clips: 1 (left out") &&
+           has("1 play nothing, 1 play only past it") && has(": 31") && has("never play: 2") && has("with no notes: 3") &&
+           has("Length: 10 bars") && has("Pattern 1 \"Lead\": 6 notes (5 unique), 6 clips, 1 muted, 1 silent, 1 cut - plays 15 (13 unique)"));
+    // Muted clips counted when asked: the muted one plays its 6 notes (5 unique).
+    FlpCountOptions withMuted;
+    withMuted.skipMuted = false;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, withMuted) && r.played == Count(21) && r.uniquePlayed == Count(18) &&
+           r.everyClip == Count(31) && r.muted == 1);
+    // The second arrangement open: pattern 2 plays, pattern 1 does not.
+    SCHECK(flpCountNotes(str(base / "second.flp"), r, err) && r.arrangement == 1 && r.clips == 1 && r.played == Count(2) &&
+           r.unused == std::vector<int>{1} && r.emptyPlayed.empty() && r.bars == 1);
+    // No playlist (or an empty one): each pattern once, one after another.
+    for (const char* f : {"patterns.flp", "empty.flp"}) {
+        SCHECK(flpCountNotes(str(base / f), r, err) && !r.playlist && r.played == Count(8) && r.uniquePlayed == Count(7) &&
+               r.everyClip == Count(8) && r.bars == 2 && r.unused.empty());
+        const std::vector<std::string> once = flpCountReport(r, f, false);
+        SCHECK(std::find(once.begin(), once.end(), "No playlist: each pattern counted once, one after another") != once.end() &&
+               std::find(once.begin(), once.end(), "Notes: 8") != once.end() && once.back().rfind("Counted in ", 0) == 0);
+    }
+    // The SHA-256 too, when asked; a file cut short, not an FL project, or stopped: refused.
+    FlpCountOptions sha;
+    sha.sha256 = true;
+    std::string hex;
+    SCHECK(flpCountNotes(str(base / "song.flp"), r, err, sha) && sha256File(str(base / "song.flp"), hex) && r.sha256 == hex);
+    const std::string whole = makeFlpCount(0, true);
+    put(base / "cut.flp", whole.substr(0, whole.size() - 40));
+    SCHECK(!flpCountNotes(str(base / "cut.flp"), r, err) && err == "an FL Studio project cut short");
+    put(base / "nope.flp", "MThd not an FL project");
+    SCHECK(!flpCountNotes(str(base / "nope.flp"), r, err) && err == "not an FL Studio project");
+    SCHECK(!flpCountNotes(str(base / "missing.flp"), r, err));
+    std::atomic<bool> stop{true};
+    FlpCountOptions stopped;
+    stopped.stop = &stop;
+    SCHECK(!flpCountNotes(str(base / "song.flp"), r, err, stopped) && err == "stopped");
+    fs::remove_all(base);
+}
+
 void testFlpWholeSong() {
     // Where a clip starts in its pattern: whole ticks from FL Studio 20,
     // -1 for none; a float before.
@@ -1159,14 +1316,36 @@ void testBinaryChartsInMods() {
     fs::create_directories(mod / "data" / "alone");
     SCHECK(convertChartToBinary(str(base / "alone.json"), str(mod / "data" / "alone" / "alone.ghc"), err));
     SCHECK(convertChartToBinary(str(mod / "data" / "paired" / "paired.json"), str(mod / "data" / "paired" / "paired.ghc"), err));
+    // Issue #78: a .thr the chart converter wrote a .ghc from gives way to
+    // it; a JSON beside a .thr alone stays a chart of its own.
+    put(mod / "songs" / "thrsong" / "Inst.ogg", "x");
+    put(mod / "songs" / "both" / "Inst.ogg", "x");
+    {
+        Chart c;
+        SCHECK(loadChartFile(str(mod / "data" / "paired" / "paired-hard.json"), "Normal", c, err));
+        fs::create_directories(mod / "data" / "thrsong");
+        fs::create_directories(mod / "data" / "both");
+        SCHECK(writeThrChart(str(mod / "data" / "thrsong" / "thrsong.thr"), c, err) &&
+               writeThrChart(str(mod / "data" / "both" / "both.thr"), c, err));
+        put(mod / "data" / "both" / "both.json", legacyChart("Both", 8));
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(mod / "data" / "thrsong" / "thrsong.thr"), str(mod / "data" / "thrsong" / "thrsong.ghc"), err, &ci) &&
+               ci.notes == c.playerNotes + c.opponentNotes);
+    }
     SongScan s;
     scanModsDir(str(base / "mods"), s);
     const SongEntry* alone = nullptr;
     const SongEntry* paired = nullptr;
+    const SongEntry* thrsong = nullptr;
+    const SongEntry* both = nullptr;
     for (const SongEntry& e : s.songs) {
         if (e.songKey == "alone") alone = &e;
         if (e.songKey == "paired") paired = &e;
+        if (e.songKey == "thrsong") thrsong = &e;
+        if (e.songKey == "both") both = &e;
     }
+    SCHECK(thrsong && thrsong->diffs.size() == 1 && endsWithI(thrsong->chartPaths[0], "thrsong.ghc"));
+    SCHECK(both && both->diffs.size() == 2);
     SCHECK(alone && !alone->autoChart && alone->diffs.size() == 1 && alone->diffs[0] == "Normal" &&
            endsWithI(alone->chartPaths[0], ".ghc"));
     SCHECK(paired && paired->diffs.size() == 2 && paired->diffs[0] == "Normal" && endsWithI(paired->chartPaths[0], ".ghc") &&
@@ -1295,9 +1474,16 @@ void testIutkCharts() {
     SCHECK(v3.notes.size() == 4 && v3.notes[0].time == -40 && v3.countOf(v3.notes[2]) == Count(10000000000ull) &&
            v3.notes[2].lane == 2);
     // Its counts are compressed spam (issue #51): a note worth ten billion.
-    // WR mode turns it away, and God's Hand's formats and .thr, which list
-    // every note, do not take it: it stays an iutk .bin.
+    // God's Hand's formats and .thr, which list every note, do not take it:
+    // it stays an iutk .bin. WR mode (and Note multipliers OFF, issues #58
+    // and #68) plays it with each of its notes counted once.
     SCHECK(v3.compressedSpam && wrModeRefusal(v3) == WrRefusal::kCompressedSpam);
+    {
+        Chart once = v3;
+        once.countEachOnce();
+        SCHECK(once.notes.size() == 4 && once.playerNotes == Count(2) && once.opponentNotes == Count(2) &&
+               once.countOf(once.notes[2]) == Count(1) && once.bigCounts.empty() && once.notes[2].lane == 2);
+    }
     for (const char* ext : {".ghn", ".ghc", ".ghb", ".thr"}) {
         const fs::path out = base / (std::string("spam") + ext);
         SCHECK(convertChartFile(str(base / "Chart.bin"), str(out)) != 0 && !fs::exists(out));
@@ -2081,6 +2267,47 @@ void testAutoChartFiles() {
     scanSongsDir(str(base / "songs"), sc2);
     const SongEntry* f = byTitle(sc2, "Folder");
     SCHECK(f && std::find(f->diffs.begin(), f->diffs.end(), "AutoChart Easy") != f->diffs.end());
+    // SAVE for a loose file (SNIFF's, the chart editor's): its folder, its
+    // audio there as Inst - the folder's song keeps the id, the loose file's
+    // AutoChart is "~auto", so each opens as itself.
+    auto byId = [](const SongScan& s, const std::string& id) -> const SongEntry* {
+        const SongEntry* hit = nullptr;
+        int n = 0;
+        for (const SongEntry& x : s.songs)
+            if (x.id == id) hit = &x, ++n;
+        return n == 1 ? hit : nullptr;  // one song an id
+    };
+    fs::create_directories(base / "songs" / "Loose");
+    put(base / "songs" / "Loose" / "loose-sniff-normal.json",
+        R"({"song":{"song":"Loose","bpm":120,"notes":[{"sectionNotes":[[0,0,0]],"mustHitSection":true}]}})");
+    SCHECK(keepSongAudio(str(base / "songs" / "Loose.wav"), str(base / "songs" / "Loose") + "/") &&
+           fs::file_size(base / "songs" / "Loose" / "Inst.wav") == fs::file_size(base / "songs" / "Loose.wav"));
+    SongScan sc3;
+    scanSongsDir(str(base / "songs"), sc3);
+    const SongEntry* saved = byId(sc3, "custom:songs/loose");
+    const SongEntry* auto3 = byId(sc3, "custom:songs/loose~auto");
+    SCHECK(saved && !saved->autoChart && endsWith(saved->inst, "Inst.wav") && saved->diffs.size() == 1 && saved->diffs[0] == "Sniff Normal");
+    SCHECK(auto3 && auto3->autoChart && endsWith(auto3->inst, "Loose.wav") && auto3->diffs.back() == "AutoChart Hard");
+    SCHECK(byId(sc3, "custom:songs/folder") != nullptr);  // no loose file of its name: its id as before
+    // A folder of audio alone under another name: once a chart is saved in
+    // it, the audio is still found (as Inst, a link to it or a copy).
+    putWav(base / "songs" / "Tune" / "music.wav", 3);
+    SongScan sc4;
+    scanSongsDir(str(base / "songs"), sc4);
+    const SongEntry* tune = byId(sc4, "custom:songs/tune");
+    SCHECK(tune && tune->autoChart && endsWith(tune->inst, "music.wav"));
+    put(base / "songs" / "Tune" / "tune-sniff-hard.json",
+        R"({"song":{"song":"Tune","bpm":120,"notes":[{"sectionNotes":[[0,1,0]],"mustHitSection":true}]}})");
+    SCHECK(tune && keepSongAudio(tune->inst, str(base / "songs" / "Tune") + "/") && fs::exists(base / "songs" / "Tune" / "Inst.wav"));
+    SongScan sc5;
+    scanSongsDir(str(base / "songs"), sc5);
+    const SongEntry* tuned = byId(sc5, "custom:songs/tune");
+    SCHECK(tuned && !tuned->autoChart && endsWith(tuned->inst, "Inst.wav") && tuned->diffs.size() == 1);
+    // Audio already by a name the scan reads, where it is: nothing added.
+    SCHECK(keepSongAudio(str(base / "songs" / "Folder" / "Inst.wav"), str(base / "songs" / "Folder") + "/"));
+    size_t files = 0;
+    for (const auto& de : fs::directory_iterator(base / "songs" / "Folder")) files += de.is_regular_file() ? 1 : 0;
+    SCHECK(files == 3);  // folder.json, Inst.wav, folder-autochart-easy.ghac
     fs::remove_all(base);
 }
 
@@ -2324,6 +2551,91 @@ void testPulseForgeStyle() {
     v = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
     SCHECK(v.size() == 1 && endsWith(v[0], "d.ogg"));
     SCHECK(findPulseForgeTracks("", str(game) + "/", "", &where).empty() && where.empty());
+
+    // Issue #64: with no copy, PulseForge's tracks come from its repository.
+    // Only names that save as they are; GitHub's listing.
+    SCHECK(forgeSafeName("Life Letters.mp3") && forgeSafeName("grants-opus.MP3") && forgeSafeName("a.ogg") && forgeSafeName("b.wav"));
+    SCHECK(!forgeSafeName("") && !forgeSafeName("README.md") && !forgeSafeName("../evil.mp3") && !forgeSafeName("a/b.mp3") &&
+           !forgeSafeName("a\\b.mp3") && !forgeSafeName("C:x.mp3") && !forgeSafeName(".hidden.mp3") && !forgeSafeName("x.mp3.") &&
+           !forgeSafeName("new\nline.mp3") && !forgeSafeName("mp3"));
+    SCHECK(forgeNamesFromListing(R"([{"name":"Life Letters.mp3","type":"file","size":132},{"name":"README.md","type":"file"},
+        {"name":"sub","type":"dir"},{"name":"../x.mp3","type":"file"},{"name":"grants-opus.mp3","type":"file"},
+        {"name":"Life Letters.mp3","type":"file"}])") == std::vector<std::string>({"Life Letters.mp3", "grants-opus.mp3"}));
+    SCHECK(forgeNamesFromListing(R"({"message":"API rate limit exceeded"})").empty() && forgeNamesFromListing("not json").empty());
+    {
+        std::string sha;
+        uint64_t size = 0;
+        SCHECK(parseLfsPointer("version https://git-lfs.github.com/spec/v1\noid sha256:716639F64DB7D23068C64B7672F7DD88634AAFE5AA595916E75F5BE98DD96613\n"
+                               "size 3554879\n", sha, size) &&
+               sha == "716639f64db7d23068c64b7672f7dd88634aafe5aa595916e75f5be98dd96613" && size == 3554879);
+        SCHECK(!parseLfsPointer("version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 5\n", sha, size));
+        SCHECK(!parseLfsPointer("version x\noid sha256:716639f64db7d23068c64b7672f7dd88634aafe5aa595916e75f5be98dd96613\n", sha, size));
+        SCHECK(!parseLfsPointer("ID3\x03\x00 an mp3", sha, size));
+    }
+    SCHECK(urlEscapeName("Life Letters.mp3") == "Life%20Letters.mp3" && urlEscapeName("a-b_c~d.ogg") == "a-b_c~d.ogg" &&
+           urlEscapeName("caf\xC3\xA9#1.mp3") == "caf%C3%A9%231.mp3");
+    {
+        const ForgeSource src = pulseForgeSource();
+        SCHECK(src.raw == "https://raw.githubusercontent.com/deatuamae67-crypto/pulseforge-c--oss/main/assets/menu/" &&
+               src.media == "https://media.githubusercontent.com/media/deatuamae67-crypto/pulseforge-c--oss/main/assets/menu/" &&
+               src.list.find("api.github.com/repos/deatuamae67-crypto/pulseforge-c--oss/contents/assets/menu") != std::string::npos);
+        SCHECK(src.known.size() == 10 && std::all_of(src.known.begin(), src.known.end(), [](const std::string& n) { return forgeSafeName(n); }));
+    }
+#ifdef GH_AUDIO_TESTS
+    // The fetch itself, from files standing in for GitHub (curl reads file://
+    // addresses): an LFS track checked against its pointer, a plain track, a
+    // track whose download does not match (left out), names that are not
+    // tracks skipped; then the known tracks when the listing cannot be had,
+    // those already in place not fetched again.
+    if (!net::Http("").curl().empty()) {
+        const fs::path srv = base / "server", data = base / "fetched";
+        const std::string lfsTrack(3000, 'L'), plainTrack(4096, 'P');
+        Sha256 h;
+        h.update(lfsTrack.data(), lfsTrack.size());
+        const std::string lfsSha = h.finishHex();
+        const auto pointer = [](const std::string& sha, size_t size) {
+            return "version https://git-lfs.github.com/spec/v1\noid sha256:" + sha + "\nsize " + std::to_string(size) + "\n";
+        };
+        put(srv / "raw" / "Life Letters.mp3", pointer(lfsSha, lfsTrack.size()));
+        put(srv / "media" / "Life Letters.mp3", lfsTrack);
+        put(srv / "raw" / "plain.ogg", plainTrack);
+        put(srv / "raw" / "bad.mp3", pointer(std::string(64, 'a'), 5));
+        put(srv / "media" / "bad.mp3", "wrong");
+        put(srv / "list.json", R"([{"name":"Life Letters.mp3","type":"file"},{"name":"plain.ogg","type":"file"},
+            {"name":"bad.mp3","type":"file"},{"name":"README.md","type":"file"},{"name":"../evil.mp3","type":"file"}])");
+        const std::u8string gen8 = srv.generic_u8string();  // forward slashes on Windows too
+        const std::string gen(gen8.begin(), gen8.end());
+        const std::string url = "file://" + std::string(gen.front() == '/' ? "" : "/") + gen + "/";
+        const fs::path menu = data / "pulseforge" / "assets" / "menu";
+        {
+            ForgeFetch f;
+            f.start("", str(menu) + "/", {url + "list.json", url + "raw/", url + "media/", {"never.mp3"}});
+            f.wait();
+            SCHECK(!f.busy() && f.ready() == 2 && f.total() == 3 && f.error().find("bad.mp3") != std::string::npos);
+        }
+        std::string got;
+        SCHECK(readTextFile(str(menu / "Life Letters.mp3"), got) && got == lfsTrack);
+        SCHECK(readTextFile(str(menu / "plain.ogg"), got) && got == plainTrack);
+        SCHECK(!fs::exists(menu / "bad.mp3") && !fs::exists(menu / "bad.mp3.got") && !fs::exists(menu / "bad.mp3.raw") &&
+               !fs::exists(data / "pulseforge" / "assets" / "evil.mp3") && !fs::exists(menu / ".tracks.json"));
+        std::vector<std::string> tracks = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
+        SCHECK(tracks.size() == 2 && endsWith(tracks[0], "Life Letters.mp3") && endsWith(tracks[1], "plain.ogg"));
+        fs::remove_all(srv / "raw");  // fetching anything again would fail now
+        {
+            ForgeFetch f;
+            f.start("", str(menu) + "/", {url + "missing.json", url + "raw/", url + "media/", {"Life Letters.mp3", "plain.ogg", "x.txt"}});
+            f.wait();
+            SCHECK(f.ready() == 2 && f.total() == 2 && f.error().empty());
+            // Turned off and on again: it starts again once it has stopped.
+            f.cancel();
+            f.wait();
+            SCHECK(f.cancelled() && !f.busy());
+            f.start("", str(menu) + "/", {url + "missing.json", url + "raw/", url + "media/", {"plain.ogg"}});
+            f.wait();
+            SCHECK(!f.cancelled() && f.ready() == 1 && f.total() == 1);
+        }
+    }
+#endif
 #ifdef GH_AUDIO_TESTS
     // Settings keep the style and the folder (settings.cpp is linked only
     // with the game's sources, when raylib is built).
@@ -2332,10 +2644,52 @@ void testPulseForgeStyle() {
         s.menuStyle = 1;
         s.pulseForgeFolder = "/somewhere/PulseForge";
         s.notePreset = 2;  // Quant-Based (issue #50)
+        s.ezSpam = true;   // issue #65
+        s.iconBounce = kBouncePlank;
+        s.modOpponentDrain = true;
+        s.modDrainLevel = -0.5f;
+        s.showcase = kShowcaseHaxePixel;  // issue #69
+        s.showcaseGreen = true;
+        s.doubleGhost = true;  // issue #74: off by default
+        s.doubleGhostZoom = false;
+        s.crossFadeMode = kCrossFadeEccentric;
+        s.crossFadeLimitBf = 3;
+        s.crossFadeLimitOpp = 7;
+        s.pulseForgeDownload = false;  // issue #64
+        s.playerStrums = false;  // issue #93
+        s.botStrums = false;
+        s.sustainAnim = 1;  // issue #99
+        s.holdsOpaque = s.holdsUnder = true;  // issue #91
+        s.renderBitrate = 0;  // issue #94: lossless
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
+        SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
+        SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
+        SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
+        SCHECK(std::string(kShowcaseNames[kShowcaseJsV2]) == "JS (V2)" && std::string(kShowcaseNames[kShowcaseAmz]) == "AMZ");
+        SCHECK(r.doubleGhost && !r.doubleGhostZoom && r.crossFadeMode == kCrossFadeEccentric && r.crossFadeLimitBf == 3 &&
+               r.crossFadeLimitOpp == 7);
+        SCHECK(!Settings().doubleGhost && Settings().doubleGhostZoom && Settings().crossFadeMode == kCrossFadeMasses &&
+               Settings().crossFadeLimitBf == 1 && Settings().crossFadeLimitOpp == 4);
+        SCHECK(std::string(kCrossFadeNames[kCrossFadeMasses]) == "Mid-Fight Masses" && std::string(kCrossFadeNames[kCrossFadeOff]) == "Off");
+        // HaxePixel's boxes group the thousands with dots (issue #85): 4.340.992, any size.
+        SCHECK(Count(uint64_t(4340992)).shown(80, '.') == "4.340.992" && Count(uint64_t(0)).shown(80, '.') == "0");
+        SCHECK(Count(uint64_t(999)).shown(80, '.') == "999" && Count(uint64_t(1000)).shown(80, '.') == "1.000");
+        SCHECK((Count(uint64_t(4341004)) + Count(uint64_t(4282588))).shown(80, '.') == "8.623.592");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
+        SCHECK(!r.pulseForgeDownload && Settings().pulseForgeDownload);
+        SCHECK(!r.playerStrums && !r.botStrums && r.sustainAnim == 1);
+        SCHECK(Settings().playerStrums && Settings().botStrums && Settings().sustainAnim == 0);
+        SCHECK(r.holdsOpaque && r.holdsUnder && !Settings().holdsOpaque && !Settings().holdsUnder);
+        SCHECK(r.renderBitrate == 0 && Settings().renderBitrate == 20);
+        // JS (V2 White Text) (issue #98) after the presets saved before it, which keep their numbers.
+        SCHECK(kShowcaseHaxePixel == 4 && kShowcaseJsV2White == 5 && kShowcaseCount == 6);
+        SCHECK(std::string(kShowcaseNames[kShowcaseJsV2White]) == "JS (V2 White Text)" &&
+               std::string(kShowcaseNames[kShowcaseHaxePixel]) == "HaxePixel's Version");
+        s.showcase = kShowcaseJsV2White;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseJsV2White);
     }
 #endif
     // Every character of the language tables has a letter.
@@ -2647,6 +3001,55 @@ void testJsonMerge() {
     put(base / "bad-3.json", "{\"song\":{\"song\":\"x\"}}");
     SCHECK(!mergeChartParts({str(base / "song-1.json"), str(base / "bad-3.json")}, str(base / "x.json"), MergeMode::Auto, res, err) &&
            err.find("bad-3") != std::string::npos);
+    // Issue #77: parts in any format the game reads - .ghc, .ghn, .thr, JSON,
+    // mixed - merged into any of its formats, every note where it was.
+    {
+        Chart p1, p2;
+        SCHECK(loadChartFile(str(base / "song-1.json"), "Normal", p1, err) && loadChartFile(str(base / "song-2.json"), "Normal", p2, err));
+        SCHECK(writeChartAsGhc(str(base / "fmt-1.ghc"), p1, err) && writeGhn(str(base / "fmt-2.ghn"), p2, err) &&
+               writeThrChart(str(base / "fmt-3.thr"), p2, err));
+        const MergePart g = inspectPart(str(base / "fmt-1.ghc")), t = inspectPart(str(base / "fmt-3.thr"));
+        SCHECK(g.ok && g.notes == 3 && t.ok && t.notes == 5);
+        for (const char* ext : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin"}) {
+            const std::string out = str(base / (std::string("mixed") + ext));
+            SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-2.ghn")}, out, MergeMode::Overlay, res, err));
+            SCHECK(res.notes == 8 && plays(out) == both);
+        }
+        SCHECK(mergeChartParts({str(base / "song-1.json"), str(base / "fmt-3.thr")}, str(base / "mixed2.ghc"), MergeMode::Overlay, res, err));
+        SCHECK(plays(str(base / "mixed2.ghc")) == both);
+        Chart mc;
+        SCHECK(loadChartFile(str(base / "mixed2.ghc"), "Normal", mc, err) && mc.events.size() == 1);
+        // Notes waiting on disk, into a .ghn.
+        g_mergeSpillAbove = 1;
+        SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-3.thr")}, str(base / "spilled.ghn"), MergeMode::Overlay, res, err));
+        SCHECK(res.notes == 8 && plays(str(base / "spilled.ghn")) == both);
+        g_mergeSpillAbove = size_t(1) << 20;
+        // A format the game does not write is refused before anything is read.
+        SCHECK(!mergeChartParts({str(base / "fmt-1.ghc")}, str(base / "x.txt"), MergeMode::Overlay, res, err) &&
+               err.find(".ghc") != std::string::npos && !fs::exists(base / "x.txt"));
+        // Issue #78: the chart converter writes Psych's JSON from any format too.
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "fmt-3.thr"), str(base / "back.json"), err, &ci) && ci.notes == Count(5) && ci.outBytes > 0);
+        SCHECK(plays(str(base / "back.json")) == plays(str(base / "song-2.json")));
+        SCHECK(!convertChart(str(base / "fmt-3.thr"), str(base / "back.txt"), err) && !fs::exists(base / "back.txt"));
+        // A song offset (Psych 1.0's) and the song's other keys go with the
+        // chart into JSON, .ghc and .ghb: its notes stay where they were
+        // against the audio.
+        put(base / "off.json",
+            "{\"song\":{\"song\":\"o\",\"bpm\":120,\"speed\":2,\"offset\":750,\"arrowSkin\":\"skins/x\","
+            "\"ghScriptTimes\":{\"a.lua\":[0,1000]},\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[[1000,0,0]]}],"
+            "\"events\":[]}}");
+        for (const char* ext : {".json", ".ghc", ".ghb"}) {
+            const std::string out = str(base / (std::string("off-out") + ext));
+            SCHECK(convertChart(str(base / "off.json"), out, err, &ci, "Offset"));  // a title: the chart read whole and written again
+            Chart oc;
+            SCHECK(loadChartFile(out, "Normal", oc, err) && std::fabs(oc.songOffsetMs - 750) < 1e-9 && oc.arrowSkin == "skins/x" &&
+                   oc.extra("ghScriptTimes") && oc.title == "Offset" && oc.notes.size() == 1 && std::fabs(oc.notes[0].time - 1000) < 1e-6);
+        }
+        SCHECK(convertChart(str(base / "off.json"), str(base / "off-same.json"), err, &ci));
+        Chart same;
+        SCHECK(loadChartFile(str(base / "off-same.json"), "Normal", same, err) && std::fabs(same.songOffsetMs - 750) < 1e-9);
+    }
     fs::remove_all(base);
 }
 
@@ -2754,6 +3157,26 @@ void testSniffScreen() {
         left = left || (n.side == 0 && n.lane == 0 && std::fabs(n.time - 7600) < 1e-6);
     }
     SCHECK(up && left);
+    // A project too big to keep, read as it converts, takes SNIFF's camera
+    // and alt marks as well: the same notes (A#3's alt on the player's down
+    // in the third section), sections and camera as the kept reading.
+    {
+        FlpSongOptions o;
+        o.keyChannels = {0};
+        o.offChannels = {1};
+        o.altByName = false;
+        FlpSongStats st;
+        Chart k;
+        SCHECK(flpSongToChart(str(base / "chart.flp"), k, err, o, &st) && sameNotes(wc, k) && st.cameraMarks == 2 && st.altMarks == 1 &&
+               wi.cameraMarks == 2 && wi.altMarks == 1);
+        SCHECK(k.sections.size() == wc.sections.size() && k.sections.size() == 5 && k.focus.size() == wc.focus.size());
+        bool same = true;
+        for (size_t i = 0; i < k.sections.size() && i < wc.sections.size(); ++i)
+            same = same && k.sections[i].mustHit == wc.sections[i].mustHit && k.sections[i].alt == wc.sections[i].alt;
+        bool altDown = false;
+        for (const Note& n : k.notes) altDown = altDown || (n.side == 1 && n.lane == 1 && std::fabs(n.time - 3200) < 1e-6 && (n.flags & kFlagAlt));
+        SCHECK(same && altDown && !k.sections[0].mustHit && k.sections[1].mustHit && k.sections[4].mustHit);
+    }
 
     // A song arranged on the playlist, by instrument: Boyfriend and its
     // (Alt) twin the player's, Dad the opponent's - the whole-song
@@ -2920,6 +3343,7 @@ void runScanTests() {
     testSniffScreen();
     testFlpSong();
     testFlpWholeSong();
+    testFlpCount();
     testLzmaAndThreadripper();
     testLanguages();
     testPulseForgeStyle();

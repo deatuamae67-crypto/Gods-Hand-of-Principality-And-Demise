@@ -7,6 +7,7 @@
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
 #include "count_charts.hpp"
+#include "flp_count.hpp"
 #include "json_merge.hpp"
 #include "performance.hpp"
 #include "scene_draw.hpp"
@@ -185,12 +186,21 @@ void App::psychUiForSong(const std::vector<std::string>& modRoots) {
     ui.applySounds();
 }
 
+void App::applyNotePalette() {
+    if (settings.noteColorsOn) {
+        psychUi().setPalette(settings.noteColors);
+    } else {
+        const Settings psych;
+        psychUi().setPalette(psych.noteColors);
+    }
+}
+
 void App::applyPsychUi() {
     PsychUi& ui = psychUi();
     ui.unload();
     ui.setNoteSkin(settings.noteSkin);       // Psych's Note Skins option
     ui.setSkinRoots(library.allAssetRoots());  // skins of every installed mod too
-    ui.setPalette(settings.noteColors);      // and its Note Colors
+    applyNotePalette();                      // and its Note Colors
     ui.setSmooth(settings.antialiasing);
     psychReport.clear();
     psychFolderInUse.clear();
@@ -215,7 +225,10 @@ void App::applyPsychUi() {
 }
 
 void App::findForgeMusic() {
-    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::dataDir(), &forgeFolder);
+    // The player's folder (the app's own on phones) holds tracks copied there and fetched ones.
+    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::userDir(), &forgeFolder);
+    const auto now = std::find(forgeTracks.begin(), forgeTracks.end(), forgeNow_);
+    forgeLast_ = now == forgeTracks.end() ? ~size_t(0) : size_t(now - forgeTracks.begin());
     platform::log(forgeTracks.empty() ? std::string("no PulseForge menu music found")
                                       : "PulseForge menu music: " + std::to_string(forgeTracks.size()) + " tracks in " + forgeFolder);
 }
@@ -228,6 +241,7 @@ bool App::nextForgeTrack() {
         PcmPtr pcm = loadSongAudio(forgeTracks[k]);  // streamed: it plays at once
         if (pcm && pcm->frames() > 0) {
             forgeLast_ = k;
+            forgeNow_ = forgeTracks[k];
             menuPcm_ = pcm;
             menuLoop_ = double(pcm->frames()) / Mixer::kRate;
             menuBpm_ = 120;
@@ -242,6 +256,17 @@ bool App::nextForgeTrack() {
 
 void App::chooseMenuMusic() {
     PsychUi& ui = psychUi();
+    // No copy has PulseForge's music: it comes from PulseForge's repository
+    // (issue #64), and plays from its first track in (run()).
+    // Turned off (Options > Download PulseForge music): it stops after its file.
+    if (!settings.pulseForgeDownload) forgeFetch.cancel();
+    if (pf::on() && forgeTracks.empty() && settings.pulseForgeDownload && (!forgeFetch.started() || forgeFetch.cancelled()) &&
+        !forgeFetch.busy() && !autoRun.enabled && !platform::userDir().empty()) {
+        platform::log("PulseForge menu music: fetching it from PulseForge's GitHub repository");
+        forgeFetchSeen_ = 0;
+        forgeFetchDone_ = false;
+        forgeFetch.start(base, platform::userDir() + "pulseforge/assets/menu/");
+    }
     // Menu music: PulseForge's tracks in its style (when a copy has them),
     // Psych's freakyMenu while that interface is on, ours otherwise.
     const bool wantForge = pf::on() && !forgeTracks.empty();
@@ -305,9 +330,25 @@ int App::run(int argc, char** argv) {
                 if (c == std::string::npos) continue;
                 const std::string k = toLower(trim(item.substr(c + 1)));
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
-                         : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : 0;
+                         : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
+                         : k == "del" ? KEY_DELETE : 0;
+                if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
+                    code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
                 if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code});
+            }
+        }
+        else if (!std::strcmp(a, "--click")) {
+            for (const std::string& item : splitCommas(next())) {
+                Automation::Click c;
+                char kind[16] = "";
+                if (std::sscanf(item.c_str(), "%lf:%f:%f:%15s", &c.t, &c.x, &c.y, kind) < 3) continue;
+                if (kind[0] == 'r') c.button = 1;
+                else if (kind[0] == 'w') {
+                    c.button = -1;
+                    c.wheel = float(std::atof(kind + 1));
+                }
+                autoRun.clicks.push_back(c);
             }
         }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
@@ -324,6 +365,10 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--list-songs")) listSongs = true;
         else if (!std::strcmp(a, "--check-charts")) checkCharts = true;
         else if (!std::strcmp(a, "--check-scripts")) checkScriptsDir = next();
+        else if (!std::strcmp(a, "--count-flp")) countFlp = next();
+        else if (!std::strcmp(a, "--with-muted")) countWithMuted = true;  // --count-flp: muted clips counted too
+        else if (!std::strcmp(a, "--sha256")) countSha = true;            // --count-flp: the file's SHA-256 too
+        else if (!std::strcmp(a, "--no-patterns")) countPatterns = false; // --count-flp: no line per pattern
         else if (!std::strcmp(a, "--convert")) {
             convertIn = next();
             convertOut = next();
@@ -350,6 +395,7 @@ int App::run(int argc, char** argv) {
             autoRun.sniffSong = next();
         } else if (!std::strcmp(a, "--train-autochart")) trainCli = true;
         else if (!std::strcmp(a, "--studio-save")) autoRun.studioSave = true;
+        else if (!std::strcmp(a, "--studio-count")) autoRun.studioCount = true;
         else if (!std::strcmp(a, "--make-icon")) makeIconDir = next();
         else if (!std::strcmp(a, "--update")) updateCli = true;  // looks for an update now, without the window
         else if (!std::strcmp(a, "--update-from")) updateApi = next();  // another server than GitHub's API (tests)
@@ -360,6 +406,21 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
+    if (!countFlp.empty()) {  // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]
+        FlpCountOptions o;
+        o.skipMuted = !countWithMuted;
+        o.sha256 = countSha;
+        FlpCountResult r;
+        std::string err;
+        if (!flpCountNotes(countFlp, r, err, o)) {
+            std::fprintf(stderr, "%s: %s\n", countFlp.c_str(), err.c_str());
+            return 1;
+        }
+        std::string name = countFlp;
+        if (const size_t slash = name.find_last_of("/\\"); slash != std::string::npos) name = name.substr(slash + 1);
+        for (const std::string& line : flpCountReport(r, name, countPatterns)) std::printf("%s\n", line.c_str());
+        return 0;
+    }
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
@@ -463,6 +524,9 @@ int App::run(int argc, char** argv) {
         mods.botplay = settings.modBotplay;
         mods.practice = settings.modPractice;
         mods.mirror = settings.modMirror;
+        mods.noMultipliers = settings.modNoMultipliers;
+        mods.opponentDrain = settings.modOpponentDrain;
+        mods.drainLevel = settings.modDrainLevel;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
         freeplayDiff = settings.freeplayDiff;
@@ -501,7 +565,7 @@ int App::run(int argc, char** argv) {
     device::beforeWindow();  // a laptop's fast graphics card, before the OpenGL context exists
     // Android: the whole screen, whatever its size.
     InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
-               "God's Hand of Principality and Demise");
+               kWindowTitle);
     platform::afterWindowInit();
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
     device::startGame(frameBudget());    // the system told a game runs (game scheduling, GameMode, performance hints)
@@ -608,6 +672,7 @@ int App::run(int argc, char** argv) {
             renderClock_ += step;
             now = renderClock_;
             input.poll(now);
+            if (touchMode) touch.update(input, now);  // STOP on a touchscreen (issue #63)
             dt = step;
             last = now;
             const double real = nowSec();
@@ -616,7 +681,7 @@ int App::run(int argc, char** argv) {
             frame();
             continue;
         }
-        now = nowSec() + clockShift_;
+        now = nowSec();
         input.poll(now);
         if (touchMode) touch.update(input, now);
         if (autoRun.enabled) autoPress();
@@ -713,6 +778,20 @@ void App::frame() {
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
+    // PulseForge's tracks arriving (issue #64): each one joins the playlist,
+    // and the first takes over from God's Hand's music on a menu.
+    if (forgeFetch.started() && forgeFetch.ready() != forgeFetchSeen_) {
+        forgeFetchSeen_ = forgeFetch.ready();
+        findForgeMusic();
+    }
+    if (forgeFetch.started() && !forgeFetch.busy() && !forgeFetchDone_) {
+        forgeFetchDone_ = true;
+        const std::string e = forgeFetch.error();
+        platform::log("PulseForge menu music: " + std::to_string(forgeFetch.ready()) + " of " + std::to_string(forgeFetch.total()) +
+                      " tracks fetched" + (e.empty() ? std::string() : " (" + e + ")"));
+    }
+    if (pf::on() && !forgeMusic_ && !forgeTracks.empty() && forgeFetchSeen_ > 0 && state_->wantsMenuMusic() && !fadeDir_)
+        chooseMenuMusic();
     if (forgeMusic_ && menuMusic_ && mixer.ended()) {  // PulseForge's playlist: on to another track
         stopMenuMusic();
         if (!nextForgeTrack()) chooseMenuMusic();
@@ -722,8 +801,7 @@ void App::frame() {
     // Discord status, once a second: what the screen says it is.
     if (now - presenceAt_ >= 1.0 || now < presenceAt_) {
         presenceAt_ = now;
-        const std::string id = settings.discord ? (settings.discordAppId.empty() ? std::string(discord::kDefaultAppId) : settings.discordAppId)
-                                                : std::string();
+        const std::string id = settings.discord ? std::string(discord::kAppId) : std::string();
         if (id != presenceId_) {
             presenceId_ = id;
             discord::start(id);
@@ -919,6 +997,8 @@ void App::frame() {
 void App::drawFpsPanel() {
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
+    fpsPanelBottom_ = 0;
+    fpsPanelRect_ = {};
     if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
@@ -982,6 +1062,10 @@ void App::drawFpsPanel() {
     // whatever size the texture was made at.
     const Texture2D& t = fpsPanelRt_.texture;
     DrawTexturePro(t, {0, float(t.height) - ph, pw, -ph}, {px, py, pw, ph}, {0, 0}, 0, WHITE);
+    if (!rec) {
+        fpsPanelBottom_ = py + ph;
+        fpsPanelRect_ = {px, py, pw, ph};
+    }
 }
 
 // The panel's picture: its lines (wrapped to the screen), sized to fit them.
@@ -1162,7 +1246,9 @@ void App::stopRender() {
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
-    clockShift_ = now - nowSec();  // the game's clock goes on from where the video ended
+    // The game's clock goes on from where the video ended - for the audio
+    // thread, the keys and the touches too (issue #66).
+    clockShift().store(clockShift().load() + (now - nowSec()));
     renderLabel.clear();
     if (path.empty()) notify("Rendering mode: " + err, 10.0);
     else std::printf("[render] %s\n", path.c_str());
@@ -1196,6 +1282,15 @@ void App::autoPress() {
     if (autoRun.pressIndex < autoRun.presses.size() && now - startTime >= autoRun.presses[autoRun.pressIndex].first) {
         autoRun.held = autoRun.presses[autoRun.pressIndex++].second;
         input.setVirtual(autoRun.held, true, now);
+    }
+    // --click: the pointer goes there (canvas coordinates), then the button or the wheel.
+    while (autoRun.clickIndex < autoRun.clicks.size() && now - startTime >= autoRun.clicks[autoRun.clickIndex].t) {
+        const Automation::Click& c = autoRun.clicks[autoRun.clickIndex++];
+        const Vector2 o = gfx::canvasOrigin();
+        const float s = gfx::canvasScale();
+        SetMousePosition(int(o.x + c.x * s), int(o.y + c.y * s));
+        if (c.button < 0) input.injectWheel(c.wheel);
+        else input.injectClick(c.button);
     }
 }
 

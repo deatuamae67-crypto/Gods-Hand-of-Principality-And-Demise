@@ -956,7 +956,7 @@ bool autoChartSpec(const AutoChartSpec& spec, Chart& out, AutoChartInfo* info, s
             for (const Note& n : out.notes)
                 if (n.time >= t0 && n.time < t1) ++cnt[n.side];
             const bool mustHit = cnt[1] >= cnt[0];
-            out.sections.push_back({std::max(0.0, t0), mustHit, false, false, 4, grid.bpmAt(std::max(0.0, t0))});
+            out.sections.push_back({std::max(0.0, t0), mustHit, false, false, 4, grid.bpmAt(std::max(0.0, t0)), {}});
             if (cnt[0] + cnt[1] > 0) {
                 const uint8_t side = mustHit ? 1 : 0;
                 if (out.focus.empty() || out.focus.back().side != side) out.focus.push_back({std::max(0.0, t0), side});

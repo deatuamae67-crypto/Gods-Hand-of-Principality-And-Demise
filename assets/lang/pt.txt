@@ -122,9 +122,9 @@ The score line grows a little on each note you hit, as in Psych.	A linha da pont
 Botplay text	Texto do Botplay
 BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY) no ecrã enquanto o jogo joga sozinho.
 Discord status	Estado no Discord
-What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	O que estás a jogar, no teu perfil do Discord, enquanto o Discord corre neste computador (como a PulseForge e a Psych Engine mostram). O id da aplicação do jogo no Discord vai no ficheiro de definições (discordAppId) até estar incluído.
+What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it).	O que estás a jogar, no teu perfil do Discord, enquanto o Discord corre neste computador (como a PulseForge e a Psych Engine mostram).
 WR mode	Modo WR
-For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not play; every other chart, in any format, does. WR shows by the watermark.	Para tentativas de recorde mundial: charts com multiplicadores de notas (eventos Change Note Multiplier) ou compressed spam (uma nota que vale mais de uma, que .bin do iutk, .raid, .ghn, .ghc e .ghb conseguem guardar) não tocam; qualquer outro chart, em qualquer formato, toca. WR aparece junto à marca de água.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Para corridas de recorde mundial: todos os charts tocam como se não tivessem multiplicadores de notas nem spam comprimido - os eventos Change Note Multiplier não fazem nada, e uma nota que vale mais do que uma (como as do .bin do iutk, do .raid e dos .ghn, .ghc e .ghb antigos) conta uma vez - e os Inputs mais spamáveis ficam desligados. O WR aparece junto da marca de água.
 Combo stacking	Empilhar o combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	As avaliações e os números do combo empilham-se. DESLIGADO: só o último, mais fácil de ler.
 Note splash opacity	Opacidade dos note splashes
@@ -155,7 +155,7 @@ Video frame rate	Frames por segundo do vídeo
 Video encoder	Codificador do vídeo
 Auto: the graphics card's own encoder when this computer has one that works (much faster), else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.	Auto: o codificador da própria placa gráfica quando este computador tem um que funciona (muito mais rápido), senão x264. O x264 e o x265 usam o processador; os da NVIDIA, AMD e Intel a placa gráfica.
 Video bitrate	Bitrate do vídeo
-Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more.	Mais alto é mais nítido e maior. Os charts de spam mexem-se muito: 20 Mbps ou mais.
+Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.	Mais alto é mais nítido e maior. Os charts de spam mexem-se muito: 20 Mbps ou mais. Sem perdas: cada imagem exatamente como desenhada e o som em Apple Lossless, pelo processador (ficheiros muitas vezes maiores; o VLC, o mpv e o YouTube aceitam-nos, alguns leitores e editores não). O Android não tem codificador sem perdas: o seu mais nítido em vez disso.
 Video audio	Áudio do vídeo
 The song (instrumental and voices) in the video.	A música (instrumental e vozes) no vídeo.
 Master volume	Volume geral
@@ -475,18 +475,18 @@ rendering 	a gravar
   |  %.2fx real time  |  %s	  |  %.2fx tempo real  |  %s
 STOP ends it	PARAR termina
 ESC stops	ESC para
-The parts of a split chart, merged into one. No note limit: parts of any size.	As partes de um chart dividido, juntadas numa só. Sem limite de notas: partes de qualquer tamanho.
+The parts of a split chart, in any format, merged into one. No note limit.	As partes de um chart dividido, em qualquer formato, juntadas numa só. Sem limite de notas.
 Merging...   ESC stop	A juntar...   ESC parar
-A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   ENTER merge   ESC back	A adicionar partes   O ordenar pelo nome   SHIFT+CIMA/BAIXO mover   DEL remover   M modo   ENTER juntar   ESC voltar
+A add parts   O order by name   SHIFT+UP/DOWN move   DEL remove   M mode   X format   ENTER merge   ESC back	A adicionar partes   O ordenar pelo nome   SHIFT+CIMA/BAIXO mover   DEL remover   M modo   X formato   ENTER juntar   ESC voltar
 ADD PARTS	ADICIONAR PARTES
 ORDER BY NAME	ORDENAR PELO NOME
 MOVE UP	SUBIR
 MOVE DOWN	DESCER
-MERGE JSON	JUNTAR O JSON
+MERGE	JUNTAR
 Choose the parts of the chart	Escolhe as partes do chart
 Choose the parts in the file manager...	Escolhe as partes no gestor de ficheiros...
 Copying the parts into the game's folder...	A copiar as partes para a pasta do jogo...
-No .json files in 	Nenhum ficheiro .json em 
+No charts in 	Nenhum chart em 
 Add the parts first (A).	Adiciona primeiro as partes (A).
 Still reading the parts...	Ainda a ler as partes...
  is not a chart: remove it (DEL).	 não é um chart: remove-o (DEL).
@@ -637,12 +637,12 @@ The editors save into 	Os editores gravam em
 UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	CIMA/BAIXO escolher   ESQUERDA/DIREITA mod   ENTER abrir   ESC voltar
 No song in this mod to chart: choose one in Freeplay and press 7 there	Nenhuma música deste mod para fazer chart: escolhe uma no Freeplay e carrega no 7 lá
 mods/ (no mod)	mods/ (sem mod)
-Binary charts (.ghc)   mod: 	Charts binários (.ghc)   mod: 
-Each chart gets a .ghc beside its JSON (the JSON stays, for Psych). The game loads the .ghc.	Cada chart ganha um .ghc ao lado do seu JSON (o JSON fica, para a Psych). O jogo carrega o .ghc.
+Chart converter   mod: 	Conversor de charts   mod: 
+Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.	Lê .json, .ghc, .ghb, .ghn, .thr, .bin e .raid: o mais recente dos ficheiros do chart.
 No charts in this mod.	Nenhum chart neste mod.
 Converting...   ESC stop	A converter...   ESC parar
-UP/DOWN choose   ENTER convert this one   A convert all   ESC back	CIMA/BAIXO escolher   ENTER converter este   A converter todos   ESC voltar
-only the .ghc	só o .ghc
+UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	CIMA/BAIXO escolher   ENTER converter este   A converter todos   F formato   ESC voltar
+only the 	só o 
 %.1fx smaller, %.2f s	%.1fx mais pequeno, %.2f s
 Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Escreve para editar   CTRL+S gravar   CTRL+Z desfazer   CTRL+N novo script   CTRL+PGUP/PGDN ficheiro   clica num ficheiro   ESC voltar
 Unsaved changes: ESC again to leave without saving (CTRL+S saves)	Alterações por gravar: ESC outra vez para sair sem gravar (CTRL+S grava)
@@ -726,7 +726,7 @@ Reading the project: %d%%	A ler o projeto: %d%%
 Making the chart...	A fazer o chart...
 No FL Studio project or MIDI file beside this song: add one (F).	Nenhum projeto do FL Studio ou ficheiro MIDI junto desta música: adiciona um (F).
 Reading the song's sounds and FL Studio files...	A ler os sons da música e os ficheiros do FL Studio...
-UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   ESC back	CIMA/BAIXO canal   ESQ./DIR. papel   X alt   P padrão   D dificuldade   F juntar ficheiros   ESPAÇO ouvir   ENTER jogar   S gravar   E editar   ESC voltar
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   ESC back	CIMA/BAIXO canal   ESQ./DIR. papel   X alt   P padrão   D dificuldade   F juntar ficheiros   ESPAÇO ouvir   ENTER jogar   S gravar   E editar   C contar   ESC voltar
 A project this big is read whole: the whole song.	Um projeto deste tamanho lê-se inteiro: a música toda.
 BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Mudança de BPM no início de uma secção: a roda sobre ela muda-a, um clique direito tira-a.
 %s is too big to read with other files: add it alone.	%s é demasiado grande para ler com outros ficheiros: junta-o sozinho.
@@ -753,3 +753,133 @@ SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its
 ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER abrir   ESQUERDA/DIREITA dificuldade   F procurar   TAB modificadores   7 editor de charts   M pacotes de mods   R reprocurar   ESC voltar
 ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER abrir   ESQUERDA/DIREITA dificuldade   F procurar   ESC limpar a procura   TAB modificadores   7 editor de charts
 ENTER open	ENTER abrir
+Note multipliers   	Multiplicadores de notas   
+Remove Note Multipliers	Tirar multiplicadores de notas
+Keep Note Multipliers	Manter multiplicadores de notas
+Note multipliers OFF: no multiplier events, compressed spam counted note by note	Multiplicadores DESLIGADOS: sem eventos de multiplicador, spam comprimido contado nota a nota
+  Enable note colors	  Ativar cores das notas
+JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - Psych's, not those of Note colors... - and no note color preset.	O Enable Note Colors da JS Engine. DESLIGADO: as notas ficam com as cores da própria skin - as da Psych, não as de Cores das notas... - e sem predefinição de cores.
+  Note totals	  Totais de notas
+With the note counter and Showcase Mode: the chart's total after the notes hit ("/ 12,345"). OFF: the count alone.	Com o contador de notas e o Showcase Mode: o total do chart a seguir às notas acertadas ("/ 12,345"). DESLIGADO: só a contagem.
+SECTION -	SECÇÃO -
+SECTION +	SECÇÃO +
+ZOOM -	ZOOM -
+ZOOM +	ZOOM +
+SNAP -	GRELHA -
+SNAP +	GRELHA +
+Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Testes no Android e ideias da JS Engine: estilos de acender os strums, velocidade do arco-íris, botões de toque, showcase e predefinições de cores das notas, e muitas correções
+testing and ideas (Android)	testes e ideias (Android)
+Writes each chart as 	Escreve cada chart como 
+God's Hand's binary chart: loads fastest.	O chart binário do God's Hand: carrega mais depressa.
+God's Hand's bigit chart: the smallest file.	O chart bigit do God's Hand: o ficheiro mais pequeno.
+God's Hand's count chart: notes of any number.	O chart de contagens do God's Hand: notas em qualquer número.
+Psych's JSON: every engine reads it.	O JSON da Psych: todos os motores o leem.
+God's Hand's binary chart: loads fastest, no JSON made.	O chart binário do God's Hand: carrega mais depressa, sem JSON pelo meio.
+The threadripper engine's chart.	O chart do motor threadripper.
+The iutk engine's chart (FNC1).	O chart do motor iutk (FNC1).
+READ FROM	LIDO DE
+%s notes, %.2f s	%s notas, %.2f s
+CONVERT ALL	CONVERTER TODOS
+FORMAT	FORMATO
+FORMAT: 	FORMATO: 
+converting...	a converter...
+Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Partes em qualquer formato que o jogo lê, misturadas: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.
+More spammable inputs	Inputs mais spamáveis
+As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Como no JS Engine: uma tecla premida com mais de duas notas da sua faixa ao alcance acerta em todas, não só na primeira. Desligado no modo WR.
+Icon bounce	Salto dos ícones
+How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Como os ícones de vida saltam em cada batida, como o Icon Bounce do JS Engine: New Psych é o do próprio Psych; os outros são de engines mais antigas e de mods (Dave and Bambi espalma-os conforme a tua vida, Plank Engine e Strident Crisis também os rodam).
+Opponent health drain   	Dreno de vida do adversário   
+Health drain level   %.1f	Nível do dreno de vida   %.1f
+Health drain: each note the opponent hits takes some of your health (the level times it)	Dreno de vida: cada nota que o adversário acerta tira-te alguma vida (vezes o nível)
+Showcase mode	Modo showcase
+The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the watermark: fades and HUD zooms leave it be. Scores are not saved.	A música toca sozinha, para vídeos, como o Showcase Mode do JS Engine: AMZ mostra só as notas; JS (V1) os acertos e as notas por segundo dos dois lados no lugar do BOTPLAY, sem piscar; JS (V2) os acertos e as notas por segundo de cada lado por baixo dos seus recetores, na cor da sua parte da barra de vida, e os dos dois lados juntos ao meio; JS (V2 Texto Branco) o mesmo, tudo a branco; a Versão do HaxePixel uma fila de caixas no topo do ecrã (as notas por segundo do lado esquerdo, os seus acertos, todos os acertos, os acertos do lado direito, as suas notas por segundo), por cima de toda a imagem como a marca de água: os fades e os zooms do HUD não lhe tocam. As pontuações não são guardadas.
+  Showcase green screen	  Ecrã verde do showcase
+In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	No modo showcase: um ecrã verde no lugar do cenário e das personagens, com as notas acertadas, as notas por segundo e a aceleração do vídeo à esquerda (não com o AMZ: só as notas), como o showcase do JS Engine com Characters and BG desligado - para recortar as notas sobre um vídeo.
+HaxePixel's Version	Versão do HaxePixel
+  Splash style	  Estilo dos note splashes
+How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Como são os splashes. Auto: os da Psych Engine com a interface da Psych (os da 0.6.3 quando o mod da música só tem a imagem antiga), as explosões do God's Hand nos outros casos. Psych 0.6.3 e Psych 0.7.3+: as imagens, velocidades, posições e cores dessas versões, do mod da música, dos outros mods ou da tua cópia da Psych; também os splashes que os scripts dão aos tipos de nota (o elétrico da Hurt Note).
+  Note splash skin	  Skin dos note splashes
+Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.	A skin de Note Splashes da Psych 0.7.3: a da própria Psych, ou as imagens noteSplashes-(nome) da tua cópia da Psych e dos mods (Vanilla, Diamond, Electric, Sparkles...). O splashSkin do próprio chart tem prioridade.
+Double note ghosts	Fantasmas de notas duplas
+When a singer hits two notes or more at once, it takes the first one's pose while a copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).	Quando uma personagem acerta duas notas ou mais ao mesmo tempo, faz a pose da primeira enquanto uma cópia sua, na cor da sua barra de vida, canta outra e desvanece, como os Double Note Ghosts da JS Engine (do VS Impostor).
+  Ghost camera zoom	  Zoom da câmara com os fantasmas
+With Double note ghosts and Camera zoom on beat: the camera bumps in a little with each ghost, as in JS Engine.	Com Fantasmas de notas duplas e Zoom da câmara na batida: a câmara aproxima-se um pouco a cada fantasma, como na JS Engine.
+CrossFade mode	Modo CrossFade
+Charts' Cross Fade sections and notes (JS Engine): each hit leaves a faded copy of the singer. Mid-Fight Masses: a little to the side, drifting off; Static: in one place; Eccentric: further and faster; Off: none.	As secções e notas Cross Fade dos charts (JS Engine): cada acerto deixa uma cópia esbatida de quem canta. Mid-Fight Masses: um pouco ao lado, a afastar-se; Estático: num só sítio; Excêntrico: mais longe e mais depressa; Desligado: nenhuma.
+  Your CrossFade limit	  Limite do teu CrossFade
+How many CrossFade copies of your singer can show at once (JS Engine's BF CrossFade Limit).	Quantas cópias CrossFade da tua personagem podem aparecer ao mesmo tempo (o BF CrossFade Limit da JS Engine).
+  Opponent CrossFade limit	  Limite do CrossFade do adversário
+How many CrossFade copies of the opponent, and of GF, can show at once.	Quantas cópias CrossFade do adversário, e da GF, podem aparecer ao mesmo tempo.
+Static	Estático
+Eccentric	Excêntrico
+Menu style	Estilo dos menus
+The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own.	Os menus quando não são os da Psych: os do PulseForge (os seus painéis anil, calhas e letras 8x8, com a música dos menus do PulseForge) ou os do próprio God's Hand.
+  Download PulseForge music	  Descarregar a música do PulseForge
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Sem uma cópia do PulseForge: as faixas dos menus do PulseForge são descarregadas da sua página no GitHub para a pasta de dados do jogo, uma vez (cerca de 46 MB). DESLIGADO: toca a música do próprio God's Hand.
+Player strums	Strums do jogador
+Light up your receptors when you hit a note, as JS Engine's Light Player Strums.	Acende os teus recetores quando acertas numa nota, como o Light Player Strums do JS Engine.
+Botplay strums	Strums do botplay
+Light up your receptors when the bot hits a note, as JS Engine's Light Botplay Strums.	Acende os teus recetores quando o bot acerta numa nota, como o Light Botplay Strums do JS Engine.
+Sustain animation	Animação das notas longas
+How the singer and the receptor move while a note is held. Every step: the pose and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: they play once and stay until the note ends, as JS Engine.	Como o cantor e o recetor se mexem enquanto uma nota é segurada. A cada step: a pose e o acerto do recetor recomeçam a cada step da nota, como no Psych (o Old Sustain Note Style do JS Engine). Uma vez: tocam uma vez e ficam até a nota acabar, como no JS Engine.
+Every step	A cada step
+Once	Uma vez
+JS (V2 White Text)	JS (V2 Texto Branco)
+Full opacity holds	Notas longas opacas
+Held notes' trails drawn whole instead of Psych's 60%.	Os rastos das notas longas desenhados por inteiro em vez dos 60% do Psych.
+Holds under receptors	Notas longas por baixo dos recetores
+Held notes' trails go under the receptors, which are drawn over them (hold overlap) instead of Psych's trails over the receptors.	Os rastos das notas longas passam por baixo dos recetores, desenhados por cima deles (hold overlap), em vez dos rastos do Psych por cima dos recetores.
+Lossless	Sem perdas
+UP/DOWN scroll   C, ENTER or ESC close	CIMA/BAIXO percorrer   C, ENTER ou ESC fechar
+CLOSE	FECHAR
+COUNT	CONTAR
+Nothing to count: add an FL Studio project (F).	Nada para contar: junta um projeto do FL Studio (F).
+COUNT reads FL Studio projects: a MIDI file's notes are in its channels' counts.	O CONTAR lê projetos do FL Studio: as notas de um ficheiro MIDI estão nas contagens dos seus canais.
+NOTE COUNT	CONTAGEM DE NOTAS
+as FL Studio plays the playlist - after twiddlefinger4734's FLPBM Counter	como o FL Studio toca a playlist - a partir do FLPBM Counter de twiddlefinger4734
+Counting %s: %d%%	A contar %s: %d%%
+A project of gigabytes takes a little while: closing it stops the count.	Um projeto de gigabytes demora um pouco: fechar isto para a contagem.
+STOP (C)	PARAR (C)
+CLOSE (C)	FECHAR (C)
+COPY	COPIAR
+COUNT (C)	CONTAR (C)
+The count's report is on the clipboard.	O relatório da contagem está na área de transferência.
+%s: FL Studio project, %s, PPQ %d	%s: projeto do FL Studio, %s, PPQ %d
+%s: FL Studio %s project, %s, PPQ %d	%s: projeto do FL Studio %s, %s, PPQ %d
+Notes in the patterns: %s (%s patterns with notes)	Notas nos padrões: %s (%s padrões com notas)
+Playlist: %s pattern clips	Playlist: %s clips de padrões
+ (and %s audio and automation clips)	 (e %s clips de áudio e de automação)
+, arrangement %d of %d (the one FL Studio has open)	, arranjo %d de %d (o que o FL Studio tem aberto)
+Muted clips: %s (left out, as FL Studio leaves them)	Clips silenciados: %s (deixados de fora, como o FL Studio os deixa)
+Muted clips: %s (counted as if they played)	Clips silenciados: %s (contados como se tocassem)
+Clips under an earlier clip of their pattern: %s play nothing, %s play only past it (a pattern plays once at a time)	Clips por baixo de um clip anterior do seu padrão: %s não tocam nada, %s tocam só depois dele (um padrão toca uma vez de cada vez)
+Clips reaching past their pattern's last bar: %s (counted to the pattern's end)	Clips que passam do último compasso do seu padrão: %s (contados até ao fim do padrão)
+Notes FL Studio plays: %s	Notas que o FL Studio toca: %s
+No playlist: each pattern counted once, one after another	Sem playlist: cada padrão contado uma vez, um a seguir ao outro
+Notes: %s	Notas: %s
+Unique notes: %s	Notas únicas: %s
+ (%s stacked copies - the same channel, key and length at one tick - left out)	 (%s cópias empilhadas - o mesmo canal, tecla e duração no mesmo tick - deixadas de fora)
+Every clip counted whole, muted and stacked ones too (as SNIFF's whole-song conversion reads the playlist): %s	Cada clip contado inteiro, também os silenciados e os empilhados (como a conversão da música inteira do SNIFF lê a playlist): %s
+Length: %s bar	Duração: %s compasso
+Length: %s bars	Duração: %s compassos
+Patterns with notes that never play: %s	Padrões com notas que nunca tocam: %s
+Patterns played with no notes: %s	Padrões tocados sem notas: %s
+Counted in %.2f s	Contado em %.2f s
+Pattern %d	Padrão %d
+: %s notes	: %s notas
+ (%s unique)	 (%s únicas)
+, %s clip	, %s clip
+, %s clips	, %s clips
+, %s muted	, %s silenciados
+, %s silent	, %s mudos
+, %s cut	, %s cortados
+ - plays %s	 - toca %s
+ and %d more	 e mais %d
+cannot read the file	não é possível ler o ficheiro
+not an FL Studio project	não é um projeto do FL Studio
+an FL Studio project cut short	um projeto do FL Studio cortado antes do fim
+an FL Studio project without data	um projeto do FL Studio sem dados
+the playlist's clips are of a size this version does not know	os clips da playlist têm um tamanho que esta versão não conhece
+stopped	parado
+twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (o CONTAR do SNIFF)
+FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: o CONTAR do SNIFF conta as notas de um projeto do FL Studio como o FL Studio toca a sua playlist, como ele faz

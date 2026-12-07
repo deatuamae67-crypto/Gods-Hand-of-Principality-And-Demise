@@ -7,7 +7,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | Format | Files |
 |---|---|
 | Psych Engine 0.4 to 0.7.3, JS Engine, Kade, the base game | `data/<song>/<song>-<difficulty>.json` (a `song` object with `notes` sections), `events.json` beside it; JS Engine's compressed JSON (its Save Compressed: no spaces or line breaks) too |
-| Psych Engine 1.0 | the same, with `"format": "psych_v1"` |
+| Psych Engine 1.0 | the same, with `"format": "psych_v1"`; the song's `arrowSkin` (its note skin, [Mods: note types' own note skins](Mods.md#note-types-own-note-skins)), `splashSkin` (its note splashes, [Mods: note splashes](Mods.md#note-splashes)) and `disableNoteRGB` are read from both |
 | V-Slice (FNF 0.3+) | `<song>-chart.json` with `<song>-metadata.json` |
 | PulseForge | an exported `chart.json`, editor projects (`.pfchart.json`) and their autosaves |
 | FL Studio (SNIFF) | `.flp` and `.fsc` projects in a mod: one difficulty per pattern; or dropped on the chart editor, several at once making one chart. MIDI files (SNIFF's own input, and what FL Studio Mobile's `.flm` songs export) the same way. A whole project, every note through its playlist: `song.flp#playlist` (below) |
@@ -41,7 +41,7 @@ A `.ghc` file holds a Psych chart in a fraction of its JSON size and loads faste
 - **Versions**: version 2 (God's Hand 1.11.0) keeps note values up to 255, for charts of up to 100 keys a side; version 3 values up to 2047 (1024 keys a side); version 4 (2.3.0) added a table of counts of any size for count charts' cells, and version 5 (2.4.1) a count that repeats the one before as one byte. **Version 6** (2.5.0) has version 5's layout, but what it holds is **notes listed one by one**: a note's stack byte (up to 255) or its number in the table (any size) is how many times that note comes, one after another — each one a note of the chart, never a note worth more (see [compressed spam](#compressed-spam)). Versions 4 and 5 held count charts' cells and are read as compressed spam. A chart with no run past 255 is still written as version 3, which every version of the game reads; versions 1 to 5 still open.
 - **How much smaller**: a spam chart of 3.42 million notes went from 201.1 MB of JSON to 2.4 MB (84.6× smaller, converted in 0.31 s) and loads in 150 ms instead of 240 ms. A small chart of 1,400 notes went from 34.5 KB to 2.6 KB (13.4× smaller).
 - **Making one**:
-  - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them. Each line shows how much smaller its file got.
+  - main menu `7` → **Chart Converter**: pick a mod, then convert one chart or all of them, from any format the game reads (see [the chart converter](Editors.md#chart-converter)). Each line shows how much smaller its file got.
   - the chart editor's Song tab, **Save as**: *Psych JSON*, *Binary .ghc* or *Both*. The `.ghc` is written straight from the notes, without writing the JSON first, so a chart too big to keep as JSON can be edited and saved as `.ghc` alone. A chart opens with the choice that matches its files (a `.ghc` alone saves as `.ghc`). Saving as Psych JSON while a `.ghc` is beside it moves the old `.ghc` aside (to `.ghc.bak`, or deletes it when the original is already kept there), because the game would otherwise go on playing the old one.
 - **Which file plays**: a `.ghc` alone is a chart like any JSON. When a song has both `<chart>.json` and `<chart>.ghc`, Freeplay lists the song once and plays the `.ghc`. Keep the JSON if other engines should still read the song; they do not know `.ghc`.
 
@@ -150,7 +150,7 @@ The pack's songs play their own instrumentals with their videos as the backgroun
 
 - the **channel rack**: the song's sounds (to listen to: LISTEN) and **every channel** of the projects and MIDI files (a MIDI file's tracks apart, named as their tracks), each with its **role** and **ALT**:
   - **SNIFF KEYS**: SNIFF's own chart — C3–D#3 the player's left, down, up and right, C4–D#4 the opponent's; F3 and F#3 point the camera at the player or the opponent from that section on, A3 and A#3 give that section's opponent or player notes their alt animation; any other key is left out (the status says how many);
-  - **PLAYER** / **OPPONENT**: every note of the channel is that side's, its lane the key's place in C, C#, D, D# (every octave alike), as the [whole-song conversion](#a-whole-fl-studio-project-as-one-chart) reads instruments;
+  - **PLAYER** / **OPPONENT**: every note of the channel is that side's, its lane the key's place in C, C#, D, D# (every octave alike), as the [whole-song conversion](#a-whole-fl-studio-project-songflpplaylist) reads instruments;
   - **OFF**: left out; **ALT**: every note of the channel with its alt animation.
 
   The roles start as SNIFF would read the file: the FPC channel with SNIFF's keys (or, with no FPC, the first channel in SNIFF's keys with camera or alt marks) is SNIFF KEYS and the rest off; a MIDI file all in SNIFF's keys is SNIFF KEYS on every track; anything else by instrument (the first the player's, the second the opponent's, the others the player's, an "(Alt)" channel alt).
@@ -158,9 +158,23 @@ The pack's songs play their own instrumentals with their videos as the backgroun
 - **the chart** under them, with the camera's side along its top, following every change;
 - along the top: the **difficulty** it is saved as, the **pattern** read (a SNIFF chart's pattern — the one named as the difficulty — or the whole song: the playlist's clips, or - with no playlist - the patterns one after another; a playlist of audio clips alone plays no notes, so its first pattern is read), the **BPM** (SNIFF asks for the song's; FILE BPM takes the file's again) and the **scroll speed** (SNIFF's, the BPM / 50, or as set).
 
-Several files make one chart, overlaid or one after another (FILES: AUTO tells them apart as JSON merging does). **PLAY CHART** (ENTER) plays it over the song - a run that keeps no score and no replay, as it is not one of the song's charts - and **LISTEN** (SPACE) plays the sounds alone; the arrows choose a channel and its role (the letters are the screen's shortcuts); **SAVE** writes it beside the song's charts as `<song>-sniff-<difficulty>` — **Psych's JSON** (what SNIFF makes, read by every engine), **`.ghc`** or **`.ghn`** — listed as "Sniff <difficulty>" of the song (a loose audio file in `songs/` gets a folder of its own, with its audio); **EDIT** opens it in the chart editor. No watermark: it is the song's chart, as SNIFF would make it. The song's FL Studio projects are found by themselves (its charts' projects, and the ones beside its charts or its audio, or in the mod's `data/<song>/`); **+ FLP / MIDI** adds others. A project too big to keep in memory (past 512 MB) is read as it converts, the whole song, with a progress bar.
+Several files make one chart, overlaid or one after another (FILES: AUTO tells them apart as JSON merging does). **PLAY CHART** (ENTER) plays it over the song - a run that keeps no score and no replay, as it is not one of the song's charts - and **LISTEN** (SPACE) plays the sounds alone; the arrows choose a channel and its role (the letters are the screen's shortcuts); **SAVE** writes it beside the song's charts as `<song>-sniff-<difficulty>` — **Psych's JSON** (what SNIFF makes, read by every engine), **`.ghc`** or **`.ghn`** — listed as "Sniff <difficulty>" of the song (a loose audio file in `songs/` gets a folder of its own, with its audio); **EDIT** opens it in the chart editor. No watermark: it is the song's chart, as SNIFF would make it. The song's FL Studio projects are found by themselves (its charts' projects, and the ones beside its charts or its audio, or in the mod's `data/<song>/`); **+ FLP / MIDI** adds others. A project too big to keep in memory (past 512 MB) is read as it converts, the whole song, with a progress bar. **COUNT** (C) counts the chosen project's notes as FL Studio plays them ([below](#counting-an-fl-studio-projects-notes-count)).
 
-`godshand --sniff-studio <song id> [--diff <name>]` opens the screen for a song (ids: `--list-songs`).
+`godshand --sniff-studio <song id> [--diff <name>]` opens the screen for a song (ids: `--list-songs`); `--studio-count` counts its first file's notes once it is read.
+
+## Counting an FL Studio project's notes (COUNT)
+
+**COUNT** (C, or the COUNT button) in SNIFF counts the chosen FL Studio project's notes **as FL Studio plays its playlist**, not only those its patterns hold: the idea of twiddlefinger4734's [FLPBM Counter in Rust](https://github.com/twiddlefinger4734/FLPBM-Counter-in-RUST), written anew for God's Hand (issue #97).
+
+- **The arrangement FL Studio has open** (the first, when the project does not say).
+- **A muted clip plays nothing.**
+- **A pattern plays once at a time**: a clip of it that starts while an earlier clip of it still plays sounds only from where that one ends - nothing, when that one lasts past it. So the same clip stacked on several tracks plays once.
+- **Each clip plays its window** of the pattern: from where it starts in the pattern, for its length. A clip longer than its pattern plays the pattern to its end.
+- **Unique notes**: a stacked copy of a note - the same channel, key and length at the same tick - sounds as the note it covers, so the unique count takes each once.
+
+The report gives the notes in the patterns, the playlist's clips (muted ones, ones under an earlier clip of their pattern, ones past its last bar), **the notes FL Studio plays**, the unique notes, what SNIFF's [whole-song conversion](#a-whole-fl-studio-project-songflpplaylist) counts when it differs (every clip whole, muted and stacked ones too, so a chart can count a stack of clips as often as it is stacked), the length in bars, the patterns with notes that never play and those played with no notes, then each pattern's own counts. A project with no playlist counts each pattern once, one after another. Only the clips are kept in memory, so a project of any size is counted in the memory its playlist takes: issue #36's 3.80 GiB project (FL Studio 26.1.3) plays **3,560,023,825,730 notes** in 492 bars - 10,067,826 unique - counted in about 3 seconds. The count runs on its own thread; closing the report stops it, and COPY puts the report on the clipboard. MIDI files have their notes in the channel rack.
+
+From the command line: `godshand --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]` prints the same report: `--with-muted` counts muted clips as if they played, `--sha256` adds the file's SHA-256 and `--no-patterns` leaves each pattern's line out.
 
 ## AutoChart (.ghac)
 
@@ -179,13 +193,22 @@ AutoChart's charts are saved only as **`.ghac`** (a `.ghn` with its own magic), 
 Options → INTERFACE → **JSON merging** puts **JSON MERGING** on the main menu: a chart split into parts (as players do to get past JS Engine's 16-million-note limit) merged back into one, with no limit on its notes.
 
 - **Picking the parts**: the system's file manager opens to pick them all at once (Windows' dialog, osascript on macOS, zenity or kdialog on Linux, the document picker on Android). The screen lists each part's notes, sections and time span, in name order (`song-1`, `song-2`, ..., `song-10`); SHIFT+UP/DOWN, the buttons or dragging reorder them.
+- **Any format** (2.7.0): the parts can be Psych's JSON, `.ghc`, `.ghb`, `.ghn`, `.thr`, the iutk engine's `.bin` or `.raid` - mixed as they come - with no JSON made from them first. `F` takes every chart in `<game folder>/merge/`.
+- **The format written** (**FORMAT**, `X`): Psych's **JSON** (every engine reads it), **`.ghc`** (loads fastest), **`.ghb`** (the smallest), **`.ghn`**, **`.thr`** or the iutk engine's **`.bin`**. God's Hand's formats are made straight from the parts, with no JSON in between: a fraction of the time and the size. The merged chart is named after the first part without its number (`bopeebo-hard-2` → `bopeebo-hard`), beside it, never over a file or beside a chart of that name in another format (then `-merged`).
 - **Two shapes of split chart**, found by themselves or chosen: **overlay** (each part is the whole song with some of its notes) and **append** (each part goes on after the one before; parts whose notes start again from 0 are moved after the others, with a BPM change where a part's tempo differs).
-- **MERGE JSON** shows its progress and can be stopped. The chart is written as it is made, a big part's notes waiting in a temporary file, so any number of notes merges in the memory of one part. Events are kept once, Psych 1.0 charts stay Psych 1.0, and an existing file is never written over.
-- From the command line: `godshand --merge <out.json> <part> ... [--merge-mode auto|overlay|append]`.
+- **MERGE** shows its progress and can be stopped. The chart is written as it is made, a big part's notes waiting in a temporary file, so any number of notes merges in the memory of one part. Events are kept once, Psych 1.0 charts stay Psych 1.0, and an existing file is never written over.
+- From the command line: `godshand --merge <out> <part> ... [--merge-mode auto|overlay|append]`, the format by `<out>`'s extension.
 
 ## Events
 
 Events come from the chart's own `events` list and from `events.json` beside it. Psych's events, JS Engine's (Set/Tween Camera Zoom, Camera Bopping, Camera Twist, Change Note Multiplier, Rainbow Eyesore...) and V-Slice's (FocusCamera, ZoomCamera, SetCameraBop) are built in. Any other event runs the mod's `custom_events/<name>.lua` (see [Callbacks](Callbacks.md#events)).
+
+God's Hand keeps two keys of its own in a chart's `song` object (issue #102), which other engines leave alone:
+
+| Key | What | Example |
+|---|---|---|
+| `ghScriptTimes` | when the song's own scripts (`data/<song>/`) run: start and end in milliseconds; an end below 0 is the song's end; a script not listed runs all song long | `{"intro.lua": [0, 12000], "drop.hx": [45000, -1]}` |
+| `ghEventLengths` | which value of a custom event is how long it lasts: `v1s` / `v2s` (value 1 / 2 in seconds), `v1t` / `v2t` (in steps), `-` (at once); a name not listed takes its description's | `{"Hud Fade": "v1s", "Colored_Apple": "v2s"}` |
 
 Dek Engine (Vs Dek V2) builds some events into its executable, so its songs use them with no script. God's Hand plays these, unless the mod has a `custom_events` script of the same name:
 

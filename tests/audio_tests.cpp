@@ -252,6 +252,22 @@ void testRenderMode(const std::string& dir) {
     a = renderMuxArgs(o, "v.webm", "a.wav", "out.webm");
     ACHECK(has("libopus") && has("-shortest") && a.back() == "out.webm");
     ACHECK(renderEncoders().size() == 8 && std::string(renderEncoders()[2].ext) == "webm" && std::string(renderEncoders()[7].label) == "Auto");
+    // Lossless (issue #94): RGB by the processor's encoder of each format, the sound in Apple Lossless.
+    o.bitrateMbps = 0;
+    for (int e : {0, 3, 5, 6}) {
+        o.encoder = e;
+        a = renderVideoArgs(o, "out.mp4");
+        ACHECK(has("libx264rgb") && has("-qp") && has("bgr0") && !has("-b:v") && a.back() == "out.mp4");
+    }
+    o.encoder = 4;
+    a = renderVideoArgs(o, "out.mp4");
+    ACHECK(has("libx265") && has("lossless=1:log-level=error") && has("gbrp"));
+    o.encoder = 2;
+    a = renderVideoArgs(o, "out.webm");
+    ACHECK(has("libvpx-vp9") && has("-lossless") && has("gbrp"));
+    o.encoder = 0;
+    a = renderMuxArgs(o, "v.mp4", "a.wav", "out.mp4");
+    ACHECK(has("alac") && !has("aac"));
 #if !defined(_WIN32)
     // What is written goes to the program's standard input (here cat, into a file).
     const std::string log = dir + "/pipe.txt";
@@ -405,6 +421,14 @@ void testEditorPreviewSettings(const std::string& dir) {
     c.rainbowTime = 37.5f;
     ACHECK(c.save(path));
     ACHECK(e.load(path) && e.rainbowTime == 37.5f);
+    // Issue #53: Enable note colors (on by default, as JS Engine's), kept;
+    // off, no preset is used whatever is chosen.
+    ACHECK(fresh.noteColorsOn && e.noteColorsOn);
+    c.notePreset = 4;
+    c.noteColorsOn = false;
+    ACHECK(c.save(path) && e.load(path) && !e.noteColorsOn && e.notePreset == 4 && e.colorPreset() == 0);
+    e.noteColorsOn = true;
+    ACHECK(e.colorPreset() == 4);
 }
 
 // threadripper's system figures (getCpuUsage, getCpuTemp...): the game's

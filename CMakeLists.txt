@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.6.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,10 +9,16 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(GH_BUILD_GAME "Build the game executable (needs raylib)" ON)
-# The build for older Windows PCs (issue #36): Windows Vista and 7 on, 32-bit
+# The build for older Windows PCs (issue #36): Windows Vista on, 32-bit
 # included, and graphics cards with OpenGL 2.1 only (Intel GMA / HD 2000-3000,
 # DirectX 9/10 cards). The shaders are translated to GLSL 1.20 for it.
-option(GH_WINDOWS_LEGACY "Build for Windows Vista/7 and OpenGL 2.1 graphics cards" OFF)
+option(GH_WINDOWS_LEGACY "Build for Windows Vista (32-bit) and OpenGL 2.1 graphics cards" OFF)
+# Windows 7's own build, apart from Vista's (issue #100): 64-bit, OpenGL 3.3,
+# and only what Windows 7 has (the usual Windows build asks for Windows 10).
+option(GH_WINDOWS_7 "Build for Windows 7 (64-bit, OpenGL 3.3)" OFF)
+if(GH_WINDOWS_LEGACY AND GH_WINDOWS_7)
+  message(FATAL_ERROR "GH_WINDOWS_LEGACY (Windows Vista) and GH_WINDOWS_7 are two builds: choose one")
+endif()
 # iPhone and iPad (issue #36): cmake -G Xcode -DCMAKE_SYSTEM_NAME=iOS (see the
 # iOS job in .github/workflows/build.yml). raylib draws through SDL with
 # OpenGL ES 2; the game is an app bundle, its files in the app's Documents.
@@ -133,6 +139,7 @@ add_library(gh_core STATIC
   src/basegame.cpp
   src/builtin_events.cpp
   src/shader_glsl.cpp
+  src/glsl_types.cpp
   src/effects.cpp
   src/hscript.cpp
   src/hscript_bridge.cpp
@@ -148,6 +155,7 @@ add_library(gh_core STATIC
   src/song_scan.cpp
   src/flp_import.cpp
   src/flp_song.cpp
+  src/flp_count.cpp
   src/sniff.cpp
   src/lua_host.cpp
   src/replay.cpp
@@ -158,6 +166,8 @@ add_library(gh_core STATIC
   src/discord_rpc.cpp
   src/forge_music.cpp
   src/note_colors.cpp
+  src/note_splash.cpp
+  src/chart_tools.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp
@@ -206,7 +216,7 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
@@ -458,6 +468,7 @@ if(GH_BUILD_GAME)
     src/states_options.cpp
     src/state_play.cpp
     src/play_psych.cpp
+    src/play_splash.cpp
     src/scene_draw.cpp
     src/video.cpp
     src/state_results.cpp
@@ -471,6 +482,7 @@ if(GH_BUILD_GAME)
     src/process.cpp
     src/net.cpp
     src/updater_job.cpp
+    src/forge_fetch.cpp
     src/render_mode.cpp
     src/platform.cpp
     src/folder_picker.cpp
@@ -538,13 +550,22 @@ if(GH_BUILD_GAME)
     target_sources(godshand PRIVATE "${GH_WIN_RC}")
     set_source_files_properties("${GH_WIN_RC}" PROPERTIES OBJECT_DEPENDS "${GH_ICON};${GH_MANIFEST}")
     if(GH_WINDOWS_LEGACY)
-      # Only what Windows Vista has, and a program Vista and 7 accept.
+      # Only what Windows Vista has, and a program Vista and later accept.
       target_compile_definitions(gh_core PUBLIC _WIN32_WINNT=0x0600 WINVER=0x0600 GH_WINDOWS_LEGACY=1)  # the game's too, through gh_core
       target_compile_definitions(raylib PRIVATE _WIN32_WINNT=0x0600 WINVER=0x0600)
       if(MSVC)
         target_link_options(godshand PRIVATE /SUBSYSTEM:WINDOWS,6.0)
       else()
         target_link_options(godshand PRIVATE -Wl,--subsystem,windows:6.0 -Wl,--major-os-version,6 -Wl,--minor-os-version,0)
+      endif()
+    elseif(GH_WINDOWS_7)
+      # Only what Windows 7 has, and a program 7 and later accept.
+      target_compile_definitions(gh_core PUBLIC _WIN32_WINNT=0x0601 WINVER=0x0601 GH_WINDOWS_7=1)
+      target_compile_definitions(raylib PRIVATE _WIN32_WINNT=0x0601 WINVER=0x0601)
+      if(MSVC)
+        target_link_options(godshand PRIVATE /SUBSYSTEM:WINDOWS,6.01)
+      else()
+        target_link_options(godshand PRIVATE -Wl,--subsystem,windows:6.1 -Wl,--major-os-version,6 -Wl,--minor-os-version,1)
       endif()
     endif()
   endif()
@@ -601,7 +622,7 @@ endif()
 # Streamed song audio is tested with raylib's decoders when raylib is built.
 if(GH_BUILD_TESTS AND TARGET raylib)
   target_sources(gh_tests PRIVATE tests/audio_tests.cpp src/audio.cpp src/audio_decode.cpp src/platform.cpp src/folder_picker.cpp
-                 src/render_mode.cpp src/process.cpp src/net.cpp src/updater_job.cpp src/sysinfo.cpp src/settings.cpp
+                 src/render_mode.cpp src/process.cpp src/net.cpp src/updater_job.cpp src/forge_fetch.cpp src/sysinfo.cpp src/settings.cpp
                  src/autochart_train.cpp)
   target_link_libraries(gh_tests PRIVATE raylib)
   if(WIN32)

@@ -443,6 +443,7 @@ void prepareDataDir(const std::string& base) {
     // file there is replaced only when it differs in size (as before).
     bool copied = copyAssetDir(mgr, "assets/fonts", base + "assets/fonts/", fresh);
     copied = copyAssetDir(mgr, "assets/lang", base + "assets/lang/", fresh) && copied;  // the other languages' tables
+    copied = copyAssetDir(mgr, "assets/credits", base + "assets/credits/", fresh) && copied;  // the people's pictures (issue #80)
     copied = copyAssetDir(mgr, "songs", base + "songs/", false) && copied;
     // The version is noted only once every file is in: what failed (a full
     // storage) is copied again at the next start.

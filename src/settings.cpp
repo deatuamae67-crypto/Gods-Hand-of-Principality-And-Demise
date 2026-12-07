@@ -76,19 +76,38 @@ bool Settings::load(const std::string& path) {
         else if (k == "renderSize") renderSize = clampv(int(d), 0, 3);
         else if (k == "renderFps") renderFps = clampv(int(d), 1, 1000);
         else if (k == "renderEncoder") renderEncoder = clampv(int(d), 0, 7);
-        else if (k == "renderBitrate") renderBitrate = clampv(int(d), 1, 500);
+        else if (k == "renderBitrate") renderBitrate = clampv(int(d), 0, 500);
         else if (k == "renderAudio") renderAudio = b;
         else if (k == "extraKeys") extraKeys = b;
         else if (k == "noteCounter") noteCounter = clampv(int(d), 0, 2);
+        else if (k == "noteTotals") noteTotals = b;
+        else if (k == "ezSpam") ezSpam = b;
+        else if (k == "iconBounce") iconBounce = clampv(int(d), 0, kIconBounceCount - 1);
+        else if (k == "showcase") showcase = clampv(int(d), 0, kShowcaseCount - 1);
+        else if (k == "showcaseGreen") showcaseGreen = b;
+        else if (k == "doubleGhost") doubleGhost = b;
+        else if (k == "doubleGhostZoom") doubleGhostZoom = b;
+        else if (k == "crossFadeMode") crossFadeMode = clampv(int(d), 0, kCrossFadeModeCount - 1);
+        else if (k == "crossFadeLimitBf") crossFadeLimitBf = clampv(int(d), 1, 10);
+        else if (k == "crossFadeLimitOpp") crossFadeLimitOpp = clampv(int(d), 1, 10);
+        else if (k == "splashStyle") splashStyle = clampv(int(d), 0, kSplashStyleCount - 1);
+        else if (k == "splashSkin") splashSkin = v;
         else if (k == "luaErrors") luaErrors = clampv(int(d), 0, 2);
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
         else if (k == "psychMenus") { psychMenus = b; hasPsychMenus = true; }
         else if (k == "menuStyle") menuStyle = clampv(int(d), 0, 1);
         else if (k == "notePreset") notePreset = clampv(int(d), 0, 4);
+        else if (k == "noteColorsOn") noteColorsOn = d != 0;
         else if (k == "rainbowTime") rainbowTime = std::isfinite(d) ? clampv(float(d), 0.0f, 100.0f) : 5.0f;
         else if (k == "strumLitStyle") strumLitStyle = clampv(int(d), 0, 1);
+        else if (k == "playerStrums") playerStrums = b;
+        else if (k == "botStrums") botStrums = b;
+        else if (k == "sustainAnim") sustainAnim = clampv(int(d), 0, 1);
+        else if (k == "holdsOpaque") holdsOpaque = b;
+        else if (k == "holdsUnder") holdsUnder = b;
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
+        else if (k == "pulseForgeDownload") pulseForgeDownload = b;
         else if (k == "hitPopups") hitPopups = b;
         else if (k == "timeBar") timeBar = clampv(int(d), 0, 3);
         else if (k == "healthBarAlpha") healthBarAlpha = clampv(float(d), 0.0f, 1.0f);
@@ -103,10 +122,12 @@ bool Settings::load(const std::string& path) {
         else if (k == "visualizer") visualizer = b;
         else if (k == "scoreZoom") scoreZoom = b;
         else if (k == "botplayText") botplayText = b;
-        else if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        // Two chains, not one: Visual C++ stops at 128 nested blocks and every
+        // "else if" is one more (each key matches one name only, so splitting
+        // changes nothing).
+        if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
         else if (k == "wrMode") wrMode = b;
         else if (k == "discord") discord = b;
-        else if (k == "discordAppId") discordAppId = v;
         else if (k == "language") language = v.empty() ? "auto" : v;
         else if (k == "comboStacking") comboStacking = b;
         else if (k == "opponentNotes") opponentNotes = b;
@@ -144,11 +165,30 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorPreviewDown") editorPreviewDown = b;
         else if (k == "editorPreviewBox")
             std::sscanf(v.c_str(), "%f,%f,%f,%f", &editorPreviewBox[0], &editorPreviewBox[1], &editorPreviewBox[2], &editorPreviewBox[3]);
+        else if (k == "editorAutosave") editorAutosave = b;
+        else if (k == "editorAutosaveMin") editorAutosaveMin = clampv(int(d), 1, 120);
+        else if (k == "editorAutosaveMax") editorAutosaveMax = clampv(int(d), 1, 100);
+        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 3);
+        else if (k == "editorCustom") {
+            unsigned cc[3] = {};
+            if (std::sscanf(v.c_str(), "%x,%x,%x", &cc[0], &cc[1], &cc[2]) == 3)
+                for (int i = 0; i < 3; ++i) editorCustom[i] = cc[i] & 0xFFFFFFu;
+        }
+        else if (k == "editorView") editorView = unsigned(clampv(int(d), 0, 255));
+        else if (k == "editorWave") editorWave = clampv(int(d), 0, 3);
+        else if (k == "editorFreeScroll") editorFreeScroll = b;
+        else if (k == "editorNoWarn") editorNoWarn = b;
+        else if (k == "editorUndo") editorUndo = clampv(int(d), 1, 10000);
+        else if (k == "editorMetroVol") editorMetroVol = clampv(float(d), 0.0f, 1.0f);
+        else if (k == "editorMetroOffset") editorMetroOffset = clampv(float(d), -1000.0f, 1000.0f);
         else if (k == "muted") muted = b;
         else if (k == "modRate") modRate = clampv(float(d), 0.5f, 2.0f);
         else if (k == "modBotplay") modBotplay = b;
         else if (k == "modPractice") modPractice = b;
         else if (k == "modMirror") modMirror = b;
+        else if (k == "modNoMultipliers") modNoMultipliers = b;
+        else if (k == "modOpponentDrain") modOpponentDrain = b;
+        else if (k == "modDrainLevel") modDrainLevel = clampv(float(d), -1.0f, 10.0f);
         else if (k == "modScrollType") modScrollType = clampv(int(d), 0, 2);
         else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
         else if (k == "freeplaySong") freeplaySong = v;
@@ -164,6 +204,12 @@ bool Settings::load(const std::string& path) {
     // settings saved before it; turning it off afterwards stays.
     if (!hasRenderedNotes) showFps = true;
     return true;
+}
+
+static std::string editorCustomText(const Settings& s) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%06X,%06X,%06X", s.editorCustom[0] & 0xFFFFFFu, s.editorCustom[1] & 0xFFFFFFu, s.editorCustom[2] & 0xFFFFFFu);
+    return b;
 }
 
 static std::string noteColorText(const Settings& s) {
@@ -196,7 +242,7 @@ bool Settings::save(const std::string& path) const {
       << "\nrenderEncoder=" << renderEncoder << "\nrenderBitrate=" << renderBitrate << "\nrenderAudio=" << renderAudio
       << "\nluaErrors=" << luaErrors << "\nluaWarnings=" << luaWarnings << "\nhitPopups=" << hitPopups
       << "\ntimeBar=" << timeBar << "\nhealthBarAlpha=" << healthBarAlpha << "\nhideHud=" << hideHud << "\nwatermark=" << watermark  << "\nmenuBlur=" << menuBlur << "\nautoChart=" << autoChart << "\nautoChartTrained=" << autoChartTrained << "\njsonMerging=" << jsonMerging << "\nautoUpdate=" << autoUpdate << "\nvisualizer=" << visualizer << "\nscoreZoom=" << scoreZoom
-      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ndiscord=" << discord << "\ndiscordAppId=" << discordAppId << "\nlanguage=" << language << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
+      << "\nbotplayText=" << botplayText << "\nrenderedNotes=" << renderedNotes << "\nwrMode=" << wrMode << "\ndiscord=" << discord  << "\nlanguage=" << language << "\ncomboStacking=" << comboStacking << "\nopponentNotes=" << opponentNotes
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]
@@ -205,11 +251,20 @@ bool Settings::save(const std::string& path) const {
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
       << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewDown=" << editorPreviewDown
-      << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
-      << "\nmodMirror=" << modMirror << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
+      << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\neditorAutosave=" << editorAutosave << "\neditorAutosaveMin=" << editorAutosaveMin
+      << "\neditorAutosaveMax=" << editorAutosaveMax << "\neditorTheme=" << editorTheme << "\neditorCustom=" << editorCustomText(*this)
+      << "\neditorView=" << editorView << "\neditorWave=" << editorWave << "\neditorFreeScroll=" << editorFreeScroll
+      << "\neditorNoWarn=" << editorNoWarn << "\neditorUndo=" << editorUndo << "\neditorMetroVol=" << editorMetroVol
+      << "\neditorMetroOffset=" << editorMetroOffset << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
+      << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
-      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\nnotePreset=" << notePreset
-      << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nsniffMenu=" << sniffMenu << "\n";
+      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
+      << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nplayerStrums=" << playerStrums << "\nbotStrums=" << botStrums << "\nsustainAnim=" << sustainAnim << "\nholdsOpaque=" << holdsOpaque << "\nholdsUnder=" << holdsUnder << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
+      << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
+      << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin
+      << "\ndoubleGhost=" << doubleGhost << "\ndoubleGhostZoom=" << doubleGhostZoom << "\ncrossFadeMode=" << crossFadeMode
+      << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
+      << "\n";
     return bool(f);
 }
 

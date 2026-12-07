@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "count.hpp"
@@ -55,6 +57,9 @@ struct SectionInfo {
     double timeMs = 0;
     bool mustHit = true, gf = false, alt = false;
     double beats = 4, bpm = 0;  // length in beats, tempo in force (the chart editor keeps both)
+    // The section's other keys in its JSON (JS Engine's crossFade...), as
+    // JSON text ("\"crossFade\":true,..."): the chart editor writes them back.
+    std::string extras;
 };
 
 struct Chart {
@@ -63,6 +68,23 @@ struct Chart {
     std::string opponent;  // character id (built-ins) or source name
     std::string player;
     std::string gf, stage;     // Psych scene fields (empty if absent)
+    // Psych's note and splash skins for the song ("arrowSkin", "splashSkin":
+    // pictures in images/, "" = the player's) and "disableNoteRGB" (Psych
+    // 0.7: the notes and splashes keep their pictures' own colours).
+    std::string arrowSkin, splashSkin;
+    bool disableNoteRGB = false;
+    // Psych 1.0's audio offset ("offset", ms): the chart's time is the audio's
+    // plus this.
+    double songOffsetMs = 0;
+    // The song's other keys (Psych 1.0's gameOverChar, JS Engine's
+    // songCredit, windowName...), each as JSON text: the chart editor writes
+    // them back and edits them (issue #86).
+    std::vector<std::pair<std::string, std::string>> songExtras;
+    const std::string* extra(std::string_view key) const {
+        for (const auto& [k, v] : songExtras)
+            if (k == key) return &v;
+        return nullptr;
+    }
     std::vector<std::string> noteTypes{""};
     std::vector<psych::ChartEvent> events;  // sorted by time
     int keys = 4;  // 1 to 1024 a side (the larger side's when they differ)
@@ -110,12 +132,18 @@ struct Chart {
     double bpmAt(double ms) const;
     double beatAt(double ms) const;
     double msAtBeat(double beat) const;
+    // Beats since the tempo change in force at `ms` (where JS Engine counts a
+    // note's beat division from).
+    double beatsSinceTempoChange(double ms) const;
     double stepMs(double ms) const { return 15000.0 / bpmAt(ms); }
     int focusAt(double ms) const;  // side the camera should follow
     int sectionAt(double ms) const;  // index into sections (-1: before the first, or none)
 
     // Sorts notes, removes stacked duplicates, fills tempo beats and stats.
     void finalize(double baseBpm);
+    // Each note of the chart counts once (compressed spam played as its notes
+    // are listed: WR mode and Remove note multipliers, issues #58 and #68).
+    void countEachOnce();
     void mirror();  // swap player/opponent (play as the opponent)
     uint16_t typeIndex(const std::string& name);
 };

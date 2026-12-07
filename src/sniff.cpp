@@ -438,7 +438,7 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
             mustHit = !(per[sc][0] > per[sc][1]);
         }
         const double t = grid.msAtBeat(double(sc) * 4.0);
-        out.sections.push_back({t, mustHit, false, altOpp[sc] != 0, 4, grid.bpmAt(t + 1e-6)});
+        out.sections.push_back({t, mustHit, false, altOpp[sc] != 0, 4, grid.bpmAt(t + 1e-6), {}});
         const uint8_t side = mustHit ? 1 : 0;
         if (out.focus.empty() || out.focus.back().side != side) out.focus.push_back({t, side});
     }

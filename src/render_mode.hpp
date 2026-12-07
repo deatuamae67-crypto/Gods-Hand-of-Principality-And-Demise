@@ -32,7 +32,7 @@ struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
     int encoder = 0;  // index into renderEncoders()
-    int bitrateMbps = 20;
+    int bitrateMbps = 20;  // 0: lossless
     bool audio = true;
 };
 

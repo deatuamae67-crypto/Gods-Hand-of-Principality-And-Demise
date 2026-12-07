@@ -52,6 +52,12 @@ struct SongScan {
 
 // The game's songs/ folder: loose audio (AutoChart) and song folders.
 void scanSongsDir(const std::string& songsDir, SongScan& out);
+// A chart saved for an AutoChart song (loose audio, or a folder of audio
+// alone) in `dir`: its audio, `audio`, under the name the scan finds a
+// charted song's audio by - <dir>/Inst.<ext>, a hard link where the disk has
+// them, else a copy - unless it is in `dir` already by such a name (Inst...,
+// or Voices..., which is read as the voices). False when it could not be put there.
+bool keepSongAudio(const std::string& audio, const std::string& dir);
 // Every enabled mod folder in modsDir (zips are unpacked before this).
 void scanModsDir(const std::string& modsDir, SongScan& out);
 // Where a song looks for the assets its own folders lack: the other asset
@@ -65,6 +71,8 @@ std::vector<std::string> sharedRootsFor(const SongScan& scan, const SongEntry& e
 // chart names no character or no folder has an icon for it. Reads only the
 // chart's first and last 96 KB, so it is quick for charts of any size.
 std::string findSongIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots);
+// A character's health icon (the chart editor's Lil' Buddies), looked up the same way.
+std::string findCharacterIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots, const std::string& character);
 
 // Length of an audio file from its headers (WAV, Ogg Vorbis/Opus, MP3, FLAC,
 // QOA), in seconds; -1 when it cannot tell.

@@ -73,6 +73,8 @@ struct FlpProject {
 std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel);
 
 bool readFlp(std::string_view bytes, FlpProject& out, std::string& err);
+// A name as FL Studio saves it (UTF-16 from FL Studio 12, ASCII before), as UTF-8.
+std::string flpText(const unsigned char* p, size_t n);
 // A MIDI file (SNIFF's own input, and what FL Studio Mobile exports from its
 // .flm songs) as a project of one pattern: every track's notes, the first tempo.
 // readFlpFile takes either, by what the file holds.

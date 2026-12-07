@@ -496,7 +496,9 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     }
     // The same chart as .ghc and as .json: the binary one (it loads faster);
     // as .ghb and .ghc: the .ghc (the same notes, unpacked faster); as .ghn
-    // too: the count chart (the editor saves its stacks there whole).
+    // too: the count chart (the editor saves its stacks there whole). A
+    // .thr, .bin or .raid the chart converter wrote one of those three from
+    // (issue #78) gives way to it as well - not a .thr of several charts.
     std::vector<std::string> binaryStems, bigitStems, countStems;
     for (const fs::path& c : charts) {
         if (endsWithI(pathStr(c.filename()), kBinaryChartExt)) binaryStems.push_back(toLower(pathStr(c.stem())));
@@ -507,8 +509,10 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     charts.erase(std::remove_if(charts.begin(), charts.end(),
                                 [&](const fs::path& c) {
                                     const std::string n = pathStr(c.filename()), stem = toLower(pathStr(c.stem()));
-                                    if (endsWithI(n, ".json"))
-                                        return has(binaryStems, stem) || has(bigitStems, stem) || has(countStems, stem);
+                                    const bool ours = has(binaryStems, stem) || has(bigitStems, stem) || has(countStems, stem);
+                                    if (endsWithI(n, ".json")) return ours;
+                                    if (endsWithI(n, ".bin") || endsWithI(n, ".raid")) return ours;
+                                    if (endsWithI(n, kThrExt)) return ours && thrPartNames(pathStr(c)).size() <= 1;
                                     if (endsWithI(n, kBigitChartExt)) return has(binaryStems, stem) || has(countStems, stem);
                                     return endsWithI(n, kBinaryChartExt) && has(countStems, stem);
                                 }),
@@ -726,7 +730,31 @@ void scanSongsDir(const std::string& songsDirS, SongScan& out) {
         addSavedAutoCharts(e);
         out.songs.push_back(e);
     }
+    const size_t loose = out.songs.size();
     for (const fs::path& d : listDir(songsDir, true)) scanSongFolder(out.songs, pathStr(d), pathStr(d), "songs", pathStr(d) + "/");
+    // A loose file and a song folder of the same name (the one SNIFF's and
+    // the chart editor's SAVE make for its charts, its audio with them): the
+    // folder's song keeps the id, the loose file's AutoChart is "~auto" (as a
+    // mod's AutoChart songs are), so each opens as itself.
+    std::set<std::string> folders;
+    for (size_t i = loose; i < out.songs.size(); ++i) folders.insert(out.songs[i].id);
+    for (size_t i = 0; i < loose; ++i)
+        if (folders.count(out.songs[i].id)) out.songs[i].id += "~auto";
+}
+
+bool keepSongAudio(const std::string& audioS, const std::string& dirS) {
+    std::error_code ec;
+    const fs::path audio = toPath(audioS), dir = toPath(dirS);
+    const std::string stem = toLower(pathStr(audio.stem()));
+    // Where it is, by a name a charted song's audio is found by.
+    if (fs::equivalent(audio.parent_path(), dir, ec) && (stem.rfind("inst", 0) == 0 || stem.rfind("voices", 0) == 0)) return true;
+    const fs::path dst = dir / toPath("Inst" + pathStr(audio.extension()));
+    if (fs::exists(dst, ec)) return true;
+    ec.clear();
+    fs::create_hard_link(audio, dst, ec);  // the same file under the name: no second copy
+    if (!ec) return true;
+    ec.clear();
+    return fs::copy_file(audio, dst, ec) && !ec;
 }
 
 // --------------------------------------------------------------- mods ----
@@ -1175,6 +1203,11 @@ std::string findSongIcon(const SongEntry& e, const std::vector<std::string>& sha
         character = peekChart(path).player2;
         if (!character.empty()) break;
     }
+    if (character.empty()) return "";
+    return findCharacterIcon(e, sharedRoots, character);
+}
+
+std::string findCharacterIcon(const SongEntry& e, const std::vector<std::string>& sharedRoots, const std::string& character) {
     if (character.empty()) return "";
     scene::Files files;
     files.setRoots(e.assetRoots);

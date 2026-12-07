@@ -74,7 +74,82 @@ void captureLog(int level, const char* text, va_list args) {
     *g_shaderLog += buf;
     *g_shaderLog += '\n';
 }
+
+// raylib's vertex shader in GLSL ES 3.00: the two stages of a program share a version.
+constexpr const char* kVertexEs3 = R"GLSL(#version 300 es
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+uniform mat4 mvp;
+void main() {
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)GLSL";
+
+Shader loadQuiet(const char* vs, const char* fs, std::string& log) {
+    g_shaderLog = &log;
+    SetTraceLogCallback(captureLog);
+    Shader sh = LoadShaderFromMemory(vs, fs);
+    SetTraceLogCallback(nullptr);
+    g_shaderLog = nullptr;
+    return sh;
+}
+
+bool compiled(const Shader& sh) { return sh.id != 0 && sh.id != rlGetShaderIdDefault(); }
+
+// Does this OpenGL ES context take GLSL ES 3.00? raylib asks Android for
+// ES 2 and the drivers of nearly every device give an ES 3 context, which
+// does. Tried once.
+bool es3Shaders() {
+    static int state = -1;
+    if (state < 0) {
+        std::string ignored;
+        Shader t = loadQuiet(kVertexEs3,
+                             "#version 300 es\nprecision mediump float;\nin vec2 fragTexCoord;\nin vec4 fragColor;\n"
+                             "out vec4 o;\nvoid main() { o = fragColor; }\n",
+                             ignored);
+        state = compiled(t) ? 1 : 0;
+        if (state) UnloadShader(t);
+    }
+    return state == 1;
+}
 }  // namespace
+
+Shader loadOpenflShader(const std::string& frag, std::vector<UniformDefault>* defaults, std::string* log) {
+    const int gl = rlGetVersion();
+    struct Try {
+        Glsl target;
+        bool types;
+    };
+    std::vector<Try> tries;
+    if (gl == RL_OPENGL_ES_20 || gl == RL_OPENGL_ES_30) {
+        if (es3Shaders()) tries.push_back({Glsl::Es300, true});
+        tries.push_back({Glsl::Es100, true});
+        tries.push_back({Glsl::Es100, false});
+    } else {
+        tries.push_back({gl == RL_OPENGL_21 ? Glsl::Legacy120 : Glsl::Core330, false});
+    }
+    Shader sh{};
+    std::string first;
+    for (const Try& t : tries) {
+        std::vector<UniformDefault> defs;
+        const std::string glsl = translateShader(frag, t.target, &defs, t.types);
+        std::string msg;
+        sh = loadQuiet(t.target == Glsl::Es300 ? kVertexEs3 : nullptr, glsl.c_str(), msg);
+        if (compiled(sh)) {
+            if (defaults) *defaults = std::move(defs);
+            if (log) log->clear();
+            return sh;
+        }
+        if (first.empty()) first = std::move(msg);
+    }
+    if (log) *log = std::move(first);
+    return sh;
+}
 
 SceneRenderer::~SceneRenderer() { clear(); }
 
@@ -114,20 +189,10 @@ void SceneRenderer::setColorTransform(CompiledShader& cs, const scene::Sprite* s
 }
 
 void SceneRenderer::compile(CompiledShader& cs, const std::string& name, const std::string& frag) {
-    const int gl = rlGetVersion();
-    std::vector<UniformDefault> defaults;  // initial values GLSL ES 1.0 cannot hold
-    const std::string glsl = translateShader(frag,
-                                             gl == RL_OPENGL_ES_20 ? Glsl::Es100
-                                             : gl == RL_OPENGL_21  ? Glsl::Legacy120
-                                                                   : Glsl::Core330,
-                                             &defaults);
+    std::vector<UniformDefault> defaults;  // initial values GLSL ES cannot hold
     std::string log;
-    g_shaderLog = &log;
-    SetTraceLogCallback(captureLog);
-    cs.sh = LoadShaderFromMemory(nullptr, glsl.c_str());
-    SetTraceLogCallback(nullptr);
-    g_shaderLog = nullptr;
-    cs.ok = cs.sh.id != 0 && cs.sh.id != rlGetShaderIdDefault();
+    cs.sh = loadOpenflShader(frag, &defaults, &log);
+    cs.ok = compiled(cs.sh);
     if (cs.ok)
         for (const UniformDefault& d : defaults) {
             const int l = GetShaderLocation(cs.sh, d.name.c_str());
@@ -802,6 +867,13 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             }
             continue;
         }
+        // A character's ghosts (issue #74) just behind it, its CrossFade
+        // copies under its Double Note Ghost (as JS Engine adds their groups),
+        // whether or not the character itself shows.
+        if (s.kind == scene::Kind::Character && !sc.ghosts.empty())
+            for (int pass = 0; pass < 2; ++pass)
+                for (const scene::Ghost& g : sc.ghosts)
+                    if (g.owner == &s && g.spr.cam == which && (g.group == scene::kGhostDouble) == (pass == 1)) drawSprite(g.spr, cam);
         if (s.cam != which || !s.visible) continue;
         if (s.kind == scene::Kind::Text) {
             drawText(s, cam);

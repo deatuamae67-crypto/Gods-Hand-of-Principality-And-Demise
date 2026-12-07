@@ -216,13 +216,29 @@ public:
     // starts over only after two frames of it, and a new direction comes at
     // most once a frame (the latest one waits for its turn).
     void sing(const std::string& anim);
-    std::string pendingSing;
+    // JS Engine's Double Note Ghosts (issue #74): the row (a 48th of a beat)
+    // of the chord it sang last, so it takes a chord's first pose once
+    // (Character.mostRecentRow).
+    long long ghostRow = -(1LL << 62);
     // Psych Character.update: hey/special/miss endings, hold timer, -loop anims.
     void updateChar(double dt, double stepMs, bool playerHolding);
     bool get(std::string_view field, Value& out) const override;
     bool set(std::string_view field, const Value& v) override;
 };
 using CharacterPtr = std::shared_ptr<Character>;
+
+// JS Engine's afterimages of a singer (issue #74): a copy of its pose, drawn
+// just behind it, that fades away. Double Note Ghosts: one a singer, in its
+// health bar colour, singing another note of a chord. CrossFade: faded
+// copies that drift off, so many at once a group (its limit).
+enum GhostGroup : uint8_t { kGhostDouble, kGhostCrossBf, kGhostCrossOpp, kGhostCrossGf };
+struct Ghost {
+    Sprite spr;                        // the copy: pose, place, flips, scale, tint and alpha
+    const Character* owner = nullptr;  // drawn just behind it (only compared)
+    uint8_t group = kGhostDouble;
+    float alpha0 = 0.8f;               // the alpha it fades from, to nothing...
+    double life = 0.75, t = 0;         // ...in `life` seconds; `t` since it appeared
+};
 
 struct Camera {
     float zoom = 1, angle = 0, alpha = 1, x = 0, y = 0, scrollX = 0, scrollY = 0;
@@ -244,6 +260,9 @@ struct Strum {
     float x = 0, y = 0, alpha = 1, angle = 0, scaleX = 0.7f, scaleY = 0.7f, direction = 90;
     bool visible = true, downScroll = false;
     float defX = 0, defY = 0;
+    float defScale = 0.7f;  // its scale when nothing changed it (JS Engine's noteTweenScaleX/Y count from it)
+    // A script's picture for it (Psych's texture, issue #79): images/<texture>.png; "" its side's.
+    std::string texture;
     bool get(std::string_view field, Value& out) const;
     bool set(std::string_view field, const Value& v);
 };
@@ -300,6 +319,7 @@ public:
     std::map<std::string, Value, std::less<>> vars;  // setVar/getVar
     std::map<std::string, ShaderSource, std::less<>> shaderSources;  // initLuaShader
     std::map<std::string, ShaderPtr, std::less<>> cameraShaders;     // setCameraShader, by index name
+    std::vector<Ghost> ghosts;  // issue #74, oldest first
     double now = 0;
     unsigned frameSeed = 1;
 
@@ -334,6 +354,16 @@ public:
         return (gameGet && gameGet(path, out)) || getProp(path, out);
     }
     bool setAnyProp(std::string_view path, const Value& v) { return (gameSet && gameSet(path, v)) || setProp(path, v); }
+
+    // JS Engine's ghosts (issue #74). doubleGhost: the singer's copy (its one)
+    // sings `anim` where the singer stands, in `tint` (0xRRGGBB), from 0.8 to
+    // nothing in 0.75 s. crossFade: a copy of the singer's frame now, in
+    // `tint` at 0.3, that plays on at 24 fps from a little to the side
+    // (kCrossFadeNames `mode`), drifts and fades in 0.35 s; false when its
+    // group already has `limit` (Flixel's group maxSize takes no more).
+    void doubleGhost(const Character& c, const std::string& anim, uint32_t tint);
+    bool crossFade(const Character& c, uint8_t group, int limit, int mode, bool isDad, uint32_t tint);
+    static bool coin();  // FlxG.random.bool() for the ghosts' colours
 
     // Tweens and timers
     void tween(Tween tw);

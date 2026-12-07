@@ -4,6 +4,7 @@
 #include "note_colors.hpp"
 
 #include <cmath>
+#include <cstddef>
 
 namespace gh::notecolor {
 
@@ -28,52 +29,51 @@ uint32_t hueColor(double hue) {
     return byte(r) << 16 | byte(g) << 8 | byte(b);
 }
 
+
+// JS Engine's divisions (CoolUtil.checkNoteQuant), coarsest first, and its
+// colours for them (ClientPrefs.quantRGB: the main colour of each).
+constexpr int kQuants[] = {4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 6144};
+constexpr uint32_t kQuantColors[] = {0xF9393F, 0x3A48F5, 0xB200FF, 0xFFD800, 0xFF00DC, 0xFF6A00, 0x00FFFF,
+                                     0x12FA05, 0xFF7F7F, 0xD67FFF, 0x00FF90, 0x7F3300, 0x007F0E, 0x230093,
+                                     0xE7E7E7, 0x00AB64, 0x000000, 0xA69C52, 0xFFF9AB, 0xFF6A00};
+static_assert(sizeof kQuants / sizeof kQuants[0] == sizeof kQuantColors / sizeof kQuantColors[0]);
+
 }  // namespace
 
-int quantOf(double beat, double toleranceBeats) {
-    if (!std::isfinite(beat)) return 0;
-    const double frac = beat - std::floor(beat);
-    // The divisions of a beat, coarsest first: a note on the beat is a 4th
-    // even though it is also on every finer line.
-    static constexpr int kSteps[] = {1, 2, 3, 4, 6, 8, 12, 16};
-    for (const int d : kSteps) {
-        const double pos = frac * d;
-        if (std::fabs(pos - std::round(pos)) <= toleranceBeats * d) return 4 * d;
-    }
-    return 0;
+int quantOf(double beatsSinceChange) {
+    if (!std::isfinite(beatsSinceChange) || std::fabs(beatsSinceChange) > 1e12) return 4;
+    // The beat in 1536ths (JS Engine: "really stupid but allows the game to
+    // register every single quant"): a d-th note is 6144 / d of them.
+    const long long k = std::llround(beatsSinceChange * 1536.0);
+    for (const int d : kQuants)
+        if (k % (6144 / d) == 0) return d;
+    return 6144;
 }
 
 uint32_t quantColor(int quant) {
-    switch (quant) {
-        case 4: return 0xF23B3B;   // red
-        case 8: return 0x3B6BF2;   // blue
-        case 12: return 0xA23BF2;  // purple
-        case 16: return 0xF2D43B;  // yellow
-        case 24: return 0xF23BB4;  // pink
-        case 32: return 0xF28C3B;  // orange
-        case 48: return 0x3BD9F2;  // cyan
-        case 64: return 0x3BF26B;  // green
-        default: return 0x9C9CA8;  // finer: grey
-    }
+    for (size_t i = 0; i < sizeof kQuants / sizeof kQuants[0]; ++i)
+        if (kQuants[i] == quant) return kQuantColors[i];
+    return kQuantColors[0];
 }
 
 double rainbowTurns(double ms, double beat, double cycleSeconds) {
     return cycleSeconds > 0 ? ms / (cycleSeconds * 1000.0) : beat;
 }
 
-uint32_t of(int preset, int side, int lane, double beat, double toleranceBeats, uint32_t singerColor, double rainbowTurns) {
+uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t singerColor, double rainbowTurns, double hueStep) {
     switch (preset) {
         case kCharacter: return singerColor & 0xFFFFFFu;
-        case kQuant: return quantColor(quantOf(beat, toleranceBeats));
-        case kGrayscale: return 0xB4B4BE;
+        case kQuant: return quantColor(quantOf(beatsSinceChange));
+        case kGrayscale: return 0xA0A0A0;  // JS Engine's grey
         case kRainbow: {
-            // As JS Engine: every note at one time has one hue, from red round
-            // and back once a turn; in 15 degree steps, so notes close
-            // together share a colour (and a drawing).
+            // As JS Engine: every note at one time has one hue, red at the
+            // song's start and round once a turn (hue = time / rainbowTime x
+            // 360). hueStep: in steps (the CPU note renderer keeps a picture a colour).
             (void)side;
             (void)lane;
-            const double turn = rainbowTurns - std::floor(rainbowTurns);
-            return hueColor(std::floor(turn * 360.0 / 15.0 + 1e-9) * 15.0);
+            double hue = (rainbowTurns - std::floor(rainbowTurns)) * 360.0;
+            if (hueStep > 0) hue = std::floor(hue / hueStep + 1e-9) * hueStep;
+            return hueColor(hue);
         }
         default: return kOwn;
     }

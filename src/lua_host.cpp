@@ -287,9 +287,23 @@ int l_setPropertyFromGroup(lua_State* L) {
     const std::string group = str(L, 1);
     const int index = int(num(L, 2));
     const std::string field = str(L, 3);
-    const Value v = toValue(L, 4);
-    if (isNoteGroup(group)) G(L).noteSet(group, index, field, v);
-    else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(field, v);
+    auto set = [&](const std::string& f, const Value& v) {
+        if (isNoteGroup(group)) G(L).noteSet(group, index, f, v);
+        else if (scene::Strum* s = SC(L).strumByGroup(group, index)) s->set(f, v);
+    };
+    if (lua_type(L, 4) == LUA_TTABLE) {
+        // A table (Psych 0.7's noteSplashData, rgbShader...): each of its named fields.
+        lua_pushnil(L);
+        while (lua_next(L, 4) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                const Value v = toValue(L, -1);
+                if (!std::holds_alternative<std::monostate>(v)) set(field + "." + lua_tostring(L, -2), v);
+            }
+            lua_pop(L, 1);
+        }
+        return 0;
+    }
+    set(field, toValue(L, 4));
     return 0;
 }
 
@@ -837,8 +851,21 @@ int l_noteTweenY(lua_State* L) { return noteTween(L, "y"); }
 int l_noteTweenAngle(lua_State* L) { return noteTween(L, "angle"); }
 int l_noteTweenAlpha(lua_State* L) { return noteTween(L, "alpha"); }
 int l_noteTweenDirection(lua_State* L) { return noteTween(L, "direction"); }
-int l_noteTweenScaleX(lua_State* L) { return noteTween(L, "scale.x"); }
-int l_noteTweenScaleY(lua_State* L) { return noteTween(L, "scale.y"); }
+// JS Engine's noteTweenScaleX/Y (issue #62): the value is a size against
+// the receptor's own (JS Engine tweens scale to value * 0.7, a receptor's
+// scale) - Hellbreaker Remake's bops go to 1.2 and back to 1, its size.
+int noteTweenScale(lua_State* L, const char* field) {
+    const std::string tag = tagArg(L, 1);
+    SC(L).cancelTween(tag);
+    const int n = int(SC(L).strums.size());
+    if (n == 0) return 0;
+    const int note = ((int(num(L, 2)) % n) + n) % n;
+    const double to = num(L, 3) * double(SC(L).strums[size_t(note)].defScale);
+    startFieldTween(L, tag, strumPath(L, note), field, to, num(L, 4, 1), str(L, 5, "linear"));
+    return 0;
+}
+int l_noteTweenScaleX(lua_State* L) { return noteTweenScale(L, "scale.x"); }
+int l_noteTweenScaleY(lua_State* L) { return noteTweenScale(L, "scale.y"); }
 
 int l_startTween(lua_State* L) {
     scene::Tween tw;
@@ -1125,6 +1152,9 @@ int setGameNum(lua_State* L, const char* path, double v) { G(L).setGameProp(path
 int l_setHealth(lua_State* L) { return setGameNum(L, "health", num(L, 1)); }
 int l_addHealth(lua_State* L) { return setGameNum(L, "health", gameNum(L, "health") + num(L, 1)); }
 int l_getHealth(lua_State* L) { return retNum(L, gameNum(L, "health")); }
+// JS Engine: the health bar's top (2 in Psych); health can go up to it.
+int l_changeMaxHealth(lua_State* L) { return setGameNum(L, "maxHealth", num(L, 1)); }
+int l_getMaxHealth(lua_State* L) { return retNum(L, gameNum(L, "maxHealth")); }
 // Psych's addScore, setScore, addMisses... set the value and call RecalculateRating.
 int setStat(lua_State* L, const char* path, double v) {
     G(L).setGameProp(path, v);
@@ -1275,7 +1305,7 @@ int bridgeCall(lua_State* L, const std::string& root, const std::string& objPath
 int l_callMethod(lua_State* L) {
     const std::string full = str(L, 1);
     const size_t dot = full.rfind('.');
-    if (dot == std::string::npos) { lua_pushnil(L); return 1; }
+    if (dot == std::string::npos) return bridgeCall(L, "game", "", full, 2);  // PlayState's own: callMethod('doTwist')
     const std::string objName = full.substr(0, dot), method = full.substr(dot + 1);
     std::vector<Value> args = lua_istable(L, 2) ? [&] {
         std::vector<Value> out;
@@ -1908,7 +1938,6 @@ int l_gamepadAnalogY(lua_State* L) { return retNum(L, G(L).gamepadAxis(int(num(L
 
 int l_addCombo(lua_State* L) { return setGameNum(L, "combo", gameNum(L, "combo") + num(L, 1)); }
 int l_getPlaybackSpeed(lua_State* L) { return retNum(L, gameNum(L, "playbackRate")); }
-int l_getMaxHealth(lua_State* L) { return retNum(L, 2); }
 int l_playsAsBF(lua_State* L) {
     Value v;
     return retBool(L, !(G(L).getGameProp("opponentChart", v) && scene::toBool(v)));
@@ -2344,6 +2373,7 @@ const Fn kFunctions[] = {
     {"keyboardReleased", l_keyboardReleased}, {"mouseClicked", l_mouseClicked}, {"mousePressed", l_mousePressed},
     {"mouseReleased", l_mouseReleased}, {"getMouseX", l_getMouseX}, {"getMouseY", l_getMouseY},
     {"setHealth", l_setHealth}, {"addHealth", l_addHealth}, {"getHealth", l_getHealth},
+    {"changeMaxHealth", l_changeMaxHealth}, {"getMaxHealth", l_getMaxHealth},
     {"addScore", l_addScore}, {"setScore", l_setScore}, {"getScore", l_getScore},
     {"addMisses", l_addMisses}, {"setMisses", l_setMisses}, {"getMisses", l_getMisses},
     {"addHits", l_addHits}, {"setHits", l_setHits}, {"getHits", l_getHits},
@@ -2387,8 +2417,8 @@ const Fn kFunctions[] = {
     {"anyGamepadPressed", l_anyGamepadPressed}, {"anyGamepadJustPressed", l_anyGamepadJustPressed},
     {"anyGamepadReleased", l_anyGamepadReleased}, {"gamepadAnalogX", l_gamepadAnalogX}, {"gamepadAnalogY", l_gamepadAnalogY},
     {"addCombo", l_addCombo}, {"addNPS", l_stubNil}, {"getPlaybackSpeed", l_getPlaybackSpeed},
-    {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil}, {"getMaxHealth", l_getMaxHealth},
-    {"changeMaxHealth", l_stubNil}, {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
+    {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil},
+    {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
     {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},
@@ -2810,6 +2840,29 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
     if (kadeMode && callCreate) callOne(*raw, "start", {Value(std::string())}, nullptr, nullptr);
     raw->budget = callBudget;
     return true;
+}
+
+void ScriptHost::callIn(const std::string& path, const char* fn, const std::vector<Value>& args) {
+    for (size_t i = 0; i < scripts_.size(); ++i) {
+        Script& s = *scripts_[i];
+        if (s.path == path && !s.closed) callOne(s, fn, args, nullptr, nullptr);
+    }
+    for (size_t i = 0; i < hxScripts_.size(); ++i) {
+        HxScript& s = *hxScripts_[i];
+        if (s.path != path || s.closed || !s.ip->hasFunction(fn)) continue;
+        std::vector<hx::Value> hargs;
+        for (const Value& a : args) hargs.push_back(hx::Interp::fromScene(a));
+        hx::Value r;
+        std::string err;
+        if (!s.ip->call(fn, hargs, r, err)) reportError(err);
+    }
+}
+
+void ScriptHost::close(const std::string& path) {
+    for (auto& s : scripts_)
+        if (s->path == path) s->closed = true;
+    for (auto& s : hxScripts_)
+        if (s->path == path) s->closed = true;
 }
 
 std::string ScriptHost::call(const char* fn, const std::vector<Value>& args) {

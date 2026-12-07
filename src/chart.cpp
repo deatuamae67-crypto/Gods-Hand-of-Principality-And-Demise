@@ -51,6 +51,12 @@ double Chart::beatAt(double ms) const {
     return p.beat + (ms - p.timeMs) * p.bpm / 60000.0;
 }
 
+double Chart::beatsSinceTempoChange(double ms) const {
+    if (tempo.empty()) return ms * 120.0 / 60000.0;
+    const TempoPoint& p = tempo[tempoIndexAtMs(tempo, ms)];
+    return (ms - p.timeMs) * p.bpm / 60000.0;
+}
+
 double Chart::msAtBeat(double beat) const {
     if (tempo.empty()) return beat * 60000.0 / 120.0;
     size_t lo = 0, hi = tempo.size();
@@ -122,6 +128,18 @@ void Chart::setCount(Note& n, const Count& c) {
     } else {
         setBigCount(n, bigCounts.intern(c));
     }
+}
+
+void Chart::countEachOnce() {
+    uint64_t sides[2] = {0, 0};
+    for (Note& n : notes) {
+        n.flags &= ~kFlagBigCount;
+        n.setCount32(1);
+        ++sides[n.side & 1];
+    }
+    bigCounts.clear();
+    opponentNotes = Count(sides[0]);
+    playerNotes = Count(sides[1]);
 }
 
 void Chart::finalize(double baseBpm) {
@@ -336,6 +354,13 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
     out.opponent = std::string(doc.strOr(doc.get(s, "player2"), ""));
     out.gf = std::string(doc.strOr(doc.get(s, "gfVersion"), doc.strOr(doc.get(s, "player3"), doc.strOr(doc.get(s, "gf"), ""))));
     out.stage = std::string(doc.strOr(doc.get(s, "stage"), ""));
+    out.arrowSkin = trim(doc.strOr(doc.get(s, "arrowSkin"), ""));
+    out.splashSkin = trim(doc.strOr(doc.get(s, "splashSkin"), ""));
+    out.disableNoteRGB = json::Document::boolean(doc.get(s, "disableNoteRGB"), false);
+    {
+        const double off = json::Document::num(doc.get(s, "offset"), 0.0);
+        out.songOffsetMs = std::isfinite(off) ? clampv(off, -600000.0, 600000.0) : 0.0;
+    }
     const bool v1 = doc.strOr(doc.get(s, "format"), "").find("psych_v1") != std::string_view::npos;
 
     const json::Value* sections = doc.get(s, "notes");
@@ -343,6 +368,23 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
     // from a bigger chart) plays as a chart of one section.
     const bool lone = (!sections || sections->type != Type::Array) && doc.get(s, "sectionNotes");
     if (!lone && (!sections || sections->type != Type::Array)) { err = "chart has no 'notes' section array"; return false; }
+    // Every other key of the song, as it came (issue #86): the chart editor
+    // writes it back. Not those it writes itself, nor "format" (it writes
+    // the older layout Psych 1.0 converts).
+    if (!lone && s.type == Type::Object) {
+        static const char* const kOwn[] = {"song",     "bpm",        "speed", "needsVoices", "player1", "player2",
+                                           "player3",  "gfVersion",  "stage", "keyCount",    "playerKeyCount",
+                                           "mania",    "events",     "notes", "format"};
+        for (size_t i = 0; i < doc.size(s); ++i) {
+            const std::string_view k = doc.keyAt(s, i);
+            bool own = false;
+            for (const char* o : kOwn) own = own || k == o;
+            if (own) continue;
+            std::string v;
+            doc.dump(doc.valAt(s, i), v);
+            if (v.size() <= (size_t(1) << 20)) out.songExtras.emplace_back(std::string(k), std::move(v));
+        }
+    }
     const size_t sectionCount = lone ? 1 : doc.size(*sections);
     auto sectionAt = [&](size_t i) -> const json::Value& { return lone ? s : doc.at(*sections, i); };
 
@@ -445,7 +487,19 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
         if (out.focus.empty() || out.focus.back().side != fside) out.focus.push_back({secStart, fside});
         const bool altSec = json::Document::boolean(doc.get(sec, "altAnim"), false);
         const bool gfSec = json::Document::boolean(doc.get(sec, "gfSection"), false);
-        out.sections.push_back({secStart, must, gfSec, altSec, beats, curBpm});
+        out.sections.push_back({secStart, must, gfSec, altSec, beats, curBpm, {}});
+        // The section's other keys, as they came (the chart editor writes them back).
+        for (size_t k = 0; k < doc.size(sec); ++k) {
+            const std::string_view key = doc.keyAt(sec, k);
+            if (key == "sectionNotes" || key == "sectionBeats" || key == "lengthInSteps" || key == "mustHitSection" ||
+                key == "changeBPM" || key == "bpm" || key == "altAnim" || key == "gfSection")
+                continue;
+            std::string& ex = out.sections.back().extras;
+            if (!ex.empty()) ex += ", ";
+            json::Document::dumpString(key, ex);
+            ex += ": ";
+            doc.dump(doc.valAt(sec, k), ex);
+        }
         const double stepMs = 15000.0 / curBpm;
 
         const json::Value* sv = doc.get(sec, "sectionNotes");

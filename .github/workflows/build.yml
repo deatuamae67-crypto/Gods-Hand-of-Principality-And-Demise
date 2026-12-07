@@ -43,9 +43,12 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, name: windows-x64 }
-          # Windows Vista and 7 on (32-bit, so 32-bit Windows too) and graphics
-          # cards with OpenGL 2.1 only, cross-compiled with MinGW-w64 (issue #36).
-          - { os: ubuntu-22.04, name: windows-vista-7-x86, legacy: true }
+          # Windows Vista on (32-bit, so 32-bit Windows too) and graphics cards
+          # with OpenGL 2.1 only, cross-compiled with MinGW-w64 (issue #36).
+          - { os: ubuntu-22.04, name: windows-vista-x86, legacy: vista, mingw: i686 }
+          # Windows 7 apart from Vista (issue #100): 64-bit and OpenGL 3.3, with
+          # only what Windows 7 has (windows-x64 asks for Windows 10).
+          - { os: ubuntu-22.04, name: windows-7-x64, legacy: win7, mingw: x86-64 }
           - { os: ubuntu-22.04, name: linux-x64 }
           # Other systems (issue #36): ARM Linux (Raspberry Pi 4/5, ARM
           # laptops), Windows on ARM, and Intel Macs (built on Apple Silicon).
@@ -59,18 +62,24 @@ jobs:
       - name: Linux dependencies
         if: runner.os == 'Linux' && !matrix.legacy
         run: tools/ci_apt_install.sh libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libasound2-dev
-      - name: MinGW-w64 (Windows Vista/7 x86)
+      - name: MinGW-w64 (Windows Vista x86, Windows 7 x64)
         if: matrix.legacy
-        run: tools/ci_apt_install.sh gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix binutils-mingw-w64-i686 ninja-build
+        run: |
+          tools/ci_apt_install.sh gcc-mingw-w64-${{ matrix.mingw }}-posix g++-mingw-w64-${{ matrix.mingw }}-posix \
+            binutils-mingw-w64-${{ matrix.mingw }} ninja-build
       - name: Configure
         shell: bash
         run: |
-          if [ "${{ matrix.legacy }}" = "true" ]; then
-            cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DGH_WINDOWS_LEGACY=ON \
-              -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF
-          else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF ${{ matrix.cmake }}
-          fi
+          case "${{ matrix.legacy }}" in
+            vista)
+              cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DGH_WINDOWS_LEGACY=ON \
+                -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF ;;
+            win7)
+              cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DGH_WINDOWS_7=ON \
+                -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF ;;
+            *)
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGH_BUILD_TESTS=OFF ${{ matrix.cmake }} ;;
+          esac
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Note renderer assembly (MSVC)
@@ -91,10 +100,10 @@ jobs:
           cmake -S . -B build-raster -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build-raster --target gh_tests --parallel
           build-raster/gh_tests
-      - name: Check the Windows Vista/7 program
+      - name: Check the Windows Vista program
         # A function newer than Vista in its import table would stop the game
         # before it starts there; and it must say Windows 6.0 (Vista) as its system.
-        if: matrix.legacy
+        if: matrix.legacy == 'vista'
         run: |
           i686-w64-mingw32-objdump -p build/godshand.exe > pe.txt
           grep -E "MajorSubsystemVersion[[:space:]]+6" pe.txt
@@ -102,6 +111,19 @@ jobs:
           if grep -E "DLL Name: (psapi|pdh|api-ms-|ucrtbase|vcruntime)" -i pe.txt; then echo "Imports a DLL Vista does not have"; exit 1; fi
           if grep -E "[[:space:]](K32[A-Za-z]+|TryAcquireSRWLock[A-Za-z]+|GetSystemTimePreciseAsFileTime|CreateFile2|WaitOnAddress|WakeByAddress[A-Za-z]+|SetThreadDescription|GetThreadDescription|GetCurrentProcessorNumberEx|GetLogicalProcessorInformationEx|QueryUnbiasedInterruptTime|SetDefaultDllDirectories|AddDllDirectory|GetActiveProcessorCount|PrefetchVirtualMemory|GetDpiFor[A-Za-z]+|SetProcessDpiAwareness[A-Za-z]*|SetThreadDpiAwarenessContext)$" pe.txt; then
             echo "Imports a function Windows Vista does not have"; exit 1
+          fi
+      - name: Check the Windows 7 program
+        # The same for Windows 7: a 64-bit program that says Windows 6.1 (7) as
+        # its system, with no function from Windows 8 or later in its imports.
+        if: matrix.legacy == 'win7'
+        run: |
+          x86_64-w64-mingw32-objdump -p build/godshand.exe > pe.txt
+          grep -E "^Magic[[:space:]]+020b" pe.txt
+          grep -E "MajorSubsystemVersion[[:space:]]+6" pe.txt
+          grep -E "MinorSubsystemVersion[[:space:]]+1" pe.txt
+          if grep -E "DLL Name: (api-ms-|ucrtbase|vcruntime|shcore)" -i pe.txt; then echo "Imports a DLL Windows 7 does not have"; exit 1; fi
+          if grep -E "[[:space:]](GetSystemTimePreciseAsFileTime|CreateFile2|CopyFile2|WaitOnAddress|WakeByAddress[A-Za-z]+|SetThreadDescription|GetThreadDescription|SetDefaultDllDirectories|AddDllDirectory|RemoveDllDirectory|PrefetchVirtualMemory|GetOverlappedResultEx|InitializeSynchronizationBarrier|EnterSynchronizationBarrier|GetDpiFor[A-Za-z]+|SetProcessDpiAwareness[A-Za-z]*|SetThreadDpiAwarenessContext|GetCurrentPackage[A-Za-z]*|GetPackage[A-Za-z]+)$" pe.txt; then
+            echo "Imports a function Windows 7 does not have"; exit 1
           fi
       - name: Package
         shell: bash
@@ -299,6 +321,11 @@ jobs:
           RELEASE_TAG: ${{ inputs.release }}
         run: |
           shopt -s nullglob
+          # The Windows Vista build also under its name up to 2.6.0, when it was
+          # the Vista/7 build: those versions update themselves from it.
+          if [ -f artifacts/GodsHand-windows-vista-x86.zip ]; then
+            cp artifacts/GodsHand-windows-vista-x86.zip artifacts/GodsHand-windows-vista-7-x86.zip
+          fi
           # Patterns, so a platform that did not build is simply left out (nullglob).
           files=()
           for f in artifacts/*.zip artifacts/*.apk artifacts/*.ipa; do
@@ -327,7 +354,9 @@ jobs:
           | Download | System | How to play |
           |---|---|---|
           | `GodsHand-windows-x64.zip` | Windows 10/11 | Extract, run `godshand.exe` |
-          | `GodsHand-windows-vista-7-x86.zip` | Windows Vista, 7, 8 and later (32 or 64-bit), older graphics cards (OpenGL 2.1) | Extract, run `godshand.exe` |
+          | `GodsHand-windows-7-x64.zip` | Windows 7, 8 and 8.1 (64-bit) | Extract, run `godshand.exe` |
+          | `GodsHand-windows-vista-x86.zip` | Windows Vista and later (32 or 64-bit), older graphics cards (OpenGL 2.1) | Extract, run `godshand.exe` |
+          | `GodsHand-windows-vista-7-x86.zip` | The Windows Vista build under its old name, for 2.6.0 and earlier to update themselves | Extract, run `godshand.exe` |
           | `GodsHand-windows-arm64.zip` | Windows 11 on ARM (Snapdragon and other ARM laptops) | Extract, run `godshand.exe` |
           | `GodsHand-linux-x64.zip` | Linux x64 | Extract, run `./godshand` |
           | `GodsHand-linux-arm64.zip` | Linux on ARM (Raspberry Pi 4/5 with a 64-bit system, ARM laptops) | Extract, run `./godshand` |

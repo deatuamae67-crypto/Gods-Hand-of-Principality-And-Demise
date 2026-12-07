@@ -19,6 +19,7 @@
 #include "render_mode.hpp"
 #include "session.hpp"
 #include "discord_rpc.hpp"
+#include "forge_fetch.hpp"
 #include "settings.hpp"
 #include "touch_ui.hpp"
 #include "mod_sync.hpp"
@@ -58,7 +59,16 @@ struct Modifiers {
     // 1 that times scrollValue, 2 scrollValue whatever the chart says.
     int scrollType = 0;
     double scrollValue = 1.0;
+    // Note multipliers off (issue #58): Change Note Multiplier events do
+    // nothing and compressed spam counts each of its notes once, as WR mode plays.
+    bool noMultipliers = false;
+    // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
+    bool opponentDrain = false;
+    double drainLevel = 1.0;
 };
+
+// The window's name (a song can rename it while it plays).
+inline constexpr const char* kWindowTitle = "God's Hand of Principality and Demise";
 
 struct PlayRequest {
     std::string songId, diff;
@@ -123,6 +133,10 @@ public:
     double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
+    // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]: the
+    // notes an FL Studio project plays (issue #97), without the window.
+    std::string countFlp;
+    bool countWithMuted = false, countSha = false, countPatterns = true;
     std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
     std::string maxNotesTotal;           // --notes <total>: its notes (2^65,536 - 1 unless given; digits or 2^N-1, 10^100...)
     MaxNotesSpec maxNotes;
@@ -168,10 +182,21 @@ public:
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
         std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)
         bool studioSave = false;  // --studio-save: it saves the first chart it makes
+        bool studioCount = false;  // --studio-count: it counts the first file's notes (COUNT)
         // --press "2.5:enter,3:right": keys pressed at those seconds (screenshots of what they open).
         std::vector<std::pair<double, int>> presses;
         size_t pressIndex = 0;
         int held = 0;
+        // --click "2:900:60,3:400:300:r,4:1000:400:w-3": a left click (r: right,
+        // wN: the wheel N notches) at those seconds, at canvas coordinates.
+        struct Click {
+            double t = 0;
+            float x = 0, y = 0;
+            int button = 0;  // 0 left, 1 right, -1 the wheel
+            float wheel = 0;
+        };
+        std::vector<Click> clicks;
+        size_t clickIndex = 0;
     } autoRun;
 
     // Runs the game with a fresh App (Android can call main() again in the
@@ -190,6 +215,10 @@ public:
     // were found.
     std::vector<std::string> forgeTracks;
     std::string forgeFolder;
+    // PulseForge's tracks fetched from its GitHub repository into the data
+    // folder when no copy has them (issue #64; Options > Download PulseForge
+    // music): started by chooseMenuMusic() in the PulseForge style.
+    ForgeFetch forgeFetch;
     void findForgeMusic();
     void chooseMenuMusic();  // Psych's, PulseForge's or ours, as the style and the copies found say
     void applyVolumes();
@@ -201,6 +230,9 @@ public:
     // Loads (or drops) the "Psych Engine" interface from settings: textures,
     // sounds and menu music. `psychReport` says what was found.
     void applyPsychUi();
+    // The Psych interface's note colours: Note Colors', or Psych's own with
+    // Enable note colors off (issue #53).
+    void applyNotePalette();
     std::string psychReport;
     std::string psychFolderInUse;  // the folder chosen, or the one found automatically
     // During a song: the Psych interface takes what the song's own mod has
@@ -231,6 +263,11 @@ public:
     // Deaths on the song played last (Psych's "Blueballed" in the pause menu).
     int blueballed = 0;
     std::string blueballedSong;
+    // Where the FPS counter ended on the window last frame, in window pixels:
+    // 0 when it is off, and while a song is recorded (the video has none).
+    float fpsPanelBottom() const { return fpsPanelBottom_; }
+    // The counter's box on the window last frame (window pixels; empty when it is off or recording).
+    Rectangle fpsPanelRect() const { return fpsPanelRect_; }
 
 private:
     void frame();
@@ -238,7 +275,7 @@ private:
     void drawVolumeTray();
     double volumeShownAt_ = -10;
     double perfSince_ = 0;
-    double renderClock_ = 0, clockShift_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
+    double renderClock_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
     double renderT0_ = -1;  // the game clock when the recording started (-1: none yet)
     bool renderTried_ = false;
     bool screenProbed_ = false;  // iOS: what one frame drew, read back once (the CI's simulator check)
@@ -271,6 +308,8 @@ private:
     void drawFpsPanel();
     double statsAt_ = -10, cpuAt_ = 0, cpuSecs_ = 0;
     float fpsPanelW_ = 0, fpsPanelH_ = 0;  // the FPS panel's size (it fits its lines)
+    float fpsPanelBottom_ = 0;             // fpsPanelBottom()
+    Rectangle fpsPanelRect_{};             // fpsPanelRect()
     RenderTexture2D fpsPanelRt_{};         // the panel's picture, drawn ten times a second
     double fpsPanelAt_ = -10;
     float fpsPanelScale_ = 0;
@@ -297,6 +336,9 @@ private:
     bool psychMenuMusic_ = false;  // menuPcm_ is Psych's freakyMenu
     bool forgeMusic_ = false;      // menuPcm_ is a track of the PulseForge copy's (PulseForge style)
     size_t forgeLast_ = ~size_t(0);
+    std::string forgeNow_;         // the track playing (its place in forgeTracks moves as fetched ones come in)
+    int forgeFetchSeen_ = 0;       // forgeFetch's tracks already looked at
+    bool forgeFetchDone_ = false;  // its end logged
     bool nextForgeTrack();         // the next one, at random (never the one just played)
     size_t shotIndex_ = 0;
     int winW_ = 1280, winH_ = 720;

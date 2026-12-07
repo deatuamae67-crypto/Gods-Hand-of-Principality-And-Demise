@@ -1,0 +1,348 @@
+// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
+
+// The chart editor's note tools and event fields (issue #86 and #87).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+#include "chart.hpp"
+#include "chart_tools.hpp"
+
+using namespace gh;
+using namespace gh::edtools;
+
+extern int g_fail, g_pass;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (cond) ++g_pass;                                                      \
+        else { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+namespace {
+
+EdNote note(double t, int col, double len = 0) {
+    EdNote n;
+    n.t = t;
+    n.col = uint16_t(col);
+    n.len = len;
+    return n;
+}
+bool sorted(const Notes& n) { return std::is_sorted(n.begin(), n.end(), before); }
+bool has(const Notes& n, double t, int col) {
+    for (const EdNote& e : n)
+        if (std::fabs(e.t - t) < 0.01 && e.col == col) return true;
+    return false;
+}
+// Four sections of 4 beats at 120 BPM (a beat 500 ms, a step 125 ms).
+Grid grid4() {
+    Grid g;
+    for (int i = 0; i <= 4; ++i) g.start.push_back(i * 2000.0);
+    g.bpm.assign(4, 120.0);
+    return g;
+}
+
+void testSides() {
+    Notes n = {note(0, 0), note(0, 4), note(500, 1), note(500, 5), note(2500, 2)};
+    CHECK(clearSide(n, 0, 2000, 4, 0) == 2);
+    CHECK(n.size() == 3 && has(n, 0, 4) && has(n, 500, 5) && has(n, 2500, 2));
+    n = {note(0, 0), note(0, 4), note(500, 1)};
+    CHECK(setSideType(n, 0, 2000, 4, 1, 3) == 1 && n[1].type == 3 && n[0].type == 0);
+    // Duet: each note's lane on the other side, once.
+    n = {note(0, 0), note(250, 6), note(500, 1), note(500, 5)};
+    CHECK(duet(n, 0, 2000, 4) == 2);
+    CHECK(n.size() == 6 && sorted(n) && has(n, 0, 4) && has(n, 250, 2));
+    CHECK(duet(n, 0, 2000, 4) == 0);
+}
+
+void testFlipAndJacks() {
+    // A section of 2000 ms (beat 500): notes on eighths flip about the
+    // last eighth; a hold ends where it began.
+    Notes n = {note(0, 0), note(250, 1), note(1000, 2, 500)};
+    CHECK(flip(n, 0, 2000, 500) == 3 && sorted(n));
+    CHECK(has(n, 1750, 0) && has(n, 1500, 1) && has(n, 250, 2));
+    // Jacks: a step apart, where the lane is free, not past the end.
+    n = {note(0, 0), note(250, 0)};
+    CHECK(addJacks(n, 0, 2000, 125, 2, 1e9) == 3);  // 125 and 375 (250 is taken)
+    CHECK(n.size() == 5 && has(n, 125, 0) && has(n, 375, 0) && sorted(n));
+    n = {note(1900, 1)};
+    CHECK(addJacks(n, 0, 2000, 125, 4, 2100) == 1);  // 2025; 2150 is past the end
+}
+
+void testRandom() {
+    // Random lanes: same count, sides kept, jacks kept, no lane twice in a row
+    // where there is a choice, duets kept.
+    Notes n;
+    for (int i = 0; i < 16; ++i) n.push_back(note(i * 125.0, i % 4));
+    n.push_back(note(16 * 125.0, 3));  // a jack with the note before it
+    const Notes before = n;
+    CHECK(randomLanes(n, 0, 1e9, 4, 7) == before.size());
+    CHECK(n.size() == before.size() && sorted(n));
+    bool sideOk = true, rowOk = true;
+    for (const EdNote& e : n) sideOk = sideOk && e.col < 4;
+    for (size_t i = 1; i + 1 < n.size(); ++i) rowOk = rowOk && n[i].col != n[i - 1].col;
+    CHECK(sideOk);
+    CHECK(rowOk);
+    CHECK(n[n.size() - 1].col == n[n.size() - 2].col);  // the jack stayed one
+    // A duet (both sides the same lanes at the same times) stays a duet.
+    Notes d;
+    for (int i = 0; i < 8; ++i) {
+        d.push_back(note(i * 125.0, (i * 3) % 4));
+        d.push_back(note(i * 125.0, 4 + (i * 3) % 4));
+    }
+    randomLanes(d, 0, 1e9, 4, 99);
+    bool duo = true;
+    for (size_t i = 0; i + 1 < d.size(); i += 2) duo = duo && d[i].col + 4 == d[i + 1].col && d[i].t == d[i + 1].t;
+    CHECK(duo);
+    // The same seed, the same lanes.
+    Notes x = before, y = before;
+    randomLanes(x, 0, 1e9, 4, 5);
+    randomLanes(y, 0, 1e9, 4, 5);
+    bool same = true;
+    for (size_t i = 0; i < x.size(); ++i) same = same && x[i].col == y[i].col;
+    CHECK(same);
+}
+
+void testSpamTools() {
+    const Grid g = grid4();
+    // Stretch from each note's section start; holds too.
+    Notes n = {note(250, 0, 100), note(2250, 1)};
+    CHECK(stretch(n, 0, 1e9, 2, g) == 2);
+    CHECK(has(n, 500, 0) && n[0].len == 200 && has(n, 2500, 1));
+    // Shift by steps (125 ms at 120 BPM), never before 0.
+    n = {note(100, 0), note(1000, 1)};
+    shiftSteps(n, 0, 1e9, -1, g);
+    CHECK(has(n, 0, 0) && has(n, 875, 1));
+    // Lanes: round both sides, or capped to the side.
+    n = {note(0, 3), note(10, 7)};
+    shiftLanes(n, 0, 1e9, 1, 4, false);
+    CHECK(has(n, 0, 4) && has(n, 10, 0));
+    n = {note(0, 3), note(10, 7)};
+    shiftLanes(n, 0, 1e9, 1, 4, true);
+    CHECK(has(n, 0, 0) && has(n, 10, 4));
+    // Duplicates: copies steps apart, every note as many, up to maxAdd.
+    n = {note(0, 0), note(125, 1)};
+    CHECK(duplicate(n, 0, 1e9, 3, 2, g, 1000) == 6 && n.size() == 8 && has(n, 750, 0) && has(n, 875, 1) && sorted(n));
+    n = {note(0, 0), note(125, 1)};
+    CHECK(duplicate(n, 0, 1e9, 100, 1, g, 7) == 6);  // 3 copies each fit in 7
+    // Stacked: notes of a lane within the gap go, stacks become one note.
+    n = {note(0, 0), note(0.4, 0), note(5, 0), note(5, 1)};
+    n[3].stack = 9;
+    const Unstacked u = removeStacked(n, 0, 1e9, 1);
+    CHECK(u.removed == 1 && u.flattened == 1 && n.size() == 3 && n[2].stack == 1);
+}
+
+void testRepeat() {
+    Grid g = grid4();
+    std::vector<EdSection> secs(4);
+    secs[0].mustHit = false;
+    secs[0].altAnim = true;
+    Notes n = {note(0, 0), note(500, 5), note(4000, 2)};
+    // Section 0 into sections 1 to 3: what was in section 2 goes.
+    CHECK(repeatSections(n, secs, g, 1, 1, 3, 4, false, -1));
+    CHECK(n.size() == 8 && sorted(n));
+    CHECK(has(n, 2000, 0) && has(n, 4500, 5) && has(n, 6000, 0) && !has(n, 4000, 2));
+    CHECK(!secs[3].mustHit && secs[3].altAnim);
+    // Swapped sides, forced must hit; the copy follows a faster tempo.
+    n = {note(0, 0), note(1000, 1)};
+    secs.assign(4, EdSection{});
+    g.bpm[1] = 240;  // section 1 is twice as fast: its beats are half as long
+    g.start = {0, 2000, 3000, 5000, 7000};
+    CHECK(repeatSections(n, secs, g, 1, 1, 1, 4, true, 1));
+    CHECK(has(n, 2000, 4) && has(n, 2500, 5) && secs[1].mustHit && !secs[1].gf);
+    CHECK(!repeatSections(n, secs, g, 2, 1, 1, 4, false, -1));  // nothing two sections before section 1
+}
+
+void testEcho() {
+    // A section's pattern (four steps), echoed twice at half the length each time.
+    Notes n = {note(0, 0), note(125, 1), note(250, 2), note(375, 3)};
+    EchoOptions o;
+    o.copies = 2;
+    o.ratio = 0.5;
+    CHECK(std::fabs(echoLength(n, 0, 2000, 125, 0) - 500) < 1e-9);  // first to last and the smallest gap
+    const EchoResult r = echo(n, 0, 2000, 125, 1e9, 4, o, 1000);
+    CHECK(r.added == 8 && n.size() == 12 && sorted(n));
+    CHECK(has(n, 500, 0) && has(n, 562.5, 1) && has(n, 750, 0) && has(n, 781.25, 1));
+    CHECK(std::fabs(r.endMs - 875) < 1e-9);
+    // Mirrored lanes, swapped sides; notes there already skipped.
+    n = {note(0, 0), note(125, 1)};
+    n.push_back(note(250, 7));
+    std::sort(n.begin(), n.end(), before);
+    EchoOptions m;
+    m.copies = 1;
+    m.ratio = 1;
+    m.lanes = 1;
+    m.side = 1;
+    m.skipTaken = true;
+    m.lengthSteps = 2;
+    const EchoResult s = echo(n, 0, 200, 125, 1e9, 4, m, 1000);
+    CHECK(s.added == 1 && s.skipped == 1 && has(n, 375, 6));
+    // Too many notes for one click: nothing added.
+    n = {note(0, 0)};
+    EchoOptions big;
+    big.copies = 5000;
+    CHECK(echo(n, 0, 10, 125, 1e9, 4, big, 100).tooMany && n.size() == 1);
+}
+
+void testEventFields() {
+    size_t count = 0;
+    const EventField* f = eventFields("Screen Shake", count);
+    CHECK(f && count == 4);
+    std::string v1 = "1, 0.05", v2;
+    CHECK(fieldText(f[0], v1, v2) == "1" && fieldText(f[1], v1, v2) == "0.05" && fieldText(f[2], v1, v2).empty());
+    setFieldText(f[0], v1, v2, "2.5");
+    setFieldText(f[3], v1, v2, "0.01");
+    CHECK(v1 == "2.5, 0.05" && v2 == ", 0.01");
+    CHECK(durationField("Screen Shake") == &f[0]);
+    CHECK(durationField("Change Scroll Speed") && durationField("Rainbow Eyesore")->kind == FieldKind::EndStep);
+    CHECK(!durationField("Set Property") && eventFields("My Custom Event", count) == nullptr);
+    CHECK(eventFields("Kill Henchmen", count) != nullptr && count == 0);
+    // Choices: labels shown, values written.
+    const EventField* hey = eventFields("Hey!", count);
+    CHECK(fieldChoices(hey[0]).size() == 3 && fieldChoices(hey[0])[0] == "Both" && choiceValue(hey[0], 0).empty());
+    CHECK(choiceIndex(hey[0], "gf") == 2 && choiceIndex(hey[0], "") == 0 && choiceIndex(hey[0], "nobody") == -1);
+    const EventField* tw = eventFields("Tween Camera Zoom", count);
+    CHECK(fieldChoices(tw[2]).size() == easeNames().size() && choiceIndex(tw[2], "sineInOut") >= 0);
+    std::string a = "", b = "";
+    setFieldText(tw[2], a, b, "quadOut");
+    setFieldText(tw[1], a, b, "1.5");
+    CHECK(b == "1.5, quadOut");
+    setFieldText(tw[2], a, b, "");
+    CHECK(b == "1.5");
+    CHECK(hasPosition("Camera Follow Pos") && !hasPosition("Hey!"));
+    CHECK(valuePart("a, b ,c", 1) == "b" && valuePart("a", 3).empty() && valuePart("  x ", -1) == "x");
+}
+
+void testExtras() {
+    Extras x = {{"gameOverChar", "\"bf-dead\""}, {"disableNoteRGB", "false"}, {"offset", "12.5"}, {"event7", "\"Game Over\""}};
+    CHECK(extraText(x, "gameOverChar") == "bf-dead" && extraText(x, "nothing").empty() && extraText(x, "offset") == "12.5");
+    CHECK(!extraBool(x, "disableNoteRGB") && extraNum(x, "offset") == 12.5 && extraNum(x, "event7", 3) == 3);
+    setExtraText(x, "gameOverChar", "pico \"dead\"");
+    CHECK(x[0].second == "\"pico \\\"dead\\\"\"" && extraText(x, "gameOverChar") == "pico \"dead\"");
+    setExtraBool(x, "disableNoteRGB", true);
+    setExtraNum(x, "offset", 0);  // the default: the key goes
+    setExtraText(x, "event7", "");
+    setExtraText(x, "windowName", "Hi");
+    CHECK(x.size() == 3 && extraBool(x, "disableNoteRGB") && extraNum(x, "offset", -1) == -1 && x.back().first == "windowName");
+    // A section's flags, its other keys kept.
+    std::string sec = "\"crossFade\": false, \"typeOfSection\": 0";
+    CHECK(!sectionFlag(sec, "crossFade"));
+    setSectionFlag(sec, "crossFade", true);
+    CHECK(sectionFlag(sec, "crossFade") && sec.find("\"typeOfSection\": 0") != std::string::npos);
+    setSectionFlag(sec, "crossFade", false);
+    CHECK(sec == "\"typeOfSection\": 0");
+    std::string none;
+    setSectionFlag(none, "crossFade", true);
+    CHECK(none == "\"crossFade\": true");
+}
+
+// Issue #102: the lengths custom events' descriptions give, the chart's
+// own choice of them, and when the song's scripts run.
+void testLengths() {
+    // As custom_events/*.txt of JS Engine mods put them.
+    CHECK(describedLength("Tweens HUD zoom addition\n\nValue 1: Zoom Addition\n\nValue 2: Duration\n\nValue 3 (split in value 2): Tween") ==
+          "v2s");
+    CHECK(describedLength("Value 1: How long it takes to fade.\nValue 2: Alpha to fade to.") == "v1s");
+    CHECK(describedLength("jumpscares the player with a flash!\n\nValue 1: duration of the flash\n\nValue 2: Color") == "v1s");
+    CHECK(describedLength("Value 1 - Seconds the apple stays\nValue 2: colour") == "v1s");
+    CHECK(describedLength("v2: duration in steps") == "v2t" && describedLength("Value 2: Length in seconds (steps ignored)") == "v2s");
+    // Not lengths: a type and "a length of that type", the duration on the next line, value 10.
+    CHECK(describedLength("Value 1: Type (step, beat, measure), Length of that type, Intensity\nValue 2: Values to trigger").empty());
+    CHECK(describedLength("Changes the Tweens -\n Value 1:\n   Set 'ease' type OR Set 'ease, duration' type\n Value 2:\n   Set 'duration'").empty());
+    CHECK(describedLength("Value 10: duration").empty() && describedLength("").empty());
+    // The chart's choice, per event name, kept beside the song's other keys.
+    Extras x = {{"offset", "12"}};
+    CHECK(eventLengthCode(x, "Hud Fade").empty());
+    setEventLengthCode(x, "Hud Fade", "v2t");
+    setEventLengthCode(x, "Flash \"Camera\"", "-");
+    setEventLengthCode(x, "Bad", "v3s");  // not a length code: nothing written
+    CHECK(eventLengthCode(x, "Hud Fade") == "v2t" && eventLengthCode(x, "Flash \"Camera\"") == "-" && eventLengthCode(x, "Bad").empty());
+    CHECK(x.size() == 2 && x[0].first == "offset" && x[1].first == "ghEventLengths");
+    setEventLengthCode(x, "Hud Fade", "v1s");
+    CHECK(eventLengthCode(x, "Hud Fade") == "v1s");
+    setEventLengthCode(x, "Hud Fade", "");
+    setEventLengthCode(x, "Flash \"Camera\"", "");
+    CHECK(x.size() == 1 && eventLengthCode(x, "Hud Fade").empty());  // none left: the key goes
+    // When scripts run: those running all song long are not written.
+    std::vector<ScriptWindow> w = {{"intro.lua", 0, 5000.5}, {"drop.hx", 12000, -1}, {"always.lua", 0, -1}};
+    setScriptWindows(x, w);
+    const std::vector<ScriptWindow> r = scriptWindows(x);
+    CHECK(r.size() == 2 && r[0].file == "intro.lua" && r[0].startMs == 0 && r[0].endMs == 5000.5);
+    CHECK(r[1].file == "drop.hx" && r[1].startMs == 12000 && r[1].endMs == -1);
+    Extras bad = {{"ghScriptTimes", "{\"a.lua\": [-50, -3], \"b.lua\": \"x\", \"c.lua\": [100]}"}};
+    const std::vector<ScriptWindow> rb = scriptWindows(bad);
+    CHECK(rb.size() == 2 && rb[0].file == "a.lua" && rb[0].startMs == 0 && rb[0].endMs == -1 && rb[1].file == "c.lua" &&
+          rb[1].startMs == 100 && rb[1].endMs == -1);
+    setScriptWindows(x, {});
+    CHECK(x.size() == 1 && scriptWindows(x).empty());
+}
+
+void testViews() {
+    // NPS: 10 player notes in the first second, a stack of 5 opponent notes.
+    Notes n;
+    for (int i = 0; i < 10; ++i) n.push_back(note(i * 100.0, 4));
+    n.push_back(note(500, 0));
+    n.back().stack = 5;
+    const NpsGraph g = npsGraph(n, 4, 3000, 50);
+    CHECK(g.player.size() == 61 && std::fabs(g.player[19] - 10) < 1e-3 && std::fabs(g.opponent[19] - 5) < 1e-3);
+    CHECK(std::fabs(g.player[60]) < 1e-3 && std::fabs(g.peak - 15) < 1e-3);
+    // Peaks: each bin's lowest and highest sample.
+    const int16_t pcm[] = {0, 0, 1000, -2000, 32767, -32768, 5, 5};  // 4 stereo frames
+    const Peaks p = makePeaks(pcm, 4, 2, 2);
+    CHECK(p.lo.size() == 2 && p.lo[0] == -7 && p.hi[0] == 3 && p.lo[1] == -127 && p.hi[1] == 127);
+}
+
+void testVSlice() {
+    // A chart out to V-Slice and read back: notes (the player's lanes
+    // first), tempo, the sections' camera and the characters.
+    Notes n = {note(0, 0), note(500, 5, 250), note(1000, 7)};
+    n[1].type = 1;
+    std::vector<std::string> types = {"", "Alt Animation"};
+    std::vector<EdSection> secs(2);
+    secs[0].mustHit = false;
+    Grid g;
+    g.start = {0, 2000, 4000};
+    g.bpm = {120, 120};
+    std::vector<psych::ChartEvent> ev(2);
+    ev[0].timeMs = 250, ev[0].name = "Play Animation", ev[0].v1 = "hey", ev[0].v2 = "bf";
+    ev[1].timeMs = 300, ev[1].name = "My Script Event";
+    VSliceSong s;
+    s.title = "Test";
+    s.player = "bf", s.opponent = "dad", s.stage = "stage", s.difficulty = "Hard";
+    s.speed = 2.5;
+    const VSliceOut v = vslice(s, n, types, secs, g, ev);
+    CHECK(v.error.empty() && v.notes == 3 && v.dropped == 1 && v.events == 3);
+    Chart c;
+    std::string err;
+    CHECK(parseChart(v.chart, "hard", c, err, v.metadata));
+    CHECK(c.notes.size() == 3 && c.speed == 2.5 && c.title == "Test" && c.opponent == "dad" && c.stage == "stage");
+    bool ok = false;
+    for (const Note& x : c.notes)
+        if (x.time == 500 && x.side == 1 && x.lane == 1 && x.length == 250) ok = true;
+    CHECK(ok);
+    CHECK(c.focusAt(1) == 0 && c.focusAt(2001) == 1);
+    bool anim = false;
+    for (const psych::ChartEvent& e : c.events) anim = anim || (e.name == "Play Animation" && e.v1 == "hey" && e.v2 == "bf");
+    CHECK(anim);
+    VSliceSong six = s;
+    six.keys = 6;
+    CHECK(!vslice(six, n, types, secs, g, ev).error.empty());
+}
+
+}  // namespace
+
+void runEditorTests() {
+    testSides();
+    testFlipAndJacks();
+    testRandom();
+    testSpamTools();
+    testRepeat();
+    testEcho();
+    testEventFields();
+    testExtras();
+    testLengths();
+    testViews();
+    testVSlice();
+}

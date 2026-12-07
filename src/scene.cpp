@@ -558,6 +558,10 @@ bool Sprite::get(std::string_view f, Value& out) const {
     if (f == "animation.curAnim.frameRate") return num(curAnim() ? curAnim()->fps : 0.0);
     if (f == "animation.curAnim.paused" || f == "animation.paused") { out = paused; return true; }
     if (f == "animation.frameIndex") return num(frame);
+    if (f == "animation.frameName") {  // the frame shown, by its atlas name (Psych's Toggle Trail copies it: issue #74)
+        out = graphic && frame >= 0 && frame < int(graphic->frames.size()) ? graphic->frames[size_t(frame)].name : std::string();
+        return true;
+    }
     if (f == "text") { out = text.text; return true; }
     if (f == "size") return num(text.size);
     if (f == "borderSize") return num(text.borderSize);
@@ -630,6 +634,18 @@ bool Sprite::set(std::string_view f, const Value& v) {
         if (graphic) frame = clampv(int(d), 0, int(graphic->frames.size()) - 1);
         return true;
     }
+    if (f == "animation.frameName") {  // Flixel: that frame of the atlas, the animation stopped
+        const std::string n = toStr(v);
+        if (graphic)
+            for (size_t i = 0; i < graphic->frames.size(); ++i)
+                if (graphic->frames[i].name == n) {
+                    cur = -1;
+                    frame = int(i);
+                    finished = true;
+                    break;
+                }
+        return true;
+    }
     if (f == "text") { text.text = toStr(v); return true; }
     if (f == "size") { text.size = float(d); return true; }
     if (f == "borderSize") { text.borderSize = float(d); return true; }
@@ -674,37 +690,14 @@ void Character::playAnim(const std::string& n, bool force, bool rev, int startFr
 
 void Character::sing(const std::string& anim) {
     holdTimer = 0;
-    if (builtin) {
-        playAnim(anim, true);
-        return;
-    }
-    const Anim* a = curAnim();
-    const double frameSec = 1.0 / std::max(1.0, a ? a->fps : 24.0);
-    const double since = now - lastAnimAt;
-    const bool singing = lastAnim.rfind("sing", 0) == 0 && !specialAnim;
-    if (singing && anim == lastAnim && !finished && since < 2 * frameSec) {
-        pendingSing.clear();  // the same pose: let it play on
-        return;
-    }
-    if (singing && anim != lastAnim && since < frameSec) {
-        pendingSing = anim;  // another direction too soon: after this frame
-        return;
-    }
-    pendingSing.clear();
+    // Every note starts the pose over, as Psych and JS Engine do (issue #92:
+    // spam shows as spam). The same pose twice in one frame is one start.
+    if (!builtin && anim == lastAnim && now == lastAnimAt && !specialAnim) return;
     playAnim(anim, true);
 }
 
 void Character::updateChar(double dt, double stepMs, bool playerHolding) {
     now += dt;
-    if (!pendingSing.empty()) {
-        const Anim* a = curAnim();
-        if (specialAnim || lastAnim.rfind("sing", 0) != 0) pendingSing.clear();  // a script or an event took over
-        else if (now - lastAnimAt >= 1.0 / std::max(1.0, a ? a->fps : 24.0)) {
-            playAnim(pendingSing, true);
-            pendingSing.clear();
-            holdTimer = 0;
-        }
-    }
     const std::string an = builtin ? lastAnim : curAnimName();
     const bool animDone = builtin ? (now - lastAnimAt > 0.4) : finished;
     if (heyTimer > 0) {
@@ -748,6 +741,12 @@ bool Character::get(std::string_view f, Value& out) const {
     if (f == "idleSuffix") { out = idleSuffix; return true; }
     if (f == "singDuration") { out = singDuration; return true; }
     if (f == "curCharacter") { out = name; return true; }
+    if (f == "imageFile") {  // the JSON's image: its atlases, "a,b" for several (issue #74's Toggle Trail loads it)
+        std::string s;
+        for (const std::string& i : def.images) s += (s.empty() ? "" : ",") + i;
+        out = s;
+        return true;
+    }
     if (f == "healthIcon") { out = icon; return true; }
     if (f == "isPlayer") { out = isPlayer; return true; }
     if (f == "hasMissAnimations") { out = hasMiss; return true; }
@@ -836,6 +835,7 @@ bool Strum::get(std::string_view f, Value& out) const {
     if (f == "scale.y") { out = double(scaleY); return true; }
     if (f == "direction") { out = double(direction); return true; }
     if (f == "downScroll") { out = downScroll; return true; }
+    if (f == "texture") { out = texture; return true; }
     return false;
 }
 
@@ -850,6 +850,7 @@ bool Strum::set(std::string_view f, const Value& v) {
     if (f == "scale.y") { scaleY = d; return true; }
     if (f == "direction") { direction = d; return true; }
     if (f == "downScroll") { downScroll = toBool(v); return true; }
+    if (f == "texture") { texture = trim(toStr(v)); return true; }
     return false;
 }
 
@@ -906,6 +907,125 @@ void Scene::addFront(const SpritePtr& s) {
 void Scene::remove(const SpritePtr& s) {
     order.erase(std::remove(order.begin(), order.end(), s), order.end());
     s->inScene = false;
+    if (s->kind == Kind::Character)  // its ghosts go with it
+        ghosts.erase(std::remove_if(ghosts.begin(), ghosts.end(), [&](const Ghost& g) { return g.owner == s.get(); }),
+                     ghosts.end());
+}
+
+// ---------------------------------------------------------------- ghosts --
+
+namespace {
+// What a ghost starts from: the singer's frames, place, flips and scale
+// (and the offset and origin that place its frame as the singer's).
+void ghostFrom(Sprite& g, const Character& c) {
+    g.kind = Kind::Sprite;
+    g.graphic = c.graphic;
+    g.x = c.x;
+    g.y = c.y;
+    g.width = c.width;
+    g.height = c.height;
+    g.frameW = c.frameW;
+    g.frameH = c.frameH;
+    g.offsetX = c.offsetX;
+    g.offsetY = c.offsetY;
+    g.originX = c.originX;
+    g.originY = c.originY;
+    g.scaleX = c.scaleX;
+    g.scaleY = c.scaleY;
+    g.scrollX = c.scrollX;
+    g.scrollY = c.scrollY;
+    g.flipX = c.flipX;
+    g.flipY = c.flipY;
+    g.antialiasing = c.antialiasing;
+    g.cam = c.cam;
+    g.frame = c.frame;
+}
+
+// FlxG.random for the ghosts: xorshift32, 0 <= r < 1.
+float ghostRandom() {
+    static uint32_t st = 0x9E3779B9u;
+    st ^= st << 13;
+    st ^= st >> 17;
+    st ^= st << 5;
+    return float(st >> 8) / float(1u << 24);
+}
+float ghostRange(float lo, float hi) { return lo + (hi - lo) * ghostRandom(); }
+}  // namespace
+
+bool Scene::coin() { return ghostRandom() < 0.5f; }
+
+void Scene::doubleGhost(const Character& c, const std::string& anim, uint32_t tint) {
+    if (!c.graphic) return;
+    const Anim* a = nullptr;
+    for (const Anim& x : c.anims)
+        if (x.name == anim) { a = &x; break; }
+    if (!a) return;
+    Ghost* g = nullptr;
+    for (Ghost& x : ghosts)
+        if (x.group == kGhostDouble && x.owner == &c) { g = &x; break; }
+    if (!g) {
+        ghosts.emplace_back();
+        g = &ghosts.back();
+        g->owner = &c;
+        g->group = kGhostDouble;
+    }
+    ghostFrom(g->spr, c);
+    g->spr.anims.assign(1, *a);
+    g->spr.cur = -1;
+    g->spr.play(a->name, true);
+    g->spr.color = tint & 0xFFFFFF;
+    g->spr.velX = g->spr.velY = 0;
+    g->alpha0 = g->spr.alpha = 0.8f;
+    g->life = 0.75;
+    g->t = 0;
+}
+
+bool Scene::crossFade(const Character& c, uint8_t group, int limit, int mode, bool isDad, uint32_t tint) {
+    const Anim* a = c.curAnim();
+    if (!c.graphic || !a || a->frames.empty()) return false;
+    int n = 0;
+    for (const Ghost& x : ghosts) n += x.group == group;
+    if (n >= limit) return false;
+    Ghost g;
+    g.owner = &c;
+    g.group = group;
+    ghostFrom(g.spr, c);
+    // CrossFade.hx: the singer's animation now as "cur", at 24 fps, from the
+    // frame it shows, once; the singer's offset as it is.
+    Anim cur;
+    cur.name = "cur";
+    cur.frames = a->frames;
+    cur.fps = 24;
+    g.spr.anims.push_back(std::move(cur));
+    g.spr.play("cur", true, false, c.animFrame);
+    g.spr.offsetX = c.offsetX;
+    g.spr.offsetY = c.offsetY;
+    float dx, dy, velo = 12 * 5;
+    switch (mode) {
+        case 1:  // Static
+            dx = 60;
+            dy = -50;
+            velo = 0;
+            break;
+        case 2:  // Eccentric
+            dx = ghostRange(-20, 90);
+            dy = ghostRange(-80, 80);
+            velo = 12 * 8;
+            break;
+        default:  // Mid-Fight Masses
+            dx = ghostRange(0, 60);
+            dy = ghostRange(-50, 50);
+            break;
+    }
+    g.spr.x = c.x + dx;
+    g.spr.y = c.y + dy;
+    const bool most = ghostRandom() < 0.7f;  // FlxG.random.bool(70)
+    g.spr.velX = (isDad ? (most ? -velo : velo) : (most ? velo : -velo));
+    g.spr.color = tint & 0xFFFFFF;
+    g.alpha0 = g.spr.alpha = 0.3f;
+    g.life = 0.35;
+    ghosts.push_back(std::move(g));
+    return true;
 }
 
 int Scene::indexOf(std::string_view name) const {
@@ -1170,6 +1290,19 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
         if (!c) continue;
         c->updateAnim(dt);
         c->updateChar(dt, stepMs, c == bf.get() && playerHolding);
+    }
+    // Ghosts (issue #74): they play on, drift and fade, and go when faded.
+    for (size_t i = 0; i < ghosts.size();) {
+        Ghost& g = ghosts[i];
+        g.t += dt;
+        if (g.t >= g.life) {
+            ghosts.erase(ghosts.begin() + std::ptrdiff_t(i));
+            continue;
+        }
+        g.spr.alpha = g.alpha0 * float(1.0 - g.t / g.life);
+        g.spr.updateAnim(dt);
+        g.spr.updateMotion(dt);
+        ++i;
     }
     camGame.update(dt, frameSeed * 7919u);
     camHud.update(dt, frameSeed * 104729u);

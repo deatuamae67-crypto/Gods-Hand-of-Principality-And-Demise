@@ -7,6 +7,7 @@
 // judgement, input and HUD underneath.
 #pragma once
 
+#include <algorithm>
 #include <deque>
 #include <future>
 #include <map>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "note_renderer.hpp"
+#include "note_splash.hpp"
 #include "app.hpp"
 #include "characters.hpp"
 #include "gfx.hpp"
@@ -39,7 +41,10 @@ public:
     TouchLayout touchLayout() const override;
     bool keepsPictures() const override { return true; }
     bool motionBlurred() const override { return true; }
-    static constexpr int kPauseItems = 4;  // Resume, Restart, Options, Exit to menu
+    // Resume, Restart, Options, [Remove / Keep Note Multipliers,] Exit to menu
+    // (the multipliers' item only for a chart that has them, issue #58).
+    std::vector<std::string> pauseItems(bool psychNames) const;
+    bool noMultipliers() const;  // WR mode, or Note multipliers OFF (issues #58 and #68)
     void openChartEditor();
     void openOptions();
     // The chart editor's preview (PlayRequest::preview): the song's position,
@@ -48,6 +53,15 @@ public:
     bool previewReady() const { return phase_ == Phase::Playing || phase_ == Phase::Ending; }
     bool previewFailed() const { return phase_ == Phase::Error; }
     const std::string& previewError() const { return error_; }
+    // The game camera (Psych's camGame) for the advanced event editor (issue
+    // #87): its scroll and zoom; false for a song without a Psych stage.
+    bool previewCamera(float& scrollX, float& scrollY, float& zoom) const {
+        if (!psych_ || !scene_ || !previewReady()) return false;
+        scrollX = scene_->camGame.scrollX;
+        scrollY = scene_->camGame.scrollY;
+        zoom = scene_->camGame.zoom;
+        return true;
+    }
     // Keys bound to a lane are notes, not volume keys.
     bool keyReserved(int key) const override {
         return key > 0 && key < int(keyLane_.size()) && keyLane_[size_t(key)] >= 0;
@@ -163,6 +177,10 @@ private:
     PsychHudLayout psychHudLayout() const;
     void initHudObjects();
     void updateHudObjects(double dt);
+    // JS Engine's Icon Bounce (issue #65): what a beat does to the icons, and
+    // what each frame does after it (the HUD objects in Psych songs).
+    void bopIcons(int beat);
+    void updateIconBounce(double dt);
     std::string psychScoreLine() const;
     void updateScoreText(bool miss);  // Psych's updateScore: preUpdateScore, the text, onUpdateScore
     void refreshScoreLine();          // the values changed by a script, without the callbacks
@@ -175,17 +193,41 @@ private:
     scene::CharacterPtr makeCharacter(const std::string& name, bool isPlayer, int slot);
     void placeCharacter(scene::Character& c, int slot);
     void loadScripts(bool afterHud);
+    // The song's scripts that run for part of it (the chart's ghScriptTimes,
+    // set on the advanced editor's timeline: issue #102), loaded when the
+    // song reaches their start (onCreate, onCreatePost, the events pushed)
+    // and stopped at their end.
+    struct ScriptSpan {
+        std::string path;
+        double startMs = 0, endMs = -1;
+        bool started = false, stopped = false;
+    };
+    std::vector<ScriptSpan> scriptSpans_;
+    bool spansSeen_ = false;
+    void updateScriptSpans();
     void setScriptGlobals();
     void updateStatGlobals();
     void psychUpdate(double dt);
     void psychDraw();
     void psychNoteHit(const GameEvent& ev, bool opponent);
+    // JS Engine's health drain (issues #59 and #65), from Freeplay's
+    // modifiers or the opponent's character: into cfg_ and the session.
+    void updateDrain();
     void psychMiss(const GameEvent& ev, bool ghost);
     void psychBeat(int b);
     void psychFocus(int side);
     void focusWho(int who);            // camera on 0 bf, 1 dad, 2 gf (Psych moveCamera)
     void moveCameraSection(int sec);   // Psych moveCameraSection
     void psychHoldRefresh();
+    // JS Engine's ghosts (issue #74). doubleGhostHit: a note of a chord makes
+    // the singer take the chord's first pose and its ghost sing this one
+    // (true: it set the singer's pose). crossFadeHit: Cross Fade sections and
+    // notes leave faded copies of their singers.
+    bool doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim);
+    void crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent);
+    int ghostChecks_[2] = {};               // chords looked for this frame, a side (JS Engine: 4 at most)
+    std::vector<uint8_t> crossFadeSections_;  // the chart's sections with crossFade on (JS Engine 2026)
+    int crossFadeTypes_[2] = {-1, -1};        // the "Cross Fade" and "GF Cross Fade" note types (-1: none)
     void handleBuiltinEvent(const psych::ChartEvent& e);
     bool handleSliceEvent(const psych::ChartEvent& e);  // V-Slice and P-Slice camera and scroll events
     void moveCameraFollow(float x, float y, const std::string& ease, double seconds);
@@ -202,6 +244,7 @@ private:
     bool makeExtraCharacter(const std::string& tag, const std::string& name, bool isPlayer, float x, float y) override;
     bool playVideoOnTop(const std::string& tag, const std::string& name, bool loop) override;
     double systemStat(std::string_view what) override;
+    void doTwist() override;
     void discordPresence(const std::string& details, const std::string& state) override {
         scriptDetails_ = details;
         scriptState_ = state;
@@ -218,8 +261,8 @@ private:
     void presence(discord::Activity& a) const override;
     std::string scriptDetails_, scriptState_;  // a script's own Discord status lines
     mutable int64_t presenceEnd_ = 0;  // Discord's "left": kept still while the song runs on time
-    double songEndMs() const {
-        return audioLenMs_ > 0 ? audioLenMs_ : chart_.lengthMs;
+    double songEndMs() const {  // the audio's end, on the chart's clock (Psych 1.0's offset)
+        return audioLenMs_ > 0 ? audioLenMs_ + chart_.songOffsetMs : chart_.lengthMs;
     }
     double shownLengthMs() const { return fakeLenMs_ >= 0 ? fakeLenMs_ : songEndMs(); }
     void startPreview();
@@ -283,6 +326,17 @@ private:
     float gameW_ = gfx::W;  // Flixel's FlxG.width (scripts may narrow the picture)
     std::map<std::string, scene::Value, std::less<>> classVars_;  // openfl/lime window values and friends
     int lastBeat_ = -100000, lastStep_ = -100000, lastSection_ = -100000, lastFocus_ = -1;
+    int lastCount_ = -100000;  // the countdown's beat (to countdownToMs())
+    // The chart time the countdown counts to: the music's start (Psych 1.0's
+    // song offset away), or the chart's own when its music starts after it
+    // (a positive offset): the notes before the music can be played too.
+    double countdownToMs() const { return std::min(chart_.songOffsetMs, 0.0); }
+    bool closeAfterVideo_ = false;  // JS Engine's event7 "Play Video": the game closes after it
+    bool titleSet_ = false;         // the window has the song's name (windowName, a script)
+    bool deadLoop_ = false;         // the game over's loop started
+    bool songKey7();
+    void setWindowTitle(const std::string& title);
+    std::string gameOverName(std::string_view var) const;
     double scriptBpm_ = 0;  // the tempo the scripts were last told (curBpm)
     bool sessionFresh_ = false;  // made in setup, before the scripts: restart() keeps it
     bool creating_ = false;      // the scripts' onCreate/onCreatePost: every note is still to come
@@ -302,6 +356,7 @@ private:
     // direction's own.
     uint32_t confirmColor_[2][kMaxKeys] = {};
     void strumConfirm(int side, int lane);
+    void strumKeepLit(int side, int lane);
     void strumHit(int side, int lane, double noteMs, uint8_t flags);  // a note hit: lit in its colour
     // The preset's colour for a note of this song (notecolor::of; flags: the
     // note's, kFlagGF for Girlfriend's), kOwn with Normal.
@@ -317,6 +372,22 @@ private:
     };
     std::deque<NpsMark> npsWindow_;
     Count nps_, maxNps_, npsOpp_, maxNpsOpp_;  // yours, the opponent's
+    Count maxNpsBoth_;                         // both sides together at most (HaxePixel's showcase)
+    // Options: Showcase mode (issue #69) for this song - the preset
+    // (kShowcase...) and its green screen.
+    int showcase_ = 0;
+    bool greenScreen_ = false;
+    static constexpr Color kShowcaseGreen{0, 128, 0, 255};  // FlxColor.GREEN
+    bool showcaseHides(const char* name) const;  // a HUD object the preset hides
+    std::string showcaseBotText() const;         // JS (V1): the hits and notes per second where BOTPLAY goes
+    void drawShowcase();                         // the preset's own counts, over the HUD
+    void drawShowcaseSides();                    // JS (V2): each side's under its receptors, both in the middle
+    void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes along the top
+    bool showcaseNm(int side) const;             // a side's note multiplier's "NM:" count is shown (issue #89)
+    static std::string totalMultiplierText(const std::string& left, const std::string& right, const char* sep);
+    float boxW_[5] = {};                         // HaxePixel's boxes: the widest each has been this song
+    bool visYield_ = false;                      // HaxePixel's row took the visualizer's place this frame
+    void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
     // rate stays under its target with thousands of notes on screen, halved
@@ -333,6 +404,8 @@ private:
     double gapTooMuch_[6] = {};  // notes on screen with which gap 2^k was too slow
     gfx::Particles fx_;
     int pauseSel_ = 0, deadSel_ = 0;
+    bool chartHasMultipliers_ = false;  // Change Note Multiplier events or compressed spam
+    bool chartNmEvents_ = false;        // Change Note Multiplier events
     float pauseScroll_ = 0;  // the Psych pause menu's items glide to the selection
     double pausedAt_ = 0;
     Music pauseMusic_{};     // Psych's breakfast, fading in while paused
@@ -348,6 +421,103 @@ private:
     // touchscreens each gets a button.
     std::vector<int> scriptKeys_;
     double lastSplash_[kMaxKeys] = {};
+
+    // ---- Psych's note splashes (play_splash.cpp, issue #76)
+    // What scripts gave the notes of a note type on a side (Psych's Note
+    // fields, set on any of its notes): their picture and colours (#79) and
+    // their splash. Unset colours are -1.
+    struct TypeLook {
+        std::string texture;  // the notes' picture in images/ ("" = the note skin)
+        int8_t rgbOn = -1;    // rgbShader.enabled (-1 unset)
+        int32_t rgb[3] = {-1, -1, -1};  // rgbShader.r/g/b, 0xRRGGBB
+        float swap[3] = {0, 0, 0};      // colorSwap.hue/saturation/brightness (Psych 0.6.3)
+        bool swapSet = false;
+        std::string splashTex;          // noteSplashTexture / noteSplashData.texture
+        bool splashOff = false;         // noteSplashDisabled / noteSplashData.disabled
+        float splashSwap[3] = {0, 0, 0};  // noteSplashHue/Sat/Brt (Psych 0.6.3)
+        bool splashSwapSet = false;
+        int32_t splashRgb[3] = {-1, -1, -1};  // noteSplashData.r/g/b
+        float splashA = -1;                   // noteSplashData.a
+        int8_t splashRgbOn = -1;              // noteSplashData.useRGBShader
+        bool splashGlobal = false;            // noteSplashData.useGlobalShader
+    };
+    std::map<uint32_t, TypeLook> typeLooks_;  // (side << 16) | note type
+    TypeLook* typeLook(int side, int type, bool create);
+    const TypeLook* typeLook(int side, int type) const;
+    bool setTypeLook(int side, int type, std::string_view field, const scene::Value& v);
+    bool getTypeLook(int side, int type, std::string_view field, scene::Value& out) const;
+    // How the notes of a note type are drawn (issue #79): their own note skin
+    // (a script's texture, Psych's HURTNOTE_assets, a JS Engine character's
+    // noteskin, the chart's arrowSkin) and colours.
+    struct NoteLook {
+        int skin = -1;                  // PsychUi::extraSkin, -1: the note skin in use
+        bool tmpl = false;              // that skin is a colour template
+        bool own = false;               // drawn in its picture's own colours (rgbShader off, noteskins)
+        int32_t rgb[3] = {-1, -1, -1};  // fixed parts of the note's colours (rgbShader.r/g/b)
+        bool swap = false;              // Psych 0.6.3's colour swap
+        float hsb[3] = {0, 0, 0};
+    };
+    std::vector<NoteLook> noteLooks_;
+    std::vector<int16_t> noteLookOf_[2];  // per side, by note type: index into noteLooks_ (-1: the usual look)
+    int sideSkin_[2] = {-1, -1};          // a side's own skin (its character's noteskin, the chart's arrowSkin)
+    bool sideOwn_[2] = {false, false};    // ... drawn in its own colours (a JS Engine noteskin)
+    int sideLook_[2] = {-1, -1};          // ... its look (for note types without their own)
+    std::string sideSkinKey_[2];
+    uint32_t looksGen_ = 1, looksBuilt_ = 0, looksUiGen_ = 0, looksEpoch_ = 0;
+    int noteRules_ = -1;  // SplashRules for note types' own looks (the note skin's), -1 without the Psych interface
+    std::map<std::string, int, std::less<>> skinOfKey_;  // a texture key -> its PsychUi skin
+    int skinForKey(std::string_view key);
+    void refreshNoteLooks();
+    const NoteLook* noteLookOf(int side, int type) const {
+        if (noteLooks_.empty()) return nullptr;
+        const std::vector<int16_t>& v = noteLookOf_[side & 1];
+        const int i = size_t(type) < v.size() ? v[size_t(type)] : sideLook_[side & 1];
+        return i >= 0 ? &noteLooks_[size_t(i)] : nullptr;
+    }
+    int strumSkin(int side, const scene::Strum& st) { return st.texture.empty() ? sideSkin_[side & 1] : skinForKey(st.texture); }
+    // A splash atlas: its pictures and the animations Psych's rules find in it.
+    struct SplashSheet {
+        std::string key;                 // as Psych names it ("noteSplashes/noteSplashes-electric")
+        std::vector<std::string> files;  // its textures
+        std::vector<psych::AtlasFrame> frames;
+        SplashSkin skin;
+        float originX = 0, originY = 0;  // the sprite's origin: half its first frame
+        bool tmpl = false;               // a colour template (images/noteSplashes/)
+    };
+    // A splash on screen: which animation, since when (song ms), how fast,
+    // and its colours - the picture's own (mode 0), a template's three
+    // (mode 1: p[0..8]) or Psych 0.6.3's colour swap (mode 2: p[0..2]).
+    struct LiveSplash {
+        int sheet = 0;
+        uint16_t lane = 0;
+        uint8_t side = 1, dir = 0, variant = 0, mode = 0;
+        double start = 0;
+        float x = 0, y = 0, k = 1;  // its receptor's centre and size when it came (Psych places it once)
+        float fps = 24, alpha = 0.6f;
+        float p[9] = {};
+    };
+    int splashRules_ = -1;  // a SplashRules, or -1: God's Hand's bursts
+    bool splashReady_ = false;
+    std::string splashDefault_, splashDefKey_;  // Psych's default splash, and with the skin chosen
+    std::vector<SplashSheet> splashSheets_;
+    std::map<std::string, int, std::less<>> splashSheetOf_;  // key -> sheet (-1: not found)
+    std::vector<LiveSplash> splashes_;
+    std::vector<uint32_t> splashOrder_;  // drawSplashes: the splashes by colour
+    uint32_t splashSeed_ = 1;
+    scene::Files splashFiles_;
+    std::unique_ptr<scene::GraphicCache> splashGfx_;
+    Shader splashPalette_{}, splashSwap_{};
+    int splashLoc_[4] = {-1, -1, -1, -1};  // palette r, g, b; swap hsb
+    bool splashShaders_ = false;
+    void setupSplashes();
+    void builtinTypeLooks();
+    int splashSheet(const std::string& key);  // -1 when there is no such atlas
+    // A Psych splash on a receptor for a note of `type` (`hitColour`: the
+    // colour it was drawn in, notecolor::kOwn for its direction's); false
+    // when God's Hand's bursts go instead.
+    bool psychSplash(int side, int lane, int type, uint32_t hitColour);
+    void drawSplashes();
+    void unloadSplashShaders();
     bool finished_ = false, songStarted_ = false, countdownStarted_ = false, endRequested_ = false;
     double songStartAt_ = -1;  // when the song started (Psych's time bar fades in)
     double scoreBopAt_ = -10;  // last note you hit (Psych's score text zoom)
@@ -392,6 +562,21 @@ private:
     std::vector<Sound> oneShots_;
     Texture2D iconTex_[2] = {};
     int iconFrames_[2] = {0, 0};
+    // The icons' scale and turn (0: iconP2, the left one; 1: iconP1) - in
+    // Psych songs the HUD objects', copied in and out - and the tweens a beat
+    // starts on them (FlxTween's: from, to, time, length, ease).
+    struct IconTween {
+        float from = 0, to = 0;
+        double t = 0, dur = 0;
+        const char* ease = "linear";
+        bool on = false;
+    };
+    struct IconPose {
+        float sx = 1, sy = 1, angle = 0;
+        IconTween tsx, tsy, tangle;
+    };
+    IconPose iconPose_[2];
+    double iconResetTime_ = 0;  // Dave and Bambi's and Strident Crisis's way back
     bool hasPsychIcon_[2] = {false, false};
     uint32_t barColor_[2] = {0xFF0000, 0x66FF33};
     bool customBarColors_ = false;
@@ -407,8 +592,10 @@ private:
     bool zoomEventBoost_ = false;  // a zoom event is easing defaultCamZoom: the camera follows it 7x faster
     bool vsliceFocus_ = false;     // the chart moves the camera with V-Slice FocusCamera events
     // JS Engine events
+    // JS Engine's Camera Twist: camTwist, twisted, camTwistIntensity,
+    // camTwistIntensity2, twistAmount and twistShit, which scripts read and set.
     bool camTwist_ = false, twisted_ = false;
-    double twistIntensity_ = 0;
+    double twistIntensity_ = 0, twistIntensity2_ = 3, twistAmount_ = 1, twistShit_ = 1;
     // Dek Engine's "Camera rotate on": the game camera sways, value 2 degrees
     // each way, value 1 how fast (radians a second of song), until "Camera rotate off".
     bool camRotate_ = false;

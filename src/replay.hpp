@@ -26,6 +26,14 @@ struct Replay {
     // offset); older replays have none and were played with these.
     double windows[4] = {45.0, 90.0, 135.0, 166.0};
     double ratingOffset = 0;
+    // JS Engine's More Spammable Inputs and health drain (issue #65), as
+    // played; and practice mode (the drain follows it).
+    bool ezSpam = false, opponentDrain = false, practice = false;
+    double drainLevel = 1.0;
+    // Whether the note multipliers were off (WR mode or the modifier: issues
+    // #58 and #68): 1 off, 0 on; -1 in older replays, which play with the
+    // options of the time.
+    int8_t noMultipliers = -1;
     long long score = 0;
     double acc = 0;
     long long misses = 0;

@@ -84,7 +84,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 |---|---|
 | `callMethod(path, args)` | Psych 0.7: calls a method of an object (`'boyfriend.playAnim'`, {'hey', true}). |
 | `callMethodFromClass(class, method, args)` | Psych 0.7: calls a static method. |
-| `getProperty(path)` | Any value by path: `'boyfriend.x'`, `'camGame.zoom'`, `'iconP1.alpha'`, `'tag.scale.x'`, `'playerStrums.members[0].y'`... |
+| `getProperty(path)` | Any value by path: `'boyfriend.x'`, `'camGame.zoom'`, `'iconP1.alpha'`, `'tag.scale.x'`, `'playerStrums.members[0].y'`, `'boyfriend.imageFile'` (the character's atlas), `'tag.animation.frameName'` (the frame shown, by its atlas name; setting it shows that frame) - what Psych's Toggle Trail event copies... |
 | `getPropertyFromClass(class, field)` | A static field: `ClientPrefs.downScroll`, `Conductor.songPosition`, `flixel.FlxG.camera.zoom`... |
 | `getPropertyFromGroup(group, index, field)` | A field of a member: `notes`, `unspawnNotes`, `playerStrums`, `opponentStrums`, `strumLineNotes`... |
 | `getPropertyFromObject(object, property)` | getProperty('object.property'), as some engines name it. |
@@ -94,7 +94,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `removeVar(name)` | Forgets it. |
 | `setProperty(path, value)` | Changes it (numbers given as text, and true/false, are converted as in Psych). A sprite's `colorTransform.redMultiplier` ... `alphaOffset` too, as Flixel draws them. |
 | `setPropertyFromClass(class, field, value)` | Changes it. |
-| `setPropertyFromGroup(group, index, field, value)` | Changes it. |
+| `setPropertyFromGroup(group, index, field, value)` | Changes it. A table sets several fields at once, as Psych 1.0 allows (`setPropertyFromGroup('unspawnNotes', i, 'noteSplashData', {texture = 'noteSplashes/noteSplashes-electric', r = 0xFF0000})`). A note's look and splash fields (`texture`, `rgbShader.*`, `colorSwap.*`: [Mods: note types' own note skins](Mods.md#note-types-own-note-skins); `noteSplashTexture`, `noteSplashData.*`...: [Mods: note splashes](Mods.md#note-splashes)) are kept for every note of its type on its side, as note type scripts set them. A receptor's `texture` (`playerStrums`, `opponentStrums`, `strumLineNotes`) is its picture. |
 | `setVar(name, value)` | A variable shared by every script (Lua and HScript). |
 | `setX(object, x)` | Moves it (X). |
 | `setY(object, y)` | Moves it (Y). |
@@ -119,8 +119,8 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `noteTweenAlpha(tag, note, value, duration, ease)` | A receptor's alpha (0-3 the opponent's, 4-7 yours). |
 | `noteTweenAngle(tag, note, value, duration, ease)` | A receptor's angle (0-3 the opponent's, 4-7 yours). |
 | `noteTweenDirection(tag, note, value, duration, ease)` | A receptor's direction (0-3 the opponent's, 4-7 yours). |
-| `noteTweenScaleX(tag, note, value, duration, ease)` | A receptor's scale.x (0-3 the opponent's, 4-7 yours). |
-| `noteTweenScaleY(tag, note, value, duration, ease)` | A receptor's scale.y (0-3 the opponent's, 4-7 yours). |
+| `noteTweenScaleX(tag, note, value, duration, ease)` | A receptor's width against its normal size, as JS Engine's: 1 is its own size, 1.2 a fifth bigger (scale.x goes to the value × 0.7). 0-3 the opponent's, 4-7 yours. |
+| `noteTweenScaleY(tag, note, value, duration, ease)` | A receptor's height against its normal size, as `noteTweenScaleX`. |
 | `noteTweenX(tag, note, value, duration, ease)` | A receptor's x (0-3 the opponent's, 4-7 yours). |
 | `noteTweenY(tag, note, value, duration, ease)` | A receptor's y (0-3 the opponent's, 4-7 yours). |
 | `runTimer(tag, time, loops)` | onTimerCompleted(tag, loopsDone, loopsLeft) after time seconds, loops times (0: forever). |
@@ -243,14 +243,14 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `addScore(value)` | Adds to it. |
 | `changeCharacter(type, name)` | Swaps a character. |
 | `changeMania(keys)` | Kade extra keys: the song already plays with all its keys, so it only warns once. |
-| `changeMaxHealth(value)` | Accepted for compatibility; does nothing in God's Hand: the most health stays 2. |
+| `changeMaxHealth(value)` | JS Engine's: the most health there can be (the health bar's top; 2 by default): health past 2 - "over health". The health stays under it. |
 | `endSong()` | Ends the song now. |
 | `exitSong()` | Back to the menus. |
 | `getCharacterX(type)` | Where a character is. |
 | `getCharacterY(type)` | Where a character is. |
-| `getHealth()` | Health (0-2). |
+| `getHealth()` | Health (0 to the most there can be, 2 unless `changeMaxHealth` changed it). |
 | `getHits()` | Hits. |
-| `getMaxHealth()` | The most there can be. |
+| `getMaxHealth()` | The most there can be (2, or what `changeMaxHealth` set; `maxHealth` with `getProperty` / `setProperty` too). |
 | `getMisses()` | Misses. |
 | `getScore()` | The score. |
 | `getScreenHeight()` | The game's height: 720. |

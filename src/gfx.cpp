@@ -33,6 +33,7 @@ void smoothTexture(Texture2D& t) {
 }
 #include "font8x8.inc"
 Font g_title{}, g_ui{}, g_pixel{};
+Font g_pixelSmooth{};  // the same letters smoothed, for sizes under 8 (sharp sampling drops their rows)
 bool g_titleOwned = false, g_uiOwned = false;
 Texture2D g_glow{};
 constexpr Rectangle kGlowSrc{0, 0, 128, 128};  // the glow's part of g_glow
@@ -116,8 +117,9 @@ Font loadFont(const std::string& path, int size, bool& owned) {
 }
 
 // PulseForge's letters (its menus draw with SDL's 8x8 debug text): a picture
-// of the 8x8 glyphs, a pixel apart, drawn sharp at any size.
-Font makePixelFont() {
+// of the 8x8 glyphs, a pixel apart, drawn sharp at any size - or smoothed,
+// for sizes under 8, where sharp sampling skips rows and columns of them.
+Font makePixelFont(bool smooth) {
     const int n = int(sizeof(kFont8x8) / sizeof(kFont8x8[0]));
     constexpr int kCols = 16, kCell = 10;
     const int rows = (n + kCols - 1) / kCols;
@@ -140,7 +142,7 @@ Font makePixelFont() {
     }
     f.texture = LoadTextureFromImage(img);
     UnloadImage(img);
-    SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
+    SetTextureFilter(f.texture, smooth ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
     return f;
 }
 
@@ -153,7 +155,8 @@ float randf(float lo, float hi) { return lo + (hi - lo) * float(std::rand()) / f
 void init(const std::string& baseDir) {
     g_title = loadFont(baseDir + "assets/fonts/LuckiestGuy-Regular.ttf", 112, g_titleOwned);
     g_ui = loadFont(baseDir + "assets/fonts/Rajdhani-Bold.ttf", 72, g_uiOwned);
-    g_pixel = makePixelFont();
+    g_pixel = makePixelFont(false);
+    g_pixelSmooth = makePixelFont(true);
 
     // The soft glow (a white disc fading out, 128 x 128, kGlowSrc) and, at
     // the other end of the same texture, a white square raylib draws its
@@ -189,7 +192,8 @@ void shutdown() {
     if (g_titleOwned) UnloadFont(g_title);
     if (g_uiOwned) UnloadFont(g_ui);
     UnloadFont(g_pixel);
-    g_pixel = Font{};
+    UnloadFont(g_pixelSmooth);
+    g_pixel = g_pixelSmooth = Font{};
     SetShapesTexture(Texture2D{}, Rectangle{});  // back to raylib's own white pixel
     UnloadTexture(g_glow);
     for (auto& t : g_note) UnloadTexture(t);
@@ -414,7 +418,7 @@ Vector2 measure(FontId f, std::string_view s, float size) {
 
 void text(FontId f, std::string_view s, float x, float y, float size, Color c, Align a, float outline, Color oc) {
     const std::string str(i18n::trText(s));
-    const Font& font = fontOf(f);
+    const Font& font = f == FontId::Pixel && size < 7.99f ? g_pixelSmooth : fontOf(f);
     const float spacing = f == FontId::Title ? size * 0.02f : 0.0f;
     float px = x;
     if (a != Align::Left) {

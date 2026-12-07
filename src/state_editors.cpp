@@ -31,6 +31,7 @@
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
+#include "count_charts.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
@@ -467,9 +468,12 @@ struct Status {
 };
 
 // ======================================================= chart converter ==
-// Issue #22: a mod's charts to God's Hand's binary format (.ghc), each one
-// next to its JSON (kept: Psych and the other engines read that). When both
-// are there the game loads the .ghc: a fraction of the size, read faster.
+// Issue #22, then #78: each chart of a mod - in any format the game reads:
+// Psych's JSON, God's Hand's .ghc, .ghb and .ghn, the threadripper engine's
+// .thr, the iutk engine's .bin, R-Slice's .raid - written beside it in the
+// format chosen (F). The file read is the newest of the chart's other
+// formats (the one last saved). When a chart is in several formats the game
+// loads God's Hand's own (.ghn, then .ghc, then .ghb): read the fastest.
 
 class ChartConverterState : public State {
 public:
@@ -498,6 +502,11 @@ public:
             a.change(makeEditorMenu());
             return;
         }
+        if (in.pressed(KEY_F)) {  // the next format to write
+            target() = (target() + 1) % int(std::size(kTargets));
+            sfxPlay(Sfx::Scroll);
+            rows();
+        }
         const int n = int(rows_.size());
         if (n == 0) return;
         if (in.up()) sel_ = (sel_ + n - 1) % n;
@@ -514,68 +523,114 @@ public:
         gfx::beginCanvas();
         drawMenuBackground(a.now, 0x6C8CFF, menuPulse());
         DrawRectangleRec({40, 30, gfx::W - 80, gfx::H - 90}, fade(BLACK, 0.6f));
-        gfx::text(FontId::Ui, "Binary charts (.ghc)   mod: " + modLabel(mod_), 60, 44, 26, kGold);
-        gfx::text(FontId::Ui, "Each chart gets a .ghc beside its JSON (the JSON stays, for Psych). The game loads the .ghc.", 60, 78,
-                  17, fade(kIvory, 0.75f));
+        const Target& t = kTargets[target()];
+        gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
+        gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
+        gfx::text(FontId::Ui, "Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.", 60, 100, 15,
+                  fade(kIvory, 0.65f));
         std::lock_guard<std::mutex> lk(mtx_);
-        if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 130, 22, kIvory);
-        const int visible = 17, first = std::clamp(sel_ - visible / 2, 0, std::max(0, int(rows_.size()) - visible));
+        if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
+        const int visible = 16, first = std::clamp(sel_ - visible / 2, 0, std::max(0, int(rows_.size()) - visible));
         for (int i = first; i < std::min(int(rows_.size()), first + visible); ++i) {
             const Row& r = rows_[size_t(i)];
-            const float y = 116.0f + float(i - first) * 30.0f;
+            const float y = 146.0f + float(i - first) * 30.0f;
             if (i == sel_) DrawRectangleRec({52, y - 3, gfx::W - 104, 28}, fade(kGold, 0.18f));
-            gfx::text(FontId::Ui, r.song + "  " + r.diff, 64, y, 19, i == sel_ ? kGold : kIvory);
-            gfx::text(FontId::Ui, r.json.empty() ? "-" : megabytes(r.jsonBytes), 700, y, 19, fade(kIvory, 0.8f), Align::Right);
-            gfx::text(FontId::Ui, r.ghc.empty() ? "-" : megabytes(r.ghcBytes), 840, y, 19, fade(kIvory, 0.8f), Align::Right);
+            std::string name = r.song + "  " + r.diff;
+            if (name.size() > 48) name = name.substr(0, 46) + "...";
+            gfx::text(FontId::Ui, name, 64, y, 19, i == sel_ ? kGold : kIvory);
+            gfx::text(FontId::Ui, r.from.empty() ? "-" : extOf(r.from) + "  " + megabytes(r.fromBytes), 700, y, 19, fade(kIvory, 0.8f),
+                      Align::Right);
+            gfx::text(FontId::Ui, r.toBytes ? megabytes(r.toBytes) : "-", 840, y, 19, fade(kIvory, 0.8f), Align::Right);
             gfx::text(FontId::Ui, r.note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
         }
-        gfx::text(FontId::Ui, "JSON", 700, 98, 15, fade(kIvory, 0.5f), Align::Right);
-        gfx::text(FontId::Ui, ".ghc", 840, 98, 15, fade(kIvory, 0.5f), Align::Right);
-        hints(running_.load() ? "Converting...   ESC stop" : "UP/DOWN choose   ENTER convert this one   A convert all   ESC back");
+        gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
+        gfx::text(FontId::Ui, t.ext, 840, 126, 15, fade(kIvory, 0.5f), Align::Right);
+        hints(running_.load() ? "Converting...   ESC stop"
+                              : "UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back");
         gfx::endCanvas();
     }
-    TouchLayout touchLayout() const override { return {}; }
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        if (running_.load()) {
+            t.pad = false;
+            t.keys = {{"STOP", KEY_ESCAPE}};
+            return t;
+        }
+        t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}};
+        return t;
+    }
 
 private:
     struct Row {
-        std::string song, diff, json, ghc, note;
-        uint64_t jsonBytes = 0, ghcBytes = 0;
+        std::string song, diff, from, to, note;  // from: the file read; to: the file written
+        uint64_t fromBytes = 0, toBytes = 0;
         bool bad = false;
     };
+    // What the converter writes. Not .thr or .bin: beside a chart the game
+    // would list them as more difficulties (--convert writes them).
+    struct Target {
+        const char* ext;
+        const char* what;
+    };
+    static constexpr Target kTargets[] = {
+        {".ghc", "God's Hand's binary chart: loads fastest."},
+        {".ghb", "God's Hand's bigit chart: the smallest file."},
+        {".ghn", "God's Hand's count chart: notes of any number."},
+        {".json", "Psych's JSON: every engine reads it."},
+    };
+    // Every format the game reads a chart from, in the order a tie is read.
+    static constexpr const char* kSources[] = {".ghc", ".ghb", ".ghn", ".json", ".thr", ".bin", ".raid"};
+    static int& target() {  // the format chosen, kept while the game runs
+        static int t = 0;
+        return t;
+    }
 
     static std::string megabytes(uint64_t b) {
         return b >= 1000000 ? TextFormat("%.1f MB", double(b) / 1e6) : TextFormat("%.1f KB", double(b) / 1e3);
     }
+    static std::string extOf(const std::string& p) {
+        for (const char* e : kSources)
+            if (endsWithI(p, e)) return e;
+        return {};
+    }
 
-    // The mod's charts that are JSON or .ghc files (not FL Studio projects or
-    // the V-Slice ones, which hold several difficulties).
+    // The mod's charts, each once (not FL Studio projects, AutoChart's own,
+    // the V-Slice ones, which hold several difficulties, or a .thr bundle's
+    // other charts).
     void rows() {
         std::lock_guard<std::mutex> lk(mtx_);
         rows_.clear();
+        const std::string to = kTargets[target()].ext;
         std::set<std::string> seen;
         for (const SongEntry& e : app().library.songs()) {
             if (e.builtin || e.autoChart || !e.metaPath.empty()) continue;
             if (!mod_.name.empty() && e.pack != mod_.name) continue;
             for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i) {
                 const std::string& p = e.chartPaths[i];
-                std::string base;
-                if (endsWithI(p, ".json")) base = p.substr(0, p.size() - 5);
-                else if (endsWithI(p, kBinaryChartExt)) base = p.substr(0, p.size() - std::string(kBinaryChartExt).size());
-                else continue;
+                const std::string ext = extOf(p);
+                if (ext.empty()) continue;
+                const std::string base = p.substr(0, p.size() - ext.size());
                 if (!seen.insert(base).second) continue;
                 Row r;
                 r.song = e.title;
                 r.diff = e.diffs[i];
+                r.to = base + to;
+                r.toBytes = fileSize(r.to);
+                // The newest of its other formats: what was saved last.
                 std::error_code ec;
-                if (fs::exists(toPath(base + ".json"), ec)) {
-                    r.json = base + ".json";
-                    r.jsonBytes = fileSize(r.json);
+                fs::file_time_type newest{};
+                for (const char* s : kSources) {
+                    if (s == to) continue;
+                    const fs::path f = toPath(base + s);
+                    if (!fs::is_regular_file(f, ec)) continue;
+                    const fs::file_time_type at = fs::last_write_time(f, ec);
+                    if (!ec && (r.from.empty() || at > newest)) {
+                        r.from = base + s;
+                        newest = at;
+                    }
                 }
-                if (fs::exists(toPath(base + kBinaryChartExt), ec)) {
-                    r.ghc = base + kBinaryChartExt;
-                    r.ghcBytes = fileSize(r.ghc);
-                }
-                if (r.json.empty()) r.note = "only the .ghc";
+                if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
+                else r.fromBytes = fileSize(r.from);
                 rows_.push_back(std::move(r));
             }
         }
@@ -589,28 +644,30 @@ private:
         worker_ = std::thread([this, which] {
             for (size_t i : which) {
                 if (stop_.load()) break;
-                std::string json;
+                std::string from, to;
                 {
                     std::lock_guard<std::mutex> lk(mtx_);
-                    if (i >= rows_.size() || rows_[i].json.empty()) continue;
-                    json = rows_[i].json;
+                    if (i >= rows_.size() || rows_[i].from.empty()) continue;
+                    from = rows_[i].from;
+                    to = rows_[i].to;
                     rows_[i].note = "converting...";
                     rows_[i].bad = false;
                 }
-                const std::string ghc = json.substr(0, json.size() - 5) + kBinaryChartExt;
-                ConvertStats st;
+                ChartConvertInfo info;
                 std::string err;
-                const bool ok = convertChartToBinary(json, ghc, err, &st);
+                const bool ok = convertChart(from, to, err, &info);
                 std::lock_guard<std::mutex> lk(mtx_);
                 Row& r = rows_[i];
                 r.bad = !ok;
-                if (ok) {
-                    r.ghc = ghc;
-                    r.ghcBytes = st.outBytes;
-                    r.note = TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(st.inBytes) / double(std::max<uint64_t>(1, st.outBytes)), st.seconds);
-                } else {
+                if (!ok) {
                     r.note = err;
+                    continue;
                 }
+                r.toBytes = info.outBytes;
+                r.note = info.outBytes < r.fromBytes
+                             ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),
+                                          info.seconds)
+                             : TextFormat(i18n::trf("%s notes, %.2f s"), info.notes.grouped().c_str(), info.seconds);
             }
             running_ = false;
         });

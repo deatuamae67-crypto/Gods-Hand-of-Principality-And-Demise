@@ -17,6 +17,7 @@
 #include "common.hpp"
 #include "gfx.hpp"
 #include "json.hpp"
+#include "note_splash.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
 
@@ -42,6 +43,39 @@ Texture2D loadTex(const std::string& path) {
 void unloadTex(Texture2D& t) {
     if (t.id && IsWindowReady()) UnloadTexture(t);
     t = Texture2D{};
+}
+
+// A note skin's picture, and whether it is a colour template (issue #79):
+// its four arrows ("purple0000"...) looked at before it goes to the GPU.
+Texture2D loadSkinTexture(const std::string& png, const std::vector<psych::AtlasFrame>& frames, bool& tmpl) {
+    tmpl = false;
+    Image img = LoadImage(png.c_str());
+    if (!img.data) return Texture2D{};
+    static const char* const kHeads[4] = {"purple", "blue", "green", "red"};
+    int rect[4][4] = {};
+    for (int d = 0; d < 4; ++d) {
+        const std::string pre = kHeads[d];
+        long best = -1;
+        for (const psych::AtlasFrame& a : frames) {
+            if (a.name.size() <= pre.size() || a.name.compare(0, pre.size(), pre) != 0) continue;
+            const std::string rest = a.name.substr(pre.size());
+            if (!std::all_of(rest.begin(), rest.end(), [](char c) { return std::isdigit((unsigned char)c); }) || rest.size() > 9) continue;
+            const long n = std::atol(rest.c_str());
+            if (best >= 0 && n >= best) continue;
+            best = n;
+            rect[d][0] = int(a.x);
+            rect[d][1] = int(a.y);
+            rect[d][2] = int(a.w);
+            rect[d][3] = int(a.h);
+        }
+    }
+    if (img.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    if (img.format == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+        tmpl = noteSkinIsTemplate(measureNoteHeads(static_cast<const uint8_t*>(img.data), img.width, img.height, rect), png);
+    Texture2D t = LoadTextureFromImage(img);
+    UnloadImage(img);
+    if (t.id) SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
+    return t;
 }
 
 // Psych 0.7's healthBar.png and timeBar.png are frames with a see-through
@@ -112,6 +146,36 @@ void main() {
     GH_FRAG = vec4(min(c.r * col + vec3(c.g) + c.b * 0.3 * col, vec3(1.0)), c.a * fragColor.a) * colDiffuse;
 }
 )GLSL";
+// Psych 0.6.3's ColorSwap: the hue turned, the saturation added to, the
+// brightness multiplied by 1 + b (note types' colorSwap, issue #79).
+const char* kSwapBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 hsb;
+vec3 rgb2hsv(vec3 c) {
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    float e = 1.0e-10;
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+    vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+void main() {
+    vec4 c = GH_TEX(texture0, fragTexCoord);
+    vec3 h = rgb2hsv(c.rgb);
+    h.x = h.x + hsb.x;
+    h.y = clamp(h.y + hsb.y, 0.0, 1.0);
+    h.z = h.z * (1.0 + hsb.z);
+    GH_FRAG = vec4(min(hsv2rgb(h), vec3(1.0)), c.a) * colDiffuse * fragColor;
+}
+)GLSL";
 const char* kDirs[4] = {"left", "down", "up", "right"};
 const char* kArrows[4] = {"arrowLEFT", "arrowDOWN", "arrowUP", "arrowRIGHT"};
 
@@ -135,6 +199,8 @@ void PsychUi::setSmooth(bool smooth) {
         if (t.id) SetTextureFilter(t, filter);
     for (Texture2D& t : count_)
         if (t.id) SetTextureFilter(t, filter);
+    for (ExtraSkin& s : extra_)
+        if (s.tex.id) SetTextureFilter(s.tex, filter);
 }
 
 // The engine copy's folders PsychUi::load() looks in, wherever the player
@@ -332,8 +398,10 @@ bool PsychUi::loadNotes(const scene::Files& f) {
     if (!notePng.empty()) {
         std::string xml;
         psych::Atlas atlas;
+        bool tmpl = false;
         if (scene::readFile(notePng.substr(0, notePng.size() - 4) + ".xml", xml) && atlas.parseSparrow(xml)) {
-            notes_ = loadTex(notePng);
+            notes_ = loadSkinTexture(notePng, atlas.frames, tmpl);
+            if (notes_.id) notePath_ = notePng;
             for (const psych::AtlasFrame& a : atlas.frames) {
                 Frame fr;
                 fr.src = {a.x, a.y, a.w, a.h};
@@ -345,8 +413,9 @@ bool PsychUi::loadNotes(const scene::Files& f) {
                 atlas_.push_back({a.name, fr});
             }
         }
-        // Skins in noteSkins/ (Psych 0.7, JS Engine) are colour templates.
-        template_ = notePng.find("oteskins/") != std::string::npos || notePng.find("oteSkins/") != std::string::npos;
+        // Skins in noteSkins/ (Psych 0.7, JS Engine) are colour templates -
+        // unless their arrows have colours of their own (JS Engine's Classic).
+        template_ = tmpl;
         if (template_) {
             paletteShader_ = gfx::loadFragmentShader(kPaletteBody);
             locR_ = GetShaderLocation(paletteShader_, "r");
@@ -355,19 +424,120 @@ bool PsychUi::loadNotes(const scene::Files& f) {
             tintShader_ = gfx::loadFragmentShader(kTintBody);
             if (!paletteShader_.id || !tintShader_.id) template_ = false;
         }
-        for (int d = 0; d < 4; ++d) {
-            DirFrames& df = dirFrames_[d];
-            df.note = frames(kColors[d]);
-            df.idle = frames(kArrows[d]);
-            df.confirm = frames(std::string(kDirs[d]) + " confirm");
-            df.press = frames(std::string(kDirs[d]) + " press");
-            df.piece = frames(std::string(kColors[d]) + " hold piece");
-            df.end = frames(std::string(kColors[d]) + " hold end");
-            if (df.end.empty() && d == 0) df.end = frames("pruple end hold");  // the original game's spelling
-        }
+        findDirFrames(atlas_, dirFrames_);
     }
     return notes_.id != 0;
 }
+
+void PsychUi::findDirFrames(const AtlasList& atlas, DirFrames out[4]) {
+    for (int d = 0; d < 4; ++d) {
+        DirFrames& df = out[d];
+        df.note = frames(atlas, kColors[d]);
+        df.idle = frames(atlas, kArrows[d]);
+        df.confirm = frames(atlas, std::string(kDirs[d]) + " confirm");
+        df.press = frames(atlas, std::string(kDirs[d]) + " press");
+        df.piece = frames(atlas, std::string(kColors[d]) + " hold piece");
+        df.end = frames(atlas, std::string(kColors[d]) + " hold end");
+        if (df.end.empty() && d == 0) df.end = frames(atlas, "pruple end hold");  // the original game's spelling
+    }
+}
+
+// ----------------------------------------------- other skins (issue #79) --
+
+int PsychUi::extraSkin(const std::string& png) {
+    if (png.empty() || png == notePath_) return -1;
+    for (size_t i = 0; i < extra_.size(); ++i)
+        if (extra_[i].path == png) return extra_[i].tex.id ? int(i) : -1;
+    ExtraSkin s;
+    s.path = png;
+    std::string xml;
+    psych::Atlas atlas;
+    if (scene::readFile(png.substr(0, png.size() - 4) + ".xml", xml) && atlas.parseSparrow(xml)) {
+        s.tex = loadSkinTexture(png, atlas.frames, s.tmpl);
+        if (s.tex.id && !smooth_) SetTextureFilter(s.tex, TEXTURE_FILTER_POINT);
+        AtlasList list;
+        list.reserve(atlas.frames.size());
+        for (const psych::AtlasFrame& a : atlas.frames) {
+            Frame fr;
+            fr.src = {a.x, a.y, a.w, a.h};
+            fr.fx = a.fx;
+            fr.fy = a.fy;
+            fr.fw = a.fw > 0 ? a.fw : a.w;
+            fr.fh = a.fh > 0 ? a.fh : a.h;
+            fr.rotated = a.rotated;
+            list.push_back({a.name, fr});
+        }
+        findDirFrames(list, s.dirs);
+        bool any = false;  // not a note skin: no arrow or receptor in it
+        for (const DirFrames& d : s.dirs) any = any || !d.note.empty() || !d.idle.empty();
+        if (!any) unloadTex(s.tex);
+    }
+    extra_.push_back(std::move(s));  // a missing one too: not looked for again
+    return extra_.back().tex.id ? int(extra_.size()) - 1 : -1;
+}
+
+void PsychUi::clearExtraSkins() {
+    for (ExtraSkin& s : extra_) unloadTex(s.tex);
+    extra_.clear();
+    ++extraEpoch_;
+}
+
+bool PsychUi::skinTemplate(int skin) const {
+    if (skin < 0) return active_ && template_;
+    return size_t(skin) < extra_.size() && extra_[size_t(skin)].tmpl;
+}
+
+bool PsychUi::hasPiece(int skin, int dir, int what) const {
+    const DirFrames* d = dirsOf(skin, dir);
+    if (!d) return false;
+    if (what == 0) return !d->note.empty();
+    if (what == 1) return !d->idle.empty();
+    return !d->piece.empty() && !d->end.empty() && !d->note.empty();
+}
+
+const PsychUi::DirFrames* PsychUi::dirsOf(int skin, int dir) const {
+    if (dir < 0 || dir > 3) return nullptr;
+    if (skin < 0) return active_ && notes_.id ? &dirFrames_[dir] : nullptr;
+    if (size_t(skin) >= extra_.size() || !extra_[size_t(skin)].tex.id) return nullptr;
+    return &extra_[size_t(skin)].dirs[dir];
+}
+
+float PsychUi::refWidth(int dir, float own, bool receptor) const {
+    if (active_ && notes_.id && dir >= 0 && dir < 4) {
+        const std::vector<Frame>& v = receptor ? dirFrames_[dir].idle : dirFrames_[dir].note;
+        if (!v.empty()) return std::max(1.0f, v[0].fw);
+    }
+    return std::max(1.0f, own);
+}
+
+bool PsychUi::loadExtraShaders() const {
+    if (extraShaders_) return colourShader_.id != 0;
+    extraShaders_ = true;
+    colourShader_ = gfx::loadFragmentShader(kPaletteBody);
+    swapShader_ = gfx::loadFragmentShader(kSwapBody);
+    const char* names[3] = {"r", "g", "b"};
+    for (int k = 0; k < 3; ++k) colourLoc_[k] = colourShader_.id ? GetShaderLocation(colourShader_, names[k]) : -1;
+    swapLoc_ = swapShader_.id ? GetShaderLocation(swapShader_, "hsb") : -1;
+    return colourShader_.id != 0;
+}
+
+void PsychUi::beginColours(const uint32_t c[3]) const {
+    if (!loadExtraShaders()) return;
+    BeginShaderMode(colourShader_);
+    for (int k = 0; k < 3; ++k) {
+        const float v[3] = {float((c[k] >> 16) & 255) / 255.0f, float((c[k] >> 8) & 255) / 255.0f, float(c[k] & 255) / 255.0f};
+        if (colourLoc_[k] >= 0) SetShaderValue(colourShader_, colourLoc_[k], v, SHADER_UNIFORM_VEC3);
+    }
+}
+
+void PsychUi::beginSwap(const float hsb[3]) const {
+    loadExtraShaders();
+    if (!swapShader_.id) return;
+    BeginShaderMode(swapShader_);
+    if (swapLoc_ >= 0) SetShaderValue(swapShader_, swapLoc_, hsb, SHADER_UNIFORM_VEC3);
+}
+
+void PsychUi::endColours() const { EndShaderMode(); }
 
 void PsychUi::unloadNotes() {
     ++generation_;
@@ -377,6 +547,7 @@ void PsychUi::unloadNotes() {
         *sh = Shader{};
     }
     template_ = false;
+    notePath_.clear();
     atlas_.clear();
     for (DirFrames& df : dirFrames_) df = DirFrames{};
 }
@@ -394,6 +565,12 @@ bool PsychUi::changeNoteSkin(const std::string& skin) {
 
 void PsychUi::unload() {
     unloadNotes();
+    clearExtraSkins();
+    for (Shader* sh : {&colourShader_, &swapShader_}) {
+        if (sh->id && sh->id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(*sh);
+        *sh = Shader{};
+    }
+    extraShaders_ = false;
     for (Texture2D& t : ratings_) unloadTex(t);
     for (Texture2D& t : nums_) unloadTex(t);
     for (Texture2D& t : count_) unloadTex(t);
@@ -421,9 +598,9 @@ void PsychUi::applySounds() const {
 }
 
 // Frames named exactly prefix + number, in order ("purple0000"...).
-std::vector<PsychUi::Frame> PsychUi::frames(const std::string& prefix) const {
+std::vector<PsychUi::Frame> PsychUi::frames(const AtlasList& atlas, const std::string& prefix) {
     std::vector<std::pair<int, Frame>> found;
-    for (const auto& [name, fr] : atlas_) {
+    for (const auto& [name, fr] : atlas) {
         if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) continue;
         const std::string rest = name.substr(prefix.size());
         if (!std::all_of(rest.begin(), rest.end(), [](char c) { return std::isdigit((unsigned char)c); })) continue;
@@ -435,14 +612,15 @@ std::vector<PsychUi::Frame> PsychUi::frames(const std::string& prefix) const {
     return out;
 }
 
-Color PsychUi::tintOf(float alpha, uint32_t rgb) const {
-    if (rgb > 0xFFFFFFu || !template_) return gfx::fade(WHITE, alpha);
+Color PsychUi::tintOf(float alpha, uint32_t rgb, bool tmpl) const {
+    if (rgb > 0xFFFFFFu || !tmpl) return gfx::fade(WHITE, alpha);
     return Color{(unsigned char)(rgb >> 16), (unsigned char)(rgb >> 8), (unsigned char)rgb,
                  (unsigned char)std::lround(255.0f * std::clamp(alpha, 0.0f, 1.0f))};
 }
 
-bool PsychUi::drawFrame(const Frame& f, Vector2 c, float scale, float alpha, float angle, bool flipY, uint32_t rgb) const {
-    if (!notes_.id) return false;
+bool PsychUi::drawFrame(const Texture2D& tex, bool tmpl, const Frame& f, Vector2 c, float scale, float alpha, float angle,
+                        bool flipY, uint32_t rgb) const {
+    if (!tex.id) return false;
     // The untrimmed frame is centred on c; the stored part sits inside it.
     const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
     const float ox = (-f.fx + w * 0.5f - f.fw * 0.5f) * scale, oy = (-f.fy + h * 0.5f - f.fh * 0.5f) * scale;
@@ -450,13 +628,13 @@ bool PsychUi::drawFrame(const Frame& f, Vector2 c, float scale, float alpha, flo
     const Vector2 center{c.x + ox * std::cos(rad) - oy * std::sin(rad), c.y + ox * std::sin(rad) + oy * std::cos(rad)};
     Rectangle src = f.src;
     if (flipY) src.height = -src.height;
-    const Color tint = tintOf(alpha, rgb);
+    const Color tint = tintOf(alpha, rgb, tmpl);
     if (f.rotated) {
         const Rectangle dst{center.x, center.y, f.src.width * scale, f.src.height * scale};
-        DrawTexturePro(notes_, src, dst, {dst.width * 0.5f, dst.height * 0.5f}, angle - 90.0f, tint);
+        DrawTexturePro(tex, src, dst, {dst.width * 0.5f, dst.height * 0.5f}, angle - 90.0f, tint);
     } else {
         const Rectangle dst{center.x, center.y, w * scale, h * scale};
-        DrawTexturePro(notes_, src, dst, {dst.width * 0.5f, dst.height * 0.5f}, angle, tint);
+        DrawTexturePro(tex, src, dst, {dst.width * 0.5f, dst.height * 0.5f}, angle, tint);
     }
     return true;
 }
@@ -480,20 +658,19 @@ void PsychUi::endDir() const {
     if (active_ && template_) EndShaderMode();
 }
 
-bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb) const {
-    if (!active_ || dir < 0 || dir > 3) return false;
-    const std::vector<Frame>& fr = dirFrames_[dir].note;
-    if (fr.empty()) return false;
-    return drawFrame(fr[0], c, size / std::max(1.0f, fr[0].fw), alpha, angle, false, rgb);
+bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb, int skin) const {
+    const DirFrames* df = dirsOf(skin, dir);
+    if (!df || df->note.empty()) return false;
+    const Frame& f = df->note[0];
+    return drawFrame(texOf(skin), tmplOf(skin), f, c, size / refWidth(dir, f.fw, false), alpha, angle, false, rgb);
 }
 
-Vector2 PsychUi::noteExtent(int dir, float size) const {
-    if (!active_ || dir < 0 || dir > 3) return {0, 0};
-    const std::vector<Frame>& fr = dirFrames_[dir].note;
-    if (fr.empty()) return {0, 0};
+Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
+    const DirFrames* df = dirsOf(skin, dir);
+    if (!df || df->note.empty()) return {0, 0};
     // As drawFrame places it: the stored part, moved by its trim offsets.
-    const Frame& f = fr[0];
-    const float scale = size / std::max(1.0f, f.fw);
+    const Frame& f = df->note[0];
+    const float scale = size / refWidth(dir, f.fw, false);
     const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
     const float ox = (-f.fx + w * 0.5f - f.fw * 0.5f) * scale, oy = (-f.fy + h * 0.5f - f.fh * 0.5f) * scale;
     return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
@@ -504,47 +681,61 @@ double PsychUi::confirmSeconds(int dir) const {
     return double(dirFrames_[dir].confirm.size()) / 24.0;
 }
 
-bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb) const {
-    if (!active_ || dir < 0 || dir > 3) return false;
-    const DirFrames& df = dirFrames_[dir];
-    if (df.idle.empty()) return false;
-    const float scale = size / std::max(1.0f, df.idle[0].fw);
+bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb, int skin) const {
+    const DirFrames* dfp = dirsOf(skin, dir);
+    if (!dfp || dfp->idle.empty()) return false;
+    const DirFrames& df = *dfp;
+    const Texture2D& tex = texOf(skin);
+    const bool tmpl = tmplOf(skin);
+    const float scale = size / refWidth(dir, df.idle[0].fw, true);
     if (state == 2) {  // as Psych: 24 frames a second from the hit, then the last one held
         const std::vector<Frame>& hit = df.confirm;
         if (!hit.empty())
-            return drawFrame(hit[size_t(std::clamp(int(std::max(0.0, t) * 24.0), 0, int(hit.size()) - 1))], c, scale, alpha, angle,
-                             false, rgb);
+            return drawFrame(tex, tmpl, hit[size_t(std::clamp(int(std::max(0.0, t) * 24.0), 0, int(hit.size()) - 1))], c, scale, alpha,
+                             angle, false, rgb);
     } else if (state == 1) {
-        if (!df.press.empty()) return drawFrame(df.press[0], c, scale, alpha, angle, false, rgb);
+        if (!df.press.empty()) return drawFrame(tex, tmpl, df.press[0], c, scale, alpha, angle, false, rgb);
     }
-    return drawFrame(df.idle[0], c, scale, alpha, angle);
+    return drawFrame(tex, tmpl, df.idle[0], c, scale, alpha, angle);
 }
 
-bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb) const {
-    if (!active_ || dir < 0 || dir > 3 || y0 == y1) return false;
-    const std::vector<Frame>& piece = dirFrames_[dir].piece;
-    const std::vector<Frame>& end = dirFrames_[dir].end;
-    const std::vector<Frame>& noteFr = dirFrames_[dir].note;
+bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb, bool cap, int skin) const {
+    const DirFrames* df = dirsOf(skin, dir);
+    if (!df || y0 == y1) return false;
+    const std::vector<Frame>& piece = df->piece;
+    const std::vector<Frame>& end = df->end;
+    const std::vector<Frame>& noteFr = df->note;
     if (piece.empty() || end.empty() || noteFr.empty()) return false;
-    const float scale = (width / 0.3f) / std::max(1.0f, noteFr[0].fw);  // callers pass 0.3 x the note size
+    const Texture2D& tex = texOf(skin);  // this skin's picture
+    const float scale = (width / 0.3f) / refWidth(dir, noteFr[0].fw, false);  // callers pass 0.3 x the note size
     const Frame& p = piece[0];
     const Frame& e = end[0];
     const float pw = p.src.width * scale, eh = e.src.height * scale;
     const bool down = y1 > y0;
     const float len = std::fabs(y1 - y0);
     const float capStart = down ? y1 - std::min(eh, len) : y1 + std::min(eh, len);
-    const Color tint = tintOf(alpha * 0.6f, rgb);
+    const Color tint = tintOf(alpha * holdAlpha, rgb, tmplOf(skin));
+    if (!cap) {
+        // A piece of a hold: the body alone, from the middle of the piece's
+        // picture (its top and bottom rows, filtered with the atlas around
+        // them, would show a seam between pieces).
+        Rectangle mid = p.src;
+        mid.y += mid.height * 0.25f;
+        mid.height *= 0.5f;
+        if (len > 0.5f) DrawTexturePro(tex, mid, {x - pw * 0.5f, std::min(y0, y1), pw, len}, {0, 0}, 0, tint);
+        return true;
+    }
     // Body: the piece stretched from the note to the cap.
     const float bodyLen = std::max(0.0f, len - eh);
     if (bodyLen > 0.5f) {
         const float top = down ? y0 : capStart;
-        DrawTexturePro(notes_, p.src, {x - pw * 0.5f, top, pw, bodyLen}, {0, 0}, 0, tint);
+        DrawTexturePro(tex, p.src, {x - pw * 0.5f, top, pw, bodyLen}, {0, 0}, 0, tint);
     }
     // Cap (flipped when the notes come from below).
     Rectangle src = e.src;
     if (!down) src.height = -src.height;
     const float ch = std::min(eh, len);
-    DrawTexturePro(notes_, src, {x - e.src.width * scale * 0.5f, down ? capStart : y1, e.src.width * scale, ch}, {0, 0}, 0, tint);
+    DrawTexturePro(tex, src, {x - e.src.width * scale * 0.5f, down ? capStart : y1, e.src.width * scale, ch}, {0, 0}, 0, tint);
     return true;
 }
 

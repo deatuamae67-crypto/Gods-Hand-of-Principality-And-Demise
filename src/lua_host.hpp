@@ -99,6 +99,9 @@ public:
     // Psych's changeDiscordPresence: the Discord status's two lines while the song plays.
     virtual void discordPresence(const std::string& details, const std::string& state) {}
     virtual std::string cpuTempSource() { return ""; }
+    // JS Engine's PlayState.doTwist(): both cameras tilt by camTwistIntensity,
+    // the other way each time, and ease back.
+    virtual void doTwist() {}
 };
 
 class ScriptHost {
@@ -117,6 +120,11 @@ public:
     bool loadString(const std::string& name, const std::string& code, bool callCreate = true);
     bool isLoaded(const std::string& path) const;
     size_t count() const;
+    // One script (Lua or HScript, by the path it was loaded from): fn called
+    // on it alone, or its callbacks stopped for good, as its own close()
+    // (a song script whose time on the chart is over, issue #102).
+    void callIn(const std::string& path, const char* fn, const std::vector<scene::Value>& args = {});
+    void close(const std::string& path);
 
     // Calls fn on every running script. Returns the last value that was not
     // Function_Continue (empty string when none), e.g. kStop.

@@ -11,6 +11,7 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
+#include "note_splash.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -80,6 +81,7 @@ public:
         langIndex_ = 0;
         for (size_t k = 0; k < i18n::languages().size(); ++k)
             if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
+        findSplashSkins();
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -87,6 +89,8 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
+            {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
+             "hits all of them, not only the first. Off in WR mode.", &s.ezSpam},
             {Row::Number, "Rating offset", "How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset).",
              nullptr, &s.ratingOffset, -30, 30, 1},
             {Row::Number, "Sick! hit window", "The time you have for the best rating (SICK!), either side of the note.", nullptr,
@@ -105,11 +109,24 @@ public:
             {Row::Bool, "Show timing (ms)", "Shows how early or late each hit was.", &s.showTimings},
             {Row::Bool, "Opponent notes", "OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.", &s.opponentNotes},
             {Row::Bool, "Opponent strums", "Light up the opponent's receptors when they sing.", &s.opponentStrums},
+            {Row::Bool, "Player strums", "Light up your receptors when you hit a note, as JS Engine's Light Player Strums.",
+             &s.playerStrums},
+            {Row::Bool, "Botplay strums", "Light up your receptors when the bot hits a note, as JS Engine's Light Botplay Strums.",
+             &s.botStrums},
             {Row::Choice, "Strum light up style", "How receptors light up when the opponent or the bot hits a note, as JS "
              "Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows "
              "only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.", nullptr,
              nullptr, 0, 0, 0, &s.strumLitStyle, {0, 1}, {"BPM-Based", "Full-Anim"}},
+            {Row::Choice, "Sustain animation", "How the singer and the receptor move while a note is held. Every step: the pose "
+             "and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: "
+             "they play once and stay until the note ends, as JS Engine.", nullptr, nullptr, 0, 0, 0, &s.sustainAnim, {0, 1},
+             {"Every step", "Once"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
+            {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
+             "the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
+             "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
+             "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
+             {0, 1, 2, 3}, {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -137,6 +154,19 @@ public:
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
+            {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
+             "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
+             &s.doubleGhost},
+            {Row::Bool, "  Ghost camera zoom", "With Double note ghosts and Camera zoom on beat: the camera bumps in a little with "
+             "each ghost, as in JS Engine.", &s.doubleGhostZoom},
+            {Row::Choice, "CrossFade mode", "Charts' Cross Fade sections and notes (JS Engine): each hit leaves a faded copy of "
+             "the singer. Mid-Fight Masses: a little to the side, drifting off; Static: in one place; Eccentric: further and "
+             "faster; Off: none.", nullptr, nullptr, 0, 0, 0, &s.crossFadeMode, {0, 1, 2, 3},
+             {"Mid-Fight Masses", "Static", "Eccentric", "Off"}},
+            {Row::Choice, "  Your CrossFade limit", "How many CrossFade copies of your singer can show at once (JS Engine's BF "
+             "CrossFade Limit).", nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitBf, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+            {Row::Choice, "  Opponent CrossFade limit", "How many CrossFade copies of the opponent, and of GF, can show at once.",
+             nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitOpp, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
             {Row::Bool, "Shaders", "Mod shaders and screen effects. OFF is faster on weak devices.", &s.shaders},
             {Row::Bool, "Anti-aliasing", "Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).",
              &s.antialiasing},
@@ -161,21 +191,37 @@ public:
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
             {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
              &s.renderedNotes},
+            {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
+             &s.noteTotals},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
              "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).", &s.psychMenus},
             {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
-             "with the menu music of your PulseForge copy) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
+             "with PulseForge's menu music) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
              {"PulseForge", "God's Hand"}},
-            {Row::Action, "  PulseForge music...", "In PulseForge's style the menus play the tracks of your PulseForge copy "
-             "(its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder "
-             "beside the game is found by itself. Without one, God's Hand's own music plays."},
+            {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
+             "page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.",
+             &s.pulseForgeDownload},
             {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
              {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
             {Row::Number, "Health bar opacity", "The health bar and the icons.", nullptr, &s.healthBarAlpha, 0, 1, 0.1f},
+            {Row::Choice, "Icon bounce", "How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is "
+             "Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine "
+             "and Strident Crisis turn them too).", nullptr, nullptr, 0, 0, 0, &s.iconBounce, {0, 1, 2, 3, 4, 5, 6, 7},
+             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
+            {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
+             "notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits "
+             "and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; "
+             "JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes "
+             "per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the "
+             "watermark: fades and HUD zooms leave it be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 3, 5, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version"}},
+            {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
+             "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
+             "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
             {Row::Bool, "Watermark", "\"God's Hand Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
@@ -205,19 +251,27 @@ public:
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
-                                          "and Psych Engine show it). The game's Discord application id goes in the settings file "
-                                          "(discordAppId) until it is built in.",
+                                          "and Psych Engine show it).",
              &s.discord},
-            {Row::Bool, "WR mode", "For world-record runs: charts with note multipliers (Change Note Multiplier events) or compressed "
-                                   "spam (a note worth more than one, which iutk .bin, .raid, .ghn, .ghc and .ghb can hold) do not "
-                                   "play; every other chart, in any format, does. WR shows by the watermark.",
+            {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
+                                   "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
+                                   "shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},
+            {Row::Choice, "  Note splash skin", "Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) "
+             "pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.",
+             nullptr, nullptr, 0, 0, 0, &splashSkinIdx_, splashSkinChoices(), splashSkins_},
             {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
              "pictures of your Psych copy and of every installed mod."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
+            {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
+             "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
+            {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "
+             "Psych's, not those of Note colors... - and no note color preset.", &s.noteColorsOn},
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
@@ -243,8 +297,11 @@ public:
              "else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.", nullptr, nullptr, 0, 0, 0,
              &s.renderEncoder, {7, 0, 1, 2, 3, 4, 5, 6},
              {"Auto", "H.264 (x264)", "H.265 (x265)", "VP9 (WebM)", "H.264 NVIDIA", "H.265 NVIDIA", "H.264 AMD", "H.264 Intel"}},
-            {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more.", nullptr, nullptr, 0,
-             0, 0, &s.renderBitrate, {5, 10, 20, 40, 80}, {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps"}},
+            {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every "
+             "frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and "
+             "YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.",
+             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 0},
+             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "Lossless"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
             {Row::Header, "AUDIO", ""},
             {Row::Number, "Master volume", "", nullptr, &s.masterVol, 0, 1, 0.05f},
@@ -277,13 +334,6 @@ public:
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
-            if (r.label == "  PulseForge music...") {
-                r.action = [this] { chooseForgeFolder(); };
-                r.value = [] {
-                    const size_t n = app().forgeTracks.size();
-                    return n == 0 ? std::string(i18n::tr("none")) : std::string(TextFormat(i18n::trf(n == 1 ? "%d track" : "%d tracks"), int(n)));
-                };
-            }
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Note skin...") {
@@ -336,8 +386,7 @@ public:
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
             if (dropped.count > 0 && DirectoryExists(dropped.paths[0])) {
-                if (rows_[size_t(sel_)].label == "  PulseForge music...") setForgeFolder(dropped.paths[0]);
-                else setFolder(dropped.paths[0]);
+                setFolder(dropped.paths[0]);
             }
             UnloadDroppedFiles(dropped);
         }
@@ -399,6 +448,7 @@ public:
                     if (r.label == "VSync") platform::setVsync(a.settings.vsync);
                     if (r.b == &a.settings.antialiasing) psychUi().setSmooth(a.settings.antialiasing);  // the loaded pictures too
                     if (r.label == "Psych Engine interface") a.applyPsychUi();  // the best copy found among the mods
+                    if (r.b == &a.settings.noteColorsOn) a.applyNotePalette();
                     if (r.label == "  Psych menus") a.chooseMenuMusic();
                     changed = true;
                     changedAt_[size_t(sel_)] = a.now;  // Psych's checkbox animates
@@ -435,11 +485,14 @@ public:
                 break;
             default: break;
         }
-        if (changed && r.label == "Menu style") a.chooseMenuMusic();  // PulseForge's music, or what plays without it
+        // PulseForge's music, or what plays without it (fetched once turned on: issue #64).
+        if (changed && (r.label == "Menu style" || r.label == "  Download PulseForge music")) a.chooseMenuMusic();
         if (changed) {
             sfxPlay(Sfx::Scroll);
             const auto& langs = i18n::languages();
             a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
+            a.settings.splashSkin = splashSkinIdx_ <= 0 || size_t(splashSkinIdx_) >= splashSkins_.size() ? std::string()
+                                                                                                        : splashSkins_[size_t(splashSkinIdx_)];
             a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
@@ -738,33 +791,6 @@ private:
             a.psychReport = "No folder chosen (you can also drop the folder on this window)";
         }
     }
-    // PulseForge's menu music: the copy chosen (desktop), or the folders
-    // looked in again (Android and iOS: pulseforge/ in the game's files,
-    // which the Files app reaches on iOS; neither picks a folder).
-    void chooseForgeFolder() {
-        App& a = app();
-        gOptionsSubScreen = false;
-        if (platform::kMobile) {
-            a.findForgeMusic();
-            a.chooseMenuMusic();
-            a.notify(a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +
-                                                 platform::displayPath(platform::dataDir() + "pulseforge/")
-                                           : TextFormat(i18n::trf("%d tracks"), int(a.forgeTracks.size())),
-                     8.0);
-            return;
-        }
-        const std::string path = platform::pickFolder("Choose your PulseForge folder");
-        if (!path.empty()) setForgeFolder(path);
-    }
-    void setForgeFolder(const std::string& path) {
-        App& a = app();
-        a.settings.pulseForgeFolder = path;
-        a.findForgeMusic();
-        if (a.forgeTracks.empty()) a.notify("No menu music in that folder (PulseForge keeps it in assets/menu)", 6.0);
-        a.chooseMenuMusic();
-        a.saveSettings();
-        sfxPlay(Sfx::Confirm);
-    }
     void setFolder(const std::string& path) {
         App& a = app();
         a.settings.psychFolder = path;
@@ -800,6 +826,34 @@ private:
     int sel_ = 1, slot_ = 0;
     // Options > Language: 0 Auto, then i18n::languages() in order.
     int langIndex_ = 0;
+    // Psych 0.7.3's splash skins found (Options > Note splash skin): "Psych", then each one's name.
+    std::vector<std::string> splashSkins_;
+    int splashSkinIdx_ = 0;
+    void findSplashSkins() {
+        App& a = app();
+        std::vector<std::string> roots = psychUi().roots();
+        if (!a.psychFolderInUse.empty()) {
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""}) roots.push_back(base + sub);
+        }
+        for (const std::string& r : a.library.allAssetRoots()) roots.push_back(r);
+        splashSkins_ = {"Psych"};
+        for (std::string& n : splashSkinNames(roots)) splashSkins_.push_back(std::move(n));
+        const std::string& cur = a.settings.splashSkin;
+        splashSkinIdx_ = 0;
+        for (size_t k = 1; k < splashSkins_.size(); ++k)
+            if (equalsI(splashSkins_[k], cur)) splashSkinIdx_ = int(k);
+        if (!cur.empty() && splashSkinIdx_ == 0) {  // chosen before, not found now: kept
+            splashSkins_.push_back(cur);
+            splashSkinIdx_ = int(splashSkins_.size() - 1);
+        }
+    }
+    std::vector<int> splashSkinChoices() const {
+        std::vector<int> v(splashSkins_.size());
+        for (size_t k = 0; k < v.size(); ++k) v[k] = int(k);
+        return v;
+    }
     static std::vector<int> langChoices() {
         std::vector<int> v;
         for (size_t k = 0; k <= i18n::languages().size(); ++k) v.push_back(int(k));
@@ -1135,6 +1189,7 @@ public:
         const Settings& s = app().settings;
         for (int d = 0; d < 4; ++d)
             for (int k = 0; k < 3; ++k) hsv_[d][k] = toHsv(s.noteColors[d][k]);
+        psychUi().setPalette(s.noteColors);  // the colours being set, even with Enable note colors off
     }
     void update(double) override {
         App& a = app();
@@ -1142,6 +1197,7 @@ public:
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             a.saveSettings();
+            a.applyNotePalette();
             sfxPlay(Sfx::Cancel);
             a.change(makeOptions());
             return;
@@ -1345,6 +1401,7 @@ public:
     }
     void draw() override {
         App& a = app();
+        psychUi().holdAlpha = a.settings.holdsOpaque ? 1.0f : 0.6f;
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
         const bool forge = pf::on();

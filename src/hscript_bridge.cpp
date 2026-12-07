@@ -951,6 +951,7 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             return Value();
         }
         if (m == "startCountdown") { ip.game.startCountdown(); return Value(true); }
+        if (m == "doTwist") { ip.game.doTwist(); return Value(); }  // JS Engine (HSB SYSTEM's fadeEvents.lua)
         if (m == "endSong") { ip.game.endSong(); return Value(true); }
         if (m == "moveCamera") { sc.focusOn(arg(a, 0).truthy() ? 1 : 0); return Value(); }
         if (m == "getProperty") return sceneProp(ip, arg(a, 0).str());

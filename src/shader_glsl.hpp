@@ -4,7 +4,8 @@
 // Psych Engine / Flixel shaders are OpenFL fragment shaders in GLSL ES 1.0
 // style ("#pragma header", bitmap, openfl_TextureCoordv, flixel_texture2D,
 // gl_FragColor). translateShader() turns one into a GLSL 330 fragment shader
-// (GLSL ES 100 for OpenGL ES 2, on Android; GLSL 120 for OpenGL 2.1, the
+// (GLSL ES 300 on Android when the device has OpenGL ES 3, GLSL ES 100
+// otherwise and when that fails; GLSL 120 for OpenGL 2.1, the
 // Windows Vista/7 build for older graphics cards) that runs with raylib's
 // default vertex shader.
 //
@@ -22,7 +23,7 @@
 
 namespace gh {
 
-enum class Glsl { Core330, Es100, Legacy120 };
+enum class Glsl { Core330, Es100, Es300, Legacy120 };
 
 // GLSL ES 1.0 has no initial values for uniforms ("uniform float speed = 2.0;"):
 // the translation drops them and lists them here, for the game to set once
@@ -33,7 +34,17 @@ struct UniformDefault {
     bool isInt = false;
 };
 
-std::string translateShader(std::string_view openflFragment, Glsl target, std::vector<UniformDefault>* defaults = nullptr);
+// explicitTypes: for GLSL ES, write out the int-to-float conversions desktop
+// compilers make by themselves (explicitConversions below).
+std::string translateShader(std::string_view openflFragment, Glsl target, std::vector<UniformDefault>* defaults = nullptr,
+                            bool explicitTypes = true);
+
+// Desktop GLSL turns ints into floats where a float is wanted ("float a = 1;",
+// "uv * 2", "pow(x, 2)"); GLSL ES does not. Writes those conversions out
+// (2.0, float(i), vec2(...)) where the types are known; a shader it cannot
+// read comes back as it was. es100: GLSL ES 1.0 (no int min/max/abs/clamp,
+// no 1.0f). In glsl_types.cpp.
+std::string explicitConversions(std::string_view glsl, bool es100);
 inline std::string translateShader(std::string_view openflFragment, bool gles = false) {
     return translateShader(openflFragment, gles ? Glsl::Es100 : Glsl::Core330);
 }

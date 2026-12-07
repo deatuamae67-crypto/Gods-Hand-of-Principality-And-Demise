@@ -41,6 +41,23 @@ uniform vec4 colDiffuse;
 #define gh_sampleLod(s, uv, lod) texture2D(s, uv)
 )GLSL";
 
+// OpenGL ES 3 (nearly every Android device since 2013, and the contexts
+// their drivers give for ES 2): GLSL ES 3.00 has what shaders written on
+// desktops use and GLSL ES 1.0 lacks (issues #60, #72): bit operations,
+// integer min/max/abs/clamp, round, trunc, uint, array constructors,
+// loops of any form, inverse...
+constexpr const char* kPreludeEs3 = R"GLSL(#version 300 es
+precision highp float;
+precision highp int;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+out vec4 gh_FragColor;
+#define gh_sample texture
+#define gh_sampleLod textureLod
+)GLSL";
+
 // OpenGL 2.1 (older graphics cards): GLSL 1.20, which is also what OpenFL
 // compiles these shaders as on desktops. It has no precision qualifiers.
 // The DirectX 10 cards of those years (GeForce 8, Radeon HD 2000 on) add
@@ -461,8 +478,8 @@ std::string fixMainWithParameters(std::string body) {
 
 }  // namespace
 
-std::string translateShader(std::string_view src, Glsl target, std::vector<UniformDefault>* defaults) {
-    const bool gles = target == Glsl::Es100;
+std::string translateShader(std::string_view src, Glsl target, std::vector<UniformDefault>* defaults, bool explicitTypes) {
+    const bool gles = target == Glsl::Es100 || target == Glsl::Es300;  // no uniform or global initial values
     // Line pass: drop directives and declarations the prelude provides.
     std::string body;
     size_t p = 0;
@@ -551,10 +568,14 @@ std::string translateShader(std::string_view src, Glsl target, std::vector<Unifo
     };
     if (uses("iResolution") && !declaresName(body, "iResolution")) extra += "#define iResolution vec3(openfl_TextureSize, 0.0)\n";
     if (uses("iTime") && !declaresName(body, "iTime")) extra += "uniform float iTime;\n";
-    if (target != Glsl::Core330 && uses("inverse") && !declaresName(body, "inverse") && !definesFunction(body, "inverse"))
+    if ((target == Glsl::Es100 || target == Glsl::Legacy120) && uses("inverse") && !declaresName(body, "inverse") && !definesFunction(body, "inverse"))
         extra += kInverse;
     if (!extra.empty()) extra += "#line 1\n";
-    const char* prelude = gles ? kPreludeEs : target == Glsl::Legacy120 ? kPreludeGl120 : kPrelude;
+    if (gles && explicitTypes) body = explicitConversions(body, target == Glsl::Es100);
+    const char* prelude = target == Glsl::Es100       ? kPreludeEs
+                           : target == Glsl::Es300     ? kPreludeEs3
+                           : target == Glsl::Legacy120 ? kPreludeGl120
+                                                       : kPrelude;
     return std::string(prelude) + kCommon + extra + body;
 }
 
