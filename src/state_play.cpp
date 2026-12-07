@@ -2035,8 +2035,9 @@ std::string PlayState::showcaseBotText() const {
 // downscroll too - the left character's notes per second against its most,
 // its hits, all hits, the right character's hits and its notes per second
 // against its most - in pixel letters, grouped with dots; the note
-// multipliers in smaller boxes under the hits. Centred, or after (under)
-// the FPS counter while it is on the window there (a recorded video has none).
+// multipliers in boxes under the hits, as wide as them. Centred, or after
+// the FPS counter while it is on the window there (a recorded video has
+// none); always along the top, all smaller when the counts are too wide.
 // The green screen: JS Engine's hit counts on the left in vcr.ttf 42, from
 // the middle of the screen down (not with AMZ: the notes alone).
 void PlayState::drawShowcase() {
@@ -2143,7 +2144,7 @@ void PlayState::drawShowcaseSides() {
         {fmtThousands(session_.opponentHits), fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), "NM: " + fmtThousands(mult[0])},
         {fmtThousands(session_.judged()), fmtThousands(nps_) + "/" + fmtThousands(maxNps_), "NM: " + fmtThousands(mult[1])},
         {fmtThousands(session_.opponentHits + session_.judged()), fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_),
-         "NM: " + fmtThousands(Count(uint64_t(mult[0])) + Count(uint64_t(mult[1])))}};
+         "NM: " + totalMultiplierText(fmtThousands(mult[playerLeft_ ? 1 : 0]), fmtThousands(mult[playerLeft_ ? 0 : 1]), "/")}};
     const int n = nm ? 3 : 2;
     const int first = nm && s.downscroll ? 1 : 0;  // the hits' line in the block: NM goes first in downscroll
     if (nm && s.downscroll)
@@ -2188,13 +2189,15 @@ void PlayState::drawShowcaseSides() {
     for (int i = 0; i < n; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
 }
 
-// HaxePixel's Version's boxes (issues #85 and #88), along the top of the
-// screen in downscroll too: the left character's notes per second / its
+// HaxePixel's Version's boxes (issues #85, #88 and #90), along the top of
+// the screen in downscroll too: the left character's notes per second / its
 // most, its hits, all hits, the right character's hits, its notes per
-// second / its most; the note multipliers (issue #89) under the hits.
-// A box keeps the widest it has been this song, so the row never jitters
-// as the counts change; it is centred between the FPS counter and the
-// visualizer, which steps aside when the row needs its place.
+// second / its most; the note multipliers (issue #89) under the hits, each
+// as wide as the box over it. A box keeps the widest it has been this song,
+// so the row never jitters as the counts change; it is centred between the
+// FPS counter and the visualizer, which steps aside when the row needs its
+// place. The row never leaves the top: counts too wide for the room make it
+// smaller instead.
 void PlayState::drawShowcaseBoxes() {
     auto dots = [](const Count& c) { return c.shown(80, '.'); };
     const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
@@ -2203,26 +2206,33 @@ void PlayState::drawShowcaseBoxes() {
     const Count* most[2] = {&maxNpsOpp_, &maxNps_};
     const std::string box[5] = {dots(*nps[L]) + " / " + dots(*most[L]), dots(hits[L]), dots(hits[0] + hits[1]), dots(hits[R]),
                                 dots(*nps[R]) + " / " + dots(*most[R])};
+    std::string nmText[5];  // under the left side's hits, all hits and the right side's
+    if (showcaseNm()) {
+        const std::string m[2] = {dots(Count(uint64_t(session_.noteMultiplier(0)))), dots(Count(uint64_t(session_.noteMultiplier(1))))};
+        nmText[1] = "NM: " + m[L];
+        nmText[2] = "NM: " + totalMultiplierText(m[L], m[R], " / ");
+        nmText[3] = "NM: " + m[R];
+    }
     constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
     constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};
-    const bool nm = showcaseNm();
-    float tw[5], row = -kGap;
+    const bool nm = !nmText[2].empty();
+    float tw[5], nw[5] = {}, need[5], row = -kGap, tight = -kGap;
     for (int i = 0; i < 5; ++i) {
         tw[i] = gfx::measure(FontId::Pixel, box[i], kText).x;
-        boxW_[i] = std::max(boxW_[i], tw[i] + 2 * kPadX);
+        if (!nmText[i].empty()) nw[i] = gfx::measure(FontId::Pixel, nmText[i], kText).x;
+        need[i] = std::max(tw[i], nw[i]) + 2 * kPadX;
+        boxW_[i] = std::max(boxW_[i], need[i]);
         row += boxW_[i] + kGap;
+        tight += need[i] + kGap;
     }
     const float rowH = nm ? kH + kNmGap + kNmH : kH;
     // The room along the top: after the FPS counter on the window (in this
     // picture's units) when it is up there, before the visualizer.
-    float lo = kMargin, hi = gfx::W - kMargin, top = kMargin, under = 0;
+    float lo = kMargin, hi = gfx::W - kMargin;
     if (const Rectangle fr = app().fpsPanelRect(); fr.width > 0 && fr.height > 0) {
         const Vector2 o = gfx::canvasOrigin();
         const float k = 1.0f / std::max(0.01f, gfx::canvasScale());
-        if ((fr.y - o.y) * k < top + rowH) {
-            lo = std::max(lo, (fr.x + fr.width - o.x) * k + kGap);
-            under = (fr.y + fr.height - o.y) * k + 4;
-        }
+        if ((fr.y - o.y) * k < kMargin + rowH) lo = std::max(lo, (fr.x + fr.width - o.x) * k + kGap);
     }
     const Settings& s = app().settings;
     visYield_ = false;
@@ -2231,27 +2241,32 @@ void PlayState::drawShowcaseBoxes() {
         if (row <= vx - lo) hi = std::min(hi, vx);
         else visYield_ = true;  // too wide for the room beside it: the visualizer steps aside
     }
-    float x = clampv((gfx::W - row) * 0.5f, lo, std::max(lo, hi - row));
-    if (row > hi - lo && under > 0) {  // too wide even so: under the FPS counter, across the screen
-        top = std::max(top, under);
-        x = std::max(kMargin, (gfx::W - row) * 0.5f);
+    // Wider than the room even so: the boxes only as wide as their counts
+    // now, then all of it smaller, in the same place (issue #90).
+    if (row > hi - lo) {
+        std::copy(std::begin(need), std::end(need), std::begin(boxW_));
+        row = tight;
     }
-    float nmRight = -1e9f;  // the last multiplier box's right edge: they never overlap
+    const float k = row > hi - lo ? std::max(0.25f, (hi - lo) / row) : 1.0f;
+    const float text = kText * k, h = kH * k, nmY = kMargin + (kH + kNmGap) * k, nmH = kNmH * k;
+    float x = clampv((gfx::W - row * k) * 0.5f, lo, std::max(lo, hi - row * k));
     for (int i = 0; i < 5; ++i) {
-        const float w = boxW_[i];
-        DrawRectangleRounded({x, top, w, kH}, 0.2f, 4, kBox);
-        gfx::text(FontId::Pixel, box[i], x + (w - tw[i]) * 0.5f, top + (kH - kText) * 0.5f, kText, kInk, Align::Left);
-        if (nm && i >= 1 && i <= 3) {  // under the hits: the left side's, both sides' together, the right side's
-            const long long m0 = session_.noteMultiplier(0), m1 = session_.noteMultiplier(1);
-            const std::string t = "NM: " + dots(i == 2 ? Count(uint64_t(m0)) + Count(uint64_t(m1)) : Count(uint64_t(i == 1 ? (L ? m1 : m0) : (R ? m1 : m0))));
-            const float ntw = gfx::measure(FontId::Pixel, t, kText).x, nw = ntw + 2 * kPadX;
-            const float bx = std::max(x + (w - nw) * 0.5f, nmRight + kNmGap);
-            DrawRectangleRounded({bx, top + kH + kNmGap, nw, kNmH}, 0.2f, 4, kBox);
-            gfx::text(FontId::Pixel, t, bx + kPadX, top + kH + kNmGap + (kNmH - kText) * 0.5f, kText, kInk, Align::Left);
-            nmRight = bx + nw;
+        const float w = boxW_[i] * k;
+        DrawRectangleRounded({x, kMargin, w, h}, 0.2f, 4, kBox);
+        gfx::text(FontId::Pixel, box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text, kInk, Align::Left);
+        if (!nmText[i].empty()) {
+            DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
+            gfx::text(FontId::Pixel, nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text, kInk, Align::Left);
         }
-        x += w + kGap;
+        x += w + kGap * k;
     }
+}
+
+// The note multiplier of all hits together (issue #90): the one both sides
+// count each hit with, or the left side's and the right side's when they
+// differ - never the two added up.
+std::string PlayState::totalMultiplierText(const std::string& left, const std::string& right, const char* sep) {
+    return left == right ? left : left + sep + right;
 }
 
 namespace {

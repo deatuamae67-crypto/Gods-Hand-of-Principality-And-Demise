@@ -207,8 +207,8 @@ public:
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
              "notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits "
              "and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; "
-             "HaxePixel's Version a row of boxes in the top-left corner (misses / combo, your hits, all hits, the opponent's, notes "
-             "per second). Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             "HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right "
+             "side's hits, its notes per second). Scores are not saved.", nullptr, nullptr, 0, 0, 0,
              &s.showcase, {0, 1, 2, 3, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
