@@ -612,6 +612,10 @@ static void testDiscord() {
     CHECK(f.size() == 10 && f[0] == 1 && f[4] == 2 && f.substr(8) == "{}");
     CHECK(jsonString("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"" && jsonString(std::string(300, 'x')).size() == 129);
     CHECK(jsonString("\xC3\xA9\xC3\xA9", 3) == "\"\xC3\xA9\"");  // never half a character
+    // Issue #81: an application id as the Developer Portal gives it (pasted in Options).
+    CHECK(validAppId("1314159265358979323") && validAppId("12345678901234567") && validAppId("12345678901234567890"));
+    CHECK(!validAppId("") && !validAppId("1234567890123456") && !validAppId("123456789012345678901") &&
+          !validAppId("13141592653589793a3") && !validAppId(" 1314159265358979323") && !validAppId("https://discord.com/x"));
     Activity a;
     a.details = "Demise [Hard]";
     a.state = "Score 1,234";

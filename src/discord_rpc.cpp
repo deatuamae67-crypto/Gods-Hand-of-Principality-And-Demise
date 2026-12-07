@@ -331,4 +331,11 @@ void stop() {
 
 bool connected() { return g_connected; }
 
+bool validAppId(const std::string& id) {
+    if (id.size() < 17 || id.size() > 20) return false;
+    for (const char c : id)
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
 }  // namespace gh::discord

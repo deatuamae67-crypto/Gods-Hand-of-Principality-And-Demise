@@ -105,7 +105,8 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | Audio visualizer | Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health. | on / off |
 | Score text zoom on hit | The score line grows a little on each note you hit, as in Psych. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
-| Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in. | on / off |
+| Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). It needs the game's application on Discord: see Discord application id below. | on / off |
+| Discord application id... | Discord shows a game's status only through its application on Discord's Developer Portal (discord.com/developers/applications): copy that application's Application ID, then press this to paste it (it is kept in the settings file as `discordAppId`). Until one is built into the game, the status shows nothing without it. | the id, or none |
 | WR mode | For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events (from the chart or a script) do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |

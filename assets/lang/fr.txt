@@ -124,7 +124,7 @@ The score line grows a little on each note you hit, as in Psych.	La ligne de sco
 Botplay text	Texte du Botplay
 BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY) à l'écran pendant que le jeu joue tout seul.
 Discord status	Statut Discord
-What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). The game's Discord application id goes in the settings file (discordAppId) until it is built in.	Ce à quoi tu joues, sur ton profil Discord, pendant que Discord tourne sur cet ordinateur (comme PulseForge et Psych Engine l'affichent). L'id de l'application Discord du jeu va dans le fichier de réglages (discordAppId) jusqu'à ce qu'il soit intégré.
+What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it). It needs the game's application on Discord: see Discord application id below.	Ce à quoi tu joues, sur ton profil Discord, pendant que Discord tourne sur cet ordinateur (comme PulseForge et Psych Engine l'affichent). Il faut l'application du jeu sur Discord : voir l'id de l'application Discord plus bas.
 WR mode	Mode WR
 For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Pour les records du monde : chaque chart se joue comme s'il n'avait ni multiplicateurs de notes ni spam compressé - les événements Change Note Multiplier ne font rien, et une note qui vaut plus d'une (comme celles du .bin d'iutk, du .raid et des anciens .ghn, .ghc et .ghb) compte une fois - et les Entrées plus spammables sont désactivées. WR s'affiche près du filigrane.
 Combo stacking	Empiler le combo
@@ -800,3 +800,8 @@ In PulseForge's style the menus play PulseForge's menu tracks in a random order:
 With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Sans copie de PulseForge : les pistes des menus de PulseForge sont téléchargées depuis sa page GitHub dans le dossier de données du jeu, une fois (environ 46 Mo). DÉSACTIVÉ : la musique de God's Hand joue à la place.
 fetching %d of %d	téléchargement %d sur %d
 Fetching PulseForge's music: %d of %d tracks	Téléchargement de la musique de PulseForge : %d pistes sur %d
+  Discord application id...	  Id de l'application Discord...
+Discord shows a game's status only through its application on Discord's Developer Portal (discord.com/developers/applications): copy that application's Application ID, then press this to paste it. Until one is built into the game, the status shows nothing without it.	Discord n'affiche le statut d'un jeu qu'à travers son application sur le Developer Portal de Discord (discord.com/developers/applications) : copie l'Application ID de cette application, puis appuie ici pour la coller. Tant qu'aucune n'est intégrée au jeu, le statut n'affiche rien sans elle.
+Copy the Application ID from Discord's Developer Portal first (a number of 17 to 20 digits)	Copie d'abord l'Application ID depuis le Developer Portal de Discord (un nombre de 17 à 20 chiffres)
+Discord application id set	Id de l'application Discord enregistré
+built in	intégré

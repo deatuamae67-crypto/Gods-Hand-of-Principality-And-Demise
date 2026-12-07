@@ -30,6 +30,10 @@ struct Activity {
     }
 };
 
+// An application id as Discord's Developer Portal gives it: a number of 17
+// to 20 digits (issue #81: pasted in Options until one is built in).
+bool validAppId(const std::string& id);
+
 // Starts (or restarts with another id) the presence; an empty id stops it.
 void start(const std::string& appId);
 void set(const Activity& a);  // the latest wins

@@ -245,9 +245,12 @@ public:
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
-                                          "and Psych Engine show it). The game's Discord application id goes in the settings file "
-                                          "(discordAppId) until it is built in.",
+                                          "and Psych Engine show it). It needs the game's application on Discord: see Discord "
+                                          "application id below.",
              &s.discord},
+            {Row::Action, "  Discord application id...", "Discord shows a game's status only through its application on Discord's "
+             "Developer Portal (discord.com/developers/applications): copy that application's Application ID, then press this to "
+             "paste it. Until one is built into the game, the status shows nothing without it."},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
                                    "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
                                    "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
@@ -331,6 +334,27 @@ public:
                         return std::string(TextFormat(i18n::trf("fetching %d of %d"), a.forgeFetch.ready(), a.forgeFetch.total()));
                     const size_t n = a.forgeTracks.size();
                     return n == 0 ? std::string(i18n::tr("none")) : std::string(TextFormat(i18n::trf(n == 1 ? "%d track" : "%d tracks"), int(n)));
+                };
+            }
+            if (r.label == "  Discord application id...") {  // issue #81
+                r.action = [] {
+                    App& a = app();
+                    const char* clip = GetClipboardText();
+                    const std::string id = trim(clip ? clip : "");
+                    if (!discord::validAppId(id)) {
+                        a.notify("Copy the Application ID from Discord's Developer Portal first (a number of 17 to 20 digits)", 8.0);
+                        return;
+                    }
+                    a.settings.discordAppId = id;
+                    a.settings.discord = true;
+                    a.saveSettings();
+                    a.notify("Discord application id set", 4.0);
+                    sfxPlay(Sfx::Confirm);
+                };
+                r.value = [] {
+                    const App& a = app();
+                    if (!a.settings.discordAppId.empty()) return a.settings.discordAppId;
+                    return std::string(i18n::tr(*discord::kDefaultAppId ? "built in" : "none"));
                 };
             }
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
