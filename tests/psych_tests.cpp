@@ -1132,6 +1132,15 @@ void testReplayDeterminism() {
     PCHECK(rec.save(path));
     Replay drained;
     PCHECK(drained.load(path) && drained.ezSpam && drained.opponentDrain && pnear(drained.drainLevel, 2.5) && drained.practice);
+    // So does the note multiplier mode (WR mode or the modifier): the same
+    // presses count the same notes whatever the options are now.
+    PCHECK(drained.noMultipliers == -1);
+    for (int8_t mode : {int8_t(1), int8_t(0)}) {
+        rec.noMultipliers = mode;
+        PCHECK(rec.save(path));
+        Replay moded;
+        PCHECK(moded.load(path) && moded.noMultipliers == mode);
+    }
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1140,6 +1149,7 @@ void testReplayDeterminism() {
     Replay older;
     PCHECK(older.load(path) && pnear(older.windows[0], 45) && pnear(older.windows[3], 166) && pnear(older.ratingOffset, 0));
     PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
+    PCHECK(older.noMultipliers == -1);  // played with the options of the time
     std::filesystem::remove(path);
 }
 

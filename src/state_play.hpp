@@ -7,6 +7,7 @@
 // judgement, input and HUD underneath.
 #pragma once
 
+#include <algorithm>
 #include <deque>
 #include <future>
 #include <map>
@@ -325,7 +326,11 @@ private:
     float gameW_ = gfx::W;  // Flixel's FlxG.width (scripts may narrow the picture)
     std::map<std::string, scene::Value, std::less<>> classVars_;  // openfl/lime window values and friends
     int lastBeat_ = -100000, lastStep_ = -100000, lastSection_ = -100000, lastFocus_ = -1;
-    int lastCount_ = -100000;  // the countdown's beat (to the music's start)
+    int lastCount_ = -100000;  // the countdown's beat (to countdownToMs())
+    // The chart time the countdown counts to: the music's start (Psych 1.0's
+    // song offset away), or the chart's own when its music starts after it
+    // (a positive offset): the notes before the music can be played too.
+    double countdownToMs() const { return std::min(chart_.songOffsetMs, 0.0); }
     bool closeAfterVideo_ = false;  // JS Engine's event7 "Play Video": the game closes after it
     bool titleSet_ = false;         // the window has the song's name (windowName, a script)
     bool deadLoop_ = false;         // the game over's loop started

@@ -1352,6 +1352,17 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
         j += ",\"keyCount\":" + std::to_string(keys0) + ",\"playerKeyCount\":" + std::to_string(keys1);
     else if (keys0 != 4)
         j += ",\"keyCount\":" + std::to_string(keys0);
+    // The song's audio offset (Psych 1.0's "offset": the notes keep their
+    // times against the audio) and its other keys as they came (note skins,
+    // credits, God's Hand's script times...), not those written here.
+    if (c.songOffsetMs != 0) j += ",\"offset\":" + num(c.songOffsetMs);
+    for (const auto& [k, v] : c.songExtras) {
+        static const char* const kWritten[] = {"song",     "bpm",   "speed", "needsVoices", "player1", "player2", "player3", "gfVersion",
+                                               "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset"};
+        bool own = false;
+        for (const char* w : kWritten) own = own || k == w;
+        if (!own) j += "," + esc(k) + ":" + v;
+    }
     j += ",\"notes\":[";
     // Sections: the chart's own, else four beats each over the whole chart.
     struct Sec {

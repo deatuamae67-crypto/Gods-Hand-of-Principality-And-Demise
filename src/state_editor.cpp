@@ -1304,11 +1304,15 @@ private:
             tab_ = tab_ == 3 ? 2 : tab_;
         }
         if (dragging_ && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-            // Drag down to stretch the new note into a hold.
+            // Drag down to stretch the new note into a hold: the holds drawn
+            // (holdRuns_, stats()) are worked out again when its length
+            // changes - on a snap, not every frame.
             if (EdNote* n = firstSelected()) {
-                const double end = snappedTimeAtY(ui_.mouse.y);
-                n->len = std::max(0.0, end - n->t);
-                stats_.maxLen = std::max(stats_.maxLen, n->len);
+                const double len = std::max(0.0, snappedTimeAtY(ui_.mouse.y) - n->t);
+                if (len != n->len) {
+                    n->len = len;
+                    statsDirty_ = true;
+                }
             }
         }
         if (in.mouseReleased(MOUSE_BUTTON_LEFT)) dragging_ = false;
@@ -3592,6 +3596,11 @@ private:
         if (now < autosaveAt_) return;
         autosaveAt_ = now + autosaveMin_ * 60;
         if (notes_.size() > 2000000 || !bigStacks_.empty()) return;
+        // A stack is written note by note: the bound is on the notes the
+        // JSON lists, not on its cells (a stack of a billion is a billion).
+        uint64_t listed = 0;
+        for (const EdNote& n : notes_)
+            if (n.stack == 0 || (listed += n.stack) > 2000000) return;
         std::error_code ec;
         fs::create_directories(toPath(autosaveDir()), ec);
         const std::time_t tt = std::time(nullptr);

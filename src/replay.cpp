@@ -40,6 +40,7 @@ bool Replay::save(const std::string& path) const {
         std::snprintf(w, sizeof w, "ezspam=%d\ndrain=%d,%.4f\npractice=%d\n", ezSpam ? 1 : 0, opponentDrain ? 1 : 0, drainLevel,
                       practice ? 1 : 0);
         f << w;
+        if (noMultipliers >= 0) f << "nomult=" << (noMultipliers ? 1 : 0) << "\n";
     }
     f << "score=" << score << "\nacc=" << acc << "\nmisses=" << misses << "\nevents=" << events.size() << "\n";
     char buf[64];
@@ -73,6 +74,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "ratingOffset") ratingOffset = std::atof(v.c_str());
         else if (k == "ezspam") ezSpam = v == "1";
         else if (k == "practice") practice = v == "1";
+        else if (k == "nomult") noMultipliers = v == "1" ? 1 : 0;
         else if (k == "drain") {
             int on = 0;
             if (std::sscanf(v.c_str(), "%d,%lf", &on, &drainLevel) >= 1) opponentDrain = on != 0;

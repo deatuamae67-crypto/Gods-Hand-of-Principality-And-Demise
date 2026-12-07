@@ -3032,6 +3032,23 @@ void testJsonMerge() {
         SCHECK(convertChart(str(base / "fmt-3.thr"), str(base / "back.json"), err, &ci) && ci.notes == Count(5) && ci.outBytes > 0);
         SCHECK(plays(str(base / "back.json")) == plays(str(base / "song-2.json")));
         SCHECK(!convertChart(str(base / "fmt-3.thr"), str(base / "back.txt"), err) && !fs::exists(base / "back.txt"));
+        // A song offset (Psych 1.0's) and the song's other keys go with the
+        // chart into JSON, .ghc and .ghb: its notes stay where they were
+        // against the audio.
+        put(base / "off.json",
+            "{\"song\":{\"song\":\"o\",\"bpm\":120,\"speed\":2,\"offset\":750,\"arrowSkin\":\"skins/x\","
+            "\"ghScriptTimes\":{\"a.lua\":[0,1000]},\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[[1000,0,0]]}],"
+            "\"events\":[]}}");
+        for (const char* ext : {".json", ".ghc", ".ghb"}) {
+            const std::string out = str(base / (std::string("off-out") + ext));
+            SCHECK(convertChart(str(base / "off.json"), out, err, &ci, "Offset"));  // a title: the chart read whole and written again
+            Chart oc;
+            SCHECK(loadChartFile(out, "Normal", oc, err) && std::fabs(oc.songOffsetMs - 750) < 1e-9 && oc.arrowSkin == "skins/x" &&
+                   oc.extra("ghScriptTimes") && oc.title == "Offset" && oc.notes.size() == 1 && std::fabs(oc.notes[0].time - 1000) < 1e-6);
+        }
+        SCHECK(convertChart(str(base / "off.json"), str(base / "off-same.json"), err, &ci));
+        Chart same;
+        SCHECK(loadChartFile(str(base / "off-same.json"), "Normal", same, err) && std::fabs(same.songOffsetMs - 750) < 1e-9);
     }
     fs::remove_all(base);
 }

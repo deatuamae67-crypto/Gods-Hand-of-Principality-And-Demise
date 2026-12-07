@@ -2854,7 +2854,7 @@ void PlayState::loopSong(double ms) {
     ms = clampv(ms, 0.0, std::max(0.0, chart_.lengthMs));
     mixer().play((ms - chart_.songOffsetMs) / 1000.0);  // the audio's time
     songMs_ = ms;
-    lastCount_ = int(std::floor(chart_.beatAt(ms - chart_.songOffsetMs)));
+    lastCount_ = int(std::floor(chart_.beatAt(ms - countdownToMs())));
     session_.rewindTo(ms);
     eventIdx_ = size_t(std::lower_bound(chart_.events.begin(), chart_.events.end(), ms,
                                         [](const psych::ChartEvent& e, double t) { return e.timeMs < t; }) -

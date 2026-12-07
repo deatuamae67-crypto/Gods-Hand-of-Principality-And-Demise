@@ -327,8 +327,9 @@ void PlayState::update(double dt) {
         for (int b = std::max(lastBeat_ + 1, beat - 3); b <= beat; ++b) onBeat(b);
         lastBeat_ = beat;
     }
-    // The countdown counts to the music's start (the song's offset away).
-    if (const int cb = int(std::floor(chart_.beatAt(songMs_ - songOff))); cb != lastCount_) {
+    // The countdown counts to the music's start (the song's offset away), or
+    // the chart's when the music comes after it.
+    if (const int cb = int(std::floor(chart_.beatAt(songMs_ - countdownToMs()))); cb != lastCount_) {
         for (int b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
             if (b >= -4 && b <= -1) {
                 sfxPlay(Sfx(int(Sfx::Count3) + (b + 4)));
@@ -495,6 +496,9 @@ void PlayState::draw() {
 // ------------------------------------------------------------------- setup --
 
 bool PlayState::noMultipliers() const {
+    // A replay plays as it was recorded: the chart's totals, its Change Note
+    // Multiplier events and so its score follow the run's own mode.
+    if (replaying_ && playback_.noMultipliers >= 0) return playback_.noMultipliers != 0;
     return !req_.preview && (app().settings.wrMode || app().mods.noMultipliers);
 }
 
@@ -735,9 +739,9 @@ void PlayState::restart() {
     record_.events.clear();
     replayIdx_ = 0;
     leadMs_ = 60000.0 / chart_.bpmAt(0) * 5.0;
-    lastBeat_ = int(std::floor(chart_.beatAt(-leadMs_))) - 1;
+    lastBeat_ = int(std::floor(chart_.beatAt(countdownToMs() - leadMs_))) - 1;  // where the clock starts (beginCountdown)
     lastStep_ = lastBeat_ * 4 + 3;
-    lastCount_ = lastBeat_;
+    lastCount_ = int(std::floor(chart_.beatAt(-leadMs_))) - 1;
     lastSection_ = chart_.sections.empty() ? -100000 : 0;  // Psych: sectionHit from section 1 on
     lastFocus_ = -1;
     eventIdx_ = 0;
@@ -745,7 +749,7 @@ void PlayState::restart() {
         for (int t = 0; t < Mixer::kTrackCount; ++t) mixer().setTrackVolume(t, 1.0f);
         mixer().fadeTo(1.0f, 0.0f);
     }
-    songMs_ = -leadMs_;
+    songMs_ = countdownToMs() - leadMs_;
     healthShown_ = 1.0f;
     camFocus_ = {640, 370};
     camZoom_ = hudZoom_ = 1.0f;
@@ -799,8 +803,12 @@ void PlayState::beginCountdown() {
     if (countdownStarted_ && phase_ == Phase::Playing) return;
     countdownStarted_ = true;
     platform::log("song " + req_.songId + " " + req_.diff);
-    mixer().play(-leadMs_ / 1000.0);
-    songMs_ = -leadMs_;
+    // Five beats before what comes first, the music or the chart: a positive
+    // song offset (the music after the chart's start) adds its time to the
+    // audio's lead-in, so no note comes before the player can play it.
+    const double from = countdownToMs() - leadMs_;
+    mixer().play((from - chart_.songOffsetMs) / 1000.0);
+    songMs_ = from;
     phase_ = Phase::Playing;
     if (scripts_) {
         scripts_->setGlobal("startedCountdown", true);
@@ -1522,6 +1530,7 @@ void PlayState::finish() {
         record_.opponentDrain = !req_.story && !req_.preview && a.mods.opponentDrain;
         record_.drainLevel = !req_.story && !req_.preview ? a.mods.drainLevel : 1.0;
         record_.practice = cfg_.practice;
+        record_.noMultipliers = noMultipliers() ? 1 : 0;
         record_.score = r.score.satLL();
         record_.acc = r.acc;
         record_.misses = r.misses.satLL();
@@ -2972,9 +2981,9 @@ void PlayState::drawUnderNotes() {
             }
         }
     }
-    // countdown (to the music's start)
-    if (songMs_ - chart_.songOffsetMs < 0 && phase_ == Phase::Playing) {
-        const double bf = chart_.beatAt(songMs_ - chart_.songOffsetMs);
+    // countdown (to the music's start, or the chart's: countdownToMs())
+    if (songMs_ - countdownToMs() < 0 && phase_ == Phase::Playing) {
+        const double bf = chart_.beatAt(songMs_ - countdownToMs());
         const int b = int(std::floor(bf));
         const float frac = float(bf - b);
         static const char* words[4] = {"3", "2", "1", "GO!"};
