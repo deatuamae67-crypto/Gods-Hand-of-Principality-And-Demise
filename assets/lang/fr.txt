@@ -792,3 +792,11 @@ How many CrossFade copies of your singer can show at once (JS Engine's BF CrossF
 How many CrossFade copies of the opponent, and of GF, can show at once.	Combien de copies CrossFade de l'adversaire, et de GF, peuvent s'afficher à la fois.
 Static	Statique
 Eccentric	Excentrique
+Menu style	Style des menus
+The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own.	Les menus quand ce ne sont pas ceux de Psych : ceux de PulseForge (ses panneaux indigo, rails et lettres 8x8, avec la musique des menus de PulseForge) ou ceux de God's Hand.
+  PulseForge music...	  Musique de PulseForge...
+In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of your PulseForge copy (its assets/menu folder; choose it, or drop it on this window; one beside the game is found by itself), or the ones fetched from PulseForge's GitHub page.	Dans le style de PulseForge, les menus jouent les pistes des menus de PulseForge dans un ordre aléatoire : celles de votre copie de PulseForge (son dossier assets/menu ; choisissez-le, ou déposez-le sur cette fenêtre ; une copie à côté du jeu est trouvée toute seule), ou celles téléchargées depuis la page GitHub de PulseForge.
+  Download PulseForge music	  Télécharger la musique de PulseForge
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Sans copie de PulseForge : les pistes des menus de PulseForge sont téléchargées depuis sa page GitHub dans le dossier de données du jeu, une fois (environ 46 Mo). DÉSACTIVÉ : la musique de God's Hand joue à la place.
+fetching %d of %d	téléchargement %d sur %d
+Fetching PulseForge's music: %d of %d tracks	Téléchargement de la musique de PulseForge : %d pistes sur %d

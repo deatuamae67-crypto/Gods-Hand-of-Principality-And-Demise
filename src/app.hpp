@@ -19,6 +19,7 @@
 #include "render_mode.hpp"
 #include "session.hpp"
 #include "discord_rpc.hpp"
+#include "forge_fetch.hpp"
 #include "settings.hpp"
 #include "touch_ui.hpp"
 #include "mod_sync.hpp"
@@ -209,6 +210,10 @@ public:
     // were found.
     std::vector<std::string> forgeTracks;
     std::string forgeFolder;
+    // PulseForge's tracks fetched from its GitHub repository into the data
+    // folder when no copy has them (issue #64; Options > Download PulseForge
+    // music): started by chooseMenuMusic() in the PulseForge style.
+    ForgeFetch forgeFetch;
     void findForgeMusic();
     void chooseMenuMusic();  // Psych's, PulseForge's or ours, as the style and the copies found say
     void applyVolumes();
@@ -326,6 +331,9 @@ private:
     bool psychMenuMusic_ = false;  // menuPcm_ is Psych's freakyMenu
     bool forgeMusic_ = false;      // menuPcm_ is a track of the PulseForge copy's (PulseForge style)
     size_t forgeLast_ = ~size_t(0);
+    std::string forgeNow_;         // the track playing (its place in forgeTracks moves as fetched ones come in)
+    int forgeFetchSeen_ = 0;       // forgeFetch's tracks already looked at
+    bool forgeFetchDone_ = false;  // its end logged
     bool nextForgeTrack();         // the next one, at random (never the one just played)
     size_t shotIndex_ = 0;
     int winW_ = 1280, winH_ = 720;

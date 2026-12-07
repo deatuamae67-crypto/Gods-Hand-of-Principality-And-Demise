@@ -130,6 +130,9 @@ struct Settings {
     // fast the song).
     int strumLitStyle = 0;
     std::string pulseForgeFolder;  // the PulseForge copy whose menu music plays (empty: looked for)
+    // PulseForge's menu music fetched from its GitHub repository when no copy
+    // has it (issue #64; about 46 MB, once, into the data folder's pulseforge/).
+    bool pulseForgeDownload = true;
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
     float healthBarAlpha = 1.0f;

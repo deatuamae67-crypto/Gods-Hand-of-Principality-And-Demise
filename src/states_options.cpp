@@ -190,11 +190,14 @@ public:
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
              "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).", &s.psychMenus},
             {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
-             "with the menu music of your PulseForge copy) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
+             "with PulseForge's menu music) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
              {"PulseForge", "God's Hand"}},
-            {Row::Action, "  PulseForge music...", "In PulseForge's style the menus play the tracks of your PulseForge copy "
-             "(its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder "
-             "beside the game is found by itself. Without one, God's Hand's own music plays."},
+            {Row::Action, "  PulseForge music...", "In PulseForge's style the menus play PulseForge's menu tracks in a random order: "
+             "those of your PulseForge copy (its assets/menu folder; choose it, or drop it on this window; one beside the game is "
+             "found by itself), or the ones fetched from PulseForge's GitHub page."},
+            {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
+             "page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.",
+             &s.pulseForgeDownload},
             {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
              {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
@@ -323,7 +326,10 @@ public:
             if (r.label == "  PulseForge music...") {
                 r.action = [this] { chooseForgeFolder(); };
                 r.value = [] {
-                    const size_t n = app().forgeTracks.size();
+                    const App& a = app();
+                    if (a.forgeFetch.busy())  // being fetched (issue #64)
+                        return std::string(TextFormat(i18n::trf("fetching %d of %d"), a.forgeFetch.ready(), a.forgeFetch.total()));
+                    const size_t n = a.forgeTracks.size();
                     return n == 0 ? std::string(i18n::tr("none")) : std::string(TextFormat(i18n::trf(n == 1 ? "%d track" : "%d tracks"), int(n)));
                 };
             }
@@ -479,7 +485,8 @@ public:
                 break;
             default: break;
         }
-        if (changed && r.label == "Menu style") a.chooseMenuMusic();  // PulseForge's music, or what plays without it
+        // PulseForge's music, or what plays without it (fetched once turned on: issue #64).
+        if (changed && (r.label == "Menu style" || r.label == "  Download PulseForge music")) a.chooseMenuMusic();
         if (changed) {
             sfxPlay(Sfx::Scroll);
             const auto& langs = i18n::languages();
@@ -793,9 +800,11 @@ private:
         if (platform::kMobile) {
             a.findForgeMusic();
             a.chooseMenuMusic();
-            a.notify(a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +
-                                                 platform::displayPath(platform::dataDir() + "pulseforge/")
-                                           : TextFormat(i18n::trf("%d tracks"), int(a.forgeTracks.size())),
+            a.notify(a.forgeFetch.busy()       ? std::string(TextFormat(i18n::trf("Fetching PulseForge's music: %d of %d tracks"),
+                                                                        a.forgeFetch.ready(), a.forgeFetch.total()))
+                     : a.forgeTracks.empty() ? "No PulseForge music yet: copy its assets/menu tracks to " +
+                                                   platform::displayPath(platform::dataDir() + "pulseforge/")
+                                             : TextFormat(i18n::trf("%d tracks"), int(a.forgeTracks.size())),
                      8.0);
             return;
         }

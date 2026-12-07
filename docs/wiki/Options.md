@@ -85,8 +85,9 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
-| Menu style | The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with the menu music of your PulseForge copy) or God's Hand's own. | PulseForge, God's Hand |
-| PulseForge music... | In PulseForge's style the menus play the tracks of your PulseForge copy (its assets/menu folder), in a random order. Choose the copy's folder, or drop it on this window; a PulseForge folder beside the game is found by itself. Without one, God's Hand's own music plays. | the tracks found |
+| Menu style | The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own. | PulseForge, God's Hand |
+| PulseForge music... | In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of your PulseForge copy (its assets/menu folder; choose it, or drop it on this window; one beside the game is found by itself), or the ones fetched from PulseForge's GitHub page. | the tracks found ("fetching 3 of 10" while they come in) |
+| Download PulseForge music | With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB): the list from GitHub (or PulseForge's ten tracks when GitHub's hourly limit is reached), each track checked against the size and SHA-256 PulseForge's repository gives for it, and the first one plays as soon as it is in. OFF: God's Hand's own music plays instead. | on / off (on) |
 | Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
 | Time bar | The bar at the top of the screen, as in Psych. | Time left, Time elapsed, Song name, Off |
 | Health bar opacity | The health bar and the icons. | 0 to 1 |

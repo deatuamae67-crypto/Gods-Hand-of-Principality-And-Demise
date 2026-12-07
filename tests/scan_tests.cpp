@@ -35,6 +35,11 @@
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
 #include "forge_music.hpp"
+#ifdef GH_AUDIO_TESTS
+#include "forge_fetch.hpp"
+#include "net.hpp"
+#include "sha256.hpp"
+#endif
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -2394,6 +2399,91 @@ void testPulseForgeStyle() {
     v = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
     SCHECK(v.size() == 1 && endsWith(v[0], "d.ogg"));
     SCHECK(findPulseForgeTracks("", str(game) + "/", "", &where).empty() && where.empty());
+
+    // Issue #64: with no copy, PulseForge's tracks come from its repository.
+    // Only names that save as they are; GitHub's listing.
+    SCHECK(forgeSafeName("Life Letters.mp3") && forgeSafeName("grants-opus.MP3") && forgeSafeName("a.ogg") && forgeSafeName("b.wav"));
+    SCHECK(!forgeSafeName("") && !forgeSafeName("README.md") && !forgeSafeName("../evil.mp3") && !forgeSafeName("a/b.mp3") &&
+           !forgeSafeName("a\\b.mp3") && !forgeSafeName("C:x.mp3") && !forgeSafeName(".hidden.mp3") && !forgeSafeName("x.mp3.") &&
+           !forgeSafeName("new\nline.mp3") && !forgeSafeName("mp3"));
+    SCHECK(forgeNamesFromListing(R"([{"name":"Life Letters.mp3","type":"file","size":132},{"name":"README.md","type":"file"},
+        {"name":"sub","type":"dir"},{"name":"../x.mp3","type":"file"},{"name":"grants-opus.mp3","type":"file"},
+        {"name":"Life Letters.mp3","type":"file"}])") == std::vector<std::string>({"Life Letters.mp3", "grants-opus.mp3"}));
+    SCHECK(forgeNamesFromListing(R"({"message":"API rate limit exceeded"})").empty() && forgeNamesFromListing("not json").empty());
+    {
+        std::string sha;
+        uint64_t size = 0;
+        SCHECK(parseLfsPointer("version https://git-lfs.github.com/spec/v1\noid sha256:716639F64DB7D23068C64B7672F7DD88634AAFE5AA595916E75F5BE98DD96613\n"
+                               "size 3554879\n", sha, size) &&
+               sha == "716639f64db7d23068c64b7672f7dd88634aafe5aa595916e75f5be98dd96613" && size == 3554879);
+        SCHECK(!parseLfsPointer("version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 5\n", sha, size));
+        SCHECK(!parseLfsPointer("version x\noid sha256:716639f64db7d23068c64b7672f7dd88634aafe5aa595916e75f5be98dd96613\n", sha, size));
+        SCHECK(!parseLfsPointer("ID3\x03\x00 an mp3", sha, size));
+    }
+    SCHECK(urlEscapeName("Life Letters.mp3") == "Life%20Letters.mp3" && urlEscapeName("a-b_c~d.ogg") == "a-b_c~d.ogg" &&
+           urlEscapeName("caf\xC3\xA9#1.mp3") == "caf%C3%A9%231.mp3");
+    {
+        const ForgeSource src = pulseForgeSource();
+        SCHECK(src.raw == "https://raw.githubusercontent.com/deatuamae67-crypto/pulseforge-c--oss/main/assets/menu/" &&
+               src.media == "https://media.githubusercontent.com/media/deatuamae67-crypto/pulseforge-c--oss/main/assets/menu/" &&
+               src.list.find("api.github.com/repos/deatuamae67-crypto/pulseforge-c--oss/contents/assets/menu") != std::string::npos);
+        SCHECK(src.known.size() == 10 && std::all_of(src.known.begin(), src.known.end(), [](const std::string& n) { return forgeSafeName(n); }));
+    }
+#ifdef GH_AUDIO_TESTS
+    // The fetch itself, from files standing in for GitHub (curl reads file://
+    // addresses): an LFS track checked against its pointer, a plain track, a
+    // track whose download does not match (left out), names that are not
+    // tracks skipped; then the known tracks when the listing cannot be had,
+    // those already in place not fetched again.
+    if (!net::Http("").curl().empty()) {
+        const fs::path srv = base / "server", data = base / "fetched";
+        const std::string lfsTrack(3000, 'L'), plainTrack(4096, 'P');
+        Sha256 h;
+        h.update(lfsTrack.data(), lfsTrack.size());
+        const std::string lfsSha = h.finishHex();
+        const auto pointer = [](const std::string& sha, size_t size) {
+            return "version https://git-lfs.github.com/spec/v1\noid sha256:" + sha + "\nsize " + std::to_string(size) + "\n";
+        };
+        put(srv / "raw" / "Life Letters.mp3", pointer(lfsSha, lfsTrack.size()));
+        put(srv / "media" / "Life Letters.mp3", lfsTrack);
+        put(srv / "raw" / "plain.ogg", plainTrack);
+        put(srv / "raw" / "bad.mp3", pointer(std::string(64, 'a'), 5));
+        put(srv / "media" / "bad.mp3", "wrong");
+        put(srv / "list.json", R"([{"name":"Life Letters.mp3","type":"file"},{"name":"plain.ogg","type":"file"},
+            {"name":"bad.mp3","type":"file"},{"name":"README.md","type":"file"},{"name":"../evil.mp3","type":"file"}])");
+        const std::u8string gen8 = srv.generic_u8string();  // forward slashes on Windows too
+        const std::string gen(gen8.begin(), gen8.end());
+        const std::string url = "file://" + std::string(gen.front() == '/' ? "" : "/") + gen + "/";
+        const fs::path menu = data / "pulseforge" / "assets" / "menu";
+        {
+            ForgeFetch f;
+            f.start("", str(menu) + "/", {url + "list.json", url + "raw/", url + "media/", {"never.mp3"}});
+            f.wait();
+            SCHECK(!f.busy() && f.ready() == 2 && f.total() == 3 && f.error().find("bad.mp3") != std::string::npos);
+        }
+        std::string got;
+        SCHECK(readTextFile(str(menu / "Life Letters.mp3"), got) && got == lfsTrack);
+        SCHECK(readTextFile(str(menu / "plain.ogg"), got) && got == plainTrack);
+        SCHECK(!fs::exists(menu / "bad.mp3") && !fs::exists(menu / "bad.mp3.got") && !fs::exists(menu / "bad.mp3.raw") &&
+               !fs::exists(data / "pulseforge" / "assets" / "evil.mp3") && !fs::exists(menu / ".tracks.json"));
+        std::vector<std::string> tracks = findPulseForgeTracks("", str(game) + "/", str(data) + "/", &where);
+        SCHECK(tracks.size() == 2 && endsWith(tracks[0], "Life Letters.mp3") && endsWith(tracks[1], "plain.ogg"));
+        fs::remove_all(srv / "raw");  // fetching anything again would fail now
+        {
+            ForgeFetch f;
+            f.start("", str(menu) + "/", {url + "missing.json", url + "raw/", url + "media/", {"Life Letters.mp3", "plain.ogg", "x.txt"}});
+            f.wait();
+            SCHECK(f.ready() == 2 && f.total() == 2 && f.error().empty());
+            // Turned off and on again: it starts again once it has stopped.
+            f.cancel();
+            f.wait();
+            SCHECK(f.cancelled() && !f.busy());
+            f.start("", str(menu) + "/", {url + "missing.json", url + "raw/", url + "media/", {"plain.ogg"}});
+            f.wait();
+            SCHECK(!f.cancelled() && f.ready() == 1 && f.total() == 1);
+        }
+    }
+#endif
 #ifdef GH_AUDIO_TESTS
     // Settings keep the style and the folder (settings.cpp is linked only
     // with the game's sources, when raylib is built).
@@ -2412,6 +2502,7 @@ void testPulseForgeStyle() {
         s.crossFadeMode = kCrossFadeEccentric;
         s.crossFadeLimitBf = 3;
         s.crossFadeLimitOpp = 7;
+        s.pulseForgeDownload = false;  // issue #64
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
@@ -2429,6 +2520,7 @@ void testPulseForgeStyle() {
         SCHECK(Count(uint64_t(999)).shown(80, '.') == "999" && Count(uint64_t(1000)).shown(80, '.') == "1.000");
         SCHECK((Count(uint64_t(4341004)) + Count(uint64_t(4282588))).shown(80, '.') == "8.623.592");
         SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
+        SCHECK(!r.pulseForgeDownload && Settings().pulseForgeDownload);
     }
 #endif
     // Every character of the language tables has a letter.

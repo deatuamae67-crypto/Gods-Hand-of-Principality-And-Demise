@@ -224,7 +224,10 @@ void App::applyPsychUi() {
 }
 
 void App::findForgeMusic() {
-    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::dataDir(), &forgeFolder);
+    // The player's folder (the app's own on phones) holds tracks copied there and fetched ones.
+    forgeTracks = findPulseForgeTracks(settings.pulseForgeFolder, base, platform::userDir(), &forgeFolder);
+    const auto now = std::find(forgeTracks.begin(), forgeTracks.end(), forgeNow_);
+    forgeLast_ = now == forgeTracks.end() ? ~size_t(0) : size_t(now - forgeTracks.begin());
     platform::log(forgeTracks.empty() ? std::string("no PulseForge menu music found")
                                       : "PulseForge menu music: " + std::to_string(forgeTracks.size()) + " tracks in " + forgeFolder);
 }
@@ -237,6 +240,7 @@ bool App::nextForgeTrack() {
         PcmPtr pcm = loadSongAudio(forgeTracks[k]);  // streamed: it plays at once
         if (pcm && pcm->frames() > 0) {
             forgeLast_ = k;
+            forgeNow_ = forgeTracks[k];
             menuPcm_ = pcm;
             menuLoop_ = double(pcm->frames()) / Mixer::kRate;
             menuBpm_ = 120;
@@ -251,6 +255,17 @@ bool App::nextForgeTrack() {
 
 void App::chooseMenuMusic() {
     PsychUi& ui = psychUi();
+    // No copy has PulseForge's music: it comes from PulseForge's repository
+    // (issue #64), and plays from its first track in (run()).
+    // Turned off (Options > Download PulseForge music): it stops after its file.
+    if (!settings.pulseForgeDownload) forgeFetch.cancel();
+    if (pf::on() && forgeTracks.empty() && settings.pulseForgeDownload && (!forgeFetch.started() || forgeFetch.cancelled()) &&
+        !forgeFetch.busy() && !autoRun.enabled && !platform::userDir().empty()) {
+        platform::log("PulseForge menu music: fetching it from PulseForge's GitHub repository");
+        forgeFetchSeen_ = 0;
+        forgeFetchDone_ = false;
+        forgeFetch.start(base, platform::userDir() + "pulseforge/assets/menu/");
+    }
     // Menu music: PulseForge's tracks in its style (when a copy has them),
     // Psych's freakyMenu while that interface is on, ours otherwise.
     const bool wantForge = pf::on() && !forgeTracks.empty();
@@ -742,6 +757,20 @@ void App::frame() {
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         menuPcm_ = menuJob_.get();
+    // PulseForge's tracks arriving (issue #64): each one joins the playlist,
+    // and the first takes over from God's Hand's music on a menu.
+    if (forgeFetch.started() && forgeFetch.ready() != forgeFetchSeen_) {
+        forgeFetchSeen_ = forgeFetch.ready();
+        findForgeMusic();
+    }
+    if (forgeFetch.started() && !forgeFetch.busy() && !forgeFetchDone_) {
+        forgeFetchDone_ = true;
+        const std::string e = forgeFetch.error();
+        platform::log("PulseForge menu music: " + std::to_string(forgeFetch.ready()) + " of " + std::to_string(forgeFetch.total()) +
+                      " tracks fetched" + (e.empty() ? std::string() : " (" + e + ")"));
+    }
+    if (pf::on() && !forgeMusic_ && !forgeTracks.empty() && forgeFetchSeen_ > 0 && state_->wantsMenuMusic() && !fadeDir_)
+        chooseMenuMusic();
     if (forgeMusic_ && menuMusic_ && mixer.ended()) {  // PulseForge's playlist: on to another track
         stopMenuMusic();
         if (!nextForgeTrack()) chooseMenuMusic();
