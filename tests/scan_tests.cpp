@@ -36,10 +36,10 @@
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
 #include "forge_music.hpp"
+#include "sha256.hpp"
 #ifdef GH_AUDIO_TESTS
 #include "forge_fetch.hpp"
 #include "net.hpp"
-#include "sha256.hpp"
 #endif
 
 using namespace gh;
