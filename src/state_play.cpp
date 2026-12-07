@@ -2058,8 +2058,9 @@ std::string PlayState::showcaseBotText() const {
 // together in white in the middle of the screen, on the receptors' line,
 // always there - wider counts get smaller letters to fit between the
 // receptors - or under (over) yours when receptors are in the middle
-// (middlescroll). With note multipliers, each block's "NM:" line goes under
-// it (over it in downscroll). JS (V2 White Text): all of it in white.
+// (middlescroll). With note multipliers, a block's "NM:" line goes under
+// it (over it in downscroll) - the middle's while either side has one, a
+// side's while its own is not 1. JS (V2 White Text): all of it in white.
 // HaxePixel's Version (drawShowcaseBoxes, over the whole picture, not
 // here): a row of dark boxes along the top of the screen, in downscroll
 // too - the left character's notes per second against its most,
@@ -2093,11 +2094,11 @@ void PlayState::drawShowcase() {
     }
 }
 
-// The note multipliers' counts (issue #89): for a chart with Change Note
-// Multiplier events (or once something sets one), not in WR mode or with
-// the multipliers removed - every hit counts one note then.
-bool PlayState::showcaseNm() const {
-    return !noMultipliers() && (chartNmEvents_ || session_.noteMultiplier(0) != 1 || session_.noteMultiplier(1) != 1);
+// A side's note multiplier count (issue #89): while its notes count more
+// than once each - a multiplier of 1 is none, so it shows nothing - and not
+// in WR mode or with the multipliers removed (every hit counts one note).
+bool PlayState::showcaseNm(int side) const {
+    return !noMultipliers() && session_.noteMultiplier(side) != 1;
 }
 
 // A line of the showcase's own text: vcr.ttf with a black outline in Psych's
@@ -2171,62 +2172,66 @@ void PlayState::drawShowcaseSides() {
     };
     // A block's lines: its hits and its notes per second against its most,
     // and "NM:" under them (over them in downscroll) with note multipliers.
-    const bool nm = showcaseNm();
+    const bool nm[3] = {showcaseNm(0), showcaseNm(1), showcaseNm(0) || showcaseNm(1)};
     const long long mult[2] = {session_.noteMultiplier(0), session_.noteMultiplier(1)};
     std::string lines[3][3] = {
         {fmtThousands(session_.opponentHits), fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), "NM: " + fmtThousands(mult[0])},
         {fmtThousands(session_.judged()), fmtThousands(nps_) + "/" + fmtThousands(maxNps_), "NM: " + fmtThousands(mult[1])},
         {fmtThousands(session_.opponentHits + session_.judged()), fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_),
          "NM: " + totalMultiplierText(fmtThousands(mult[playerLeft_ ? 1 : 0]), fmtThousands(mult[playerLeft_ ? 0 : 1]), "/")}};
-    const int n = nm ? 3 : 2;
-    const int first = nm && s.downscroll ? 1 : 0;  // the hits' line in the block: NM goes first in downscroll
-    if (nm && s.downscroll)
-        for (auto& l : lines) std::rotate(l, l + 2, l + 3);  // NM, hits, notes per second
+    int n[3], first[3];  // each block's lines, and its hits' line: NM goes first in downscroll
+    for (int b = 0; b < 3; ++b) {
+        n[b] = nm[b] ? 3 : 2;
+        first[b] = nm[b] && s.downscroll ? 1 : 0;
+        if (first[b]) std::rotate(lines[b], lines[b] + 2, lines[b] + 3);  // NM, hits, notes per second
+    }
     // A block's first line's top: under the receptors, or over them in downscroll.
-    auto blockTop = [&](const Group& G) { return s.downscroll ? G.top - kGap - float(n) * lh : G.bottom + kGap; };
+    auto blockTop = [&](const Group& G, int b) { return s.downscroll ? G.top - kGap - float(n[b]) * lh : G.bottom + kGap; };
     for (int side = 0; side < 2; ++side) {
         if (!g[side].shown) continue;
-        const float y = blockTop(g[side]);
-        for (int i = 0; i < n; ++i) showcaseText(lines[side][i], g[side].x, y + lh * float(i), kSize, colourOf(side), 0, 2.0f);
+        const float y = blockTop(g[side], side);
+        for (int i = 0; i < n[side]; ++i) showcaseText(lines[side][i], g[side].x, y + lh * float(i), kSize, colourOf(side), 0, 2.0f);
     }
     // Both sides: in the middle of the screen, the hits on the receptors'
     // line, whatever their size (issue #88) - smaller letters when they
     // would cover receptors there (down to half size), under (over) yours
     // only when receptors sit in the middle themselves (middlescroll).
-    const Group& home = g[1].shown ? g[1] : g[0];
+    const int homeSide = g[1].shown ? 1 : 0;
+    const Group& home = g[homeSide];
     const float cx = gfx::W * 0.5f;
     float size = kSize, mx = cx;
-    float my = (home.shown ? home.mid : s.downscroll ? gfx::H - 112.0f : 112.0f) - lh * (0.5f + float(first));
+    float my = (home.shown ? home.mid : s.downscroll ? gfx::H - 112.0f : 112.0f) - lh * (0.5f + float(first[2]));
     float lo = 0, hi = gfx::W;  // the free span around the middle, on the block's lines
     bool middle = false;        // receptors in the middle of the screen
     for (const Lane& l : all) {
-        if (l.y + l.half < my || l.y - l.half > my + float(n) * lh) continue;  // above or under the block
+        if (l.y + l.half < my || l.y - l.half > my + float(n[2]) * lh) continue;  // above or under the block
         if (l.x + l.half <= cx) lo = std::max(lo, l.x + l.half);
         else if (l.x - l.half >= cx) hi = std::min(hi, l.x - l.half);
         else middle = true;
     }
     if (middle && home.shown) {
         mx = home.x;
-        my = s.downscroll ? blockTop(home) - kGap - float(n) * lh : blockTop(home) + float(n) * lh + kGap;
+        my = s.downscroll ? blockTop(home, homeSide) - kGap - float(n[2]) * lh : blockTop(home, homeSide) + float(n[homeSide]) * lh + kGap;
     } else {
         // Centred on the middle: room for twice the nearer side's span.
         const float room = 2.0f * std::min(cx - lo, hi - cx) - 2 * kGap;
         float widest = 0;
-        for (int i = 0; i < n; ++i) widest = std::max(widest, width(lines[2][i], kSize));
+        for (int i = 0; i < n[2]; ++i) widest = std::max(widest, width(lines[2][i], kSize));
         if (widest > room && widest > 0) {
             size = kSize * clampv(room / widest, 0.5f, 1.0f);
-            my += (lh - lineH(size)) * (0.5f + float(first));  // the hits stay on the receptors' line
+            my += (lh - lineH(size)) * (0.5f + float(first[2]));  // the hits stay on the receptors' line
         }
     }
     const float lh2 = lineH(size);
-    for (int i = 0; i < n; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
+    for (int i = 0; i < n[2]; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
 }
 
 // HaxePixel's Version's boxes (issues #85, #88 and #90), along the top of
 // the screen in downscroll too: the left character's notes per second / its
 // most, its hits, all hits, the right character's hits, its notes per
 // second / its most; the note multipliers (issue #89) under the hits, each
-// as wide as the box over it. A box keeps the widest it has been this song,
+// as wide as the box over it - a side's only while it is not 1, all hits'
+// while either side's is not. A box keeps the widest it has been this song,
 // so the row never jitters as the counts change; it is centred between the
 // FPS counter and the visualizer, which steps aside when the row needs its
 // place. The row never leaves the top: counts too wide for the room make it
@@ -2240,11 +2245,11 @@ void PlayState::drawShowcaseBoxes() {
     const std::string box[5] = {dots(*nps[L]) + " / " + dots(*most[L]), dots(hits[L]), dots(hits[0] + hits[1]), dots(hits[R]),
                                 dots(*nps[R]) + " / " + dots(*most[R])};
     std::string nmText[5];  // under the left side's hits, all hits and the right side's
-    if (showcaseNm()) {
+    if (showcaseNm(0) || showcaseNm(1)) {
         const std::string m[2] = {dots(Count(uint64_t(session_.noteMultiplier(0)))), dots(Count(uint64_t(session_.noteMultiplier(1))))};
-        nmText[1] = "NM: " + m[L];
+        if (showcaseNm(L)) nmText[1] = "NM: " + m[L];
         nmText[2] = "NM: " + totalMultiplierText(m[L], m[R], " / ");
-        nmText[3] = "NM: " + m[R];
+        if (showcaseNm(R)) nmText[3] = "NM: " + m[R];
     }
     constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
     constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};

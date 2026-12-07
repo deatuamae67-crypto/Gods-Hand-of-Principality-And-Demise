@@ -366,7 +366,7 @@ private:
     void drawShowcase();                         // the preset's own counts, over the HUD
     void drawShowcaseSides();                    // JS (V2): each side's under its receptors, both in the middle
     void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes along the top
-    bool showcaseNm() const;                     // the note multipliers' "NM:" counts are shown (issue #89)
+    bool showcaseNm(int side) const;             // a side's note multiplier's "NM:" count is shown (issue #89)
     static std::string totalMultiplierText(const std::string& left, const std::string& right, const char* sep);
     float boxW_[5] = {};                         // HaxePixel's boxes: the widest each has been this song
     bool visYield_ = false;                      // HaxePixel's row took the visualizer's place this frame
