@@ -383,6 +383,25 @@ void metaChart(const json::Document& d, const json::Value& r, Chart& out) {
         }
 }
 
+// A .ghn's song keys (metaOf): the audio offset, the note skins and the
+// song's other keys, each as the JSON text it was. (R-Slice's .raid meta has
+// keys of its own, so only .ghn reads these.)
+void metaSong(const json::Document& d, const json::Value& r, Chart& out) {
+    const double off = json::Document::num(d.get(r, "offset"), 0.0);
+    out.songOffsetMs = std::isfinite(off) ? std::clamp(off, -600000.0, 600000.0) : 0.0;
+    out.arrowSkin = std::string(d.strOr(d.get(r, "arrowSkin"), ""));
+    out.splashSkin = std::string(d.strOr(d.get(r, "splashSkin"), ""));
+    out.disableNoteRGB = json::Document::boolean(d.get(r, "disableNoteRGB"), false);
+    out.songExtras.clear();
+    if (const json::Value* x = d.get(r, "songExtras"))
+        for (size_t i = 0; i < d.size(*x); ++i) {
+            const json::Value& kv = d.at(*x, i);
+            if (d.size(kv) < 2) continue;
+            std::string k(d.str(d.at(kv, 0))), v(d.str(d.at(kv, 1)));
+            if (!k.empty() && !v.empty()) out.songExtras.emplace_back(std::move(k), std::move(v));
+        }
+}
+
 // --------------------------------------------------------------- RAID ----
 //
 // R-Slice's .raid, read from what its files hold (raid.hpp tells the
@@ -737,6 +756,19 @@ std::string metaOf(const Chart& c) {
         j += std::string(i ? "," : "") + "[" + num(e.timeMs) + "," + esc(e.name) + "," + esc(e.v1) + "," + esc(e.v2) + "]";
     }
     j += std::string("],\"autochart\":") + (c.autoCharted ? "true" : "false");
+    // The song's audio offset, note skins and other keys (Psych 1.0's game
+    // over, JS Engine's credits, God's Hand's script times...): each key's
+    // JSON as text, so no value can spoil the rest of this.
+    if (c.songOffsetMs != 0) j += ",\"offset\":" + num(c.songOffsetMs);
+    if (!c.arrowSkin.empty()) j += ",\"arrowSkin\":" + esc(c.arrowSkin);
+    if (!c.splashSkin.empty()) j += ",\"splashSkin\":" + esc(c.splashSkin);
+    if (c.disableNoteRGB) j += ",\"disableNoteRGB\":true";
+    if (!c.songExtras.empty()) {
+        j += ",\"songExtras\":[";
+        for (size_t i = 0; i < c.songExtras.size(); ++i)
+            j += std::string(i ? "," : "") + "[" + esc(c.songExtras[i].first) + "," + esc(c.songExtras[i].second) + "]";
+        j += "]";
+    }
     j += ",\"playerNotes\":\"" + c.playerNotes.str() + "\",\"opponentNotes\":\"" + c.opponentNotes.str() + "\",\"rawNotes\":\"" +
          (c.rawNoteCount.isZero() ? (c.playerNotes + c.opponentNotes).str() : c.rawNoteCount.str()) + "\"}";
     return j;
@@ -956,6 +988,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     const json::Value& r = d.root();
     out = Chart();
     metaChart(d, r, out);
+    metaSong(d, r, out);
     out.autoCharted = std::memcmp(h, "GHAC", 4) == 0 || json::Document::boolean(d.get(r, "autochart"), false);
     if (const json::Value* sk = d.get(r, "sideKeys"); sk && d.size(*sk) == 2)
         for (int s = 0; s < 2; ++s) out.sideKeys[s] = std::clamp(int(json::Document::num(&d.at(*sk, size_t(s)), 0)), 0, kMaxKeys);

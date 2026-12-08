@@ -473,7 +473,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     s.clear();
     std::vector<psych::ChartEvent> events;
     size_t sectionsOut = 0;
-    bool readOk = true, tooMany = false;
+    bool readOk = true, tooMany = false, stopped = false;
     auto flip = [](int d, int k) { return d < k ? d + k : d < 2 * k ? d - k : d; };
     auto drain = [&] {
         if (s.size() >= (size_t(4) << 20)) {
@@ -502,7 +502,17 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
                 tooMany = true;  // a note that stands for more notes than a JSON is written with
                 return;
             }
-            writeNote(s, first, l.sn, n, d, shift, times);
+            // A stack goes out a block of notes at a time, each block written
+            // to the file as it fills: a stack of billions needs no more
+            // memory than a block (and can be cancelled between blocks).
+            constexpr uint64_t kBlock = uint64_t(1) << 16;
+            for (uint64_t left = std::max<uint64_t>(1, times); left && !stopped;) {
+                const uint64_t k = std::min(left, kBlock);
+                writeNote(s, first, l.sn, n, d, shift, k);
+                left -= k;
+                drain();
+                if (left && cancelled()) stopped = true;
+            }
         } else {
             const std::string type = n.typeIdx() && n.typeIdx() <= l.sn.types.size() ? l.sn.types[n.typeIdx() - 1] : std::string();
             builder->addCount(n.time + shift, d, double(n.length), type, c, n.alt());
@@ -513,7 +523,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     if (mode == MergeMode::Overlay) {
         size_t count = 0;
         for (const auto& l : L) count = std::max(count, l->secs.size());
-        for (size_t i = 0; i < count && readOk && !tooMany; ++i) {
+        for (size_t i = 0; i < count && readOk && !tooMany && !stopped; ++i) {
             if ((i & 255) == 0 && cancelled()) return false;
             const Loaded::Sec* h = nullptr;
             for (const auto& l : L)
@@ -552,11 +562,11 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
                 if (seen.insert({e.timeMs, e.name, e.v1, e.v2}).second) events.push_back(e);
     } else {
         double end = 0, bpmInForce = head.bpm;
-        for (size_t p = 0; p < L.size() && readOk && !tooMany; ++p) {
+        for (size_t p = 0; p < L.size() && readOk && !tooMany && !stopped; ++p) {
             const Loaded& l = *L[p];
             // A part whose notes start again from 0 goes where the parts before it end.
             const double shift = (p > 0 && info[p].notes && info[p].firstMs < end - 1.0) ? end : 0.0;
-            for (size_t i = 0; i < l.secs.size() && readOk && !tooMany; ++i) {
+            for (size_t i = 0; i < l.secs.size() && readOk && !tooMany && !stopped; ++i) {
                 if ((i & 255) == 0 && cancelled()) return false;
                 Loaded::Sec sec = l.secs[i];
                 if (p > 0 && i == 0 && std::fabs(sec.bpmInForce - bpmInForce) > 1e-9) {
@@ -587,6 +597,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
             step(0.6f + 0.4f * float(p + 1) / float(L.size()));
         }
     }
+    if (stopped) return false;  // cancelled (err says so)
     if (!readOk) {
         err = "cannot read back a temporary file next to " + out;
         return false;

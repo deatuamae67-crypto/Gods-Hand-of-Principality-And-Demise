@@ -4110,7 +4110,17 @@ private:
         const double now = app().now;
         if (!(merge && now - nudgeAt_ < 0.6)) snapshot();
         nudgeAt_ = merge ? now : -10;
-        for (long i : advSel_) events_[size_t(i)].timeMs += ms;
+        for (long i : advSel_) {
+            psych::ChartEvent& e = events_[size_t(i)];
+            // An event that lasts to a step of the song (Rainbow Eyesore's
+            // Last step) keeps its length: that step moves with it, as the
+            // clip did while it was dragged.
+            const edtools::EventField* f = durField(e.name);
+            const double end = f && f->kind == edtools::FieldKind::EndStep ? eventEndMs(e) : e.timeMs;
+            const bool toStep = end > e.timeMs;  // one that lasts (Last step past its own)
+            e.timeMs += ms;
+            if (toStep) writeLength(e, *f, fieldNum(std::round(beatAt(end + ms) * 4.0 * 1e4) / 1e4));
+        }
         resortEvents();
     }
     // A clip's end dragged: its seconds, or the step it lasts to.
