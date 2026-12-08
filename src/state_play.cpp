@@ -1738,6 +1738,9 @@ void PlayState::drawLanes() {
                 const int dir = gfx::laneDir(chart_.keysOf(side), lane);
                 const Color col = gfx::dirColor(dir);
                 const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
+                // Notes come along the strum's direction (Psych's noteTweenDirection);
+                // the receptor itself keeps its own angle.
+                const float recAngle = st.angle - (rotated ? st.direction - 90.0f : 0.0f);
                 if (rotated) {
                     if (cpuNotes) noteRaster_.flush();  // the notes so far go on screen unturned
                     rlDrawRenderBatchActive();
@@ -1773,7 +1776,7 @@ void PlayState::drawLanes() {
                         lookColours(dir, lit, NoteLook{}, cc);
                         ui.beginColours(cc);
                     }
-                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
+                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, recAngle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
                     if (strumSh == 1) ui.endDir();
                     else if (strumSh == 2) ui.endColours();
                     const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
@@ -1781,15 +1784,19 @@ void PlayState::drawLanes() {
                         // the Psych Engine interface drew it
                     } else if (conf > 0.01f) {
                         gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
-                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
-                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, recAngle);
+                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, recAngle);
                     } else if (pressed) {
-                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, st.angle);
+                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, recAngle);
                     } else {
-                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, st.angle);
+                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, recAngle);
                     }
                 }
-                const float dirSign = st.downScroll ? -1.0f : 1.0f;
+                // Which way the notes come: the strum's downScroll (Psych 0.7 and
+                // later); along a turned direction, the game's scroll setting, as
+                // JS Engine does, so a script turning the direction and setting
+                // downScroll together (Change Scrolltype) does not turn them twice.
+                const float dirSign = (rotated ? s.downscroll : st.downScroll) ? -1.0f : 1.0f;
                 const std::vector<LaneNote>& v = session_.lane(side, lane);
                 if (pass != 0 && !v.empty()) {
                     cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
@@ -1899,16 +1906,20 @@ void PlayState::drawLanes() {
                             useSh(LaneSh::None);
                             drawMine(p, size, al, st.angle);
                         } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
-                                   !look && laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
+                                   !look && laneCpu && !(nv && nv->angleFrame) && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
                         } else {
                             keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size});
                             uint32_t nr = nc;
                             const int sk = prepare(look, dir, nc, nr);
-                            if (ui.note(dir, p, size, al, st.angle, nr, sk)) {
+                            // A script's own angle for it (the lane is turned by the direction already).
+                            const float na = nv && (nv->angleFrame == frameNo_ || (!nv->copyAngle && nv->angleFrame))
+                                                 ? nv->angle - (st.direction - 90.0f)
+                                                 : st.angle;
+                            if (ui.note(dir, p, size, al, na, nr, sk)) {
                             } else if (nc == notecolor::kOwn) {
-                                gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                                gfx::drawNote(dir, p, size, al, 1.0f, na);
                             } else {
-                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, st.angle);
+                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, na);
                             }
                         }
                     }

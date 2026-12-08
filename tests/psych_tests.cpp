@@ -1742,6 +1742,38 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
     }
     PCHECK(pnear(sc.objects["bg"]->y, 100) && scene::toBool(sc.vars["tweenDone"]) && pnear(sc.bf->x, 777));
 
+    // Change Scrolltype's setOnLuas (issue #104): a Lua table set on a
+    // variable HScript made, read back there by index and sent to every Lua
+    // script; tables kept by setVar and read by getVar and getProperty.
+    game.prints.clear();
+    PCHECK(host.loadString("other.lua", "function report() debugPrint('vs=' .. tostring(VertScroll)) end"));
+    PCHECK(host.loadString("scroll.lua", R"LUA(
+        function shareVar(name, value)
+            runHaxeCode('setVar("holder", null);')
+            setProperty('holder', {name, value})
+            runHaxeCode("game.setOnLuas(getVar('holder')[0], getVar('holder')[1]);")
+            setProperty('holder', nil)
+        end
+        function onCreate()
+            shareVar('VertScroll', true)
+            setVar('tbl', {1, 2, 3})
+            local t = getVar('tbl')
+            debugPrint('tbl=' .. #t .. ',' .. t[3] .. ' prop=' .. #getProperty('tbl') .. ' hx=' .. runHaxeCode("return getVar('tbl')[1];"))
+            setVar('num', 5)
+            runHaxeCode("setVar('num', getVar('num') + 1);")
+            setVar('num', getVar('num') * 10)
+            debugPrint('num=' .. runHaxeCode("return getVar('num');") .. ' holder=' .. tostring(getVar('holder')))
+        end)LUA"));
+    host.call("report");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(game.prints.size() == 3);
+    if (game.prints.size() == 3) {
+        PCHECK(game.prints[0] == "tbl=3,3 prop=3 hx=2");
+        PCHECK(game.prints[1] == "num=60 holder=nil");
+        PCHECK(game.prints[2] == "vs=true");
+    }
+
     // .hx script files with Psych callbacks; Function_Stop works like in Lua.
     PCHECK(host.loadHx("scripts/test.hx", R"HX(
         import flixel.FlxG;

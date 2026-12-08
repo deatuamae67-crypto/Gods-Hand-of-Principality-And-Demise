@@ -773,6 +773,7 @@ void PlayState::loadIcons() {
 // ----------------------------------------------------------------- update --
 
 void PlayState::psychUpdate(double dt) {
+    ++frameNo_;  // a note angle set from now on is this frame's
     App& a = app();
     scene::Scene& sc = *scene_;
     ghostChecks_[0] = ghostChecks_[1] = 0;
@@ -2739,8 +2740,15 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
     if (f == "offsetY") { out = double(vis ? vis->offsetY : 0.0f); return true; }
     if (f == "multSpeed") { out = double(vis ? vis->multSpeed : 1.0f); return true; }
     if (f == "x") { out = double(strum(side, lane).x + (vis ? vis->offsetX : 0.0f)); return true; }
+    if (f == "angle") {  // the strum's direction and angle (copyAngle), or what a script set
+        const scene::Strum& st = strum(side, lane);
+        out = double(vis && (vis->angleFrame == frameNo_ || (!vis->copyAngle && vis->angleFrame)) ? vis->angle
+                                                                                                 : st.direction - 90.0f + st.angle);
+        return true;
+    }
     if (getTypeLook(side, n->type, f, out)) return true;  // texture, rgbShader, noteSplashData... (the type's)
-    if (f == "copyAlpha" || f == "copyX" || f == "copyY" || f == "copyAngle") { out = true; return true; }
+    if (f == "copyAngle") { out = vis ? vis->copyAngle : true; return true; }
+    if (f == "copyAlpha" || f == "copyX" || f == "copyY") { out = true; return true; }
     if (f == "lowPriority") { out = false; return true; }
     if (f == "hitHealth") { out = 0.023; return true; }
     if (f == "missHealth") { out = 0.0475; return true; }
@@ -2782,6 +2790,13 @@ bool PlayState::noteSet(std::string_view group, int index, std::string_view f, c
     if (f == "offsetX") { noteVis_[n->id].offsetX = float(scene::toNum(v)); return true; }
     if (f == "offsetY") { noteVis_[n->id].offsetY = float(scene::toNum(v)); return true; }
     if (f == "multSpeed") { noteVis_[n->id].multSpeed = float(std::max(0.05, scene::toNum(v, 1))); return true; }
+    if (f == "angle") {
+        NoteVis& nv = noteVis_[n->id];
+        nv.angle = float(scene::toNum(v));
+        nv.angleFrame = frameNo_;
+        return true;
+    }
+    if (f == "copyAngle") { noteVis_[n->id].copyAngle = scene::toBool(v, true); return true; }
     // The note's picture, colours and splash (issues #76, #79): every note of its type on its side.
     if (setTypeLook(side, n->type, f, v)) return true;
     return true;  // copyX and friends: accepted, no visual change

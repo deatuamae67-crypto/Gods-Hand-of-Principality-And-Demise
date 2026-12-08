@@ -250,8 +250,33 @@ bool pushArrayProp(lua_State* L, const std::string& path) {
     return true;
 }
 
+hx::Value luaToHx(lua_State* L, int i, int depth = 0);
+void pushHx(lua_State* L, const hx::Value& v, int depth = 0);
+
+// The game's variables (setVar, and setVar in runHaxeCode) hold any value,
+// Lua tables too, shared with HScript; as in Psych, setProperty sets one
+// first when it exists (Change Scrolltype's setOnLuas hands its values to
+// HScript this way).
+bool plainName(const std::string& p) { return !p.empty() && p.find_first_of(".[") == std::string::npos; }
+void storeVar(lua_State* L, const std::string& k, int i) {
+    H(L).hxShared->vars[k] = luaToHx(L, i);
+    const Value v = toValue(L, i);
+    if (std::holds_alternative<std::monostate>(v)) SC(L).vars.erase(k);
+    else SC(L).vars[k] = v;
+}
+bool pushTableVar(lua_State* L, const std::string& k) {
+    const hx::ValueMap& vars = H(L).hxShared->vars;
+    auto it = vars.find(k);
+    if (it == vars.end()) return false;
+    const hx::T t = it->second.t;
+    if (t != hx::T::Array && t != hx::T::Object && t != hx::T::Map) return false;
+    pushHx(L, it->second);
+    return true;
+}
+
 int l_getProperty(lua_State* L) {
     const std::string path = str(L, 1);
+    if (plainName(path) && pushTableVar(L, path)) return 1;
     Value v;
     if (getAny(L, path, v)) return ret(L, v);
     if (pushArrayProp(L, path)) return 1;
@@ -260,7 +285,12 @@ int l_getProperty(lua_State* L) {
 }
 
 int l_setProperty(lua_State* L) {
-    setAny(L, str(L, 1), toValue(L, 2));
+    const std::string path = str(L, 1);
+    if (plainName(path) && (lua_istable(L, 2) || H(L).hxShared->vars.count(path))) {
+        storeVar(L, path, 2);
+        return retBool(L, true);
+    }
+    setAny(L, path, toValue(L, 2));
     return retBool(L, true);
 }
 
@@ -1123,13 +1153,19 @@ int l_getTextFromFile(lua_State* L) {
 }
 int l_checkFileExists(lua_State* L) { return retBool(L, !SC(L).files.find(str(L, 1)).empty()); }
 
-int l_setVar(lua_State* L) { SC(L).vars[str(L, 1)] = toValue(L, 2); return 0; }
+int l_setVar(lua_State* L) { storeVar(L, str(L, 1), 2); return 0; }
 int l_getVar(lua_State* L) {
-    auto it = SC(L).vars.find(str(L, 1));
+    const std::string k = str(L, 1);
+    if (pushTableVar(L, k)) return 1;
+    auto it = SC(L).vars.find(k);
     if (it == SC(L).vars.end()) { lua_pushnil(L); return 1; }
     return ret(L, it->second);
 }
-int l_removeVar(lua_State* L) { return retBool(L, SC(L).vars.erase(str(L, 1)) > 0); }
+int l_removeVar(lua_State* L) {
+    const std::string k = str(L, 1);
+    const bool had = H(L).hxShared->vars.erase(k) > 0;
+    return retBool(L, SC(L).vars.erase(k) > 0 || had);
+}
 
 int l_keyJustPressed(lua_State* L) { return retBool(L, G(L).keyState(toLower(str(L, 1)), 1)); }
 int l_keyPressed(lua_State* L) { return retBool(L, G(L).keyState(toLower(str(L, 1)), 0)); }
@@ -2027,7 +2063,7 @@ int l_getSoundPitch(lua_State* L) { return retNum(L, G(L).soundQuery(str(L, 1), 
 
 // ------------------------------------------------------------------ HScript --
 
-hx::Value luaToHx(lua_State* L, int i, int depth = 0) {
+hx::Value luaToHx(lua_State* L, int i, int depth) {
     switch (lua_type(L, i)) {
         case LUA_TBOOLEAN: return hx::Value(bool(lua_toboolean(L, i)));
         case LUA_TNUMBER: return hx::Value(double(lua_tonumber(L, i)));
@@ -2057,7 +2093,7 @@ hx::Value luaToHx(lua_State* L, int i, int depth = 0) {
     }
 }
 
-void pushHx(lua_State* L, const hx::Value& v, int depth = 0) {
+void pushHx(lua_State* L, const hx::Value& v, int depth) {
     switch (v.t) {
         case hx::T::Bool: lua_pushboolean(L, v.b); return;
         case hx::T::Num: push(L, Value(v.n)); return;
