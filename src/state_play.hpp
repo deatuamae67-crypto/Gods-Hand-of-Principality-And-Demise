@@ -305,8 +305,14 @@ private:
     Color timeBarFill_{0, 0, 0, 0}, timeBarBack_{0, 0, 0, 0};
     struct NoteVis {
         float alpha = 1, offsetX = 0, offsetY = 0, multSpeed = 1;
-        bool visible = true;
+        // A script's angle for the note: for the frame it was set in (Psych
+        // copies the strum's over it every frame), or for good with
+        // copyAngle false.
+        float angle = 0;
+        uint32_t angleFrame = 0;
+        bool visible = true, copyAngle = true;
     };
+    uint32_t frameNo_ = 1;  // the update the scripts are in (NoteVis::angleFrame)
 
     PlayRequest req_;
     const SongEntry* entry_ = nullptr;

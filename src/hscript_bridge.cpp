@@ -247,7 +247,8 @@ Value globalLookup(Interp& ip, const std::string& name, bool& found) {
             const std::string k = arg(a, 0).str();
             ip.shared->vars[k] = arg(a, 1);
             const scene::Value sv = Interp::toScene(arg(a, 1));
-            if (!std::holds_alternative<std::monostate>(sv)) ip.sc.vars[k] = sv;
+            if (std::holds_alternative<std::monostate>(sv)) ip.sc.vars.erase(k);  // null, or what Lua reads from the shared store
+            else ip.sc.vars[k] = sv;
             return arg(a, 1);
         });
     if (name == "getVar")

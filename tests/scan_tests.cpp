@@ -3039,16 +3039,44 @@ void testJsonMerge() {
             "{\"song\":{\"song\":\"o\",\"bpm\":120,\"speed\":2,\"offset\":750,\"arrowSkin\":\"skins/x\","
             "\"ghScriptTimes\":{\"a.lua\":[0,1000]},\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[[1000,0,0]]}],"
             "\"events\":[]}}");
-        for (const char* ext : {".json", ".ghc", ".ghb"}) {
+        Chart src;
+        SCHECK(loadChartFile(str(base / "off.json"), "Normal", src, err));
+        for (const char* ext : {".json", ".ghc", ".ghb", ".ghn"}) {
             const std::string out = str(base / (std::string("off-out") + ext));
             SCHECK(convertChart(str(base / "off.json"), out, err, &ci, "Offset"));  // a title: the chart read whole and written again
             Chart oc;
             SCHECK(loadChartFile(out, "Normal", oc, err) && std::fabs(oc.songOffsetMs - 750) < 1e-9 && oc.arrowSkin == "skins/x" &&
                    oc.extra("ghScriptTimes") && oc.title == "Offset" && oc.notes.size() == 1 && std::fabs(oc.notes[0].time - 1000) < 1e-6);
+            // .ghn keeps each key's JSON as it was: the script times read back the same.
+            SCHECK(oc.extra("ghScriptTimes") && src.extra("ghScriptTimes") && *oc.extra("ghScriptTimes") == *src.extra("ghScriptTimes"));
         }
         SCHECK(convertChart(str(base / "off.json"), str(base / "off-same.json"), err, &ci));
         Chart same;
         SCHECK(loadChartFile(str(base / "off-same.json"), "Normal", same, err) && std::fabs(same.songOffsetMs - 750) < 1e-9);
+        // A stack (notes on one lane at one time, each in the file) of more
+        // notes than a block (65,536) goes into a JSON a block at a time,
+        // every note of it there, the JSON whole.
+        {
+            Chart big;
+            big.keys = 4;
+            Note a;
+            a.time = 0;
+            a.lane = 1;
+            a.side = 1;
+            big.notes.push_back(a);
+            big.setCount(big.notes.back(), Count(200000));
+            Note b;
+            b.time = 500;
+            b.lane = 2;
+            b.side = 0;
+            big.notes.push_back(b);
+            big.finalize(120);
+            SCHECK(writeGhn(str(base / "big.ghn"), big, err));  // 200,000 notes on one lane at once: each one in the file
+            SCHECK(convertChart(str(base / "big.ghn"), str(base / "big.json"), err, &ci) && ci.notes == Count(200001));
+            Chart bj;
+            SCHECK(loadChartFile(str(base / "big.json"), "Normal", bj, err) && bj.playerNotes == Count(200000) &&
+                   bj.opponentNotes == Count(1));
+        }
     }
     fs::remove_all(base);
 }
