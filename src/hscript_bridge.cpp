@@ -1316,8 +1316,16 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             }
             return Value();
         }
+        if (c == "PlayState" && m == "formatNumber") return Value(scriptFormatNumber(arg(a, 0).num()));  // JS Engine's
+        if (c == "FlxStringUtil") {
+            if (m == "formatMoney")
+                return Value(flxFormatMoney(arg(a, 0).num(), a.size() > 1 ? arg(a, 1).truthy() : true, a.size() > 2 ? arg(a, 2).truthy() : true));
+            if (m == "formatTime") return Value(flxFormatTime(arg(a, 0).num(), a.size() > 1 && arg(a, 1).truthy()));
+            return Value();
+        }
         if (c == "CoolUtil") {
             const double x = arg(a, 0).num(), y = arg(a, 1).num();
+            if (m == "formatCompactNumber") return Value(compactNumber(x));  // JS Engine's
             if (m == "numberArray") {  // [min, max)
                 std::vector<Value> r;
                 const int hi = int(x), lo = a.size() > 1 ? int(y) : 0;
@@ -1631,6 +1639,7 @@ Value construct(Interp& ip, const std::string& cls, std::vector<Value>& a) {
         auto s = std::make_shared<scene::Sprite>();
         s->tag = newTag(ip, "__hxtxt");
         s->kind = scene::Kind::Text;
+        s->text.fromScript = true;
         s->x = float(arg(a, 0).num());
         s->y = float(arg(a, 1).num());
         s->text.fieldWidth = float(arg(a, 2).num());

@@ -115,6 +115,11 @@ struct TextStyle {
     int align = 0;  // 0 left, 1 center, 2 right
     float fieldWidth = 0;
     bool italic = false;
+    // Made by a script (makeLuaText, new FlxText): drawn with the Three digit
+    // delimiter on its numbers when it is on (issue #104), `text` itself
+    // left as the script wrote it; the grouped copy is kept until it changes.
+    bool fromScript = false;
+    std::string groupedFrom, grouped;
 };
 
 class Sprite {

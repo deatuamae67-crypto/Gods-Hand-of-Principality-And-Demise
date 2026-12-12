@@ -2257,7 +2257,7 @@ void PlayState::drawShowcaseSides() {
 // place. The row never leaves the top: counts too wide for the room make it
 // smaller instead.
 void PlayState::drawShowcaseBoxes() {
-    auto dots = [](const Count& c) { return c.shown(80, '.'); };
+    auto dots = [](const Count& c) { return fmtCount(c, countFormat().grouped, '.'); };  // HaxePixel groups with dots
     const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
     const Count hits[2] = {session_.opponentHits, session_.judged()};
     const Count* nps[2] = {&npsOpp_, &nps_};
@@ -2543,7 +2543,7 @@ void PlayState::updateHudObjects(double dt) {
 std::string PlayState::psychScoreLine() const {
     // Psych 0.7.3's updateScore: "Score: 1200 | Misses: 0 | Rating: Sick! (98.5%) - SFC".
     const Count judged = session_.judged() + session_.misses;
-    std::string line = "Score: " + session_.score.shown(80, 0) + " | Misses: " + session_.misses.shown(80, 0) + " | Rating: " +
+    std::string line = "Score: " + fmtScore(session_.score) + " | Misses: " + fmtCount(session_.misses) + " | Rating: " +
                        (ratingNameOverride_.empty() ? psychRatingName(session_.accuracy(), judged.isZero() ? 0 : 1) : ratingNameOverride_);
     if (!judged.isZero()) {
         // CoolUtil.floorDecimal(percent, 2), written as Haxe writes a Float.
@@ -2943,28 +2943,42 @@ void PlayState::drawUnderNotes() {
                 const float da = tau < 2.0f * p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - 2.0f * p.beat) / 0.2f);
                 // A combo too long for the screen (count charts reach thousands
                 // of digits) goes on to more lines at the same size, from where
-                // Psych starts it to the right edge; past 80 digits, its first
-                // digits and its power of ten, in the HUD's font.
-                const float room = gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]);
-                const size_t perLine = std::max<size_t>(3, size_t(room / 43.0f));
-                const std::string shown = p.combo.shown();
-                if (shown.find('e') != std::string::npos) {
+                // Psych starts it to the right edge. With the delimiter, a comma
+                // every three digits (drawn like them, as H-Slice+JS, or plain);
+                // shortened counts ("1.56 quadrillion") in the HUD's font.
+                const float room = std::max(129.0f, gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]));
+                std::string shown = fmtCount(p.combo);
+                if (shown.find_first_not_of("0123456789,") != std::string::npos) {
                     if (da > 0.002f)
                         ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
                                 40, fade(WHITE, da * comboAlpha), -1, 2.0f);
                 } else {
-                    std::string digits = p.combo.str();
-                    while (digits.size() < 3) digits.insert(digits.begin(), '0');
-                    for (size_t i = 0; i < digits.size(); ++i) {
-                        const int d = digits[i] - '0';
-                        const float ay = irange(200, 300), vy = -irange(140, 160), vx = rnd() * 10.0f - 5.0f;
-                        const Vector2 ns = ui.numSize(d);
-                        if (ns.x <= 0 || da <= 0.002f) continue;
-                        const float nk = std::floor(ns.x * 0.5f) / ns.x;
-                        const float x = gfx::W * 0.35f + 43.0f * float(i % perLine) - 90.0f + off[2] + vx * tau;
-                        const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(i / perLine) - off[3] + vy * tau +
-                                        0.5f * ay * tau * tau;
-                        ui.numAt(d, x, y, nk, da * comboAlpha);
+                    while (shown.size() < 3) shown.insert(shown.begin(), '0');  // Psych shows three digits at least
+                    constexpr float kDigitW = 43.0f, kCommaW = 18.0f;
+                    float cx = 0, vx = 0, vy = 0, ay = 0;
+                    int line = 0;
+                    for (size_t i = 0; i < shown.size(); ++i) {
+                        const bool comma = shown[i] == ',';
+                        const float w = comma ? kCommaW : kDigitW;
+                        if (!comma && cx > 0 && cx + w > room) {  // the next line, at the same size (a comma stays on its line)
+                            cx = 0;
+                            ++line;
+                        }
+                        if (!comma) {  // each digit falls its own way; a comma with the digit before it
+                            ay = irange(200, 300);
+                            vy = -irange(140, 160);
+                            vx = rnd() * 10.0f - 5.0f;
+                        }
+                        const Vector2 ns = ui.numSize(comma ? 0 : shown[i] - '0');
+                        if (ns.x > 0 && da > 0.002f) {
+                            const float nk = std::floor(ns.x * 0.5f) / ns.x;
+                            const float x = gfx::W * 0.35f + cx - 90.0f + off[2] + vx * tau;
+                            const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(line) - off[3] + vy * tau + 0.5f * ay * tau * tau;
+                            if (!comma) ui.numAt(shown[i] - '0', x, y, nk, da * comboAlpha);
+                            else if (s.comboComma == 0) ui.commaAt(x - 6.0f, y, ns.y * nk, da * comboAlpha);
+                            else ui.text(",", x - 4.0f, y + ns.y * nk * 0.42f, ns.y * nk * 0.62f, fade(WHITE, da * comboAlpha), -1, 2.0f);
+                        }
+                        cx += w;
                     }
                 }
                 if (!p.timing.empty() && ra > 0.002f)
@@ -2983,7 +2997,7 @@ void PlayState::drawUnderNotes() {
                 if (p.combo >= Count(3) && p.text != "MISS") {
                     // The same size however long: more lines when it does not fit.
                     const float size = 34 * pop;
-                    const std::vector<std::string> lines = wrapHud("x" + p.combo.shown(), gfx::W - 40.0f,
+                    const std::vector<std::string> lines = wrapHud("x" + fmtCount(p.combo), gfx::W - 40.0f,
                                                                    [&](const std::string& t) { return gfx::measure(FontId::Ui, t, size).x; });
                     for (size_t i = 0; i < lines.size(); ++i)
                         gfx::text(FontId::Ui, lines[i], px, y + 52 + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
@@ -3162,8 +3176,10 @@ void PlayState::presence(discord::Activity& a) const {
     }
     const std::string title = chart_.title.empty() ? entry_->title : chart_.title;
     a.details = (req_.preview ? "Testing a chart: " : rendering_ ? "Recording: " : "") + title + (req_.diff.empty() ? "" : " [" + req_.diff + "]");
-    a.state = std::string(phase_ == Phase::Paused ? "Paused | " : "") + "Score " + session_.score.shown(24) + " | Misses " +
-              session_.misses.shown(24) + TextFormat(" | %.2f%%", session_.accuracy() * 100.0);
+    // Discord shows 128 characters at most: counts past that keep their short form.
+    const auto fit = [](std::string t, const std::string& shorter) { return t.size() > 32 ? shorter : t; };
+    a.state = std::string(phase_ == Phase::Paused ? "Paused | " : "") + "Score " + fit(fmtScore(session_.score), session_.score.shown(24)) +
+              " | Misses " + fit(fmtCount(session_.misses), session_.misses.shown(24)) + TextFormat(" | %.2f%%", session_.accuracy() * 100.0);
     if (phase_ == Phase::Playing && songStarted_ && rate_ > 0) {
         const int64_t end = int64_t(std::time(nullptr)) + int64_t(std::max(0.0, (songEndMs() - songMs_) / 1000.0 / rate_));
         if (std::llabs(end - presenceEnd_) > 2) presenceEnd_ = end;

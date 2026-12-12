@@ -226,6 +226,7 @@ public:
     void applyLanguage();
     float effectiveVolume() const { return settings.muted ? 0.0f : settings.masterVol; }
     void saveSettings();
+    void applyCountFormat();  // the options' Count style and Three digit delimiter into countFormat()
     void toggleFullscreen();
     // Loads (or drops) the "Psych Engine" interface from settings: textures,
     // sounds and menu music. `psychReport` says what was found.

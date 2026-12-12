@@ -1664,7 +1664,7 @@ private:
         for (const EdNote& n : notes_) addStackTo(n, listed);
         if (compressedSpam_) return saveCompressedSpam(path, playtest);  // iutk .bin, the only place it goes (issue #51)
         if (wantJson && listed > Count(kMaxJsonNotes)) {
-            flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
+            flash("A JSON writes each of its " + fmtCount(listed) + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
             return false;
         }
         // Each file as it was is kept once, as .bak.
@@ -1752,7 +1752,7 @@ private:
                                   : wantJson && wroteGhc ? stem + ".json and .ghc"
                                   : wroteGhc             ? stem + kBinaryChartExt
                                                          : pathStr(p.filename());
-        flash("Saved " + wrote + " (" + (wroteGhn ? ghn.total.shown() : total.shown()) + " notes, " +
+        flash("Saved " + wrote + " (" + fmtCount(wroteGhn ? ghn.total : total) + " notes, " +
               std::to_string(events_.size()) + " events)" + note);
         // New files, or a .ghc gone: rescan so Freeplay (and the playtest)
         // see the chart the game will now play.
@@ -2330,12 +2330,33 @@ private:
         line(diff_ + (dirty_ ? "  (unsaved)" : ""), gfx::fade(WHITE, 0.7f));
         const int sec = sectionAt(cur_);
         const double beat = beatAt(cur_);
-        line(fmtTime(cur_ / 1000.0) + TextFormat(".%03d  Step %d", int(std::fmod(std::max(0.0, cur_), 1000.0)), int(std::floor(beat * 4))));
-        line(TextFormat("Section %d  BPM %.2f", sec, bpmAt(cur_)));
+        line(fmtTime(cur_ / 1000.0) + TextFormat(".%03d  Step ", int(std::fmod(std::max(0.0, cur_), 1000.0))) +
+             fmtInt((long long)std::floor(beat * 4)));
+        line("Section " + fmtInt(sec) + TextFormat("  BPM %.2f", bpmAt(cur_)));
         line(TextFormat("Snap 1/%d  Zoom %.2fx", kSnaps[snapIdx_], zoom_));
         const Stats& st = stats();
-        line("Notes " + shortCount(st.total) + TextFormat("  Events %d", int(events_.size())));
-        if (st.selected) line(TextFormat("Selected %d", st.selected), gfx::rgb(0x9AE6FF));
+        // The chart's notes as the options write counts (issue #104: every
+        // digit, grouped): on more lines, smaller, when they need it; only a
+        // count too long for the panel even so is shortened.
+        {
+            const std::string notes = "Notes " + fmtCount(st.total), evs = "Events " + fmtInt((long long)events_.size());
+            const float bottom = infoBottom() - 8 - (st.selected ? 23.0f : 0.0f);
+            if (gfx::measure(FontId::Ui, notes + "  " + evs, 18).x <= 220) {
+                line(notes + "  " + evs);
+            } else {
+                bool drawn = false;
+                for (float size : {18.0f, 15.0f, 12.0f, 10.0f}) {
+                    const std::vector<std::string> rows = splitToWidth(notes, 220, size);
+                    if (y + float(rows.size()) * (size + 5) + 23 > bottom) continue;
+                    for (const std::string& r : rows) line(r, kInk, size);
+                    drawn = true;
+                    break;
+                }
+                if (!drawn) line("Notes " + shortCount(st.total));
+                line(evs);
+            }
+        }
+        if (st.selected) line("Selected " + fmtInt(st.selected), gfx::rgb(0x9AE6FF));
         y += 4;
         if (touch) {
             // Touchscreens (issue #61): the chart moves with these, as the
@@ -2897,7 +2918,7 @@ private:
                 twoButtons("x2 SM", "x0.5 SM", ezMult_, 0, kNoTop);
                 ui_.stepper(row(), "Spam Scroll Amount", ezScroll_, 1, -kNoTop, kNoTop, "%.0f");
                 const double placed = std::max(1.0, std::floor(ezCount_ * ezMult_));
-                note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", Count::fromDouble(placed).shown().c_str(), ezMult_)
+                note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", fmtCount(Count::fromDouble(placed)).c_str(), ezMult_)
                              : "Placing a note places Spam Count x Spam Multiplier notes when on.");
                 y += 4;
                 {
@@ -3708,8 +3729,14 @@ private:
         }
         DrawRectangleRounded(box, 0.08f, 6, kPanel);
         const Rectangle g{box.x + 6, box.y + 20, box.width - 12, box.height - 26};
-        gfx::text(FontId::Ui, TextFormat("Notes a second: peak %s", shortCount(Count::fromDouble(std::floor(nps_.peak))).c_str()), box.x + 8, box.y + 3,
-                  14, kDim);
+        {  // the peak as counts are written (issue #104), smaller when it is long
+            const std::string t = "Notes a second: peak " + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
+            float size = 14;
+            while (size > 9 && gfx::measure(FontId::Ui, t, size).x > box.width - 16) size -= 1;
+            gfx::text(FontId::Ui, gfx::measure(FontId::Ui, t, size).x > box.width - 16
+                                      ? "Notes a second: peak " + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
+                      box.x + 8, box.y + 3, size, kDim);
+        }
         const size_t n = std::max(nps_.player.size(), nps_.opponent.size());
         if (n > 0 && nps_.peak > 0) {
             const float peak = nps_.peak;
@@ -5791,6 +5818,23 @@ private:
     }
     // "x..." over a stacked note, short ("4.2e9", "5.0e19725" past six
     // digits): a big stack's worked out once, not every frame.
+    // s cut into lines no wider than `width` at `size` (between characters:
+    // a count's digits have no spaces to break at).
+    static std::vector<std::string> splitToWidth(const std::string& s, float width, float size) {
+        std::vector<std::string> out;
+        size_t i = 0;
+        while (i < s.size()) {
+            size_t lo = 1, hi = s.size() - i;  // the longest prefix that fits (at least one character)
+            while (lo < hi) {
+                const size_t mid = (lo + hi + 1) / 2;
+                if (gfx::measure(FontId::Ui, s.substr(i, mid), size).x <= width) lo = mid;
+                else hi = mid - 1;
+            }
+            out.push_back(s.substr(i, lo));
+            i += lo;
+        }
+        return out;
+    }
     static std::string shortCount(const Count& c) {
         std::string s = c.shown(6, 0);
         if (const size_t e = s.find('e'); e != std::string::npos && e > 3) s.erase(3, e - 3);

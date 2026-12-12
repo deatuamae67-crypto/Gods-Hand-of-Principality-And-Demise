@@ -667,7 +667,7 @@ private:
                 r.note = info.outBytes < r.fromBytes
                              ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),
                                           info.seconds)
-                             : TextFormat(i18n::trf("%s notes, %.2f s"), info.notes.grouped().c_str(), info.seconds);
+                             : TextFormat(i18n::trf("%s notes, %.2f s"), fmtCount(info.notes).c_str(), info.seconds);
             }
             running_ = false;
         });

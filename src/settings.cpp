@@ -23,6 +23,36 @@ Settings::Settings() {
         for (int j = 0; j < 2; ++j) keys4[i][j] = def[i][j];
 }
 
+namespace {
+
+// One line of settings.cfg into the setting of forEachExtra() it names.
+struct ExtraLoader {
+    const std::string& key;
+    const std::string& value;
+    void operator()(const char* k, bool& f) const {
+        if (key == k) f = value == "1" || value == "true";
+    }
+    void operator()(const char* k, int& f, int lo, int hi) const {
+        if (key == k) f = clampv(std::atoi(value.c_str()), lo, hi);
+    }
+    void operator()(const char* k, float& f, float lo, float hi) const {
+        if (key == k) f = clampv(float(std::atof(value.c_str())), lo, hi);
+    }
+    void operator()(const char* k, std::string& f) const {
+        if (key == k) f = value;
+    }
+};
+
+struct ExtraSaver {
+    std::ostream& out;
+    void operator()(const char* k, bool f) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, int f, int, int) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, float f, float, float) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, const std::string& f) const { out << k << "=" << f << "\n"; }
+};
+
+}  // namespace
+
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
@@ -193,6 +223,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
         else if (k == "freeplaySong") freeplaySong = v;
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
+        forEachExtra(ExtraLoader{k, v});
     }
     // Settings from before 2.1.0: the Psych Engine look is the default now
     // (issue #36), once; turning it off again is kept.
@@ -265,6 +296,7 @@ bool Settings::save(const std::string& path) const {
       << "\ndoubleGhost=" << doubleGhost << "\ndoubleGhostZoom=" << doubleGhostZoom << "\ncrossFadeMode=" << crossFadeMode
       << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
       << "\n";
+    const_cast<Settings*>(this)->forEachExtra(ExtraSaver{f});
     return bool(f);
 }
 

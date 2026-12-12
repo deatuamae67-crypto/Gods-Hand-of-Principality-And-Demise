@@ -113,20 +113,10 @@ inline std::string fmtTime(double sec) {
     std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
     return buf;
 }
-// Counts for the screen: every digit up to 80 of them, the first digits and
-// the power of ten past that (Count::shown).
-inline std::string fmtThousands(const Count& v) { return v.shown(); }
-inline std::string fmtThousands(const ScoreCount& v) { return v.shown(); }
-inline std::string fmtThousands(long long v) {
-    bool neg = v < 0;
-    unsigned long long u = neg ? (unsigned long long)(-v) : (unsigned long long)v;
-    std::string d = std::to_string(u), r;
-    int n = 0;
-    for (size_t i = d.size(); i-- > 0;) {
-        r.insert(r.begin(), d[i]);
-        if (++n % 3 == 0 && i > 0) r.insert(r.begin(), ',');
-    }
-    return neg ? "-" + r : r;
-}
+// Counts for the screen, as the options say (Count style, Three digit
+// delimiter; count.hpp's fmtCount).
+inline std::string fmtThousands(const Count& v) { return fmtCount(v); }
+inline std::string fmtThousands(const ScoreCount& v) { return fmtScore(v); }
+inline std::string fmtThousands(long long v) { return fmtCountLL(v); }
 
 }  // namespace gh

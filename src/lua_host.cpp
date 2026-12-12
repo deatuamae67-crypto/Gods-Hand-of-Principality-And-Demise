@@ -594,6 +594,7 @@ int l_createInstance(lua_State* L) {
     if (cls == "FlxText") {  // new FlxText(x, y, fieldWidth, text, size)
         SpritePtr sp = newSprite(L, tag);
         sp->kind = scene::Kind::Text;
+        sp->text.fromScript = true;
         sp->x = float(argNum(0));
         sp->y = float(argNum(1));
         sp->text.fieldWidth = float(argNum(2));
@@ -758,6 +759,7 @@ int l_makeLuaText(lua_State* L) {
     const std::string tag = cleanTag(str(L, 1));
     SpritePtr s = newSprite(L, tag);
     s->kind = scene::Kind::Text;
+    s->text.fromScript = true;
     s->text.text = str(L, 2);
     s->text.fieldWidth = float(num(L, 3, 0));
     s->x = float(num(L, 4));

@@ -63,7 +63,8 @@ A name that is not known (a class God's Hand does not have) is `null` instead of
 | `MP4Handler`, `VideoHandler`, `FlxVideo`, `FlxVideoSprite`, `VideoSprite`, `MP4Sprite` | Videos, as the video libraries of Psych mods |
 | `Paths` | `Paths.image`, `Paths.sound`, `Paths.music`, `Paths.font`, `Paths.getSparrowAtlas`, `Paths.getPackerAtlas`, `Paths.txt`, `Paths.json`... |
 | `Conductor`, `ClientPrefs` | `Conductor.songPosition`, `Conductor.bpm`, `Conductor.crochet`...; the player's options (`ClientPrefs.data.downScroll`...) |
-| `CoolUtil`, `Application`, `Lib` | Psych and OpenFL helpers scripts use |
+| `CoolUtil`, `Application`, `Lib` | Psych and OpenFL helpers scripts use; JS Engine's `CoolUtil.formatCompactNumber(n)` ("1.34 thousand", "1.56 quadrillion") |
+| `PlayState.formatNumber(n)`, `FlxStringUtil` | JS Engine's count text, written as the options say (Three digit delimiter, Count style: "1,839,929", "1.56 quadrillion"); flixel's `FlxStringUtil.formatMoney(n, showDecimal, englishStyle)` ("1,234.50") and `FlxStringUtil.formatTime(seconds, showMs)` ("1:07"). From Lua: `callMethodFromClass('PlayState', 'formatNumber', {n})` |
 | `Math`, `Std`, `StringTools`, `Reflect`, `Type`, `Sys`, `Date` | The Haxe standard library: `Std.int`, `Std.parseFloat`, `Std.string`, `Std.random`, `Std.isOfType`, `StringTools.replace`, `Reflect.field`, `Reflect.setProperty`, `Type.getClassName`, `Sys.time`, `Date.now()`... |
 | `Map`, `StringMap`, `IntMap`, `ObjectMap`, `Array` | Collections |
 | `Function_Continue`, `Function_Stop`, `Function_StopLua`, `Function_StopHScript`, `Function_StopAll` | What callbacks return |

@@ -86,6 +86,11 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | Note counter | Notes hit so far, under the score: your side only, or both sides added up. | Off, Your side, Both sides |
 | Note totals | With the note counter and in Showcase Mode's green screen: the chart's total after the notes hit ("Notes 8 / 425"). OFF: the count alone, shorter on charts of millions of notes. | on / off |
 | Rendered notes | With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show. | on / off |
+| Three digit delimiter | A comma every three digits of a number (1,839,929): note counts, combo numbers, the showcase, the chart editor (notes, steps, sections), what scripts write on screen. OFF: the digits alone. As H-Slice's Three Digits Delimiter. | on / off |
+| On the score | With the delimiter: the score too (Score: 1,234,567). OFF: the score's digits alone, the rest still grouped. | on / off |
+| Combo commas | The comma between the Psych combo numbers: drawn like the numbers (white, outlined, as H-Slice+JS) or a plain one. | Like the numbers, Plain |
+| Count style | Counts above a trillion: **Names** writes the -illion's name, as JS Engine does (1.56 quadrillion, 5.34 octillion; past the dictionary, Conway and Wechsler's names, which go on for any count: 10^3003 is a millinillion); **Scientific** the power of ten (1.56e15); **Full** every digit (up to 1,000 of them; past that, the first six and the power of ten). The score, the note counters, the showcase and the chart editor's totals follow it. | Names, Scientific, Full |
+| From a thousand | With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, 7.45 billion), not only past a trillion. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). | on / off |
 | Menu style | The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own. | PulseForge, God's Hand |

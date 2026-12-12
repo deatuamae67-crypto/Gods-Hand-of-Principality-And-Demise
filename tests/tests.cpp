@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cfloat>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -769,6 +770,65 @@ static void testCounts() {
           (Count(1).shiftLeft(1000000) - Count(1)) == Count::allOnes(1000000));
     CHECK(mx.shown() == "2.00353e19728" && Count(1234567).shown() == "1,234,567" && Count().shown() == "0");
     CHECK(top.shown() == top.grouped() && p256.shown().find('e') == std::string::npos);  // 78 digits: every one
+    // Counts written for people (issue #104): Conway and Wechsler's -illion names...
+    CHECK(illionName(0) == "thousand" && illionName(1) == "million" && illionName(3) == "trillion" && illionName(4) == "quadrillion" &&
+          illionName(9) == "nonillion" && illionName(10) == "decillion" && illionName(11) == "undecillion" &&
+          illionName(13) == "tredecillion" && illionName(15) == "quinquadecillion" && illionName(16) == "sedecillion" &&
+          illionName(17) == "septendecillion" && illionName(19) == "novendecillion" && illionName(20) == "vigintillion" &&
+          illionName(21) == "unvigintillion" && illionName(23) == "tresvigintillion" && illionName(26) == "sesvigintillion" &&
+          illionName(27) == "septemvigintillion" && illionName(30) == "trigintillion" && illionName(88) == "octooctogintillion" &&
+          illionName(100) == "centillion" && illionName(103) == "trescentillion" && illionName(106) == "sexcentillion" &&
+          illionName(999) == "novenonagintanongentillion" && illionName(1000) == "millinillion" &&
+          illionName(1001) == "millimillion" && illionName(1010) == "millidecillion" && illionName(1000000) == "millinillinillion" &&
+          illionName(2000) == "billinillion");
+    {  // ...the styles and the delimiter (the game's setting put back after)
+        CountFormat& cf = countFormat();
+        const CountFormat saved = cf;
+        cf = CountFormat{};
+        const Count trillion = Count(1000000000000ull), q = Count(1560000000000000ull);
+        CHECK(fmtCount(Count(879871)) == "879,871" && fmtCount(Count(0)) == "0" && fmtCount(Count(999)) == "999");
+        CHECK(fmtCount(Count(999999999999ull)) == "999,999,999,999" && fmtCount(trillion) == "1 trillion" &&
+              fmtCount(q) == "1.56 quadrillion" && fmtCount(Count(5340000000000000000ull).times(1000000000)) == "5.34 octillion");
+        CHECK(fmtCount(Count(1999999999999999ull)) == "1.99 quadrillion");  // cut, never rounded up to 2
+        CHECK(fmtCount(mx) == "2 sextilliquinquaseptuagintaquingentillion");  // 10^19,728
+        CHECK(fmtCount(Count(1).shiftLeft(10)) == "1,024" && fmtCount(Count(12345), false) == "12345");
+        cf.fromThousand = true;
+        CHECK(fmtCount(Count(1340)) == "1.34 thousand" && fmtCount(Count(7450000000ull)) == "7.45 billion" &&
+              fmtCount(Count(999)) == "999" && fmtCount(Count(879871)) == "879.87 thousand" && fmtCount(Count(1000)) == "1 thousand");
+        cf.fromThousand = false;
+        cf.style = CountFormat::kScientific;
+        CHECK(fmtCount(q) == "1.56e15" && fmtCount(Count(5300000000000ull)) == "5.3e12" && fmtCount(Count(879871)) == "879,871" &&
+              fmtCount(mx) == "2e19728");
+        cf.style = CountFormat::kFull;
+        CHECK(fmtCount(q) == "1,560,000,000,000,000" && fmtCount(mx) == "2.00352e19728" && fmtCount(p256).find('e') == std::string::npos);
+        cf.grouped = false;
+        CHECK(fmtCount(q) == "1560000000000000" && fmtInt(-1234567) == "-1234567");
+        cf = CountFormat{};
+        ScoreCount sc;
+        sc.add(Count(1234567));
+        CHECK(fmtScore(sc) == "1,234,567" && fmtInt(-1234567) == "-1,234,567" && fmtCountLL(-1500) == "-1,500" &&
+              fmtScore(-25) == "-25" && fmtScore(LLONG_MIN) == "-9.22 quintillion");
+        cf.groupedScore = false;
+        CHECK(fmtScore(sc) == "1234567" && fmtScore(1234567LL) == "1234567" && fmtCount(Count(1234567)) == "1,234,567");
+        sc.sub(Count(2234567));
+        CHECK(fmtScore(sc) == "-1000000");
+        cf = CountFormat{};
+        // The numbers in what scripts write: counts grouped, the rest let be.
+        CHECK(groupNumbersInText("Notes: 1839929 / 2000") == "Notes: 1,839,929 / 2,000" &&
+              groupNumbersInText("pi 3.14159, 1080p, v2048, 0x1F40, #FF0000") == "pi 3.14159, 1080p, v2048, 0x1F40, #FF0000" &&
+              groupNumbersInText("x1000 combo, 12345.678") == "x1,000 combo, 12,345.678" &&
+              groupNumbersInText("1,234,567 already") == "1,234,567 already" && groupNumbersInText("-98765") == "-98,765" &&
+              groupNumbersInText("abc 123") == "abc 123" && groupNumbersInText("") == "");
+        // JS Engine's and flixel's functions for scripts.
+        CHECK(flxFormatMoney(1234567.891) == "1,234,567.89" && flxFormatMoney(1234567.891, false) == "1,234,567" &&
+              flxFormatMoney(1234567.5, true, false) == "1.234.567,50" && flxFormatMoney(-5) == "-5.00" && flxFormatMoney(0, false) == "0");
+        CHECK(flxFormatTime(67) == "1:07" && flxFormatTime(67.25, true) == "1:07.25" && flxFormatTime(-3) == "0:00");
+        CHECK(compactNumber(999.567) == "999.56" && compactNumber(1340) == "1.34 thousand" && compactNumber(1.56e15) == "1.56 quadrillion" &&
+              compactNumber(12) == "12");
+        CHECK(scriptFormatNumber(1234567.9) == "1,234,567" && scriptFormatNumber(-2500) == "-2,500" &&
+              scriptFormatNumber(1.56e15) == "1.56 quadrillion");
+        cf = saved;
+    }
     // Sums and products carry through every word, and back.
     Count big = Count(1).shiftLeft(5000);  // 2^5000
     CHECK(big.bits() == 5001 && (big - Count(1)).bits() == 5000 && (big - Count(1)) + Count(1) == big);

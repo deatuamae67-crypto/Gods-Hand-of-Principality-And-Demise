@@ -769,6 +769,13 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
 
 void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     const scene::TextStyle& t = s.text;
+    // A script's numbers with the Three digit delimiter (issue #104), when it is on.
+    const bool group = t.fromScript && countFormat().grouped;
+    if (group && s.text.groupedFrom != t.text) {
+        s.text.groupedFrom = t.text;
+        s.text.grouped = groupNumbersInText(t.text);
+    }
+    const std::string& shownText = group ? t.grouped : t.text;
     Font* custom = nullptr;
     if (!t.font.empty() && t.font != "vcr.ttf") {
         // Mods ship fonts in fonts/; the scene's file lookup is not reachable
@@ -781,7 +788,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     std::vector<std::string> lines;
     {
         std::string cur;
-        for (char ch : t.text) {
+        for (char ch : shownText) {
             if (ch == '\n') { lines.push_back(cur); cur.clear(); }
             else cur += ch;
         }
@@ -822,7 +829,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     s.frameW = boxW;
     s.frameH = lineH * float(lines.size()) + 4;
     const float alpha = s.alpha * cam.alpha;
-    if (alpha <= 0.002f || t.text.empty()) return;
+    if (alpha <= 0.002f || shownText.empty()) return;
 
     const Vector2 tl = camPoint(cam, s.x - cam.scrollX * s.scrollX - s.offsetX, s.y - cam.scrollY * s.scrollY - s.offsetY);
     const float z = cam.zoom * std::fabs(s.scaleX);

@@ -122,7 +122,18 @@ void App::applyVolumes() {
     sfxSetVolume(settings.sfxVol);
 }
 
-void App::saveSettings() { settings.save(userDir + "settings.cfg"); }
+void App::saveSettings() {
+    applyCountFormat();
+    settings.save(userDir + "settings.cfg");
+}
+
+void App::applyCountFormat() {
+    CountFormat& f = countFormat();
+    f.style = settings.countStyle;
+    f.grouped = settings.digitGroups;
+    f.groupedScore = settings.digitGroupsScore;
+    f.fromThousand = settings.countFromThousand;
+}
 
 // The first time the per-user folder is used, what the game's folder has
 // (settings, scores, saves, replays) is copied over; nothing is deleted.
@@ -517,6 +528,7 @@ int App::run(int argc, char** argv) {
         std::filesystem::remove(std::filesystem::path(std::u8string(d.begin(), d.end())), ec);  // only when empty
     }
     settings.load(userDir + "settings.cfg");
+    applyCountFormat();
     if (!langArg.empty()) settings.language = langArg;
     scores.load(userDir + "scores.cfg");
     if (!autoRun.enabled) {  // Freeplay's modifiers and the song last picked, as they were left
@@ -1082,7 +1094,8 @@ void App::refreshFpsPanel() {
         const int f = int(fps + 0.5f);
         int cap = s.fpsCap > 0 && !s.vsync ? s.fpsCap : GetMonitorRefreshRate(GetCurrentMonitor());
         if (cap <= 0) cap = 60;
-        lines.push_back({TextFormat("%d FPS", f), f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
+        // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)").
+        lines.push_back({TextFormat(s.wrMode ? "%d FPS (WR Mode)" : "%d FPS", f), f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
     }
     if (s.fpsMemory)
         lines.push_back({"Memory: " + (memNow_ ? sysinfo::formatBytes(memNow_) : std::string("?")) +

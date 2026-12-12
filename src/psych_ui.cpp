@@ -794,6 +794,26 @@ bool PsychUi::numAt(int digit, float x, float y, float scale, float alpha) const
     return true;
 }
 
+void PsychUi::commaAt(float x, float y, float h, float alpha) const {
+    if (h <= 0 || alpha <= 0) return;
+    // A rounded drop on the digits' baseline and a tail going down to the
+    // left, white with a black outline, as H-Slice+JS's comma between its
+    // combo numbers.
+    const float b = h * 0.22f;                  // the drop's side
+    const float o = std::max(1.5f, h * 0.065f);  // the outline
+    const float bx = x + 3.0f, by = y + h * 0.86f - b;
+    const auto shape = [&](float dx, float dy, Color c) {
+        DrawRectangleRounded({bx + dx, by + dy, b, b}, 0.45f, 4, c);
+        const Vector2 a{bx + dx + b * 0.30f, by + dy + b * 0.70f}, r{bx + dx + b, by + dy + b * 0.70f},
+            t{bx + dx - b * 0.20f, by + dy + b * 1.75f};
+        DrawTriangle(a, t, r, c);
+    };
+    static constexpr float kDirs[8][2] = {{1, 0}, {0.707f, 0.707f}, {0, 1}, {-0.707f, 0.707f}, {-1, 0}, {-0.707f, -0.707f}, {0, -1}, {0.707f, -0.707f}};
+    const Color k = gfx::fade(BLACK, alpha);
+    for (const auto& d : kDirs) shape(d[0] * o, d[1] * o, k);  // the outline: the shape around it in black
+    shape(0, 0, gfx::fade(WHITE, alpha));
+}
+
 std::string PsychUi::pauseMusic(int which) const {
     if (which <= 0) return {};
     if (which == 2) return teaTime_.empty() ? pauseMusic_ : teaTime_;

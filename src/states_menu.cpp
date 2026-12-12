@@ -597,7 +597,7 @@ public:
         gfx::drawNote(gfx::kRight, {1160 + bob, 500}, 54);
         gfx::glowText(FontId::Title, toLower(d) == "hard" ? "HARD" : (d == "Easy" ? "EASY" : "NORMAL"), 960, 470, 56, dc, dc);
         const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        gfx::text(FontId::Ui, best ? ("WEEK SCORE: " + fmtThousands(best->score)) : std::string("WEEK SCORE: -"), 960, 560,
+        gfx::text(FontId::Ui, best ? ("WEEK SCORE: " + fmtScore(best->score)) : std::string("WEEK SCORE: -"), 960, 560,
                   28, kIvory, Align::Center, 1.5f);
         hints("LEFT/RIGHT difficulty   ENTER start the week   ESC back");
         gfx::endCanvas();
@@ -632,7 +632,7 @@ private:
             pf::text("<  " + dn + "  >", 230 + bob, 402, 2.0f, diffColor(d));
         }
         const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        pf::text(best ? ("WEEK SCORE: " + fmtThousands(best->score)) : std::string("WEEK SCORE: -"), 210, 470, 1.45f, p.accent);
+        pf::text(best ? ("WEEK SCORE: " + fmtScore(best->score)) : std::string("WEEK SCORE: -"), 210, 470, 1.45f, p.accent);
         // The week's three, small, at the right of the panel.
         const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
         const double bt = lastBeatTime();
@@ -1022,7 +1022,7 @@ private:
             if (!diffsOf(e).empty()) {
                 const std::string d = diffsOf(e)[size_t(diffIndex())];
                 const ScoreEntry* best = a.scores.get(Scores::key(scoreId(e), d));
-                bar += "  //  " + (best ? std::string(i18n::tr("BEST")) + " " + fmtThousands(best->score) + "  " +
+                bar += "  //  " + (best ? std::string(i18n::tr("BEST")) + " " + fmtScore(best->score) + "  " +
                                               TextFormat("%.2f%%", best->acc * 100.0) + "  " + best->rank
                                         : std::string(i18n::tr("No record yet")));
             }
@@ -1146,7 +1146,7 @@ private:
                 gfx::drawNote(gfx::kRight, {1190 + bob, 430}, 40);
                 gfx::text(FontId::Title, toLower(d) == "infernal" ? "INFERNAL" : d, 1035, 410, 34, dc, Align::Center, 2.0f);
                 const ScoreEntry* best = a.scores.get(Scores::key(scoreId(e), d));
-                const std::string bs = best ? fmtThousands(best->score) + "  -  " + TextFormat("%.2f%%", best->acc * 100.0) +
+                const std::string bs = best ? fmtScore(best->score) + "  -  " + TextFormat("%.2f%%", best->acc * 100.0) +
                                                   "  -  " + best->rank
                                             : "No record yet";
                 gfx::text(FontId::Ui, "BEST", 1035, 466, 20, fade(kGold, 0.8f), Align::Center);

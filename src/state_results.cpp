@@ -46,7 +46,8 @@ public:
     explicit ResultsState(ResultData r) : r_(std::move(r)) {}
     void presence(discord::Activity& a) const override {
         a.details = "Results: " + r_.title;
-        a.state = "Score " + r_.score.shown(24) + " | Misses " + r_.misses.shown(24);
+        const auto fit = [](std::string t, const std::string& shorter) { return t.size() > 32 ? shorter : t; };
+        a.state = "Score " + fit(fmtScore(r_.score), r_.score.shown(24)) + " | Misses " + fit(fmtCount(r_.misses), r_.misses.shown(24));
     }
     TouchLayout touchLayout() const override {
         TouchLayout t;
@@ -113,7 +114,7 @@ public:
                   kIvory, Align::Left, 1.5f);
         const float shown = saturate(t * 1.5f);
         gfx::text(FontId::Ui, "SCORE", x, 150, 22, fade(kGold, 0.8f));
-        fitText(FontId::Ui, shown >= 1 || !r_.score.gained.fits64() ? fmtThousands(r_.score) : fmtThousands((long long)(r_.score.toDouble() * shown)),
+        fitText(FontId::Ui, shown >= 1 || !r_.score.gained.fits64() ? fmtThousands(r_.score) : fmtScore((long long)(r_.score.toDouble() * shown)),
                 x, 170, 56, 360, WHITE, Align::Left, 2.0f);
         gfx::text(FontId::Ui, "ACCURACY", x + 380, 150, 22, fade(kGold, 0.8f));
         gfx::text(FontId::Ui, TextFormat("%.2f%%", r_.acc * 100.0 * shown), x + 380, 170, 56, WHITE, Align::Left, 2.0f);
@@ -161,7 +162,7 @@ public:
         gfx::text(FontId::Ui, "early", g.x + 6, g.y + 2, 18, fade(kIvory, 0.6f));
         gfx::text(FontId::Ui, "late", g.x + 6, g.y + g.height - 20, 18, fade(kIvory, 0.6f));
         if (r_.req.story && r_.req.storyQueue.empty())
-            gfx::text(FontId::Title, "WEEK COMPLETE  -  " + fmtThousands(r_.req.storyScore), 250, 540, 28, kGold, Align::Center, 2.0f);
+            gfx::text(FontId::Title, "WEEK COMPLETE  -  " + fmtScore(r_.req.storyScore), 250, 540, 28, kGold, Align::Center, 2.0f);
         DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
         const bool next = r_.req.story && !r_.req.storyQueue.empty();
         const char* ok = a.touchMode ? "OK" : "ENTER";
@@ -204,7 +205,7 @@ private:
         if (r_.botplay) pf::text("Botplay - not saved", 290, ly, 1.0f, p.muted, Align::Center);
         else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center);
         if (r_.req.story && r_.req.storyQueue.empty()) {
-            const std::string w = std::string(i18n::tr("WEEK COMPLETE")) + "  " + fmtThousands(r_.req.storyScore);
+            const std::string w = std::string(i18n::tr("WEEK COMPLETE")) + "  " + fmtScore(r_.req.storyScore);
             i18n::Untranslated asIs;
             pf::text(w, 290, 420, 1.15f, p.accent, Align::Center);
         }
@@ -219,7 +220,7 @@ private:
         }
         std::vector<pf::Row> rows = {
             {std::string(i18n::tr("SCORE")), shown >= 1 || !r_.score.gained.fits64() ? fmtThousands(r_.score)
-                                                                                     : fmtThousands((long long)(r_.score.toDouble() * shown)), false},
+                                                                                     : fmtScore((long long)(r_.score.toDouble() * shown)), false},
             {std::string(i18n::tr("ACCURACY")), TextFormat("%.2f%%", r_.acc * 100.0 * shown), false},
             {"SICK!", fmtThousands(r_.counts[0]), false},
             {"GOOD", fmtThousands(r_.counts[1]), false},

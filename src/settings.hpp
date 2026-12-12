@@ -239,6 +239,28 @@ struct Settings {
     std::string freeplaySong;  // its id
     int freeplayDiff = 1;
 
+    // --- 2.8.0 (issue #104 and after): kept in one list, forEachExtra(), for loading and saving ---
+    // Numbers: Three digit delimiter ("1,839,929") on counts, on the score
+    // (its own switch), on what scripts write; the count style past a trillion
+    // (CountFormat: 0 every digit, 1 scientific "5.3e15", 2 the -illion's name
+    // "5.3 quadrillion") and, for those two, the same from a thousand on.
+    bool digitGroups = true;
+    bool digitGroupsScore = true;
+    int countStyle = 2;
+    bool countFromThousand = false;
+    int comboComma = 0;  // the combo numbers' comma: 0 drawn like the digits (H-Slice+JS), 1 a plain one
+
+    // Calls f(key, field) for each setting of the list; numbers also get
+    // their least and greatest values: f(key, field, lo, hi).
+    template <class F>
+    void forEachExtra(F&& f) {
+        f("digitGroups", digitGroups);
+        f("digitGroupsScore", digitGroupsScore);
+        f("countStyle", countStyle, 0, 2);
+        f("countFromThousand", countFromThousand);
+        f("comboComma", comboComma, 0, 1);
+    }
+
     Settings();
     bool load(const std::string& path);
     bool save(const std::string& path) const;

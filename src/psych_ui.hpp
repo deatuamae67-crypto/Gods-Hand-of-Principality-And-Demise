@@ -122,6 +122,9 @@ public:
     Vector2 numSize(int digit) const;
     bool ratingAt(int which, float x, float y, float scale, float alpha) const;
     bool numAt(int digit, float x, float y, float scale, float alpha) const;
+    // A comma drawn as the digits are (white, a black outline), for a digit
+    // picture `h` pixels high whose top-left corner is at (x, y).
+    void commaAt(float x, float y, float h, float alpha) const;
     bool countdown(int i, Vector2 c, float alpha) const;  // 0 ready, 1 set, 2 go
     // healthBar.png drawn at `frame` (its own size: healthBarSize(), {0, 0}
     // without it). Psych 0.7's picture is a frame drawn over the colours, 3

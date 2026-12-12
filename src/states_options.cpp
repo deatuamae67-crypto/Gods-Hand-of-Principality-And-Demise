@@ -193,6 +193,16 @@ public:
              &s.renderedNotes},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
+            {Row::Bool, "Three digit delimiter", "A comma every three digits of a number (1,839,929): note counts, combo numbers, the "
+             "showcase, the chart editor, what scripts write. OFF: the digits alone (1839929).", &s.digitGroups},
+            {Row::Bool, "  On the score", "With the delimiter: the score too. OFF: the score's digits alone.", &s.digitGroupsScore},
+            {Row::Choice, "  Combo commas", "The comma between the combo numbers: drawn like the numbers (as H-Slice+JS) or a plain one.",
+             nullptr, nullptr, 0, 0, 0, &s.comboComma, {0, 1}, {"Like the numbers", "Plain"}},
+            {Row::Choice, "Count style", "Counts above a trillion: their name (1.56 quadrillion, 5.34 octillion, and on as far as "
+             "the count goes), the power of ten (1.56e15), or every digit.", nullptr, nullptr, 0, 0, 0, &s.countStyle, {2, 1, 0},
+             {"Names", "Scientific", "Full"}},
+            {Row::Bool, "  From a thousand", "With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, "
+             "7.45 billion) instead of from a trillion.", &s.countFromThousand},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "

@@ -142,4 +142,47 @@ struct ScoreCount {
     std::string shown(size_t maxDigits = 80, char sep = ',') const { return (negative() ? "-" : "") + magnitude().shown(maxDigits, sep); }
 };
 
+// How counts are written for people (issue #104): every digit, or from a
+// trillion on the first digits with the power of ten ("1.56e15") or with the
+// -illion's name ("1.56 quadrillion", the short scale, as JS Engine shows counts
+// that big; past the dictionary's names, Conway and Wechsler's, which name any
+// power of a thousand); the digits grouped by three or not ("1,839,929",
+// H-Slice's Three Digits Delimiter). The game sets it from its options; the
+// counts on screen - the score line, the note counters, the showcase, combo
+// numbers, the chart editor's totals - go through it.
+struct CountFormat {
+    enum Style : int { kFull, kScientific, kNames, kStyleCount };
+    int style = kNames;
+    bool grouped = true;        // Three digit delimiter
+    bool groupedScore = true;   // the score too (its own switch)
+    bool fromThousand = false;  // Scientific and Names simplify note counts from a thousand ("1.34 thousand", "7.45 billion")
+    static constexpr size_t kFullDigits = 1000;  // Full: every digit up to this many; past them, the power of ten
+};
+CountFormat& countFormat();  // the game's
+
+// A count written as countFormat() says, its digits grouped with sep or not.
+std::string fmtCount(const Count& c, bool grouped, char sep = ',');
+inline std::string fmtCount(const Count& c) { return fmtCount(c, countFormat().grouped); }
+std::string fmtScore(const ScoreCount& s);   // the score: grouped only when groupedScore is on too
+std::string fmtScore(long long v);           // a score kept in a plain integer (best scores, weeks)
+std::string fmtCountLL(long long v);         // a count kept in a plain integer (below 0 for differences)
+std::string fmtInt(long long v);             // other numbers (steps, sections, beats): grouped, never shortened
+// The name of 10^(3n+3): "thousand" (n = 0), "million", "billion"...
+// "decillion"... "millinillion" (n = 1000) - Conway and Wechsler's names, short scale.
+std::string illionName(uint64_t n);
+// The numbers of a text with their digits grouped by three (the delimiter on
+// what scripts write on screen): runs of four digits or more that are not a
+// fraction's ("3.14159"), part of a word ("1080p", "v2048") or hexadecimal
+// ("0x1F40", "#FF0000"). The text itself when nothing changes.
+std::string groupNumbersInText(const std::string& text, char sep = ',');
+
+// What scripts call: JS Engine's PlayState.formatNumber (a count as the
+// options write them), flixel's FlxStringUtil.formatMoney ("1,234.56";
+// englishStyle false: "1.234,56") and formatTime ("1:07", "1:07.25"), and JS
+// Engine's CoolUtil.formatCompactNumber ("1.34 thousand", "5.3 quadrillion").
+std::string scriptFormatNumber(double v);
+std::string flxFormatMoney(double amount, bool showDecimal = true, bool englishStyle = true);
+std::string flxFormatTime(double seconds, bool showMs = false);
+std::string compactNumber(double v);
+
 }  // namespace gh

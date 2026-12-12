@@ -10,8 +10,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <new>
 #include <stdexcept>
+#include <string>
 
 namespace gh {
 
@@ -458,6 +460,265 @@ long long ScoreCount::satLL() const {
 void ScoreCount::set(double v) {
     gained = v > 0 ? Count::fromDouble(v) : Count();
     lost = v < 0 ? Count::fromDouble(-v) : Count();
+}
+
+// --- Counts written for people (issue #104) ---
+
+CountFormat& countFormat() {
+    static CountFormat f;
+    return f;
+}
+
+namespace {
+
+std::string groupDigits(const std::string& d, char sep) {
+    if (!sep || d.size() <= 3) return d;
+    std::string out;
+    out.reserve(d.size() + d.size() / 3);
+    for (size_t i = 0; i < d.size(); ++i) {
+        if (i > 0 && (d.size() - i) % 3 == 0) out += sep;
+        out += d[i];
+    }
+    return out;
+}
+
+// The first `want` digits of c, cut (never rounded up: a count is never shown
+// above what it is), and the power of ten of the first one (c = d.ddd x 10^exp).
+// From the digits themselves while c is small enough to write out quickly;
+// past that from the logarithm, right to far more digits than are shown.
+constexpr size_t kExactBits = 8192;  // about 2,466 digits
+void leadDigits(const Count& c, int want, long long& exp, std::string& first) {
+    if (c.bits() <= kExactBits) {
+        first = c.str();
+        exp = (long long)first.size() - 1;
+        first.resize(size_t(want), '0');
+        return;
+    }
+    double l = c.log10();
+    l += std::max(1e-12, std::fabs(l) * 8e-16);  // an exact power of ten must not read 9.99...
+    const double e = std::floor(l);
+    double m = std::pow(10.0, l - e);  // [1, 10)
+    if (m >= 10.0) m = 9.99999999;
+    exp = (long long)e;
+    first.clear();
+    for (int i = 0; i < want; ++i) {
+        const int d = std::clamp(int(m), 0, 9);
+        first += char('0' + d);
+        m = (m - d) * 10.0;
+    }
+}
+
+// "d.dd": `whole` digits, a point and up to `decimals` more, without the zeros at the end.
+std::string pointed(const std::string& first, int whole, int decimals) {
+    std::string out = first.substr(0, size_t(whole));
+    std::string dec = first.substr(size_t(whole), size_t(decimals));
+    while (!dec.empty() && dec.back() == '0') dec.pop_back();
+    if (!dec.empty()) out += '.' + dec;
+    return out;
+}
+
+struct LatinPart {
+    const char* name;
+    const char* marks;  // the letters a unit before it takes: tre -> tres (s, x), se -> ses / sex, septe, nove -> -m / -n
+};
+constexpr const char* kUnits[10] = {"", "un", "duo", "tre", "quattuor", "quinqua", "se", "septe", "octo", "nove"};
+constexpr LatinPart kTens[10] = {{"", ""},          {"deci", "n"},        {"viginti", "ms"},    {"triginta", "ns"},
+                                 {"quadraginta", "ns"}, {"quinquaginta", "ns"}, {"sexaginta", "n"}, {"septuaginta", "n"},
+                                 {"octoginta", "mx"},  {"nonaginta", ""}};
+constexpr LatinPart kHundreds[10] = {{"", ""},          {"centi", "nx"},      {"ducenti", "n"},    {"trecenti", "ns"},
+                                     {"quadringenti", "ns"}, {"quingenti", "ns"}, {"sescenti", "n"}, {"septingenti", "n"},
+                                     {"octingenti", "mx"},  {"nongenti", ""}};
+constexpr const char* kSmallRoots[10] = {"n", "m", "b", "tr", "quadr", "quint", "sext", "sept", "oct", "non"};
+
+// 10 to 999 in Conway and Wechsler's Latin: units, tens, hundreds, the unit
+// taking the letter its neighbour asks for; the last vowel dropped.
+std::string latinRoot(unsigned v) {
+    const unsigned u = v % 10, t = v / 10 % 10, h = v / 100;
+    std::string out = kUnits[u];
+    if (u && (t || h)) {
+        const char* marks = t ? kTens[t].marks : kHundreds[h].marks;
+        const auto has = [&](char m) { return std::strchr(marks, m) != nullptr; };
+        if (u == 3 && (has('s') || has('x'))) out += 's';
+        else if (u == 6 && has('x')) out += 'x';
+        else if (u == 6 && has('s')) out += 's';
+        else if ((u == 7 || u == 9) && has('m')) out += 'm';
+        else if ((u == 7 || u == 9) && has('n')) out += 'n';
+    }
+    out += kTens[t].name;
+    out += kHundreds[h].name;
+    if (!out.empty() && (out.back() == 'a' || out.back() == 'i')) out.pop_back();
+    return out;
+}
+
+std::string groupRoot(unsigned g) { return g < 10 ? kSmallRoots[g] : latinRoot(g); }
+
+// A count's text: every digit while below `from` (or Full), the style's short
+// form past it.
+std::string formatCount(const Count& c, char sep, uint64_t from) {
+    const CountFormat& f = countFormat();
+    if (c.isZero()) return "0";
+    const bool shorten = f.style != CountFormat::kFull;
+    if (c.fits64() && (!shorten || c.w[0] < from)) return groupDigits(std::to_string(c.w[0]), sep);
+    long long exp = 0;
+    std::string first;
+    if (!shorten) {
+        if (double(c.bits()) * kLog10Of2 < double(CountFormat::kFullDigits)) return sep ? c.grouped(sep) : c.str();
+        leadDigits(c, 6, exp, first);
+        return pointed(first, 1, 5) + "e" + std::to_string(exp);
+    }
+    if (f.style == CountFormat::kScientific) {
+        leadDigits(c, 3, exp, first);
+        return pointed(first, 1, 2) + "e" + std::to_string(exp);
+    }
+    leadDigits(c, 5, exp, first);
+    const long long group = exp / 3;  // c >= 10^(3 group), group >= 1
+    return pointed(first, int(exp - 3 * group) + 1, 2) + " " + illionName(uint64_t(group - 1));
+}
+
+constexpr uint64_t kTrillion = 1000000000000ull;
+
+}  // namespace
+
+std::string illionName(uint64_t n) {
+    static constexpr const char* kNames[10] = {"thousand",    "million",    "billion",   "trillion", "quadrillion",
+                                               "quintillion", "sextillion", "septillion", "octillion", "nonillion"};
+    if (n < 10) return kNames[n];
+    if (n < 1000) return latinRoot(unsigned(n)) + "illion";
+    std::vector<unsigned> groups;  // base 1000, the highest first
+    for (uint64_t v = n; v; v /= 1000) groups.insert(groups.begin(), unsigned(v % 1000));
+    std::string out;
+    for (size_t i = 0; i < groups.size(); ++i) out += groupRoot(groups[i]) + (i + 1 < groups.size() ? "illi" : "illion");
+    return out;
+}
+
+std::string fmtCount(const Count& c, bool grouped, char sep) {
+    return formatCount(c, grouped ? sep : 0, countFormat().fromThousand ? 1000 : kTrillion);
+}
+
+std::string fmtScore(const ScoreCount& s) {
+    const CountFormat& f = countFormat();
+    return (s.negative() ? "-" : "") + formatCount(s.magnitude(), f.grouped && f.groupedScore ? ',' : 0, kTrillion);
+}
+
+std::string fmtScore(long long v) {
+    const CountFormat& f = countFormat();
+    const unsigned long long u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    return (v < 0 ? "-" : "") + formatCount(Count(uint64_t(u)), f.grouped && f.groupedScore ? ',' : 0, kTrillion);
+}
+
+std::string fmtCountLL(long long v) {
+    const unsigned long long u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    return (v < 0 ? "-" : "") + fmtCount(Count(uint64_t(u)));
+}
+
+std::string fmtInt(long long v) {
+    const unsigned long long u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    return (v < 0 ? "-" : "") + groupDigits(std::to_string(u), countFormat().grouped ? ',' : 0);
+}
+
+std::string groupNumbersInText(const std::string& text, char sep) {
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    // Most texts have no run of four digits: they come back as they are.
+    size_t run = 0;
+    bool any = false;
+    for (char c : text) {
+        run = digit(c) ? run + 1 : 0;
+        if (run >= 4) {
+            any = true;
+            break;
+        }
+    }
+    if (!any) return text;
+    std::string out;
+    out.reserve(text.size() + text.size() / 3);
+    bool changed = false;
+    for (size_t i = 0; i < text.size();) {
+        if (!digit(text[i])) {
+            out += text[i++];
+            continue;
+        }
+        size_t j = i;
+        while (j < text.size() && digit(text[j])) ++j;
+        const size_t len = j - i;
+        bool group = len >= 4;
+        if (group && i > 0) {
+            const char p = text[i - 1];
+            if (p == '.' || p == '#') group = false;                                  // a fraction, a colour
+            else if (p == ',' && i >= 2 && digit(text[i - 2])) group = false;         // already grouped
+            else if (letter(p)) {                                                     // part of a word, unless "x1000"
+                const bool lonelyX = (p == 'x' || p == 'X') && (i < 2 || !letter(text[i - 2])) && !(i >= 2 && digit(text[i - 2]));
+                if (!lonelyX) group = false;
+            }
+        }
+        if (group && j < text.size() && letter(text[j])) {  // "1080p", "2048px"; "1000x" stays a count
+            const bool lonelyX = (text[j] == 'x' || text[j] == 'X') && (j + 1 >= text.size() || !letter(text[j + 1]));
+            if (!lonelyX) group = false;
+        }
+        if (group) {
+            out += groupDigits(text.substr(i, len), sep);
+            changed = true;
+        } else {
+            out.append(text, i, len);
+        }
+        i = j;
+    }
+    return changed ? out : text;
+}
+
+std::string scriptFormatNumber(double v) {
+    if (!std::isfinite(v)) return v != v ? "NaN" : v > 0 ? "Infinity" : "-Infinity";
+    const double a = std::floor(std::fabs(v));
+    return (v <= -1 ? "-" : "") + fmtCount(Count::fromDouble(a));
+}
+
+std::string flxFormatMoney(double amount, bool showDecimal, bool englishStyle) {
+    if (!std::isfinite(amount)) return amount != amount ? "NaN" : amount > 0 ? "Infinity" : "-Infinity";
+    const bool negative = amount < 0;
+    amount = std::fabs(amount);
+    std::string out = groupDigits(Count::fromDouble(std::floor(amount)).str(), englishStyle ? ',' : '.');
+    if (showDecimal) {
+        const int cents = int(std::floor(amount * 100) - std::floor(amount) * 100);
+        out += englishStyle ? '.' : ',';
+        out += char('0' + std::clamp(cents, 0, 99) / 10);
+        out += char('0' + std::clamp(cents, 0, 99) % 10);
+    }
+    return (negative ? "-" : "") + out;
+}
+
+std::string flxFormatTime(double seconds, bool showMs) {
+    if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
+    const long long whole = (long long)seconds;
+    std::string out = std::to_string(whole / 60) + ":";
+    const int sec = int(whole % 60);
+    out += char('0' + sec / 10);
+    out += char('0' + sec % 10);
+    if (showMs) {  // flixel's two digits of hundredths
+        const int cs = int((seconds - double(whole)) * 100.0);
+        out += '.';
+        out += char('0' + std::clamp(cs, 0, 99) / 10);
+        out += char('0' + std::clamp(cs, 0, 99) % 10);
+    }
+    return out;
+}
+
+std::string compactNumber(double v) {
+    if (!std::isfinite(v)) return v != v ? "NaN" : v > 0 ? "Infinity" : "-Infinity";
+    const bool negative = v < 0;
+    const double a = std::fabs(v);
+    if (a < 1000) {  // the number itself, cut to two decimals
+        char b[64];
+        std::snprintf(b, sizeof b, "%.2f", std::floor(a * 100) / 100);
+        std::string t = b;
+        while (t.back() == '0') t.pop_back();
+        if (t.back() == '.') t.pop_back();
+        return (negative && t != "0" ? "-" : "") + t;
+    }
+    long long exp = 0;
+    std::string first;
+    leadDigits(Count::fromDouble(std::floor(a)), 5, exp, first);
+    const long long group = exp / 3;
+    return (negative ? "-" : "") + pointed(first, int(exp - 3 * group) + 1, 2) + " " + illionName(uint64_t(group - 1));
 }
 
 }  // namespace gh

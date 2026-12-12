@@ -1830,6 +1830,28 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
     PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears the game camera
     host.dispatchCompletions();
     PCHECK(scene::toBool(sc.vars["videoDone"]));  // no video player in tests: the callback still runs
+
+    // Issue #104: JS Engine's and flixel's number functions, from runHaxeCode
+    // and from Lua (callMethodFromClass), written as the options say; texts
+    // scripts make are drawn with the delimiter, their own text left as it is.
+    game.prints.clear();
+    PCHECK(host.loadString("numbers.lua", R"LUA(
+        function numbersTest()
+            debugPrint(runHaxeCode([[
+                return PlayState.formatNumber(1839929) + '|' + FlxStringUtil.formatMoney(1234.5) + '|' +
+                       FlxStringUtil.formatMoney(1234.5, false) + '|' + CoolUtil.formatCompactNumber(1560000000000000) + '|' +
+                       FlxStringUtil.formatTime(67.25, true);
+            ]]))
+            debugPrint(callMethodFromClass('PlayState', 'formatNumber', {2500000}))
+            makeLuaText('counter', 'Notes: 1839929', 0, 10, 10)
+            debugPrint(getTextString('counter'))
+        end)LUA"));
+    host.call("numbersTest");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(game.prints.size() >= 3 && game.prints[0] == "1,839,929|1,234.50|1,234|1.56 quadrillion|1:07.25" &&
+           game.prints[1] == "2,500,000" && game.prints[2] == "Notes: 1839929");
+    PCHECK(sc.objects.count("counter") && sc.objects["counter"]->text.fromScript);
 }
 
 void testLuaExtras() {
