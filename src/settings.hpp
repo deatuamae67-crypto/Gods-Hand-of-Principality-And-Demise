@@ -213,14 +213,14 @@ struct Settings {
     float editorPreviewBox[4] = {12, 478, 228, 230};
     // The chart editor's own settings (issue #86): autosave (on, every so
     // many minutes, how many kept), the theme (0 Default, 1 Light, 2 Dark,
-    // 3 Custom) and its colours (lanes, camera side, background), the View
+    // 3 Custom, 4 Psych) and its colours (lanes, camera side, background), the View
     // options (snap lines 1, note type names 2, NPS graph 4, Lil' Buddies 8,
     // events lane locked 16, Vortex 32), the waveform (0 none, 1 the
     // instrumental, 2 the player's voices, 3 the opponent's), the wheel off
     // the snap, no unsaved-changes warning, undo steps, the metronome.
     bool editorAutosave = true;
     int editorAutosaveMin = 2, editorAutosaveMax = 10;
-    int editorTheme = 0;
+    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default)
     unsigned editorCustom[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     unsigned editorView = 15;
     int editorWave = 0;
@@ -249,6 +249,10 @@ struct Settings {
     int countStyle = 2;
     bool countFromThousand = false;
     int comboComma = 0;  // the combo numbers' comma: 0 drawn like the digits (H-Slice+JS), 1 a plain one
+    // The chart editor's grid (issues #113, #114): 0 Psych's - cells, a note
+    // in the cell clicked, a click on a note deletes it - or 1 lines (notes on
+    // the snap lines, as God's Hand's editor was before 2.8.0).
+    int editorGrid = 0;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -259,6 +263,7 @@ struct Settings {
         f("countStyle", countStyle, 0, 2);
         f("countFromThousand", countFromThousand);
         f("comboComma", comboComma, 0, 1);
+        f("editorGrid", editorGrid, 0, 1);
     }
 
     Settings();

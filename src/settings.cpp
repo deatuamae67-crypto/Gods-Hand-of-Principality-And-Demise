@@ -59,6 +59,7 @@ bool Settings::load(const std::string& path) {
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
     bool hasRenderedNotes = false;  // written by 2.4.0 or later
+    bool hasEditorGrid = false;     // written by 2.8.0 or later
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -198,7 +199,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorAutosave") editorAutosave = b;
         else if (k == "editorAutosaveMin") editorAutosaveMin = clampv(int(d), 1, 120);
         else if (k == "editorAutosaveMax") editorAutosaveMax = clampv(int(d), 1, 100);
-        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 3);
+        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 4);
         else if (k == "editorCustom") {
             unsigned cc[3] = {};
             if (std::sscanf(v.c_str(), "%x,%x,%x", &cc[0], &cc[1], &cc[2]) == 3)
@@ -224,7 +225,11 @@ bool Settings::load(const std::string& path) {
         else if (k == "freeplaySong") freeplaySong = v;
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
         forEachExtra(ExtraLoader{k, v});
+        if (k == "editorGrid") hasEditorGrid = true;
     }
+    // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
+    // becomes Psych's grey grid, once; another theme chosen stays.
+    if (!hasEditorGrid && editorTheme == 0) editorTheme = 4;
     // Settings from before 2.1.0: the Psych Engine look is the default now
     // (issue #36), once; turning it off again is kept.
     if (!hasPsychMenus) {

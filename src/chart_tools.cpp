@@ -1236,5 +1236,23 @@ VSliceOut vslice(const VSliceSong& s, const Notes& notes, const std::vector<std:
     return out;
 }
 
+long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, double cellA, double cellB) {
+    const bool exact = cellB > cellA;
+    const double a = exact ? cellA : cells ? tm - boxMs : tm - boxMs * 0.5;
+    const double b = exact ? cellB : cells ? tm : tm + boxMs * 0.5;
+    auto it = std::lower_bound(notes.begin(), notes.end(), a, [](const EdNote& n, double v) { return n.t < v; });
+    long best = -1;
+    double bestD = 1e300;
+    for (; it != notes.end() && it->t <= b; ++it) {
+        if (it->col != col || (exact && it->t >= b) || (!exact && cells && it->t <= a)) continue;
+        const double d = cells && !exact ? tm - it->t : std::fabs(it->t - tm);
+        if (d <= bestD) {
+            bestD = d;
+            best = long(it - notes.begin());
+        }
+    }
+    return best;
+}
+
 }  // namespace edtools
 }  // namespace gh

@@ -331,9 +331,36 @@ void testVSlice() {
     CHECK(!vslice(six, n, types, secs, g, ev).error.empty());
 }
 
+// Issue #113: a note is clicked where it is drawn - in Psych's grid a square
+// from its time down (the latest one on top wins), on lines a square around
+// its time - so a note off the snap (a 1/32 at 1/16) is found too.
+void testNoteAt() {
+    const Notes n = {note(0, 0), note(100, 0), note(150, 0), note(1050, 3), note(1100, 6)};
+    const double box = 106.0;  // a lane of 48 px at 0.45 px a ms
+    CHECK(noteAt(n, 0, 50, box, true) == 0);    // inside the first note's square only
+    CHECK(noteAt(n, 0, 120, box, true) == 1);   // 0's square ends at 106: the note at 100
+    CHECK(noteAt(n, 0, 160, box, true) == 2);   // 100 and 150 both hold it: the later, drawn on top
+    CHECK(noteAt(n, 0, -1, box, true) == -1);   // above the first one: nothing
+    CHECK(noteAt(n, 0, 256, box, true) == -1);  // 150 + 106 = 256: its square has ended
+    CHECK(noteAt(n, 3, 1060, box, true) == 3);  // off the snap: still found
+    CHECK(noteAt(n, 3, 1100, box, true) == 3);
+    CHECK(noteAt(n, 6, 1060, box, true) == -1); // other column's note: not this one
+    // Lines: around the time, the nearest.
+    CHECK(noteAt(n, 0, 130, box, false) == 2);
+    CHECK(noteAt(n, 0, 110, box, false) == 1);
+    CHECK(noteAt(n, 3, 1000, box, false) == 3);
+    CHECK(noteAt(n, 3, 990, box, false) == -1);
+    // Exact placement: that very cell only.
+    CHECK(noteAt(n, 0, 120, box, true, 100, 200) == 1);  // both in the cell: the nearer
+    CHECK(noteAt(n, 0, 210, box, true, 200, 300) == -1);
+    CHECK(noteAt(n, 0, 20, box, true, 0, 100) == 0);
+    CHECK(noteAt({}, 0, 20, box, true) == -1);
+}
+
 }  // namespace
 
 void runEditorTests() {
+    testNoteAt();
     testSides();
     testFlipAndJacks();
     testRandom();

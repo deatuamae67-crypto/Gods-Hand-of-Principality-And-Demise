@@ -205,6 +205,14 @@ struct NpsGraph {
 };
 NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs = 50);
 
+// The chart editor's grid (issue #113): the note of column `col` drawn under
+// a point at time tm, or -1. In Psych's grid (cells) a note is a square
+// boxMs tall from its time down and the latest one under the point wins (it
+// is drawn over the others); on lines a note's square is centred on its
+// time and the nearest one wins. With a cell [cellA, cellB) (exact
+// placement) only a note in that very cell counts. `notes` sorted by time.
+long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, double cellA = -1, double cellB = -1);
+
 // A track's waveform: the lowest and highest sample (-127..127) of each bin
 // of `binFrames` frames of 16-bit audio (channels interleaved).
 struct Peaks {

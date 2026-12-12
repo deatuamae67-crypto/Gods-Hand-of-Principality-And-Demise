@@ -909,8 +909,9 @@ private:
                 r.first->sel = true;
                 ++count;
             }
+        userSel_ = true;
         statsDirty_ = true;
-        flash(TextFormat("%d notes selected", count));
+        flash(TextFormat("%s notes selected", fmtCountLL(count).c_str()));
     }
     void deleteSelection() {
         double a = 1e300, b = -1e300;
@@ -944,36 +945,73 @@ private:
         return -1;
     }
 
-    // Copy: the selected notes (or the section under the line), relative to
-    // the first one's snapped time; paste puts them at the line.
+    // The clipboard holds beats from where the copy starts (JS Engine's), so
+    // what is copied under one BPM pastes as the same rhythm under another.
+    // clipWhole_: it holds whole sections, pasted at a section's start.
+    void clipNote(const EdNote& n, double baseBeat) {
+        EdNote c = n;
+        const double b = beatAt(n.t);
+        c.t = b - baseBeat;
+        c.len = n.len > 0 ? beatAt(n.t + n.len) - b : 0;
+        c.sel = false;
+        clipboard_.push_back(c);
+    }
+    void clipEvent(const psych::ChartEvent& e, double baseBeat) {
+        psych::ChartEvent c = e;
+        c.timeMs = beatAt(e.timeMs) - baseBeat;
+        clipEvents_.push_back(c);
+    }
+    // Copy (CTRL + C) takes the selection when it was made on purpose and
+    // some of it is on screen; else the section under the line - a note just
+    // placed, notes pasted earlier or a selection scrolled away do not stand
+    // in for the section (issue #113).
+    bool selectionToCopy() {
+        if (!userSel_ || !anySelected()) return false;
+        const double tTop = cur_ - (lineY() - 40) / pxPerMs() - laneW() / pxPerMs(), tBot = cur_ + (gfx::H - lineY()) / pxPerMs();
+        for (auto r = notesIn(tTop, tBot); r.first != r.second; ++r.first)
+            if (r.first->sel) return true;
+        return false;
+    }
     void copySelectionOrSection() {
+        if (selectionToCopy()) copySelected();
+        else copySection();
+    }
+    void copySelected() {
+        const EdNote* first = firstSelected();
+        if (!first) return;
         clipboard_.clear();
         clipEvents_.clear();
-        double base;
-        if (anySelected()) {
-            base = msAtBeat(snapBeat(beatAt(firstSelected()->t)));
-            for (const EdNote& n : notes_)
-                if (n.sel) clipboard_.push_back(n);
-        } else {
-            const int s = sectionAt(cur_);
-            base = sectionStart(s);
-            const double b = sectionStart(s + 1);
-            if (affectNotes_)
-                for (auto r = notesIn(base - 0.5, b - 0.5); r.first != r.second; ++r.first)
-                    if (r.first->t < b - 0.5) clipboard_.push_back(*r.first);
-            if (affectEvents_)
-                for (const psych::ChartEvent& e : events_)
-                    if (e.timeMs >= base - 0.5 && e.timeMs < b - 0.5) clipEvents_.push_back(e);
-        }
-        for (EdNote& n : clipboard_) {
-            n.t -= base;
-            n.sel = false;
-        }
-        for (psych::ChartEvent& e : clipEvents_) e.timeMs -= base;
-        flash(TextFormat("Copied %d notes", int(clipboard_.size())));
+        const double b = beatAt(first->t), base = cells() ? cellBeat(b) : snapBeat(b);
+        for (const EdNote& n : notes_)
+            if (n.sel) clipNote(n, base);
+        clipWhole_ = false;
+        flash(clipboard_.size() == 1 ? std::string("Copied the selected note")
+                                     : "Copied the " + fmtCountLL((long long)clipboard_.size()) + " selected notes");
+    }
+    // The section under the line: its notes and events (as the Section tab's
+    // Notes / Events boxes say).
+    void copySection() {
+        clipboard_.clear();
+        clipEvents_.clear();
+        const int s = sectionAt(cur_);
+        const double a = sectionStart(s), b = sectionStart(s + 1), base = beatAt(a);
+        if (affectNotes_)
+            for (auto r = notesIn(a - 0.5, b - 0.5); r.first != r.second; ++r.first)
+                if (r.first->t < b - 0.5) clipNote(*r.first, base);
+        if (affectEvents_)
+            for (const psych::ChartEvent& e : events_)
+                if (e.timeMs >= a - 0.5 && e.timeMs < b - 0.5) clipEvent(e, base);
+        clipWhole_ = true;
+        flash("Copied section " + std::to_string(s) + ": " + clipSummary());
+    }
+    std::string clipSummary() const {
+        std::string r = fmtCountLL((long long)clipboard_.size()) + (clipboard_.size() == 1 ? " note" : " notes");
+        if (!clipEvents_.empty()) r += ", " + fmtCountLL((long long)clipEvents_.size()) + (clipEvents_.size() == 1 ? " event" : " events");
+        return r;
     }
     // JS Engine's copy of a range of sections: their notes and events go to
-    // the clipboard, from the start of the first one; paste puts them at the line.
+    // the clipboard, from the start of the first one; paste puts them at the
+    // start of the section under the line.
     void copySectionRange(int from, int to) {
         if (from > to) std::swap(from, to);
         from = std::max(0, from);
@@ -981,21 +1019,13 @@ private:
         if (to < from) return;
         clipboard_.clear();
         clipEvents_.clear();
-        const double base = sectionStart(from), end = sectionStart(to + 1);
-        for (auto r = notesIn(base - 0.5, end - 0.5); affectNotes_ && r.first != r.second; ++r.first)
-            if (r.first->t < end - 0.5) {
-                EdNote n = *r.first;
-                n.t -= base;
-                n.sel = false;
-                clipboard_.push_back(n);
-            }
+        const double a = sectionStart(from), end = sectionStart(to + 1), base = beatAt(a);
+        for (auto r = notesIn(a - 0.5, end - 0.5); affectNotes_ && r.first != r.second; ++r.first)
+            if (r.first->t < end - 0.5) clipNote(*r.first, base);
         for (const psych::ChartEvent& e : events_)
-            if (affectEvents_ && e.timeMs >= base - 0.5 && e.timeMs < end - 0.5) {
-                psych::ChartEvent c = e;
-                c.timeMs -= base;
-                clipEvents_.push_back(c);
-            }
-        flash(TextFormat("Copied sections %d to %d: %d notes", from, to, int(clipboard_.size())));
+            if (affectEvents_ && e.timeMs >= a - 0.5 && e.timeMs < end - 0.5) clipEvent(e, base);
+        clipWhole_ = true;
+        flash(TextFormat("Copied sections %d to %d: %s", from, to, clipSummary().c_str()));
     }
 
     void reloadAudio() {
@@ -1020,31 +1050,71 @@ private:
 
     // Cut: copy, then remove what was copied (the selection, or the section's notes and events).
     void cutSelectionOrSection() {
-        const bool sel = anySelected();
-        copySelectionOrSection();
-        if (sel) deleteSelection();
-        else clearSection(affectNotes_, affectEvents_);
-        flash(TextFormat("Cut %d notes", int(clipboard_.size())));
+        if (selectionToCopy()) {
+            copySelected();
+            deleteSelection();
+            flash("Cut " + clipSummary());
+        } else {
+            cutSection();
+        }
     }
+    void cutSection() {
+        copySection();
+        clearSection(affectNotes_, affectEvents_);
+        flash("Cut section " + std::to_string(sectionAt(cur_)) + ": " + clipSummary());
+    }
+    // Paste (CTRL + V): sections at the start of the section under the line,
+    // notes at the line (its cell).
     void paste() {
-        if (clipboard_.empty() && clipEvents_.empty()) return;
+        const double b = beatAt(cur_);
+        if (clipWhole_) pasteSection();
+        else pasteAt(cells() ? cellBeat(b) : snapBeat(b), "at the line");
+    }
+    void pasteSection() {
+        const int s = sectionAt(cur_);
+        pasteAt(beatAt(sectionStart(s)), ("on section " + std::to_string(s)).c_str());
+    }
+    // The clipboard at beat `at`: the notes pasted are selected (DEL removes
+    // them again); a note where one already is is not doubled, nor an event.
+    void pasteAt(double at, const char* where) {
+        if (clipboard_.empty() && clipEvents_.empty()) {
+            flash("Nothing copied yet");
+            return;
+        }
         snapshot();
         clearSelection();
-        const double at = anySelected() ? cur_ : msAtBeat(snapBeat(beatAt(cur_)));
-        statsDirty_ = true;
+        userSel_ = false;
+        const size_t n0 = notes_.size();
+        auto taken = [&](double t, int col) {
+            auto it = std::lower_bound(notes_.begin(), notes_.begin() + long(n0), t - 0.5, [](const EdNote& n, double v) { return n.t < v; });
+            for (; it != notes_.begin() + long(n0) && it->t <= t + 0.5; ++it)
+                if (it->col == col) return true;
+            return false;
+        };
+        long long added = 0;
         for (EdNote c : clipboard_) {
-            c.t += at;
+            const double b = at + c.t;
+            c.t = msAtBeat(b);
+            c.len = c.len > 0 ? msAtBeat(b + c.len) - c.t : 0;
             c.sel = true;
-            if (findNote(c.t, c.col, 0.5) < 0) notes_.push_back(c);
+            if (c.col >= 2 * keys_ || taken(c.t, c.col)) continue;
+            notes_.push_back(c);
+            ++added;
         }
+        const size_t e0 = events_.size();
         for (psych::ChartEvent e : clipEvents_) {
-            e.timeMs += at;
-            events_.push_back(e);
+            e.timeMs = msAtBeat(at + e.timeMs);
+            bool dup = false;
+            for (size_t i = 0; i < e0 && !dup; ++i)
+                dup = std::fabs(events_[i].timeMs - e.timeMs) < 0.5 && events_[i].name == e.name && events_[i].v1 == e.v1 && events_[i].v2 == e.v2;
+            if (!dup) events_.push_back(e);
         }
         sortNotes();
         sortEvents();
         dirty_ = statsDirty_ = true;
-        flash(TextFormat("Pasted %d notes", int(clipboard_.size())));
+        std::string msg = "Pasted " + fmtCountLL(added) + (added == 1 ? " note" : " notes");
+        if (events_.size() > e0) msg += ", " + fmtCountLL((long long)(events_.size() - e0)) + (events_.size() - e0 == 1 ? " event" : " events");
+        flash(msg + " " + where);
     }
     void clearSection(bool notes, bool events) {
         snapshot();
@@ -1091,12 +1161,14 @@ private:
         const int s = sectionAt(cur_), from = s - back;
         if (from < 0) return;
         snapshot();
-        const double fa = sectionStart(from), fb = sectionStart(from + 1), to = sectionStart(s);
+        const double fa = sectionStart(from), fb = sectionStart(from + 1), shift = beatAt(sectionStart(s)) - beatAt(fa);
         std::vector<EdNote> add;
         for (const EdNote& n : notes_)
-            if (n.t >= fa - 0.5 && n.t < fb - 0.5) {
+            if (n.t >= fa - 0.5 && n.t < fb - 0.5) {  // in beats: the same rhythm under another BPM
                 EdNote c = n;
-                c.t = to + (n.t - fa);
+                const double b = beatAt(n.t) + shift;
+                c.t = msAtBeat(b);
+                c.len = n.len > 0 ? msAtBeat(beatAt(n.t + n.len) + shift) - c.t : 0;
                 c.sel = false;
                 add.push_back(c);
             }
@@ -1178,9 +1250,47 @@ private:
     Rectangle laneBar() const { return {viewL(), 31, viewR() - viewL(), 7}; }
     float lineY() const { return 220.0f; }
     float pxPerMs() const { return 0.45f * zoom_; }
+    // Psych's grid (issue #113): the lines are the cells' edges and a note
+    // sits in its cell, its top on its time - a click puts it in the cell
+    // under the mouse. The Lines grid: notes centred on the nearest line.
+    bool cells() const { return grid_ == 0; }
+    // How far below its time a note's centre is drawn: half a lane (a
+    // square cell's) in Psych's grid, nothing on lines.
+    float noteDrop() const { return cells() ? laneW() * 0.5f : 0.0f; }
+    double cellBeat(double b) const { return std::floor(b / snapBeats() + 1e-9) * snapBeats(); }
+    double timeAtY(float y) const { return cur_ + (y - lineY()) / pxPerMs(); }
     double snappedTimeAtY(float y) {
-        const double raw = cur_ + (y - lineY()) / pxPerMs();
-        return msAtBeat(snapBeat(beatAt(std::max(0.0, raw))));
+        const double b = beatAt(std::max(0.0, timeAtY(y)));
+        return msAtBeat(cells() ? cellBeat(b) : snapBeat(b));
+    }
+    // The note of column `col` drawn under the point at y (-1: none): in
+    // Psych's grid the one whose square, from its time down, holds it (the
+    // latest: it is drawn over the others), on lines the nearest one within
+    // its square. Exact placement: only a note in this very cell counts, so
+    // one can go right after another one at a fine snap.
+    long noteAtY(int col, float y) {
+        const double tm = timeAtY(y), box = laneW() / pxPerMs();
+        if (!exactPlace_) return edtools::noteAt(notes_, col, tm, box, cells());
+        const double b = beatAt(std::max(0.0, tm));
+        const double cb = cells() ? cellBeat(b) : snapBeat(b) - snapBeats() * 0.5;
+        return edtools::noteAt(notes_, col, tm, box, cells(), msAtBeat(cb) - 1e-6, msAtBeat(cb + snapBeats()) - 1e-6);
+    }
+    // The event drawn under the point at y (-1: none), as noteAtY.
+    long eventAtY(float y) {
+        const double tm = timeAtY(y), sq = laneW() / pxPerMs();
+        long best = -1;
+        double bestD = 1e300;
+        for (size_t i = 0; i < events_.size(); ++i) {
+            const double et = events_[i].timeMs;
+            const bool in = cells() ? (et <= tm && et > tm - sq) : std::fabs(et - tm) <= sq * 0.48;
+            if (!in) continue;
+            const double d = std::fabs(tm - et);
+            if (d <= bestD) {
+                bestD = d;
+                best = long(i);
+            }
+        }
+        return best;
     }
     bool mouseCell(int& col, double& t) {
         const Vector2 m = ui_.mouse;
@@ -1198,19 +1308,26 @@ private:
         return t >= 0;
     }
 
+    // The grid's mouse, as Psych's (issue #113): a click on a note removes it,
+    // CTRL + click (or SHIFT + click) adds it to the selection or takes it out,
+    // ALT + click selects it alone with the Note tab's type, a click on an
+    // empty cell puts a note there (drag down: a hold), right click removes,
+    // SHIFT + drag selects a box. A note is clicked where it is drawn.
     void handleGridMouse() {
         const Input& in = app().input;
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
         const bool ctrl = in.isDown(KEY_LEFT_CONTROL) || in.isDown(KEY_RIGHT_CONTROL);
+        const bool alt = in.isDown(KEY_LEFT_ALT) || in.isDown(KEY_RIGHT_ALT);
+        const bool tapSel = app().touchMode && touchSelect_;  // touch: SELECT on
         int col = 0;
         double t = 0;
         const bool inGrid = mouseCell(col, t);
         double et = 0;
         const bool inEvents = mouseEventCell(et);
-        const double tol = std::max(4.0, 60000.0 / bpmAt(t) * snapBeats() * 0.45);
-        // Event lane: click selects or adds, right click removes.
+        // Event lane: a click on an event selects it (the Events tab edits
+        // it), elsewhere adds one; right click removes.
         if (inEvents && ui_.click) {
-            const long hit = findEvent(et, tol);
+            const long hit = eventAtY(ui_.mouse.y);
             if (hit >= 0) {
                 selEvent_ = hit;
             } else if (view_ & kViewLockEvents) {
@@ -1231,7 +1348,7 @@ private:
             return;
         }
         if (inEvents && ui_.rclick) {
-            const long hit = findEvent(et, tol);
+            const long hit = eventAtY(ui_.mouse.y);
             if (hit >= 0) {
                 snapshot();
                 events_.erase(events_.begin() + hit);
@@ -1251,8 +1368,20 @@ private:
                 boxing_ = false;
                 const float ya = std::min(boxA_.y, ui_.mouse.y), yb = std::max(boxA_.y, ui_.mouse.y);
                 const float xa = std::min(boxA_.x, ui_.mouse.x), xb = std::max(boxA_.x, ui_.mouse.x);
-                const double ta = cur_ + (ya - lineY()) / pxPerMs(), tb = cur_ + (yb - lineY()) / pxPerMs();
-                const int ca = int((xa - gridX()) / laneW()), cb = int((xb - gridX()) / laneW());
+                if (yb - ya < 4 && xb - xa < 4) {  // SHIFT + click: as CTRL + click (Psych 1.0)
+                    const int c = int(std::floor((boxA_.x - gridX()) / laneW()));
+                    const long hit = c >= 0 && c < 2 * keys_ ? noteAtY(c, boxA_.y) : -1;
+                    if (hit >= 0) {
+                        notes_[size_t(hit)].sel = !notes_[size_t(hit)].sel;
+                        userSel_ = true;
+                        statsDirty_ = true;
+                    }
+                    return;
+                }
+                // The notes drawn with their middle in the box.
+                const double drop = noteDrop() / pxPerMs();
+                const double ta = timeAtY(ya) - drop, tb = timeAtY(yb) - drop;
+                const int ca = int(std::floor((xa - gridX()) / laneW())), cb = int(std::floor((xb - gridX()) / laneW()));
                 if (!ctrl) clearSelection();
                 int count = 0;
                 for (auto r = notesIn(ta, tb); r.first != r.second; ++r.first)
@@ -1260,34 +1389,40 @@ private:
                         r.first->sel = true;
                         ++count;
                     }
+                userSel_ = true;
                 statsDirty_ = true;
-                flash(TextFormat("%d notes selected", ctrl ? selectedCount() : count));
+                flash(TextFormat("%s notes selected", fmtCountLL(ctrl ? selectedCount() : count).c_str()));
             }
             return;
         }
         if (ui_.click && inGrid) {
-            // Exact placement (Charting tab): a note only counts as clicked
-            // when it sits in this very cell, so a note can go at a section's
-            // start right after one at the end of the section before.
-            const long hit = findNote(t, col, exactPlace_ ? 0.5 : tol);
+            const long hit = noteAtY(col, ui_.mouse.y);
             if (hit >= 0) {
                 EdNote& n = notes_[size_t(hit)];
-                if (ctrl) {
+                if (ctrl || tapSel) {
                     n.sel = !n.sel;
-                    statsDirty_ = true;
-                } else if (n.sel && selectedCount() == 1) {  // second click on a selected note removes it
+                    userSel_ = true;
+                } else if (alt) {
+                    snapshotRange(n.t, n.t);
+                    clearSelection();
+                    EdNote& m = notes_[size_t(hit)];
+                    m.sel = true;
+                    m.type = typeId(noteTypes_[size_t(typeIdx_)]);
+                    userSel_ = true;
+                    dirty_ = true;
+                } else {
                     snapshotRange(n.t, n.t);
                     notes_.erase(notes_.begin() + hit);
-                    dirty_ = statsDirty_ = true;
-                } else {
-                    clearSelection();
-                    notes_[size_t(hit)].sel = true;
+                    dirty_ = true;
                 }
                 statsDirty_ = true;
-            } else {
+            } else if (!alt && !tapSel) {
                 if (ezMode_) snapshot();
                 else snapshotRange(t, t);
-                clearSelection();
+                if (!ctrl) {  // CTRL keeps the selection: the new note joins it
+                    clearSelection();
+                    userSel_ = false;
+                }
                 EdNote n;
                 n.t = t;
                 n.col = uint16_t(col);
@@ -1299,6 +1434,8 @@ private:
                     sortNotes();
                 }
                 dragging_ = true;
+                dragT_ = t;
+                dragCol_ = col;
                 dirty_ = statsDirty_ = true;
             }
             tab_ = tab_ == 3 ? 2 : tab_;
@@ -1307,18 +1444,18 @@ private:
             // Drag down to stretch the new note into a hold: the holds drawn
             // (holdRuns_, stats()) are worked out again when its length
             // changes - on a snap, not every frame.
-            if (EdNote* n = firstSelected()) {
-                const double len = std::max(0.0, snappedTimeAtY(ui_.mouse.y) - n->t);
-                if (len != n->len) {
-                    n->len = len;
+            if (const long i = findNote(dragT_, dragCol_, 0.01); i >= 0) {
+                EdNote& n = notes_[size_t(i)];
+                const double len = std::max(0.0, snappedTimeAtY(ui_.mouse.y) - n.t);
+                if (len != n.len) {
+                    n.len = len;
                     statsDirty_ = true;
                 }
             }
         }
         if (in.mouseReleased(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (ui_.rclick && inGrid) {
-            const long hit = findNote(t, col, exactPlace_ ? 0.5 : tol);
-            if (hit >= 0) {
+            if (const long hit = noteAtY(col, ui_.mouse.y); hit >= 0) {
                 snapshotRange(notes_[size_t(hit)].t, notes_[size_t(hit)].t);
                 notes_.erase(notes_.begin() + hit);
                 dirty_ = statsDirty_ = true;
@@ -1829,6 +1966,27 @@ private:
             clipLanes(false);
             DrawRectangleRec({ex, ya, lw, yb - ya}, th.events);
         }
+        const float drop = noteDrop();  // Psych's grid: notes drawn from their time down
+        if (cells()) {
+            // Psych's checkerboard: every other cell a shade darker. A cell
+            // is a snap; one too thin to see (far out, a fine snap) is
+            // joined with the next ones.
+            const double bt0 = beatAt(std::max(0.0, tTop)), bb = beatAt(std::max(0.0, tBot));
+            const double pxPerBeat = 60000.0 / std::max(1e-6, bpmAt(cur_)) * pp;
+            double rb = snapBeats();
+            while ((rb * pxPerBeat < 8 || (bb - bt0) / rb > 300) && rb < 1e9) rb *= 2;
+            const double bt = std::floor(bt0 / rb) * rb;
+            for (double b = bt; b < bb; b += rb) {
+                const float y = ly + float((msAtBeat(b) - cur_) * pp), y2 = ly + float((msAtBeat(b + rb) - cur_) * pp);
+                const float ya = std::max(40.0f, y), yb = std::min(float(gfx::H), y2);
+                if (yb <= ya) continue;
+                const long long k = (long long)std::llround(b / rb);
+                if ((k - 1) & 1) DrawRectangleRec({ex, ya, lw, yb - ya}, th.cell);  // the events lane too
+                clipLanes(true);
+                for (int c = c0 + int((k + c0 + 1) & 1); c < c1; c += 2) DrawRectangleRec({x0 + c * lw, ya, lw, yb - ya}, th.cell);
+                clipLanes(false);
+            }
+        }
         if (wave_ > 0) {  // the waveform, behind the lines and notes
             clipLanes(true);
             drawWaveform(x0, lw, ly, pp);
@@ -1858,13 +2016,14 @@ private:
         // Events
         for (size_t i = 0; i < events_.size(); ++i) {
             const psych::ChartEvent& e = events_[i];
-            const float y = ly + float((e.timeMs - cur_) * pp);
+            const float y = ly + float((e.timeMs - cur_) * pp) + drop;
             if (y < 30 || y > gfx::H + 20) continue;
             const bool sel = long(i) == selEvent_;
             DrawRectangleRounded({ex + 4, y - lw * 0.32f, lw - 8, lw * 0.64f}, 0.3f, 6, sel ? kAccent : Color{150, 120, 220, 255});
             gfx::text(FontId::Ui, "E", ex + lw * 0.5f, y - 10, 18, Color{20, 12, 36, 255}, Align::Center);
             if (sel || (i + 1 < events_.size() && events_[i + 1].timeMs == e.timeMs && i + 1 == size_t(selEvent_))) {
-                gfx::text(FontId::Ui, e.name, ex - 8, y + 6, 16, theme_ == 1 ? Color{120, 70, 0, 255} : gfx::fade(kAccent, 0.9f), Align::Right);
+                const bool darkInk = int(th.ink.r) + th.ink.g + th.ink.b < 384;
+                gfx::text(FontId::Ui, e.name, ex - 8, y + 6, 16, darkInk ? Color{120, 70, 0, 255} : gfx::fade(kAccent, 0.9f), Align::Right);
             }
         }
         // Notes in view (sustains first). Only what is on screen is walked:
@@ -1882,7 +2041,7 @@ private:
                 const int dir = gfx::laneDir(keys_, col % keys_);
                 const float cx = x0 + (col + 0.5f) * lw;
                 forHoldRuns(col, tTop, tBot, [&](double a, double b) {
-                    const float y = ly + float((a - cur_) * pp), yEnd = ly + float((b - cur_) * pp);
+                    const float y = ly + float((a - cur_) * pp) + drop, yEnd = ly + float((b - cur_) * pp) + drop;
                     gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, std::max(y, -40.0f), std::min(yEnd, gfx::H + 40.0f),
                                      lw * 0.32f, 0.85f, yEnd < gfx::H + 40);
                 });
@@ -1903,7 +2062,7 @@ private:
                 continue;
             }
             ++it;
-            const float y = ly + float((n.t - cur_) * pp);
+            const float y = ly + float((n.t - cur_) * pp) + drop;
             if (y < 30 || y > gfx::H + 30 || n.col >= 2 * kMaxKeys || n.col < c0 || n.col >= c1) continue;
             // Spam charts: one note per pixel row is enough to see them.
             if (std::fabs(y - lastY[n.col]) < rowPx && !n.sel) continue;
@@ -1929,7 +2088,7 @@ private:
         for (const VisNote& v : vis_) {
             if (v.mine) DrawCircleV({v.cx, v.y}, lw * 0.32f, Color{220, 40, 60, 255});
             else if (v.typed) DrawCircleV({v.cx + lw * 0.3f, v.y - lw * 0.3f}, 5, gfx::rgb(0xFFD54A));
-            if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, gfx::rgb(0xFFFFFF));
+            if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, th.light ? gfx::rgb(0x1E5ADC) : gfx::rgb(0xFFFFFF));
         }
         float lastLabel[2 * kMaxKeys];  // "xN" (stacked notes) only where it has room
         std::fill(std::begin(lastLabel), std::end(lastLabel), -1e9f);
@@ -1955,7 +2114,7 @@ private:
                 std::string name = typeNames_[v.type];
                 float size = 11;
                 if (const float w = gfx::measure(FontId::Ui, name, size).x; w > lw * 0.98f) size = std::max(7.0f, size * lw * 0.98f / w);
-                gfx::text(FontId::Ui, name, v.cx, v.y + lw * 0.26f, size, gfx::rgb(0xFFD54A), Align::Center, 1.0f);
+                gfx::text(FontId::Ui, name, v.cx, v.y + lw * 0.26f, size, th.light ? gfx::rgb(0x8A5A00) : gfx::rgb(0xFFD54A), Align::Center, 1.0f);
             }
         }
         vis_.clear();
@@ -1970,19 +2129,33 @@ private:
             DrawRectangleLinesEx(r, 1.5f, Color{255, 255, 255, 160});
         } else if (mouseCell(col, t)) {
             const float y = ly + float((t - cur_) * pp);
+            const Color hi = th.light ? Color{0, 0, 0, 40} : Color{255, 255, 255, 40};
             clipLanes(true);
-            DrawRectangleRec({x0 + col * lw + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, Color{255, 255, 255, 40});
+            if (const long hit = noteAtY(col, ui_.mouse.y); hit >= 0) {
+                // The note a click removes (CTRL: selects).
+                const float ny = ly + float((notes_[size_t(hit)].t - cur_) * pp) + drop, cx = x0 + (col + 0.5f) * lw;
+                DrawRectangleLinesEx({cx - lw * 0.5f, ny - lw * 0.5f, lw, lw}, 2, Color{230, 60, 70, 220});
+            } else if (cells()) {
+                // The cell a click fills, the note to come faint at its top.
+                const float y2 = ly + float((msAtBeat(beatAt(t) + snapBeats()) - cur_) * pp);
+                DrawRectangleRec({x0 + col * lw, y, lw, std::max(2.0f, y2 - y)}, hi);
+                gfx::drawNote(gfx::laneDir(keys_, col % keys_), {x0 + (col + 0.5f) * lw, y + drop}, lw * 0.82f, 0.35f);
+            } else {
+                DrawRectangleRec({x0 + col * lw + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, hi);
+            }
             clipLanes(false);
         } else if (mouseEventCell(t)) {
             const float y = ly + float((t - cur_) * pp);
-            DrawRectangleRec({ex + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, Color{255, 255, 255, 40});
+            const Color hi = th.light ? Color{0, 0, 0, 40} : Color{255, 255, 255, 40};
+            if (cells()) DrawRectangleRec({ex, y, lw, lw}, hi);
+            else DrawRectangleRec({ex + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, hi);
         }
         // Strum line and receptors
         DrawRectangleRec({ex - 6, ly - 2, gridR - ex + 12, 4}, Color{255, 220, 120, 220});
         clipLanes(true);
         for (int c = c0; c < c1; ++c) {
             const int dir = gfx::laneDir(keys_, c % keys_);
-            gfx::drawReceptor(dir, {x0 + (c + 0.5f) * lw, ly}, lw * 0.82f, Color{200, 190, 230, 120});
+            gfx::drawReceptor(dir, {x0 + (c + 0.5f) * lw, ly + drop}, lw * 0.82f, Color{200, 190, 230, 120});
         }
         clipLanes(false);
         // Top bar
@@ -2361,7 +2534,10 @@ private:
         if (touch) {
             // Touchscreens (issue #61): the chart moves with these, as the
             // wheel and the keys move it (UP and DOWN go on while held).
-            const float bw = 107, bh = 40, x2 = x - 6 + bw + 6;
+            // SELECT: a tap on a note selects it (or not) instead of removing
+            // it - CTRL + click, with no keyboard (issue #113); START / END
+            // as HOME / END (issue #104).
+            const float bw = 70, bh = 40, x2 = x - 6 + bw + 6, x3 = x2 + bw + 6;
             if (ui_.button({x - 6, y, bw, bh}, "UP")) {
                 stepBy(-1);
                 holdDir_ = -1;
@@ -2372,15 +2548,19 @@ private:
                 holdDir_ = 1;
                 holdNext_ = app().now + 0.35;
             }
+            if (ui_.button({x3, y, bw, bh}, "SELECT", touchSelect_)) touchSelect_ = !touchSelect_;
             y += bh + 6;
-            if (ui_.button({x - 6, y, bw, bh}, "SECTION -")) gotoSection(std::max(0, sectionAt(cur_) - 1));
-            if (ui_.button({x2, y, bw, bh}, "SECTION +")) gotoSection(sectionAt(cur_) + 1);
+            if (ui_.button({x - 6, y, bw, bh}, "SEC -")) gotoSection(std::max(0, sectionAt(cur_) - 1));
+            if (ui_.button({x2, y, bw, bh}, "SEC +")) gotoSection(sectionAt(cur_) + 1);
+            if (ui_.button({x3, y, bw, bh}, "START")) cur_ = 0;
             y += bh + 6;
             if (ui_.button({x - 6, y, bw, bh}, "ZOOM -")) zoom_ = std::max(0.25f, zoom_ / 1.25f);
             if (ui_.button({x2, y, bw, bh}, "ZOOM +")) zoom_ = std::min(8.0f, zoom_ * 1.25f);
+            if (ui_.button({x3, y, bw, bh}, "END")) cur_ = songLength();
             y += bh + 6;
             if (ui_.button({x - 6, y, bw, bh}, "SNAP -")) snapIdx_ = std::max(0, snapIdx_ - 1);
             if (ui_.button({x2, y, bw, bh}, "SNAP +")) snapIdx_ = std::min(int(std::size(kSnaps)) - 1, snapIdx_ + 1);
+            if (ui_.button({x3, y, bw, bh}, "UNSEL")) clearSelection();
             return;
         }
         line("F1 keys and mouse, F6 advanced", gfx::fade(WHITE, 0.55f), 15);
@@ -2632,9 +2812,9 @@ private:
                 }
                 {
                     const float tw3 = (w - 8) / 3.0f;
-                    if (ui_.button({x, y, tw3 - 2, 30}, "Copy (Ctrl+C)")) copySelectionOrSection();
-                    if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Cut (Ctrl+X)")) cutSelectionOrSection();
-                    if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste (Ctrl+V)")) paste();
+                    if (ui_.button({x, y, tw3 - 2, 30}, "Copy section")) copySection();
+                    if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Cut section")) cutSection();
+                    if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste section")) pasteSection();
                     y += 30 + gap;
                 }
                 if (ui_.button(half(0), "Clear the section")) clearSection(affectNotes_, affectEvents_);
@@ -2877,7 +3057,11 @@ private:
                     viewCheck("Note type names on notes", kViewTypes);
                     viewCheck("Notes a second graph (click: go there)", kViewNps);
                     viewCheck("Lil' Buddies (Threadripper)", kViewBuddies);
-                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom"};
+                    static const std::vector<std::string> grids = {"Psych (cells)", "Lines"};
+                    if (ui_.choice(row(), "Grid", grids, grid_, 128)) saveEditorSettings();
+                    note(grid_ == 0 ? "A note goes in the cell clicked, its top on the time."
+                                    : "A note goes on the nearest line, centred on the time.");
+                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom", "Psych"};
                     if (ui_.choice(row(), "Theme", themes, theme_, 128)) saveEditorSettings();
                     if (theme_ == 3) {
                         static const char* names[3] = {"Lanes", "Camera side", "Background"};
@@ -3282,6 +3466,7 @@ private:
         autosaveMax_ = s.editorAutosaveMax;
         theme_ = s.editorTheme;
         for (int i = 0; i < 3; ++i) custom_[i] = s.editorCustom[i];
+        grid_ = s.editorGrid;
         view_ = s.editorView;
         wave_ = s.editorWave;
         freeScroll_ = s.editorFreeScroll;
@@ -3297,6 +3482,7 @@ private:
         s.editorAutosaveMax = int(autosaveMax_);
         s.editorTheme = theme_;
         for (int i = 0; i < 3; ++i) s.editorCustom[i] = custom_[i];
+        s.editorGrid = grid_;
         s.editorView = view_;
         s.editorWave = wave_;
         s.editorFreeScroll = freeScroll_;
@@ -3306,9 +3492,13 @@ private:
         s.editorMetroOffset = float(metroOffset_);
         app().saveSettings();
     }
-    // The grid's colours: Default, Light, Dark or the player's own.
+    // The grid's colours: Default, Light, Dark, the player's own or Psych's.
+    // `cell` darkens (or lightens) every other cell of the Psych grid; `light`:
+    // light cells, so what is written on them is dark.
     struct Theme {
         Color bg, off, on, gf, events, beat, snap, line, ink;
+        Color cell = {255, 255, 255, 12};
+        bool light = false;
     };
     Theme theme() const {
         auto rgb = [](unsigned v) { return Color{(unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v, 255}; };
@@ -3318,7 +3508,10 @@ private:
         switch (theme_) {
             case 1:
                 return {{214, 210, 226, 255}, {188, 182, 208, 255}, {230, 224, 244, 255}, {238, 212, 226, 255}, {198, 192, 216, 255},
-                        {90, 70, 130, 150}, {90, 70, 130, 70}, {120, 100, 160, 170}, {40, 30, 60, 255}};
+                        {90, 70, 130, 150}, {90, 70, 130, 70}, {120, 100, 160, 170}, {40, 30, 60, 255}, {40, 20, 80, 16}, true};
+            case 4:  // Psych's: its grey checkerboard (E7E6E6 / D9D5D5), the camera's side the lighter one
+                return {{34, 34, 34, 255}, {200, 198, 198, 255}, {231, 230, 230, 255}, {236, 214, 226, 255}, {205, 203, 214, 255},
+                        {40, 40, 40, 150}, {40, 40, 40, 60}, {60, 60, 60, 140}, {235, 235, 235, 255}, {30, 20, 20, 16}, true};
             case 2:
                 return {{4, 4, 6, 255}, {12, 12, 16, 255}, {24, 24, 32, 255}, {34, 22, 30, 255}, {8, 8, 12, 255},
                         {90, 90, 110, 140}, {60, 60, 76, 70}, {56, 56, 70, 160}, {220, 220, 230, 255}};
@@ -3326,8 +3519,10 @@ private:
                 const Color off = rgb(custom_[0]), on = rgb(custom_[1]), bg = rgb(custom_[2]);
                 const bool light = int(bg.r) + bg.g + bg.b > 384;
                 const Color ink = light ? Color{30, 24, 40, 255} : Color{232, 226, 246, 255};
+                const bool lightCells = int(on.r) + on.g + on.b > 384;
                 return {bg, off, on, mix(on, Color{200, 90, 140, 255}, 0.25f), mix(bg, off, 0.5f),
-                        Color{ink.r, ink.g, ink.b, 120}, Color{ink.r, ink.g, ink.b, 50}, Color{ink.r, ink.g, ink.b, 110}, ink};
+                        Color{ink.r, ink.g, ink.b, 120}, Color{ink.r, ink.g, ink.b, 50}, Color{ink.r, ink.g, ink.b, 110}, ink,
+                        lightCells ? Color{0, 0, 0, 16} : Color{255, 255, 255, 12}, lightCells};
             }
             default:
                 return {{14, 10, 22, 255}, {28, 22, 40, 255}, {44, 34, 66, 255}, {54, 40, 52, 255}, {24, 18, 34, 255},
@@ -3357,7 +3552,7 @@ private:
         const float y = bar.y, mw = (bar.width - 6) / 3, mh = bar.height, x0 = bar.x;
         auto tick = [](bool on, const std::string& s) { return std::string(on ? "[x] " : "[ ] ") + s; };
         static const char* waves[] = {"Off", "Instrumental", "Player voices", "Opponent voices"};
-        static const char* themes[] = {"Default", "Light", "Dark", "Custom"};
+        static const char* themes[] = {"Default", "Light", "Dark", "Custom", "Psych"};
         static const char* previews[] = {"Off", "Notes only", "Full visuals"};
         enum { F_New, F_S1, F_Open, F_Auto, F_Events, F_S2, F_Save, F_Play, F_ExpEvents, F_ExpVSlice, F_S3, F_Audio, F_Chart, F_S4, F_Exit };
         const int f = ui_.menu("m:file", {x0, y, mw, mh}, "File",
@@ -3384,10 +3579,11 @@ private:
             case F_Exit: leave(); break;
             default: break;
         }
-        enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror, E_Swap, E_Duet, E_S4,
-               E_ClearSec, E_ClearNotes, E_ClearEvents };
+        enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_CopySec, E_PasteSec, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror,
+               E_Swap, E_Duet, E_S4, E_ClearSec, E_ClearNotes, E_ClearEvents };
         const int e = ui_.menu("m:edit", {x0 + mw + 3, y, mw, mh}, "Edit",
-                               {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "-",
+                               {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "Copy the section",
+                                "Paste on the section", "-",
                                 "Select the section\tCtrl+A", "Select every note", "Unselect", "Delete the selected\tDEL", "-",
                                 "Mirror lanes\tM", "Swap sides", "Duet (both sides)", "-", "Clear the section", "Clear every note",
                                 "Clear every event"},
@@ -3398,9 +3594,12 @@ private:
             case E_Copy: copySelectionOrSection(); break;
             case E_Cut: cutSelectionOrSection(); break;
             case E_Paste: paste(); break;
+            case E_CopySec: copySection(); break;
+            case E_PasteSec: pasteSection(); break;
             case E_SelSec: selectSection(); break;
             case E_SelAll:
                 for (EdNote& n : notes_) n.sel = true;
+                userSel_ = true;
                 statsDirty_ = true;
                 break;
             case E_Unsel: clearSelection(); break;
@@ -3413,12 +3612,13 @@ private:
             case E_ClearEvents: clearAll(false, true); break;
             default: break;
         }
-        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Preview, V_S3, V_Help, V_Adv };
+        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Grid, V_Preview, V_S3, V_Help, V_Adv };
         const int v = ui_.menu("m:view", {x0 + 2 * (mw + 3), y, mw, mh}, "View",
                                {"Zoom in\tX", "Zoom out\tZ", "-", tick(view_ & kViewLines, "Snap lines"),
                                 tick(view_ & kViewTypes, "Note type names"), tick(view_ & kViewNps, "Notes a second graph"),
                                 tick(view_ & kViewBuddies, "Lil' Buddies"), "-", std::string("Waveform: ") + waves[wave_ & 3],
-                                std::string("Theme: ") + themes[theme_ & 3], std::string("Preview: ") + previews[std::clamp(previewMode_, 0, 2)],
+                                std::string("Theme: ") + themes[std::clamp(theme_, 0, 4)], std::string("Grid: ") + (grid_ ? "Lines" : "Psych (cells)"),
+                                std::string("Preview: ") + previews[std::clamp(previewMode_, 0, 2)],
                                 "-", "Keys and mouse\tF1", "Advanced editor\tF6"},
                                290);
         switch (v) {
@@ -3433,7 +3633,11 @@ private:
                 saveEditorSettings();
                 break;
             case V_Theme:
-                theme_ = (theme_ + 1) % 4;
+                theme_ = (theme_ + 1) % 5;
+                saveEditorSettings();
+                break;
+            case V_Grid:
+                grid_ = grid_ ? 0 : 1;
                 saveEditorSettings();
                 break;
             case V_Preview:
@@ -3878,11 +4082,13 @@ private:
             {"SPACE", "play / pause"},               {"ENTER", "save and play"},
             {"Wheel, W/S, UP/DOWN", "move (SHIFT: 4 snaps)"}, {"A/D, PAGE UP/DOWN", "sections (SHIFT: 4)"},
             {"HOME / END", "start / end"},           {"LEFT / RIGHT", "snap"},
-            {"Z / X", "zoom"},                       {"Click", "add a note / select"},
+            {"Z / X", "zoom"},                       {"Click", "a note in the cell / remove one"},
+            {"Ctrl (or SHIFT) + click", "select a note (or not)"}, {"ALT + click", "select it, give it the type"},
             {"Right click", "remove"},               {"SHIFT + drag", "select a box (Ctrl: add to it)"},
             {"Drag down a new note", "a hold"},      {"Q / E", "hold shorter / longer"},
             {"T", "next note type"},                 {"TAB", "camera side of the section"},
             {"Ctrl+C / X / V", "copy / cut / paste"}, {"Ctrl+A", "select the section"},
+            {"Section tab", "copy / cut / paste the section"},
             {"Ctrl+Z / Y, F3", "undo / redo"},       {"DEL", "delete (the section with none)"},
             {"M", "mirror lanes"},                   {"[ / ]", "section BPM"},
             {"- / =", "scroll speed"},               {"1 to 0", "Vortex: a note at the line"},
@@ -5770,6 +5976,8 @@ private:
     const SongEntry* entry_ = nullptr;
     std::future<Prepared> job_;
     bool loaded_ = false, playing_ = false, dirty_ = false, dragging_ = false, backedUp_ = false, typing_ = false;
+    double dragT_ = 0;  // the note being stretched into a hold
+    int dragCol_ = 0;
     bool needsVoices_ = true, eventsSeparate_ = true, boxing_ = false;
     bool hitPlayer_ = true, hitOpponent_ = true, metronome_ = false;
     double hitVolPlayer_ = 0.6, hitVolOpponent_ = 0.6, schedUpTo_ = 0;  // hitsound volumes; scheduled up to (ms)
@@ -5874,6 +6082,7 @@ private:
     Vector2 boxA_{};
     Ui ui_;
     std::vector<EdNote> notes_, clipboard_;
+    bool clipWhole_ = false;  // the clipboard holds whole sections
     std::vector<psych::ChartEvent> clipEvents_;
     std::vector<EdSection> sections_;
     std::vector<double> starts_, beatStarts_;
@@ -5922,6 +6131,9 @@ private:
     bool autosave_ = true;
     double autosaveMin_ = 2, autosaveMax_ = 10, autosaveAt_ = 0;
     int theme_ = 0, wave_ = 0;
+    int grid_ = 0;          // 0 Psych's cells, 1 lines (issue #113)
+    bool userSel_ = false;  // the selection was made on purpose (not just the note placed or the notes pasted)
+    bool touchSelect_ = false;  // touchscreens: a tap selects notes instead of removing them
     unsigned view_ = 15;
     unsigned custom_[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     // The advanced editor (issue #87): its timeline (the time at its left
