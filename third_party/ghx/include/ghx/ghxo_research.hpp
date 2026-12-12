@@ -58,6 +58,12 @@ private:
 
 public:
     struct Location { U block,first,count,headers; };
+    // Isolated GHO3 sidecar experiment, not yet a GHXO container version.
+    struct CompactGlobalAudit {U entries=0,pages=0,header_bytes=0,page_bytes=0,directory_bytes=0,total_bytes=0;};
+    static CompactGlobalAudit write_compact_global_index(const std::filesystem::path& source,
+        const std::filesystem::path& destination,U budget=default_note_budget);
+    static CompactGlobalAudit verify_compact_global_index(const std::filesystem::path& source,
+        const std::filesystem::path& index,U budget=default_note_budget);
     // Optional bounded metadata acceleration, never a chart-size restriction.
     // Zero disables the table and keeps sequential verification on cold loads.
     explicit GhxoReader(const std::filesystem::path&,U budget=default_note_budget,

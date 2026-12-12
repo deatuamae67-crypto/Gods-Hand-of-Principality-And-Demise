@@ -10,6 +10,13 @@
 #include <stdexcept>
 int main(int argc,char** argv){
     try{
+        if(argc==5&&(std::string_view(argv[1])=="--write-gho3"||std::string_view(argv[1])=="--verify-gho3")){
+            auto a=std::string_view(argv[1])=="--write-gho3"?
+                ghx::research::GhxoReader::write_compact_global_index(argv[2],argv[3],std::stoull(argv[4])):
+                ghx::research::GhxoReader::verify_compact_global_index(argv[2],argv[3],std::stoull(argv[4]));
+            std::cout<<a.entries<<' '<<a.pages<<' '<<a.header_bytes<<' '<<a.page_bytes<<' '
+                <<a.directory_bytes<<' '<<a.total_bytes<<'\n';return 0;
+        }
         if(argc==6&&std::string_view(argv[1])=="--compact-explicit-header"){
             auto read=[](const char* path){
                 std::ifstream in(path,std::ios::binary|std::ios::ate);auto n=in.tellg();

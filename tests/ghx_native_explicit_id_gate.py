@@ -565,6 +565,51 @@ def main():
             row=dict(kind=kind,notes=n,paired=pair,winner_bytes=best_size,winner_tuned=bool(int(best[-1])),
                      baseline_grid_min=min(int(r[8]) for r in independent if r[-1]=="0"))
             report["tuned_components"].append(row);print(json.dumps(row),flush=True)
+        # GHO3 remains a standalone index. Compare exact native bytes to
+        # independent Python using locators from physical source frames.
+        import compact_global_ordinal_research as g3
+        folder=root/"compact-global";folder.mkdir()
+        report["compact_global"]=[]
+        for n in (0,100000):
+            notes=[b"[%d,1,0]"%(i%2) for i in range(n)]
+            src=folder/f"source-{n}.json";src.write_bytes(b'{"song":{"notes":[{"sectionNotes":['+b",".join(notes)+b']}]}}')
+            archive=folder/f"source-{n}.ghx"
+            run(editor,"--max-notes",max(1,n),src,"import-json",archive,"--profile","fast",
+                "--block-size",131072,"--page-rows",16,"--compact-blocks",timeout=900)
+            for stride in (256,1024,4096):
+                embedded=folder/f"source-{n}-{stride}.ghxo"
+                call("--embed-v5",archive,embedded,stride,65536,max(1,n))
+                before=digest(embedded);native=folder/"native.gho3";py=folder/"python.gho3"
+                with v3.View(embedded,max(1,n)) as view:
+                    entries=[];first=bucket=0
+                    for block in range(view.reader.block_count):
+                        _,count,_,_,_=view.reader.block_payload(block)
+                        while bucket*stride<first+count:
+                            entries.append(g3.ENTRY.pack(block,first));bucket+=1
+                        first+=count
+                    binding=dict(total=n,blocks=view.reader.block_count,source_size=view.archive_size,
+                                 source_hash=view.archive_hash,record_hash=view.record_hash)
+                    with py.open("wb") as stream:oracle=g3.write_index(stream,iter(entries),stride=stride,**binding)
+                    old_size=view.sidecar_size
+                fields=call("--write-gho3",embedded,native,max(1,n))[0].split()
+                keys=("entries","pages","header_bytes","page_bytes","directory_bytes","index_bytes")
+                if dict(zip(keys,map(int,fields)))!={k:oracle[k] for k in keys} or native.read_bytes()!=py.read_bytes():
+                    raise RuntimeError("GHO3 native physical parity")
+                with native.open("rb") as stream:
+                    view=g3.View(stream,native.stat().st_size);view.verify(iter(entries),**binding)
+                    if any(view.locator(i)!=g3.ENTRY.unpack(e) for i,e in enumerate(entries)):
+                        raise RuntimeError("GHO3 Python locator inverse")
+                if call("--verify-gho3",embedded,py,max(1,n))[0].split()!=fields:
+                    raise RuntimeError("GHO3 native reader parity")
+                wire=py.read_bytes()
+                for bad in (wire[:-1],wire+b"\0",wire[:4]+b"\x03"+wire[5:],
+                            wire[:5]+b"\x80\x00"+wire[6:],wire[:-1]+bytes([wire[-1]^1])):
+                    py.write_bytes(bad);call("--verify-gho3",embedded,py,max(1,n),ok=False)
+                if digest(embedded)!=before:raise RuntimeError("GHO3 source changed")
+                row=dict(notes=n,stride=stride,gho2_bytes=old_size,gho3_bytes=native.stat().st_size,
+                         entries=len(entries),byte_identical=True)
+                report["compact_global"].append(row);print(json.dumps(row),flush=True)
+                native.unlink();py.unlink()
         report["status"]="passed"
     except Exception as exc:
         report["error"]=str(exc);raise

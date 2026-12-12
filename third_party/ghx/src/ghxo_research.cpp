@@ -52,7 +52,7 @@ S compress_page(V data){
     need(compress2(reinterpret_cast<Bytef*>(result.data()),&n,reinterpret_cast<const Bytef*>(data.data()),static_cast<uLong>(data.size()),9)==Z_OK,"GHO2 compress failed");
     result.resize(n);return result;
 }
-S encode_locator_page(const std::vector<std::pair<U,U>>& rows){
+S encode_locator_page(const std::vector<std::pair<U,U>>& rows,bool compact=false){
     need(!rows.empty()&&rows.size()<=256,"GHO2 writer page extent");
     S raw,delta;U a=0,b=0;
     for(auto [x,y]:rows){need(x>=a&&y>=b,"GHO2 writer order");put(raw,x,8);put(raw,y,8);put_var(delta,x-a);put_var(delta,y-b);a=x;b=y;}
@@ -68,7 +68,8 @@ S encode_locator_page(const std::vector<std::pair<U,U>>& rows){
     bool affine=true;
     for(std::size_t j=1;j<rows.size();++j)
         if(rows[j].first-rows[j-1].first!=dx||rows[j].second-rows[j-1].second!=dy){affine=false;break;}
-    if(affine){S fields;for(U v:{x,y,dx,dy})put(fields,v,8);offer(4,fields);}
+    if(affine){S fields;for(U v:{x,y,dx,dy})put(fields,v,8);offer(4,fields);
+        if(compact){fields.clear();for(U v:{x,y,dx,dy})put_var(fields,v);offer(5,fields);}}
     return best;
 }
 struct Stage {
@@ -104,6 +105,44 @@ S inflate_bounded(V data,std::size_t cap){
     z.next_out=reinterpret_cast<Bytef*>(result.data());z.avail_out=static_cast<uInt>(result.size());
     auto r=inflate(&z,Z_FINISH);auto n=z.total_out;bool ok=r==Z_STREAM_END&&!z.avail_in&&n<=cap;
     inflateEnd(&z);need(ok,"GHO2 compressed extent");result.resize(n);return result;
+}
+std::vector<std::pair<U,U>> decode_locator_page(V wire,U count,bool compact){
+    need(count>=1&&count<=256&&wire.size()>1&&wire.size()<=1+count*16,"locator page bounds");
+    unsigned mode=static_cast<unsigned char>(wire[0]);
+    V data(wire);data.remove_prefix(1);S expanded;
+    if(mode==1||mode==3){expanded=inflate_bounded(data,std::size_t(count*(mode==1?16:20)));data=expanded;}
+    std::vector<std::pair<U,U>> rows;rows.reserve(std::size_t(count));
+    if(mode<=1){
+        need(data.size()==count*16,"GHO2 raw page size");
+        for(U j=0;j<count;++j)rows.emplace_back(le(data,j*16,8),le(data,j*16+8,8));
+    }else if(mode==2||mode==3){
+        std::size_t p=0;auto var=[&](){
+            U v=0;for(unsigned j=0;j<10;++j){need(p<data.size(),"GHO2 short delta");auto c=static_cast<unsigned char>(data[p++]);
+                need(j!=9||c<=1,"GHO2 delta overflow");v|=U(c&127)<<(7*j);
+                if(c<128){need(!j||c,"GHO2 noncanonical delta");return v;}}
+            throw std::runtime_error("GHO2 unterminated delta");
+        };
+        U x=0,y=0;for(U j=0;j<count;++j){x=add(x,var());y=add(y,var());rows.emplace_back(x,y);}
+        need(p==data.size(),"GHO2 trailing delta");
+    }else if(mode==4||(compact&&mode==5)){
+        U x,y,dx,dy;
+        if(mode==4){
+            need(data.size()==32,"GHO2 affine extent");x=le(data,0,8);y=le(data,8,8);dx=le(data,16,8);dy=le(data,24,8);
+        }else{
+            std::size_t p=0;auto var=[&](){
+                U v=0;for(unsigned j=0;j<10;++j){need(p<data.size(),"GHO3 short affine");auto c=static_cast<unsigned char>(data[p++]);
+                    need(j!=9||c<=1,"GHO3 affine overflow");v|=U(c&127)<<(7*j);
+                    if(c<128){need(!j||c,"GHO3 noncanonical affine");return v;}}
+                throw std::runtime_error("GHO3 unterminated affine");
+            };
+            x=var();y=var();dx=var();dy=var();need(p==data.size(),"GHO3 trailing affine");
+        }
+        need(count!=1||(!dx&&!dy),"GHO2 singleton affine");
+        for(U j=0;j<count;++j)rows.emplace_back(add(x,mul(j,dx)),add(y,mul(j,dy)));
+    }else throw std::runtime_error("GHO2 page mode");
+    for(std::size_t j=1;j<rows.size();++j)need(rows[j].first>=rows[j-1].first&&rows[j].second>=rows[j-1].second,"GHO2 unordered page");
+
+    return rows;
 }
 struct Choice {S payload;unsigned tag=0;};
 std::vector<Choice> research_choices(V raw,const std::vector<unsigned>& local_strides){
@@ -183,29 +222,7 @@ void GhxoReader::load_page(U i){
     need(i<pages_,"GHO2 page ordinal");auto a=page_offset(i),b=page_offset(i+1);
     U count=std::min<U>(256,entries_-i*256);
     need(a>=96&&a<b&&b<=directory_-prefix_&&b-a<=1+count*16,"GHO2 page extent");
-    S wire=bytes(prefix_+a,std::size_t(b-a));unsigned mode=static_cast<unsigned char>(wire[0]);
-    V data(wire);data.remove_prefix(1);S expanded;
-    if(mode==1||mode==3){expanded=inflate_bounded(data,std::size_t(count*(mode==1?16:20)));data=expanded;}
-    std::vector<Pair> rows;rows.reserve(std::size_t(count));
-    if(mode<=1){
-        need(data.size()==count*16,"GHO2 raw page size");
-        for(U j=0;j<count;++j)rows.emplace_back(le(data,j*16,8),le(data,j*16+8,8));
-    }else if(mode==2||mode==3){
-        std::size_t p=0;auto var=[&](){
-            U v=0;for(unsigned j=0;j<10;++j){need(p<data.size(),"GHO2 short delta");auto c=static_cast<unsigned char>(data[p++]);
-                need(j!=9||c<=1,"GHO2 delta overflow");v|=U(c&127)<<(7*j);
-                if(c<128){need(!j||c,"GHO2 noncanonical delta");return v;}}
-            throw std::runtime_error("GHO2 unterminated delta");
-        };
-        U x=0,y=0;for(U j=0;j<count;++j){x=add(x,var());y=add(y,var());rows.emplace_back(x,y);}
-        need(p==data.size(),"GHO2 trailing delta");
-    }else if(mode==4){
-        need(data.size()==32,"GHO2 affine extent");auto x=le(data,0,8),y=le(data,8,8),dx=le(data,16,8),dy=le(data,24,8);
-        need(count!=1||(!dx&&!dy),"GHO2 singleton affine");
-        for(U j=0;j<count;++j)rows.emplace_back(add(x,mul(j,dx)),add(y,mul(j,dy)));
-    }else throw std::runtime_error("GHO2 page mode");
-    for(std::size_t j=1;j<rows.size();++j)need(rows[j].first>=rows[j-1].first&&rows[j].second>=rows[j-1].second,"GHO2 unordered page");
-    page_=std::move(rows);page_id_=i;
+    S wire=bytes(prefix_+a,std::size_t(b-a));page_=decode_locator_page(wire,count,false);page_id_=i;
 }
 GhxoReader::Pair GhxoReader::locator(U bucket){
     need(bucket<entries_,"GHO2 locator ordinal");load_page(bucket/256);return page_.at(std::size_t(bucket%256));
@@ -363,6 +380,111 @@ GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authenticati
              "GHXO explicit physical audit");
     }
     audit_.verified=true;
+}
+GhxoReader::CompactGlobalAudit GhxoReader::verify_compact_global_index(const std::filesystem::path& source,
+        const std::filesystem::path& index,U budget){
+    GhxoReader checked(source,budget,0);
+    const U size=std::filesystem::file_size(index);
+    const auto mtime=std::filesystem::last_write_time(index);
+    need(size>=105&&size<=U(std::numeric_limits<std::streamoff>::max()),"GHO3 extent");
+    std::ifstream in(index,std::ios::binary);need(bool(in),"GHO3 open");
+    auto read=[&](U pos,std::size_t n){
+        need(pos<=size&&n<=size-pos,"GHO3 read extent");
+        S s(n,'\0');in.clear();in.seekg(static_cast<std::streamoff>(pos));
+        need(bool(in.read(s.data(),static_cast<std::streamsize>(n))),"GHO3 read");return s;
+    };
+    auto magic=read(0,5);const unsigned code=static_cast<unsigned char>(magic[4]);
+    need(V(magic).substr(0,4)=="GHO3"&&code<3,"GHO3 magic/stride");
+    U pos=5;auto var=[&](){
+        U v=0;for(unsigned j=0;j<10;++j){
+            auto c=static_cast<unsigned char>(read(pos++,1)[0]);
+            need(j!=9||c<=1,"GHO3 integer overflow");v|=U(c&127)<<(7*j);
+            if(c<128){need(!j||c,"GHO3 noncanonical integer");return v;}
+        }throw std::runtime_error("GHO3 integer extent");
+    };
+    const U total=var(),blocks=var(),prefix=var(),data=var();
+    const auto bindings=read(pos,64);pos+=64;
+    const auto old=checked.bytes(checked.prefix_,96);
+    need((256u<<(2*code))==checked.stride_&&total==checked.notes()&&blocks==checked.reader_->blocks()&&
+         prefix==checked.prefix_&&bindings==old.substr(32,64),"GHO3 source binding");
+    const U entries=ceildiv(total,checked.stride_),pages=ceildiv(entries,256);
+    const unsigned width=data?std::max(1u,unsigned(std::bit_width(data-1))):1;
+    const U bits=mul(pages?pages-1:0,width),directory_bytes=ceildiv(bits,8),directory=add(pos,data);
+    need(add(add(directory,directory_bytes),32)==size&&data>=mul(2,pages)&&
+         data<=add(pages,mul(16,entries))&&(pages||!data),"GHO3 directory extent");
+    if(bits%8)need(!(static_cast<unsigned char>(read(size-33,1)[0])>>(bits%8)),"GHO3 directory padding");
+    Hash hash;for(U at=0;at<size-32;){auto n=std::size_t(std::min<U>(size-32-at,1u<<20));hash.update(read(at,n));at+=n;}
+    need(hash.finish()==read(size-32,32),"GHO3 digest");
+    auto offset=[&](U page){
+        need(page<=pages,"GHO3 page ordinal");
+        if(!page)return U(0);if(page==pages)return data;
+        U bit=mul(page-1,width);auto raw=read(add(directory,bit/8),std::size_t(ceildiv(bit%8+width,8)));
+        U value=0;for(unsigned j=0;j<width;++j){auto k=bit%8+j;
+            value|=U((static_cast<unsigned char>(raw[k/8])>>(k%8))&1u)<<j;}
+        return value;
+    };
+    U bucket=0;
+    for(U p=0;p<pages;++p){
+        auto a=offset(p),b=offset(p+1),count=std::min<U>(256,entries-bucket);
+        need(a<b&&b<=data&&b-a<=1+count*16,"GHO3 page extent");
+        auto rows=decode_locator_page(read(add(pos,a),std::size_t(b-a)),count,true);
+        for(auto pair:rows){need(pair==checked.locator(bucket),"GHO3 locator mismatch");++bucket;}
+    }
+    need(bucket==entries&&std::filesystem::file_size(index)==size&&std::filesystem::last_write_time(index)==mtime,
+         "GHO3 verification extent");
+    checked.stable();return {entries,pages,pos,data,directory_bytes,size};
+}
+GhxoReader::CompactGlobalAudit GhxoReader::write_compact_global_index(const std::filesystem::path& source,
+        const std::filesystem::path& destination,U budget){
+    absent(destination);Stage stage(destination);const auto candidate=stage.dir/"gho3";
+    GhxoReader checked(source,budget,0);const auto old=checked.bytes(checked.prefix_,96);
+    const auto page_path=stage.dir/"pages",offset_path=stage.dir/"offsets";
+    std::ofstream data(page_path,std::ios::binary),offsets(offset_path,std::ios::binary);
+    need(bool(data)&&bool(offsets),"GHO3 spool open");
+    U extent=0;std::vector<Pair> page;page.reserve(256);
+    auto flush=[&](){
+        if(page.empty())return;
+        if(extent){S off;put(off,extent,8);write(offsets,off);}
+        auto wire=encode_locator_page(page,true);
+        need(decode_locator_page(wire,page.size(),true)==page,"GHO3 page inverse");
+        write(data,wire);extent=add(extent,wire.size());page.clear();
+    };
+    for(U i=0;i<checked.entries_;++i){page.push_back(checked.locator(i));if(page.size()==256)flush();}
+    flush();data.close();offsets.close();need(bool(data)&&bool(offsets),"GHO3 spool close");
+    unsigned code=0;while(code<3&&(256u<<(2*code))!=checked.stride_)++code;
+    need(code<3,"GHO3 stride");
+    S header="GHO3";header.push_back(char(code));
+    for(U value:{checked.notes(),U(checked.reader_->blocks()),checked.prefix_,extent})put_var(header,value);
+    header+=old.substr(32,64);
+    std::ofstream out(candidate,std::ios::binary);need(bool(out),"GHO3 output");
+    Hash hash;U written=0;
+    auto emit=[&](V bytes){write(out,bytes);hash.update(bytes);written=add(written,bytes.size());};
+    emit(header);
+    {std::ifstream input(page_path,std::ios::binary);need(bool(input),"GHO3 page spool");
+     S chunk(1u<<20,'\0');U left=extent;
+     while(left){auto n=std::size_t(std::min<U>(left,chunk.size()));
+         need(bool(input.read(chunk.data(),static_cast<std::streamsize>(n))),"GHO3 spool extent");
+         emit(V(chunk.data(),n));left-=n;}
+     need(input.peek()==std::char_traits<char>::eof(),"GHO3 trailing spool");}
+    const unsigned width=extent?std::max(1u,unsigned(std::bit_width(extent-1))):1;
+    const U interiors=checked.pages_?checked.pages_-1:0,dir=ceildiv(mul(interiors,width),8);
+    {std::ifstream input(offset_path,std::ios::binary);need(bool(input),"GHO3 offset spool");
+     unsigned used=0,acc=0;S buffer;buffer.reserve(65536);
+     for(U i=0;i<interiors;++i){S raw(8,'\0');need(bool(input.read(raw.data(),8)),"GHO3 offset spool extent");
+         U off=le(raw,0,8);need(off>0&&off<extent,"GHO3 offset bounds");
+         for(unsigned j=0;j<width;++j){
+             acc|=unsigned((off>>j)&1)<<used;
+             if(++used==8){buffer.push_back(char(acc));acc=used=0;}
+         }
+         if(buffer.size()>=65536){emit(buffer);buffer.clear();}
+     }
+     if(used)buffer.push_back(char(acc));emit(buffer);
+     need(input.peek()==std::char_traits<char>::eof(),"GHO3 trailing offsets");}
+    need(written==add(add(header.size(),extent),dir),"GHO3 write accounting");
+    write(out,hash.finish());out.close();need(bool(out),"GHO3 output close");
+    auto result=verify_compact_global_index(source,candidate,budget);
+    need(result.total_bytes==add(written,32),"GHO3 final extent");checked.stable();
+    std::filesystem::create_hard_link(candidate,destination);return result;
 }
 U GhxoReader::append_global_index(Reader& reader,const std::filesystem::path& candidate,
         const std::filesystem::path& spool,U size,V prefix_hash,V record_hash,unsigned stride,U budget,unsigned version){
