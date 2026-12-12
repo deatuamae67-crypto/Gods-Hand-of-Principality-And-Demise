@@ -513,6 +513,58 @@ def main():
             for row in pair:del row["candidates"]
             report["strict_prefix_proofs"].extend(pair)
             print(json.dumps(dict(strict_prefix_proofs=pair)),flush=True)
+        # Tuned generic compression has no wire changes. Compare complete
+        # archives independently, not merely the compressed component sizes.
+        folder=root/"tuned-components";folder.mkdir()
+        report["tuned_components"]=[]
+        for kind in ("cycle","rare","mixed"):
+            n=16384
+            rng=random.Random(92173)
+            notes=[b"[%d,1,0]"%(i%3 if kind=="cycle" else (rng.randrange(17) if rng.randrange(100)==0 else 0) if kind=="rare" else (i%2 if i<8192 else rng.randrange(257))) for i in range(n)]
+            expected=hashlib.sha256(b"".join(struct.pack("<II",0,len(note))+note for note in notes)).hexdigest()
+            src=folder/(kind+".json");src.write_bytes(b'{"song":{"notes":[{"sectionNotes":['+b",".join(notes)+b']}]}}')
+            source=folder/(kind+".ghx")
+            run(editor,"--max-notes",n,src,"import-json",source,"--profile","fast",
+                "--block-size",8388608,"--page-rows",16,"--compact-blocks",timeout=900)
+            before=digest(source);pair=[]
+            for tuned in (0,1):
+                dest=folder/f"{kind}-{tuned}.ghxo"
+                start=time.perf_counter()
+                call("--embed-v5",source,dest,4096,4096,n,4<<20,98304,1,65536,tuned)
+                elapsed=time.perf_counter()-start
+                with v3.View(dest,n) as view:
+                    audit=view.audit(expected)
+                    if audit["explicit_ids"]!=n or any(view.record_at(i)!=(0,notes[i]) for i in range(n)):
+                        raise RuntimeError("tuned independent inverse")
+                call("--verify-individual-notes",dest,n,expected)
+                pair.append(dict(tuned=bool(tuned),bytes=dest.stat().st_size,
+                    payload_bytes=audit["payload_bytes"],logical_id_bits=audit["logical_id_bits"],
+                    packed_id_bytes=audit["packed_id_bytes"],seconds=elapsed,sha256=digest(dest)))
+            if pair[1]["logical_id_bits"]!=pair[0]["logical_id_bits"] or pair[1]["packed_id_bytes"]!=pair[0]["packed_id_bytes"]:
+                raise RuntimeError("tuned changed ID stream extent")
+            if pair[1]["payload_bytes"]>pair[0]["payload_bytes"]:
+                raise RuntimeError("tuned payload regression")
+            # Full optimizer retains the baseline modes, independently
+            # reconstruct every candidate for a small finite grid.
+            winner=folder/(kind+"-winner.ghxo")
+            lines=call("--optimize-v5",source,winner,256,256,n,1,4<<20,1,1)
+            candidates=[r.split() for r in lines[:-1]];best=lines[-1].split()
+            independent=[];best_size=None;best_hash=None
+            for tuned in (0,1):
+                for target in (4<<20,7<<20):
+                    trial=folder/"trial.ghxo"
+                    f=call("--embed-v5",source,trial,256,256,n,target,98304,1,256,tuned)[0].split()
+                    independent.append(["candidate",str(target),"256","256",*f,"1",str(tuned)])
+                    if best_size is None or int(f[4])<best_size:
+                        best_size=int(f[4]);best_hash=digest(trial)
+                    trial.unlink()
+            if candidates!=independent or best[1:]!=min(independent,key=lambda r:int(r[8]))[1:] or digest(winner)!=best_hash:
+                raise RuntimeError("tuned optimizer physical parity")
+            call("--verify-individual-notes",winner,n,expected)
+            if digest(source)!=before:raise RuntimeError("tuned source changed")
+            row=dict(kind=kind,notes=n,paired=pair,winner_bytes=best_size,winner_tuned=bool(int(best[-1])),
+                     baseline_grid_min=min(int(r[8]) for r in independent if r[-1]=="0"))
+            report["tuned_components"].append(row);print(json.dumps(row),flush=True)
         report["status"]="passed"
     except Exception as exc:
         report["error"]=str(exc);raise

@@ -281,10 +281,11 @@ ExplicitIdView::Audit ExplicitIdView::audit() const {
 namespace {
 using S=std::string;
 void put(S& s,U value,unsigned n){for(unsigned j=0;j<n;++j)s.push_back(char((value>>(8*j))&255));}
-S compress_single(unsigned mode,V raw){
+S compress_single(unsigned mode,V raw,int level=-1,int strategy=Z_DEFAULT_STRATEGY,
+                  int lc=-1,int lp=-1,int pb=-1,int window=16){
     need(!raw.empty()&&raw.size()<=max_block,"explicit encode extent");
     if(mode==1||mode==2){
-        z_stream z{};need(deflateInit2(&z,9,Z_DEFLATED,mode==1?15:-15,8,Z_DEFAULT_STRATEGY)==Z_OK,"explicit deflate init");
+        z_stream z{};need(deflateInit2(&z,level<0?9:level,Z_DEFLATED,mode==1?15:-15,8,strategy)==Z_OK,"explicit deflate init");
         S out(deflateBound(&z,static_cast<uLong>(raw.size())),'\0');
         z.next_in=reinterpret_cast<Bytef*>(const_cast<char*>(raw.data()));z.avail_in=static_cast<uInt>(raw.size());
         z.next_out=reinterpret_cast<Bytef*>(out.data());z.avail_out=static_cast<uInt>(out.size());
@@ -293,11 +294,14 @@ S compress_single(unsigned mode,V raw){
     }
     if(mode==3){
         unsigned n=static_cast<unsigned>(raw.size()+raw.size()/100+601);S out(n,'\0');
-        auto r=BZ2_bzBuffToBuffCompress(out.data(),&n,const_cast<char*>(raw.data()),static_cast<unsigned>(raw.size()),9,0,30);
+        auto r=BZ2_bzBuffToBuffCompress(out.data(),&n,const_cast<char*>(raw.data()),static_cast<unsigned>(raw.size()),level<0?9:level,0,30);
         need(r==BZ_OK,"explicit bzip encode");out.resize(n);return out;
     }
     if(mode==4){
-        lzma_options_lzma options{};need(!lzma_lzma_preset(&options,6),"explicit LZMA preset");options.dict_size=65536;
+        lzma_options_lzma options{};need(!lzma_lzma_preset(&options,level<0?6:unsigned(level)),"explicit LZMA preset");options.dict_size=65536;
+        if(lc>=0)options.lc=unsigned(lc);
+        if(lp>=0)options.lp=unsigned(lp);
+        if(pb>=0)options.pb=unsigned(pb);
         lzma_filter filters[]={{LZMA_FILTER_LZMA2,&options},{LZMA_VLI_UNKNOWN,nullptr}};
         S out(lzma_stream_buffer_bound(raw.size()),'\0');std::size_t n=0;
         auto r=lzma_raw_buffer_encode(filters,nullptr,reinterpret_cast<const uint8_t*>(raw.data()),raw.size(),
@@ -305,20 +309,20 @@ S compress_single(unsigned mode,V raw){
         need(r==LZMA_OK,"explicit LZMA encode");out.resize(n);return out;
     }
     if(mode==5){
-        S out(ZSTD_compressBound(raw.size()),'\0');auto n=ZSTD_compress(out.data(),out.size(),raw.data(),raw.size(),19);
+        S out(ZSTD_compressBound(raw.size()),'\0');auto n=ZSTD_compress(out.data(),out.size(),raw.data(),raw.size(),level<0?19:level);
         need(!ZSTD_isError(n),"explicit Zstd encode");out.resize(n);return out;
     }
 #ifdef GHX_EXPLICIT_BROTLI_ENCODE
     if(mode==6){
         S out(BrotliEncoderMaxCompressedSize(raw.size()),'\0');auto n=out.size();
-        need(BrotliEncoderCompress(9,16,BROTLI_MODE_GENERIC,raw.size(),
+        need(BrotliEncoderCompress(level<0?9:level,window,BROTLI_MODE_GENERIC,raw.size(),
              reinterpret_cast<const uint8_t*>(raw.data()),&n,reinterpret_cast<uint8_t*>(out.data())),"explicit Brotli encode");
         out.resize(n);return out;
     }
 #endif
     throw std::runtime_error("explicit encoder mode unavailable");
 }
-std::pair<unsigned,S> store_component_uncached(V raw){
+std::pair<unsigned,S> store_component_uncached(V raw,bool tuned){
 #ifdef GHX_EXPLICIT_BROTLI_ENCODE
     constexpr unsigned limit=6;
 #else
@@ -337,6 +341,46 @@ std::pair<unsigned,S> store_component_uncached(V raw){
         for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer){
             S second;put(second,first.size(),4);second+=compress_single(outer,first);
             if(second.size()<first.size())offer(inner|(outer<<4),std::move(second));
+        }
+    }
+    // Bounded parameter search over the same ordinary byte codecs. Always
+    // retain the baseline on ties. The winning single stream per codec is
+    // also tested with the default outer codecs; not an exhaustive cross
+    // product of every possible setting. No wire or note grammar change.
+    if(tuned&&raw.size()<=98304){
+        auto less=[](V a,V b){return std::lexicographical_compare(a.begin(),a.end(),b.begin(),b.end(),
+            [](char x,char y){return static_cast<unsigned char>(x)<static_cast<unsigned char>(y);});};
+        auto improve=[&](unsigned mode,S candidate){
+            if(candidate.size()<best.second.size())best={mode,std::move(candidate)};
+        };
+        for(unsigned inner=1;inner<=limit;++inner){
+            S first=compress_single(inner,raw);
+            auto trial=[&](S next){
+                if(next.size()<first.size()||(next.size()==first.size()&&less(next,first)))first=std::move(next);
+            };
+            if(inner==1||inner==2){
+                for(int strategy:{Z_FILTERED,Z_RLE,Z_HUFFMAN_ONLY,Z_FIXED})
+                    trial(compress_single(inner,raw,9,strategy));
+            }else if(inner==3){
+                for(int level:{1,3})trial(compress_single(inner,raw,level));
+            }else if(inner==4){
+                for(int level:{0,9})trial(compress_single(inner,raw,level));
+                trial(compress_single(inner,raw,6,Z_DEFAULT_STRATEGY,0,0,0));
+                trial(compress_single(inner,raw,6,Z_DEFAULT_STRATEGY,0,0,2));
+                trial(compress_single(inner,raw,6,Z_DEFAULT_STRATEGY,0,1,1));
+            }else if(inner==5){
+                for(int level:{1,3,9,15,22})trial(compress_single(inner,raw,level));
+            }else if(inner==6){
+                for(int quality:{4,6,11})trial(compress_single(inner,raw,quality));
+                for(int quality:{9,11})trial(compress_single(inner,raw,quality,Z_DEFAULT_STRATEGY,-1,-1,-1,10));
+            }
+            if(first.size()>=raw.size())continue;
+            improve(inner,first);
+            if(first.size()<=5)continue;
+            for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer){
+                S second;put(second,first.size(),4);second+=compress_single(outer,first);
+                if(second.size()<first.size())improve(inner|(outer<<4),std::move(second));
+            }
         }
     }
     need(component(4,best.first,best.second,raw.size())==raw,"explicit component inverse");
@@ -358,7 +402,8 @@ struct ExplicitCompressionCache::Impl {
     std::list<Entry> lru;
     std::unordered_map<V,Iter> lookup;
     Stats stats;
-    explicit Impl(std::size_t budget){
+    const bool tuned;
+    explicit Impl(std::size_t budget,bool tune):tuned(tune){
         need(budget<=64u*1024*1024,"explicit compression cache budget");
         stats.byte_budget=budget;
     }
@@ -370,7 +415,7 @@ struct ExplicitCompressionCache::Impl {
             auto at=found->second;lru.splice(lru.begin(),lru,at);
             return at->stored; // independently serialized bytes, never a reference
         }
-        ++stats.misses;auto stored=store_component_uncached(raw);
+        ++stats.misses;auto stored=store_component_uncached(raw,tuned);
         const auto cost=raw.size()+stored.second.size();
         if(stats.byte_budget&&cost<=stats.byte_budget){
             while(!lru.empty()&&(cost>stats.byte_budget-stats.retained_bytes||lru.size()>=4096)){
@@ -387,7 +432,7 @@ struct ExplicitCompressionCache::Impl {
         return stored;
     }
 };
-ExplicitCompressionCache::ExplicitCompressionCache(std::size_t budget):impl_(std::make_unique<Impl>(budget)){}
+ExplicitCompressionCache::ExplicitCompressionCache(std::size_t budget,bool tuned):impl_(std::make_unique<Impl>(budget,tuned)){}
 ExplicitCompressionCache::~ExplicitCompressionCache()=default;
 std::pair<unsigned,std::string> ExplicitCompressionCache::compress(V raw){return impl_->compress(raw);}
 ExplicitCompressionCache::Stats ExplicitCompressionCache::stats() const{return impl_->stats;}

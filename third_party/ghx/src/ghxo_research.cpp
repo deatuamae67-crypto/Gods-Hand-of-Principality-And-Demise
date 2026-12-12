@@ -428,8 +428,8 @@ GhxoReader::WriteReport GhxoReader::embed_v1(const std::filesystem::path& source
     return {notes,blocks,size,index_bytes,total,hex(record_hash)};
 }
 GhxoReader::WriteReport GhxoReader::embed_v3(const std::filesystem::path& source,const std::filesystem::path& destination,
-        unsigned global_stride,unsigned local_stride,U budget,std::size_t raw_target,unsigned version,std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride){
-    ExplicitCompressionCache cache;
+        unsigned global_stride,unsigned local_stride,U budget,std::size_t raw_target,unsigned version,std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride,bool tuned_compression){
+    ExplicitCompressionCache cache(4u<<20,tuned_compression);
     return embed_strict_impl(source,destination,global_stride,local_stride,budget,raw_target,version,
                              max_page_bytes,partition_tiles,adaptive_max_stride,cache);
 }
@@ -594,8 +594,8 @@ GhxoReader::WriteReport GhxoReader::embed_strict_impl(const std::filesystem::pat
     return {notes,blocks,prefix,index_bytes,total,hex(expected)};
 }
 GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::path& source,
-        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles,std::size_t compression_cache_bytes,bool reuse_verified_prefix){
-    ExplicitCompressionCache cache(compression_cache_bytes);
+        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles,std::size_t compression_cache_bytes,bool reuse_verified_prefix,bool tuned_compression){
+    ExplicitCompressionCache baseline_cache(compression_cache_bytes,false),tuned_cache(compression_cache_bytes,true);
     need(version>=3&&version<=5&&max_partition_tiles>=1&&max_partition_tiles<=8,"GHXO explicit optimizer version/tiles");
     need(stride_ok(max_global)&&(max_local==256||max_local==1024||max_local==4096||
          max_local==16384||max_local==65536),"GHXO v3 optimizer options");
@@ -607,11 +607,12 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
     // Keep every original fixed-stride candidate. Add a bounded adaptive
     // stride and exact partition candidate without changing the old API's
     // default search. The adaptive selector honors max_local as well.
-    for(std::size_t target:{4u<<20,7u<<20})for(unsigned tiles:tile_options)for(unsigned local:local_options){
+    const std::vector<bool> tune_options=tuned_compression?std::vector<bool>{false,true}:std::vector<bool>{false};
+    for(bool tuned:tune_options)for(std::size_t target:{4u<<20,7u<<20})for(unsigned tiles:tile_options)for(unsigned local:local_options){
         if(local>max_local)continue;
         const auto seed=stage.dir/"seed";
         PrefixProof proof;
-        auto first=embed_strict_impl(source,seed,256,local,budget,target,version,98304,tiles,max_local,cache,&proof);
+        auto first=embed_strict_impl(source,seed,256,local,budget,target,version,98304,tiles,max_local,tuned?tuned_cache:baseline_cache,&proof);
         need(proof.version==version&&proof.notes==first.notes&&proof.blocks==first.blocks&&
              proof.bytes==first.prefix_bytes&&proof.record_sha256==first.record_sha256,"GHXO strict seed proof");
         ++result.prefix_builds;
@@ -620,7 +621,7 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
         auto offer=[&](unsigned global,const WriteReport& report,const std::filesystem::path& path){
             need(report.record_sha256==expected&&report.notes==notes&&report.total_bytes==std::filesystem::file_size(path),
                  "GHXO v3 optimizer candidate identity");
-            StrictCandidate c{target,global,local,report,tiles};result.candidates.push_back(c);
+            StrictCandidate c{target,global,local,report,tiles,tuned};result.candidates.push_back(c);
             if(!have||report.total_bytes<result.winner.report.total_bytes){
                 if(have)std::filesystem::remove(winner);
                 std::filesystem::create_hard_link(path,winner);result.winner=c;have=true;
@@ -673,7 +674,8 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
     }
     need(add(result.verified_prefix_reuses,result.full_reindex_verifications)==result.index_reuses&&
          result.avoided_record_visits==mul(result.verified_prefix_reuses,notes),"GHXO strict proof accounting");
-    result.compression_cache=cache.stats();
+    result.compression_cache=baseline_cache.stats();
+    result.tuned_compression_cache=tuned_cache.stats();
     std::filesystem::create_hard_link(winner,destination);return result;
 }
 GhxoReader::V2Report GhxoReader::embed_v2(const std::filesystem::path& source,const std::filesystem::path& destination,

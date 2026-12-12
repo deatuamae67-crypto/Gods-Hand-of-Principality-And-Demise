@@ -79,17 +79,17 @@ public:
     static WriteReport embed_v3(const std::filesystem::path&,const std::filesystem::path&,
                                 unsigned global_stride,unsigned local_stride,U budget=default_note_budget,
                                 std::size_t raw_target=4u<<20,unsigned version=3,std::size_t max_page_bytes=98304,
-                                unsigned partition_tiles=1,unsigned adaptive_max_stride=65536);
-    struct StrictCandidate {std::size_t raw_target;unsigned global_stride,local_stride;WriteReport report;unsigned partition_tiles=1;};
+                                unsigned partition_tiles=1,unsigned adaptive_max_stride=65536,bool tuned_compression=false);
+    struct StrictCandidate {std::size_t raw_target;unsigned global_stride,local_stride;WriteReport report;unsigned partition_tiles=1;bool tuned=false;};
     struct StrictOptimization {
         StrictCandidate winner;std::vector<StrictCandidate> candidates;U prefix_builds=0,index_reuses=0;
-        ExplicitCompressionCache::Stats compression_cache{};
+        ExplicitCompressionCache::Stats compression_cache{},tuned_compression_cache{};
         U verified_prefix_reuses=0,avoided_record_visits=0,full_reindex_verifications=0;
     };
     static StrictOptimization optimize_v3(const std::filesystem::path&,const std::filesystem::path&,
         unsigned max_global_stride,unsigned max_local_stride,U budget=default_note_budget,unsigned version=3,
         unsigned max_partition_tiles=1,std::size_t compression_cache_bytes=4u<<20,
-        bool reuse_verified_prefix=true);
+        bool reuse_verified_prefix=true,bool tuned_compression=false);
 private:
     static WriteReport embed_strict_impl(const std::filesystem::path&,const std::filesystem::path&,
         unsigned,unsigned,U,std::size_t,unsigned,std::size_t,unsigned,unsigned,ExplicitCompressionCache&,

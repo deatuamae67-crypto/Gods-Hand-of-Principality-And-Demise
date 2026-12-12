@@ -17,7 +17,7 @@ public:
         std::uint64_t requests=0,hits=0,misses=0,evictions=0,entries=0,
             retained_bytes=0,peak_retained_bytes=0,byte_budget=0;
     };
-    explicit ExplicitCompressionCache(std::size_t budget=4u<<20);
+    explicit ExplicitCompressionCache(std::size_t budget=4u<<20,bool tuned=false);
     ~ExplicitCompressionCache();
     ExplicitCompressionCache(const ExplicitCompressionCache&)=delete;
     ExplicitCompressionCache& operator=(const ExplicitCompressionCache&)=delete;
