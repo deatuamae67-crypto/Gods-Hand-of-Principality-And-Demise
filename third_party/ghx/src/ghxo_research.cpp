@@ -429,6 +429,13 @@ GhxoReader::WriteReport GhxoReader::embed_v1(const std::filesystem::path& source
 }
 GhxoReader::WriteReport GhxoReader::embed_v3(const std::filesystem::path& source,const std::filesystem::path& destination,
         unsigned global_stride,unsigned local_stride,U budget,std::size_t raw_target,unsigned version,std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride){
+    ExplicitCompressionCache cache;
+    return embed_strict_impl(source,destination,global_stride,local_stride,budget,raw_target,version,
+                             max_page_bytes,partition_tiles,adaptive_max_stride,cache);
+}
+GhxoReader::WriteReport GhxoReader::embed_strict_impl(const std::filesystem::path& source,const std::filesystem::path& destination,
+        unsigned global_stride,unsigned local_stride,U budget,std::size_t raw_target,unsigned version,
+        std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride,ExplicitCompressionCache& cache){
     need(version>=3&&version<=5,"GHXO explicit writer version");
     need(stride_ok(global_stride)&&(local_stride==0||local_stride==256||local_stride==1024||local_stride==4096||
          local_stride==16384||local_stride==65536)&&(raw_target==4u*1024*1024||raw_target==7u*1024*1024)&&
@@ -463,7 +470,7 @@ GhxoReader::WriteReport GhxoReader::embed_v3(const std::filesystem::path& source
                     if(local_stride?local_stride!=stride:stride>adaptive_max_stride)continue;
                     const U page=ceildiv(mul(std::min<U>(count,stride),width),8);
                     if(page>max_page_bytes)continue;
-                    auto candidate=encode_explicit_ids(part,stride,version>=4);
+                    auto candidate=encode_explicit_ids(part,stride,version>=4,&cache);
                     if(candidate.empty())continue;
                     if(version==5)candidate=compact_explicit_header(candidate,part);
                     auto rank=std::make_tuple(candidate.size(),page,stride,candidate.at(3));
@@ -581,7 +588,8 @@ GhxoReader::WriteReport GhxoReader::embed_v3(const std::filesystem::path& source
     std::filesystem::create_hard_link(candidate,destination);return {notes,blocks,prefix,index_bytes,total,hex(expected)};
 }
 GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::path& source,
-        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles){
+        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles,std::size_t compression_cache_bytes){
+    ExplicitCompressionCache cache(compression_cache_bytes);
     need(version>=3&&version<=5&&max_partition_tiles>=1&&max_partition_tiles<=8,"GHXO explicit optimizer version/tiles");
     need(stride_ok(max_global)&&(max_local==256||max_local==1024||max_local==4096||
          max_local==16384||max_local==65536),"GHXO v3 optimizer options");
@@ -596,7 +604,7 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
     for(std::size_t target:{4u<<20,7u<<20})for(unsigned tiles:tile_options)for(unsigned local:local_options){
         if(local>max_local)continue;
         const auto seed=stage.dir/"seed";
-        auto first=embed_v3(source,seed,256,local,budget,target,version,98304,tiles,max_local);
+        auto first=embed_strict_impl(source,seed,256,local,budget,target,version,98304,tiles,max_local,cache);
         ++result.prefix_builds;
         if(!have){expected=first.record_sha256;notes=first.notes;}
         need(first.record_sha256==expected&&first.notes==notes,"GHXO v3 optimizer source identity");
@@ -641,6 +649,7 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
         need(checked.version()==version,"GHXO explicit optimizer final version");
         checked.verify_individual_notes(notes,expected);
     }
+    result.compression_cache=cache.stats();
     std::filesystem::create_hard_link(winner,destination);return result;
 }
 GhxoReader::V2Report GhxoReader::embed_v2(const std::filesystem::path& source,const std::filesystem::path& destination,

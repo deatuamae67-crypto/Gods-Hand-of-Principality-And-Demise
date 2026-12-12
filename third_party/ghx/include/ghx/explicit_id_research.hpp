@@ -6,10 +6,30 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace ghx::research {
-// Encode one bounded exact record block as GHE4, or return empty if ineligible.
-std::string encode_explicit_ids(std::string_view raw,unsigned stride,bool adaptive_dictionary=false);
+// Encoder-only exact generic component memoization. No wire references.
+// Budget counts retained input/output bytes, not allocator overhead.
+class ExplicitCompressionCache {
+public:
+    struct Stats {
+        std::uint64_t requests=0,hits=0,misses=0,evictions=0,entries=0,
+            retained_bytes=0,peak_retained_bytes=0,byte_budget=0;
+    };
+    explicit ExplicitCompressionCache(std::size_t budget=4u<<20);
+    ~ExplicitCompressionCache();
+    ExplicitCompressionCache(const ExplicitCompressionCache&)=delete;
+    ExplicitCompressionCache& operator=(const ExplicitCompressionCache&)=delete;
+    std::pair<unsigned,std::string> compress(std::string_view raw);
+    Stats stats() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+// Encode one bounded exact record block as GHE4/GHE5, or return empty if ineligible.
+std::string encode_explicit_ids(std::string_view raw,unsigned stride,bool adaptive_dictionary=false,
+                                ExplicitCompressionCache* shared_cache=nullptr);
 // GHE6 is the compact header component registered by GHXO v5.
 // Requires a fully verified GHE4/GHE5 parent, retains all bytes following its header.
 std::string compact_explicit_header(std::string_view parent,std::string_view raw);

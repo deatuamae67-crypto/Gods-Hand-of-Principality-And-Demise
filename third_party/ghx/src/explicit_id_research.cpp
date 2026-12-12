@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <unordered_set>
 #include <unordered_map>
+#include <list>
 #ifdef GHX_EXPLICIT_BROTLI_ENCODE
 #include <brotli/encode.h>
 #endif
@@ -317,7 +318,7 @@ S compress_single(unsigned mode,V raw){
 #endif
     throw std::runtime_error("explicit encoder mode unavailable");
 }
-std::pair<unsigned,S> store_component(V raw){
+std::pair<unsigned,S> store_component_uncached(V raw){
 #ifdef GHX_EXPLICIT_BROTLI_ENCODE
     constexpr unsigned limit=6;
 #else
@@ -351,7 +352,48 @@ struct Packer {
     S finish(){if(used)bytes.push_back(char(acc));return std::move(bytes);}
 };
 }
-std::string encode_explicit_ids(V raw,unsigned stride,bool adaptive_dictionary){
+struct ExplicitCompressionCache::Impl {
+    struct Entry {S raw;std::pair<unsigned,S> stored;};
+    using Iter=std::list<Entry>::iterator;
+    std::list<Entry> lru;
+    std::unordered_map<V,Iter> lookup;
+    Stats stats;
+    explicit Impl(std::size_t budget){
+        need(budget<=64u*1024*1024,"explicit compression cache budget");
+        stats.byte_budget=budget;
+    }
+    std::pair<unsigned,S> compress(V raw){
+        ++stats.requests;
+        auto found=lookup.find(raw);
+        if(found!=lookup.end()){
+            ++stats.hits;
+            auto at=found->second;lru.splice(lru.begin(),lru,at);
+            return at->stored; // independently serialized bytes, never a reference
+        }
+        ++stats.misses;auto stored=store_component_uncached(raw);
+        const auto cost=raw.size()+stored.second.size();
+        if(stats.byte_budget&&cost<=stats.byte_budget){
+            while(!lru.empty()&&(cost>stats.byte_budget-stats.retained_bytes||lru.size()>=4096)){
+                auto& last=lru.back();
+                stats.retained_bytes-=last.raw.size()+last.stored.second.size();
+                lookup.erase(V(last.raw));lru.pop_back();++stats.evictions;
+            }
+            lru.push_front({S(raw),stored});
+            lookup.emplace(V(lru.front().raw),lru.begin());
+            stats.retained_bytes+=cost;
+            stats.peak_retained_bytes=std::max(stats.peak_retained_bytes,stats.retained_bytes);
+            stats.entries=lru.size();
+        }
+        return stored;
+    }
+};
+ExplicitCompressionCache::ExplicitCompressionCache(std::size_t budget):impl_(std::make_unique<Impl>(budget)){}
+ExplicitCompressionCache::~ExplicitCompressionCache()=default;
+std::pair<unsigned,std::string> ExplicitCompressionCache::compress(V raw){return impl_->compress(raw);}
+ExplicitCompressionCache::Stats ExplicitCompressionCache::stats() const{return impl_->stats;}
+std::string encode_explicit_ids(V raw,unsigned stride,bool adaptive_dictionary,ExplicitCompressionCache* shared_cache){
+    ExplicitCompressionCache local_cache(shared_cache?0:4u<<20);
+    auto& compressor=shared_cache?*shared_cache:local_cache;
     need(!raw.empty()&&raw.size()<=max_block&&(stride==256||stride==1024||stride==4096||
          stride==16384||stride==65536),"explicit source options");
     Cursor c{raw};std::vector<S> keys;std::unordered_map<S,unsigned> lookup;
@@ -367,7 +409,7 @@ std::string encode_explicit_ids(V raw,unsigned stride,bool adaptive_dictionary){
     }
     const unsigned width=std::max(1u,bits(keys.size()-1));
     S dictionary;for(const auto& key:keys){put(dictionary,key.size(),4);dictionary+=key;}
-    auto dict=store_component(dictionary);
+    auto dict=compressor.compress(dictionary);
     unsigned version=4;
     if(adaptive_dictionary){
         auto var=[](S& out,U n){while(n>=128){out.push_back(char((n&127)|128));n>>=7;}out.push_back(char(n));};
@@ -392,7 +434,7 @@ std::string encode_explicit_ids(V raw,unsigned stride,bool adaptive_dictionary){
             }
             if(plain.size()>=dictionary.size())continue;
             S direct(1,char(variant));direct+=plain;offer(128,std::move(direct));
-            auto stored=store_component(plain);
+            auto stored=compressor.compress(plain);
             if(stored.first){
                 S body(1,char(variant));var(body,plain.size());body+=stored.second;
                 offer(128|stored.first,std::move(body));
@@ -404,20 +446,12 @@ std::string encode_explicit_ids(V raw,unsigned stride,bool adaptive_dictionary){
     S data;std::vector<U> offsets;
     // Each page begins with a fresh bit accumulator; no run-length or
     // multiplier operation exists in this record grammar.
-    // Reuse only an exact already encoded packed page within this block.
-    std::unordered_map<S,std::pair<unsigned,S>> cache;
-    std::size_t cache_bytes=0;constexpr std::size_t cache_limit=1u<<20;
+    // Memoized generic byte compression does not change page serialization.
     for(std::size_t start=0;start<ids.size();start+=stride){
         if(start)offsets.push_back(data.size());
         Packer p;for(std::size_t j=start;j<std::min(ids.size(),start+stride);++j)p.append(ids[j],width);
-        auto packed=p.finish();auto found=cache.find(packed);
-        if(found!=cache.end()){data.push_back(char(found->second.first));data+=found->second.second;}
-        else{
-            auto stored=store_component(packed);
-            data.push_back(char(stored.first));data+=stored.second;
-            auto size=packed.size()+stored.second.size();
-            if(cache.size()<64&&size<=cache_limit-cache_bytes){cache_bytes+=size;cache.emplace(std::move(packed),std::move(stored));}
-        }
+        auto packed=p.finish();auto stored=compressor.compress(packed);
+        data.push_back(char(stored.first));data+=stored.second;
         if(data.size()>max_block)return {};
     }
     Packer index;const auto offset_width=std::max(1u,bits(data.size()-1));

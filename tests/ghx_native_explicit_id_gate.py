@@ -454,6 +454,38 @@ def main():
             winner_bytes=smallest,raw_target=int(winner[1]),global_stride=int(winner[2]),
             local_stride=int(winner[3]),partition_tiles=int(winner[-1]),record_sha256=expected)
         print(json.dumps(report["strict_joint_optimizer"]),flush=True)
+        # Paired optimizer execution with cache disabled, default cache,
+        # and a deliberately small eviction-heavy cache. All reports and
+        # complete winner bytes must be identical.
+        import time
+        reference=digest(joint);measurements=[]
+        for cache_budget in (0,4<<20,128):
+            dest=folder/"cache-trial.ghxo"
+            start=time.perf_counter()
+            r=subprocess.run([str(binary),"--optimize-v5",str(source),str(dest),"1024","1024",str(n),"4",str(cache_budget)],
+                             text=True,capture_output=True,timeout=900)
+            elapsed=time.perf_counter()-start
+            if r.returncode or r.stdout.splitlines()!=lines or digest(dest)!=reference:
+                raise RuntimeError("strict cache changed optimizer outcome")
+            c=next(row.split()[1:] for row in r.stderr.splitlines() if row.startswith("CACHE "))
+            req,hits,misses,evictions,entries,retained,peak,budget=map(int,c)
+            if req!=hits+misses or retained>peak or peak>budget or budget!=cache_budget or entries>4096:
+                raise RuntimeError("strict cache accounting")
+            if not budget and (hits or evictions or entries or retained or peak):
+                raise RuntimeError("strict disabled cache")
+            if budget==4<<20 and not hits:raise RuntimeError("strict cache missing reuse")
+            if budget==128 and not evictions:raise RuntimeError("strict cache missing eviction")
+            call("--verify-individual-notes",dest,n,expected)
+            measurements.append(dict(cache_budget=budget,requests=req,hits=hits,misses=misses,evictions=evictions,
+                entries=entries,retained_bytes=retained,peak_retained_bytes=peak,seconds=elapsed,
+                winner_bytes=dest.stat().st_size,winner_sha256=reference))
+            dest.unlink()
+        if len({m["requests"] for m in measurements})!=1 or measurements[1]["misses"]>=measurements[0]["misses"]:
+            raise RuntimeError("strict cache reuse parity")
+        call("--optimize-v5",source,rejected,1024,1024,n,4,(64<<20)+1,ok=False)
+        if rejected.exists() or digest(source)!=before:raise RuntimeError("strict cache publication")
+        report["strict_compression_cache"]=measurements
+        print(json.dumps(dict(strict_compression_cache=measurements)),flush=True)
         report["status"]="passed"
     except Exception as exc:
         report["error"]=str(exc);raise
