@@ -3,8 +3,8 @@
 # All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 """Makes the game's icon files from the pictures the game draws itself.
 
-    godshand --make-icon <dir>        (src/app_icon.cpp: DJ Hand's glove
-                                       over the menus' synthwave sun)
+    godshand --make-icon <dir>        (src/app_icon.cpp: Pulseforge
+                                       Rewrite's crosshair)
     python3 tools/make_icons.py <dir> (needs Pillow)
 
 writes
@@ -13,6 +13,8 @@ writes
                                           layers, and the plain one for
                                           Android 7)
     android/icon-512.png                  for stores and pages
+    ios/icons/AppIcon*.png                the iPhone and iPad app's icons
+                                          (whole squares: iOS rounds them)
 The window's icon on Linux and the Dock's on macOS are drawn when the game
 starts, so they need nothing from here.
 """
@@ -48,6 +50,7 @@ def main():
         sys.exit(__doc__)
     src = sys.argv[1]
     icon = load(src, "icon-1024.png")
+    square = load(src, "icon-square-1024.png")
     background = load(src, "android-background-1024.png")
     foreground = load(src, "android-foreground-1024.png")
 
@@ -63,6 +66,12 @@ def main():
         save_png(sized(foreground, layer), os.path.join(folder, "ic_launcher_foreground.png"))
         save_png(sized(icon, round(48 * k)), os.path.join(folder, "ic_launcher.png"))  # Android 7 and older
     save_png(sized(icon, 512), os.path.join(ROOT, "android", "icon-512.png"))
+
+    # iOS: no transparency (the system cuts the corners itself).
+    opaque = square.convert("RGB")
+    for name, px in (("AppIcon1024.png", 1024), ("AppIcon60x60@2x.png", 120), ("AppIcon60x60@3x.png", 180),
+                     ("AppIcon76x76@2x~ipad.png", 152), ("AppIcon83.5x83.5@2x~ipad.png", 167)):
+        save_png(opaque.resize((px, px), Image.LANCZOS), os.path.join(ROOT, "ios", "icons", name))
 
 
 if __name__ == "__main__":

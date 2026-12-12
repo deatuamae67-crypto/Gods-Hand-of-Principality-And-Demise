@@ -1,9 +1,10 @@
 // God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
-// The game's icon, drawn by the game itself in its own look: the window's,
-// the Dock's, the Windows program file's (src/windows/godshand.ico) and the
-// Android launcher's (android/res/mipmap-*), the last two made from
+// The game's icon (Pulseforge Rewrite's, issue #114), drawn by the game
+// itself: the window's, the Dock's, the Windows program file's
+// (src/windows/godshand.ico), the Android launcher's (android/res/mipmap-*)
+// and the iOS app's (ios/icons), the last three made from
 // `godshand --make-icon <dir>` by tools/make_icons.py.
 #pragma once
 
@@ -13,8 +14,8 @@
 
 namespace gh::appicon {
 
-// The parts of the icon: the menus' synthwave sky, striped sun and grid floor
-// (Background) and DJ Hand's glossy glove (Foreground).
+// The parts of the icon: the dark ground (Background) and the white
+// crosshair in its halo of dashed circles (Foreground).
 enum Layer : int { Background = 1, Foreground = 2, Both = 3 };
 
 // Draws the icon in the square `box` of the current render target.
