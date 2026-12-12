@@ -263,7 +263,7 @@ GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authenticati
         // A private optimizer proof binds the whole immutable prefix,
         // including frame boundaries, compressed payloads and chart metadata.
         // Never trust a digest supplied solely by the new wrapper.
-        need(!authentication_budget&&version_==2&&proof->bytes==prefix_&&proof->notes==notes()&&
+        need(!authentication_budget&&version_>=2&&version_==proof->version&&proof->bytes==prefix_&&proof->notes==notes()&&
              proof->blocks==reader_->blocks()&&proof->prefix_sha256==hex(actual_prefix_hash)&&
              proof->record_sha256==hex(header.substr(64,32)),"GHXO verified prefix proof mismatch");
         U first=0,bucket=0;
@@ -435,7 +435,7 @@ GhxoReader::WriteReport GhxoReader::embed_v3(const std::filesystem::path& source
 }
 GhxoReader::WriteReport GhxoReader::embed_strict_impl(const std::filesystem::path& source,const std::filesystem::path& destination,
         unsigned global_stride,unsigned local_stride,U budget,std::size_t raw_target,unsigned version,
-        std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride,ExplicitCompressionCache& cache){
+        std::size_t max_page_bytes,unsigned partition_tiles,unsigned adaptive_max_stride,ExplicitCompressionCache& cache,PrefixProof* verified_prefix){
     need(version>=3&&version<=5,"GHXO explicit writer version");
     need(stride_ok(global_stride)&&(local_stride==0||local_stride==256||local_stride==1024||local_stride==4096||
          local_stride==16384||local_stride==65536)&&(raw_target==4u*1024*1024||raw_target==7u*1024*1024)&&
@@ -566,7 +566,7 @@ GhxoReader::WriteReport GhxoReader::embed_strict_impl(const std::filesystem::pat
         need(seen==notes&&writer.finish(skeleton)==notes,"GHXO v3 prefix count");
         out.close();need(bool(out),"GHXO v3 prefix close");expected=records.finish();
     }
-    const U prefix=std::filesystem::file_size(candidate);U index_bytes=0;
+    const U prefix=std::filesystem::file_size(candidate);U index_bytes=0;S prefix_sha;
     {
         Reader reader(candidate,false);
         need(reader.declared_notes()==notes&&reader.blocks()==blocks&&reader.chart_json()==skeleton,"GHXO v3 prefix metadata");
@@ -574,21 +574,27 @@ GhxoReader::WriteReport GhxoReader::embed_strict_impl(const std::filesystem::pat
         S chunk(1u<<20,'\0');U left=prefix;
         while(left){auto n=std::size_t(std::min<U>(left,chunk.size()));
             need(bool(in.read(chunk.data(),static_cast<std::streamsize>(n))),"GHXO v3 prefix hash extent");hash.update(V(chunk.data(),n));left-=n;}
-        index_bytes=append_global_index(reader,candidate,stage.dir/"directory",prefix,hash.finish(),expected,global_stride,budget,version);
+        prefix_sha=hash.finish();
+        index_bytes=append_global_index(reader,candidate,stage.dir/"directory",prefix,prefix_sha,expected,global_stride,budget,version);
     }
     const U total=add(add(prefix,index_bytes),24);
     {
-        GhxoReader verify(candidate,budget,0);const auto& a=verify.physical_audit();
+        GhxoReader verify(candidate,budget,0);const auto& a=verify.verify_individual_notes(notes,hex(expected));
         need(verify.version()==version&&verify.record_hash()==hex(expected)&&verify.reader_->chart_json()==skeleton&&
              a.notes==notes&&a.blocks==blocks&&a.explicit_ids==notes&&a.logical_id_bits==logical&&a.total_bytes==total&&
              a.stride_counts==strides&&a.max_raw_page_bytes==max_page_seen&&max_page_seen<=max_page_bytes,
              "GHXO v3 final verification");
     }
     need(std::filesystem::file_size(source)==size&&std::filesystem::last_write_time(source)==time,"GHXO v3 source changed");
-    std::filesystem::create_hard_link(candidate,destination);return {notes,blocks,prefix,index_bytes,total,hex(expected)};
+    std::filesystem::create_hard_link(candidate,destination);
+    // Only the private optimizer may obtain this invocation-local proof.
+    // The full reader above independently bound the original GHO2 hash to
+    // every byte of the prefix and consumed each explicit ID.
+    if(verified_prefix)*verified_prefix=PrefixProof{prefix,notes,blocks,hex(prefix_sha),hex(expected),version};
+    return {notes,blocks,prefix,index_bytes,total,hex(expected)};
 }
 GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::path& source,
-        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles,std::size_t compression_cache_bytes){
+        const std::filesystem::path& destination,unsigned max_global,unsigned max_local,U budget,unsigned version,unsigned max_partition_tiles,std::size_t compression_cache_bytes,bool reuse_verified_prefix){
     ExplicitCompressionCache cache(compression_cache_bytes);
     need(version>=3&&version<=5&&max_partition_tiles>=1&&max_partition_tiles<=8,"GHXO explicit optimizer version/tiles");
     need(stride_ok(max_global)&&(max_local==256||max_local==1024||max_local==4096||
@@ -604,7 +610,10 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
     for(std::size_t target:{4u<<20,7u<<20})for(unsigned tiles:tile_options)for(unsigned local:local_options){
         if(local>max_local)continue;
         const auto seed=stage.dir/"seed";
-        auto first=embed_strict_impl(source,seed,256,local,budget,target,version,98304,tiles,max_local,cache);
+        PrefixProof proof;
+        auto first=embed_strict_impl(source,seed,256,local,budget,target,version,98304,tiles,max_local,cache,&proof);
+        need(proof.version==version&&proof.notes==first.notes&&proof.blocks==first.blocks&&
+             proof.bytes==first.prefix_bytes&&proof.record_sha256==first.record_sha256,"GHXO strict seed proof");
         ++result.prefix_builds;
         if(!have){expected=first.record_sha256;notes=first.notes;}
         need(first.record_sha256==expected&&first.notes==notes,"GHXO v3 optimizer source identity");
@@ -622,6 +631,7 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
             if(global>max_global)continue;
             const auto trial=stage.dir/"trial";
             const auto sha=copy_prefix(seed,trial,first.prefix_bytes);
+            need(hex(sha)==proof.prefix_sha256,"GHXO strict copied prefix identity");
             U index_bytes=0;
             {
                 Reader reader(trial,false);
@@ -634,9 +644,21 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
             }
             WriteReport report{notes,first.blocks,first.prefix_bytes,index_bytes,add(add(first.prefix_bytes,index_bytes),24),expected};
             {
-                GhxoReader checked(trial,budget,0);
-                need(checked.version()==version,"GHXO explicit reindex version");
-                checked.verify_individual_notes(notes,expected);
+                if(reuse_verified_prefix){
+                    // The private constructor authenticates the exact
+                    // already-scanned prefix and checks all new locators.
+                    // It does not expose a fabricated fresh physical audit.
+                    GhxoReader checked(trial,budget,0,&proof);
+                    need(checked.version()==version&&checked.record_hash()==expected&&checked.notes()==notes,
+                         "GHXO explicit reindex proof identity");
+                    ++result.verified_prefix_reuses;
+                    result.avoided_record_visits=add(result.avoided_record_visits,notes);
+                }else{
+                    GhxoReader checked(trial,budget,0);
+                    need(checked.version()==version,"GHXO explicit reindex version");
+                    checked.verify_individual_notes(notes,expected);
+                    ++result.full_reindex_verifications;
+                }
             }
             ++result.index_reuses;offer(global,report,trial);std::filesystem::remove(trial);
         }
@@ -649,6 +671,8 @@ GhxoReader::StrictOptimization GhxoReader::optimize_v3(const std::filesystem::pa
         need(checked.version()==version,"GHXO explicit optimizer final version");
         checked.verify_individual_notes(notes,expected);
     }
+    need(add(result.verified_prefix_reuses,result.full_reindex_verifications)==result.index_reuses&&
+         result.avoided_record_visits==mul(result.verified_prefix_reuses,notes),"GHXO strict proof accounting");
     result.compression_cache=cache.stats();
     std::filesystem::create_hard_link(winner,destination);return result;
 }

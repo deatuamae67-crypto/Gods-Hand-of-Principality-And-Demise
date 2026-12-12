@@ -486,6 +486,33 @@ def main():
         if rejected.exists() or digest(source)!=before:raise RuntimeError("strict cache publication")
         report["strict_compression_cache"]=measurements
         print(json.dumps(dict(strict_compression_cache=measurements)),flush=True)
+        # Reindex proof reuse vs full independent record replay for each
+        # strict version. All candidate rows and winner bytes must match.
+        report["strict_prefix_proofs"]=[]
+        for version in (3,4,5):
+            pair=[]
+            for reuse in (0,1):
+                dest=folder/"proof-trial.ghxo"
+                start=time.perf_counter()
+                r=subprocess.run([str(binary),f"--optimize-v{version}",str(source),str(dest),"1024","1024",
+                                  str(n),"4",str(4<<20),str(reuse)],text=True,capture_output=True,timeout=900)
+                elapsed=time.perf_counter()-start
+                if r.returncode:raise RuntimeError("strict proof optimizer "+r.stderr[-2000:])
+                p=next(row.split()[1:] for row in r.stderr.splitlines() if row.startswith("PROOF "))
+                prefixes,avoided,full=map(int,p)
+                # 12 seed builds and one additional global index per seed.
+                if (prefixes,avoided,full)!=((12,12*n,0) if reuse else (0,0,12)):
+                    raise RuntimeError("strict prefix proof counts")
+                call("--verify-individual-notes",dest,n,expected)
+                pair.append(dict(version=version,reuse=bool(reuse),prefix_reuses=prefixes,
+                    avoided_record_visits=avoided,full_reindex_verifications=full,seconds=elapsed,
+                    bytes=dest.stat().st_size,sha256=digest(dest),candidates=r.stdout.splitlines()))
+                dest.unlink()
+            if pair[0]["candidates"]!=pair[1]["candidates"] or pair[0]["sha256"]!=pair[1]["sha256"]:
+                raise RuntimeError("strict prefix proof changed archive")
+            for row in pair:del row["candidates"]
+            report["strict_prefix_proofs"].extend(pair)
+            print(json.dumps(dict(strict_prefix_proofs=pair)),flush=True)
         report["status"]="passed"
     except Exception as exc:
         report["error"]=str(exc);raise

@@ -187,10 +187,12 @@ int main(int argc,char** argv){
             std::cerr<<"OPT "<<r.prefix_builds<<' '<<r.global_index_builds<<' '<<r.reused_prefixes<<' '<<r.avoided_prefix_bytes<<' '<<r.entropy_selection_passes<<' '<<r.repage_passes<<' '<<r.reused_frames<<' '<<r.model_generation_passes<<' '<<r.model_block_generations<<' '<<r.model_block_reuses<<' '<<r.verified_prefix_reuses<<' '<<r.avoided_record_visits<<' '<<r.verified_repage_reuses<<' '<<r.avoided_repage_record_visits<<'\n';
             return 0;
         }
-        if((argc>=7&&argc<=9)&&(std::string_view(argv[1])=="--optimize-v3"||std::string_view(argv[1])=="--optimize-v4"||std::string_view(argv[1])=="--optimize-v5")){
+        if((argc>=7&&argc<=10)&&(std::string_view(argv[1])=="--optimize-v3"||std::string_view(argv[1])=="--optimize-v4"||std::string_view(argv[1])=="--optimize-v5")){
+            if(argc==10&&std::string_view(argv[9])!="0"&&std::string_view(argv[9])!="1")
+                throw std::runtime_error("strict prefix reuse option");
             auto r=ghx::research::GhxoReader::optimize_v3(argv[2],argv[3],static_cast<unsigned>(std::stoul(argv[4])),
                 static_cast<unsigned>(std::stoul(argv[5])),std::stoull(argv[6]),std::string_view(argv[1])=="--optimize-v5"?5:std::string_view(argv[1])=="--optimize-v4"?4:3,
-                argc>=8?static_cast<unsigned>(std::stoul(argv[7])):1,argc==9?std::stoull(argv[8]):4u<<20);
+                argc>=8?static_cast<unsigned>(std::stoul(argv[7])):1,argc>=9?std::stoull(argv[8]):4u<<20,argc!=10||std::string_view(argv[9])=="1");
             auto emit=[&](const char* kind,const ghx::research::GhxoReader::StrictCandidate& c){
                 const auto& a=c.report;
                 std::cout<<kind<<' '<<c.raw_target<<' '<<c.global_stride<<' '<<c.local_stride<<' '
@@ -200,6 +202,7 @@ int main(int argc,char** argv){
             };
             for(const auto& c:r.candidates)emit("candidate",c);emit("winner",r.winner);
             std::cerr<<"STRICT "<<r.prefix_builds<<' '<<r.index_reuses<<'\n';
+            std::cerr<<"PROOF "<<r.verified_prefix_reuses<<' '<<r.avoided_record_visits<<' '<<r.full_reindex_verifications<<'\n';
             const auto& c=r.compression_cache;
             std::cerr<<"CACHE "<<c.requests<<' '<<c.hits<<' '<<c.misses<<' '<<c.evictions<<' '<<c.entries<<' '
                 <<c.retained_bytes<<' '<<c.peak_retained_bytes<<' '<<c.byte_budget<<'\n';return 0;

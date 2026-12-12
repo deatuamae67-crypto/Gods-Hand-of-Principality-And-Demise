@@ -32,7 +32,7 @@ private:
     std::string record_hash_;
     // Invocation-local proof, created only after complete native validation.
     // No serialized trust token and no public bypass of archive verification.
-    struct PrefixProof {U bytes,notes,blocks;std::string prefix_sha256,record_sha256;};
+    struct PrefixProof {U bytes=0,notes=0,blocks=0;std::string prefix_sha256,record_sha256;unsigned version=2;};
     struct FrameProof {U notes,blocks;std::string frames_sha256,metadata_sha256,record_sha256;};
     std::string frames_hash_,metadata_hash_;
     GhxoReader(const std::filesystem::path&,U budget,U authentication_bytes,const PrefixProof*,const FrameProof* = nullptr);
@@ -84,13 +84,16 @@ public:
     struct StrictOptimization {
         StrictCandidate winner;std::vector<StrictCandidate> candidates;U prefix_builds=0,index_reuses=0;
         ExplicitCompressionCache::Stats compression_cache{};
+        U verified_prefix_reuses=0,avoided_record_visits=0,full_reindex_verifications=0;
     };
     static StrictOptimization optimize_v3(const std::filesystem::path&,const std::filesystem::path&,
         unsigned max_global_stride,unsigned max_local_stride,U budget=default_note_budget,unsigned version=3,
-        unsigned max_partition_tiles=1,std::size_t compression_cache_bytes=4u<<20);
+        unsigned max_partition_tiles=1,std::size_t compression_cache_bytes=4u<<20,
+        bool reuse_verified_prefix=true);
 private:
     static WriteReport embed_strict_impl(const std::filesystem::path&,const std::filesystem::path&,
-        unsigned,unsigned,U,std::size_t,unsigned,std::size_t,unsigned,unsigned,ExplicitCompressionCache&);
+        unsigned,unsigned,U,std::size_t,unsigned,std::size_t,unsigned,unsigned,ExplicitCompressionCache&,
+        PrefixProof* verified_prefix=nullptr);
 public:
     struct Candidate {std::size_t source_index,page_rows;unsigned global_stride,local_stride;V2Report report;};
 private:
