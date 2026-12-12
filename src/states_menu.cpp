@@ -35,8 +35,8 @@ using gfx::fade;
 
 namespace {
 
-const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
-const Color kIvory{242, 244, 255, 255};  // text: a cool white
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 
 Color diffColor(const std::string& d) {
     const std::string l = toLower(d);
@@ -62,27 +62,6 @@ double lastBeatTime() {
     const double b = app().menuBeat();
     const double frac = b - std::floor(b);
     return app().now - frac * 60.0 / app().menuBpm();
-}
-
-std::vector<std::string> wrap(const std::string& s0, size_t width) {
-    const std::string s = i18n::trText(s0);  // cut into lines in the player's language
-    std::vector<std::string> lines;
-    std::string cur, word;
-    auto flush = [&] {
-        if (cur.size() + word.size() + (cur.empty() ? 0 : 1) > width && !cur.empty()) {
-            lines.push_back(cur);
-            cur.clear();
-        }
-        if (!word.empty()) cur += (cur.empty() ? "" : " ") + word;
-        word.clear();
-    };
-    for (char c : s) {
-        if (c == ' ') flush();
-        else word += c;
-    }
-    flush();
-    if (!cur.empty()) lines.push_back(cur);
-    return lines;
 }
 
 // Background jobs that must not block the UI (or the exit) while composing.
@@ -153,40 +132,8 @@ public:
         if (leaving_ && a.now - leaveAt_ > 0.75) a.change(makeMainMenu());
     }
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawPulseForge();
-            return;
-        }
-        App& a = app();
-        const double now = a.now;
-        const float pulse = menuPulse();
-        gfx::beginCanvas();
-        drawMenuBackground(now, 0xF4C76B, pulse);
-        CharacterState p;
-        p.id = CharId::Principality;
-        p.beatAt = lastBeatTime();
-        drawCharacter(p, {230, 690}, 0.9f, now, false);
-        CharacterState h;
-        h.id = CharId::Herald;
-        h.beatAt = p.beatAt;
-        drawCharacter(h, {1060, 690}, 0.95f, now, true);
-        const float s = 1.0f + 0.025f * pulse;
-        gfx::glowText(FontId::Title, "GOD'S HAND", gfx::W / 2, 150 - 6 * s, 104 * s, kGold, Color{255, 190, 80, 255});
-        gfx::text(FontId::Title, "of Principality and Demise", gfx::W / 2, 286, 38, kIvory, Align::Center, 2.0f);
-        const float blink = leaving_ ? (std::fmod(float(now) * 12.0f, 2.0f) < 1.0f ? 1.0f : 0.2f)
-                                     : 0.55f + 0.45f * std::sin(float(now) * 3.5f);
-        gfx::text(FontId::Ui, a.touchMode ? "TAP TO BEGIN" : "PRESS ENTER TO BEGIN", gfx::W / 2, 470, 40, fade(WHITE, blink),
-                  Align::Center, 2.0f);
-        gfx::text(FontId::Ui, "A rhythm duel  -  v" GH_VERSION, gfx::W / 2, 680, 22, fade(kIvory, 0.7f), Align::Center, 1.0f);
-        if (!a.mixer.audioOk())
-            gfx::text(FontId::Ui, "No audio device found - the game will run silently", gfx::W / 2, 520, 22,
-                      Color{255, 160, 140, 255}, Align::Center, 1.5f);
-        if (flash_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(WHITE, flash_ * 0.8f));
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawPulseForge();  // the engine's own look (issue #114)
     }
 
 private:
@@ -201,13 +148,13 @@ private:
         pf::title("SYSTEM BOOT");
         pf::hint(a.touchMode ? "TAP begin" : "ENTER begin   ESC quit   F11 fullscreen");
         pf::volume();
-        pf::bigPanel({190, 196, 900, 300}, "GOD'S HAND", "OF PRINCIPALITY AND DEMISE", now);
+        pf::bigPanel({190, 196, 900, 300}, "PULSEFORGE REWRITE", "A RHYTHM DUEL ENGINE", now);
         const float blink = leaving_ ? (std::fmod(float(now) * 12.0f, 2.0f) < 1.0f ? 1.0f : 0.25f)
                                      : 0.55f + 0.45f * std::sin(float(now) * 3.5f);
         pf::text(a.touchMode ? "TAP TO BEGIN" : "PRESS ENTER TO BEGIN", 245, 380, 1.6f, gfx::fade(leaving_ ? p.title : p.accent, blink));
-        pf::text("A rhythm duel  -  v" GH_VERSION, 245, 412, 1.1f, p.muted);
+        pf::text("v" GH_VERSION, 245, 412, 1.1f, p.muted);
         if (!a.mixer.audioOk()) pf::statusBar("No audio device found - the game will run silently", pf::kBad);
-        else pf::statusBar("God's Hand Engine v" GH_VERSION "  //  " + std::string(platform::kName) + "  //  PulseForge style", pf::kGood);
+        else pf::statusBar("Pulseforge Rewrite v" GH_VERSION "  //  " + std::string(platform::kName), pf::kGood);
         if (flash_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(p.title, flash_ * 0.35f));
         gfx::endCanvas();
     }
@@ -395,47 +342,8 @@ public:
         }
     }
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawPulseForge();
-            return;
-        }
-        App& a = app();
-        const double now = a.now;
-        const float pulse = menuPulse();
-        gfx::beginCanvas();
-        drawMenuBackground(now, 0x8C6CFF, pulse);
-        CharacterState h;
-        h.id = CharId::Herald;
-        h.beatAt = lastBeatTime();
-        gfx::glow({1080, 500}, 230 + 20 * pulse, fade(kGold, 0.3f));
-        drawCharacter(h, {1080, 640}, 0.85f, now, true);
-        gfx::text(FontId::Title, "GOD'S HAND", 60, 40, 44, kGold, Align::Left, 2.0f);
-        // 70 pixels apart, closer when there are more items than fit.
-        const float gap = std::min(70.0f, 460.0f / float(std::max(1, n_ - 1)));
-        for (int i = 0; i < n_; ++i) {
-            const char* label = items_[size_t(i)].label;
-            const bool on = i == a.mainSel;
-            const float y = 128.0f + i * gap - (on ? 6.0f : 0.0f);
-            float size = on ? 56.0f + 4.0f * pulse : 42.0f;
-            Color c = on ? kGold : fade(kIvory, 0.55f);
-            if (chosen_ >= 0 && on && std::fmod(float(now - chosenAt_) * 10.0f, 2.0f) < 1.0f) c = WHITE;
-            if (chosen_ >= 0 && !on) c = fade(c, std::max(0.0f, 1.0f - float(now - chosenAt_) * 3.0f));
-            if (on) gfx::glowText(FontId::Title, label, gfx::W / 2, y, size, c, Color{255, 180, 80, 255});
-            else gfx::text(FontId::Title, label, gfx::W / 2, y + 6, size, c, Align::Center, 2.0f);
-            if (on) {
-                const float w = gfx::measure(FontId::Title, label, size).x * 0.5f + 40 + 6 * pulse;
-                gfx::drawNote(gfx::kRight, {gfx::W / 2 - w, y + size * 0.55f}, 44);
-                gfx::drawNote(gfx::kLeft, {gfx::W / 2 + w, y + size * 0.55f}, 44);
-            }
-        }
-        hints("UP/DOWN select   ENTER confirm   7 editors   ESC back   F11 fullscreen");
-        gfx::text(FontId::Ui, a.library.report(), 16, gfx::H - 70, 20, fade(kIvory, 0.6f));
-        drawUpdateLine();
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawPulseForge();  // the engine's own look (issue #114)
     }
 
 private:
@@ -501,7 +409,7 @@ private:
             const float y = psychItemY(i) - scroll * itemFactor;
             pm::menuItem(e.psych, e.label, {gfx::W * 0.5f, y + sz.y * 0.5f}, on, alpha, now);
         }
-        pm::vcr("God's Hand Engine v" GH_VERSION, 12, gfx::H - 44, 16);
+        pm::vcr("Pulseforge Rewrite v" GH_VERSION, 12, gfx::H - 44, 16);
         pm::vcr("Friday Night Funkin' v0.2.8", 12, gfx::H - 24, 16);
         drawUpdateLine();
         gfx::endCanvas();
@@ -561,46 +469,8 @@ public:
         }
     }
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawPulseForge();
-            return;
-        }
-        App& a = app();
-        const double now = a.now;
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        gfx::beginCanvas();
-        drawMenuBackground(now, 0xFF8A5C, menuPulse());
-        gfx::gradientRect({0, 70, gfx::W, 330}, Color{10, 6, 20, 220}, Color{40, 18, 40, 220});
-        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-        const double bt = lastBeatTime();
-        for (int i = 0; i < 3; ++i) {
-            CharacterState c;
-            c.id = ids[i];
-            c.beatAt = bt;
-            const float x = 330.0f + i * 310.0f;
-            drawCharacter(c, {x, 370}, i == 2 ? 0.62f : 0.68f, now, false);
-            gfx::text(FontId::Ui, charDisplayName(ids[i]), x, 372, 24, charColor(ids[i]), Align::Center, 1.5f);
-        }
-        gfx::text(FontId::Title, "WEEK 1", 60, 14, 40, kGold, Align::Left, 2.0f);
-        gfx::text(FontId::Title, "THE BIG SHOW", gfx::W - 60, 14, 40, kIvory, Align::Right, 2.0f);
-        gfx::text(FontId::Ui, "TRACKS", 120, 440, 28, kGold);
-        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
-        for (int i = 0; i < 3; ++i) gfx::text(FontId::Ui, tracks[i], 120, 478.0f + i * 40, 34, kIvory, Align::Left, 1.5f);
-        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
-        const Color dc = diffColor(d);
-        const float bob = std::sin(float(now) * 4.0f) * 4.0f;
-        gfx::drawNote(gfx::kLeft, {760 - bob, 500}, 54);
-        gfx::drawNote(gfx::kRight, {1160 + bob, 500}, 54);
-        gfx::glowText(FontId::Title, toLower(d) == "hard" ? "HARD" : (d == "Easy" ? "EASY" : "NORMAL"), 960, 470, 56, dc, dc);
-        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        gfx::text(FontId::Ui, best ? ("WEEK SCORE: " + fmtScore(best->score)) : std::string("WEEK SCORE: -"), 960, 560,
-                  28, kIvory, Align::Center, 1.5f);
-        hints("LEFT/RIGHT difficulty   ENTER start the week   ESC back");
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawPulseForge();  // the engine's own look (issue #114)
     }
 
 private:
@@ -914,10 +784,9 @@ public:
         gfx::beginCanvas();
         const int n = int(list_.size());
         const bool psych = pm::on();
-        const bool forge = !psych && pf::on();
+        const bool forge = !psych;  // the engine's own look (issue #114)
         if (psych) drawPsychList();
-        else if (forge) drawForgeList();
-        else drawList();
+        else drawForgeList();
         if (forge) {
             drawForgeOverlays();
             gfx::endCanvas();
@@ -1097,75 +966,6 @@ private:
         }
     }
 
-    void drawList() {
-        App& a = app();
-        const double now = a.now;
-        const unsigned hex = (unsigned(bg_.r) << 16) | (unsigned(bg_.g) << 8) | bg_.b;
-        drawMenuBackground(now, hex, previewPlaying_ ? 0.0f : menuPulse());
-        const int n = int(list_.size());
-        for (int i = std::max(0, int(anim_) - 7); i < std::min(n, int(anim_) + 8); ++i) {
-            const float d = float(i) - anim_;
-            const float y = 330 + d * 76;
-            const float x = 150 + d * 22;
-            const bool on = i == a.freeplaySel;
-            const float alpha = std::max(0.0f, 1.0f - std::fabs(d) * 0.2f);
-            const SongEntry* e = list_[size_t(i)];
-            int frames = 1;
-            if (const Texture2D* t = icons_.get(*e, &frames)) {  // the chart's character (issue #36)
-                drawSongIcon(*t, frames, {x - 50, y + 26}, on ? 84.0f : 68.0f, alpha);
-            } else {
-                const CharId cid = e->builtin ? charFromName(e->opponent) : CharId::Shade;
-                drawIcon(cid, gfx::rgb(e->color), {x - 50, y + 26}, on ? 70.0f : 56.0f, false, now);
-            }
-            gfx::text(FontId::Ui, e->title, x, y, on ? 52.0f : 42.0f, fade(on ? WHITE : kIvory, alpha), Align::Left, 2.0f);
-            if (on && !e->builtin)
-                gfx::text(FontId::Ui, e->subtitle, x + 4, y + 50, 20, fade(kGold, 0.8f), Align::Left, 1.0f);
-        }
-        // info panel
-        DrawRectangleRounded({830, 70, 410, 560}, 0.06f, 12, Color{8, 6, 16, 190});
-        if (n > 0) {
-            const SongEntry* e = list_[size_t(a.freeplaySel)];
-            int frames = 1;
-            if (const Texture2D* t = icons_.get(*e, &frames)) {
-                drawSongIcon(*t, frames, {1035, 175}, 150);
-            } else {
-                const CharId cid = e->builtin ? charFromName(e->opponent) : CharId::Shade;
-                drawIcon(cid, gfx::rgb(e->color), {1035, 175}, 150, false, now);
-            }
-            gfx::text(FontId::Title, e->title, 1035, 262, e->title.size() > 16 ? 26.0f : 34.0f, kGold, Align::Center, 2.0f);
-            float y = 312;
-            for (const std::string& l : wrap(e->builtin ? e->subtitle : ("From: " + e->subtitle), 36)) {
-                gfx::text(FontId::Ui, l, 1035, y, 22, kIvory, Align::Center);
-                y += 24;
-            }
-            if (!diffsOf(e).empty()) {
-                const std::string d = diffsOf(e)[size_t(diffIndex())];
-                const Color dc = diffColor(d);
-                const float bob = std::sin(float(now) * 4.0f) * 3.0f;
-                gfx::drawNote(gfx::kLeft, {880 - bob, 430}, 40);
-                gfx::drawNote(gfx::kRight, {1190 + bob, 430}, 40);
-                gfx::text(FontId::Title, toLower(d) == "infernal" ? "INFERNAL" : d, 1035, 410, 34, dc, Align::Center, 2.0f);
-                const ScoreEntry* best = a.scores.get(Scores::key(scoreId(e), d));
-                const std::string bs = best ? fmtScore(best->score) + "  -  " + TextFormat("%.2f%%", best->acc * 100.0) +
-                                                  "  -  " + best->rank
-                                            : "No record yet";
-                gfx::text(FontId::Ui, "BEST", 1035, 466, 20, fade(kGold, 0.8f), Align::Center);
-                gfx::text(FontId::Ui, bs, 1035, 488, 26, WHITE, Align::Center, 1.5f);
-                gfx::text(FontId::Ui, TextFormat(i18n::trf("Difficulty %d / %d"), diffIndex() + 1, int(diffsOf(e).size())), 1035, 524, 20,
-                          fade(kIvory, 0.6f), Align::Center);
-            }
-            const Modifiers& m = a.mods;
-            std::string ms = TextFormat(i18n::trf("Rate %.2fx"), m.rate);
-            if (m.botplay) ms += "  Botplay";
-            if (m.practice) ms += "  Practice";
-            if (m.mirror) ms += "  Opponent";
-            if (m.scrollType == 1) ms += TextFormat(i18n::trf("  Scroll x%.2f"), m.scrollValue);
-            if (m.scrollType == 2) ms += TextFormat(i18n::trf("  Scroll %.1f"), m.scrollValue);
-            gfx::text(FontId::Ui, ms, 1035, 586, 22,
-                      (m.rate != 1.0 || m.botplay || m.practice || m.mirror || m.scrollType != 0) ? kGold : fade(kIvory, 0.5f), Align::Center);
-        }
-    }
-
 private:
     void rebuild() {
         App& a = app();
@@ -1325,140 +1125,33 @@ public:
     }
     void update(double dt) override {
         App& a = app();
-        if (pm::on() || pf::on()) {  // Psych's CreditsState (and PulseForge's): a list to move through
-            const int n = int(sizeof(kPsychCredits) / sizeof(kPsychCredits[0]));
-            auto step = [&](int d) {
-                do { sel_ = (sel_ + d + n) % n; } while (kPsychCredits[sel_].color == 0);
-                sfxPlay(Sfx::Scroll);
-            };
-            if (a.input.up()) step(-1);
-            if (a.input.down()) step(1);
-            anim_ = approach(anim_, float(sel_), 9.6f, float(dt));
-            // The background eases to the chosen line's colour (Psych tweens it in a second).
-            const Color want = gfx::rgb(kPsychCredits[sel_].color);
-            const float k = 1.0f - std::exp(-float(dt) * 4.0f);
-            tint_ = gfx::mix(tint_, want, k);
-            if (a.input.back()) {
-                sfxPlay(Sfx::Cancel);
-                a.change(makeMainMenu());
-            }
-            return;
-        }
-        if (a.input.back() || a.input.accept()) {
+        // Psych's CreditsState (and PulseForge's): a list to move through.
+        const int n = int(sizeof(kPsychCredits) / sizeof(kPsychCredits[0]));
+        auto step = [&](int d) {
+            do { sel_ = (sel_ + d + n) % n; } while (kPsychCredits[sel_].color == 0);
+            sfxPlay(Sfx::Scroll);
+        };
+        if (a.input.up()) step(-1);
+        if (a.input.down()) step(1);
+        anim_ = approach(anim_, float(sel_), 9.6f, float(dt));
+        // The background eases to the chosen line's colour (Psych tweens it in a second).
+        const Color want = gfx::rgb(kPsychCredits[sel_].color);
+        const float k = 1.0f - std::exp(-float(dt) * 4.0f);
+        tint_ = gfx::mix(tint_, want, k);
+        if (a.input.back()) {
             sfxPlay(Sfx::Cancel);
             a.change(makeMainMenu());
         }
     }
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawForge();
-            return;
-        }
-        static const char* lines[] = {
-            "#GOD'S HAND",
-            "of Principality and Demise",
-            "",
-            "@A RHYTHM DUEL",
-            "A project by deatuamae67-crypto",
-            "",
-            "@ENGINE, MUSIC, ART AND CHARTS",
-            "Written from scratch in C++20",
-            "Every song is synthesized and every character is drawn in code",
-            "Built with Claude Code",
-            "",
-            "@LIBRARIES",
-            "raylib 5.5 by Ramon Santamaria (zlib license)",
-            "Lua 5.4 (MIT license), miniz by Rich Geldreich (MIT), pl_mpeg by Dominic Szablewski (MIT)",
-            "Zstandard by Meta (BSD license)",
-            "",
-            "@FONTS",
-            "Luckiest Guy by Astigmatic (Apache License 2.0)",
-            "Rajdhani by Indian Type Foundry (SIL Open Font License)",
-            "",
-            "@OWNERS",
-            "%Shashangabush",
-            "%ph3n0_typ3",
-            "%anter_guifer",
-            "%xxdet0xl1nt3rxx",
-            "%xeno_fiber",
-            "%d1ztr0",
-            "%That One Brudda From The Booshes",
-            "",
-            "@CONTRIBUTORS",
-            "%amogosgaming",
-            "%iutkuiytkuyitkf",
-            "%melody",
-            "%auroraaastralis",
-            "%IAmCykluss",
-            "%manber468",
-            "%xentaphyll",
-            "%toazp",
-            "%TofpFL",
-            "%andrekane",
-            "",
-            "@ENGINE INSPIRED BY",
-            "ShadowMario - Psych Engine",
-            "JordanSantiagoYT - JS Engine, SNIFF, Mods for JS Engine and his engine forks",
-            "HRK-EXEX - SNIFF, H-Slice",
-            "SENAndrhevn23 - Rust Funkin HP, H-Slice archive, FNF Tools, Java Funkin, Rust Editor,",
-            "midi-to-chart-rust, AndreCharts, HTML Engine",
-            "TofpFL - R-Slice (RAID Engine), Universal FNF Sprite Studio",
-            "IAmCyklus - iutk engine",
-            "buatedz - strand, threadripper",
-            "twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)",
-            "NAEL2XD - fnf-sdl-showcase, JS Engine fork, Psych Lua scripts",
-            "A-Slice Productions - A-Slice",
-            "alediomacaj - DenpaEx",
-            "amogosgaming - Gods-Hand-Violets-Tweak",
-            "PulseForge, S2X Engine",
-            "The Funkin' Crew - Friday Night Funkin'",
-            "The Haxe Foundation and HaxeFlixel - Haxe, Flixel",
-            "Haxepixel - the audio visualizer's idea",
-            "",
-            "@LICENSE",
-            "All rights reserved, every version (see LICENSE)",
-            "Play it, record it and make mods for it",
-            "No forks, copies or rebrands: contribute through issues",
-            "",
-            "@THE CAST",
-            "Hype - the hype man with the mic",
-            "Principal P - no rapping in the halls",
-            "DJ Hand - the hand on the decks",
-            "D-Mize - king of the underground",
-            "",
-            "Thank you for playing.",
-        };
-        const double now = app().now;
-        gfx::beginCanvas();
-        drawMenuBackground(now, 0x6C8CFF, menuPulse());
-        float y = 640 - float(now - t0_) * 42.0f;
-        const float total = float(sizeof(lines) / sizeof(lines[0])) * 46 + 700;
-        while (y < -total + 640) y += total;
-        for (const char* l : lines) {
-            if (l[0] == '#') gfx::glowText(FontId::Title, l + 1, gfx::W / 2, y, 64, kGold, Color{255, 180, 80, 255});
-            else if (l[0] == '@') gfx::text(FontId::Title, l + 1, gfx::W / 2, y + 10, 30, kGold, Align::Center, 2.0f);
-            else if (l[0] == '%') {
-                // A person: their picture, their name and what they did.
-                const PsychCredit* c = person(l + 1);
-                const std::string text = c ? std::string(c->name) + " - " + std::string(i18n::tr(c->role)) : std::string(l + 1);
-                const float w = gfx::measure(FontId::Ui, text, 28).x;
-                if (c) drawPhoto(*c, gfx::W / 2 - w / 2 - 26, y + 26, 40);
-                gfx::text(FontId::Ui, text, gfx::W / 2 + 22, y + 10, 28, kIvory, Align::Center, 1.5f);
-            } else gfx::text(FontId::Ui, l, gfx::W / 2, y + 10, 28, kIvory, Align::Center, 1.5f);
-            y += l[0] == '#' ? 80 : 46;
-        }
-        hints("ESC back");
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawForge();  // the engine's own look (issue #114)
     }
 
 private:
     static constexpr PsychCredit kPsychCredits[] = {
-        {"God's Hand", "", 0},
-        {"deatuamae67-crypto", "A project by deatuamae67-crypto: God's Hand of Principality and Demise, a rhythm duel", 0x8C6CFF},
+        {"Pulseforge Rewrite", "", 0},
+        {"deatuamae67-crypto", "A project by deatuamae67-crypto: Pulseforge Rewrite, a rhythm duel", 0x8C6CFF},
         {"Claude Code", "The engine, the music, the art and the charts, written from scratch in C++20: every song synthesized, "
                         "every character drawn in code", 0xD97757},
         {"Libraries", "", 0},
@@ -1471,30 +1164,30 @@ private:
         {"Luckiest Guy", "Luckiest Guy by Astigmatic (Apache License 2.0)", 0xFFC83D},
         {"Rajdhani", "Rajdhani by Indian Type Foundry (SIL Open Font License)", 0x3DD1FF},
         {"Owners", "", 0},
-        {"Shashangabush", "One of God's Hand's owners", 0xF2B84B, "shashangabush", "owner"},
-        {"ph3n0_typ3", "One of God's Hand's owners", 0x7CE0C6, "ph3n0_typ3", "owner"},
-        {"anter_guifer", "One of God's Hand's owners", 0xE07C7C, "anter_guifer", "owner"},
-        {"xxdet0xl1nt3rxx", "One of God's Hand's owners", 0xA77CE0, "xxdet0xl1nt3rxx", "owner"},
-        {"xeno_fiber", "One of God's Hand's owners", 0x7CA8E0, "xeno_fiber", "owner"},
-        {"d1ztr0", "One of God's Hand's owners", 0xE05C6C, "d1ztr0", "owner"},
-        {"That One Brudda From The Booshes", "One of God's Hand's owners", 0x9CD65C, "that_one_brudda_from_the_booshes", "owner"},
+        {"Shashangabush", "One of Pulseforge Rewrite's owners", 0xF2B84B, "shashangabush", "owner"},
+        {"ph3n0_typ3", "One of Pulseforge Rewrite's owners", 0x7CE0C6, "ph3n0_typ3", "owner"},
+        {"anter_guifer", "One of Pulseforge Rewrite's owners", 0xE07C7C, "anter_guifer", "owner"},
+        {"xxdet0xl1nt3rxx", "One of Pulseforge Rewrite's owners", 0xA77CE0, "xxdet0xl1nt3rxx", "owner"},
+        {"xeno_fiber", "One of Pulseforge Rewrite's owners", 0x7CA8E0, "xeno_fiber", "owner"},
+        {"d1ztr0", "One of Pulseforge Rewrite's owners", 0xE05C6C, "d1ztr0", "owner"},
+        {"That One Brudda From The Booshes", "One of Pulseforge Rewrite's owners", 0x9CD65C, "that_one_brudda_from_the_booshes", "owner"},
         {"Contributors", "", 0},
         {"amogosgaming", "Ideas (the Psych look everywhere, the chart editor's preview, shader layers...), testing, and the "
                          "Violets Tweak that brought the game to older systems", 0x5CD6A0, "amogosgaming",
          "ideas, testing and the Violets Tweak (older systems)"},
-        {"iutkuiytkuyitkf", "Contributor to God's Hand", 0xE0C04C, "iutkuiytkuyitkf", "contributor"},
-        {"melody", "Contributor to God's Hand", 0xFF8FC8, "melody", "contributor"},
-        {"auroraaastralis", "Contributor to God's Hand", 0x8FE8FF, "auroraaastralis", "contributor"},
-        {"IAmCykluss", "Contributor to God's Hand", 0xD8B04C, "iamcykluss", "contributor"},
-        {"manber468", "Contributor to God's Hand", 0x6CC0FF, "manber468", "contributor"},
-        {"xentaphyll", "Contributor to God's Hand", 0x6CE08C, "xentaphyll", "contributor"},
-        {"toazp", "Contributor to God's Hand", 0xFFA45C, "toazp", "contributor"},
-        {"TofpFL", "Contributor to God's Hand; R-Slice and Universal FNF Sprite Studio are among the engines it learned from",
+        {"iutkuiytkuyitkf", "Contributor to Pulseforge Rewrite", 0xE0C04C, "iutkuiytkuyitkf", "contributor"},
+        {"melody", "Contributor to Pulseforge Rewrite", 0xFF8FC8, "melody", "contributor"},
+        {"auroraaastralis", "Contributor to Pulseforge Rewrite", 0x8FE8FF, "auroraaastralis", "contributor"},
+        {"IAmCykluss", "Contributor to Pulseforge Rewrite", 0xD8B04C, "iamcykluss", "contributor"},
+        {"manber468", "Contributor to Pulseforge Rewrite", 0x6CC0FF, "manber468", "contributor"},
+        {"xentaphyll", "Contributor to Pulseforge Rewrite", 0x6CE08C, "xentaphyll", "contributor"},
+        {"toazp", "Contributor to Pulseforge Rewrite", 0xFFA45C, "toazp", "contributor"},
+        {"TofpFL", "Contributor to Pulseforge Rewrite; R-Slice and Universal FNF Sprite Studio are among the engines it learned from",
          0x4CD7E0, "tofpfl", "contributor"},
         {"andrekane", "Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, "
                       "showcase and note colour presets, and many fixes", 0x7ED957, "andrekane", "testing and ideas (Android)"},
         {"Engine inspired by", "", 0},
-        {"ShadowMario", "Psych Engine: the interface, the scripts and the menus God's Hand follows", 0xFF5DA0},
+        {"ShadowMario", "Psych Engine: the interface, the scripts and the menus Pulseforge Rewrite follows", 0xFF5DA0},
         {"JordanSantiagoYT", "JS Engine, SNIFF (MIDI to chart), Mods for JS Engine, and his engine forks (ZS Engine, "
                              "Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)", 0x58A8FF},
         {"HRK-EXEX", "SNIFF and H-Slice", 0xB070FF},
@@ -1508,7 +1201,7 @@ private:
         {"NAEL2XD", "fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts", 0xE04C8C},
         {"A-Slice Productions", "A-Slice", 0x9A9AFF},
         {"alediomacaj", "DenpaEx", 0xFF6464},
-        {"PulseForge", "The engine whose best parts and mod packs God's Hand took in", 0x6C8CFF},
+        {"PulseForge", "The engine whose best parts, mod packs, look and name Pulseforge Rewrite took in", 0x6C8CFF},
         {"S2X Engine", "Its loading and memory tricks (Psych 0.7.3 based)", 0x7FD0FF},
         {"The Funkin' Crew", "Friday Night Funkin', where it all comes from", 0xFF9A3C},
         {"Haxe and HaxeFlixel", "The Haxe Foundation and HaxeFlixel: what Psych and the others are made with", 0xF7A93B},
@@ -1617,7 +1310,7 @@ private:
             y += 13;
             if (y > 650) break;
         }
-        pf::statusBar(TextFormat("%d people and projects  //  God's Hand v%s", personCount(), GH_VERSION), pf::kGood);
+        pf::statusBar(TextFormat("%d people and projects  //  Pulseforge Rewrite v%s", personCount(), GH_VERSION), pf::kGood);
         gfx::endCanvas();
     }
     static int personCount() {

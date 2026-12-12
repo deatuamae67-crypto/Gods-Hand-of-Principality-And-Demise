@@ -1,6 +1,6 @@
 # Shaders
 
-God's Hand runs the fragment shaders of Psych Engine and Flixel mods, on sprites and on whole cameras. Options → GRAPHICS → **Shaders** turns them all off (faster on weak devices). See also: [Lua API → Shaders](Lua-API.md#shaders), [HScript](HScript.md).
+Pulseforge Rewrite runs the fragment shaders of Psych Engine and Flixel mods, on sprites and on whole cameras. Options → GRAPHICS → **Shaders** turns them all off (faster on weak devices). See also: [Lua API → Shaders](Lua-API.md#shaders), [HScript](HScript.md).
 
 ## Writing one
 
@@ -44,7 +44,7 @@ end
 
 ## Layers: several shaders on one sprite
 
-God's Hand can stack shaders on a sprite: each **layer** works on what the layer before it drew, as nested filters do.
+Pulseforge Rewrite can stack shaders on a sprite: each **layer** works on what the layer before it drew, as nested filters do.
 
 | Function | What it does |
 |---|---|

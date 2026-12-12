@@ -1,4 +1,4 @@
-# God's Hand of Principality and Demise: Italiano. A line: the English text, a tab, its translation.
+# Pulseforge Rewrite: Italiano. A line: the English text, a tab, its translation.
 # Texts with no line here stay in English. \n is a new line.
 Notes fall from the top towards receptors at the bottom.	Le note cadono dall'alto verso i ricettori in basso.
 Centre your lanes and dim the opponent's.	Le tue corsie al centro e quelle dell'avversario attenuate.
@@ -93,7 +93,7 @@ With the note counter: how many notes are on screen right now, as JS Engine and 
 Psych Engine interface	Interfaccia di Psych Engine
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Le note, valutazioni, barre della vita e del tempo, caratteri, menu di pausa e suoni di Psych, dalla tua copia.
   Psych menus	  Menu di Psych
-With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).	Con l'interfaccia di Psych Engine: il titolo, il menu principale, Freeplay, Story Mode, le Opzioni e i Crediti disposti anch'essi come in Psych, con le immagini della tua copia (disegnate dal gioco dove non ne ha).
+With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.	Con l'interfaccia di Psych Engine: il titolo, il menu principale, Freeplay, Story Mode, le Opzioni e i Crediti disposti anch'essi come in Psych, con le immagini della tua copia (disegnate dal gioco dove non ne ha). DISATTIVO: l'aspetto proprio di Pulseforge Rewrite, i pannelli indaco, le guide e le lettere 8x8 di PulseForge, con la sua musica dei menu.
 Hit popups	Popup dei colpi
 Rating pictures and combo numbers that pop up on each hit.	Le immagini delle valutazioni e i numeri della combo che appaiono a ogni colpo.
 Time bar	Barra del tempo
@@ -106,10 +106,10 @@ The health bar and the icons.	La barra della vita e le icone.
 Hide HUD	Nascondi l'HUD
 Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.	Nasconde la barra della vita, le icone, la riga del punteggio e le valutazioni, come l'Hide HUD di Psych.
 Watermark	Filigrana
-"God's Hand Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own.	"God's Hand Engine v.(versione) (sistema) Edition" nell'angolo in basso a sinistra delle canzoni, come JS Engine mostra la sua.
+"Pulseforge Rewrite Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own.	"Pulseforge Rewrite Engine v.(versione) (sistema) Edition" nell'angolo in basso a sinistra delle canzoni, come JS Engine mostra la sua.
 Menu background blur	Sfocatura dello sfondo dei menu
 Blurs the background of the main menu, Freeplay and the other menus.	Sfoca lo sfondo del menu principale, di Freeplay e degli altri menu.
-AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu.	AUTOCHART nel menu principale: canzoni giocate con un chart che il gioco crea dal loro audio. I suoi chart portano una filigrana della vergogna e suonano solo in God's Hand. DISATTIVO: non è nel menu.
+AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.	AUTOCHART nel menu principale: canzoni giocate con un chart che il gioco crea dal loro audio. I suoi chart portano una filigrana della vergogna e suonano solo in Pulseforge Rewrite. DISATTIVO: non è nel menu.
   AutoChart training	  Addestramento di AutoChart
 AutoChart places notes where the charts of your mods put them for sounds like those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the loudest sounds.	AutoChart mette le note dove i chart dei tuoi mod le mettono per suoni simili (addestralo nella schermata AUTOCHART: TRAIN). DISATTIVO, o prima di essere addestrato: segue il battito e i suoni più forti.
 JSON merging	Unione di JSON
@@ -309,7 +309,7 @@ DJ Hand - the hand on the decks	DJ Hand - la mano sui piatti
 D-Mize - king of the underground	D-Mize - re dell'underground
 Thank you for playing.	Grazie per aver giocato.
 ESC back	ESC torna
-A project by deatuamae67-crypto: God's Hand of Principality and Demise, a rhythm duel	Un progetto di deatuamae67-crypto: God's Hand of Principality and Demise, un duello a ritmo
+A project by deatuamae67-crypto: Pulseforge Rewrite, a rhythm duel	Un progetto di deatuamae67-crypto: Pulseforge Rewrite, un duello a ritmo
 The engine, the music, the art and the charts, written from scratch in C++20: every song synthesized, every character drawn in code	L'engine, la musica, la grafica e i chart, scritti da zero in C++20: ogni canzone sintetizzata, ogni personaggio disegnato nel codice
 Libraries	Librerie
 raylib 5.5 by Ramon Santamaria (zlib license): windows, drawing, sound and input	raylib 5.5 di Ramon Santamaria (licenza zlib): finestre, disegno, suono e input
@@ -319,14 +319,14 @@ pl_mpeg by Dominic Szablewski (MIT license): the videos	pl_mpeg di Dominic Szabl
 Zstandard by Meta (BSD license): the threadripper engine's .thr charts	Zstandard di Meta (licenza BSD): i chart .thr dell'engine threadripper
 Fonts	Caratteri
 Owners	Proprietari
-One of God's Hand's owners	Uno dei proprietari di God's Hand
+One of Pulseforge Rewrite's owners	Uno dei proprietari di Pulseforge Rewrite
 Contributors	Collaboratori
 Ideas (the Psych look everywhere, the chart editor's preview, shader layers...), testing, and the Violets Tweak that brought the game to older systems	Idee (l'aspetto di Psych ovunque, l'anteprima dell'editor dei chart, i livelli di shader...), test, e il Violets Tweak che ha portato il gioco sui sistemi più vecchi
 ideas, testing and the Violets Tweak (older systems)	idee, test e il Violets Tweak (sistemi più vecchi)
-Contributor to God's Hand	Collaboratore di God's Hand
-Contributor to God's Hand; R-Slice and Universal FNF Sprite Studio are among the engines it learned from	Collaboratore di God's Hand; R-Slice e Universal FNF Sprite Studio sono tra gli engine da cui ha imparato
+Contributor to Pulseforge Rewrite	Collaboratore di Pulseforge Rewrite
+Contributor to Pulseforge Rewrite; R-Slice and Universal FNF Sprite Studio are among the engines it learned from	Collaboratore di Pulseforge Rewrite; R-Slice e Universal FNF Sprite Studio sono tra gli engine da cui ha imparato
 Engine inspired by	Engine che lo hanno ispirato
-Psych Engine: the interface, the scripts and the menus God's Hand follows	Psych Engine: l'interfaccia, gli script e i menu che God's Hand segue
+Psych Engine: the interface, the scripts and the menus Pulseforge Rewrite follows	Psych Engine: l'interfaccia, gli script e i menu che Pulseforge Rewrite segue
 JS Engine, SNIFF (MIDI to chart), Mods for JS Engine, and his engine forks (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)	JS Engine, SNIFF (da MIDI a chart), Mods for JS Engine, e i fork del suo engine (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)
 SNIFF and H-Slice	SNIFF e H-Slice
 Rust Funkin HP, the H-Slice archive, FNF Tools, JS Engine without chart editor lag, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts and HTML Engine	Rust Funkin HP, l'archivio H-Slice, FNF Tools, JS Engine senza il lag dell'editor dei chart, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts e HTML Engine
@@ -334,7 +334,7 @@ R-Slice (RAID Engine) and its .raid charts, and Universal FNF Sprite Studio	R-Sl
 iutk engine and its stacked-note charts	l'engine iutk e i suoi chart di note impilate
 strand: big charts on little memory; threadripper: notes in flat arrays, .thr charts, split charts	strand: grandi chart con poca memoria; threadripper: note in array piatti, chart .thr, chart divisi
 fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts	fnf-sdl-showcase, un fork di JS Engine e script Lua di Psych
-The engine whose best parts and mod packs God's Hand took in	L'engine di cui God's Hand ha preso le parti migliori e i pacchetti di mod
+The engine whose best parts, mod packs, look and name Pulseforge Rewrite took in	Il motore di cui Pulseforge Rewrite ha accolto le parti migliori, i pacchetti di mod, l'aspetto e il nome
 Its loading and memory tricks (Psych 0.7.3 based)	I suoi trucchi di caricamento e memoria (basato su Psych 0.7.3)
 Friday Night Funkin', where it all comes from	Friday Night Funkin', da dove viene tutto
 The Haxe Foundation and HaxeFlixel: what Psych and the others are made with	La Haxe Foundation e HaxeFlixel: con cui sono fatti Psych e gli altri
@@ -652,7 +652,7 @@ LISTEN	ASCOLTA
 TRAIN	ADDESTRA
 Not saved: 	Non salvato: 
 Saved 	Salvato 
-: it plays only in God's Hand, with the shame watermark.	: si gioca solo in God's Hand, con la filigrana della vergogna.
+: it plays only in Pulseforge Rewrite, with the shame watermark.	: si gioca solo in Pulseforge Rewrite, con la filigrana della vergogna.
 Choose audio files	Scegli file audio
 Choose audio files (stems of the song)	Scegli file audio (le tracce della canzone)
 Choose an FL Studio project	Scegli un progetto di FL Studio
@@ -795,7 +795,7 @@ The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows th
 In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	In modalità showcase: un green screen al posto dello scenario e dei personaggi, con le note colpite, le note al secondo e l'accelerazione del video a sinistra (non con AMZ: solo le note), come lo showcase di JS Engine con Characters and BG disattivato - per scontornare le note su un video.
 HaxePixel's Version	Versione di HaxePixel
   Splash style	  Stile dei note splash
-How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Come appaiono gli splash. Auto: quelli di Psych Engine con l'interfaccia di Psych (quelli della 0.6.3 quando il mod della canzone ha solo l'immagine vecchia), i lampi di God's Hand altrimenti. Psych 0.6.3 e Psych 0.7.3+: le immagini, velocità, posizioni e colori di quelle versioni, dal mod della canzone, dagli altri mod o dalla tua copia di Psych; anche gli splash che gli script danno ai tipi di nota (quello elettrico della Hurt Note).
+How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Come appaiono gli splash. Auto: quelli di Psych Engine con l'interfaccia di Psych (quelli della 0.6.3 quando il mod della canzone ha solo l'immagine vecchia), i lampi di Pulseforge Rewrite altrimenti. Psych 0.6.3 e Psych 0.7.3+: le immagini, velocità, posizioni e colori di quelle versioni, dal mod della canzone, dagli altri mod o dalla tua copia di Psych; anche gli splash che gli script danno ai tipi di nota (quello elettrico della Hurt Note).
   Note splash skin	  Skin dei note splash
 Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.	La skin Note Splashes di Psych 0.7.3: quella di Psych, oppure le immagini noteSplashes-(nome) della tua copia di Psych e dei mod (Vanilla, Diamond, Electric, Sparkles...). Lo splashSkin del chart stesso ha la precedenza.
 Double note ghosts	Fantasmi delle note doppie
@@ -810,10 +810,8 @@ How many CrossFade copies of your singer can show at once (JS Engine's BF CrossF
 How many CrossFade copies of the opponent, and of GF, can show at once.	Quante copie CrossFade dell'avversario, e di GF, possono apparire insieme.
 Static	Statico
 Eccentric	Eccentrico
-Menu style	Stile dei menu
-The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own.	I menu quando non sono quelli di Psych: quelli di PulseForge (i suoi pannelli indaco, binari e lettere 8x8, con la musica dei menu di PulseForge) o quelli di God's Hand.
   Download PulseForge music	  Scarica la musica di PulseForge
-With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Senza una copia di PulseForge: le tracce dei menu di PulseForge vengono scaricate dalla sua pagina GitHub nella cartella dei dati del gioco, una volta (circa 46 MB). DISATTIVATO: suona invece la musica di God's Hand.
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.	Senza una copia di PulseForge: le tracce dei menu di PulseForge vengono scaricate dalla sua pagina GitHub nella cartella dei dati del gioco, una volta (circa 46 MB). DISATTIVATO: suona invece la musica di Pulseforge Rewrite.
 Player strums	Strum del giocatore
 Light up your receptors when you hit a note, as JS Engine's Light Player Strums.	Illumina i tuoi ricettori quando colpisci una nota, come il Light Player Strums di JS Engine.
 Botplay strums	Strum del botplay

@@ -68,7 +68,7 @@ struct Modifiers {
 };
 
 // The window's name (a song can rename it while it plays).
-inline constexpr const char* kWindowTitle = "God's Hand of Principality and Demise";
+inline constexpr const char* kWindowTitle = "Pulseforge Rewrite";
 
 struct PlayRequest {
     std::string songId, diff;

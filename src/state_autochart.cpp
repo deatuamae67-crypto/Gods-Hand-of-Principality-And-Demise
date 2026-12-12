@@ -43,8 +43,8 @@ namespace fs = std::filesystem;
 using namespace edui;
 using gfx::fade;
 
-const Color kGold{255, 222, 64, 255};
-const Color kIvory{242, 244, 255, 255};
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 const Color kBad{255, 130, 130, 255};
 const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250, 5, 255}, {249, 57, 63, 255}};
 const Color kRoleColors[4] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {200, 150, 255, 255}};
@@ -472,7 +472,7 @@ private:
         a.library.scan(a.base);
         entry_ = a.library.find(songId_);
         status_ = std::string(i18n::tr("Saved ")) + textOf(pathOf(path).filename()) +
-                  std::string(i18n::tr(": it plays only in God's Hand, with the shame watermark."));
+                  std::string(i18n::tr(": it plays only in Pulseforge Rewrite, with the shame watermark."));
         sfxPlay(Sfx::Confirm);
     }
 

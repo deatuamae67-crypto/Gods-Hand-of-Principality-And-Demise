@@ -256,7 +256,7 @@ bool stagePackage(const std::string& zipPath, const std::string& staging, std::v
     mz_zip_reader_end(&zip);
     std::fclose(f);
     if (ok && !haveExe) {
-        err = "the download is not a God's Hand package (no " + exeName() + " in it)";
+        err = "the download is not a Pulseforge Rewrite package (no " + exeName() + " in it)";
         ok = false;
     }
     if (!ok) {
@@ -340,7 +340,7 @@ Applied applyPending(const std::string& base) {
         readAll(base + "update/old-files.txt", before);
         writeAll(base + "update/old-files.txt", before + oldList);
     }
-    r.message = r.failed == 0 ? "Updated to God's Hand " + r.version + "."
+    r.message = r.failed == 0 ? "Updated to Pulseforge Rewrite " + r.version + "."
                               : "Update to " + r.version + ": " + std::to_string(r.failed) + " file(s) could not be replaced.";
     writeAll(base + "update/applied.txt", r.message);
     return r;

@@ -35,7 +35,7 @@ strip="$(ls "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-strip | head -n1)"
 version="$(sed -n 's/^project(GodsHand VERSION \([0-9.]*\).*/\1/p' "$root/CMakeLists.txt")"
 IFS=. read -r vmaj vmin vpat <<<"$version"
 code=$((vmaj * 10000 + vmin * 100 + vpat))
-echo "God's Hand $version (versionCode $code) for: $abis"
+echo "Pulseforge Rewrite $version (versionCode $code) for: $abis"
 
 rm -rf "$work"
 mkdir -p "$work/lib" "$work/classes" "$work/dex" "$work/assets/assets/fonts" "$work/assets/assets/lang" "$work/assets/assets/credits" "$work/assets/songs"

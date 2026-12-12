@@ -145,7 +145,7 @@ public:
             }
             return true;
         }
-        err = std::string(st.m_filename) + " is packed in a way God's Hand does not know (method " + std::to_string(st.m_method) + ")";
+        err = std::string(st.m_filename) + " is packed in a way Pulseforge Rewrite does not know (method " + std::to_string(st.m_method) + ")";
         return false;
     }
 
@@ -594,7 +594,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
 
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
     if (c.compressedSpam) {  // a .thr lists notes, never one worth more (issue #51)
@@ -827,7 +827,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         char times[96];
         std::snprintf(times, sizeof times, ",\"firstTime\":%.17g,\"lastTime\":%.17g", c.notes.empty() ? 0.0 : c.notes.front().time,
                       c.notes.empty() ? 0.0 : c.notes.back().time);
-        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"God's Hand Engine\",\"compression\":\"Normal\"," +
+        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"Pulseforge Rewrite\",\"compression\":\"Normal\"," +
                 "\"method\":\"Deflate\",\"filter\":true,\"parts\":[{\"name\":\"normal\",\"prefix\":\"\",\"keyCount\":" +
                 std::to_string(keys) + ",\"maxLane\":" + std::to_string(2 * keys - 1) + ",\"types\":" + types +
                 ",\"notesPerFile\":" + std::to_string(perFile) + ",\"noteFiles\":" + std::to_string(files) +

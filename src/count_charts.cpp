@@ -1310,7 +1310,7 @@ bool loadCountChart(const std::string& path, Chart& out, std::string& err) {
 
 bool writeFnc1(const std::string& path, const Chart& chart, std::string& err) {
     if (chart.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
     // Cells by time, then lane (as the converter sorts them).
@@ -1365,7 +1365,7 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     using ghnfmt::esc;
     using ghnfmt::num;
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
     sn = StreamedNotes{};
@@ -1664,7 +1664,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return true;
     };
     if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghac";
         return false;
     }
     const bool toBigit = endsWithI(out, kBigitChartExt);
@@ -1703,7 +1703,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return false;
     }
     if (c.autoCharted && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghac";
         return false;
     }
     if (endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {

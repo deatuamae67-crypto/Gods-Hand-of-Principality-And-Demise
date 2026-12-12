@@ -1,6 +1,6 @@
-# God's Hand wiki
+# Pulseforge Rewrite wiki
 
-God's Hand of Principality and Demise is a rhythm game engine in C++ that plays Friday Night Funkin' mods made for Psych Engine, JS Engine and Kade, and its own songs. This wiki describes what it does for modders and players, for version **2.5.0**. It lives in the repository (`docs/wiki/`), so it changes with the code.
+Pulseforge Rewrite (called Pulseforge Rewrite of Principality and Demise up to 2.7.0) is a rhythm game engine in C++ that plays Friday Night Funkin' mods made for Psych Engine, JS Engine and Kade, and its own songs. This wiki describes what it does for modders and players, for version **2.5.0**. It lives in the repository (`docs/wiki/`), so it changes with the code.
 
 | Page | What it covers |
 |---|---|
@@ -22,7 +22,7 @@ God's Hand of Principality and Demise is a rhythm game engine in C++ that plays 
 - **The PulseForge look**: when the menus are not Psych's, they are PulseForge's (indigo panels, rails, 8x8 letters), with PulseForge's menu music, from a PulseForge copy beside the game or fetched from PulseForge's GitHub page (Options → INTERFACE → Menu style, Download PulseForge music). See [Options](Options.md).
 - **The Psych look**: with the Psych Engine interface (on by default), the menus, Freeplay, Story Mode, Options, Credits and the pause menu are Psych's, with the pictures of your own Psych/JS Engine copy. See [Options](Options.md).
 - **Older systems**: `GodsHand-windows-7-x64.zip` is Windows 7's own build (64-bit, Windows 7 to 8.1), and `GodsHand-windows-vista-x86.zip` runs on Windows Vista and later (32 or 64-bit) and on graphics cards with OpenGL 2.1 only.
-- **Other systems**: ARM Linux (`GodsHand-linux-arm64.zip`: Raspberry Pi 4/5 with a 64-bit system, ARM laptops), Windows on ARM (`GodsHand-windows-arm64.zip`) and Intel Macs (`GodsHand-macos-x64.zip`), besides Windows, Linux, Apple Silicon Macs and Android; and **iPhone and iPad** (`GodsHand-ios.ipa`, to sideload: mods go in the Files app, On My iPhone → God's Hand).
+- **Other systems**: ARM Linux (`GodsHand-linux-arm64.zip`: Raspberry Pi 4/5 with a 64-bit system, ARM laptops), Windows on ARM (`GodsHand-windows-arm64.zip`) and Intel Macs (`GodsHand-macos-x64.zip`), besides Windows, Linux, Apple Silicon Macs and Android; and **iPhone and iPad** (`GodsHand-ios.ipa`, to sideload: mods go in the Files app, On My iPhone → Pulseforge Rewrite).
 - **Languages**: English, Portuguese, Spanish, French, German and Italian, or the device's own (Options → INTERFACE → Language; `--lang` on the command line).
 - **Updates**: the game finds a newer version on GitHub, downloads and checks it, and installs it the next time it starts; it also finds changes in the mod packs you installed (Options → INTERFACE → Auto-update). See [Mods](Mods.md).
 

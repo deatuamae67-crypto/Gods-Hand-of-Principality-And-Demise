@@ -1,6 +1,6 @@
 # Mods
 
-God's Hand plays Friday Night Funkin' mods made for Psych Engine (0.4 to 0.7.3 and 1.0), JS Engine, Kade and the base game, V-Slice songs and PulseForge charts. See also: [Charts](Charts.md), [Lua API](Lua-API.md), [Editors](Editors.md).
+Pulseforge Rewrite plays Friday Night Funkin' mods made for Psych Engine (0.4 to 0.7.3 and 1.0), JS Engine, Kade and the base game, V-Slice songs and PulseForge charts. See also: [Charts](Charts.md), [Lua API](Lua-API.md), [Editors](Editors.md).
 
 ## Installing
 
@@ -25,7 +25,7 @@ The Psych Engine layout:
 | `sounds/`, `music/`, `fonts/`, `videos/`, `shaders/` | What scripts and stages load by name |
 | `scripts/` | Scripts that run in every song of the mod |
 | `custom_events/`, `custom_notetypes/` | Events and note types: a `.txt` description and a script |
-| `weeks/` | Psych's week files. God's Hand lists every song of the mod in Freeplay; its Story mode has the game's own songs |
+| `weeks/` | Psych's week files. Pulseforge Rewrite lists every song of the mod in Freeplay; its Story mode has the game's own songs |
 | `data/settings.json` | The mod's settings, read with `getModSetting` |
 
 ### Characters that drain health
@@ -51,7 +51,7 @@ The game also finds songs in other layouts: mods inside mods; full game builds w
 
 ### Note splashes
 
-With the Psych interface, a SICK! hit makes Psych Engine's splash on its receptor instead of God's Hand's burst (Options → Splash style: Auto), from the first place Psych would find it: the song's mod, the other mods, then your Psych copy. The splashes sit between the receptors and the notes (`grpNoteSplashes`: hidden with the HUD, or by scripts, as in Psych), at Note splash opacity, and play at the place of the hit.
+With the Psych interface, a SICK! hit makes Psych Engine's splash on its receptor instead of Pulseforge Rewrite's burst (Options → Splash style: Auto), from the first place Psych would find it: the song's mod, the other mods, then your Psych copy. The splashes sit between the receptors and the notes (`grpNoteSplashes`: hidden with the HUD, or by scripts, as in Psych), at Note splash opacity, and play at the place of the hit.
 
 - **Psych 0.6.3**, chosen when the song's mod has `images/noteSplashes.png` but not the new picture (or nothing else is found): its animations `note splash purple 1` to `note splash red 2`, one of the two at random, 24 frames a second give or take 2, in the picture's own colours turned round the colour wheel to the colour of the note hit, as 0.6.3's colour swap does.
 - **Psych 0.7.3 and 1.0**, from `images/noteSplashes/noteSplashes.png`: the settings next to the picture, 0.7.3's `.txt` (the animation's name, the lowest and highest frame rates, then an offset for each animation) or 1.0's `.json` (each animation by its `noteData`, with its `fps`, `offsets` and `indices`, and the picture's `scale`, `allowRGB` and `rgb`); as many variants as the picture has; its red, green and blue replaced by the colours of the note hit (Note colors..., or the note type's). Options → Note splash skin adds the skin's name (`noteSplashes-vanilla`, `-diamond`, `-electric`, `-sparkles` and those the mods bring, listed in `images/noteSplashes/list.txt` or found by their file names); a chart's own `splashSkin` goes first.

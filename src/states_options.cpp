@@ -26,8 +26,8 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
-const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
-const Color kIvory{242, 244, 255, 255};  // text: a cool white
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 
 struct Row {
     enum Kind { Header, Bool, Number, Choice, Action, Key } kind;
@@ -123,10 +123,10 @@ public:
              {"Every step", "Once"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
-             "the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
+             "the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
              "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
              "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
-             {0, 1, 2, 3}, {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"}},
+             {0, 1, 2, 3}, {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -206,12 +206,10 @@ public:
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
-             "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).", &s.psychMenus},
-            {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
-             "with PulseForge's menu music) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
-             {"PulseForge", "God's Hand"}},
+             "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge "
+             "Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.", &s.psychMenus},
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
-             "page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.",
+             "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
              &s.pulseForgeDownload},
             {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
@@ -232,11 +230,11 @@ public:
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
              "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
-            {Row::Bool, "Watermark", "\"God's Hand Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
+            {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
             {Row::Bool, "AutoChart", "AUTOCHART on the main menu: songs played with a chart the game makes from their audio. "
-             "Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu.", &s.autoChart},
+             "Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.", &s.autoChart},
             {Row::Bool, "  AutoChart training", "AutoChart places notes where the charts of your mods put them for sounds like "
              "those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the "
              "loudest sounds.", &s.autoChartTrained},
@@ -531,92 +529,8 @@ public:
     }
 
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawForge();
-            return;
-        }
-        App& a = app();
-        gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-        gfx::text(FontId::Title, "OPTIONS", 60, 22, 48, kGold, Align::Left, 2.0f);
-        for (int i = 0; i < int(rows_.size()); ++i) {
-            const float y = 330 + (float(i) - anim_) * 48;
-            if (y < 80 || y > 640) continue;
-            const Row& r = rows_[size_t(i)];
-            const bool on = i == sel_;
-            const float alpha = saturate(1.0f - std::fabs(float(i) - anim_) * 0.1f);
-            if (r.kind == Row::Header) {
-                gfx::text(FontId::Title, r.label, 140, y + 2, 28, fade(kGold, alpha), Align::Left, 1.5f);
-                DrawRectangleRec({140, y + 38, 1000, 2}, fade(kGold, 0.4f * alpha));
-                continue;
-            }
-            if (on) DrawRectangleRounded({150, y - 4, 980, 44}, 0.3f, 8, Color{255, 214, 120, 40});
-            gfx::text(FontId::Ui, r.label, 180, y, 34, fade(on ? WHITE : kIvory, alpha), Align::Left, 1.5f);
-            std::string val;
-            switch (r.kind) {
-                case Row::Bool: val = (r.label == "Fullscreen" ? a.settings.fullscreen : *r.b) ? "ON" : "OFF"; break;
-                case Row::Number: val = r.fmt(*r.f); break;
-                case Row::Choice:
-                    if (!r.names.empty()) {
-                        for (size_t k = 0; k < r.choices.size() && k < r.names.size(); ++k)
-                            if (r.choices[k] == *r.i) val = r.names[k];
-                    } else {
-                        val = *r.i == 0 ? std::string("Unlimited") : std::string(TextFormat("%d FPS", *r.i));
-                    }
-                    break;
-                case Row::Action: val = r.value ? r.value() + "  >" : ">"; break;
-                case Row::Key: {
-                    for (int k = 0; k < 2; ++k) {
-                        const bool hl = on && k == slot_;
-                        std::string name = (hl && waiting_) ? "press a key..." : keyName(a.settings.keys4[r.lane][k]);
-                        const float x = 820.0f + k * 170.0f;
-                        DrawRectangleRounded({x - 75, y - 2, 150, 40}, 0.3f, 8, hl ? Color{255, 214, 120, 90} : Color{0, 0, 0, 90});
-                        gfx::text(FontId::Ui, name, x, y + 2, 30, fade(hl ? WHITE : kIvory, alpha), Align::Center);
-                    }
-                    gfx::drawNote(r.lane, {700, y + 18}, 40, alpha);
-                    continue;
-                }
-                default: break;
-            }
-            gfx::text(FontId::Ui, (on && r.kind != Row::Action ? "<  " : "") + val + (on && r.kind != Row::Action ? "  >" : ""),
-                      1100, y, 34, fade(on ? kGold : kIvory, alpha), Align::Right, 1.5f);
-        }
-        const Row& r = rows_[size_t(sel_)];
-        // The description: a long one goes on to more lines, upwards, at the same
-        // size - in the player's language before it is cut into lines.
-        std::vector<std::string> helpLines;
-        {
-            const std::string help = i18n::trText(r.help);
-            std::string cur;
-            for (size_t p = 0; p <= help.size();) {
-                size_t q = help.find(' ', p);
-                if (q == std::string::npos) q = help.size();
-                const std::string word = help.substr(p, q - p);
-                const std::string tryLine = cur.empty() ? word : cur + " " + word;
-                if (!cur.empty() && gfx::measure(FontId::Ui, tryLine, 24).x > gfx::W - 60) {
-                    helpLines.push_back(cur);
-                    cur = word;
-                } else {
-                    cur = tryLine;
-                }
-                p = q + 1;
-            }
-            if (!cur.empty()) helpLines.push_back(cur);
-        }
-        const float helpLh = 28, helpTop = gfx::H - 84 - helpLh * float(std::max<size_t>(1, helpLines.size()) - 1);
-        DrawRectangleRec({0, helpTop, gfx::W, 44 + helpLh * float(std::max<size_t>(1, helpLines.size()) - 1)}, Color{0, 0, 0, 120});
-        for (size_t k = 0; k < helpLines.size(); ++k)
-            gfx::text(FontId::Ui, helpLines[k], gfx::W / 2, helpTop + 8 + helpLh * float(k), 24, kIvory, Align::Center);
-        if (!a.touchMode) {
-            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, "UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back", gfx::W / 2, gfx::H - 33,
-                      22, Color{220, 214, 235, 255}, Align::Center);
-        }
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawForge();  // the engine's own look (issue #114)
     }
 
 private:
@@ -988,7 +902,7 @@ public:
             i18n::Untranslated already;
             pf::text(count, 640, 157, 2.0f, top ? fp.title : fp.text, Align::Center);
         } else {
-            DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{255, 214, 120, 60} : Color{0, 0, 0, 110});
+            DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{100, 71, 220, 120} : Color{0, 0, 0, 110});
             gfx::text(FontId::Title, count, 640, 116, 38, top ? kGold : kIvory, Align::Center, 2.0f);
         }
         const auto lanes = s.laneKeys(keys_);
@@ -1002,7 +916,7 @@ public:
                 DrawRectangleRec(hl, fade(fp.selected, 0.85f));
                 DrawRectangleLinesEx(hl, 1, fp.accent);
             } else if (on) {
-                DrawRectangleRounded(hl, 0.2f, 8, Color{255, 214, 120, 50});
+                DrawRectangleRounded(hl, 0.2f, 8, Color{100, 71, 220, 110});
             }
             gfx::drawNote(gfx::laneDir(keys_, l), {c.x, c.y}, size, on ? 1.0f : 0.75f);
             const int code = l < int(lanes.size()) && !lanes[size_t(l)].empty() ? lanes[size_t(l)][0] : 0;
@@ -1448,7 +1362,7 @@ public:
                 pf::text(pf::fit((on ? "> " : "  ") + name, 1.6f, b.width - 24), b.x + 16, b.y + 15, 1.6f, fade(on ? fp.title : fp.text, alpha));
                 continue;
             }
-            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{255, 214, 120, 46});
+            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{100, 71, 220, 110});
             gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
         }
 

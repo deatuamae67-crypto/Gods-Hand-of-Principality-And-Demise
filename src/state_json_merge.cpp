@@ -39,8 +39,8 @@ namespace fs = std::filesystem;
 using namespace edui;
 using gfx::fade;
 
-const Color kGold{255, 222, 64, 255};
-const Color kIvory{242, 244, 255, 255};
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 const Color kBad{255, 130, 130, 255};
 const Color kGood{150, 230, 170, 255};
 

@@ -127,7 +127,6 @@ bool Settings::load(const std::string& path) {
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
         else if (k == "psychMenus") { psychMenus = b; hasPsychMenus = true; }
-        else if (k == "menuStyle") menuStyle = clampv(int(d), 0, 1);
         else if (k == "notePreset") notePreset = clampv(int(d), 0, 4);
         else if (k == "noteColorsOn") noteColorsOn = d != 0;
         else if (k == "rainbowTime") rainbowTime = std::isfinite(d) ? clampv(float(d), 0.0f, 100.0f) : 5.0f;
@@ -230,12 +229,12 @@ bool Settings::load(const std::string& path) {
     // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
     // becomes Psych's grey grid, once; another theme chosen stays.
     if (!hasEditorGrid && editorTheme == 0) editorTheme = 4;
-    // Settings from before 2.1.0: the Psych Engine look is the default now
+    // Settings from before 2.1.0: the Psych Engine interface is the default
     // (issue #36), once; turning it off again is kept.
-    if (!hasPsychMenus) {
-        psychUi = true;
-        psychMenus = true;
-    }
+    if (!hasPsychMenus) psychUi = true;
+    // From 2.8.0 the menus have PulseForge's look, the engine's own (issue
+    // #114): once for settings saved before it; Psych menus chosen again stay.
+    if (!hasEditorGrid) psychMenus = false;
     // 2.4.0 turns the FPS counter (with no extras) on by default: on once for
     // settings saved before it; turning it off afterwards stays.
     if (!hasRenderedNotes) showFps = true;
@@ -294,7 +293,7 @@ bool Settings::save(const std::string& path) const {
       << "\neditorMetroOffset=" << editorMetroOffset << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
-      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
+      << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
       << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nplayerStrums=" << playerStrums << "\nbotStrums=" << botStrums << "\nsustainAnim=" << sustainAnim << "\nholdsOpaque=" << holdsOpaque << "\nholdsUnder=" << holdsUnder << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
       << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
       << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin

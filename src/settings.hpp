@@ -24,7 +24,7 @@ inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "
 // How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
 // the Psych interface when their pictures are found, God's Hand's otherwise.
 enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
-inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"};
+inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"};
 
 // Showcase Mode (issues #69 and #85): the song plays itself for videos, each
 // preset with its own look - AMZ the notes alone; JS (V1) the hits and notes
@@ -113,10 +113,10 @@ struct Settings {
     int luaErrors = 0;
     int luaWarnings = 1;
     bool psychUi = true;       // "Psych Engine interface": songs' HUD from the Psych / JS Engine copy found (the default, issue #36)
-    bool psychMenus = true;    // its "Psych menus": the menus laid out as Psych's too
-    // The menus when they are not Psych's (issue #36): 0 PulseForge's style
-    // (with its menu music from a PulseForge copy), 1 God's Hand's own.
-    int menuStyle = 0;
+    // Its "Psych menus": the menus laid out as Psych's too. Off (the default
+    // from 2.8.0, issue #114): PulseForge's look, the engine's own now (with
+    // its menu music from a PulseForge copy or its GitHub page).
+    bool psychMenus = false;
     // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
     // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
     int notePreset = 0;
@@ -154,7 +154,7 @@ struct Settings {
     float healthBarAlpha = 1.0f;
     // Psych Engine's own options (Visuals and UI, Gameplay).
     bool hideHud = false;       // health bar, icons, score line and ratings hidden
-    bool watermark = true;      // "God's Hand (version)" in the bottom-left corner of songs
+    bool watermark = true;      // "Pulseforge Rewrite Engine v.(version) (system) Edition" in the bottom-left corner of songs
     bool menuBlur = false;      // the menus' background blurred
     bool autoChart = false;     // AUTOCHART on the main menu (issue #36: shown only when turned on)
     bool autoChartTrained = true;  // AutoChart charts with what it learned from the mods' charts (when it was trained)

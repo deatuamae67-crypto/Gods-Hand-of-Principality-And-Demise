@@ -1,6 +1,6 @@
 # HScript
 
-HScript is the part of Haxe that Psych Engine runs as scripts. God's Hand has its own HScript interpreter in C++, wired to the same scene the Lua API uses, so Lua and HScript see and change the same objects. See also: [Lua API](Lua-API.md), [Callbacks](Callbacks.md).
+HScript is the part of Haxe that Psych Engine runs as scripts. Pulseforge Rewrite has its own HScript interpreter in C++, wired to the same scene the Lua API uses, so Lua and HScript see and change the same objects. See also: [Lua API](Lua-API.md), [Callbacks](Callbacks.md).
 
 ## Where it runs
 
@@ -40,7 +40,7 @@ function onBeatHit() {
 - `import`, `using` and `package` lines are accepted and do nothing: every class below is already known.
 - `class`, `enum`, `abstract`, `typedef` and macros are not supported.
 
-A name that is not known (a class God's Hand does not have) is `null` instead of an error, so a script that uses one feature the game lacks still runs the rest.
+A name that is not known (a class Pulseforge Rewrite does not have) is `null` instead of an error, so a script that uses one feature the game lacks still runs the rest.
 
 ## What scripts can use
 

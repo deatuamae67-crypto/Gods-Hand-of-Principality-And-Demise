@@ -121,7 +121,7 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
         sh.st.version = rel.tag;
     }
     if (!v.ok || rel.draft || rel.prerelease || compareVersions(v, cur) <= 0) {
-        sh.set(Stage::UpToDate, "God's Hand is up to date (v" + current + ").");
+        sh.set(Stage::UpToDate, "Pulseforge Rewrite is up to date (v" + current + ").");
         return;
     }
     const Asset* a = rel.find(asset);
@@ -138,11 +138,11 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
             std::lock_guard<std::mutex> lk(sh.m);
             sh.st.url = a->url;
         }
-        sh.set(Stage::Ready, "God's Hand " + rel.tag + " is out: UPDATE on the main menu opens its download.", 1.0);
+        sh.set(Stage::Ready, "Pulseforge Rewrite " + rel.tag + " is out: UPDATE on the main menu opens its download.", 1.0);
         return;
     }
     if (pendingVersion(base) == rel.tag) {
-        sh.set(Stage::Ready, "God's Hand " + rel.tag + " is ready: it installs when the game starts again.", 1.0);
+        sh.set(Stage::Ready, "Pulseforge Rewrite " + rel.tag + " is ready: it installs when the game starts again.", 1.0);
         return;
     }
     const std::string dest = base + "update/" + a->name;
@@ -155,7 +155,7 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
             sh.partFile = dest + ".part";
             sh.expect = a->size;
         }
-        sh.set(Stage::Downloading, "Downloading God's Hand " + rel.tag + "...", 0.0);
+        sh.set(Stage::Downloading, "Downloading Pulseforge Rewrite " + rel.tag + "...", 0.0);
         if (!http.get(a->url, dest, err)) {
             sh.set(Stage::Failed, "The download of " + rel.tag + " failed (" + err + ").");
             return;
@@ -178,7 +178,7 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
         return;
     }
     fs::remove(toPath(dest), ec);  // unpacked: the zip is not needed any more
-    sh.set(Stage::Ready, "God's Hand " + rel.tag + " is ready: it installs when the game starts again (UPDATE on the main menu).", 1.0);
+    sh.set(Stage::Ready, "Pulseforge Rewrite " + rel.tag + " is ready: it installs when the game starts again (UPDATE on the main menu).", 1.0);
 }
 
 }  // namespace

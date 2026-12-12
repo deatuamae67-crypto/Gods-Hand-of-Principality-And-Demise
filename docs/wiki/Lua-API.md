@@ -1,6 +1,6 @@
 # Lua API
 
-Every function God's Hand gives Lua scripts (331), as Psych Engine names them, with what God's Hand adds.
+Every function Pulseforge Rewrite gives Lua scripts (331), as Psych Engine names them, with what Pulseforge Rewrite adds.
 Scripts go in a mod's `scripts/` (every song), `data/<song>/` (one song), `stages/<stage>.lua`, `custom_events/` and `custom_notetypes/`.
 See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md).
 
@@ -40,7 +40,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `setObjectOrder(tag, position)` | Its place in the drawing order (0 is the back). A sprite made but not added is added there, as in Psych. |
 | `setScrollFactor(tag, x, y)` | How much it moves with the camera (0: stays on screen, 1: with the world). |
 | `updateHitbox(tag)` | Recomputes its size and offset after a scale change. |
-| `updateHitboxFromGroup(group, index)` | Accepted for compatibility; does nothing in God's Hand. |
+| `updateHitboxFromGroup(group, index)` | Accepted for compatibility; does nothing in Pulseforge Rewrite. |
 
 ## Animations
 
@@ -130,19 +130,19 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 
 | Function | What it does |
 |---|---|
-| `addCamera(tag)` | Accepted for compatibility; does nothing in God's Hand: the game draws with its three cameras (game, hud, other). |
+| `addCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the game draws with its three cameras (game, hud, other). |
 | `addCameraFollowPoint(x, y)` | Moves that point. |
 | `addCameraScroll(x, y)` | Moves it. |
 | `cameraFade(camera, color, duration, forced)` | Fades it to a colour. |
 | `cameraFlash(camera, color, duration, forced)` | Flashes a colour over it. |
 | `cameraSetTarget(target)` | `'boyfriend'`, `'dad'` or `'gf'`: where the camera looks. |
 | `cameraShake(camera, intensity, duration)` | Shakes `'game'`, `'hud'` or `'other'`. |
-| `createCamera(tag)` | Accepted for compatibility; does nothing in God's Hand: the game draws with its three cameras (game, hud, other). |
+| `createCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the game draws with its three cameras (game, hud, other). |
 | `getCameraFollowX()` | Where the camera heads (X). |
 | `getCameraFollowY()` | Where the camera heads (Y). |
 | `getCameraScrollX()` | Its scroll (X). |
 | `getCameraScrollY()` | Its scroll (Y). |
-| `removeCamera(tag)` | Accepted for compatibility; does nothing in God's Hand. |
+| `removeCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite. |
 | `setCameraFollowPoint(x, y)` | Where the camera heads. |
 | `setCameraScroll(x, y)` | Where the camera is now. |
 | `windowShake()` | Vs Dek's window nudge: the view trembles a pixel instead (the window stays where the player put it). |
@@ -207,7 +207,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 
 | Function | What it does |
 |---|---|
-| `addPlaybackSpeed(amount)` | Accepted for compatibility; does nothing in God's Hand. |
+| `addPlaybackSpeed(amount)` | Accepted for compatibility; does nothing in Pulseforge Rewrite. |
 | `getPlaybackSpeed()` | Its speed. |
 | `getSoundPitch(tag)` | Its pitch. |
 | `getSoundTime(tag)` | Where it is (ms). |
@@ -218,10 +218,10 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `pauseSound(tag)` | Pauses it. |
 | `playMusic(sound, volume, loop)` | Music from `music/`. |
 | `playSound(sound, volume, tag)` | A sound from `sounds/`; with a tag it can be stopped and changed; onSoundFinished(tag). |
-| `precacheMusic(music)` | Accepted for compatibility; does nothing in God's Hand: music loads when first played. |
-| `precacheSound(sound)` | Accepted for compatibility; does nothing in God's Hand: sounds load when first played, fast enough not to hitch. |
+| `precacheMusic(music)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: music loads when first played. |
+| `precacheSound(sound)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: sounds load when first played, fast enough not to hitch. |
 | `resumeSound(tag)` | Plays on. |
-| `setPlaybackSpeed(rate)` | Accepted for compatibility; does nothing in God's Hand: the speed is chosen in Freeplay (getPlaybackSpeed reads it). |
+| `setPlaybackSpeed(rate)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the speed is chosen in Freeplay (getPlaybackSpeed reads it). |
 | `setSoundPitch(tag, pitch)` | Its pitch. |
 | `setSoundTime(tag, ms)` | Jumps. |
 | `setSoundVolume(tag, volume)` | Its volume. |
@@ -239,7 +239,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `addHealth(value)` | Adds to it. |
 | `addHits(value)` | Adds to them. |
 | `addMisses(value)` | Adds to them. |
-| `addNPS(value)` | Accepted for compatibility; does nothing in God's Hand: the game counts the notes per second itself. |
+| `addNPS(value)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the game counts the notes per second itself. |
 | `addScore(value)` | Adds to it. |
 | `changeCharacter(type, name)` | Swaps a character. |
 | `changeMania(keys)` | Kade extra keys: the song already plays with all its keys, so it only warns once. |
@@ -281,7 +281,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `anyGamepadJustPressed(button)` | Any gamepad. |
 | `anyGamepadPressed(button)` | Any gamepad. |
 | `anyGamepadReleased(button)` | Any gamepad. |
-| `changeCursor(image)` | Accepted for compatibility; does nothing in God's Hand: the system cursor stays. |
+| `changeCursor(image)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the system cursor stays. |
 | `gamepadAnalogX(id, leftStick)` | A stick (X), -1 to 1: the left one unless leftStick is false. |
 | `gamepadAnalogY(id, leftStick)` | A stick (Y), -1 to 1. |
 | `gamepadJustPressed(id, button)` | A gamepad button. |
@@ -366,7 +366,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `stringStartsWith(text, start)` | Whether it starts with. |
 | `stringTrim(text)` | Without spaces at the ends. |
 
-## The system (God's Hand)
+## The system (Pulseforge Rewrite)
 
 What the game and the machine are doing, for scripts that show it (as some engines' FPS counters do). Each gives -1 when the system does not say.
 
@@ -382,7 +382,7 @@ What the game and the machine are doing, for scripts that show it (as some engin
 
 | Function | What it does |
 |---|---|
-| `changeDiscordClientID(id)` | Accepted; God's Hand keeps its own Discord application (Options → Discord status). |
+| `changeDiscordClientID(id)` | Accepted; Pulseforge Rewrite keeps its own Discord application (Options → Discord status). |
 | `changeDiscordPresence(details, state)` | The Discord status's two lines while the song plays, in place of the song, score and misses (Options → Discord status). |
 | `changePresence(details, state)` | As `changeDiscordPresence`. |
 | `getActorAlpha(actor)` | Kade. |

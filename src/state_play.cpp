@@ -3034,20 +3034,7 @@ void PlayState::drawPause() {
         drawPsychPause();
         return;
     }
-    if (pf::on()) {
-        drawForgePause();
-        return;
-    }
-    DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{6, 4, 12, 190});
-    gfx::glowText(FontId::Title, "PAUSED", gfx::W / 2, 140, 80, kGold, Color{255, 170, 60, 255});
-    gfx::text(FontId::Ui, chart_.title + "  -  " + req_.diff, gfx::W / 2, 250, 30, kIvory, Align::Center, 1.5f);
-    const std::vector<std::string> items = pauseItems(false);
-    const float gap = items.size() > 4 ? 58.0f : 70.0f;
-    for (int i = 0; i < int(items.size()); ++i) {
-        const bool on = i == pauseSel_;
-        gfx::text(FontId::Title, items[size_t(i)], gfx::W / 2, 330.0f + i * gap, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
-                  Align::Center, 2.0f);
-    }
+    drawForgePause();  // the engine's own look (issue #114)
 }
 
 // PulseForge's pause: the song dimmed under its indigo, a panel with the
@@ -3192,8 +3179,9 @@ void PlayState::presence(discord::Activity& a) const {
 void PlayState::drawWatermark() {
     const Settings& s = app().settings;
     if (!s.watermark || s.hideHud || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
-    // As the issue asked: "Gods Hand engine v.(version) (platform) edition".
-    static const std::string plain = std::string("God's Hand Engine v." GH_VERSION " ") + platform::kName + " Edition";
+    // As the issue asked: "Gods Hand engine v.(version) (platform) edition", under
+    // the engine's new name (issue #114).
+    static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_VERSION " ") + platform::kName + " Edition";
     const std::string text = s.wrMode ? plain + "  |  WR mode" : plain;
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);

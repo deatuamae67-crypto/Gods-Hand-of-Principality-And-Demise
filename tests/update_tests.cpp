@@ -180,7 +180,7 @@ void testStageAndApply() {
     UCHECK(get(game / "mods" / "mine" / "song.json") == "the player's mod" && get(game / "settings.cfg") == "volume=1");
     UCHECK(!fs::exists(game / "lib") && !fs::exists(game / "include") && !fs::exists(root / "evil.txt"));
     UCHECK(!fs::exists(game / "update" / "ready.txt") && !fs::exists(game / "update" / "staging"));
-    UCHECK(update::takeAppliedNote(base) == "Updated to God's Hand v9.9.9." && update::takeAppliedNote(base).empty());
+    UCHECK(update::takeAppliedNote(base) == "Updated to Pulseforge Rewrite v9.9.9." && update::takeAppliedNote(base).empty());
     UCHECK(update::pendingVersion(base).empty() && !update::applyPending(base).done);  // once only
     // The replaced files went to .old; they go once nothing uses them.
     update::removeOldFiles(base);

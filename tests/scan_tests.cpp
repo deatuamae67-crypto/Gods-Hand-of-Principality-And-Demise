@@ -2641,7 +2641,7 @@ void testPulseForgeStyle() {
     // with the game's sources, when raylib is built).
     {
         Settings s;
-        s.menuStyle = 1;
+        s.psychMenus = true;  // chosen again after 2.8.0 (issue #114): kept
         s.pulseForgeFolder = "/somewhere/PulseForge";
         s.notePreset = 2;  // Quant-Based (issue #50)
         s.ezSpam = true;   // issue #65
@@ -2663,7 +2663,7 @@ void testPulseForgeStyle() {
         s.renderBitrate = 0;  // issue #94: lossless
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
-        SCHECK(r.load(str(base / "settings.cfg")) && r.menuStyle == 1 && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
+        SCHECK(r.load(str(base / "settings.cfg")) && r.psychMenus && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
         SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
         SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
         SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
@@ -2677,7 +2677,12 @@ void testPulseForgeStyle() {
         SCHECK(Count(uint64_t(4340992)).shown(80, '.') == "4.340.992" && Count(uint64_t(0)).shown(80, '.') == "0");
         SCHECK(Count(uint64_t(999)).shown(80, '.') == "999" && Count(uint64_t(1000)).shown(80, '.') == "1.000");
         SCHECK((Count(uint64_t(4341004)) + Count(uint64_t(4282588))).shown(80, '.') == "8.623.592");
-        SCHECK(Settings().menuStyle == 0);  // PulseForge's style by default, when the menus are not Psych's
+        SCHECK(!Settings().psychMenus && Settings().psychUi);  // PulseForge's look by default (issue #114)
+        {   // Settings from before 2.8.0: PulseForge's look, once
+            std::ofstream(str(base / "old.cfg")) << "psychUi=1\npsychMenus=1\neditorTheme=0\n";
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && !o.psychMenus && o.psychUi && o.editorTheme == 4);
+        }
         SCHECK(!r.pulseForgeDownload && Settings().pulseForgeDownload);
         SCHECK(!r.playerStrums && !r.botStrums && r.sustainAnim == 1);
         SCHECK(Settings().playerStrums && Settings().botStrums && Settings().sustainAnim == 0);
