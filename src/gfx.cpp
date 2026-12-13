@@ -206,6 +206,7 @@ void shutdown() {
 static int g_targetW = 0, g_targetH = 0;
 static float g_viewW = W;
 static RenderTexture2D g_frameRt{};  // rendering mode: frames drawn here
+static RenderTexture2D g_windowRt{};  // Options > Colorblind filter: the window's picture, drawn here first
 void setRenderTargetSize(int w, int h) {
     g_targetW = w > 0 ? w : (g_frameRt.id ? g_frameRt.texture.width : 0);
     g_targetH = h > 0 ? h : (g_frameRt.id ? g_frameRt.texture.height : 0);
@@ -221,6 +222,12 @@ void endFrameTarget() {
     EndTextureMode();
     g_frameRt = {};
     setRenderTargetSize(0, 0);
+    if (g_windowRt.id) BeginTextureMode(g_windowRt);
+}
+
+void resumeTarget() {
+    if (g_frameRt.id) BeginTextureMode(g_frameRt);
+    else if (g_windowRt.id) BeginTextureMode(g_windowRt);
 }
 
 bool frameTargetActive() { return g_frameRt.id != 0; }
@@ -246,11 +253,12 @@ void blendFrame(const RenderTexture2D& into, const RenderTexture2D& from, float 
     DrawTextureRec(t, {0, 0, float(t.width), -float(t.height)}, {0, 0}, Fade(WHITE, std::clamp(a, 0.0f, 1.0f)));
     EndTextureMode();
     makeOpaque(into);  // blending lowered its alpha (a^2 + (1 - a)): back to 1
+    resumeTarget();
 }
 
 void endTexture() {
     EndTextureMode();
-    if (g_frameRt.id) BeginTextureMode(g_frameRt);  // back to the frame being rendered
+    resumeTarget();  // back to the frame being rendered, or the window's picture
 }
 
 Shader loadFragmentShader(const char* body) {
@@ -338,6 +346,73 @@ void drawBlurred(const std::function<void()>& scene, float spread) {
     }
     BeginMode2D(screenCamera());
     DrawTexturePro(rt[0].texture, {0, 0, float(w), -float(h)}, {0, 0, W, H}, {0, 0}, 0, WHITE);
+}
+
+namespace {
+// Options > Colorblind filter: one 3x3 matrix on each pixel, in linear light
+// as the matrices are made for (squared: near enough sRGB's curve, and much
+// lighter than pow where OpenGL runs on the processor).
+const char* kColorMatrixBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec3 row0;
+uniform vec3 row1;
+uniform vec3 row2;
+void main() {
+    vec3 c = GH_TEX(texture0, fragTexCoord).rgb;
+    c *= c;
+    c = clamp(vec3(dot(row0, c), dot(row1, c), dot(row2, c)), 0.0, 1.0);
+    GH_FRAG = vec4(sqrt(c), 1.0);
+}
+)GLSL";
+Shader g_matrixShader{};
+int g_matrixRows[3] = {-1, -1, -1};
+}  // namespace
+
+bool colorMatrixReady() {
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        g_matrixShader = loadFragmentShader(kColorMatrixBody);
+        if (g_matrixShader.id)
+            for (int i = 0; i < 3; ++i) g_matrixRows[i] = GetShaderLocation(g_matrixShader, TextFormat("row%d", i));
+    }
+    return g_matrixShader.id != 0;
+}
+
+void beginWindowTarget(const RenderTexture2D& rt) {
+    g_windowRt = rt;
+    BeginTextureMode(rt);
+}
+
+void endWindowTarget(const float m[9]) {
+    const RenderTexture2D rt = g_windowRt;
+    if (!rt.id) return;
+    EndTextureMode();
+    g_windowRt = {};
+    const Texture2D& t = rt.texture;
+    const Rectangle from{0, 0, float(t.width), -float(t.height)};
+    const Rectangle to{0, 0, float(GetScreenWidth()), float(GetScreenHeight())};
+    const bool shader = colorMatrixReady();
+    if (shader) {
+        BeginShaderMode(g_matrixShader);
+        for (int i = 0; i < 3; ++i) SetShaderValue(g_matrixShader, g_matrixRows[i], m + i * 3, SHADER_UNIFORM_VEC3);
+    }
+    DrawTexturePro(t, from, to, {0, 0}, 0, WHITE);
+    if (shader) EndShaderMode();
+}
+
+Image loadScreenImage() {
+    if (!g_windowRt.id || g_frameRt.id) return LoadImageFromScreen();
+    // The window's picture is bound: read it, at its own size.
+    rlDrawRenderBatchActive();
+    const int w = g_windowRt.texture.width, h = g_windowRt.texture.height;
+    Image img{rlReadScreenPixels(w, h), w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    const Vector2 dpi = GetWindowScaleDPI();
+    const int sw = int(GetScreenWidth() * dpi.x), sh = int(GetScreenHeight() * dpi.y);
+    if (img.data && sw > 0 && sh > 0 && (sw != w || sh != h)) ImageResize(&img, sw, sh);
+    return img;
 }
 
 int targetWidth() { return g_targetW > 0 ? g_targetW : GetScreenWidth(); }

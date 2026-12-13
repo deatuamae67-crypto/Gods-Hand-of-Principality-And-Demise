@@ -156,6 +156,12 @@ public:
             {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
              "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
+            {Row::Choice, "Colorblind filter", "For colour blindness: the whole screen's colours shifted so those you mix up "
+             "can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for "
+             "Tritanopia (blue-blind). Videos Render Mode records keep their own colours.", nullptr, nullptr, 0, 0, 0,
+             &s.colorblind, {0, 1, 2, 3}, {"Off", "Protanopia", "Deuteranopia", "Tritanopia"}},
+            {Row::Bool, "  Simulate it", "With a Colorblind filter: the screen as a player with that colour blindness sees "
+             "it, instead of corrected - to check a mod's colours.", &s.colorblindSimulate},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
              "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",

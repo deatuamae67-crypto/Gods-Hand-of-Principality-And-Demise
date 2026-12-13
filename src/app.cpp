@@ -24,6 +24,7 @@
 #include <typeinfo>
 
 #include "chart_stream.hpp"
+#include "colorblind.hpp"
 #include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
@@ -757,6 +758,7 @@ int App::run(int argc, char** argv) {
     sfxShutdown();
     if (mbFrame_.id) UnloadRenderTexture(mbFrame_);
     if (mbAccum_.id) UnloadRenderTexture(mbAccum_);
+    if (cbFrame_.id) UnloadRenderTexture(cbFrame_);
     gfx::shutdown();
     CloseAudioDevice();
     CloseWindow();
@@ -865,7 +867,12 @@ void App::frame() {
                           blurTargets(GetScreenWidth(), GetScreenHeight());
     if (!blurLive) mbPrimed_ = false;
     if (subs == 1) subframe_ = 0;
+    // Options > Colorblind filter: the window's picture drawn aside, then put
+    // in the window through it (what Render Mode records keeps its colours).
+    const bool filterLive = settings.colorblind > 0 && gfx::colorMatrixReady() &&
+                            colorblindTarget(GetScreenWidth(), GetScreenHeight());
     BeginDrawing();
+    if (filterLive) gfx::beginWindowTarget(cbFrame_);
     ClearBackground(BLACK);
     if (rendering) {
         gfx::beginFrameTarget(renderer.target());
@@ -920,6 +927,7 @@ void App::frame() {
         } else {
             renderer.addAudio(renderAudio_.data(), unsigned(renderAudio_.size() / 2));
         }
+        gfx::resumeTarget();  // reading the frame back can leave another framebuffer bound
         if (renderer.active()) {
             const Texture2D& tex = renderer.target().texture;
             const float sw = float(GetScreenWidth()), sh = float(GetScreenHeight());
@@ -945,6 +953,7 @@ void App::frame() {
     gfx::drawLetterbox();
     drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
     if (touchMode) touch.draw();
+    if (filterLive) gfx::endWindowTarget(colorblind::screenMatrix(settings.colorblind, settings.colorblindSimulate).data());
     EndDrawing();
 
     if (autoRun.enabled) {
@@ -1294,6 +1303,14 @@ bool App::blurTargets(int w, int h) {
     mbPrimed_ = false;
     subframe_ = 0;
     return mbFrame_.id && mbAccum_.id;
+}
+
+bool App::colorblindTarget(int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    if (cbFrame_.id && cbFrame_.texture.width == w && cbFrame_.texture.height == h) return true;
+    if (cbFrame_.id) UnloadRenderTexture(cbFrame_);
+    cbFrame_ = LoadRenderTexture(w, h);
+    return cbFrame_.id != 0;
 }
 
 // --press: one key at a time, held for a frame.

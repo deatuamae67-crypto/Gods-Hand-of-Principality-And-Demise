@@ -33,6 +33,7 @@
 #include "json.hpp"
 #include "keys.hpp"
 #include "note_colors.hpp"
+#include "colorblind.hpp"
 #include "session.hpp"
 #include "spectrum.hpp"
 #include "miniz.h"
@@ -729,6 +730,47 @@ static void testNoteColors() {
     CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
 }
 
+// Issue #104: Options > Colorblind filter - Machado's simulation and the
+// daltonization made from it, on linear RGB.
+static void testColorblind() {
+    namespace cb = colorblind;
+    using Rgb = std::array<float, 3>;
+    auto apply = [](const cb::Matrix& m, Rgb c) {
+        Rgb o{};
+        for (int r = 0; r < 3; ++r) o[r] = std::clamp(m[r * 3] * c[0] + m[r * 3 + 1] * c[1] + m[r * 3 + 2] * c[2], 0.0f, 1.0f);
+        return o;
+    };
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    // Off, or a kind there is not: the colours as they are, either way.
+    CHECK(cb::correction(cb::kOff) == cb::kIdentity && cb::simulation(cb::kOff) == cb::kIdentity);
+    CHECK(cb::screenMatrix(cb::kOff, true) == cb::kIdentity && cb::correction(4) == cb::kIdentity && cb::simulation(-1) == cb::kIdentity);
+    for (int k = cb::kProtanopia; k < cb::kKindCount; ++k) {
+        const Rgb gs = apply(cb::simulation(k), {0.5f, 0.5f, 0.5f}), gc = apply(cb::correction(k), {0.5f, 0.5f, 0.5f});
+        CHECK(near(gs[0], 0.5f) && near(gs[1], 0.5f) && near(gs[2], 0.5f));  // greys stay grey
+        CHECK(near(gc[0], 0.5f) && near(gc[1], 0.5f) && near(gc[2], 0.5f));
+        CHECK(cb::screenMatrix(k, true) == cb::simulation(k) && cb::screenMatrix(k, false) == cb::correction(k));
+    }
+    // c + E(c - Sc): red-blind and green-blind keep red as it is and move
+    // what they miss into green and blue; blue-blind keeps blue.
+    const cb::Matrix p = cb::correction(cb::kProtanopia), d = cb::correction(cb::kDeuteranopia), t = cb::correction(cb::kTritanopia);
+    CHECK(near(p[0], 1) && near(p[1], 0) && near(p[2], 0) && near(p[3], 0.478897f) && near(p[4], 0.476911f) && near(p[8], 1.09141f));
+    CHECK(near(d[0], 1) && near(d[3], 0.16279f) && near(d[4], 0.725047f) && near(d[6], 0.454695f) && near(d[7], -0.645392f));
+    CHECK(near(t[0], 0.741159f) && near(t[1], -0.407208f) && near(t[2], 0.666049f) && near(t[6], 0) && near(t[8], 1));
+    // What it is for: red and green, which a green-blind player sees as one
+    // yellow, get apart on the blue-yellow axis they do see...
+    auto blueShare = [](Rgb c) { return c[2] / (c[0] + c[1] + c[2]); };
+    const cb::Matrix sd = cb::simulation(cb::kDeuteranopia);
+    const float before = std::fabs(blueShare(apply(sd, {1, 0, 0})) - blueShare(apply(sd, {0, 1, 0})));
+    const float after = std::fabs(blueShare(apply(sd, apply(d, {1, 0, 0}))) - blueShare(apply(sd, apply(d, {0, 1, 0}))));
+    CHECK(before < 0.05f && after > 0.3f);
+    // ...and blue and green, alike to a blue-blind player, on red-green.
+    auto redShare = [](Rgb c) { return c[0] / (c[0] + c[1] + c[2]); };
+    const cb::Matrix st = cb::simulation(cb::kTritanopia);
+    const float tb = std::fabs(redShare(apply(st, {0, 0, 1})) - redShare(apply(st, {0, 1, 0})));
+    const float ta = std::fabs(redShare(apply(st, apply(t, {0, 0, 1}))) - redShare(apply(st, apply(t, {0, 1, 0}))));
+    CHECK(tb < 0.01f && ta > 0.3f);
+}
+
 // Note counts of any size (issue #36): exact, with no top, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
@@ -1333,6 +1375,7 @@ int main(int argc, char** argv) {
     testVSlice();
     testCounts();
     testNoteColors();
+    testColorblind();
     testDiscord();
     testSession();
     runPsychTests();

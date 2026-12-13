@@ -882,3 +882,10 @@ render time	Renderzeit
  (%s left)	 (noch %s)
 RENDER TIME	RENDERZEIT
 %s of video, %.2fx real time	%s Video, %.2fx Echtzeit
+Colorblind filter	Farbenblind-Filter
+For colour blindness: the whole screen's colours shifted so those you mix up can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for Tritanopia (blue-blind). Videos Render Mode records keep their own colours.	Für Farbenblindheit: die Farben des ganzen Bildschirms so verschoben, dass verwechselte Farben unterscheidbar werden - Rot und Grün bei Protanopie (rotblind) und Deuteranopie (grünblind), Blau und Gelb bei Tritanopie (blaublind). Videos, die der Aufnahmemodus aufnimmt, behalten ihre eigenen Farben.
+Protanopia	Protanopie
+Deuteranopia	Deuteranopie
+Tritanopia	Tritanopie
+  Simulate it	  Simulieren
+With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Mit einem Farbenblind-Filter: der Bildschirm so, wie ein Spieler mit dieser Farbenblindheit ihn sieht, statt korrigiert - um die Farben eines Mods zu prüfen.

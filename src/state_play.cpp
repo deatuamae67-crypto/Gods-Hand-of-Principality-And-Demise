@@ -489,7 +489,7 @@ void PlayState::draw() {
     }
     if (phase_ == Phase::Paused && !rendering_ && !shotFits) {  // the first paused frame (or a new window size)
         freePauseShot();
-        Image shot = LoadImageFromScreen();
+        Image shot = gfx::loadScreenImage();
         if (shot.data) pauseShot_ = LoadTextureFromImage(shot);
         UnloadImage(shot);
     }

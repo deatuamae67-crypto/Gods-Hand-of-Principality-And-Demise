@@ -888,3 +888,10 @@ render time	tiempo de render
  (%s left)	 (faltan %s)
 RENDER TIME	TIEMPO DE RENDER
 %s of video, %.2fx real time	%s de vídeo, %.2fx tiempo real
+Colorblind filter	Filtro para daltonismo
+For colour blindness: the whole screen's colours shifted so those you mix up can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for Tritanopia (blue-blind). Videos Render Mode records keep their own colours.	Para el daltonismo: los colores de toda la pantalla desplazados para que los que se confunden se distingan - rojo y verde en la protanopia (sin rojo) y la deuteranopia (sin verde), azul y amarillo en la tritanopia (sin azul). Los vídeos que graba el modo de grabación conservan sus propios colores.
+Protanopia	Protanopia
+Deuteranopia	Deuteranopia
+Tritanopia	Tritanopia
+  Simulate it	  Simular
+With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Con un filtro para daltonismo: la pantalla como la ve un jugador con ese daltonismo, en lugar de corregida - para comprobar los colores de un mod.

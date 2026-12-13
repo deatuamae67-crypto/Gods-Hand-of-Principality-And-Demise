@@ -257,6 +257,11 @@ struct Settings {
     // in the cell clicked, a click on a note deletes it - or 1 lines (notes on
     // the snap lines, as God's Hand's editor was before 2.8.0).
     int editorGrid = 0;
+    // Options > Colorblind filter (colorblind::Kind: 0 off, 1 protanopia, 2
+    // deuteranopia, 3 tritanopia): the screen's colours corrected for it, or
+    // (colorblindSimulate) shown as a player with it sees them.
+    int colorblind = 0;
+    bool colorblindSimulate = false;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -269,6 +274,8 @@ struct Settings {
         f("comboComma", comboComma, 0, 1);
         f("editorGrid", editorGrid, 0, 1);
         f("charsAndBg", charsAndBg);
+        f("colorblind", colorblind, 0, 3);
+        f("colorblindSimulate", colorblindSimulate);
     }
 
     Settings();

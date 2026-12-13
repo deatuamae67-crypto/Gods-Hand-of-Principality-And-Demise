@@ -306,6 +306,10 @@ private:
     int renderSubframes() const;
     bool blurTargets(int w, int h);
     RenderTexture2D mbFrame_{}, mbAccum_{};
+    // Options > Colorblind filter: the window's picture, drawn here and shown
+    // through the filter (made again when the window's size changes).
+    bool colorblindTarget(int w, int h);
+    RenderTexture2D cbFrame_{};
     bool mbPrimed_ = false;
     int subframe_ = 0;
     bool packNoticePending_ = false;  // the check at start: what it finds is said once
