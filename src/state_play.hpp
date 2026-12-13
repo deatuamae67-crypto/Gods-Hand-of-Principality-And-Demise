@@ -383,6 +383,7 @@ private:
     // (kShowcase...) and its green screen.
     int showcase_ = 0;
     bool greenScreen_ = false;
+    bool bgHidden_ = false;  // no stage, characters or background video: the green screen, or Options > Characters and BG off
     static constexpr Color kShowcaseGreen{0, 128, 0, 255};  // FlxColor.GREEN
     bool showcaseHides(const char* name) const;  // a HUD object the preset hides
     std::string showcaseBotText() const;         // JS (V1): the hits and notes per second where BOTPLAY goes

@@ -861,3 +861,5 @@ twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FL
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust : le COMPTER de SNIFF compte les notes d'un projet FL Studio comme FL Studio joue sa playlist, comme lui
  Past a billion notes: each stack saved once.	 Plus d'un milliard de notes : chaque pile enregistrée une fois.
 No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Pas encore de chart (AutoChart est fermé pour l'instant) : appuie sur 7 pour le faire dans l'éditeur de charts
+Characters and BG	Personnages et décor
+OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	DÉSACTIVÉ : les chansons ne dessinent ni la scène, ni les personnages, ni la vidéo de fond - les notes et le HUD sur du noir, comme le Characters and BG de JS Engine (plus léger sur les machines lentes ; les scripts tournent toujours).

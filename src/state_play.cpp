@@ -293,7 +293,7 @@ void PlayState::update(double dt) {
     if (req_.preview && previewMs_ - songMs_ > 1500.0) session_.skipTo(previewMs_);
     const double songOff = chart_.songOffsetMs;
     songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
-    if (bgVideo_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);
+    if (bgVideo_ && !bgHidden_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);  // not decoded when not shown
     if (rendering_) {
         const int at = int(std::max(0.0, songMs_) / 1000.0), len = int(std::max(songEndMs(), chart_.lengthMs) / 1000.0);
         a.renderLabel = TextFormat("%d:%02d / %d:%02d", at / 60, at % 60, len / 60, len % 60);
@@ -450,9 +450,9 @@ void PlayState::draw() {
             gfx::setViewWidth(gfx::W);
         }
     } else {
-        if (greenScreen_) {  // Showcase Mode's green screen: no stage, no characters (issue #69)
+        if (bgHidden_) {  // Showcase Mode's green screen (issue #69), or Characters and BG off: no stage, no characters
             gfx::beginCanvas();
-            DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
             gfx::endCanvas();
         } else if (bgVideo_) {  // the song's video in place of the stage and the characters
             gfx::beginCanvas();
@@ -470,7 +470,7 @@ void PlayState::draw() {
         }
 
         gfx::beginCanvas();
-        if (!bgVideo_ && !greenScreen_) stage_.drawOverlay();
+        if (!bgVideo_ && !bgHidden_) stage_.drawOverlay();
         if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
         gfx::endCanvas();
 
@@ -565,6 +565,7 @@ void PlayState::setup() {
     // (a replay keeps its own presses); not in the chart editor's preview.
     showcase_ = req_.preview ? 0 : a.settings.showcase;
     greenScreen_ = showcase_ != kShowcaseOff && a.settings.showcaseGreen;
+    bgHidden_ = greenScreen_ || !a.settings.charsAndBg;
     if (showcase_ != kShowcaseOff) cfg_.botplay = true;
     if (replaying_) {
         cfg_.botplay = false;

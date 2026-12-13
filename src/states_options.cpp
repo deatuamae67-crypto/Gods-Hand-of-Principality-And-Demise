@@ -153,6 +153,8 @@ public:
             {Row::Bool, "FPS: CPU, GPU and RAM", "How much of the processor the game uses, how busy the graphics card is and its memory, and the system's memory in use.", &s.fpsUsage},
             {Row::Bool, "FPS: hardware", "The processor, graphics card, OpenGL version and system the game runs on.", &s.fpsHardware},
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
+            {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
+             "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "

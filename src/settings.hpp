@@ -95,6 +95,10 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
+    // characters and no background video - the notes and the HUD over black
+    // (Showcase's green screen keeps its green).
+    bool charsAndBg = true;
     // JS Engine's afterimages of the singers (issue #74). Double Note Ghosts
     // (VS Impostor's, in JS Engine until 2024): a singer hitting two or more
     // notes at once takes the first one's pose while a copy of it, in its
@@ -264,6 +268,7 @@ struct Settings {
         f("countFromThousand", countFromThousand);
         f("comboComma", comboComma, 0, 1);
         f("editorGrid", editorGrid, 0, 1);
+        f("charsAndBg", charsAndBg);
     }
 
     Settings();

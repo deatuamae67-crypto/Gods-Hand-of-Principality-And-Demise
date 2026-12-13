@@ -886,7 +886,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
 
 bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim) {
     const Settings& s = app().settings;
-    if (!s.doubleGhost || ch.builtin || !ch.graphic || greenScreen_ || ghostChecks_[side] >= 4) return false;
+    if (!s.doubleGhost || ch.builtin || !ch.graphic || bgHidden_ || ghostChecks_[side] >= 4) return false;
     ++ghostChecks_[side];
     // JS Engine's rows: a 48th of a beat (Conductor.secsToRow); a chord is
     // two notes or more of the side in one (a stack counts each of its notes).
@@ -930,7 +930,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
 
 void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
     const Settings& s = app().settings;
-    if (s.crossFadeMode == kCrossFadeOff || greenScreen_) return;
+    if (s.crossFadeMode == kCrossFadeOff || bgHidden_) return;
     const bool typeBf = noteType && int(noteType) == crossFadeTypes_[0], typeGf = noteType && int(noteType) == crossFadeTypes_[1];
     bool section = false;
     if (!crossFadeSections_.empty()) {
@@ -1912,7 +1912,7 @@ void PlayState::psychDraw() {
     scene::Scene& sc = *scene_;
     const double now = a.now;
     gfx::beginCanvas();
-    if (backdrop_ && !greenScreen_) {
+    if (backdrop_ && !bgHidden_) {
         gfx::endCanvas();
         gfx::beginCanvas(0.94f, {640, 370});
         stage_.drawBack(now);
@@ -1991,7 +1991,8 @@ void PlayState::psychDraw() {
     // stage, no characters.
     // Showcase Mode's green screen (issue #69): neither (JS Engine's
     // Characters and BG off, with its chroma screen).
-    if (greenScreen_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
+    // Options > Characters and BG off (JS Engine's): black.
+    if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
     else if (bgVideo_) drawBackgroundVideo();
     else pass(scene::Cam::Game, sc.camGame, false);
     if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
@@ -2408,7 +2409,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     // Showcase Mode (issue #69): JS Engine's flags for it, and its rendering mode.
     if (c == "ClientPrefs.showcaseMode") return flag(showcase_ != kShowcaseOff);
     if (c == "ClientPrefs.showcaseST") { out = std::string(showcase_ == kShowcaseAmz ? "AMZ" : "JS"); return true; }
-    if (c == "ClientPrefs.charsAndBG") return flag(!greenScreen_);
+    if (c == "ClientPrefs.charsAndBG") return flag(!bgHidden_);
     if (c == "ClientPrefs.ffmpegMode") return flag(rendering_);
     if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
     // The player's own options, by Psych's names (ClientPrefs / ClientPrefs.data).

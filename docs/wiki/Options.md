@@ -65,6 +65,7 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | FPS: CPU, GPU and RAM | How much of the processor the game uses, how busy the graphics card is and its memory, and the system's memory in use. | on / off |
 | FPS: hardware | The processor, graphics card, OpenGL version and system the game runs on. | on / off |
 | Low detail | Fewer particles and effects for slower machines. | on / off |
+| Characters and BG | OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run). Scripts reading `ClientPrefs.charsAndBG` see it. | on / off |
 | Flashing lights | Screen flashes on some beats. | on / off |
 | Camera zoom on beat | Only the beat bops: zoom events from charts and scripts always work. | on / off |
 | Double note ghosts | When a singer hits two notes or more at once (a chord: the notes on one 1/48-beat row), it takes the first note's pose once per row while a copy of it, tinted in its health bar colour lightened by 50 per channel, sings the other note and fades from 80 % to nothing in 0.75 s - JS Engine's Double Note Ghosts (from VS Impostor). The player's ghost follows each note of the chord, the opponent's the first one; one ghost per singer, never more than 4 a frame per side. Not on the green screen. | on / off (default) |
