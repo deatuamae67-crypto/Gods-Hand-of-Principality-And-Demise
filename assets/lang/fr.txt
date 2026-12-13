@@ -90,7 +90,7 @@ Notes hit so far, under the score: your side only, or both sides added up.	Les n
 Your side	Ton côté
 Both sides	Les deux côtés
   Rendered notes	  Notes à l'écran
-With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.	Avec le compteur de notes, comme H-Slice et JS Engine l'affichent : À l'écran/Sautées - les notes qui arrivent à l'écran, les notes touchées sans être dessinées (celles d'un chart de spam) et le maximum de chacune, chaque note d'une pile fois le multiplicateur de notes.
+The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's).	Les notes qui arrivent à l'écran, chaque note d'une pile fois le multiplicateur de notes, comme H-Slice et JS Engine les comptent. Compteur de notes : maintenant/maximum, dans le compteur de notes. À l'écran/Max : la même chose sur une ligne à part au-dessus de la barre de vie (comme JS Engine). À l'écran/Sautées : là, avec les notes touchées sans être dessinées (celles d'un chart de spam) et le maximum de chacune (comme H-Slice).
 Psych Engine interface	Interface de Psych Engine
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Les notes, évaluations, barres de vie et de temps, polices, menu de pause et sons de Psych, depuis ta propre copie.
   Psych menus	  Menus de Psych
@@ -367,8 +367,11 @@ background video does not play: 	la vidéo de fond ne se lit pas :
 Score: 	Score : 
  | Misses: 	 | Ratés : 
  | Rating: 	 | Évaluation : 
-   |   Rendered/Skipped: 	   |   À l'écran/Sautées : 
+   |   Rendered 	   |   À l'écran 
+Rendered Notes: 	Notes à l'écran : 
 Rendered/Skipped: 	À l'écran/Sautées : 
+Rendered/Max	À l'écran/Max
+Rendered/Skipped	À l'écran/Sautées
    |   PRACTICE MODE	   |   MODE ENTRAÎNEMENT
    |   Misses 	   |   Ratés 
 PRACTICE MODE	MODE ENTRAÎNEMENT

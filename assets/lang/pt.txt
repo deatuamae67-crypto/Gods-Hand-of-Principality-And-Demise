@@ -88,7 +88,7 @@ Notes hit so far, under the score: your side only, or both sides added up.	Notas
 Your side	O teu lado
 Both sides	Os dois lados
   Rendered notes	  Notas no ecrã
-With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.	Com o contador de notas, como a H-Slice e a JS Engine mostram: No ecrã/Saltadas - as notas a caminho do ecrã, as notas acertadas sem serem desenhadas (as de um chart de spam) e o máximo de cada, cada nota de uma pilha vezes o multiplicador de notas.
+The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's).	As notas a caminho do ecrã, cada nota de uma pilha vezes o multiplicador de notas, como a H-Slice e a JS Engine as contam. Contador de notas: agora/máximo, no contador de notas. No ecrã/Máx.: o mesmo numa linha própria por cima da barra de vida (como a JS Engine). No ecrã/Saltadas: aí, com as notas acertadas sem serem desenhadas (as de um chart de spam) e o máximo de cada (como a H-Slice).
 Psych Engine interface	Interface da Psych Engine
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	As notas, avaliações, barras de vida e de tempo, letras, menu de pausa e sons da Psych, da tua própria cópia.
   Psych menus	  Menus da Psych
@@ -369,8 +369,11 @@ Score: 	Pontuação:
  | Misses: 	 | Falhas: 
  | Rating: 	 | Avaliação: 
 Notes 	Notas 
-   |   Rendered/Skipped: 	   |   No ecrã/Saltadas: 
+   |   Rendered 	   |   No ecrã 
+Rendered Notes: 	Notas no ecrã: 
 Rendered/Skipped: 	No ecrã/Saltadas: 
+Rendered/Max	No ecrã/Máx.
+Rendered/Skipped	No ecrã/Saltadas
    |   PRACTICE MODE	   |   MODO DE PRÁTICA
    |   Misses 	   |   Falhas 
 PRACTICE MODE	MODO DE PRÁTICA

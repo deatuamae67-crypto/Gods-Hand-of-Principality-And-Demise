@@ -330,7 +330,7 @@ void PlayState::update(double dt) {
     // Rendered/Skipped: each lane's notes from its first unplayed one to as
     // far as H-Slice spawns them (1500 ms at a scroll speed of 1: the screen).
     skippedNow_ = session_.takeSkipped();
-    if (a.settings.noteCounter > 0 && a.settings.renderedNotes) {
+    if (a.settings.renderedNotes > 0) {
         const double ahead = songMs_ + 1500.0 * rate_ / std::max(1e-3, scrollSpeed());
         rendered_ = session_.pendingUntil(0, ahead);
         rendered_ += session_.pendingUntil(1, ahead);
@@ -2801,9 +2801,7 @@ void PlayState::drawHud() {
                     fmtThousands(maxNps_) + ")";
         else
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
-        if (s.renderedNotes)  // H-Slice's: now / hit unseen this frame / the most of each
-            line += "   |   Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
-                    fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+        if (s.renderedNotes == 1) line += "   |   Rendered " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_);
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
         counterLines = wrapHud(line, gfx::W - 40.0f, [&](const std::string& t) {
             return psychText ? ui.textWidth(t, counterSize) : gfx::measure(FontId::Ui, t, counterSize).x;
@@ -2868,6 +2866,18 @@ void PlayState::drawHud() {
             ui.text(counterLines[i], scoreX, y, counterSize, fade(WHITE, scoreAlpha), 0, 1.0f);
         else
             gfx::text(FontId::Ui, counterLines[i], scoreX, y, counterSize, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
+    }
+    // Rendered notes in a line of their own, as JS Engine's renderedTxt: vcr.ttf
+    // 32, 50 pixels over the health bar (under it in downscroll); H-Slice's
+    // Rendered/Skipped (now / hit unseen this frame / the most of each).
+    if (s.renderedNotes >= 2 && scoreShown) {
+        const std::string text = s.renderedNotes == 2
+                                     ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
+                                     : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
+                                           fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+        const float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
+        if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, scoreAlpha), 0, 1.25f);
+        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, scoreAlpha), Align::Center, 2.0f);
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);

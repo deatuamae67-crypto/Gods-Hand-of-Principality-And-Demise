@@ -90,7 +90,7 @@ Notes hit so far, under the score: your side only, or both sides added up.	Bishe
 Your side	Deine Seite
 Both sides	Beide Seiten
   Rendered notes	  Noten auf dem Bildschirm
-With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.	Mit dem Notenzähler, wie H-Slice und JS Engine es zeigen: Auf dem Bildschirm/Übersprungen - die Noten, die auf den Bildschirm kommen, die getroffenen Noten, die nicht gezeichnet wurden (die eines Spam-Charts), und jeweils das Maximum, jede Note eines Stapels mal den Notenmultiplikator.
+The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's).	Die Noten, die auf den Bildschirm kommen, jede Note eines Stapels mal den Notenmultiplikator, wie H-Slice und JS Engine sie zählen. Notenzähler: jetzt/höchstens, im Notenzähler. Bildschirm/Max: dasselbe in einer eigenen Zeile über der Lebensleiste (wie JS Engine). Bildschirm/Übersprungen: dort, mit den getroffenen Noten, die nicht gezeichnet wurden (die eines Spam-Charts), und jeweils dem Maximum (wie H-Slice).
 Psych Engine interface	Psych-Engine-Oberfläche
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Psychs Noten, Bewertungen, Lebens- und Zeitleisten, Schriften, Pausenmenü und Sounds, aus deiner eigenen Kopie.
   Psych menus	  Psych-Menüs
@@ -370,8 +370,11 @@ Score: 	Punkte:
  | Misses: 	 | Fehler: 
  | Rating: 	 | Bewertung: 
 Notes 	Noten 
-   |   Rendered/Skipped: 	   |   Auf dem Bildschirm/Übersprungen: 
+   |   Rendered 	   |   Auf dem Bildschirm 
+Rendered Notes: 	Noten auf dem Bildschirm: 
 Rendered/Skipped: 	Auf dem Bildschirm/Übersprungen: 
+Rendered/Max	Bildschirm/Max
+Rendered/Skipped	Bildschirm/Übersprungen
    |   PRACTICE MODE	   |   ÜBUNGSMODUS
    |   Misses 	   |   Fehler 
 PRACTICE MODE	ÜBUNGSMODUS

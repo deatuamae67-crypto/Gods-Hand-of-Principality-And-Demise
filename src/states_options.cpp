@@ -198,8 +198,11 @@ public:
              nullptr, nullptr, 0, 0, 0, &langIndex_, langChoices(), langNames()},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
-            {Row::Bool, "  Rendered notes", "With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.",
-             &s.renderedNotes},
+            {Row::Choice, "  Rendered notes", "The notes coming on screen, every note of a stack times the note multiplier, as H-Slice "
+             "and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over "
+             "the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the "
+             "most of each (H-Slice's).",
+             nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
             {Row::Bool, "Three digit delimiter", "A comma every three digits of a number (1,839,929): note counts, combo numbers, the "

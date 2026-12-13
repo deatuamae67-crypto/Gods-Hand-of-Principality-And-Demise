@@ -155,7 +155,10 @@ bool Settings::load(const std::string& path) {
         // Two chains, not one: Visual C++ stops at 128 nested blocks and every
         // "else if" is one more (each key matches one name only, so splitting
         // changes nothing).
-        if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        if (k == "renderedNotes") {  // on/off before 2.8.0: on is the note counter's
+            renderedNotes = v == "true" ? 1 : clampv(int(d), 0, 3);
+            hasRenderedNotes = true;
+        }
         else if (k == "wrMode") wrMode = b;
         else if (k == "discord") discord = b;
         else if (k == "language") language = v.empty() ? "auto" : v;

@@ -168,7 +168,10 @@ struct Settings {
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
-    bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
+    // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
+    // the note counter (now/most), 2 a line of their own over the health bar
+    // (JS Engine's), 3 there with the notes skipped (H-Slice's Rendered/Skipped).
+    int renderedNotes = 1;
     // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
     // as if it had no note multipliers or compressed spam - Change Note
     // Multiplier events do nothing, and a note of the file worth more than
