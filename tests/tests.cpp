@@ -228,6 +228,99 @@ static void testPsychV1AndExtraKeys() {
     CHECK(fmtThousands(expect) == "6,553,500,000");
 }
 
+// H-Slice's and JS Engine's Rendered/Skipped (issue #104): the notes coming
+// on screen count every note of a stack (big counts too) times the note
+// multiplier, a lane of any length adds up in a few steps the same as note by
+// note, a note played past one still waiting is left out, and a note hit
+// before it was ever drawn is skipped.
+static void testRenderedNotes() {
+    Chart c;
+    c.keys = 4;
+    Note n;
+    n.side = 1;
+    for (int i = 0; i < 3000; ++i) {  // past the running counts' steps (256 notes)
+        n.time = 1000 + 5.0 * i;
+        n.lane = 0;
+        n.stack = i == 1500 ? 7 : 1;
+        c.notes.push_back(n);
+    }
+    n.stack = 1;
+    n.lane = 3;
+    n.time = 20000;
+    c.notes.push_back(n);
+    const Count huge = Count::allOnes(100);
+    c.setCount(c.notes.back(), huge);
+    n.side = 0;
+    n.lane = 2;
+    for (int i = 0; i < 10; ++i) {
+        n.time = 1000 + 100.0 * i;
+        c.notes.push_back(n);
+    }
+    c.finalize(120);
+    Session s;
+    SessionConfig bot;
+    bot.botplay = true;
+    s.init(c, bot);
+    s.update(0);
+    CHECK(s.pendingUntil(1, 1e9) == huge + Count(3006));
+    CHECK(s.pendingUntil(1, 8495) == 1500);
+    CHECK(s.pendingUntil(1, 8500) == 1507);  // the stack of 7
+    CHECK(s.pendingUntil(0, 1e9) == 10);
+    s.setNoteMultiplier(1, 1000);
+    CHECK(s.pendingUntil(1, 8500) == 1507000);
+    s.setNoteMultiplier(1, 1);
+    auto brute = [&](int side, double to) {
+        Count b;
+        for (int l = 0; l < 4; ++l)
+            for (const LaneNote& x : s.lane(side, l))
+                if (x.state == kPending && x.t <= to) b += s.countOf(x);
+        return b;
+    };
+    bool same = true;
+    for (double t = 0; t < 21000; t += 377) {
+        s.update(t);
+        for (double ahead : {0.0, 3.0, 1500.0, 6123.0, 1e9})
+            same = same && s.pendingUntil(1, t + ahead) == brute(1, t + ahead) && s.pendingUntil(0, t + ahead) == brute(0, t + ahead);
+        if (t == 5655) {
+            // Nothing was drawn: the bot's hits and the opponent's are all skipped.
+            CHECK(s.takeSkipped() == Count(932 + 10));  // 1000..5655 ms: 932 notes
+        }
+    }
+    CHECK(same);
+    CHECK(s.pendingUntil(1, 1e9).isZero() && s.pendingUntil(0, 1e9).isZero());
+    // Drawn once (seen), a note is not skipped; the multiplier counts in it.
+    s.init(c, bot);
+    for (LaneNote& x : s.laneMut(1, 0)) x.seen = x.t < 2000;
+    s.setNoteMultiplier(0, 3);
+    s.update(2500);
+    CHECK(s.takeSkipped() == Count(101 + 10 * 3));  // 2000..2500 unseen; the opponent's ten, three each
+    CHECK(s.takeSkipped().isZero());
+
+    // A key plays a note past a mine still waiting: the mine counts, the note does not.
+    Chart h;
+    h.keys = 4;
+    Note m;
+    m.side = 1;
+    m.lane = 1;
+    m.time = 1000;
+    m.kind = kMine;
+    h.notes.push_back(m);
+    m.kind = kNormal;
+    m.time = 1010;
+    h.notes.push_back(m);
+    m.time = 1020;
+    h.notes.push_back(m);
+    h.finalize(120);
+    s.init(h, SessionConfig{});
+    s.update(990);
+    s.press(1, 1010);
+    s.release(1, 1011);
+    s.update(1011);
+    CHECK(s.lane(1, 1)[0].state == kPending && s.lane(1, 1)[1].state == kHit);
+    CHECK(s.pendingUntil(1, 1e9) == 2);
+    CHECK(s.takeSkipped() == 1);
+}
+
 // Psych Extra Keys up to 18 keys (mania 17), Denpa's "options" mania and
 // Leather Engine's own key count for each side.
 
@@ -1376,6 +1469,7 @@ int main(int argc, char** argv) {
     testCounts();
     testNoteColors();
     testColorblind();
+    testRenderedNotes();
     testDiscord();
     testSession();
     runPsychTests();

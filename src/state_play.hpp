@@ -390,6 +390,10 @@ private:
     std::deque<NpsMark> npsWindow_;
     Count nps_, maxNps_, npsOpp_, maxNpsOpp_;  // yours, the opponent's
     Count maxNpsBoth_;                         // both sides together at most (HaxePixel's showcase)
+    // H-Slice's and JS Engine's Rendered/Skipped (issue #104): the notes
+    // coming on screen, the ones hit this frame without being drawn, and the
+    // most of each - every note of a stack, times the note multiplier.
+    Count rendered_, skippedNow_, maxRendered_, maxSkipped_;
     // Options: Showcase mode (issue #69) for this song - the preset
     // (kShowcase...) and its green screen.
     int showcase_ = 0;

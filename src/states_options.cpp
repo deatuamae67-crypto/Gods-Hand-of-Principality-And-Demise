@@ -198,7 +198,7 @@ public:
              nullptr, nullptr, 0, 0, 0, &langIndex_, langChoices(), langNames()},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
-            {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
+            {Row::Bool, "  Rendered notes", "With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.",
              &s.renderedNotes},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},

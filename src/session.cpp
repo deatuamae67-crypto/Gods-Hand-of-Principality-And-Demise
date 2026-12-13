@@ -26,6 +26,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
             lanes_[s][l].clear();
+            sums_[s][l].clear();
             cursor_[s][l] = 0;
             activeHold_[s][l] = -1;
             maxSus_[s][l] = 0;
@@ -49,6 +50,21 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
         maxSus_[n.side][n.lane] = std::max(maxSus_[n.side][n.lane], double(n.length));
         if (n.kind == kNormal) chart.addCountOf(n, n.side == 1 ? totalPlayerNotes : totalOpponentNotes);
     }
+    // The lanes' running counts every kSumStep notes, for pendingUntil.
+    for (int s = 0; s < 2; ++s)
+        for (int l = 0; l < keys_; ++l) {
+            const std::vector<LaneNote>& v = lanes_[s][l];
+            if (v.size() < 2 * kSumStep) continue;  // added up note by note
+            std::vector<Count>& sums = sums_[s][l];
+            sums.reserve(v.size() / kSumStep + 1);
+            sums.emplace_back();
+            for (size_t b = 0; b + kSumStep <= v.size(); b += kSumStep) {
+                Count run = sums.back();
+                run += countsIn(s, l, b, b + kSumStep);
+                sums.push_back(std::move(run));
+            }
+        }
+    skipped_ = Count();
     events.clear();
     score = ScoreCount();
     combo = maxCombo = misses = Count();
@@ -92,6 +108,7 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
     Count small, scaled;
     const Count& base = countRef(n, small);
     const Count& k = mult_[1] == 1 ? base : (scaled = base.times(uint64_t(mult_[1])));
+    hitUnseen(n, k);
     score.addTimes(k, uint64_t(info.score));
     combo += k;
     if (maxCombo < combo) maxCombo = combo;
@@ -312,6 +329,7 @@ void Session::update(double songMs) {
                     Count small;
                     const Count& c = countRef(n, small);
                     opponentHits.addTimes(c, uint64_t(mult_[0]));
+                    if (!n.seen) skipped_.addTimes(c, uint64_t(mult_[0]));
                     // JS Engine's health drain: once a note (a stack once, as a miss), times the multiplier.
                     if (cfg_.drain != 0 && (cfg_.drainAlways || health > cfg_.drainFloor * double(mult_[0])))
                         addHealth(-cfg_.drain * double(mult_[0]));
@@ -358,7 +376,10 @@ void Session::rewindTo(double songMs) {
             std::vector<LaneNote>& v = lanes_[s][l];
             const size_t first = size_t(std::lower_bound(v.begin(), v.end(), songMs,
                                                          [](const LaneNote& n, double t) { return n.t < t; }) - v.begin());
-            for (size_t i = first; i < v.size(); ++i) v[i].state = kPending;
+            for (size_t i = first; i < v.size(); ++i) {
+                v[i].state = kPending;
+                v[i].seen = 0;
+            }
             cursor_[s][l] = first;
             activeHold_[s][l] = -1;
         }
@@ -417,6 +438,63 @@ std::string Session::clearLabel() const {
         return "FC";
     }
     return misses < Count(10) ? "SDCB" : "Clear";
+}
+
+Count Session::countsIn(int side, int lane, size_t from, size_t to) const {
+    const std::vector<LaneNote>& v = lanes_[side][lane];
+    const std::vector<Count>& sums = sums_[side][lane];
+    Count out;
+    uint64_t small = 0;  // the notes of no big count (a few thousand at most, of 2^32 each)
+    auto add = [&](size_t a, size_t b) {
+        for (size_t i = a; i < b; ++i) {
+            const LaneNote& n = v[i];
+            if (!(n.flags & kFlagBigCount)) small += n.stack ? n.stack : 1;
+            else if (n.stack < bigCounts_.size()) out += bigCounts_[n.stack];
+            else ++small;
+        }
+    };
+    // The whole steps in between from the running counts, the notes around them one by one.
+    const size_t b0 = (from + kSumStep - 1) / kSumStep, b1 = to / kSumStep;
+    if (b1 > b0 && b1 < sums.size()) {
+        add(from, b0 * kSumStep);
+        out += sums[b1];
+        out -= sums[b0];
+        add(b1 * kSumStep, to);
+    } else {
+        add(from, to);
+    }
+    if (small) out += Count(small);
+    return out;
+}
+
+Count Session::pendingUntil(int side, double toMs) const {
+    side &= 1;
+    Count total;
+    uint64_t small = 0;
+    auto addNote = [&](const LaneNote& n) {
+        if (!(n.flags & kFlagBigCount)) small += n.stack ? n.stack : 1;
+        else if (n.stack < bigCounts_.size()) total += bigCounts_[n.stack];
+        else ++small;
+    };
+    // A key plays notes in its hit window, past a note still unplayed: those
+    // one by one; after them every note waits for its turn.
+    const double played = lastMs_ + cfg_.windows[kSinful] * cfg_.rate + 100.0;
+    for (int l = 0; l < keys_; ++l) {
+        const std::vector<LaneNote>& v = lanes_[side][l];
+        if (activeHold_[side][l] >= 0) addNote(v[size_t(activeHold_[side][l])]);
+        size_t c = cursor_[side][l];
+        if (c >= v.size() || v[c].t > toMs) continue;
+        const size_t end = size_t(std::upper_bound(v.begin() + long(c), v.end(), toMs,
+                                                   [](double t, const LaneNote& n) { return t < n.t; }) - v.begin());
+        if (side == 1 && !cfg_.botplay && !botLane(l))
+            for (; c < end && v[c].t <= played; ++c)
+                if (v[c].state == kPending) addNote(v[c]);
+        if (c < end) total += countsIn(side, l, c, end);
+    }
+    for (const BgHold& b : bgHolds_)
+        if (b.side == side) addNote(lanes_[b.side][b.lane][b.idx]);
+    if (small) total += Count(small);
+    return mult_[side] == 1 ? total : total.times(uint64_t(mult_[side]));
 }
 
 bool Session::allResolved() const {

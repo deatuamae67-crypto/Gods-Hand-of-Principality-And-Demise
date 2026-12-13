@@ -327,6 +327,16 @@ void PlayState::update(double dt) {
         maxNpsOpp_ = std::max(maxNpsOpp_, npsOpp_);
         maxNpsBoth_ = std::max(maxNpsBoth_, nps_ + npsOpp_);
     }
+    // Rendered/Skipped: each lane's notes from its first unplayed one to as
+    // far as H-Slice spawns them (1500 ms at a scroll speed of 1: the screen).
+    skippedNow_ = session_.takeSkipped();
+    if (a.settings.noteCounter > 0 && a.settings.renderedNotes) {
+        const double ahead = songMs_ + 1500.0 * rate_ / std::max(1e-3, scrollSpeed());
+        rendered_ = session_.pendingUntil(0, ahead);
+        rendered_ += session_.pendingUntil(1, ahead);
+        if (maxRendered_ < rendered_) maxRendered_ = rendered_;
+        if (maxSkipped_ < skippedNow_) maxSkipped_ = skippedNow_;
+    }
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
     const double beatF = chart_.beatAt(songMs_);
@@ -779,6 +789,7 @@ void PlayState::restart() {
     twistAmount_ = twistShit_ = 1;
     npsWindow_.clear();
     nps_ = maxNps_ = npsOpp_ = maxNpsOpp_ = maxNpsBoth_ = Count();
+    rendered_ = skippedNow_ = maxRendered_ = maxSkipped_ = Count();
     speedMult_ = 1.0;
     speedTweenDur_ = 0;
     left_.singUntil = right_.singUntil = -10;
@@ -1844,7 +1855,7 @@ void PlayState::drawLanes() {
                 // JS Engine does, so a script turning the direction and setting
                 // downScroll together (Change Scrolltype) does not turn them twice.
                 const float dirSign = (rotated ? s.downscroll : st.downScroll) ? -1.0f : 1.0f;
-                const std::vector<LaneNote>& v = session_.lane(side, lane);
+                std::vector<LaneNote>& v = session_.laneMut(side, lane);  // notes drawn are seen (Rendered/Skipped)
                 if (pass != 0 && !v.empty()) {
                     cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
                     curDir = dir;
@@ -1931,7 +1942,7 @@ void PlayState::drawLanes() {
                     float lastY1 = 1e9f;
                     for (auto it = hi; it != lo;) {
                         --it;
-                        const LaneNote& n = *it;
+                        LaneNote& n = *it;
                         if (n.state != kPending && n.state != kMissed) continue;
                         const NoteVis* nv = visOf(n);
                         if (nv && !nv->visible) continue;
@@ -1949,6 +1960,7 @@ void PlayState::drawLanes() {
                         if (gap == lastGap && n.len <= 0) continue;
                         lastGap = gap;
                         ++drawnNotes_;
+                        n.seen = 1;
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         if (al <= 0.002f) continue;
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
@@ -2789,7 +2801,9 @@ void PlayState::drawHud() {
                     fmtThousands(maxNps_) + ")";
         else
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
-        if (s.renderedNotes) line += "   |   Rendered " + fmtThousands((long long)drawnNotes_);
+        if (s.renderedNotes)  // H-Slice's: now / hit unseen this frame / the most of each
+            line += "   |   Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
+                    fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
         counterLines = wrapHud(line, gfx::W - 40.0f, [&](const std::string& t) {
             return psychText ? ui.textWidth(t, counterSize) : gfx::measure(FontId::Ui, t, counterSize).x;

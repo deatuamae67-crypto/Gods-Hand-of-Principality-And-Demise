@@ -42,6 +42,9 @@ struct LaneNote {
     uint8_t kind = kNormal;
     uint8_t flags = 0;
     uint8_t state = kPending;
+    // Drawn on screen once at least (H-Slice's spawned notes): one played
+    // without it was skipped (left out to keep a spam chart fast).
+    uint8_t seen = 0;
 };
 
 struct GameEvent {
@@ -149,6 +152,18 @@ public:
         return small;
     }
     bool allResolved() const;
+    // H-Slice's and JS Engine's rendered notes (issue #104): a side's notes
+    // spawned and not yet played - each lane's from its first unplayed note
+    // up to toMs (song time), and the holds still running - every note of a
+    // stack, times the side's note multiplier.
+    Count pendingUntil(int side, double toMs) const;
+    // The notes hit since the last call that were never drawn (seen), every
+    // note of a stack, times the note multiplier: H-Slice's skipped notes.
+    Count takeSkipped() {
+        Count c = std::move(skipped_);
+        skipped_ = Count();
+        return c;
+    }
 
 private:
     void hitNote(int lane, size_t idx, double songMs, bool bot);
@@ -180,6 +195,16 @@ private:
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
     long long mult_[2] = {1, 1};
     std::vector<Count> bigCounts_;  // the chart's counts too large for a note
+    // Each lane's counts before every kSumStep-th note (sums_[s][l][b]: notes
+    // [0, b * kSumStep)), so pendingUntil adds up any number of notes in a
+    // few steps.
+    static constexpr size_t kSumStep = 256;
+    std::vector<Count> sums_[2][kMaxKeys];
+    Count countsIn(int side, int lane, size_t from, size_t to) const;  // notes [from, to), each state
+    Count skipped_;
+    void hitUnseen(const LaneNote& n, const Count& k) {
+        if (!n.seen) skipped_ += k;
+    }
     static constexpr size_t kMaxHitErrors = size_t(1) << 21;
     uint64_t errStride_ = 1, errTick_ = 0;
 };

@@ -89,7 +89,7 @@ Notes hit so far, under the score: your side only, or both sides added up.	Le no
 Your side	Il tuo lato
 Both sides	Entrambi i lati
   Rendered notes	  Note sullo schermo
-With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.	Con il contatore di note: quante note ci sono sullo schermo in questo momento, come mostrano JS Engine e H-Slice.
+With the note counter, as H-Slice and JS Engine show: Rendered/Skipped - the notes coming on screen, the notes hit without being drawn (a spam chart's) and the most of each, every note of a stack times the note multiplier.	Con il contatore di note, come mostrano H-Slice e JS Engine: Mostrate/Saltate - le note che arrivano sullo schermo, le note colpite senza essere disegnate (quelle di un chart di spam) e il massimo di ciascuna, ogni nota di una pila per il moltiplicatore di note.
 Psych Engine interface	Interfaccia di Psych Engine
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Le note, valutazioni, barre della vita e del tempo, caratteri, menu di pausa e suoni di Psych, dalla tua copia.
   Psych menus	  Menu di Psych
@@ -371,7 +371,8 @@ Score: 	Punteggio:
  | Misses: 	 | Errori: 
  | Rating: 	 | Valutazione: 
 Notes 	Note 
-   |   Rendered 	   |   Mostrate 
+   |   Rendered/Skipped: 	   |   Mostrate/Saltate: 
+Rendered/Skipped: 	Mostrate/Saltate: 
    |   PRACTICE MODE	   |   MODALITÀ PRATICA
    |   Misses 	   |   Errori 
 PRACTICE MODE	MODALITÀ PRATICA
