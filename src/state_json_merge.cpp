@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -7,8 +7,8 @@
 // the player puts in order (the game orders them by "song-1", "song-2", ...
 // first), then merged into one chart with no limit on its notes. The parts
 // can be in any format the game reads, mixed, and the chart is written as
-// the player chooses (issue #77): Psych's JSON, or straight to .ghc, .ghb,
-// .ghn, .thr or .bin, with no JSON made on the way.
+// the player chooses (issue #77): Psych's JSON, or straight to the game's
+// .ghx, .thr or .bin, with no JSON made on the way.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -81,9 +81,10 @@ void hints(const char* s) {
 bool isSep(char c) { return c == '-' || c == '_' || c == ' ' || c == '.'; }
 
 // The formats a part can be in (issue #77), for the file manager and merge/.
-constexpr const char* kPartPattern = "*.json;*.ghc;*.ghb;*.ghn;*.thr;*.bin;*.raid";
+// (The game's old .ghc, .ghb and .ghn are read as well.)
+constexpr const char* kPartPattern = "*.json;*.ghx;*.thr;*.bin;*.raid;*.ghc;*.ghb;*.ghn";
 bool partFile(const std::string& p) {
-    for (const char* e : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".raid"})
+    for (const char* e : {".json", ".ghx", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
         if (endsWithI(p, e)) return true;
     return false;
 }
@@ -95,9 +96,7 @@ struct OutFormat {
 };
 constexpr OutFormat kOutFormats[] = {
     {".json", "Psych's JSON: every engine reads it."},
-    {".ghc", "God's Hand's binary chart: loads fastest, no JSON made."},
-    {".ghb", "God's Hand's bigit chart: the smallest file."},
-    {".ghn", "God's Hand's count chart: notes of any number."},
+    {".ghx", "The game's own chart: loads fastest, no JSON made (a billion notes)."},
     {".thr", "The threadripper engine's chart."},
     {".bin", "The iutk engine's chart (FNC1)."},
 };
@@ -126,7 +125,7 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
     const fs::path dir = first.parent_path();
     auto taken = [&](const std::string& name) {
         std::error_code ec;
-        for (const char* e : {".json", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".raid"})
+        for (const char* e : {".json", ".ghx", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
             if (fs::exists(dir / pathOf(name + e), ec)) return true;
         return false;
     };
@@ -510,7 +509,7 @@ private:
                       kListY + 52, 18, fade(kIvory, 0.75f));
             gfx::text(FontId::Ui, "The game puts them in order by their names (song-1, song-2, ...); move them as you like.",
                       kListX + 20, kListY + 80, 18, fade(kIvory, 0.75f));
-            gfx::text(FontId::Ui, "Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.", kListX + 20,
+            gfx::text(FontId::Ui, "Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.", kListX + 20,
                       kListY + 136, 18, fade(kIvory, 0.75f));
             gfx::text(FontId::Ui, "No file manager? Put them in " + platform::displayPath(app().base + "merge/") + " and press F.",
                       kListX + 20, kListY + 108, 18, fade(kIvory, 0.75f));

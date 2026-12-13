@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "count_charts.hpp"
@@ -20,6 +20,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "ghx_chart.hpp"
 #include "json.hpp"
 #include "json_merge.hpp"
 #include "keys.hpp"
@@ -1361,10 +1362,11 @@ bool writeFnc1(const std::string& path, const Chart& chart, std::string& err) {
 // 255, the counts of any size beside: .ghc 4, .ghb 2).
 namespace {
 // A chart as the JSON part and the listed notes a .ghc or .ghb keeps.
-bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::string& err, uint64_t* notesOut) {
+bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::string& err, uint64_t* notesOut,
+                     bool keepAutoChart = false) {
     using ghnfmt::esc;
     using ghnfmt::num;
-    if (c.autoCharted) {
+    if (c.autoCharted && !keepAutoChart) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
@@ -1375,6 +1377,7 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     j = "{\"song\":{\"song\":" + esc(c.title) + ",\"bpm\":" + num(bpm0) + ",\"speed\":" + num(c.speed) +
                     ",\"player1\":" + esc(c.player.empty() ? "bf" : c.player) + ",\"player2\":" + esc(c.opponent.empty() ? "dad" : c.opponent) +
                     ",\"gfVersion\":" + esc(c.gf) + ",\"stage\":" + esc(c.stage) + ",\"needsVoices\":true";
+    if (c.autoCharted) j += ",\"autochart\":true";  // a .ghx made by AutoChart (keepAutoChart)
     // One keyCount: the opponent's beside the player's (Leather) when the
     // sides differ, else the one both use (JSON keeps the first of two).
     // By the keys each side plays: a side without its own count plays the
@@ -1391,7 +1394,8 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     if (c.songOffsetMs != 0) j += ",\"offset\":" + num(c.songOffsetMs);
     for (const auto& [k, v] : c.songExtras) {
         static const char* const kWritten[] = {"song",     "bpm",   "speed", "needsVoices", "player1", "player2", "player3", "gfVersion",
-                                               "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset"};
+                                               "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset",
+                                               "autochart"};
         bool own = false;
         for (const char* w : kWritten) own = own || k == w;
         if (!own) j += "," + esc(k) + ":" + v;
@@ -1479,8 +1483,8 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
 }
 }  // namespace
 
-bool chartAsStreamed(const Chart& c, std::string& json, StreamedNotes& sn, std::string& err) {
-    return chartToStreamed(c, json, sn, err, nullptr);
+bool chartAsStreamed(const Chart& c, std::string& json, StreamedNotes& sn, std::string& err, bool keepAutoChart) {
+    return chartToStreamed(c, json, sn, err, nullptr, keepAutoChart);
 }
 
 bool writeChartAsGhc(const std::string& path, const Chart& c, std::string& err, uint64_t* notesOut) {
@@ -1565,13 +1569,11 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
         return 1;
     }
     bool ok;
-    if (endsWithI(out, kCountChartExt)) ok = writeGhn(out, c, err);
-    else if (endsWithI(out, kBinaryChartExt)) ok = writeChartAsGhc(out, c, err);
-    else if (endsWithI(out, kBigitChartExt)) ok = writeChartAsGhb(out, c, err);
+    if (endsWithI(out, kGhxExt)) ok = writeChartAsGhx(out, c, err);    // a billion notes at most, each a record
     else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
     else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);      // 64-bit counts at most
     else {
-        err = "a max-notes chart is saved as .ghn, .ghc or .ghb (any number of notes), .thr or .bin";
+        err = "a max-notes chart is saved as .ghx (a billion notes at most), .thr or .bin";
         ok = false;
     }
     if (!ok) {
@@ -1651,6 +1653,18 @@ WrRefusal wrModeRefusal(const Chart& c) {
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
 }
 
+namespace {
+
+// A count for a line of text: every digit up to 30 of them, past that its
+// first three and the power of ten (2^65,536 - 1 has 19,729 digits).
+std::string countText(const Count& c) {
+    if (c.bits() <= 99) return c.grouped();
+    const std::string d = c.str();
+    return "about " + d.substr(0, 1) + "." + d.substr(1, 2) + "e" + std::to_string(d.size() - 1);
+}
+
+}  // namespace
+
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -1663,11 +1677,16 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         }
         return true;
     };
-    if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghac";
+    if (endsWithI(out, kBinaryChartExt) || endsWithI(out, kBigitChartExt) || endsWithI(out, kCountChartExt) ||
+        endsWithI(out, kAutoChartExt)) {
+        err = "the game's old formats (.ghc, .ghb, .ghn, .ghac) are no longer written: write .ghx";
         return false;
     }
-    const bool toBigit = endsWithI(out, kBigitChartExt);
+    const bool toGhx = endsWithI(out, kGhxExt);
+    if (isAutoChartFile(in) && !toGhx) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+        return false;
+    }
     std::string flpFile;
     int flpPattern = -1;
     const bool fromFlp = flpChartPath(in, flpFile, flpPattern);
@@ -1683,34 +1702,40 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
-    if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp || edit)) {
-        // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
-        // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
+    if (toGhx) {  // the game's own (issue #114): every note a record, a billion at most
+        // Past a billion notes, each stack is written once (what playing with
+        // no multipliers gives), and the detail says so.
+        GhxWriteStats st;
+        auto detail = [&] {
+            return "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
+                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
+                   (st.countedOnce ? "; it counts " + countText(st.total) + " notes, past a billion: each stack once" : std::string()) + ")";
+        };
+        auto written = [&] { return st.countedOnce ? Count(st.notes) : st.total; };
+        if (!fromFlp && !edit && !isCountChart(in) && !isThrChart(in) && !isAutoChartFile(in)) {
+            // A JSON or a .ghx (or an old .ghc, .ghb): its notes as they are, never all in a Chart.
+            std::string skeleton;
+            StreamedNotes sn;
+            const bool read = isGhxChart(in)      ? readGhxChart(in, skeleton, sn, err)
+                              : isBinaryChart(in) ? readBinaryChart(in, skeleton, sn, err)
+                              : isBigitChart(in)  ? readBigitChart(in, skeleton, sn, err)
+                                                  : streamChartSkeleton(in, skeleton, sn, err);
+            if (!read || !writeGhx(out, skeleton, sn, err, &st, true)) return false;
+            return done(written(), detail());
+        }
+        // A count chart (the iutk engine's .bin, .raid, an old .ghn or .ghac),
+        // a .thr or an FL Studio project (a pattern, or song.flp#playlist):
+        // read, then its notes listed.
         Chart c;
         if (!load(c)) return false;
-        if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) return false;
-        return done(c.playerNotes + c.opponentNotes, "");
-    }
-    if (endsWithI(out, kBinaryChartExt) || toBigit) {  // a JSON (or .ghc, .ghb): its notes as they are, never all in a Chart
-        ConvertStats st;
-        if (!(toBigit ? convertChartToBigit(in, out, err, &st) : convertChartToBinary(in, out, err, &st))) return false;
-        return done(Count(st.notes), "");
+        if (!writeChartAsGhx(out, c, err, &st, true)) return false;
+        return done(written(), detail());
     }
     Chart c;
     if (!load(c)) return false;
-    if (!c.autoCharted && endsWithI(out, kAutoChartExt)) {
-        err = ".ghac is AutoChart's own format; save a charted song as .ghn";
+    if (c.autoCharted) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
         return false;
-    }
-    if (c.autoCharted && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghac";
-        return false;
-    }
-    if (endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
-        GhnStats st;
-        if (!writeGhn(out, c, err, &st)) return false;
-        return done(st.total, "in " + Count(st.notes).grouped() + " (" + std::to_string(st.blocks) + " blocks, " + std::to_string(st.repeats) +
-                                  " repeated)");
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
         if (!writeThrChart(out, c, err)) return false;
@@ -1724,7 +1749,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghn, .ghc, .ghb, .thr, .bin or .json";
+    err = "write .ghx, .thr, .bin or .json";
     return false;
 }
 

@@ -113,8 +113,11 @@ bool writeChartAsGhc(const std::string& path, const Chart& chart, std::string& e
 bool writeChartAsGhb(const std::string& path, const Chart& chart, std::string& err, uint64_t* notes = nullptr);
 // What those two keep - a Psych chart's JSON without its notes, and the notes -
 // in memory (as a JSON chart is read: chart_stream.hpp): JSON merging takes a
-// chart of any format this way (issue #77).
-bool chartAsStreamed(const Chart& chart, std::string& json, StreamedNotes& sn, std::string& err);
+// chart of any format this way (issue #77). An AutoChart chart is refused
+// (it plays only in this game) unless keepAutoChart, for a .ghx: then its
+// song says "autochart": true.
+bool chartAsStreamed(const Chart& chart, std::string& json, StreamedNotes& sn, std::string& err,
+                     bool keepAutoChart = false);
 
 // Issue #36's max-notes charts: `total` notes (2^65,536 - 1 unless told
 // otherwise - the game's counts have no top), all on the player's side,
@@ -132,13 +135,14 @@ struct MaxNotesSpec {
 };
 bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err);
 // godshand --max-notes <out> <from ms> <to ms> [bpm] [title] [--notes <total>]:
-// one saved as .ghn, .ghc or .ghb (any number of notes), .thr (2^53 at most)
-// or the iutk engine's .bin (64-bit counts). 0 when it worked.
+// one saved as .ghx (a billion notes at most, each a record), .thr (2^53 at
+// most) or the iutk engine's .bin (64-bit counts). 0 when it worked.
 int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 
-// godshand --convert <chart> <out>: any chart the game reads to .ghn, .ghc,
-// .ghb, the iutk engine's .bin, the threadripper engine's .thr or Psych's
-// JSON, by the output's extension. Prints what it did; 0 when it worked. `title` (from
+// godshand --convert <chart> <out>: any chart the game reads to its .ghx
+// (issue #114), the iutk engine's .bin, the threadripper engine's .thr or
+// Psych's JSON, by the output's extension (the game's old .ghc, .ghb, .ghn
+// and .ghac are read, never written). Prints what it did; 0 when it worked. `title` (from
 // --title) names the song, for a chart with none (an FL Studio project read
 // from standard input: "-#playlist", as a decompressor gives it); `offsetMs`
 // (--offset) moves the whole chart later (or earlier), to where its audio has it;

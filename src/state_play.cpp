@@ -178,12 +178,13 @@ void PlayState::enter() {
     }
     const SongEntry copy = *entry_;
     const std::string diff = req_.diff, chartFile = req_.chartFile;
+    const std::shared_ptr<const Chart> chart = req_.chart;
     const bool extraKeys = app().settings.extraKeys;
     const bool autoChart = req_.autoChart;
     useAutoChartModel(a.userDir + "autochart-model.txt", a.settings.autoChartTrained);
     if (req_.preview) mirror = false;
-    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile] {
-        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile);
+    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, chart] {
+        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, chart.get());
     });
     loadStart_ = a.now;
     loadStartReal_ = nowSec();
@@ -1509,7 +1510,7 @@ void PlayState::finish() {
     r.color = entry_->color;
     // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
     // not the song's: no score and no replay under the song's difficulty.
-    const bool ownChart = !req_.chartFile.empty();
+    const bool ownChart = !req_.chartFile.empty() || req_.chart;
     const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};

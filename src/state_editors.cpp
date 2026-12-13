@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // The editors' menu (main menu: 7), as Psych Engine's Master Editor Menu: the
@@ -468,12 +468,12 @@ struct Status {
 };
 
 // ======================================================= chart converter ==
-// Issue #22, then #78: each chart of a mod - in any format the game reads:
-// Psych's JSON, God's Hand's .ghc, .ghb and .ghn, the threadripper engine's
-// .thr, the iutk engine's .bin, R-Slice's .raid - written beside it in the
-// format chosen (F). The file read is the newest of the chart's other
+// Issue #22, then #78 and #114: each chart of a mod - in any format the game
+// reads: Psych's JSON, the game's .ghx, the threadripper engine's .thr, the
+// iutk engine's .bin, R-Slice's .raid - written beside it in the format
+// chosen (F): .ghx or JSON. The file read is the newest of the chart's other
 // formats (the one last saved). When a chart is in several formats the game
-// loads God's Hand's own (.ghn, then .ghc, then .ghb): read the fastest.
+// loads its own .ghx: read the fastest.
 
 class ChartConverterState : public State {
 public:
@@ -526,7 +526,7 @@ public:
         const Target& t = kTargets[target()];
         gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
-        gfx::text(FontId::Ui, "Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.", 60, 100, 15,
+        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin and .raid: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
         std::lock_guard<std::mutex> lk(mtx_);
         if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
@@ -573,13 +573,11 @@ private:
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghc", "God's Hand's binary chart: loads fastest."},
-        {".ghb", "God's Hand's bigit chart: the smallest file."},
-        {".ghn", "God's Hand's count chart: notes of any number."},
+        {".ghx", "The game's own chart: loads fastest (a billion notes at most, each a record)."},
         {".json", "Psych's JSON: every engine reads it."},
     };
     // Every format the game reads a chart from, in the order a tie is read.
-    static constexpr const char* kSources[] = {".ghc", ".ghb", ".ghn", ".json", ".thr", ".bin", ".raid"};
+    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -1123,7 +1121,7 @@ private:
                                                    "Zoom, where the characters stand and what the camera sees",
                                                    "New events for charts: a description and a Lua script",
                                                    "The mod's Lua and HScript scripts and its shaders",
-                                                   "The mod's charts to binary .ghc files: much smaller, loaded faster"};
+                                                   "The mod's charts to the game's .ghx: much smaller, loaded faster"};
     int sel_ = 0;
 
     // PulseForge's FORGE TOOLS: the editors in its list panel, the chosen

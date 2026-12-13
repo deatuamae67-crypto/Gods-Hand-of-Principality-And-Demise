@@ -370,11 +370,12 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
     if (!lone && (!sections || sections->type != Type::Array)) { err = "chart has no 'notes' section array"; return false; }
     // Every other key of the song, as it came (issue #86): the chart editor
     // writes it back. Not those it writes itself, nor "format" (it writes
-    // the older layout Psych 1.0 converts).
+    // the older layout Psych 1.0 converts), nor AutoChart's mark (a .ghx's
+    // "autochart": the editor writes it for an AutoChart chart).
     if (!lone && s.type == Type::Object) {
         static const char* const kOwn[] = {"song",     "bpm",        "speed", "needsVoices", "player1", "player2",
                                            "player3",  "gfVersion",  "stage", "keyCount",    "playerKeyCount",
-                                           "mania",    "events",     "notes", "format"};
+                                           "mania",    "events",     "notes", "format",      "autochart"};
         for (size_t i = 0; i < doc.size(s); ++i) {
             const std::string_view k = doc.keyAt(s, i);
             bool own = false;

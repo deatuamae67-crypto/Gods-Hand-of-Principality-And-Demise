@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the complete source package: the game's own code plus the exact
 # sources of every library it uses (raylib 5.5, Lua 5.4.7, miniz 3.0.2,
-# pl_mpeg, zstd 1.5.6), in third_party/, so it builds anywhere without internet.
+# pl_mpeg, zstd 1.5.6; the GHX reader is in the repository), in third_party/,
+# so it builds anywhere without internet.
 #
 #   tools/make_source_package.sh [out.zip]
 #
@@ -46,22 +47,28 @@ rm -rf "$stage/third_party/zstd/"{tests,programs,contrib,doc,examples,zlibWrappe
 rm -rf "$stage/third_party/raylib/"{examples,projects,logo,parser}
 
 cat > "$stage/third_party/README.txt" <<'EOF'
-Libraries used by God's Hand, exactly as released by their authors.
+Libraries used by Pulseforge Rewrite, exactly as released by their authors.
 CMakeLists.txt uses these folders automatically, so nothing is downloaded.
 
   raylib   5.5        window, input, audio, drawing      zlib license   https://www.raylib.com
   lua      5.4.7      mod scripts                        MIT license    https://www.lua.org
   miniz    3.0.2      installing mods from .zip          MIT license    https://github.com/richgel999/miniz
   pl_mpeg  c871f2b    cutscene videos (MPEG-1)           MIT license    https://github.com/phoboslab/pl_mpeg
-  zstd     1.5.6      reading .thr charts (Zstandard)    BSD license    https://github.com/facebook/zstd
+  zstd     1.5.6      reading .thr and .ghx charts       BSD license    https://github.com/facebook/zstd
 
 raylib's examples/, projects/, logo/ and parser/ folders, and zstd's tests/,
 programs/, contrib/, doc/, examples/, zlibWrapper/ and build/ were left out.
+
+  ghx      11fc0bf    reading .ghx charts                the engine owner's own GHX repository
+                      (deatuamae67-crypto/ghx---gods-hand-extreme-chart): its
+                      native reader, with the changes and library stand-ins
+                      listed in ghx/UPSTREAM.md. It is part of the game's
+                      repository, not downloaded.
 EOF
 
 cat > "$stage/BUILDING.txt" <<'EOF'
-God's Hand of Principality and Demise - complete source
-=======================================================
+Pulseforge Rewrite - complete source
+====================================
 
 Everything needed is in this folder: the game (src/, tests/, assets/) and the
 libraries (third_party/). No internet connection is needed to build.

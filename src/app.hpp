@@ -81,6 +81,9 @@ struct PlayRequest {
     // (chartFile) and its clock; no sound, no input, no other screen.
     bool preview = false;
     std::string chartFile;
+    // A chart made here, played as it is - AutoChart's and the SNIFF
+    // screen's PLAY CHART, the chart editor's preview: no file written or read.
+    std::shared_ptr<const Chart> chart;
     double previewFromMs = 0;
     std::vector<std::string> storyQueue;  // songs still to play after this one
     long long storyScore = 0;
@@ -128,7 +131,7 @@ public:
     bool listSongs = false;
     bool checkCharts = false;  // --check-charts with --list-songs
     std::string checkScriptsDir;  // --check-scripts <folder>
-    std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
+    std::string convertIn, convertOut;  // --convert <chart> <out.ghx|.json|.bin|.thr>
     std::string langArg;                // --lang <code>: the language to speak (kept in the settings)
     double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
@@ -137,8 +140,8 @@ public:
     // notes an FL Studio project plays (issue #97), without the window.
     std::string countFlp;
     bool countWithMuted = false, countSha = false, countPatterns = true;
-    std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
-    std::string maxNotesTotal;           // --notes <total>: its notes (2^65,536 - 1 unless given; digits or 2^N-1, 10^100...)
+    std::string maxNotesOut;             // --max-notes <out.ghx|.bin|.thr> <from ms> <to ms> [bpm] [title]
+    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000 for a .ghx, else 2^65,536 - 1)
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
     // JSON merging without the window.

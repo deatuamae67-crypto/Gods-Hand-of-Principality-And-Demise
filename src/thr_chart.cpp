@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "thr_chart.hpp"
@@ -594,7 +594,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
 
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghx";
         return false;
     }
     if (c.compressedSpam) {  // a .thr lists notes, never one worth more (issue #51)
@@ -606,7 +606,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     const Count total = c.playerNotes + c.opponentNotes;
     if (!total.fits64() || total.w[0] > (uint64_t(1) << 53)) {
         err = "a .thr lists every note as a record numbered in 64-bit floating point, exact up to 9,007,199,254,740,992; "
-              "this chart has " + total.grouped() + ": keep it as .ghn, .ghc or .ghb (any number of notes)";
+              "this chart has " + total.grouped() + ": keep it as the iutk engine's .bin (64-bit counts)";
         return false;
     }
     const int keys = std::max(1, c.keys);

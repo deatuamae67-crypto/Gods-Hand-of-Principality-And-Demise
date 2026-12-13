@@ -26,6 +26,7 @@
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -434,6 +435,8 @@ int App::run(int argc, char** argv) {
     }
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
+        // A .ghx lists every note (a billion at most): ten million unless told.
+        if (maxNotesTotal.empty() && endsWithI(maxNotesOut, kGhxExt)) maxNotes.total = Count(10000000);
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
                          maxNotesTotal.c_str());

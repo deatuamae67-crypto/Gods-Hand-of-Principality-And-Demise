@@ -91,7 +91,14 @@ class StreamedNotesBuilder {
 public:
     explicit StreamedNotesBuilder(StreamedNotes& out);
     std::string beginArray();
-    void add(double time, int noteData, double length, const std::string& type = {});
+    // alt: a legacy `true` in slot 3 (the note's own alt animation).
+    void add(double time, int noteData, double length, const std::string& type = {}, bool alt = false);
+    // One element of the array as JSON text (a .ghx record), judged as reading
+    // a chart's JSON judges it: a plain note ([time, noteData, length?, type
+    // or true?]) is added as add() does; anything else (a legacy event, an
+    // odd shape) is appended to `kept`, comma-separated, for the skeleton
+    // after the array's marker. False: not one JSON value.
+    bool addElement(std::string_view json, std::string& kept);
     // A note that stands for `count` notes of the file (a count chart's
     // cell), kept on its own: not stacked with the notes around it. `alt`:
     // its own alt animation (the note's, not its section's).
@@ -103,6 +110,10 @@ private:
     std::vector<double> lastT_;
     size_t arrays_ = 0;
 };
+
+// A number of a note array as reading a chart's JSON reads it (the same
+// digits and rounding): `p` moves past it. False: not a number there.
+bool readNoteNumber(const char*& p, const char* e, double& v);
 
 // Big charts read once are kept in this folder (their notes, compact), and
 // the next load reads them back instead of the JSON: a fraction of a second

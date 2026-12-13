@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -21,6 +21,7 @@
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
+#include "ghx_chart.hpp"
 #include "json.hpp"
 #include "psych.hpp"
 #include "thr_chart.hpp"
@@ -77,10 +78,11 @@ bool looksLikeJson(const std::string& path) {
     return i < n && b[i] == '{';
 }
 
-// A part in any format the game reads (issue #77: .ghc, .ghb, .ghn, .thr, the
-// iutk engine's .bin, .raid... as well as JSON), as merging keeps it: its
-// JSON without the notes, and the notes.
+// A part in any format the game reads (issue #77: .ghx, .thr, the iutk
+// engine's .bin, .raid... as well as JSON; and the game's old .ghc, .ghb and
+// .ghn), as merging keeps it: its JSON without the notes, and the notes.
 bool readPart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err) {
+    if (isGhxChart(path)) return readGhxChart(path, skeleton, sn, err);
     if (isBinaryChart(path)) return readBinaryChart(path, skeleton, sn, err);
     if (isBigitChart(path)) return readBigitChart(path, skeleton, sn, err);
     if (!looksLikeJson(path)) {
@@ -311,12 +313,10 @@ void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const Strea
 }
 
 // What the merged chart is written as, by its extension.
-enum class OutKind { Json, Ghc, Ghb, Ghn, Thr, Fnc1, None };
+enum class OutKind { Json, Ghx, Thr, Fnc1, None };
 OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, ".json")) return OutKind::Json;
-    if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;
-    if (endsWithI(path, kBigitChartExt)) return OutKind::Ghb;
-    if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;
+    if (endsWithI(path, kGhxExt)) return OutKind::Ghx;
     if (endsWithI(path, kThrExt)) return OutKind::Thr;
     if (endsWithI(path, ".bin")) return OutKind::Fnc1;
     return OutKind::None;
@@ -423,7 +423,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     };
     const OutKind kind = outKindOf(out);
     if (kind == OutKind::None) {
-        err = "write the merged chart as .json, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .thr or .bin";
         return false;
     }
     bool spam = false;
@@ -603,7 +603,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         return false;
     }
     if (tooMany) {
-        err = "a note stands for more notes than a JSON is written with: merge it as .ghc or .ghn";
+        err = "a note stands for more notes than a JSON is written with: merge it as .ghx or .bin";
         return false;
     }
     std::stable_sort(events.begin(), events.end(), [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
@@ -634,14 +634,17 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         // merged chart is written.
         for (auto& l : L) l.reset();
         bool ok = false;
-        if (kind == OutKind::Ghc) ok = writeBinaryChart(out, skeleton, merged, 3, err);
-        else if (kind == OutKind::Ghb) ok = writeBigitChart(out, skeleton, merged, err);
-        else {
+        if (kind == OutKind::Ghx) {
+            // Every note a record: past a billion it is refused (the iutk
+            // engine's .bin keeps counts).
+            ok = writeGhx(out, skeleton, merged, err);
+            if (!ok && err.rfind("this chart counts", 0) == 0) err += ": merge it as the iutk engine's .bin";
+        } else {
             Chart c;
             ok = parseChartStreamed(skeleton, merged, "Normal", c, err, true);
             if (ok) {
                 StreamedNotes().notes.swap(merged.notes);
-                ok = kind == OutKind::Ghn ? writeGhn(out, c, err) : kind == OutKind::Thr ? writeThrChart(out, c, err) : writeFnc1(out, c, err);
+                ok = kind == OutKind::Thr ? writeThrChart(out, c, err) : writeFnc1(out, c, err);
             }
         }
         if (!ok) {
@@ -666,7 +669,7 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         return false;
     }
     if (outKindOf(out) == OutKind::None) {
-        err = "write the merged chart as .json, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .thr or .bin";
         return false;
     }
     auto cancelled = [&] {
@@ -735,7 +738,7 @@ bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err)
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghc|.ghb|.ghn|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);

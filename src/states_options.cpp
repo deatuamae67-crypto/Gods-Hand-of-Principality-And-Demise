@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // Options menu and audio offset calibration.
@@ -240,8 +240,8 @@ public:
              "loudest sounds.", &s.autoChartTrained},
             {Row::Bool, "SNIFF", "SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as "
              "SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own "
-             "keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, "
-             ".ghc or .ghn. OFF: it is not on the menu.",
+             "keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON "
+             "or .ghx. OFF: it is not on the menu.",
              &s.sniffMenu},
             {Row::Bool, "JSON merging", "JSON MERGING on the main menu: a chart split into parts (as players do to get past JS "
              "Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu.",
@@ -262,8 +262,8 @@ public:
                                           "and Psych Engine show it).",
              &s.discord},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
-                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
-                                   "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and "
+                                   ".raid can hold) counts once - and More spammable inputs is off. WR "
                                    "shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",

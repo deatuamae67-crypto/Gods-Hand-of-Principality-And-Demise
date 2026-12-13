@@ -126,7 +126,7 @@ BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY
 Discord status	Statut Discord
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it).	Ce à quoi tu joues, sur ton profil Discord, pendant que Discord tourne sur cet ordinateur (comme PulseForge et Psych Engine l'affichent).
 WR mode	Mode WR
-For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Pour les records du monde : chaque chart se joue comme s'il n'avait ni multiplicateurs de notes ni spam compressé - les événements Change Note Multiplier ne font rien, et une note qui vaut plus d'une (comme celles du .bin d'iutk, du .raid et des anciens .ghn, .ghc et .ghb) compte une fois - et les Entrées plus spammables sont désactivées. WR s'affiche près du filigrane.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and .raid can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Pour les records du monde : chaque chart se joue comme s'il n'avait ni multiplicateurs de notes ni spam compressé - les événements Change Note Multiplier ne font rien, et une note qui vaut plus d'une (comme celles du .bin d'iutk et du .raid) compte une fois - et les Entrées plus spammables sont désactivées. WR s'affiche près du filigrane.
 Combo stacking	Empiler le combo
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Les évaluations et les nombres du combo s'empilent. DÉSACTIVÉ : seulement le dernier, plus facile à lire.
 Note splash opacity	Opacité des note splashes
@@ -613,13 +613,13 @@ Animations, offsets, image, icon and colours of a character	Animations, décalag
 Zoom, where the characters stand and what the camera sees	Zoom, où se tiennent les personnages et ce que voit la caméra
 New events for charts: a description and a Lua script	Nouveaux événements pour les charts : une description et un script Lua
 The mod's Lua and HScript scripts and its shaders	Les scripts Lua et HScript du mod et ses shaders
-The mod's charts to binary .ghc files: much smaller, loaded faster	Les charts du mod en fichiers binaires .ghc : bien plus petits, chargés plus vite
+The mod's charts to the game's .ghx: much smaller, loaded faster	Les charts du mod en .ghx du jeu : bien plus petits, chargés plus vite
 The editors save into 	Les éditeurs enregistrent dans 
 UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	HAUT/BAS choisir   GAUCHE/DROITE mod   ENTRÉE ouvrir   ÉCHAP revenir
 No song in this mod to chart: choose one in Freeplay and press 7 there	Aucune chanson de ce mod à charter : choisis-en une dans Freeplay et appuie sur 7 là-bas
 mods/ (no mod)	mods/ (aucun mod)
 Chart converter   mod: 	Convertisseur de charts   mod : 
-Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.	Lit .json, .ghc, .ghb, .ghn, .thr, .bin et .raid : le plus récent des fichiers du chart.
+Reads .json, .ghx, .thr, .bin and .raid: the newest of the chart's files.	Lit .json, .ghx, .thr, .bin et .raid : le plus récent des fichiers du chart.
 No charts in this mod.	Aucun chart dans ce mod.
 Converting...   ESC stop	Conversion...   ÉCHAP arrêter
 UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HAUT/BAS choisir   ENTRÉE convertir celui-ci   A tout convertir   F format   ÉCHAP revenir
@@ -653,7 +653,7 @@ REMOVE	RETIRER
 THE CHART	LE CHART
 GENERATE (G)	GÉNÉRER (G)
 PLAY CHART (ENTER)	JOUER LE CHART (ENTRÉE)
-SAVE .ghac (S)	ENREGISTRER .ghac (S)
+SAVE .ghx (S)	ENREGISTRER .ghx (S)
 TRAIN (T)	ENTRAÎNER (T)
 No chart	Aucun chart
 Not saved	Non enregistré
@@ -668,9 +668,9 @@ ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modif
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTRÉE enregistrer   GAUCHE/DROITE difficulté   F chercher   TAB modificateurs   7 éditeur de charts   M packs de mods   R rechercher   ÉCHAP revenir
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTRÉE enregistrer   GAUCHE/DROITE difficulté   F chercher   ÉCHAP vider la recherche   TAB modificateurs   7 éditeur de charts
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Ce chart contient du compressed spam (des notes qui valent plus d'une), enregistré seulement en .bin d'iutk, qui a échoué : 
-Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Enregistré en .bin d'iutk (ce chart contient du compressed spam, que les formats de God's Hand et le JSON ne gardent pas) : 
+Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Enregistré en .bin d'iutk (ce chart contient du compressed spam, que le .ghx et le JSON ne gardent pas) : 
 A JSON writes each of its 	Un JSON écrit chacune de ses 
- notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 notes en texte : enregistre en .ghc ou .ghn (onglet Song), qui en gardent n'importe quel nombre
+ notes out as text: Save as .ghx (Song tab), which holds a billion	 notes en texte : enregistre en .ghx (onglet Song), qui en garde un milliard
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (des notes qui valent plus d'une) : il s'enregistre en .bin d'iutk, son propre format
 The notes were saved, but not the events: events.json could not be written: 	Les notes ont été enregistrées, mais pas les événements : impossible d'écrire events.json : 
 Strum light up style	Style d'allumage des strums
@@ -729,7 +729,7 @@ Saved, but the song list does not list it here: open it from the song list's cha
 EDIT	ÉDITER
 BACK	RETOUR
 Its chart from FL Studio projects and MIDI files, as SNIFF makes it	Son chart à partir de projets FL Studio et de fichiers MIDI, comme SNIFF le fait
-SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, .ghc or .ghn. OFF: it is not on the menu.	SNIFF dans le menu principal : les projets FL Studio et fichiers MIDI d'une chanson transformés en son chart comme SNIFF les fait, sur un écran disposé comme FL Studio - chaque canal au joueur, à l'adversaire, aux touches propres à SNIFF (C3-D#3 et C4-D#4, avec les marques de caméra et d'alt) ou coupé - enregistré à côté des charts de la chanson en JSON de Psych, .ghc ou .ghn. DÉSACTIVÉ : il n'est pas dans le menu.
+SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON or .ghx. OFF: it is not on the menu.	SNIFF dans le menu principal : les projets FL Studio et fichiers MIDI d'une chanson transformés en son chart comme SNIFF les fait, sur un écran disposé comme FL Studio - chaque canal au joueur, à l'adversaire, aux touches propres à SNIFF (C3-D#3 et C4-D#4, avec les marques de caméra et d'alt) ou coupé - enregistré à côté des charts de la chanson en JSON de Psych ou .ghx. DÉSACTIVÉ : il n'est pas dans le menu.
 ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTRÉE ouvrir   GAUCHE/DROITE difficulté   F chercher   TAB modificateurs   7 éditeur de charts   M packs de mods   R rechercher   ÉCHAP revenir
 ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTRÉE ouvrir   GAUCHE/DROITE difficulté   F chercher   ÉCHAP vider la recherche   TAB modificateurs   7 éditeur de charts
 ENTER open	ENTRÉE ouvrir
@@ -750,11 +750,9 @@ SNAP +	GRILLE +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Tests sur Android et idées de JS Engine : styles d'allumage des strums, vitesse de l'arc-en-ciel, boutons tactiles, showcase et préréglages des couleurs des notes, et beaucoup de corrections
 testing and ideas (Android)	tests et idées (Android)
 Writes each chart as 	Écrit chaque chart en 
-God's Hand's binary chart: loads fastest.	Le chart binaire de God's Hand : se charge le plus vite.
-God's Hand's bigit chart: the smallest file.	Le chart bigit de God's Hand : le plus petit fichier.
-God's Hand's count chart: notes of any number.	Le chart de comptes de God's Hand : des notes en tout nombre.
+The game's own chart: loads fastest (a billion notes at most, each a record).	Le chart propre au jeu : se charge le plus vite (un milliard de notes au plus, chacune un enregistrement).
 Psych's JSON: every engine reads it.	Le JSON de Psych : tous les moteurs le lisent.
-God's Hand's binary chart: loads fastest, no JSON made.	Le chart binaire de God's Hand : se charge le plus vite, sans JSON au passage.
+The game's own chart: loads fastest, no JSON made (a billion notes).	Le chart propre au jeu : se charge le plus vite, sans JSON au passage (un milliard de notes).
 The threadripper engine's chart.	Le chart du moteur threadripper.
 The iutk engine's chart (FNC1).	Le chart du moteur iutk (FNC1).
 READ FROM	LU DEPUIS
@@ -763,7 +761,7 @@ CONVERT ALL	TOUT CONVERTIR
 FORMAT	FORMAT
 FORMAT: 	FORMAT : 
 converting...	conversion...
-Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Des parties dans tout format que le jeu lit, mélangées : .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.
+Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.	Des parties dans tout format que le jeu lit, mélangées : .json, .ghx, .thr, .bin, .raid.
 More spammable inputs	Entrées plus spammables
 As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Comme dans JS Engine : une touche pressée avec plus de deux notes de sa colonne à portée les touche toutes, pas seulement la première. Désactivé en mode WR.
 Icon bounce	Rebond des icônes
@@ -861,3 +859,4 @@ the playlist's clips are of a size this version does not know	les clips de la pl
 stopped	arrêté
 twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (le COMPTER de SNIFF)
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust : le COMPTER de SNIFF compte les notes d'un projet FL Studio comme FL Studio joue sa playlist, comme lui
+ Past a billion notes: each stack saved once.	 Plus d'un milliard de notes : chaque pile enregistrée une fois.

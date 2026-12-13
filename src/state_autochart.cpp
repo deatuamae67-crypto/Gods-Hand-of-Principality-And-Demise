@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -9,7 +9,7 @@
 // the right with each sound's waveform or notes and a tempo lane whose BPM
 // markers can be added, moved in value and removed, and the chart it makes
 // under them. GENERATE makes the chart, PLAY CHART plays it (with the shame
-// watermark), SAVE keeps it as .ghac beside the song, TRAIN teaches the
+// watermark), SAVE keeps it as .ghx beside the song, TRAIN teaches the
 // model with every charted song of the installed mods.
 #include <algorithm>
 #include <atomic>
@@ -31,6 +31,7 @@
 #include "editor_ui.hpp"
 #include "flp_import.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "platform.hpp"
 #include "raylib.h"
@@ -424,32 +425,25 @@ private:
         });
     }
 
-    // The chart as a .ghac in the cache, played over the song.
+    // The chart, played over the song as it is (no file).
     void playChart() {
         if (chart_.notes.empty() || !entry_) {
             status_ = "Generate a chart first (G).";
             return;
         }
         App& a = app();
-        std::error_code ec;
-        fs::create_directories(pathOf(a.userDir + "cache"), ec);
-        const std::string path = a.userDir + "cache/autochart-play" + kAutoChartExt;
-        std::string err;
-        if (!writeGhn(path, chart_, err)) {
-            status_ = "Cannot play it: " + err;
-            return;
-        }
         a.mixer.stop();
         PlayRequest r;
         r.songId = songId_;
         r.diff = entry_->diffs.empty() ? "Normal" : entry_->diffs.front();
-        r.chartFile = path;
+        r.chart = std::make_shared<const Chart>(chart_);
         sfxPlay(Sfx::Confirm);
         a.change(makePlay(r));
     }
 
-    // Beside the song's charts as <song>-autochart-<difficulty>.ghac: the song
-    // list shows it as a difficulty of its own.
+    // Beside the song's charts as <song>-autochart-<difficulty>.ghx: the song
+    // list shows it as a difficulty of its own. One saved before as .ghac (the
+    // old format) steps aside as .ghac.bak.
     void save() {
         if (chart_.notes.empty() || !entry_) {
             status_ = "Generate a chart first (G).";
@@ -462,12 +456,16 @@ private:
         std::string key = entry_->songKey.empty() ? entry_->title : entry_->songKey;
         for (char& c : key)
             if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
-        const std::string path = entry_->dataDir + key + "-autochart-" + toLower(kDiffNames[diff_]) + kAutoChartExt;
+        const std::string stem = entry_->dataDir + key + "-autochart-" + toLower(kDiffNames[diff_]);
+        const std::string path = stem + kGhxExt;
         std::string err;
-        if (!writeGhn(path, chart_, err)) {
+        if (!writeChartAsGhx(path, chart_, err)) {
             status_ = std::string(i18n::tr("Not saved: ")) + err;
             return;
         }
+        std::error_code ec;
+        if (fs::exists(pathOf(stem + kAutoChartExt), ec))
+            fs::rename(pathOf(stem + kAutoChartExt), pathOf(stem + kAutoChartExt + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         entry_ = a.library.find(songId_);
@@ -772,7 +770,7 @@ private:
         x += 148;
         if (button({x, kBottomY, 170, 38}, "PLAY CHART (ENTER)", can)) later([this] { playChart(); });
         x += 178;
-        if (button({x, kBottomY, 140, 38}, "SAVE .ghac (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
+        if (button({x, kBottomY, 140, 38}, "SAVE .ghx (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 148;
         if (button({x, kBottomY, 120, 38}, "TRAIN (T)")) later([this] { train(); });
         x += 130;

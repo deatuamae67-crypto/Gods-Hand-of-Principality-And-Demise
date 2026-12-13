@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -14,7 +14,7 @@
 // the chart is saved as, the BPM (SNIFF asks for it) and the scroll speed.
 // The chart follows every change; PLAY CHART plays it, SAVE writes it beside
 // the song's charts as the difficulty "Sniff <difficulty>" - Psych's JSON
-// (what SNIFF makes), .ghc or .ghn - and EDIT opens it in the chart editor.
+// (what SNIFF makes) or .ghx - and EDIT opens it in the chart editor.
 // No watermark: it is the song's chart as SNIFF would make it. COUNT (C)
 // counts the chosen FL Studio file's notes as FL Studio plays its playlist
 // (flp_count.hpp, issue #97), on its own thread, and shows the report.
@@ -35,6 +35,7 @@
 
 #include "app.hpp"
 #include "audio.hpp"
+#include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
@@ -44,6 +45,7 @@
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "json_merge.hpp"
 #include "platform.hpp"
@@ -66,7 +68,9 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 // OFF, PLAYER, OPPONENT, SNIFF KEYS
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
-const char* kFormatNames[3] = {"JSON", ".ghc", ".ghn"};
+// SAVE's formats: Psych's JSON (what SNIFF makes) or the game's .ghx.
+const char* kFormatNames[2] = {"JSON", ".ghx"};
+const char* kSaveExts[2] = {".json", kGhxExt};
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -206,7 +210,7 @@ public:
             again = k.sources;
             tempo_ = k.tempo;
             layout_ = k.layout;
-            format_ = k.format;
+            format_ = k.format == 1 ? 1 : 0;
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -279,7 +283,7 @@ public:
         if (in.pressed(KEY_E)) edit();
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % 3;
+        if (in.pressed(KEY_O)) format_ = (format_ + 1) % 2;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -921,27 +925,19 @@ private:
         k.speed = speed_;
     }
 
-    // The chart as a .ghn in the cache, played over the song.
+    // The chart, played over the song as it is (no file).
     void playChart() {
         if (generating_.load() || dirty_ || chart_.notes.empty() || !entry_) {
             if (!generating_.load() && !dirty_) status_ = "Nothing to play yet: give a channel with notes a role.";
             return;
         }
         App& a = app();
-        std::error_code ec;
-        fs::create_directories(pathOf(a.userDir + "cache"), ec);
-        const std::string path = a.userDir + "cache/sniff-play" + kCountChartExt;
-        std::string err;
-        if (!writeGhn(path, chart_, err)) {
-            status_ = std::string(i18n::tr("Cannot play it: ")) + err;
-            return;
-        }
         remember();
         a.mixer.stop();
         PlayRequest r;
         r.songId = songId_;
         r.diff = entry_->diffs.empty() ? "Normal" : entry_->diffs.front();
-        r.chartFile = path;
+        r.chart = std::make_shared<const Chart>(chart_);
         sfxPlay(Sfx::Confirm);
         a.change(makePlay(r));
     }
@@ -991,16 +987,18 @@ private:
         // Its audio goes with it, by the name the song list finds it by.
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
-        const char* exts[3] = {".json", kBinaryChartExt, kCountChartExt};
-        const std::string path = stem + exts[format_];
-        // The same chart saved before in another format would be read first: it is kept as .bak.
-        for (int k = 0; k < 3; ++k) {
-            if (k == format_) continue;
-            const fs::path o = pathOf(stem + exts[k]);
-            if (fs::exists(o, ec)) fs::rename(o, pathOf(stem + exts[k] + ".bak"), ec);
+        const std::string path = stem + kSaveExts[format_];
+        // The same chart saved before in the other format (or in one of the
+        // game's old ones) would be read first: it is kept as .bak.
+        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
+            if (std::string_view(o) == kSaveExts[format_]) continue;
+            const fs::path f = pathOf(stem + o);
+            if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
         }
-        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : format_ == 1 ? writeChartAsGhc(path, chart_, err)
-                                                                                       : writeGhn(path, chart_, err);
+        // A .ghx lists every note: a chart of more than a billion counts each
+        // stack once (what Options' No Multipliers plays).
+        GhxWriteStats st;
+        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : writeChartAsGhx(path, chart_, err, &st, true);
         if (!ok) {
             status_ = std::string(i18n::tr("Not saved: ")) + err;
             return false;
@@ -1026,6 +1024,7 @@ private:
         const std::string file = textOf(pathOf(path).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
+        if (st.countedOnce) status_ += i18n::tr(" Past a billion notes: each stack saved once.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }
@@ -1488,7 +1487,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % 3; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % 2; });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;

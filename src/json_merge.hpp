@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -15,11 +15,11 @@
 //     0 is moved to where the parts before it end.
 // Auto picks the shape from the parts themselves.
 //
-// Parts can be in any format the game reads (issue #77): Psych's JSON, God's
-// Hand's .ghc, .ghb and .ghn, the threadripper engine's .thr, the iutk
-// engine's .bin, R-Slice's .raid... - mixed as they come. The merged chart is
-// written as its name's extension says: .json (written as it is made, in the
-// memory of one part), or .ghc, .ghb, .ghn, .thr or .bin (made in memory,
+// Parts can be in any format the game reads (issue #77): Psych's JSON, the
+// game's .ghx (and its old .ghc, .ghb and .ghn), the threadripper engine's
+// .thr, the iutk engine's .bin, R-Slice's .raid... - mixed as they come. The
+// merged chart is written as its name's extension says: .json (written as it
+// is made, in the memory of one part), or .ghx, .thr or .bin (made in memory,
 // with no JSON in between: a fraction of the time and the size).
 #pragma once
 

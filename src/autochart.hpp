@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // AutoChart: a playable FNF-style chart from a song's sounds.
@@ -19,7 +19,7 @@
 // loud gets.
 //
 // Every chart AutoChart makes is marked (Chart::autoCharted): it plays with
-// the shame watermark and saves only as .ghac, which no other engine reads.
+// the shame watermark and saves only as .ghx, with its mark ("autochart": true).
 #pragma once
 
 #include <array>
