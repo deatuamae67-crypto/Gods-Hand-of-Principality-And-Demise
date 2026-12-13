@@ -857,7 +857,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
 void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
                                const std::function<void(const Sprite& marker)>& marker,
                                const std::function<void(const scene::Character& c, Vector2 feet, float scale)>& builtin) {
-    const Camera& cam = which == Cam::Game ? sc.camGame : which == Cam::Hud ? sc.camHud : sc.camOther;
+    const Camera& cam = sc.cam(which);
     if (!cam.visible) return;
     sc_ = &sc;
     rlDrawRenderBatchActive();
@@ -877,6 +877,7 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
         // A character's ghosts (issue #74) just behind it, its CrossFade
         // copies under its Double Note Ghost (as JS Engine adds their groups),
         // whether or not the character itself shows.
+        if (s.kind == scene::Kind::Character && hideCharacters) continue;
         if (s.kind == scene::Kind::Character && !sc.ghosts.empty())
             for (int pass = 0; pass < 2; ++pass)
                 for (const scene::Ghost& g : sc.ghosts)

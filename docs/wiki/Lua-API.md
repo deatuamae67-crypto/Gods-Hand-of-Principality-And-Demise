@@ -130,22 +130,24 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 
 | Function | What it does |
 |---|---|
-| `addCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the game draws with its three cameras (game, hud, other). |
+| `addCamera(tag)` | Draws the camera `tag` (made with `createCamera`, or made now) on top of the others, as `FlxG.cameras.add` does. |
 | `addCameraFollowPoint(x, y)` | Moves that point. |
 | `addCameraScroll(x, y)` | Moves it. |
 | `cameraFade(camera, color, duration, forced)` | Fades it to a colour. |
 | `cameraFlash(camera, color, duration, forced)` | Flashes a colour over it. |
 | `cameraSetTarget(target)` | `'boyfriend'`, `'dad'` or `'gf'`: where the camera looks. |
-| `cameraShake(camera, intensity, duration)` | Shakes `'game'`, `'hud'` or `'other'`. |
-| `createCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite: the game draws with its three cameras (game, hud, other). |
+| `cameraShake(camera, intensity, duration)` | Shakes `'game'`, `'hud'`, `'other'` or a script's own camera. |
+| `createCamera(tag, x, y, width, height, zoom)` | A camera of the script's own (see the note below), kept under `tag`; drawn once `addCamera` adds it. |
 | `getCameraFollowX()` | Where the camera heads (X). |
 | `getCameraFollowY()` | Where the camera heads (Y). |
 | `getCameraScrollX()` | Its scroll (X). |
 | `getCameraScrollY()` | Its scroll (Y). |
-| `removeCamera(tag)` | Accepted for compatibility; does nothing in Pulseforge Rewrite. |
+| `removeCamera(tag)` | Stops drawing it (`FlxG.cameras.remove`). |
 | `setCameraFollowPoint(x, y)` | Where the camera heads. |
 | `setCameraScroll(x, y)` | Where the camera is now. |
 | `windowShake()` | Vs Dek's window nudge: the view trembles a pixel instead (the window stays where the player put it). |
+
+**A script's own cameras.** Besides the game camera, the HUD and camOther, scripts can make cameras of their own: `createCamera(tag)` in Lua, or `new FlxCamera()` in HScript (`runHaxeCode`), kept under a name with `setVar('camChar', camChar)`. Any function that takes a camera takes that name (`setObjectCamera('boyfriend', 'camChar')`, `cameraFlash('camChar', ...)`, `getProperty('camChar.zoom')`), as Psych 0.7.3 does. They are drawn in `FlxG.cameras.list` order, bottom first: `FlxG.cameras.add` puts one on top, `FlxG.cameras.insert(camera, position)` at a place in the list, and `FlxG.cameras.remove` takes one off; scripts usually take the HUD and camOther off, add their camera and put those two back on top. A character on a camera of its own stays clear of the game camera's shaders. A new camera starts at zoom 1 and scroll 0, with a clear background; `camera.follow(game.camFollow)` makes it scroll with the game camera.
 
 ## Shaders
 

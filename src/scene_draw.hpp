@@ -69,6 +69,9 @@ public:
     void prepareShaderLayers(scene::Scene& sc);
     // Psych's Anti-Aliasing option: OFF draws every picture with sharp pixels.
     static inline bool smoothScaling = true;
+    // Characters and BG off (and the song's own background video): no
+    // character on any camera, the scripts' own cameras too.
+    bool hideCharacters = false;
 
 private:
     struct CompiledShader {

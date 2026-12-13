@@ -80,6 +80,7 @@ Value objectHost(Interp& ip, const std::string& name) {
     const std::string l = toLower(name);
     if (l == "camgame" || l == "camhud" || l == "camother") return hv("camera", name);
     if (ip.sc.find(name)) return hv("sprite", name);
+    if (auto it = ip.sc.camVars.find(name); it != ip.sc.camVars.end()) return hv("camera", it->second);
     return Value();
 }
 
@@ -88,9 +89,22 @@ uint32_t colorOf(const Value& v) {
     return uint32_t(int64_t(v.num()));
 }
 
-scene::Cam camOf(const Value& v) {
-    if (v.t == T::Array && !v.arr->empty()) return camOf((*v.arr)[0]);
-    return scene::Scene::camFromName(pathOf(v).empty() ? "game" : pathOf(v));
+scene::Cam camOf(const scene::Scene& sc, const Value& v) {
+    if (v.t == T::Array && !v.arr->empty()) return camOf(sc, (*v.arr)[0]);
+    return sc.camByName(pathOf(v).empty() ? "game" : pathOf(v));
+}
+
+// setVar('camChar', camera): the name Lua's setObjectCamera finds it by.
+void keepCameraName(Interp& ip, const std::string& key, const Value& v) {
+    if (v.t == T::Host && v.host && v.host->kind == "camera") ip.sc.camVars[key] = v.host->path;
+    else ip.sc.camVars.erase(key);
+}
+
+// FlxG.cameras.list, bottom first.
+Value cameraList(Interp& ip) {
+    std::vector<Value> list;
+    for (const scene::Cam c : ip.sc.camList) list.push_back(hv("camera", ip.sc.camName(c)));
+    return Value::array(list);
 }
 
 void addToScene(Interp& ip, const Value& obj, int where, int pos) {
@@ -249,6 +263,7 @@ Value globalLookup(Interp& ip, const std::string& name, bool& found) {
             const scene::Value sv = Interp::toScene(arg(a, 1));
             if (std::holds_alternative<std::monostate>(sv)) ip.sc.vars.erase(k);  // null, or what Lua reads from the shared store
             else ip.sc.vars[k] = sv;
+            keepCameraName(ip, k, arg(a, 1));
             return arg(a, 1);
         });
     if (name == "getVar")
@@ -262,6 +277,7 @@ Value globalLookup(Interp& ip, const std::string& name, bool& found) {
         return Value::native(name, [&ip](std::vector<Value>& a) {
             const std::string k = arg(a, 0).str();
             const bool had = ip.shared->vars.erase(k) > 0;
+            ip.sc.camVars.erase(k);
             return Value(ip.sc.vars.erase(k) > 0 || had);
         });
     if (name == "debugPrint" || name == "trace")
@@ -479,8 +495,8 @@ Value hostGet(Interp& ip, const Host& h, const std::string& f) {
         return Value();
     }
     if (k == "cameras") {
-        if (f == "list" || f == "defaults")
-            return Value::array({hv("camera", "camGame"), hv("camera", "camHUD"), hv("camera", "camOther")});
+        if (f == "list") return cameraList(ip);
+        if (f == "defaults") return Value::array({hv("camera", "camGame")});  // Psych draws new sprites on the game camera
         if (f == "cameraAdded" || f == "cameraRemoved" || f == "cameraResized") return hv("signal", f);
         return Value();
     }
@@ -740,7 +756,7 @@ void hostSet(Interp& ip, const Host& h, const std::string& f, const Value& v) {
             return;
         }
         if (f == "camera" || f == "cameras") {
-            s->cam = camOf(v);
+            s->cam = camOf(ip.sc, v);
             return;
         }
         if (f == "text") {
@@ -1128,6 +1144,11 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             return Value();
         }
         if (m == "setFilters") { hostSet(ip, h, "filters", arg(a, 0)); return Value(); }
+        if (m == "follow" || m == "unfollow") {  // follow(camFollow): where the game camera looks
+            const Value& t = arg(a, 0);
+            c->followsGame = m == "follow" && t.t == T::Host && t.host && (t.host->path == "camFollow" || t.host->path == "camFollowPos");
+            return Value();
+        }
         if (m == "stopFX" || m == "stopFlash") { c->flashTime = 0; c->fadeAlpha = 0; c->shakeTime = 0; return Value(); }
         return Value();
     }
@@ -1529,10 +1550,14 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             ip.shared->vars[key] = arg(a, 1);
             const scene::Value sv = Interp::toScene(arg(a, 1));
             if (!std::holds_alternative<std::monostate>(sv)) sc.vars[key] = sv;
+            keepCameraName(ip, key, arg(a, 1));
             return Value();
         }
         if (m == "exists") return Value(ip.shared->vars.count(key) > 0);
-        if (m == "remove") return Value(ip.shared->vars.erase(key) > 0);
+        if (m == "remove") {
+            sc.camVars.erase(key);
+            return Value(ip.shared->vars.erase(key) > 0);
+        }
         if (m == "keys") {
             std::vector<Value> r;
             for (auto& kv : ip.shared->vars) r.push_back(Value(kv.first));
@@ -1545,7 +1570,18 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
         if (m == "exists") return Value(sc.objects.count(arg(a, 0).str()) > 0);
         return Value();
     }
-    if (k == "cameras") return arg(a, 0);
+    if (k == "cameras") {
+        // FlxG.cameras.add(camera), insert(camera, position), remove(camera):
+        // the order the cameras are drawn in, bottom first.
+        const Value& c = arg(a, 0);
+        if (c.t != T::Host || !c.host || c.host->kind != "camera") return c;
+        const scene::Cam which = sc.camByName(c.host->path);
+        if (m == "add") sc.listCamera(which);
+        else if (m == "insert") sc.listCamera(which, std::max(0, int(arg(a, 1).num())));
+        else if (m == "remove") sc.unlistCamera(which);
+        else if (m == "reset") sc.camList = {which};
+        return c;
+    }
     if (k == "signal") return Value();  // camera signals, the stage: nothing to listen to
     if (k == "filterlist") {
         scene::Camera* c = sc.camera(h.path);
@@ -1680,7 +1716,10 @@ Value construct(Interp& ip, const std::string& cls, std::vector<Value>& a) {
         inst->name = name;
         return shaderHost(inst);
     }
-    if (cls == "FlxCamera") return hv("camera", "camOther");
+    if (cls == "FlxCamera") {  // a camera of its own, drawn once FlxG.cameras.add puts it in the list
+        const scene::Cam c = ip.sc.newCamera(float(arg(a, 0).num()), float(arg(a, 1).num()), float(arg(a, 4).num()));
+        return hv("camera", ip.sc.camName(c));
+    }
     if (cls == "FlxPoint" || cls == "FlxBasePoint")
         return Value::object({{"x", Value(arg(a, 0).num())}, {"y", Value(arg(a, 1).num())}});
     if (cls == "Map" || cls == "StringMap" || cls == "IntMap" || cls == "ObjectMap" || cls == "EnumValueMap") return Value::mapOf();

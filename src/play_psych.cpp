@@ -1987,17 +1987,27 @@ void PlayState::psychDraw() {
         renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(rw), float(rh)});
         gfx::beginCanvas();
     };
+    // The cameras in FlxG.cameras' order, bottom first: Psych's three and
+    // those the scripts made and put between them (a character on a camera of
+    // its own stays clear of the game camera's shaders, issue #104).
     // The song's own background video takes the game camera's place: no
     // stage, no characters.
     // Showcase Mode's green screen (issue #69): neither (JS Engine's
     // Characters and BG off, with its chroma screen).
     // Options > Characters and BG off (JS Engine's): black.
-    if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
-    else if (bgVideo_) drawBackgroundVideo();
-    else pass(scene::Cam::Game, sc.camGame, false);
-    if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
-    pass(scene::Cam::Hud, sc.camHud, true);
-    pass(scene::Cam::Other, sc.camOther, false);
+    renderer_.hideCharacters = bgHidden_ || bgVideo_;
+    const std::vector<scene::Cam> cams = sc.camList;  // a copy: drawing the HUD may run scripts
+    for (const scene::Cam c : cams) {
+        if (c != scene::Cam::Game) {
+            pass(c, sc.cam(c), c == scene::Cam::Hud);
+            continue;
+        }
+        if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
+        else if (bgVideo_) drawBackgroundVideo();
+        else pass(c, sc.camGame, false);
+        if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
+    }
+    renderer_.hideCharacters = false;
     gfx::endCanvas();
     for (const std::string& e : renderer_.errors) debugNotice(e, true, false);
     renderer_.errors.clear();
@@ -2160,7 +2170,7 @@ bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name,
     s->tag = tag;
     s->x = x;
     s->y = y;
-    s->cam = scene::Scene::camFromName(cam);
+    s->cam = scene_->camByName(cam);
     if (auto it = sc.objects.find(tag); it != sc.objects.end()) sc.remove(it->second);
     sc.objects[tag] = s;
     sc.addFront(s);

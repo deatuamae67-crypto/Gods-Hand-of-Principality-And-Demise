@@ -2189,6 +2189,94 @@ void testJsEngineEffects() {
     }
 }
 
+// Issue #104: cameras the scripts make (new FlxCamera). A character on a
+// camera of its own, put between the game camera and the HUD, stays clear of
+// the game camera's shaders; Lua finds the camera by its setVar name.
+void testScriptCameras() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    sc.bf = std::make_shared<scene::Character>();
+    sc.bf->kind = scene::Kind::Character;
+    sc.bf->name = "bf";
+    sc.dad = std::make_shared<scene::Character>();
+    sc.dad->kind = scene::Kind::Character;
+    sc.dad->name = "dad";
+    sc.order = {sc.dad, sc.bf};
+    StubGame game;
+    ScriptHost host(sc, game);
+    PCHECK(host.loadString("cams.lua", R"LUA(
+        function onCreatePost()
+            runHaxeCode([[
+                var camChar = new FlxCamera();
+                camChar.bgColor = 0x00000000;
+                FlxG.cameras.remove(game.camHUD, false);
+                FlxG.cameras.remove(game.camOther, false);
+                FlxG.cameras.add(camChar, false);
+                FlxG.cameras.add(game.camHUD, false);
+                FlxG.cameras.add(game.camOther, false);
+                setVar('camChar', camChar);
+                game.camGame.setFilters([new ShaderFilter(new FlxRuntimeShader('#pragma header\nvoid main() { gl_FragColor = vec4(1.0); }'))]);
+                var camTop = new FlxCamera(0, 0, 1280, 720, 0.5);
+                FlxG.cameras.insert(camTop, 1, false);
+                camTop.follow(game.camFollow, null, 1);
+                game.dad.cameras = [camTop];
+                debugPrint(FlxG.cameras.list.length + ',' + FlxG.cameras.list.indexOf(camChar) + ',' + FlxG.cameras.list.indexOf(game.camHUD));
+            ]])
+            setObjectCamera('boyfriend', 'camChar')
+            setProperty('camChar.zoom', 0.8)
+            doTweenZoom('z', 'camChar', 1.2, 0.5, 'linear')
+            cameraFlash('camChar', 'FFFFFF', 0.5)
+        end)LUA"));
+    host.call("onCreatePost");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(sc.scriptCams.size() == 2);
+    if (sc.scriptCams.size() != 2) return;
+    const scene::Cam camChar = scene::Cam(scene::kScriptCam0), camTop = scene::Cam(scene::kScriptCam0 + 1);
+    // Drawn bottom first: the game camera, camTop (inserted at 1), camChar, the HUD, camOther.
+    PCHECK((sc.camList == std::vector<scene::Cam>{scene::Cam::Game, camTop, camChar, scene::Cam::Hud, scene::Cam::Other}));
+    PCHECK(!game.prints.empty() && game.prints[0] == "5,2,3");  // FlxG.cameras.list in that order
+    PCHECK(sc.bf->cam == camChar && sc.dad->cam == camTop);
+    PCHECK(sc.camGame.filters.size() == 1 && sc.scriptCams[0].cam.filters.empty());
+    PCHECK(sc.camera("camChar") == &sc.scriptCams[0].cam && sc.camByName("camChar") == camChar);
+    PCHECK(pnear(sc.scriptCams[0].cam.zoom, 0.8f) && pnear(sc.scriptCams[1].cam.zoom, 0.5f) && sc.scriptCams[1].cam.followsGame);
+    PCHECK(sc.scriptCams[0].cam.flashTime > 0);
+    sc.camGame.scrollX = 120;
+    for (int i = 0; i < 6; ++i) sc.update(0.1, 100, false);
+    PCHECK(pnear(sc.scriptCams[0].cam.zoom, 1.2f) && sc.scriptCams[0].cam.flashTime <= 0.0f);
+    PCHECK(pnear(sc.scriptCams[1].cam.scrollX, sc.camGame.scrollX) && pnear(sc.scriptCams[0].cam.scrollX, 0));
+    // An unknown name is the game camera, as in Psych; a name no longer a camera's too.
+    PCHECK(sc.camByName("nope") == scene::Cam::Game && sc.camera("nope") == nullptr);
+    PCHECK(host.loadString("cams2.lua", "function onCreate() setVar('camChar', 5) end"));
+    host.call("onCreate");
+    PCHECK(sc.camByName("camChar") == scene::Cam::Game && sc.camByName("__flxcam0") == camChar);
+    // Removing the HUD takes it off the list; FlxG.cameras.list follows.
+    hx::Interp ip(sc, game, &host, host.hxShared);
+    hx::Value r;
+    std::string err;
+    PCHECK(ip.run("FlxG.cameras.remove(game.camHUD, false); FlxG.cameras.list.length;", "rm", r, err) && r.num() == 4);
+    PCHECK(std::find(sc.camList.begin(), sc.camList.end(), scene::Cam::Hud) == sc.camList.end());
+    if (!err.empty()) std::printf("  %s\n", err.c_str());
+    // Lua's own: createCamera(tag), addCamera (on top), removeCamera.
+    PCHECK(host.loadString("cams3.lua", R"LUA(
+        function onCreate()
+            createCamera('camBars', 0, 0, 1280, 720, 2)
+            addCamera('camBars')
+            makeLuaSprite('bar', '', 0, 0)
+            setObjectCamera('bar', 'camBars')
+            cameraShake('camBars', 0.01, 0.2)
+        end
+        function takeOff() removeCamera('camBars') removeCamera('camGame') end)LUA"));
+    host.call("onCreate");
+    PCHECK(sc.scriptCams.size() == 3 && sc.camList.back() == scene::Cam(scene::kScriptCam0 + 2));
+    PCHECK(sc.find("bar") && sc.find("bar")->cam == scene::Cam(scene::kScriptCam0 + 2));
+    if (sc.scriptCams.size() == 3) PCHECK(pnear(sc.scriptCams[2].cam.zoom, 2.0f) && sc.scriptCams[2].cam.shakeTime > 0);
+    host.call("takeOff");  // Psych's own cameras are not the Lua functions' to take off
+    PCHECK(sc.camList.back() != scene::Cam(scene::kScriptCam0 + 2) && sc.camList.front() == scene::Cam::Game);
+    PCHECK(host.errors.empty());
+}
+
 // Issue #79: note types', characters' and receptors' own note skins.
 void testNoteTypeSkins() {
     // Four 8x8 arrows side by side.
@@ -2299,6 +2387,7 @@ void runExtraTests(bool audio) {
     testIssue49ColorEvents();
     testLuaExtras();
     testJsEngineEffects();
+    testScriptCameras();
     testNoteSplashes();
     testNoteTypeSkins();
     if (!audio) return;

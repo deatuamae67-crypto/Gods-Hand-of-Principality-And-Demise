@@ -8,7 +8,7 @@
 #pragma once
 
 #include <algorithm>
-
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -80,7 +80,11 @@ private:
     std::map<std::string, GraphicPtr> cache_;
 };
 
+// Psych's three cameras, then those the scripts make (new FlxCamera):
+// Cam(kScriptCam0 + i) is Scene::scriptCams[i].
 enum class Cam : uint8_t { Game = 0, Hud = 1, Other = 2 };
+inline constexpr int kScriptCam0 = 3;
+inline constexpr size_t kMaxScriptCams = 250;
 
 // A shader on a sprite or a camera. Like Psych's FlxRuntimeShader, every
 // sprite gets its own instance (its own uniform values) of a named source.
@@ -248,6 +252,7 @@ struct Ghost {
 struct Camera {
     float zoom = 1, angle = 0, alpha = 1, x = 0, y = 0, scrollX = 0, scrollY = 0;
     bool visible = true;
+    bool followsGame = false;  // follow(camFollow): it scrolls as the game camera does
     float shakeIntensity = 0, shakeTime = 0, shakeX = 0, shakeY = 0;
     uint32_t flashColor = 0xFFFFFFFF;
     float flashDur = 0, flashTime = 0;
@@ -311,6 +316,19 @@ public:
     std::map<std::string, SpritePtr, std::less<>> hud;
 
     Camera camGame, camHud, camOther;
+    // Cameras the scripts made (new FlxCamera), named "__flxcam<i>"; a deque,
+    // so they stay where they are as more are made.
+    struct ScriptCamera {
+        std::string name;
+        Camera cam;
+    };
+    std::deque<ScriptCamera> scriptCams;
+    // FlxG.cameras.list: the cameras drawn, bottom first. FlxG.cameras.add,
+    // insert and remove change it, as in Flixel.
+    std::vector<Cam> camList{Cam::Game, Cam::Hud, Cam::Other};
+    // The names scripts keep their cameras under (setVar): Psych 0.7.3's
+    // cameraFromString looks there, so setObjectCamera('boyfriend', 'camChar').
+    std::map<std::string, std::string, std::less<>> camVars;
     float followX = 0, followY = 0;
     bool camForced = false, camZooming = false;
     double defaultCamZoom = 1.05, cameraSpeed = 1, camZoomingMult = 1, camZoomingDecay = 1;
@@ -332,7 +350,21 @@ public:
     Sprite* find(std::string_view name) const;
     Character* character(std::string_view name) const;  // bf/boyfriend/0, dad/opponent/1, gf/girlfriend/2
     Camera* camera(std::string_view name);
-    static Cam camFromName(std::string_view name);
+    static Cam camFromName(std::string_view name);  // Psych's three only
+    // Any camera: Psych's three by their names, then the scripts' own (by
+    // name or by the name a script keeps it under); anything else is the
+    // game camera, as in Psych.
+    Cam camByName(std::string_view name) const;
+    Camera& cam(Cam c);
+    const Camera& cam(Cam c) const;
+    std::string camName(Cam c) const;  // "camGame", "camHUD", "camOther", "__flxcam<i>"
+    Cam newCamera(float x = 0, float y = 0, float zoom = 1);  // new FlxCamera
+    void listCamera(Cam c, int pos = -1);  // FlxG.cameras.add (on top) or insert at pos
+    void unlistCamera(Cam c);              // FlxG.cameras.remove
+    template <class F> void forEachCamera(F&& f) {
+        f(camGame), f(camHud), f(camOther);
+        for (ScriptCamera& c : scriptCams) f(c.cam);
+    }
 
     // Ordering (Psych add/insert semantics)
     void addBehindCharacters(const SpritePtr& s);  // addLuaSprite(tag, false)

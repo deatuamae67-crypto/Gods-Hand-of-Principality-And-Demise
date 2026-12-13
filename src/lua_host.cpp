@@ -286,6 +286,7 @@ void pushHx(lua_State* L, const hx::Value& v, int depth = 0);
 bool plainName(const std::string& p) { return !p.empty() && p.find_first_of(".[") == std::string::npos; }
 void storeVar(lua_State* L, const std::string& k, int i) {
     H(L).hxShared->vars[k] = luaToHx(L, i);
+    SC(L).camVars.erase(k);  // no longer a camera's name
     const Value v = toValue(L, i);
     if (std::holds_alternative<std::monostate>(v)) SC(L).vars.erase(k);
     else SC(L).vars[k] = v;
@@ -705,7 +706,7 @@ int l_screenCenter(lua_State* L) {
 }
 
 int l_setObjectCamera(lua_State* L) {
-    if (Sprite* s = obj(L, str(L, 1))) s->cam = scene::Scene::camFromName(str(L, 2, "game"));
+    if (Sprite* s = obj(L, str(L, 1))) s->cam = SC(L).camByName(str(L, 2, "game"));
     return retBool(L, true);
 }
 
@@ -1192,6 +1193,7 @@ int l_getVar(lua_State* L) {
 int l_removeVar(lua_State* L) {
     const std::string k = str(L, 1);
     const bool had = H(L).hxShared->vars.erase(k) > 0;
+    SC(L).camVars.erase(k);
     return retBool(L, SC(L).vars.erase(k) > 0 || had);
 }
 
@@ -1398,6 +1400,31 @@ int l_callMethod(lua_State* L) {
 }
 
 int l_stubNil(lua_State* L) { (void)L; return 0; }
+
+// createCamera(tag[, x, y, width, height, zoom]): a camera of the script's
+// own, kept under `tag` (setObjectCamera(obj, tag), cameraFlash(tag, ...),
+// getProperty(tag .. '.zoom')). addCamera(tag) draws it on top of the others,
+// as FlxG.cameras.add does; removeCamera(tag) takes it off the list.
+int l_createCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (tag.empty() || sc.camVars.count(tag) || sc.scriptCams.size() >= scene::kMaxScriptCams) return 0;
+    sc.camVars[tag] = sc.camName(sc.newCamera(float(num(L, 2)), float(num(L, 3)), float(num(L, 6))));
+    return 0;
+}
+int l_addCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (!sc.camVars.count(tag)) l_createCamera(L);
+    if (sc.camVars.count(tag)) sc.listCamera(sc.camByName(tag));
+    return 0;
+}
+int l_removeCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (sc.camVars.count(tag)) sc.unlistCamera(sc.camByName(tag));
+    return 0;
+}
 // changeDiscordPresence(details, state, ...) / changePresence: the status's two
 // lines while the song plays (Options: Discord status), as Psych shows a mod's own.
 int l_changeDiscordPresence(lua_State* L) {
@@ -1518,8 +1545,9 @@ int l_setCameraShader(lua_State* L) {
     auto inst = std::make_shared<scene::ShaderInstance>();
     inst->name = name;
     if (auto it = SC(L).cameraShaders.find(index); it != SC(L).cameraShaders.end()) {
-        for (scene::Camera* c : {&SC(L).camGame, &SC(L).camHud, &SC(L).camOther})
-            c->filters.erase(std::remove(c->filters.begin(), c->filters.end(), it->second), c->filters.end());
+        SC(L).forEachCamera([&](scene::Camera& c) {
+            c.filters.erase(std::remove(c.filters.begin(), c.filters.end(), it->second), c.filters.end());
+        });
     }
     cam->filters.push_back(inst);
     SC(L).cameraShaders[index] = inst;
@@ -1730,6 +1758,8 @@ scene::Camera* effectCamera(scene::Scene& sc, const std::string& name) {
     if (l.empty() || l == "camgame" || l == "game") return &sc.camGame;
     if (l == "camhud" || l == "hud") return &sc.camHud;
     if (l == "camother" || l == "other") return &sc.camOther;
+    if (l.rfind("cam", 0) == 0 || sc.camVars.count(trim(name)) || l.rfind("__flxcam", 0) == 0)
+        return sc.camera(trim(name));  // a script's own camera (new FlxCamera, kept with setVar)
     return nullptr;
 }
 
@@ -2484,7 +2514,7 @@ const Fn kFunctions[] = {
     {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil},
     {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
-    {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
+    {"createCamera", l_createCamera}, {"addCamera", l_addCamera}, {"removeCamera", l_removeCamera},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},
     {"changePresence", l_changeDiscordPresence}, {"changeDiscordPresence", l_changeDiscordPresence}, {"changeDiscordClientID", l_stubNil},
     {"openCustomSubstate", l_openCustomSubstate}, {"closeCustomSubstate", l_closeCustomSubstate}, {"insertToCustomSubstate", l_insertToCustomSubstate},
