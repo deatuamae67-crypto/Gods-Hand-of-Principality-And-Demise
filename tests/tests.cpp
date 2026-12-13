@@ -765,7 +765,12 @@ static void testDiscord() {
         close(c);
     });
     setenv("XDG_RUNTIME_DIR", dir, 1);
+    // Discord answering before the game has said what it is doing: nothing is
+    // sent until it has (a CI run saw an empty status go first, from a worker
+    // that woke between start() and set(), and Discord kept it four seconds).
     start("123456789");
+    for (int i = 0; i < 500 && !connected(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(connected());
     set(a);
     for (int i = 0; i < 500 && frames < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     // A change soon after a send waits for Discord's four seconds asleep, not
