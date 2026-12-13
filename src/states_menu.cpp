@@ -230,7 +230,7 @@ private:
 // and JSON MERGING are there only when they are turned on in Options (SNIFF
 // unless it is turned off). UPDATE appears when a newer version is downloaded
 // (Options: Auto-update), MOD PACKS when packs you installed changed on the release.
-enum class MainItem { Story, Freeplay, Render, AutoChart, Sniff, JsonMerge, ModPacks, Update, Options, Credits, Quit };
+enum class MainItem { Story, Freeplay, Mods, Render, AutoChart, Sniff, JsonMerge, ModPacks, Update, Options, Credits, Quit };
 struct MainEntry {
     MainItem id;
     const char* label;
@@ -238,7 +238,8 @@ struct MainEntry {
 };
 std::vector<MainEntry> mainItems() {
     const Settings& s = app().settings;
-    std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"}};
+    std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"},
+                                {MainItem::Mods, "MODS", "mods"}};  // Psych 1.0's Mods menu (issue #104)
     if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
     if (s.autoChart && kAutoChartOpen) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});  // closed for now (#114)
     if (s.sniffMenu) v.push_back({MainItem::Sniff, "SNIFF", ""});
@@ -306,6 +307,7 @@ public:
                                                                      : App::SongListMode::Play;
                         a.change(makeFreeplay());
                         break;
+                    case MainItem::Mods: a.change(makeMods()); break;
                     case MainItem::JsonMerge: a.change(makeJsonMerge()); break;
                     case MainItem::ModPacks: a.change(makeModPacks()); break;
                     case MainItem::Update:

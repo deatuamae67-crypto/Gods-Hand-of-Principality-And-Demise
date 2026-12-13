@@ -313,7 +313,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `close()` | Stops this script. |
 | `debugPrint(...)` | Text on screen (and in the log). |
 | `getGlobalFromScript(script, name)` | A global of another script. |
-| `getModSetting(name, mod)` | A value of the mod's data/settings.json. |
+| `getModSetting(name, mod)` | A setting of the mod's data/settings.json: the value chosen in the Mods menu's SETTINGS, else the file's; a keybind as `{keyboard = ..., gamepad = ...}`. `mod`: another mod's folder. |
 | `getRunningScripts()` | The scripts running. |
 | `isRunning(script)` | Whether a script runs. |
 | `removeLuaScript(path)` | Stops it. |

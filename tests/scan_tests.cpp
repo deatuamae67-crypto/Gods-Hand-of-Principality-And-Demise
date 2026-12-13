@@ -34,6 +34,7 @@
 #include "settings.hpp"
 #include "json_merge.hpp"
 #include "lzma_dec.hpp"
+#include "mods_list.hpp"
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
@@ -216,6 +217,120 @@ void testAudioSeconds() {
     const double secs = audioSeconds(str(dir / "c.mp3"));
     SCHECK(secs > 99 && secs < 101);
     fs::remove_all(dir);
+}
+
+// The Mods menu's list (issue #104, K15): modsList.txt's order and switches
+// as Psych keeps them, pack.json's details, the order the songs load in, and
+// a mod's own settings with the values the player chose.
+void testModsList() {
+    namespace ml = modslist;
+    const fs::path base = fs::temp_directory_path() / "gh_mods_list";
+    fs::remove_all(base);
+    const fs::path mods = base / "mods";
+    auto song = [&](const std::string& mod, const std::string& name) {
+        put(mods / mod / "data" / name / (name + ".json"), legacyChart(name, 4));
+        put(mods / mod / "songs" / name / "Inst.ogg", "x");
+    };
+    song("Alpha", "alpha-song");
+    song("beta", "beta-song");
+    song("Gamma", "gamma-song");
+    put(mods / "Alpha" / "pack.json",
+        R"({"name": "Alpha Pack", "description": "The first.", "color": [10, 20, 30], "restart": true, "iconFramerate": 12})");
+    put(mods / "Alpha" / "pack.png", "png");
+    put(mods / "beta" / "pack-pixel.png", "png");
+    put(mods / "beta" / "pack.json", R"({"color": [255]})");  // the parts missing: Psych's 0 and 255
+    put(mods / "Gamma" / "mod.json", R"({"name": "Gamma Mod"})");
+    fs::create_directories(mods / "songs");    // Psych's content of mods/ itself: not a mod
+    fs::create_directories(mods / ".hidden");
+    put(mods / "modsList.txt", "gamma|0\nalpha|1\nmissing|1\n");
+
+    std::vector<ml::Mod> list = ml::load(str(mods));
+    SCHECK(list.size() == 3);
+    if (list.size() != 3) return;
+    SCHECK(list[0].folder == "Gamma" && !list[0].enabled && list[0].name == "Gamma Mod" && list[0].icon.empty());
+    SCHECK(list[1].folder == "Alpha" && list[1].enabled && list[1].name == "Alpha Pack" && list[1].desc == "The first.");
+    SCHECK(list[1].color == 0x0A141E && list[1].restart && list[1].iconFps == 12 && endsWith(list[1].icon, "pack.png") && !list[1].pixelIcon);
+    SCHECK(list[2].folder == "beta" && list[2].enabled && list[2].name == "beta" && list[2].pixelIcon && list[2].color == 0xFF00FF);
+    SCHECK(!list[1].hasSettings && ml::listText(list) == "Gamma|0\nAlpha|1\nbeta|1");
+    SCHECK(ml::ignoredFolder("Songs") && ml::ignoredFolder("custom_events") && !ml::ignoredFolder("mymod"));
+    // Psych's moves: past the last is the top, above the top the last.
+    SCHECK(ml::moveTo(list, 2, 0) == 0 && list[0].folder == "beta" && list[1].folder == "Gamma");
+    SCHECK(ml::moveTo(list, 0, -1) == 2 && list[2].folder == "beta" && list[0].folder == "Gamma");
+    SCHECK(ml::moveTo(list, 2, 3) == 0 && list[0].folder == "beta");
+    SCHECK(ml::moveTo(list, 1, 1) == 1 && ml::listText(list) == "beta|1\nGamma|0\nAlpha|1");
+    const std::vector<ml::Entry> parsed = ml::parseList(" a | 0 \n\nb\nc|1\n");
+    SCHECK(parsed.size() == 3 && parsed[0].folder == "a" && !parsed[0].on && parsed[1].on && parsed[2].folder == "c");
+
+    // The songs load in the list's order (Gamma's left out while it is off).
+    list[1].enabled = true;
+    SCHECK(ml::save(str(mods), list));
+    std::string text;
+    SCHECK(readTextFile(str(mods / "modsList.txt"), text) && text == "beta|1\nGamma|1\nAlpha|1");
+    SCHECK(ml::listText(ml::load(str(mods))) == text);
+    auto order = [&] {
+        SongScan scan;
+        scanModsDir(str(mods), scan);
+        std::string o;
+        for (const SongEntry& e : scan.songs) o += e.title.substr(0, 1);
+        return o;
+    };
+    SCHECK(order() == "BGA");
+    list[1].enabled = false;
+    ml::moveTo(list, 2, 0);
+    SCHECK(ml::save(str(mods), list) && order() == "AB");
+    fs::remove(mods / "modsList.txt");
+    SCHECK(order() == "AGB");  // no list: by name (capitals first), as before
+
+    // A mod's settings, as Psych's ModSettingsSubState reads them.
+    const std::vector<ml::Setting> set = ml::readSettings(R"J([
+        {"name": "Flashy", "save": "flashy", "type": "bool", "value": true},
+        {"name": "Lives", "save": "lives", "type": "int", "value": 3, "min": 1, "max": 5, "format": "%v lives (default %d)"},
+        {"name": "Delay", "save": "delay", "type": "float", "value": 0.5, "step": 0.25, "decimals": 2, "min": 0},
+        {"name": "Volume", "save": "vol", "type": "percent", "value": 0.5},
+        {"name": "Mode", "save": "mode", "type": "string", "options": ["Easy", "Hard", "Insane"]},
+        {"name": "Dodge", "save": "dodge", "type": "keybind", "keyboard": "SPACE", "gamepad": "A"},
+        {"name": "No tag"}])J");
+    SCHECK(set.size() == 6);
+    if (set.size() == 6) {
+        SCHECK(set[0].type == ml::Setting::Bool && set[0].def.b && set[0].shown(set[0].def) == "ON" && !set[0].stepped(set[0].def, 1).b);
+        SCHECK(set[1].shown(set[1].def) == "3 lives (default 3)" && set[1].stepped(set[1].stepped(set[1].stepped(set[1].def, 1), 1), 1).n == 5);
+        SCHECK(set[2].stepped(set[2].def, -1).n == 0.25 && set[2].stepped(set[2].stepped(set[2].stepped(set[2].def, -1), -1), -1).n == 0);
+        SCHECK(set[3].type == ml::Setting::Percent && set[3].shown(set[3].def) == "50%" && set[3].shown(set[3].stepped(set[3].def, 1)) == "51%");
+        ml::Value full = set[3].def;
+        full.n = 1;
+        SCHECK(set[3].stepped(full, 1).n == 1);  // up to its 100%
+        SCHECK(set[4].def.s == "Easy" && set[4].stepped(set[4].def, -1).s == "Insane" && set[4].stepped(set[4].def, 1).s == "Hard");
+        SCHECK(set[5].def.kind == ml::Value::Keys && set[5].def.s == "SPACE" && set[5].def.pad == "A" && set[5].shown(set[5].def) == "SPACE");
+        SCHECK(set[0].desc.empty() && set[1].desc.empty() && set[0].name == "Flashy");
+    }
+
+    // The values chosen, kept by mod beside the game's settings; getModSetting reads them first.
+    put(mods / "beta" / "data" / "settings.json",
+        R"([{"save": "spd", "type": "float", "value": 1.5}, {"save": "key", "type": "key", "keyboard": "Q"}])");
+    SCHECK(ml::folderOf(ml::settingsFile(str(mods), "beta")) == "beta" && ml::load(str(mods))[0].hasSettings == false);
+    ml::useFiles(str(base / "modSettings.json"), str(mods));
+    ml::Value v;
+    SCHECK(ml::lookup("", "beta", "spd", v) && v.kind == ml::Value::Number && v.n == 1.5);
+    SCHECK(!ml::lookup("", "beta", "nothing", v) && !ml::lookup("", "nobody", "spd", v));
+    ml::Value faster;
+    faster.kind = ml::Value::Number;
+    faster.n = 2.75;
+    ml::choose("Beta", "spd", faster);
+    ml::Value rebound;
+    rebound.kind = ml::Value::Keys;
+    rebound.s = "E", rebound.pad = "NONE";
+    ml::choose("beta", "key", rebound);
+    SCHECK(ml::saveChosen());
+    ml::useFiles(str(base / "modSettings.json"), str(mods));  // read back from the file
+    SCHECK(ml::lookup("", "beta", "spd", v) && v.n == 2.75);
+    SCHECK(ml::lookup(ml::settingsFile(str(mods), "beta"), "", "key", v) && v.kind == ml::Value::Keys && v.s == "E");
+    ml::Value wrongKind;
+    wrongKind.kind = ml::Value::Text;
+    wrongKind.s = "fast";
+    ml::choose("beta", "spd", wrongKind);  // a mod updated since: its default again
+    SCHECK(ml::lookup("", "beta", "spd", v) && v.n == 1.5);
+    ml::useFiles("", "");
+    fs::remove_all(base);
 }
 
 void testModLayouts() {
@@ -3510,4 +3625,5 @@ void runScanTests() {
     testAutoChartFiles();
     testAudioSeconds();
     testModLayouts();
+    testModsList();
 }

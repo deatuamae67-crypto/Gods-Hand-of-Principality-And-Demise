@@ -20,6 +20,7 @@
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
+#include "mods_list.hpp"
 
 namespace gh {
 
@@ -2077,33 +2078,31 @@ int l_addCharacterToList(lua_State* L) {
     return 0;
 }
 
-// Psych 0.7 mod settings: defaults from data/settings.json (no options menu here).
+// Psych 0.7 / 1.0 mod settings (data/settings.json): the value the player
+// chose in the Mods menu's Settings, else the file's; a keybind's keys as
+// {keyboard = ..., gamepad = ...}. A second argument names another mod.
 int l_getModSetting(lua_State* L) {
     const std::string tag = str(L, 1);
-    const std::string f = SC(L).files.find("data/settings.json");
-    std::string text;
-    if (f.empty() || !scene::readFile(f, text)) { lua_pushnil(L); return 1; }
-    json::Document d;
-    if (!d.parse(text) || d.root().type != json::Type::Array) { lua_pushnil(L); return 1; }
-    for (size_t i = 0; i < d.size(d.root()); ++i) {
-        const json::Value& e = d.at(d.root(), i);
-        if (d.strOr(d.get(e, "save"), "") != tag) continue;
-        const json::Value* v = d.get(e, "value");
-        if (!v) break;
-        if (v->type == json::Type::Number) return retNum(L, v->num);
-        if (v->type == json::Type::Bool) return retBool(L, v->b);
-        if (v->type == json::Type::String) return ret(L, Value(std::string(d.str(*v))));
-        if (v->type == json::Type::Array) {  // keybind: [key, gamepad button]
+    modslist::Value v;
+    bool found = false;
+    if (!lua_isnoneornil(L, 2)) {
+        found = modslist::lookup("", str(L, 2), tag, v);
+    } else {
+        const std::string f = SC(L).files.find("data/settings.json");
+        found = !f.empty() && modslist::lookup(f, modslist::folderOf(f), tag, v);
+    }
+    if (found) switch (v.kind) {
+        case modslist::Value::Bool: return retBool(L, v.b);
+        case modslist::Value::Number: return retNum(L, v.n);
+        case modslist::Value::Text: return ret(L, Value(v.s));
+        case modslist::Value::Keys:
             lua_newtable(L);
-            for (size_t k = 0; k < d.size(*v); ++k) {
-                const json::Value& x = d.at(*v, k);
-                if (x.type == json::Type::String) lua_pushstring(L, std::string(d.str(x)).c_str());
-                else lua_pushnumber(L, x.num);
-                lua_rawseti(L, -2, lua_Integer(k + 1));
-            }
+            lua_pushstring(L, v.s.c_str());
+            lua_setfield(L, -2, "keyboard");
+            lua_pushstring(L, v.pad.c_str());
+            lua_setfield(L, -2, "gamepad");
             return 1;
-        }
-        break;
+        case modslist::Value::None: break;
     }
     lua_pushnil(L);
     return 1;

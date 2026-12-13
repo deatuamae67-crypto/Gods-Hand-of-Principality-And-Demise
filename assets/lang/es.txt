@@ -907,3 +907,29 @@ With a Colorblind filter: the screen as a player with that colour blindness sees
 With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Con Apilar el combo. BPM Based: los aciertos a menos de 30 ms entre sí comparten un aviso de puntuación y combo, cada uno dura sus pulsos, para que el spam siga ligero. No Limit: cada acierto el suyo, como en Psych - en spam, un montón (120 nuevos por segundo como mucho, que se ve igual, dibujados de una vez).
 BPM Based	BPM Based
 No Limit	No Limit
+# The Mods menu (issue #104)
+MODS	MODS
+UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	ARRIBA/ABAJO mod   DERECHA/IZQUIERDA botones   ENTER activar/desactivar   ESC guardar y volver
+NO MODS INSTALLED	NINGÚN MOD INSTALADO
+Put mods in the mods folder (or a .zip),	Pon los mods en la carpeta mods (o un .zip),
+then RELOAD.	y luego RECARGAR.
+RELOAD	RECARGAR
+No mods  //  %s	Ningún mod  //  %s
+TOP	ARRIBA DEL TODO
+SETTINGS	AJUSTES
+ON/OFF	ACTIVAR/DESACTIVAR
+ENABLE ALL	ACTIVAR TODOS
+DISABLE ALL	DESACTIVAR TODOS
+%d mods, %d on  //  %s	%d mods, %d activados  //  %s
+changed: the songs reload when you leave	cambiado: las canciones se recargan al salir
+the order they load in	el orden en que se cargan
+No description provided.	Sin descripción.
+* Moving or Toggling On/Off this Mod will reload the game's interface.	* Mover, activar o desactivar este mod recarga la interfaz del juego.
+No Mods found.	No se encontró ningún mod.
+PRESS BACK TO EXIT OR INSTALL A MOD	PULSA ATRÁS PARA SALIR O INSTALA UN MOD
+Press BACKSPACE To Leave	Pulsa RETROCESO para salir
+Press B To Leave	Pulsa B para salir
+Press a key (ESC: leave it, BACKSPACE: none)	Pulsa una tecla (ESC: dejarla, RETROCESO: ninguna)
+This mod's settings.json has no settings the game can read.	El settings.json de este mod no tiene ajustes que el juego pueda leer.
+Reloading the songs...	Recargando las canciones...
+In the Mods menu	En el menú de mods

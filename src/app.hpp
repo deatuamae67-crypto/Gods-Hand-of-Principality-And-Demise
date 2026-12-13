@@ -375,6 +375,7 @@ std::unique_ptr<State> makePlay(const PlayRequest& req);
 std::unique_ptr<State> makeResults(const ResultData& r);
 std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::string& diff);
 std::unique_ptr<State> makeModPacks();
+std::unique_ptr<State> makeMods();  // Main menu: MODS, Psych 1.0's Mods menu (issue #104)
 std::unique_ptr<State> makeJsonMerge();  // Main menu: JSON MERGING (Options turns it on)
 // AUTOCHART: the song list, then this screen for the song picked (issue #36).
 std::unique_ptr<State> makeAutoChartStudio(const std::string& songId, int difficulty);

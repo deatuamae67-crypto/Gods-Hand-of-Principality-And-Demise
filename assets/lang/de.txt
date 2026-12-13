@@ -901,3 +901,29 @@ With a Colorblind filter: the screen as a player with that colour blindness sees
 With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Mit Combo stapeln. BPM Based: Treffer, die weniger als 30 ms auseinander liegen, teilen sich ein Bewertungs- und Combo-Popup, jedes so viele Schläge lang wie seine, damit Spam leicht bleibt. No Limit: jeder Treffer sein eigenes, wie bei Psych - bei Spam ein Haufen davon (höchstens 120 neue pro Sekunde, was gleich aussieht, alle auf einmal gezeichnet).
 BPM Based	BPM Based
 No Limit	No Limit
+# The Mods menu (issue #104)
+MODS	MODS
+UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	AUF/AB Mod   RECHTS/LINKS Knöpfe   ENTER an/aus   ESC speichern und zurück
+NO MODS INSTALLED	KEINE MODS INSTALLIERT
+Put mods in the mods folder (or a .zip),	Lege Mods in den Ordner mods (oder ein .zip),
+then RELOAD.	dann NEU LADEN.
+RELOAD	NEU LADEN
+No mods  //  %s	Keine Mods  //  %s
+TOP	NACH OBEN
+SETTINGS	EINSTELLUNGEN
+ON/OFF	AN/AUS
+ENABLE ALL	ALLE AN
+DISABLE ALL	ALLE AUS
+%d mods, %d on  //  %s	%d Mods, %d an  //  %s
+changed: the songs reload when you leave	geändert: die Songs laden beim Verlassen neu
+the order they load in	die Reihenfolge, in der sie laden
+No description provided.	Keine Beschreibung.
+* Moving or Toggling On/Off this Mod will reload the game's interface.	* Diesen Mod zu verschieben oder an- und auszuschalten lädt die Oberfläche des Spiels neu.
+No Mods found.	Keine Mods gefunden.
+PRESS BACK TO EXIT OR INSTALL A MOD	DRÜCKE ZURÜCK ZUM VERLASSEN ODER INSTALLIERE EINEN MOD
+Press BACKSPACE To Leave	Drücke BACKSPACE zum Verlassen
+Press B To Leave	Drücke B zum Verlassen
+Press a key (ESC: leave it, BACKSPACE: none)	Drücke eine Taste (ESC: so lassen, BACKSPACE: keine)
+This mod's settings.json has no settings the game can read.	Die settings.json dieses Mods hat keine Einstellungen, die das Spiel lesen kann.
+Reloading the songs...	Songs werden neu geladen...
+In the Mods menu	Im Mods-Menü

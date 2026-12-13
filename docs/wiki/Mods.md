@@ -11,6 +11,15 @@ Pulseforge Rewrite plays Friday Night Funkin' mods made for Psych Engine (0.4 to
 
 Freeplay lists every song the game finds; the mod's name comes from its `pack.json` or `mod.json` (`"name"`), else its folder.
 
+## The Mods menu
+
+**MODS** on the main menu is Psych Engine 1.0's Mods menu, as JS Engine and H-Slice have it, in the engine's look or in Psych's (Options → INTERFACE → Psych menus):
+
+- The mods of `mods/` **in the order they load**, each with its picture, name and description from its `pack.json` (`name`, `description`, `color`: `[r, g, b]`, the background's tint while it is chosen, `restart`, and `iconFramerate` for a `pack.png` of 150 × 150 frames; `pack-pixel.png` is drawn without smoothing). Psych's folders of `mods/` itself (`songs`, `data`, `images`, `characters`...) are not mods and are not listed.
+- `UP`/`DOWN` (`SHIFT`: four at a time, `HOME`/`END`) choose a mod, `ENTER` turns it on or off, `RIGHT` goes to the buttons: **TOP**, **UP** and **DOWN** move it in the order (past the bottom is the top, as in Psych), **SETTINGS** opens its settings and **ON/OFF** turns it on or off; under the list, **RELOAD** (the songs found again and new `.zip` mods unpacked) and **ENABLE ALL** / **DISABLE ALL**. The mouse picks a mod, drags it to another place (over the list's top or bottom it scrolls on) and clicks the buttons; the wheel scrolls.
+- The order and the switches are kept in `mods/modsList.txt` as Psych keeps them (`folder|1` or `folder|0` a line). Freeplay lists the songs in that order, a mod turned off is left out, and mods not in the list yet come after those in it, by name. `ESC` (`BACKSPACE` in Psych's look) saves and leaves; with changes, the songs are found again (Psych restarts the game for it). A mod with `"restart": true` reloads the game's interface when it is moved or turned on or off.
+- **SETTINGS** is Psych's Mod Settings: the options of the mod's `data/settings.json` (`bool`, `int`, `float`, `percent`, `string` with its `options`, `keybind`; `min`, `max`, `step`, `decimals` and `format` with `%v` for the value), changed with `LEFT`/`RIGHT` (`ENTER` for a switch, and for a keybind the next key pressed: `ESC` keeps it, `BACKSPACE` clears it). The values chosen are kept in `modSettings.json` beside the game's settings, never in the mod's own files, and `getModSetting` gives them to the mod's scripts.
+
 ## What a mod folder holds
 
 The Psych Engine layout:
@@ -26,7 +35,7 @@ The Psych Engine layout:
 | `scripts/` | Scripts that run in every song of the mod |
 | `custom_events/`, `custom_notetypes/` | Events and note types: a `.txt` description and a script |
 | `weeks/` | Psych's week files. Pulseforge Rewrite lists every song of the mod in Freeplay; its Story mode has the game's own songs |
-| `data/settings.json` | The mod's settings, read with `getModSetting` |
+| `data/settings.json` | The mod's settings: chosen in MODS → SETTINGS, read with `getModSetting` |
 
 ### Characters that drain health
 

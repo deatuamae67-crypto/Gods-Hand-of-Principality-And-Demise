@@ -188,6 +188,7 @@ add_library(gh_core STATIC
   src/replay.cpp
   src/mod_install.cpp
   src/mod_sync.cpp
+  src/mods_list.cpp
   src/sha256.cpp
   src/updater.cpp
   src/discord_rpc.cpp
@@ -505,6 +506,7 @@ if(GH_BUILD_GAME)
     src/state_editor.cpp
     src/state_editors.cpp
     src/state_modpacks.cpp
+    src/state_mods.cpp
     src/state_json_merge.cpp
     src/state_autochart.cpp
     src/state_sniff.cpp

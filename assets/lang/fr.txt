@@ -886,3 +886,29 @@ With a Colorblind filter: the screen as a player with that colour blindness sees
 With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Avec Empiler le combo. BPM Based : les coups à moins de 30 ms d'écart partagent une note et un combo affichés, chacun durant ses temps, pour que le spam reste léger. No Limit : chaque coup a le sien, comme dans Psych - sur du spam, une pile (120 nouveaux par seconde au plus, ce qui revient au même à l'œil, dessinés d'un coup).
 BPM Based	BPM Based
 No Limit	No Limit
+# The Mods menu (issue #104)
+MODS	MODS
+UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	HAUT/BAS mod   DROITE/GAUCHE boutons   ENTRÉE activer/désactiver   ÉCHAP enregistrer et revenir
+NO MODS INSTALLED	AUCUN MOD INSTALLÉ
+Put mods in the mods folder (or a .zip),	Mets les mods dans le dossier mods (ou un .zip),
+then RELOAD.	puis RECHARGER.
+RELOAD	RECHARGER
+No mods  //  %s	Aucun mod  //  %s
+TOP	EN HAUT
+SETTINGS	PARAMÈTRES
+ON/OFF	ACTIVER/DÉSACTIVER
+ENABLE ALL	TOUT ACTIVER
+DISABLE ALL	TOUT DÉSACTIVER
+%d mods, %d on  //  %s	%d mods, %d activés  //  %s
+changed: the songs reload when you leave	modifié : les chansons se rechargent quand tu quittes
+the order they load in	l'ordre dans lequel ils se chargent
+No description provided.	Aucune description.
+* Moving or Toggling On/Off this Mod will reload the game's interface.	* Déplacer, activer ou désactiver ce mod recharge l'interface du jeu.
+No Mods found.	Aucun mod trouvé.
+PRESS BACK TO EXIT OR INSTALL A MOD	APPUIE SUR RETOUR POUR QUITTER OU INSTALLE UN MOD
+Press BACKSPACE To Leave	Appuie sur RETOUR ARRIÈRE pour quitter
+Press B To Leave	Appuie sur B pour quitter
+Press a key (ESC: leave it, BACKSPACE: none)	Appuie sur une touche (ÉCHAP : laisser, RETOUR ARRIÈRE : aucune)
+This mod's settings.json has no settings the game can read.	Le settings.json de ce mod n'a aucun paramètre que le jeu sait lire.
+Reloading the songs...	Rechargement des chansons...
+In the Mods menu	Dans le menu des mods

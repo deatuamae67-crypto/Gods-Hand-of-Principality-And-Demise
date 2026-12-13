@@ -9,6 +9,7 @@
 #include "count_charts.hpp"
 #include "flp_count.hpp"
 #include "json_merge.hpp"
+#include "mods_list.hpp"
 #include "performance.hpp"
 #include "scene_draw.hpp"
 #include "psych_ui.hpp"
@@ -541,6 +542,7 @@ int App::run(int argc, char** argv) {
     applyCountFormat();
     if (!langArg.empty()) settings.language = langArg;
     scores.load(userDir + "scores.cfg");
+    modslist::useFiles(userDir + "modSettings.json", base + "mods/");  // what the Mods menu's Settings chose
     if (!autoRun.enabled) {  // Freeplay's modifiers and the song last picked, as they were left
         mods.rate = settings.modRate;
         mods.botplay = settings.modBotplay;
@@ -661,6 +663,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "credits") state_ = makeCredits();
     else if (autoRun.state == "calibration") state_ = makeCalibration();
     else if (autoRun.state == "modpacks") state_ = makeModPacks();
+    else if (autoRun.state == "mods") state_ = makeMods();
     else if (autoRun.state == "editors") state_ = makeEditorMenu();
     else if (autoRun.state == "scripts") state_ = makeScriptEditor();
     else if (autoRun.state == "stage-editor") state_ = makeStageEditor();
