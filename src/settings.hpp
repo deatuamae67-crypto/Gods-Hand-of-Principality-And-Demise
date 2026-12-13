@@ -95,6 +95,9 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // HaxePixel's boxes (#104): each as wide as its count, growing and
+    // shrinking smoothly (0) or at once (1).
+    int showcaseBoxes = 0;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -284,6 +287,7 @@ struct Settings {
         f("colorblind", colorblind, 0, 3);
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
+        f("showcaseBoxes", showcaseBoxes, 0, 1);
     }
 
     Settings();

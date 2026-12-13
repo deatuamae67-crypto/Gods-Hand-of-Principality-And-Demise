@@ -407,8 +407,8 @@ private:
     void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes along the top
     bool showcaseNm(int side) const;             // a side's note multiplier's "NM:" count is shown (issue #89)
     static std::string totalMultiplierText(const std::string& left, const std::string& right, const char* sep);
-    float boxW_[5] = {};                         // HaxePixel's boxes: the widest each has been this song
-    bool visYield_ = false;                      // HaxePixel's row took the visualizer's place this frame
+    float boxW_[5] = {};                         // HaxePixel's boxes: each one's width now (growing or shrinking to its count's)
+    double boxAt_ = -1;                          // when they were last drawn (their smooth steps)
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame

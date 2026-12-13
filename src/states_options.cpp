@@ -242,6 +242,10 @@ public:
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
              "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
+            {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
+             "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
+             "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
+             &s.showcaseBoxes, {0, 1}, {"Smooth", "Instant"}},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},

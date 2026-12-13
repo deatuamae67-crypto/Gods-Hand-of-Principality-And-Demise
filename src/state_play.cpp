@@ -750,8 +750,8 @@ void PlayState::restart() {
     popups_.clear();
     fx_.clear();
     splashes_.clear();
-    std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start narrow again
-    visYield_ = false;
+    std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start as wide as their counts
+    boxAt_ = -1;
     if (scene_) {  // no ghosts left from the last try (issue #74)
         scene_->ghosts.clear();
         for (scene::Character* c : {scene_->bf.get(), scene_->dad.get(), scene_->gf.get()})
@@ -2311,16 +2311,17 @@ void PlayState::drawShowcaseSides() {
     for (int i = 0; i < n[2]; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
 }
 
-// HaxePixel's Version's boxes (issues #85, #88 and #90), along the top of
-// the screen in downscroll too: the left character's notes per second / its
-// most, its hits, all hits, the right character's hits, its notes per
+// HaxePixel's Version's boxes (issues #85, #88, #90 and #104), along the top
+// of the screen in downscroll too: the left character's notes per second /
+// its most, its hits, all hits, the right character's hits, its notes per
 // second / its most; the note multipliers (issue #89) under the hits, each
 // as wide as the box over it - a side's only while it is not 1, all hits'
-// while either side's is not. A box keeps the widest it has been this song,
-// so the row never jitters as the counts change; it is centred between the
-// FPS counter and the visualizer, which steps aside when the row needs its
-// place. The row never leaves the top: counts too wide for the room make it
-// smaller instead.
+// while either side's is not. As in HaxePixel's videos, each box is as wide
+// as its count (growing and shrinking smoothly, or at once: Options), the
+// middle one held in the middle of the screen and the others beside it, so
+// nothing moves but the edges that grow; the audio visualizer is in the
+// bottom-right corner (visualizerArea). Counts too wide for the screen, or
+// reaching the FPS counter, make the row smaller around its middle.
 void PlayState::drawShowcaseBoxes() {
     auto dots = [](const Count& c) { return fmtCount(c, countFormat().grouped, '.'); };  // HaxePixel groups with dots
     const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
@@ -2338,50 +2339,49 @@ void PlayState::drawShowcaseBoxes() {
     }
     constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
     constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};
+    const Settings& s = app().settings;
     const bool nm = !nmText[2].empty();
-    float tw[5], nw[5] = {}, need[5], row = -kGap, tight = -kGap;
+    // Smooth: a tenth of the way to its count's width every 8 ms or so (in
+    // real time, whatever the frame rate); at once with Instant, or the first time.
+    const double now = app().now;
+    const float step = boxAt_ < 0 || s.showcaseBoxes == 1 ? 1.0f : 1.0f - float(std::exp(-std::max(0.0, now - boxAt_) * 14.0));
+    boxAt_ = now;
+    float tw[5], nw[5] = {};
     for (int i = 0; i < 5; ++i) {
         tw[i] = gfx::measure(FontId::Pixel, box[i], kText).x;
         if (!nmText[i].empty()) nw[i] = gfx::measure(FontId::Pixel, nmText[i], kText).x;
-        need[i] = std::max(tw[i], nw[i]) + 2 * kPadX;
-        boxW_[i] = std::max(boxW_[i], need[i]);
-        row += boxW_[i] + kGap;
-        tight += need[i] + kGap;
+        const float need = std::max(tw[i], nw[i]) + 2 * kPadX;
+        boxW_[i] = boxW_[i] <= 0 ? need : boxW_[i] + (need - boxW_[i]) * step;
+        if (std::fabs(boxW_[i] - need) < 0.25f) boxW_[i] = need;
     }
     const float rowH = nm ? kH + kNmGap + kNmH : kH;
-    // The room along the top: after the FPS counter on the window (in this
-    // picture's units) when it is up there, before the visualizer.
-    float lo = kMargin, hi = gfx::W - kMargin;
+    // The middle box in the middle; the room on its wider side, up to the
+    // screen's edge or the FPS counter (on the window, in this picture's units).
+    const float cx = gfx::W * 0.5f;
+    const float leftSpan = boxW_[2] * 0.5f + kGap + boxW_[1] + kGap + boxW_[0];
+    const float rightSpan = boxW_[2] * 0.5f + kGap + boxW_[3] + kGap + boxW_[4];
+    float lo = kMargin;
     if (const Rectangle fr = app().fpsPanelRect(); fr.width > 0 && fr.height > 0) {
         const Vector2 o = gfx::canvasOrigin();
-        const float k = 1.0f / std::max(0.01f, gfx::canvasScale());
-        if ((fr.y - o.y) * k < kMargin + rowH) lo = std::max(lo, (fr.x + fr.width - o.x) * k + kGap);
+        const float kk = 1.0f / std::max(0.01f, gfx::canvasScale());
+        if ((fr.y - o.y) * kk < kMargin + rowH) lo = std::max(lo, (fr.x + fr.width - o.x) * kk + kGap);
     }
-    const Settings& s = app().settings;
-    visYield_ = false;
-    if (s.visualizer && !s.hideHud) {
-        const float vx = visualizerArea().x - kGap;
-        if (row <= vx - lo) hi = std::min(hi, vx);
-        else visYield_ = true;  // too wide for the room beside it: the visualizer steps aside
-    }
-    // Wider than the room even so: the boxes only as wide as their counts
-    // now, then all of it smaller, in the same place (issue #90).
-    if (row > hi - lo) {
-        std::copy(std::begin(need), std::end(need), std::begin(boxW_));
-        row = tight;
-    }
-    const float k = row > hi - lo ? std::max(0.25f, (hi - lo) / row) : 1.0f;
+    const float k = std::max(0.25f, std::min({1.0f, (cx - lo) / std::max(1.0f, leftSpan), (gfx::W - kMargin - cx) / std::max(1.0f, rightSpan)}));
     const float text = kText * k, h = kH * k, nmY = kMargin + (kH + kNmGap) * k, nmH = kNmH * k;
-    float x = clampv((gfx::W - row * k) * 0.5f, lo, std::max(lo, hi - row * k));
+    float xs[5];
+    xs[2] = cx - boxW_[2] * k * 0.5f;
+    xs[1] = xs[2] - (kGap + boxW_[1]) * k;
+    xs[0] = xs[1] - (kGap + boxW_[0]) * k;
+    xs[3] = xs[2] + (boxW_[2] + kGap) * k;
+    xs[4] = xs[3] + (boxW_[3] + kGap) * k;
     for (int i = 0; i < 5; ++i) {
-        const float w = boxW_[i] * k;
+        const float x = xs[i], w = boxW_[i] * k;
         DrawRectangleRounded({x, kMargin, w, h}, 0.2f, 4, kBox);
         gfx::text(FontId::Pixel, box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text, kInk, Align::Left);
         if (!nmText[i].empty()) {
             DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
             gfx::text(FontId::Pixel, nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text, kInk, Align::Left);
         }
-        x += w + kGap * k;
     }
 }
 
@@ -3192,9 +3192,30 @@ void PlayState::drawPsychPause() {
 // ------------------------------------------------------- audio visualizer --
 
 // The top-right corner, 280 pixels wide: as high as the room over the arrows
-// there allows (more in downscroll), 30 to 56 pixels.
+// there allows (more in downscroll), 30 to 56 pixels. With HaxePixel's boxes
+// along the top (#104), the bottom-right corner: as high as the room under
+// the arrows allows.
 Rectangle PlayState::visualizerArea() const {
-    const float w = 280, x = gfx::W - 14 - w, top = 8;
+    const float w = 280, x = gfx::W - 14 - w;
+    if (showcase_ == kShowcaseHaxePixel) {
+        const float bottom = gfx::H - 8;
+        float top = bottom - 56;
+        if (scene_)
+            for (int side = 0; side < 2; ++side) {
+                const int K = chart_.keysOf(side);
+                const float lw = laneWidth(K);
+                for (int l = 0; l < K; ++l) {
+                    const scene::Strum& st = strum(side, l);
+                    if (!st.visible || st.alpha < 0.05f) continue;
+                    const bool home = st.defX != 0 || st.defY != 0;
+                    const float sx = (home ? st.defX : st.x) + 56 - lw * 0.5f, sy = home ? st.defY : st.y;
+                    if (sx < x + w && sx + lw > x && sy < bottom && sy + 112 > top) top = std::max(top, sy + 112 - 6);
+                }
+            }
+        top = std::min(top, bottom - 30);
+        return {x, top, w, bottom - top};
+    }
+    const float top = 8;
     float bottom = top + 56;
     if (scene_) {
         for (int side = 0; side < 2; ++side) {
@@ -3236,7 +3257,6 @@ void PlayState::drawVisualizer() const {
     const Settings& s = a.settings;
     // Not in Showcase AMZ: the notes alone (issue #85).
     if (!s.visualizer || s.hideHud || showcase_ == kShowcaseAmz || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
-    if (visYield_ && showcase_ == kShowcaseHaxePixel) return;  // HaxePixel's boxes need the top of the screen (drawShowcaseBoxes)
     float alpha = 1;
     if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
     // The time into the song and its length (#104), as the time bar counts them (the song's own time).

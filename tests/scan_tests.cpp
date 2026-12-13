@@ -2756,6 +2756,7 @@ void testPulseForgeStyle() {
         s.colorblindSimulate = true;
         s.comboStackMethod = 1;  // No Limit
         s.renderedNotes = 3;  // Rendered/Skipped
+        s.showcaseBoxes = 1;  // HaxePixel's boxes at once
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.psychMenus && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
@@ -2786,6 +2787,7 @@ void testPulseForgeStyle() {
         SCHECK(r.colorblind == 2 && r.colorblindSimulate && Settings().colorblind == 0 && !Settings().colorblindSimulate);
         SCHECK(r.comboStackMethod == 1 && Settings().comboStackMethod == 0);
         SCHECK(r.renderedNotes == 3 && Settings().renderedNotes == 1);
+        SCHECK(r.showcaseBoxes == 1 && Settings().showcaseBoxes == 0);
         {   // Rendered notes on or off before 2.8.0: on is the note counter's
             std::ofstream(str(base / "old.cfg")) << "renderedNotes=1\n";
             Settings o;
