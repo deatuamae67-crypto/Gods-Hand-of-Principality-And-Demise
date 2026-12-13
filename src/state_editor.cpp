@@ -2022,8 +2022,6 @@ private:
         auto byTime = [](const EdNote& n, double v) { return n.t < v; };
         const Stats& st = stats();
         const double msPerPx = 1.0 / std::max(1e-9, double(pp));
-        float lastY[2 * kMaxKeys];
-        std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         clipLanes(true);
         if (st.maxLen > 0)
             for (int col = c0; col < c1; ++col) {
@@ -2036,27 +2034,42 @@ private:
                 });
             }
         // A note is ~lw tall: one every few pixels per column looks the same
-        // as one per pixel, at a fraction of the drawing.
+        // as one per pixel, at a fraction of the drawing. The rows are the
+        // chart's (rowPx pixels of its time, counted from its start), not the
+        // screen's: as it scrolls, each row keeps its notes and the same ones
+        // stay drawn - a spam chart's notes do not flicker (issue #104). A
+        // row whose columns all have their note is jumped over, so a chart of
+        // millions of notes draws as fast as a small one.
         const float rowPx = std::max(1.0f, lw * 0.08f);
+        const double rowsPerMs = double(pp) / rowPx;
+        const int inView = std::max(1, c1 - c0), rowCap = 64 * inView;  // the notes of a row looked at, at most
+        std::vector<double>& lastRow = rowOfCol_;
+        lastRow.assign(size_t(2 * kMaxKeys), -1e300);
         auto it = std::lower_bound(notes_.begin(), notes_.end(), tTop - 2 * msPerPx * lw, byTime);
-        double rowEnd = -1e300;
-        int inRow = 0;
+        double row = -1e300;
+        int covered = 0, walked = 0;
         while (it != notes_.end() && it->t <= tBot) {
             const EdNote& n = *it;
-            if (n.t >= rowEnd) {
-                rowEnd = n.t + msPerPx * rowPx;
-                inRow = 0;
-            } else if (++inRow > 2 * cols && !n.sel) {
-                it = std::lower_bound(it, notes_.end(), rowEnd, byTime);
+            const double r = std::floor(n.t * rowsPerMs);
+            if (r != row) {
+                row = r;
+                covered = walked = 0;
+            }
+            if (!n.sel && (covered >= inView || walked >= rowCap)) {
+                const auto next = std::lower_bound(it, notes_.end(), (r + 1) / rowsPerMs, byTime);
+                it = next == it ? it + 1 : next;
                 continue;
             }
+            ++walked;
             ++it;
             const float y = ly + float((n.t - cur_) * pp) + drop;
             if (y < 30 || y > gfx::H + 30 || n.col >= 2 * kMaxKeys || n.col < c0 || n.col >= c1) continue;
-            // Spam charts: one note per pixel row is enough to see them.
-            if (std::fabs(y - lastY[n.col]) < rowPx && !n.sel) continue;
-            lastY[n.col] = y;
+            // Spam charts: one note a row in each column is enough to see them.
+            if (lastRow[n.col] == r && !n.sel) continue;
+            if (lastRow[n.col] != r) ++covered;
+            lastRow[n.col] = r;
             VisNote v;
+            v.t = n.t;
             v.cx = x0 + (n.col + 0.5f) * lw;
             v.y = y;
             v.dir = gfx::laneDir(keys_, n.col % keys_);
@@ -2079,13 +2092,14 @@ private:
             else if (v.typed) DrawCircleV({v.cx + lw * 0.3f, v.y - lw * 0.3f}, 5, gfx::rgb(0xFFD54A));
             if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, th.light ? gfx::rgb(0x1E5ADC) : gfx::rgb(0xFFFFFF));
         }
-        float lastLabel[2 * kMaxKeys];  // "xN" (stacked notes) only where it has room
-        std::fill(std::begin(lastLabel), std::end(lastLabel), -1e9f);
+        // "xN" (stacked notes) where it has room: in each 16 px of the chart a
+        // column's first, unless the first of the 16 px before is nearer
+        // than that - chosen by the chart, not the screen, so they hold still.
+        LabelRoom labels(pp, 16.0f);
         for (const VisNote& v : vis_) {
             if (v.stack == 1) continue;
             const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
-            if (std::fabs(v.y - lastLabel[c]) < 16.0f) continue;
-            lastLabel[c] = v.y;
+            if (!labels.fits(c, v.t, v.y)) continue;
             // As small as it must be to stay in its lane (a count of 19,729 digits too).
             const std::string label = "x" + v.count;
             float size = 14;
@@ -2093,13 +2107,11 @@ private:
             gfx::text(FontId::Ui, label, v.cx + lw * 0.42f, v.y + 2, size, kAccent, Align::Right, 1.0f);
         }
         if ((view_ & kViewTypes) && lw >= 20) {  // View: each typed note's type, where it has room
-            float lastType[2 * kMaxKeys];
-            std::fill(std::begin(lastType), std::end(lastType), -1e9f);
+            LabelRoom names(pp, 14.0f);
             for (const VisNote& v : vis_) {
                 if (!v.typed || v.type >= typeNames_.size()) continue;
                 const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
-                if (std::fabs(v.y - lastType[c]) < 14.0f) continue;
-                lastType[c] = v.y;
+                if (!names.fits(c, v.t, v.y)) continue;
                 std::string name = typeNames_[v.type];
                 float size = 11;
                 if (const float w = gfx::measure(FontId::Ui, name, size).x; w > lw * 0.98f) size = std::max(7.0f, size * lw * 0.98f / w);
@@ -2270,8 +2282,6 @@ private:
         BeginScissorMode(int(o.x + box.x * cs), int(o.y + box.y * cs), int(box.width * cs), int(box.height * cs));
         for (int c = 0; c < cols; ++c)
             gfx::drawReceptor(gfx::laneDir(keys_, c % keys_), {x0 + (c + 0.5f) * lw, recY}, lw * 0.9f, Color{200, 190, 230, 150});
-        float lastY[2 * kMaxKeys];
-        std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         const Stats& st = stats();
         if (st.maxLen > 0)  // the holds still to play, as runs (issue #95)
             for (int col = 0; col < cols; ++col) {
@@ -2284,22 +2294,40 @@ private:
                     gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, y0, yEnd, lw * 0.3f, 0.8f, b <= cur_ + ahead + 200.0);
                 });
             }
+        // One note in each 2 px of the chart a column (the chart's rows, not
+        // the screen's: the same notes stay drawn as it scrolls, issue #104);
+        // a row whose columns all have one is jumped over.
         auto r = notesIn(cur_ - 1, cur_ + ahead);
-        for (auto it = r.first; it != r.second; ++it) {
+        const double rowsPerMs = pp / 2.0;
+        const int rowCap = 64 * cols;
+        std::vector<double>& lastRow = rowOfCol_;
+        lastRow.assign(size_t(2 * kMaxKeys), -1e300);
+        double row = -1e300;
+        int covered = 0, walked = 0;
+        for (auto it = r.first; it != r.second;) {
             const EdNote& n = *it;
-            if (n.col >= 2 * kMaxKeys) continue;
-            const float y = recY + sign * float((n.t - cur_) * pp);
-            const float cx = x0 + (n.col + 0.5f) * lw;
-            const int dir = gfx::laneDir(keys_, n.col % keys_);
-            if (n.t < cur_ - 1 || std::fabs(y - lastY[n.col]) < 2.0f) continue;  // played already / same pixel row
-            lastY[n.col] = y;
+            const double rw = std::floor(n.t * rowsPerMs);
+            if (rw != row) {
+                row = rw;
+                covered = walked = 0;
+            }
+            if (covered >= cols || walked >= rowCap) {
+                const auto next = std::lower_bound(it, r.second, (rw + 1) / rowsPerMs, [](const EdNote& e, double v) { return e.t < v; });
+                it = next == it ? it + 1 : next;
+                continue;
+            }
+            ++walked;
+            ++it;
+            if (n.col >= 2 * kMaxKeys || int(n.col) >= cols || n.t < cur_ - 1) continue;  // not shown / played already
+            if (lastRow[n.col] == rw) continue;
+            ++covered;
+            lastRow[n.col] = rw;
             VisNote v;
-            v.cx = cx;
-            v.y = y;
-            v.dir = dir;
+            v.cx = x0 + (n.col + 0.5f) * lw;
+            v.y = recY + sign * float((n.t - cur_) * pp);
+            v.dir = gfx::laneDir(keys_, n.col % keys_);
             v.mine = n.type < typeHurt_.size() && typeHurt_[n.type];
             vis_.push_back(v);
-            if (vis_.size() > 20000) break;
         }
         for (int d = 0; d <= gfx::kCenter; ++d)
             for (const VisNote& v : vis_)
@@ -6083,6 +6111,7 @@ private:
     std::string eventV1_, eventV2_, eventsFile_;
     std::vector<UndoStep> undo_, redo_;
     struct VisNote {  // a note on screen this frame
+        double t = 0;  // its time
         float cx = 0, y = 0;
         int dir = 0;
         bool mine = false, typed = false, sel = false;
@@ -6091,6 +6120,28 @@ private:
         std::string count;  // a stack's notes, as its label shows them
     };
     std::vector<VisNote> vis_;
+    std::vector<double> rowOfCol_;  // drawing notes: each column's last row of the chart drawn
+    // Where a label fits (each column's notes in time order): in each `room`
+    // px of the chart (`pp` px a ms) a column's first note, unless the first
+    // of the rows before is nearer than `room` on screen - the chart's rows,
+    // not the screen's, so the labels chosen hold still as it scrolls, and
+    // none closer than `room` (each is that far from the row before's first,
+    // shown or not, and that one is at least as far down as any shown).
+    struct LabelRoom {
+        double perMs;
+        float room;
+        std::vector<double> row;
+        std::vector<float> y;
+        LabelRoom(double pp, float room) : perMs(pp / room), room(room), row(size_t(2 * kMaxKeys), -1e300), y(size_t(2 * kMaxKeys), -1e9f) {}
+        bool fits(int col, double t, float at) {
+            const double r = std::floor(t * perMs);
+            if (r == row[size_t(col)]) return false;  // not its row's first
+            row[size_t(col)] = r;
+            const bool ok = at - y[size_t(col)] >= room;
+            y[size_t(col)] = at;
+            return ok;
+        }
+    };
     std::vector<std::string> typeNames_{""};  // EdNote::type -> name
     std::vector<char> typeHurt_{0};           // ... a mine (Hurt Note)
     Stats stats_;

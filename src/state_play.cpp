@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <limits>
 
 #include "audio_decode.hpp"
 #include "common.hpp"
@@ -1899,8 +1900,13 @@ void PlayState::drawLanes() {
                     if (pass == -1) hi = lo;  // the trails alone this time
                     for (auto it = lo; laneCpu && it != hi; ++it)
                         if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
-                    const float minGap = noteGap_;
-                    float lastY = 1e9f, lastY1 = 1e9f;
+                    // One note in each minGap pixels of the chart - its own pixels,
+                    // counted from its start, not the screen's: as it scrolls each
+                    // keeps its notes, so the same ones stay drawn and a spam
+                    // chart does not flicker (issue #104).
+                    const double gapsPerMs = pxPerMs / std::max(1e-3f, noteGap_);
+                    double lastGap = std::numeric_limits<double>::quiet_NaN();
+                    float lastY1 = 1e9f;
                     for (auto it = hi; it != lo;) {
                         --it;
                         const LaneNote& n = *it;
@@ -1917,8 +1923,9 @@ void PlayState::drawLanes() {
                             ++candidateNotes_;  // what every pixel would draw
                             lastY1 = y;
                         }
-                        if (std::fabs(y - lastY) < minGap && n.len <= 0) continue;
-                        lastY = y;
+                        const double gap = std::floor(n.t * gapsPerMs * mult);
+                        if (gap == lastGap && n.len <= 0) continue;
+                        lastGap = gap;
                         ++drawnNotes_;
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         if (al <= 0.002f) continue;
