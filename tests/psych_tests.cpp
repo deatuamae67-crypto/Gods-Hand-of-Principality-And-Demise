@@ -2339,6 +2339,79 @@ void testNoteTypeSkins() {
     PCHECK(st.set("texture", scene::Value(std::string())) && st.texture.empty());
 }
 
+// Options > Note skin (issue #104): names from list.txt, pictures found in
+// any case, and the game's own skins whole (every frame Psych asks for).
+void testNoteSkinList() {
+    namespace fs = std::filesystem;
+    auto endsWith = [](std::string a, std::string_view suffix) {  // either kind of slash
+        std::replace(a.begin(), a.end(), '\\', '/');
+        return a.size() >= suffix.size() && a.compare(a.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    PCHECK(noteSkinKey("Future") == "future" && noteSkinKey("  Some Skin ") == "some_skin" && noteSkinKey("") == "");
+    const fs::path base = fs::temp_directory_path() / "gh_note_skins";
+    fs::remove_all(base);
+    auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    const fs::path a = base / "copy" / "images" / "noteSkins", b = base / "mod" / "images" / "noteskins";
+    for (const char* n : {"future", "chip", "Loose Skin", "zed"}) put(a / (std::string("NOTE_assets-") + n + ".png"), "png");
+    put(a / "NOTE_assets.png", "png");                // the plain one: not a skin of its own
+    put(a / "list.txt", "\xEF\xBB\xBF" "Future\r\nChip\n\nMissing\n");  // a BOM, CRLF, a name with no picture
+    put(b / "NOTE_assets-future.png", "png");          // the same key again: listed once, the first folder's
+    put(b / "NOTE_assets-Bright.PNG", "png");
+    put(b / "list.txt", "Bright\nFuture\n");
+    const std::vector<std::string> roots = {(base / "copy").string(), (base / "mod").string() + "/", "", (base / "none").string()};
+    const std::vector<std::string> names = listNoteSkins(roots);
+    PCHECK((names == std::vector<std::string>{"Future", "Chip", "Bright", "Loose Skin", "zed"}));
+    PCHECK(endsWith(findNoteSkin(roots, "Future"), "copy/images/noteSkins/NOTE_assets-future.png"));
+    PCHECK(endsWith(findNoteSkin(roots, "future"), "copy/images/noteSkins/NOTE_assets-future.png"));
+    PCHECK(endsWith(findNoteSkin(roots, "Loose Skin"), "NOTE_assets-Loose Skin.png"));  // by its own name
+    PCHECK(endsWith(findNoteSkin(roots, "bright"), "NOTE_assets-Bright.PNG"));
+    PCHECK(findNoteSkin(roots, "Missing").empty() && findNoteSkin(roots, "").empty() && findNoteSkin({}, "Future").empty());
+    fs::remove_all(base);
+
+    // The game's own skins (tools/make_noteskins.py): each in list.txt's
+    // order, with every frame a song draws, inside its picture.
+    const std::vector<std::string> own = {std::string(GH_SOURCE_DIR) + "/assets/"};
+    const std::vector<std::string> skins = listNoteSkins(own);
+    PCHECK((skins == std::vector<std::string>{"Bubble", "Sharp", "Outline", "Circles", "Bars", "Diamonds", "Pixel"}));
+    const char* colours[4] = {"purple", "blue", "green", "red"};
+    const char* arrows[4] = {"arrowLEFT", "arrowDOWN", "arrowUP", "arrowRIGHT"};
+    const char* dirs[4] = {"left", "down", "up", "right"};
+    for (const std::string& s : skins) {
+        const std::string png = findNoteSkin(own, s);
+        PCHECK(endsWith(png, "NOTE_assets-" + noteSkinKey(s) + ".png"));
+        std::string pic, xml;
+        psych::Atlas at;
+        const bool read = scene::readFile(png, pic) && scene::readFile(png.substr(0, png.size() - 4) + ".xml", xml) && at.parseSparrow(xml);
+        PCHECK(read && pic.size() > 24 && pic.compare(1, 3, "PNG") == 0);
+        if (!read || pic.size() <= 24) continue;
+        auto be32 = [&](size_t o) { return (uint32_t(uint8_t(pic[o])) << 24) | (uint32_t(uint8_t(pic[o + 1])) << 16) |
+                                           (uint32_t(uint8_t(pic[o + 2])) << 8) | uint32_t(uint8_t(pic[o + 3])); };
+        const float w = float(be32(16)), h = float(be32(20));
+        auto has = [&](const std::string& name) {
+            for (const psych::AtlasFrame& f : at.frames)
+                if (f.name == name) return f.x >= 0 && f.y >= 0 && f.w > 0 && f.h > 0 && f.x + f.w <= w && f.y + f.h <= h;
+            return false;
+        };
+        bool all = at.frames.size() == 48 && at.imagePath == "NOTE_assets-" + noteSkinKey(s) + ".png";
+        for (int d = 0; d < 4; ++d) {
+            all = all && has(std::string(colours[d]) + "0000") && has(std::string(arrows[d]) + "0000") &&
+                  has(std::string(colours[d]) + " hold piece0000") && has(std::string(colours[d]) + " hold end0000");
+            for (int i = 0; i < 4; ++i) {
+                char n[40];
+                std::snprintf(n, sizeof n, "%s press%04d", dirs[d], i);
+                all = all && has(n);
+                std::snprintf(n, sizeof n, "%s confirm%04d", dirs[d], i);
+                all = all && has(n);
+            }
+        }
+        if (!all) std::printf("  note skin %s: frames missing or outside its picture\n", s.c_str());
+        PCHECK(all);
+    }
+}
+
 // The engine's own Lua (base-game stages and the events engines have built
 // in) compiles, and the event table says which events it keeps for itself.
 void testBuiltinScripts() {
@@ -2389,6 +2462,7 @@ void runExtraTests(bool audio) {
     testJsEngineEffects();
     testScriptCameras();
     testNoteSplashes();
+    testNoteSkinList();
     testNoteTypeSkins();
     if (!audio) return;
     // AutoChart on the built-in songs: report the tempo it hears.

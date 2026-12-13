@@ -459,7 +459,7 @@ private:
         // What Psych restarts for: the interface again (a mod may have brought
         // the Psych copy or the note skins); else only the note skins' folders.
         if (restartTouched_) a.applyPsychUi();
-        else psychUi().setSkinRoots(a.library.allAssetRoots());
+        else psychUi().setSkinRoots(a.skinRoots());
         restartTouched_ = false;
     }
     void reloadAll() {

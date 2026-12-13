@@ -485,6 +485,7 @@ private:
     bool sideOwn_[2] = {false, false};    // ... drawn in its own colours (a JS Engine noteskin)
     int sideLook_[2] = {-1, -1};          // ... its look (for note types without their own)
     std::string sideSkinKey_[2];
+    std::string ownSkinName_, ownSkinPng_;  // Options' note skin without the Psych interface, and its picture
     uint32_t looksGen_ = 1, looksBuilt_ = 0, looksUiGen_ = 0, looksEpoch_ = 0;
     int noteRules_ = -1;  // SplashRules for note types' own looks (the note skin's), -1 without the Psych interface
     std::map<std::string, int, std::less<>> skinOfKey_;  // a texture key -> its PsychUi skin

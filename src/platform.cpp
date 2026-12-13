@@ -444,6 +444,7 @@ void prepareDataDir(const std::string& base) {
     bool copied = copyAssetDir(mgr, "assets/fonts", base + "assets/fonts/", fresh);
     copied = copyAssetDir(mgr, "assets/lang", base + "assets/lang/", fresh) && copied;  // the other languages' tables
     copied = copyAssetDir(mgr, "assets/credits", base + "assets/credits/", fresh) && copied;  // the people's pictures (issue #80)
+    copied = copyAssetDir(mgr, "assets/images/noteSkins", base + "assets/images/noteSkins/", fresh) && copied;  // the game's own note skins (#104)
     copied = copyAssetDir(mgr, "songs", base + "songs/", false) && copied;
     // The version is noted only once every file is in: what failed (a full
     // storage) is copied again at the next start.

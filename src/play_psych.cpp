@@ -361,7 +361,7 @@ void PlayState::setScriptGlobals() {
     {
         const Settings& st = app().settings;
         set("noteSkin", st.noteSkin.empty() ? std::string("Default") : st.noteSkin);
-        set("noteSkinPostfix", st.noteSkin.empty() ? std::string() : "-" + st.noteSkin);
+        set("noteSkinPostfix", st.noteSkin.empty() ? std::string() : "-" + noteSkinKey(st.noteSkin));  // "-future", as Psych
         set("splashSkin", st.splashSkin.empty() ? std::string("Psych") : st.splashSkin);
         set("splashSkinPostfix", splashSkinPostfix(st.splashSkin, false));
         set("splashAlpha", double(st.splashAlpha));

@@ -12,6 +12,7 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
+#include "note_colors.hpp"
 #include "note_splash.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
@@ -292,8 +293,9 @@ public:
             {Row::Choice, "  Note splash skin", "Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) "
              "pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.",
              nullptr, nullptr, 0, 0, 0, &splashSkinIdx_, splashSkinChoices(), splashSkins_},
-            {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
-             "pictures of your Psych copy and of every installed mod."},
+            {Row::Action, "Note skin...", "The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, "
+             "Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the "
+             "Psych interface."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
@@ -1356,9 +1358,12 @@ public:
         gfx::beginCanvas();
         const bool forge = pf::on();
         const pf::Palette fp = pf::palette();
-        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
+        const Color ivory = forge ? fp.text : kIvory;
         const char* keys = "UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back";
-        const std::string choose = TextFormat(i18n::trf("%d to choose from"), rows());
+        // Default: the Psych copy's notes, or the game's own without the interface.
+        const std::string choose =
+            std::string(TextFormat(i18n::trf("%d to choose from"), rows())) + "  //  " +
+            std::string(i18n::tr(ui.active() ? "Default: the Psych copy's notes" : "Default: the game's own notes"));
         if (forge) {
             pf::frame("NOTE SKIN", pf::Surface::Generic, keys, a.now);
             i18n::Untranslated already;
@@ -1400,13 +1405,30 @@ public:
             DrawRectangleRounded(p, 0.06f, 8, Color{8, 14, 34, 170});
             DrawRectangleRoundedLinesEx(p, 0.06f, 8, 2, fade(kGold, 0.5f));
         }
+        // With the Psych Engine interface its note skin is drawn; without it
+        // the chosen skin is drawn as a song draws it then (another skin, in
+        // the note colours), and Default is the game's own notes.
         const bool skinOn = ui.active();
+        const int sk = skinOn ? -1 : ownSkin_;
+        const bool paint = sk >= 0 && ui.skinTemplate(sk);
+        auto beginDir = [&](int dir) {
+            if (skinOn) {
+                ui.beginDir(dir);
+            } else if (paint) {
+                const uint32_t c[3] = {ui.paletteColor(dir, 0), ui.paletteColor(dir, 1), ui.paletteColor(dir, 2)};
+                ui.beginColours(c);
+            }
+        };
+        auto endDir = [&] {
+            if (skinOn) ui.endDir();
+            else if (paint) ui.endColours();
+        };
         const float size = 104, gap = 120;
-        const float strumY = p.y + 80, fadeY = p.y + p.height - 20;
+        const float strumY = p.y + 80, fadeY = p.y + p.height - (skinOn || !a.settings.psychUi ? 20.0f : 60.0f);
         const float speed = 0.45f;  // pixels per millisecond (Psych's scroll speed 1)
         const double ms = (a.now - start_) * 1000.0;
         const double loop = kLoopMs;
-        const float alphaAll = skinOn ? 1.0f : 0.45f;
+        const float alphaAll = 1.0f;
         const Vector2 o = gfx::canvasOrigin();
         const float cs = gfx::canvasScale();
         BeginScissorMode(int(o.x + p.x * cs), int(o.y + p.y * cs), int(p.width * cs), int(p.height * cs));
@@ -1425,9 +1447,9 @@ public:
                 }
             }
             const int state = conf > 0.01f ? 2 : 0;
-            if (state) ui.beginDir(dir);  // idle receptors stay grey
-            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since);
-            if (state) ui.endDir();
+            if (state) beginDir(dir);  // idle receptors stay grey
+            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, notecolor::kOwn, sk);
+            if (state) endDir();
             if (!drawn) {
                 if (conf > 0.01f) {
                     gfx::glow(c, size * 0.95f * conf, fade(gfx::dirColor(dir), 0.6f * alphaAll));
@@ -1437,7 +1459,7 @@ public:
                 }
             }
             // The notes coming up, and their holds, under the pattern's loop.
-            ui.beginDir(dir);
+            beginDir(dir);
             const double cycle = std::floor(ms / loop);
             for (int k = 0; k < 3; ++k)
                 for (const PreviewNote& n : kPattern) {
@@ -1447,46 +1469,34 @@ public:
                         const float y0 = strumY + float(std::max(0.0, t - ms)) * speed;
                         const float y1 = strumY + float(t + n.len - ms) * speed;
                         const float al = alphaAll * saturate((fadeY - y0) / 80.0f);
-                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al))
+                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, notecolor::kOwn, true, sk))
                             gfx::drawSustain(dir, c.x, y0, y1, size * 0.3f, al * 0.85f + 0.15f, true);
                     }
                     if (t < ms) continue;
                     const float y = strumY + float(t - ms) * speed;
                     const float al = alphaAll * saturate((fadeY - y) / 80.0f);
                     if (al <= 0.01f) continue;
-                    if (!ui.note(dir, {c.x, y}, size, al, 0)) gfx::drawNote(dir, {c.x, y}, size, al);
+                    if (!ui.note(dir, {c.x, y}, size, al, 0, notecolor::kOwn, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
                 }
-            ui.endDir();
+            endDir();
         }
         EndScissorMode();
-        // What the preview shows.
-        std::string about, why;
-        if (!a.settings.psychUi) {
-            about = "The Psych Engine interface is OFF";
-            why = std::string("Note skins are part of it: songs show the game's own notes. ") +
-                  (a.touchMode ? "PSYCH UI turns it on." : "P turns it on.");
-        } else if (!skinOn) {
-            about = "No Psych Engine interface to show";
-            why = a.psychReport.empty() ? std::string("No Psych Engine or JS Engine copy among your mods.") : a.psychReport;
-        }
-        if (!about.empty()) {
-            const Rectangle box{p.x + 30, p.y + p.height * 0.5f - 70, p.width - 60, 140};
+        // What draws the notes: with the Psych Engine interface its skin; the
+        // game's own Default without it. The Psych interface on but no copy
+        // found says why, under the preview.
+        if (a.settings.psychUi && !skinOn) {
+            const std::string why = a.psychReport.empty() ? std::string(i18n::tr("No Psych Engine or JS Engine copy among your mods."))
+                                                          : a.psychReport;
+            const Rectangle box{p.x + 20, p.y + p.height - 54, p.width - 40, 40};
             if (forge) {
                 DrawRectangleRec(box, fp.header);
                 DrawRectangleLinesEx(box, 1, fp.accent);
-                pf::text(about, box.x + box.width * 0.5f, box.y + 22, 1.6f, gold, Align::Center);
-                const std::vector<std::string> lines = pf::wrap(why, 1.15f, box.width - 40);
                 i18n::Untranslated already;
-                for (size_t k = 0; k < lines.size() && k < 5; ++k)
-                    pf::text(lines[k], box.x + box.width * 0.5f, box.y + 62 + 16.0f * float(k), 1.15f, ivory, Align::Center);
+                pf::text(pf::fit(why, 1.15f, box.width - 24), box.x + box.width * 0.5f, box.y + 14, 1.15f, ivory, Align::Center);
             } else {
-                DrawRectangleRounded(box, 0.2f, 8, Color{0, 0, 0, 200});
-                gfx::text(FontId::Ui, about, box.x + box.width * 0.5f, box.y + 18, 30, kGold, Align::Center, 1.5f);
-                float y = box.y + 62;
-                for (const std::string& line : wrapWidth(FontId::Ui, why, 22, box.width - 40)) {
-                    gfx::text(FontId::Ui, line, box.x + box.width * 0.5f, y, 22, kIvory, Align::Center);
-                    y += 26;
-                }
+                DrawRectangleRounded(box, 0.3f, 8, Color{0, 0, 0, 200});
+                const std::vector<std::string> lines = wrapWidth(FontId::Ui, why, 20, box.width - 24);
+                if (!lines.empty()) gfx::text(FontId::Ui, lines[0], box.x + box.width * 0.5f, box.y + 9, 20, kIvory, Align::Center);
             }
         }
 
@@ -1512,6 +1522,7 @@ private:
     };
 
     std::vector<std::string> skins_;  // row k + 1; row 0 is Default
+    int ownSkin_ = -1;                // PsychUi::extraSkin of the chosen one without the Psych interface
     int sel_ = 0;
     float anim_ = 0;
     double start_ = 0;
@@ -1520,12 +1531,15 @@ private:
 
     int rows() const { return int(skins_.size()) + 1; }
     // Default and the skins of the Psych copy in use and of every installed mod.
+    // Default, the Psych copy's, every installed mod's and the game's own
+    // (issue #104), by the names their list.txt gives.
     void listSkins() {
         const App& a = app();
-        skins_ = psychNoteSkins(a.psychFolderInUse, a.library.allAssetRoots());
+        skins_ = psychNoteSkins(a.psychFolderInUse, a.skinRoots());
         sel_ = 0;
         for (size_t k = 0; k < skins_.size(); ++k)
-            if (skins_[k] == a.settings.noteSkin) sel_ = int(k) + 1;
+            if (noteSkinKey(skins_[k]) == noteSkinKey(a.settings.noteSkin)) sel_ = int(k) + 1;
+        loadOwnSkin();
     }
     void apply() {
         pending_ = false;
@@ -1533,7 +1547,17 @@ private:
         PsychUi& ui = psychUi();
         if (ui.active()) ui.changeNoteSkin(a.settings.noteSkin);
         else ui.setNoteSkin(a.settings.noteSkin);
+        loadOwnSkin();
         a.saveSettings();  // kept even if the game is closed on this screen
+    }
+    // Without the Psych interface: the chosen skin as another skin, as songs
+    // draw it then.
+    void loadOwnSkin() {
+        const App& a = app();
+        ownSkin_ = -1;
+        if (psychUi().active() || a.settings.noteSkin.empty()) return;
+        const std::string png = psychNoteSkinFile(a.psychFolderInUse, a.skinRoots(), a.settings.noteSkin);
+        if (!png.empty()) ownSkin_ = psychUi().extraSkin(png);
     }
     // Touchscreens: the arrows and OK/BACK buttons cover the bottom corners.
     float listTop() const { return pf::on() ? 128.0f : 120.0f; }

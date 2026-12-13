@@ -121,7 +121,7 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | Combo stack method | With Combo stacking. **BPM Based**: hits less than 30 ms apart share one rating and combo popup, each lasting its beats (Psych: the rating fades a beat after the hit, the digits two), so spam stays light. **No Limit** (H-Slice+JS's): every hit its own, as Psych's popUpScore - on spam a pile of them, at most 120 new ones a second (each frame's fall lands where its hits are, so it looks the same as one a hit) and 512 at once. The ratings, the digits and the comma are one texture, so hundreds of popups are a few draw calls. | BPM Based (default) / No Limit |
 | Note splash opacity | How see-through the bursts on your best hits are. | 0 to 1 |
 | Note splash skin | Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first. | Psych, then the skins found |
-| Note skin... | The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod. | - |
+| Note skin... | The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod, by the names their `list.txt` gives (as Psych lists them). With the Psych interface the skin is its notes; without it (off, or no Psych copy) songs draw the chosen skin all the same, in the note colours, and Default is the game's own notes. See [Note skins](#note-skins). | - |
 | Note colors... | The Psych interface's note colours, as in Psych's Note Colors menu: R (or RESET) puts the note picked back to Psych's colours, T (or RESET ALL) all four; on a touchscreen a tap picks a note and a finger on a bar sets it. | - |
 | Full opacity holds | Held notes' trails drawn whole instead of Psych's 60% (issue #91). | on / off (default) |
 | Holds under receptors | Held notes' trails go under the receptors, which are drawn over them (hold overlap, issue #91), instead of Psych's trails over the receptors. | on / off (default) |
@@ -163,5 +163,13 @@ While a song is recorded, the bar at the top shows the video's length so far, wh
 | Lua errors | Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode. | Always, luaDebugMode, Off |
 | Lua warnings | Missing images, sounds and objects that mods ask for. Psych: only with luaDebugMode. | Always, luaDebugMode, Off |
 | Lua note callbacks | Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam charts: plain notes are not passed on, but notes with a note type always are. | on / off |
+
+## Note skins
+
+Options → INTERFACE → "Note skin..." lists Default, then the skins of your Psych copy (Psych's Future and Chip, from the copy itself), of every installed mod and the game's own, by the names their `images/noteSkins/list.txt` gives (a picture no list names goes by its own name, after them). The chosen one's notes go by on the right as a song shows them.
+
+The game's own skins need no mod pack: **Bubble** (round arrows with a shine), **Sharp** (darts), **Outline** (only the arrows' edges), **Circles** (discs with a chevron), **Bars** (flat keys), **Diamonds** and **Pixel** (squares ten pixels wide). They are in `assets/images/noteSkins/` as Psych keeps its own: `NOTE_assets-<name>.png` with its `.xml` (Psych's frame names: `purple0000`, `arrowLEFT0000`, `left press0000`, `left confirm0000`, `purple hold piece0000`, `purple hold end0000`...) and `list.txt`. They are colour templates: red is the note's colour, green its white and blue its outline, so Note colors... and the note color presets paint them; receptors at rest are grey. Change them in any paint program, or copy one (with a `list.txt` naming it) into a Psych Engine mod's `images/noteSkins/` to use it there. `python3 tools/make_noteskins.py` draws them again (it needs Pillow and numpy).
+
+With the Psych interface, the skin is the interface's notes. Without it (turned off, or no Psych copy found), songs draw the chosen skin all the same; Default is then the game's own notes. A chart's `arrowSkin`, a character's noteskin and note types' own pictures still go first.
 
 Settings live in the user folder (on Windows `%APPDATA%\GodsHand`), so a new version extracted elsewhere keeps them.

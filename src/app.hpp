@@ -240,6 +240,9 @@ public:
     void applyNotePalette();
     std::string psychReport;
     std::string psychFolderInUse;  // the folder chosen, or the one found automatically
+    // Where note skins are looked for besides the Psych copy: every installed
+    // mod's folders, then the game's own (assets/images/noteSkins, issue #104).
+    std::vector<std::string> skinRoots() const;
     // During a song: the Psych interface takes what the song's own mod has
     // first (fonts, health bar, notes, ratings, sounds); {} goes back.
     void psychUiForSong(const std::vector<std::string>& modRoots);

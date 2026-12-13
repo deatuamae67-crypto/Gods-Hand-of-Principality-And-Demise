@@ -210,11 +210,17 @@ void App::applyNotePalette() {
     }
 }
 
+std::vector<std::string> App::skinRoots() const {
+    std::vector<std::string> r = library.allAssetRoots();
+    r.push_back(base + "assets/");
+    return r;
+}
+
 void App::applyPsychUi() {
     PsychUi& ui = psychUi();
     ui.unload();
     ui.setNoteSkin(settings.noteSkin);       // Psych's Note Skins option
-    ui.setSkinRoots(library.allAssetRoots());  // skins of every installed mod too
+    ui.setSkinRoots(skinRoots());            // skins of every installed mod and the game's own too
     applyNotePalette();                      // and its Note Colors
     ui.setSmooth(settings.antialiasing);
     psychReport.clear();

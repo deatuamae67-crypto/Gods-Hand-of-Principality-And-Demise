@@ -130,7 +130,7 @@ Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	As 
 Note splash opacity	Opacidade dos note splashes
 How see-through the bursts on your best hits are.	Quão transparentes são as explosões nos teus melhores acertos.
 Note skin...	Skin das notas...
-The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	A skin das notas da interface da Psych, com as notas à vista: Default e as imagens noteSkins/ da tua cópia da Psych e de cada mod instalado.
+The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the Psych interface.	A skin das notas, com as notas à vista: Default, as do próprio jogo (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) e as imagens noteSkins/ da tua cópia da Psych e de cada mod instalado. Com ou sem a interface da Psych.
 Note colors...	Cores das notas...
 Note color preset	Predefinição de cores das notas
 How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.	Como as notas são coloridas nas músicas; os recetores e os splashes acendem na cor da nota atingida. Normal: as cores de cada direção (Cores das notas...). Por personagem: a cor da barra de vida de quem canta. Por quantização: a divisão do tempo em que a nota cai (1/4 vermelho, 1/8 azul, 1/12 roxo, 1/16 amarelo...). Tons de cinzento: cinzento. Arco-íris: uma cor que roda com a música (Velocidade do arco-íris). As skins da Psych com cores fixas mantêm-nas.
@@ -218,11 +218,8 @@ PSYCH UI: ON	INTERFACE PSYCH: LIGADA
 PSYCH UI: OFF	INTERFACE PSYCH: DESLIGADA
 NOTE SKIN	SKIN DAS NOTAS
 %d to choose from	%d por onde escolher
-The Psych Engine interface is OFF	A interface da Psych Engine está DESLIGADA
-Note skins are part of it: songs show the game's own notes. 	As skins das notas fazem parte dela: as músicas mostram as notas do próprio jogo. 
-PSYCH UI turns it on.	PSYCH UI liga-a.
-P turns it on.	P liga-a.
-No Psych Engine interface to show	Nenhuma interface da Psych Engine para mostrar
+Default: the Psych copy's notes	Default: as notas da cópia da Psych
+Default: the game's own notes	Default: as notas do próprio jogo
 No Psych Engine or JS Engine copy among your mods.	Nenhuma cópia da Psych Engine ou da JS Engine entre os teus mods.
 UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back	CIMA/BAIXO ou clique: skin   P interface Psych LIGADA/DESLIGADA   ENTER/ESC guardar e voltar
 TAP TO BEGIN	TOCA PARA COMEÇAR

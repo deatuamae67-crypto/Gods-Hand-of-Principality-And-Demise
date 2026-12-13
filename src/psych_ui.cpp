@@ -210,35 +210,24 @@ void PsychUi::setSmooth(bool smooth) {
 static const char* const kLoadSubdirs[] = {"",        "assets/",  "assets/shared/", "assets/preload/", "assets/embed/",
                                            "shared/", "preload/", "../",            "../shared/",      "../preload/"};
 
-std::vector<std::string> psychNoteSkins(const std::string& folder, const std::vector<std::string>& modRoots) {
-    std::vector<std::string> out, dirs;
+// The Psych copy's folders, then the other roots (the mods', the game's own).
+static std::vector<std::string> skinSearch(const std::string& folder, const std::vector<std::string>& modRoots) {
+    std::vector<std::string> dirs;
     if (!folder.empty()) {
         std::string root = folder;
         if (root.back() != '/' && root.back() != '\\') root += '/';
         for (const char* sub : kLoadSubdirs) dirs.push_back(root + sub);
     }
-    for (std::string r : modRoots) {
-        if (r.empty()) continue;
-        if (r.back() != '/' && r.back() != '\\') r += '/';
-        dirs.push_back(r);
-    }
-    namespace fs = std::filesystem;
-    const std::string pre = "NOTE_assets-";
-    for (const std::string& root : dirs)
-        for (const char* skins : {"images/noteSkins", "images/noteskins"}) {
-            std::error_code ec;
-            const std::string dir = root + skins;
-            for (const auto& e : fs::directory_iterator(fs::path(std::u8string(dir.begin(), dir.end())), ec)) {
-                const auto u = e.path().filename().u8string();
-                const std::string n(u.begin(), u.end());
-                if (n.size() > pre.size() + 4 && n.rfind(pre, 0) == 0 && endsWithI(n, ".png")) {
-                    const std::string skin = n.substr(pre.size(), n.size() - pre.size() - 4);
-                    if (std::find(out.begin(), out.end(), skin) == out.end()) out.push_back(skin);
-                }
-            }
-        }
-    std::sort(out.begin(), out.end());
-    return out;
+    dirs.insert(dirs.end(), modRoots.begin(), modRoots.end());
+    return dirs;
+}
+
+std::vector<std::string> psychNoteSkins(const std::string& folder, const std::vector<std::string>& modRoots) {
+    return listNoteSkins(skinSearch(folder, modRoots));
+}
+
+std::string psychNoteSkinFile(const std::string& folder, const std::vector<std::string>& modRoots, const std::string& skin) {
+    return findNoteSkin(skinSearch(folder, modRoots), skin);
 }
 
 PsychUi& psychUi() {
@@ -385,16 +374,15 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
 }
 
 // The note skin: images/noteSkins/NOTE_assets-<skin>.png of the roots (or of
-// another installed mod), else the plain NOTE_assets.
+// another installed mod, or the game's own), else the plain NOTE_assets.
 bool PsychUi::loadNotes(const scene::Files& f) {
     std::string notePng;
     if (!skin_.empty()) {
-        notePng = findAny(f, {"images/noteSkins/NOTE_assets-" + skin_ + ".png", "images/noteskins/NOTE_assets-" + skin_ + ".png"});
-        if (notePng.empty() && !skinRoots_.empty()) {  // a skin another mod brings
-            scene::Files mods;
-            mods.setRoots(skinRoots_);
-            notePng = findAny(mods, {"images/noteSkins/NOTE_assets-" + skin_ + ".png", "images/noteskins/NOTE_assets-" + skin_ + ".png"});
-        }
+        const std::string key = noteSkinKey(skin_);  // "Future": NOTE_assets-future.png, as Psych
+        notePng = findAny(f, {"images/noteSkins/NOTE_assets-" + key + ".png", "images/noteskins/NOTE_assets-" + key + ".png",
+                              "images/noteSkins/NOTE_assets-" + skin_ + ".png", "images/noteskins/NOTE_assets-" + skin_ + ".png"});
+        if (notePng.empty()) notePng = findNoteSkin(roots_, skin_);  // in any case
+        if (notePng.empty()) notePng = findNoteSkin(skinRoots_, skin_);  // a skin another mod brings, or the game's own
     }
     if (notePng.empty())
         notePng = findAny(f, {"images/noteskins/NOTE_assets.png", "images/noteSkins/NOTE_assets.png", "images/NOTE_assets.png"});

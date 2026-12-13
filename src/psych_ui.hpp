@@ -269,8 +269,11 @@ int psychFolderScore(const std::string& folder);
 // Whether a mod's folders hold any piece of the interface (a font, the health
 // bar, a note skin, ratings, sounds...).
 bool hasPsychPieces(const std::vector<std::string>& roots);
-// The note skins a copy has (images/noteSkins/NOTE_assets-<name>.png), by name.
-// `modRoots`: every installed mod's folders too (their noteSkins/ count).
+// The note skins a copy has (images/noteSkins/NOTE_assets-<name>.png), by
+// name (as its list.txt names them). `modRoots`: other folders whose
+// noteSkins/ count too (every installed mod's, the game's own).
 std::vector<std::string> psychNoteSkins(const std::string& folder, const std::vector<std::string>& modRoots = {});
+// Skin `skin`'s picture among those ("" when none).
+std::string psychNoteSkinFile(const std::string& folder, const std::vector<std::string>& modRoots, const std::string& skin);
 
 }  // namespace gh
