@@ -277,6 +277,10 @@ public:
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
+            {Row::Choice, "  Combo stack method", "With Combo stacking. BPM Based: hits less than 30 ms apart share one "
+             "rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's "
+             "- on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).",
+             nullptr, nullptr, 0, 0, 0, &s.comboStackMethod, {0, 1}, {"BPM Based", "No Limit"}},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},
             {Row::Choice, "  Note splash skin", "Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) "
              "pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.",

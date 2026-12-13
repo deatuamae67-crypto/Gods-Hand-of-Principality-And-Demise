@@ -1030,25 +1030,47 @@ void PlayState::popup(const std::string& text, Color c, const std::string& timin
     int rating = -1;
     for (int k = 0; k < kRatingCount; ++k)
         if (text == ratingInfo(Rating(k)).name) rating = k;
-    if (!popups_.empty() && now - popups_.back().t0 < 0.03) {  // spam: update instead of stacking
+    if (popupFrame_ != now) {
+        popupBudget_ = std::min(8.0, popupBudget_ + std::max(0.0, now - popupFrame_) * kPopupsPerSecond);
+        popupFrame_ = now;
+    }
+    // Combo stack method (with Combo stacking): BPM Based - hits less than
+    // 30 ms apart update the last popup instead of stacking; No Limit - each
+    // its own, as Psych's popUpScore, while the budget lasts (spam: more
+    // would only be hidden under them).
+    const bool noLimit = a.settings.comboStacking && a.settings.comboStackMethod == 1;
+    if (!popups_.empty() && (noLimit ? popupBudget_ < 1.0 : now - popups_.back().t0 < 0.03)) {
         Popup& p = popups_.back();
         if (p.text == "MISS" && text != "MISS") return;
         p.text = text;
         p.timing = timing;
         p.c = c;
-        p.combo = session_.combo;
+        if (p.combo != session_.combo) {
+            p.combo = session_.combo;
+            p.shown = popupDigits(p.combo);
+        }
         p.rating = rating;
         return;
     }
     // Combo stacking off (Psych's option): the new one replaces the others.
     if (!a.settings.comboStacking) popups_.clear();
-    if (popups_.size() >= 16) popups_.erase(popups_.begin());
+    while (popups_.size() >= (noLimit ? kMaxPopups : size_t(16))) popups_.pop_front();
     Popup p{text, timing, c, now, session_.combo};  // the combo as it is, any size
     p.rating = rating;
     p.seed = uint32_t(GetRandomValue(1, 0x7FFFFFFF));
     const double bpm = chart_.bpmAt(std::max(0.0, songMs_));
     p.beat = float(60.0 / std::max(1.0, bpm));
-    popups_.push_back(p);
+    p.shown = popupDigits(p.combo);
+    popups_.push_back(std::move(p));
+    if (noLimit) popupBudget_ -= 1.0;
+}
+
+// The combo as a popup's digits show it: grouped as Options say, three digits at least.
+std::string PlayState::popupDigits(const Count& combo) const {
+    std::string shown = fmtCount(combo);
+    if (shown.find_first_not_of("0123456789,") == std::string::npos)
+        while (shown.size() < 3) shown.insert(shown.begin(), '0');  // Psych shows three digits at least
+    return shown;
 }
 
 void PlayState::splash(int side, int lane) {
@@ -2953,7 +2975,12 @@ void PlayState::drawUnderNotes() {
             // 43 pixels apart, 80 pixels under the middle. Each falls with its own
             // random speed and fades out in 0.2 s: the rating a beat later, the
             // digits two beats later. Misses show nothing.
+            // Gone ones first (they go in about the order they came).
+            while (!popups_.empty() && float((now - popups_.front().t0) * rate_) > 2.0f * popups_.front().beat + 0.25f) popups_.pop_front();
+            const size_t timingsFrom = popups_.size() > 16 ? popups_.size() - 16 : 0;  // timings: the newest 16 (the rest are under them)
+            size_t index = 0;
             for (const Popup& p : popups_) {
+                const size_t at = index++;
                 if (p.rating < 0) continue;
                 const float tau = float((now - p.t0) * rate_);
                 if (tau > 2.0f * p.beat + 0.2f) continue;
@@ -2982,13 +3009,12 @@ void PlayState::drawUnderNotes() {
                 // every three digits (drawn like them, as H-Slice+JS, or plain);
                 // shortened counts ("1.56 quadrillion") in the HUD's font.
                 const float room = std::max(129.0f, gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]));
-                std::string shown = fmtCount(p.combo);
+                const std::string& shown = p.shown;
                 if (shown.find_first_not_of("0123456789,") != std::string::npos) {
                     if (da > 0.002f)
                         ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
                                 40, fade(WHITE, da * comboAlpha), -1, 2.0f);
                 } else {
-                    while (shown.size() < 3) shown.insert(shown.begin(), '0');  // Psych shows three digits at least
                     constexpr float kDigitW = 43.0f, kCommaW = 18.0f;
                     float cx = 0, vx = 0, vy = 0, ay = 0;
                     int line = 0;
@@ -3019,7 +3045,7 @@ void PlayState::drawUnderNotes() {
                         cx += w;
                     }
                 }
-                if (!p.timing.empty() && ra > 0.002f)
+                if (!p.timing.empty() && ra > 0.002f && at >= timingsFrom)
                     ui.text(p.timing, rx + rs.x * rk * 0.5f, ry - 22.0f, 20, fade(WHITE, ra * comboAlpha), 0, 1.25f);
             }
         } else {

@@ -895,3 +895,7 @@ Deuteranopia	Deuteranopia
 Tritanopia	Tritanopia
   Simulate it	  Simular
 With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Con un filtro para daltonismo: la pantalla como la ve un jugador con ese daltonismo, en lugar de corregida - para comprobar los colores de un mod.
+  Combo stack method	  Método de apilar combos
+With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Con Apilar el combo. BPM Based: los aciertos a menos de 30 ms entre sí comparten un aviso de puntuación y combo, cada uno dura sus pulsos, para que el spam siga ligero. No Limit: cada acierto el suyo, como en Psych - en spam, un montón (120 nuevos por segundo como mucho, que se ve igual, dibujados de una vez).
+BPM Based	BPM Based
+No Limit	No Limit

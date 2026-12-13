@@ -262,6 +262,10 @@ struct Settings {
     // (colorblindSimulate) shown as a player with it sees them.
     int colorblind = 0;
     bool colorblindSimulate = false;
+    // Combo stack method (with Combo stacking): 0 BPM Based - hits less than
+    // 30 ms apart share a popup, each lasting its beats - or 1 No Limit, a
+    // popup a hit as Psych's popUpScore (H-Slice+JS's No Limit method).
+    int comboStackMethod = 0;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -276,6 +280,7 @@ struct Settings {
         f("charsAndBg", charsAndBg);
         f("colorblind", colorblind, 0, 3);
         f("colorblindSimulate", colorblindSimulate);
+        f("comboStackMethod", comboStackMethod, 0, 1);
     }
 
     Settings();

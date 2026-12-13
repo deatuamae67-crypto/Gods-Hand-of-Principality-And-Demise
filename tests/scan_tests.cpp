@@ -2754,6 +2754,7 @@ void testPulseForgeStyle() {
         s.renderBitrate = 0;  // issue #94: lossless
         s.colorblind = 2;  // issue #104: Deuteranopia
         s.colorblindSimulate = true;
+        s.comboStackMethod = 1;  // No Limit
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.psychMenus && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
@@ -2782,6 +2783,7 @@ void testPulseForgeStyle() {
         SCHECK(r.holdsOpaque && r.holdsUnder && !Settings().holdsOpaque && !Settings().holdsUnder);
         SCHECK(r.renderBitrate == 0 && Settings().renderBitrate == 20);
         SCHECK(r.colorblind == 2 && r.colorblindSimulate && Settings().colorblind == 0 && !Settings().colorblindSimulate);
+        SCHECK(r.comboStackMethod == 1 && Settings().comboStackMethod == 0);
         // JS (V2 White Text) (issue #98) after the presets saved before it, which keep their numbers.
         SCHECK(kShowcaseHaxePixel == 4 && kShowcaseJsV2White == 5 && kShowcaseCount == 6);
         SCHECK(std::string(kShowcaseNames[kShowcaseJsV2White]) == "JS (V2 White Text)" &&

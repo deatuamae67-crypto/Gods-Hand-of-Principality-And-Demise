@@ -224,6 +224,14 @@ private:
     int locR_ = -1, locG_ = -1, locB_ = -1;
     std::vector<std::pair<std::string, Frame>> atlas_;  // NOTE_assets frames by name
     Texture2D ratings_[4]{}, nums_[10]{}, count_[3]{}, bar_{}, timeBar_{};
+    // The hit popups' pictures in one texture (ratings, digits and
+    // H-Slice+JS's comma, drawn at the digits' height): thousands of popups
+    // on a spam chart are a few draw calls, not one a picture (issue #104).
+    Texture2D popAtlas_{};
+    Rectangle ratingSrc_[4]{}, numSrc_[10]{}, commaSrc_{};
+    Vector2 commaOff_{};   // the comma picture's top left from commaAt's point, at commaRef_
+    float commaRef_ = 0;  // the height it was drawn at
+    void buildPopupAtlas();
     bool barOnTop_ = true, timeOnTop_ = true;  // Psych 0.7's frames (see barInset())
     Font font_{};
     // raylib sizes a font by its line height (ascent - descent), Flash by its

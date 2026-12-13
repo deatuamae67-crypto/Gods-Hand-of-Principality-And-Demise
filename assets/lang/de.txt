@@ -889,3 +889,7 @@ Deuteranopia	Deuteranopie
 Tritanopia	Tritanopie
   Simulate it	  Simulieren
 With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Mit einem Farbenblind-Filter: der Bildschirm so, wie ein Spieler mit dieser Farbenblindheit ihn sieht, statt korrigiert - um die Farben eines Mods zu prüfen.
+  Combo stack method	  Combo-Stapelmethode
+With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Mit Combo stapeln. BPM Based: Treffer, die weniger als 30 ms auseinander liegen, teilen sich ein Bewertungs- und Combo-Popup, jedes so viele Schläge lang wie seine, damit Spam leicht bleibt. No Limit: jeder Treffer sein eigenes, wie bei Psych - bei Spam ein Haufen davon (höchstens 120 neue pro Sekunde, was gleich aussieht, alle auf einmal gezeichnet).
+BPM Based	BPM Based
+No Limit	No Limit

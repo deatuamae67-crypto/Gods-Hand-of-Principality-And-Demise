@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <system_error>
@@ -197,6 +198,7 @@ void PsychUi::setSmooth(bool smooth) {
         if (t.id) SetTextureFilter(t, filter);
     for (Texture2D& t : nums_)
         if (t.id) SetTextureFilter(t, filter);
+    if (popAtlas_.id) SetTextureFilter(popAtlas_, filter);
     for (Texture2D& t : count_)
         if (t.id) SetTextureFilter(t, filter);
     for (ExtraSkin& s : extra_)
@@ -273,6 +275,7 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
         nums_[i] = loadTex(findAny(f, {"images/ratings/default/num" + std::to_string(i) + ".png", "images/num" + std::to_string(i) + ".png"}));
         if (nums_[i].id) ++found;
     }
+    buildPopupAtlas();
     if (!ratings_[0].id) missing.push_back("ratings (sick.png...)");
     const char* cnames[3] = {"ready", "set", "go"};
     for (int i = 0; i < 3; ++i) {
@@ -573,6 +576,8 @@ void PsychUi::unload() {
     extraShaders_ = false;
     for (Texture2D& t : ratings_) unloadTex(t);
     for (Texture2D& t : nums_) unloadTex(t);
+    unloadTex(popAtlas_);
+    commaRef_ = 0;
     for (Texture2D& t : count_) unloadTex(t);
     unloadTex(bar_);
     unloadTex(timeBar_);
@@ -782,20 +787,148 @@ static void drawAt(const Texture2D& t, float x, float y, float scale, float alph
                    gfx::fade(WHITE, alpha));
 }
 
+// A piece of the popups' texture, its top left at (x, y).
+static void drawPiece(const Texture2D& atlas, const Rectangle& src, float x, float y, float scale, float alpha) {
+    DrawTexturePro(atlas, src, {x, y, src.width * scale, src.height * scale}, {0, 0}, 0, gfx::fade(WHITE, alpha));
+}
+
 bool PsychUi::ratingAt(int which, float x, float y, float scale, float alpha) const {
     if (!active_ || which < 0 || which > 3 || !ratings_[which].id) return false;
-    drawAt(ratings_[which], x, y, scale, alpha);
+    if (popAtlas_.id && ratingSrc_[which].width > 0) drawPiece(popAtlas_, ratingSrc_[which], x, y, scale, alpha);
+    else drawAt(ratings_[which], x, y, scale, alpha);
     return true;
 }
 
 bool PsychUi::numAt(int digit, float x, float y, float scale, float alpha) const {
     if (!active_ || digit < 0 || digit > 9 || !nums_[digit].id) return false;
-    drawAt(nums_[digit], x, y, scale, alpha);
+    if (popAtlas_.id && numSrc_[digit].width > 0) drawPiece(popAtlas_, numSrc_[digit], x, y, scale, alpha);
+    else drawAt(nums_[digit], x, y, scale, alpha);
     return true;
+}
+
+namespace {
+// H-Slice+JS's comma between combo digits, `h` pixels tall (the digits'
+// height): a rounded drop on their baseline and a tail going down to the
+// left, white with a black outline (the shape again, around it, eight ways).
+// Whether a point is in the shape moved by (dx, dy); (x, y) the point
+// commaAt is given.
+struct CommaShape {
+    float b, o, bx, by;
+    explicit CommaShape(float h) : b(h * 0.22f), o(std::max(1.5f, h * 0.065f)), bx(3.0f), by(h * 0.86f - h * 0.22f) {}
+    bool in(float px, float py, float dx, float dy) const {
+        const float x = bx + dx, y = by + dy, r = b * 0.45f * 0.5f;  // raylib's roundness 0.45 of the side
+        const float cx = std::clamp(px, x + r, x + b - r), cy = std::clamp(py, y + r, y + b - r);
+        if ((px - cx) * (px - cx) + (py - cy) * (py - cy) <= r * r) return true;
+        const Vector2 a{x + b * 0.30f, y + b * 0.70f}, q{x + b, y + b * 0.70f}, t{x - b * 0.20f, y + b * 1.75f};
+        auto side = [&](Vector2 u, Vector2 v) { return (v.x - u.x) * (py - u.y) - (v.y - u.y) * (px - u.x); };
+        const float s1 = side(a, t), s2 = side(t, q), s3 = side(q, a);
+        return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+    }
+};
+constexpr float kCommaDirs[8][2] = {{1, 0}, {0.707f, 0.707f}, {0, 1}, {-0.707f, 0.707f}, {-1, 0}, {-0.707f, -0.707f}, {0, -1}, {0.707f, -0.707f}};
+
+// The comma as a picture (4 x 4 samples a pixel); `off`: its top left from commaAt's point.
+Image commaImage(float h, Vector2& off) {
+    const CommaShape sh(h);
+    const float x0 = sh.bx - sh.b * 0.20f - sh.o - 1.0f, x1 = sh.bx + sh.b + sh.o + 1.0f;
+    const float y0 = sh.by - sh.o - 1.0f, y1 = sh.by + sh.b * 1.75f + sh.o + 1.0f;
+    const int w = std::max(1, int(std::ceil(x1 - x0))), hh = std::max(1, int(std::ceil(y1 - y0)));
+    off = {x0, y0};
+    Image img = GenImageColor(w, hh, BLANK);
+    auto* px = static_cast<Color*>(img.data);
+    for (int j = 0; j < hh; ++j)
+        for (int i = 0; i < w; ++i) {
+            int white = 0, black = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float qx = x0 + float(i) + (float(sx) + 0.5f) * 0.25f, qy = y0 + float(j) + (float(sy) + 0.5f) * 0.25f;
+                    if (sh.in(qx, qy, 0, 0)) {
+                        ++white;
+                        continue;
+                    }
+                    for (const auto& d : kCommaDirs)
+                        if (sh.in(qx, qy, d[0] * sh.o, d[1] * sh.o)) {
+                            ++black;
+                            break;
+                        }
+                }
+            if (white + black == 0) continue;
+            const unsigned char v = (unsigned char)(255 * white / (white + black));
+            px[j * w + i] = Color{v, v, v, (unsigned char)(255 * (white + black) / 16)};
+        }
+    return img;
+}
+}  // namespace
+
+void PsychUi::buildPopupAtlas() {
+    unloadTex(popAtlas_);
+    commaRef_ = 0;
+    struct Piece {
+        Image img{};
+        Rectangle* src = nullptr;
+    };
+    std::vector<Piece> pieces;
+    auto take = [&](const Texture2D& t, Rectangle* src) {
+        *src = Rectangle{};
+        if (!t.id) return;
+        Image img = LoadImageFromTexture(t);
+        if (!img.data) return;
+        ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        pieces.push_back({img, src});
+    };
+    for (int i = 0; i < 4; ++i) take(ratings_[i], &ratingSrc_[i]);
+    for (int i = 0; i < 10; ++i) take(nums_[i], &numSrc_[i]);
+    commaSrc_ = Rectangle{};
+    if (nums_[0].id) {
+        commaRef_ = float(nums_[0].height);  // twice the size it is shown at (the digits at 50%)
+        pieces.push_back({commaImage(commaRef_, commaOff_), &commaSrc_});
+    }
+    // Shelves, 2 pixels apart (bilinear filtering takes nothing of a neighbour).
+    constexpr int kPad = 2;
+    int width = 1024;
+    for (const Piece& p : pieces) width = std::max(width, p.img.width + 2 * kPad);
+    int x = kPad, y = kPad, shelf = 0;
+    for (Piece& p : pieces) {
+        if (x + p.img.width + kPad > width) {
+            x = kPad;
+            y += shelf + kPad;
+            shelf = 0;
+        }
+        *p.src = Rectangle{float(x), float(y), float(p.img.width), float(p.img.height)};
+        x += p.img.width + kPad;
+        shelf = std::max(shelf, p.img.height);
+    }
+    const int height = y + shelf + kPad;
+    if (!pieces.empty() && width <= 8192 && height <= 8192) {
+        Image atlas = GenImageColor(width, height, BLANK);
+        auto* dst = static_cast<Color*>(atlas.data);
+        for (const Piece& p : pieces) {
+            const auto* src = static_cast<const Color*>(p.img.data);
+            for (int j = 0; j < p.img.height; ++j)
+                std::memcpy(dst + size_t(p.src->y + float(j)) * size_t(width) + size_t(p.src->x), src + size_t(j) * size_t(p.img.width),
+                            size_t(p.img.width) * sizeof(Color));
+        }
+        popAtlas_ = LoadTextureFromImage(atlas);
+        UnloadImage(atlas);
+        if (popAtlas_.id) SetTextureFilter(popAtlas_, smooth_ ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
+    }
+    for (Piece& p : pieces) UnloadImage(p.img);
+    if (!popAtlas_.id) {
+        for (Rectangle& r : ratingSrc_) r = Rectangle{};
+        for (Rectangle& r : numSrc_) r = Rectangle{};
+        commaSrc_ = Rectangle{};
+        commaRef_ = 0;
+    }
 }
 
 void PsychUi::commaAt(float x, float y, float h, float alpha) const {
     if (h <= 0 || alpha <= 0) return;
+    if (popAtlas_.id && commaRef_ > 0 && commaSrc_.width > 0) {
+        const float k = h / commaRef_;
+        DrawTexturePro(popAtlas_, commaSrc_, {x + commaOff_.x * k, y + commaOff_.y * k, commaSrc_.width * k, commaSrc_.height * k},
+                       {0, 0}, 0, gfx::fade(WHITE, alpha));
+        return;
+    }
     // A rounded drop on the digits' baseline and a tail going down to the
     // left, white with a black outline, as H-Slice+JS's comma between its
     // combo numbers.

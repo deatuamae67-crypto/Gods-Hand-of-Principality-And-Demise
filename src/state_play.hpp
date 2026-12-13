@@ -283,6 +283,7 @@ private:
         int rating = -1;     // 0 sick .. 3 shit (the Psych interface's pictures)
         uint32_t seed = 0;   // Psych's random fall for this one (popUpScore's velocities)
         float beat = 0.5f;   // a beat (s) when it popped: Psych fades the rating a beat later
+        std::string shown;   // the combo as its digits show it (written once, not each frame)
     };
     struct DebugLine {
         std::string text;
@@ -370,7 +371,17 @@ private:
     float confirmGlow(int side, int lane, double* since = nullptr) const;  // 0: not lit
     int heldCount_[kMaxKeys] = {};
     std::vector<int> keyLane_ = std::vector<int>(Input::kMaxCodes, -1);
-    std::vector<Popup> popups_;
+    // Hit popups, oldest first. Combo stack method BPM Based: hits less than
+    // 30 ms apart share one, 16 at most; No Limit: one a hit, as Psych's - on
+    // spam kPopupsPerSecond new ones (each frame's fall where the frame's
+    // hits are: the pile looks the same as one a hit, without drawing the
+    // screen over hundreds of times) and kMaxPopups at once.
+    std::deque<Popup> popups_;
+    std::string popupDigits(const Count& combo) const;
+    static constexpr double kPopupsPerSecond = 120;
+    static constexpr size_t kMaxPopups = 512;
+    double popupFrame_ = -1;   // the frame (its time) the budget was last topped up in
+    double popupBudget_ = 0;   // No Limit: new popups still allowed now
     // Notes per second for the note counter (JS Engine / H-Slice): hits in the last second.
     struct NpsMark {
         double t;

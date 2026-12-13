@@ -874,3 +874,7 @@ Deuteranopia	Deutéranopie
 Tritanopia	Tritanopie
   Simulate it	  Simuler
 With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Avec un filtre daltonien : l'écran tel que le voit un joueur atteint de ce daltonisme, au lieu de corrigé - pour vérifier les couleurs d'un mod.
+  Combo stack method	  Méthode d'empilement des combos
+With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Avec Empiler le combo. BPM Based : les coups à moins de 30 ms d'écart partagent une note et un combo affichés, chacun durant ses temps, pour que le spam reste léger. No Limit : chaque coup a le sien, comme dans Psych - sur du spam, une pile (120 nouveaux par seconde au plus, ce qui revient au même à l'œil, dessinés d'un coup).
+BPM Based	BPM Based
+No Limit	No Limit
