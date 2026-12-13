@@ -1265,6 +1265,8 @@ bool App::startRender(const std::string& title, const std::string& diff) {
 
 void App::stopRender() {
     if (!renderer.active()) return;
+    lastRenderReal = std::max(0.0, nowSec() - renderStartReal_);
+    lastRenderVideo = double(renderer.frames()) * renderer.frameTime();
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
@@ -1350,7 +1352,12 @@ void App::drawRenderBadge() {
     const int vs = int(video);
     std::string s = TextFormat("REC  %d:%02d", vs / 60, vs % 60);
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
-    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), video / real, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
+    // How long the recording has taken, and (after a few seconds, once the
+    // pace is known) about how long the rest of the song will take.
+    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDuration(real);
+    const double speed = video / real, left = renderSongLen - renderSongAt;
+    if (real > 3.0 && speed > 1e-6 && left > 0.5) s += TextFormat(i18n::trf(" (%s left)"), fmtDuration(left / speed).c_str());
+    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), speed, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
     // At the top, in the middle: the FPS counter keeps its corner.
     const Vector2 sz = gfx::measure(gfx::FontId::Ui, s, 18);
     const float w = sz.x + 40, x = (gfx::W - w) * 0.5f;

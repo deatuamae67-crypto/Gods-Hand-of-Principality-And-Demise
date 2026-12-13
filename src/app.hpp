@@ -105,6 +105,7 @@ struct ResultData {
     std::vector<Session::HitError> errors;
     double lengthMs = 1;
     bool newBest = false, botplay = false, practice = false, replay = false;
+    double renderSeconds = -1, renderVideoSeconds = 0;  // Render Mode: how long recording it took (-1: not recorded)
     std::string replayPath;  // replay saved for this run ("" if none)
     double rate = 1.0;
     unsigned color = 0xFFFFFF;
@@ -252,6 +253,10 @@ public:
     bool startRender(const std::string& title, const std::string& diff);  // false (and a notice) if it cannot
     void stopRender();
     std::string renderLabel;  // where the song is ("1:23 / 3:05"), shown while recording
+    double renderSongAt = 0, renderSongLen = 0;  // the same in seconds: how much is left to record
+    // The last recording: how long it took (real seconds) and how long the
+    // video is, for the results screen.
+    double lastRenderReal = 0, lastRenderVideo = 0;
     // A line of text at the bottom of the screen for a few seconds (any screen).
     void notify(const std::string& text, double seconds = 6.0);
     // Auto-update (updater.hpp): a newer release, downloaded and staged at start.

@@ -883,3 +883,7 @@ FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL S
 No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Ainda sem chart (a AutoChart está fechada por agora): carrega em 7 para a fazer no editor de charts
 Characters and BG	Personagens e fundo
 OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	DESLIGADO: as músicas não desenham o cenário, as personagens nem o vídeo de fundo - as notas e o HUD sobre preto, como o Characters and BG do JS Engine (mais leve em máquinas lentas; os scripts continuam a correr).
+render time	tempo de render
+ (%s left)	 (faltam %s)
+RENDER TIME	TEMPO DE RENDER
+%s of video, %.2fx real time	%s de vídeo, %.2fx tempo real

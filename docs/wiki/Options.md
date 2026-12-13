@@ -132,6 +132,8 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 
 ## Render Mode Videos
 
+While a song is recorded, the bar at the top shows the video's length so far, where the song is, the render time (how long recording has taken) with about how long the rest will take, and how fast it goes against real time. The results screen then shows the whole render time, the video's length and the speed.
+
 | Option | What it does | Values |
 |---|---|---|
 | Video size | For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand. | 1280x720, 1920x1080, 2560x1440, 3840x2160 |

@@ -464,7 +464,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             }
             const double beats = (fl & kSecHasBeats) && std::isfinite(sb) && sb > 0 ? sb : 4.0;
             const bool must = (fl & kSecMustHit) != 0;
-            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur});
+            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur, {}});
             if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
             at += beats * 60000.0 / cur;  // as God's Hand reads a Psych chart's sections
         }
@@ -478,7 +478,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             if (std::isfinite(t0)) {
                 const double at = std::max(0.0, t0);
                 if (std::isfinite(b) && b > 0 && b != out.tempo.back().bpm) out.tempo.push_back({at, b, 0});
-                out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm});
+                out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm, {}});
                 if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
             }
         }

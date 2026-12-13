@@ -295,7 +295,9 @@ void PlayState::update(double dt) {
     songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
     if (bgVideo_ && !bgHidden_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);  // not decoded when not shown
     if (rendering_) {
-        const int at = int(std::max(0.0, songMs_) / 1000.0), len = int(std::max(songEndMs(), chart_.lengthMs) / 1000.0);
+        a.renderSongAt = std::max(0.0, songMs_) / 1000.0;
+        a.renderSongLen = std::max(songEndMs(), chart_.lengthMs) / 1000.0;
+        const int at = int(a.renderSongAt), len = int(a.renderSongLen);
         a.renderLabel = TextFormat("%d:%02d / %d:%02d", at / 60, at % 60, len / 60, len % 60);
     }
     if (!req_.preview) handleInput();
@@ -1501,10 +1503,15 @@ void PlayState::finish() {
         }
     }
     finished_ = true;
+    const bool recorded = rendering_;
     stopRendering();  // the video ends with the song
     if (scripts_) scripts_->call("onDestroy");
     ResultData r;
     r.req = req_;
+    if (recorded) {
+        r.renderSeconds = a.lastRenderReal;
+        r.renderVideoSeconds = a.lastRenderVideo;
+    }
     r.title = chart_.title.empty() ? entry_->title : chart_.title;
     r.diff = req_.diff;
     r.score = session_.score;  // exact; what is saved (scores, replays) is 64-bit

@@ -107,8 +107,17 @@ private:
         float ly = 290;
         if (!r_.clear.empty()) { pf::text(pf::upper(i18n::trText(r_.clear)), 290, ly, 1.45f, p.title, Align::Center); ly += 28; }
         if (r_.newBest && std::fmod(t * 2.0f, 2.0f) < 1.5f) { pf::text("NEW BEST!", 290, ly, 1.6f, pf::kGood, Align::Center); ly += 28; }
-        if (r_.botplay) pf::text("Botplay - not saved", 290, ly, 1.0f, p.muted, Align::Center);
-        else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center);
+        if (r_.botplay) pf::text("Botplay - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
+        else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
+        if (r_.renderSeconds >= 0) {  // Render Mode: how long recording the song took
+            i18n::Untranslated asIs;
+            pf::text(std::string(i18n::tr("RENDER TIME")) + "  " + fmtDuration(r_.renderSeconds), 290, ly, 1.15f, p.accent, Align::Center);
+            ly += 22;
+            if (r_.renderSeconds > 0.01 && r_.renderVideoSeconds > 0)
+                pf::text(TextFormat(i18n::trf("%s of video, %.2fx real time"), fmtDuration(r_.renderVideoSeconds).c_str(),
+                                    r_.renderVideoSeconds / r_.renderSeconds),
+                         290, ly, 0.95f, p.muted, Align::Center);
+        }
         if (r_.req.story && r_.req.storyQueue.empty()) {
             const std::string w = std::string(i18n::tr("WEEK COMPLETE")) + "  " + fmtScore(r_.req.storyScore);
             i18n::Untranslated asIs;

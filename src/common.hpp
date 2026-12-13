@@ -113,6 +113,15 @@ inline std::string fmtTime(double sec) {
     std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
     return buf;
 }
+// A time that may run to hours (how long a render takes): "4:05", "1:02:09".
+inline std::string fmtDuration(double sec) {
+    if (!(sec > 0)) sec = 0;
+    const long long s = sec > 3.6e9 ? 3600000000LL : (long long)sec;
+    char buf[48];
+    if (s < 3600) std::snprintf(buf, sizeof buf, "%lld:%02lld", s / 60, s % 60);
+    else std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60);
+    return buf;
+}
 // Counts for the screen, as the options say (Count style, Three digit
 // delimiter; count.hpp's fmtCount).
 inline std::string fmtThousands(const Count& v) { return fmtCount(v); }
