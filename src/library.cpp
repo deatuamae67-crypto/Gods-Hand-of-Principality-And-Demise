@@ -196,6 +196,10 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (p.chart.title.empty()) p.chart.title = e.title;
             p.chart.difficulty = diff;
         } else {
+            if (!kAutoChartOpen) {  // issue #114: nothing is charted by AutoChart for now
+                p.error = "This song has no chart, and AutoChart is closed for now: chart it in the chart editor or SNIFF";
+                return p;
+            }
             AutoChartInfo info;
             const auto model = autoChartModel();  // trained on the mods' charts, when Options allow it
             if (!autoChart(p.inst->data.data(), p.inst->frames(), p.inst->channels, Mixer::kRate, d, p.chart, &info, model.get())) {

@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "app.hpp"
+#include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
@@ -256,7 +257,7 @@ public:
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
              &s.visualizer},
-            {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
+            {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note hit, as in Psych, BOTPLAY's too.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
                                           "and Psych Engine show it).",
@@ -359,6 +360,12 @@ public:
         int lane = 0;
         for (Row& r : rows_)
             if (r.kind == Row::Key) r.lane = lane++;
+        if (!kAutoChartOpen) {  // AutoChart is closed for now (issue #114): its options with it
+            std::vector<Row> kept;
+            for (Row& r : rows_)
+                if (r.label != "AutoChart" && r.label != "  AutoChart training") kept.push_back(std::move(r));
+            rows_ = std::move(kept);
+        }
         if (platform::kAndroid) {
             // No window to resize, the lanes are the screen itself, and Render
             // Mode uses the phone's own H.264 encoder: no encoder to pick. The

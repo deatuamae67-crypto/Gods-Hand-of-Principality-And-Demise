@@ -78,6 +78,32 @@ std::mt19937& rng() {
     return r;
 }
 
+// math.random as LuaJIT's (Psych Engine's Lua): limits that are not whole
+// numbers are used as they are (math.random(-2.5, 2.5) gives -2.5, -1.5 ...
+// 2.5) instead of stopping the script with "number has no integer
+// representation" (#104: HSB SYSTEM's fadeEvents.lua, Shaking Notes), an
+// empty range or more arguments are no error, and math.random(0) is 1. The
+// numbers come from Lua's own generator (upvalue 1), so math.randomseed
+// still repeats them. Whole results are Lua integers: "a" .. math.random(3)
+// reads "a2", not "a2.0".
+int ljMathRandom(lua_State* L) {
+    const int n = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_call(L, 0, 1);
+    double d = lua_tonumber(L, -1);  // in [0, 1)
+    lua_pop(L, 1);
+    if (n == 0) {
+        lua_pushnumber(L, d);
+        return 1;
+    }
+    const double r1 = luaL_checknumber(L, 1);
+    if (n == 1) d = std::floor(d * r1) + 1.0;
+    else d = std::floor(d * (luaL_checknumber(L, 2) - r1 + 1.0)) + r1;
+    if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 9.0e15) lua_pushinteger(L, lua_Integer(d));
+    else lua_pushnumber(L, d);
+    return 1;
+}
+
 ScriptHost::Script& S(lua_State* L) { return **static_cast<ScriptHost::Script**>(lua_getextraspace(L)); }
 ScriptHost& H(lua_State* L) { return *S(L).host; }
 scene::Scene& SC(lua_State* L) { return H(L).scene; }
@@ -2800,6 +2826,9 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+    lua_getfield(L, -1, "random");
+    lua_pushcclosure(L, ljMathRandom, 1);
+    lua_setfield(L, -2, "random");
     luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
     luaL_requiref(L, LUA_COLIBNAME, luaopen_coroutine, 1);
     lua_settop(L, 0);

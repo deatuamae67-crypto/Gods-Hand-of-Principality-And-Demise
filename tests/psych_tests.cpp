@@ -489,6 +489,47 @@ void testLua() {
         PCHECK(game.prints[5] == "false");
     }
 
+    // Numbers as LuaJIT takes them (#104, HSB SYSTEM's fadeEvents.lua:50 and
+    // its Shaking Notes): math.random with limits that are not whole numbers,
+    // an empty range or 0, and floats where Lua wants a whole number.
+    game.prints.clear();
+    const size_t errsBefore = host.errors.size();
+    PCHECK(host.loadString("ljnum.lua", R"LUA(
+        function onCreate()
+            math.randomseed(12.75)
+            local ok, half, rev, whole, zero = true, true, true, true, true
+            for i = 1, 2000 do
+                local a = math.random(-2.5, 2.5)
+                if a < -2.5 or a > 2.5 or (a + 0.5) % 1 ~= 0 then half = false end
+                local b = math.random(5, 1)
+                if b < 2 or b > 5 then rev = false end
+                local c = math.random(3)
+                if c < 1 or c > 3 or math.type(c) ~= 'integer' then whole = false end
+                if math.random(0) ~= 1 then zero = false end
+                local f = math.random()
+                if f < 0 or f >= 1 then ok = false end
+            end
+            debugPrint(tostring(ok and half and rev and whole and zero))
+            debugPrint('a' .. math.random(2, 2) .. math.random(7.0))
+            debugPrint(string.rep('ab', 2.5) .. ('hello'):sub(2.9, 3.2) .. string.format('%d', 7.9) .. string.char(65.4))
+            local t = {} t[1.5] = 'x' t[2] = 'y'
+            debugPrint(tostring(t[1]) .. t[1.5] .. t[2.0] .. tostring(math.random(1, 2, 3) <= 2))
+            math.randomseed(42) local r1 = math.random(1, 1000000)
+            math.randomseed(42) local r2 = math.random(1, 1000000)
+            debugPrint(tostring(r1 == r2))
+        end)LUA"));
+    PCHECK(host.errors.size() == errsBefore);
+    if (host.errors.size() > errsBefore) std::printf("  %s\n", host.errors.back().c_str());
+    PCHECK(game.prints.size() >= 5);
+    if (game.prints.size() >= 5) {
+        PCHECK(game.prints[0] == "true");
+        // "a2" and a whole number from 1 to 7, never "a2.0..."
+        PCHECK(game.prints[1].size() == 3 && game.prints[1].rfind("a2", 0) == 0 && game.prints[1][2] >= '1' && game.prints[1][2] <= '7');
+        PCHECK(game.prints[2] == "ababel7A");
+        PCHECK(game.prints[3] == "nilxytrue");
+        PCHECK(game.prints[4] == "true");
+    }
+
     // Sandbox: no io / os.execute / dofile, require only finds the song's own
     // Lua modules, and runaway loops are stopped.
     game.prints.clear();

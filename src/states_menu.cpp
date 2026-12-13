@@ -12,6 +12,7 @@
 
 #include "app.hpp"
 #include "characters.hpp"
+#include "autochart.hpp"
 #include "common.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
@@ -239,7 +240,7 @@ std::vector<MainEntry> mainItems() {
     const Settings& s = app().settings;
     std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"}};
     if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
-    if (s.autoChart) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});
+    if (s.autoChart && kAutoChartOpen) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});  // closed for now (#114)
     if (s.sniffMenu) v.push_back({MainItem::Sniff, "SNIFF", ""});
     if (s.jsonMerging) v.push_back({MainItem::JsonMerge, "JSON MERGING", ""});
     bool packsChanged;
@@ -741,6 +742,15 @@ public:
         }
         if (in.accept() && n > 0) {
             const SongEntry* e = list_[size_t(sel)];
+            const int d = diffIndex();
+            if (!kAutoChartOpen && e->autoChart && !diffsOf(e).empty() &&
+                (size_t(d) >= e->chartPaths.size() || e->chartPaths[size_t(d)].empty())) {
+                // A song with audio alone: AutoChart would make its chart as it
+                // starts, and AutoChart is closed for now (issue #114).
+                sfxPlay(Sfx::Cancel);
+                note(std::string(i18n::tr("No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor")));
+                return;
+            }
             if (!diffsOf(e).empty()) {
                 remember();
                 sfxPlay(Sfx::Confirm);

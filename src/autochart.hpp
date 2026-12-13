@@ -34,6 +34,14 @@
 
 namespace gh {
 
+// Issue #114: AutoChart is closed for now, while its owner rethinks it: the
+// AUTOCHART screen and its options, its command-line switches and playing a
+// song that has no chart (made by AutoChart as it starts) are out of reach.
+// Charts it saved before still play, and songs with audio alone are still
+// listed for the chart editor and SNIFF to chart. true opens it all again.
+inline constexpr bool kAutoChartOpen = false;
+
+
 struct AutoChartInfo {
     double bpm = 0, firstBeatMs = 0;
     size_t onsets = 0;

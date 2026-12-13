@@ -156,7 +156,7 @@ struct CountFormat {
     bool grouped = true;        // Three digit delimiter
     bool groupedScore = true;   // the score too (its own switch)
     bool fromThousand = false;  // Scientific and Names simplify note counts from a thousand ("1.34 thousand", "7.45 billion")
-    static constexpr size_t kFullDigits = 1000;  // Full: every digit up to this many; past them, the power of ten
+    // Full writes every digit, however many: never a power of ten or a name.
 };
 CountFormat& countFormat();  // the game's
 

@@ -552,20 +552,42 @@ std::string latinRoot(unsigned v) {
 
 std::string groupRoot(unsigned g) { return g < 10 ? kSmallRoots[g] : latinRoot(g); }
 
-// A count's text: every digit while below `from` (or Full), the style's short
-// form past it.
+// Every digit of a count. Turning a count of thousands of words into digits
+// takes milliseconds (2^65,536 - 1: 3.3 ms), and the HUD writes the same
+// counts again every frame (the score, the note counters, each combo popup's
+// combo): the last ones written are kept, the least used giving way.
+std::string everyDigit(const Count& c, char sep) {
+    if (c.words() <= 8) return sep ? c.grouped(sep) : c.str();  // up to 154 digits: microseconds
+    struct Kept {
+        Count c;
+        char sep;
+        std::string text;
+        uint64_t used;
+    };
+    static thread_local std::vector<Kept> kept;
+    static thread_local uint64_t clock = 0;
+    ++clock;
+    for (Kept& k : kept)
+        if (k.sep == sep && k.c == c) {
+            k.used = clock;
+            return k.text;
+        }
+    std::string text = sep ? c.grouped(sep) : c.str();
+    if (kept.size() < 32) kept.push_back({c, sep, text, clock});
+    else *std::min_element(kept.begin(), kept.end(), [](const Kept& a, const Kept& b) { return a.used < b.used; }) = {c, sep, text, clock};
+    return text;
+}
+
+// A count's text: every digit while below `from` (or Full, however many
+// digits: #104), the style's short form past it.
 std::string formatCount(const Count& c, char sep, uint64_t from) {
     const CountFormat& f = countFormat();
     if (c.isZero()) return "0";
     const bool shorten = f.style != CountFormat::kFull;
     if (c.fits64() && (!shorten || c.w[0] < from)) return groupDigits(std::to_string(c.w[0]), sep);
+    if (!shorten) return everyDigit(c, sep);
     long long exp = 0;
     std::string first;
-    if (!shorten) {
-        if (double(c.bits()) * kLog10Of2 < double(CountFormat::kFullDigits)) return sep ? c.grouped(sep) : c.str();
-        leadDigits(c, 6, exp, first);
-        return pointed(first, 1, 5) + "e" + std::to_string(exp);
-    }
     if (f.style == CountFormat::kScientific) {
         leadDigits(c, 3, exp, first);
         return pointed(first, 1, 2) + "e" + std::to_string(exp);

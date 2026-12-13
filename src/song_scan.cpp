@@ -18,6 +18,7 @@
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
 #include "chart_stream.hpp"
+#include "autochart.hpp"
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "ghx_chart.hpp"
@@ -569,7 +570,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     if (charts.empty()) {
         // No chart at all: offer AutoChart when the folder has audio.
         e.autoChart = true;
-        e.subtitle = source + " - AutoChart";
+        e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
         e.diffs = {"Easy", "Normal", "Hard"};
         e.chartPaths = {"", "", ""};
     } else if (!vsliceChart.empty() && !meta.empty()) {
@@ -766,7 +767,7 @@ void scanSongsDir(const std::string& songsDirS, SongScan& out) {
         if (!isAudioExt(toLower(n))) continue;
         SongEntry e;
         e.title = prettyName(pathStr(f.stem()));
-        e.subtitle = "songs - AutoChart";
+        e.subtitle = kAutoChartOpen ? "songs - AutoChart" : "songs - no chart yet";
         e.id = "custom:songs/" + songPathName(pathStr(f.stem()));
         e.color = colorFor(e.id);
         e.inst = pathStr(f);
@@ -1202,7 +1203,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 if (secs >= 0 ? secs < 30 : fileSize(inst) < 400000) continue;
                 SongEntry e;
                 e.title = prettyName(t.base);
-                e.subtitle = source + " - AutoChart";
+                e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
                 e.id = claim("custom:" + m.folder + "/" + songPathName(e.title) + "~auto");
                 e.color = colorFor(e.id);
                 e.modRoot = pathStr(ld.root.empty() ? ld.dir : ld.root) + "/";

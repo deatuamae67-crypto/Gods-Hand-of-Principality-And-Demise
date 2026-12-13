@@ -24,6 +24,7 @@
 #include <typeinfo>
 
 #include "chart_stream.hpp"
+#include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
 #include "ghx_chart.hpp"
@@ -416,6 +417,11 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--render")) renderCli = true;  // record the --autoplay song to renders/
         else if (!std::strcmp(a, "--autochart")) autoChartCli = true;  // the --autoplay song with an AutoChart
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
+    }
+    if (!kAutoChartOpen && (trainCli || autoChartCli || !autoRun.studioSong.empty() || autoRun.state == "autochart-list")) {
+        std::fprintf(stderr, "AutoChart is closed for now (issue #114): --autochart, --autochart-studio, --train-autochart "
+                             "and the AutoChart song list are turned off.\n");
+        return 1;
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
     if (!countFlp.empty()) {  // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]

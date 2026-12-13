@@ -118,7 +118,7 @@ At start, the game looks on GitHub for a newer version: it downloads it, checks 
 Audio visualizer	Visualizador de áudio
 Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health.	Barras no canto superior direito das músicas que se mexem com a música. A cor segue o chart: de quem é a vez, quão densas são as notas, os teus acertos e falhas, e a tua vida.
 Score text zoom on hit	Zoom da pontuação ao acertar
-The score line grows a little on each note you hit, as in Psych.	A linha da pontuação cresce um pouco a cada nota que acertas, como na Psych.
+The score line grows a little on each note hit, as in Psych, BOTPLAY's too.	A linha da pontuação cresce um pouco a cada nota acertada, como na Psych, também em BOTPLAY.
 Botplay text	Texto do Botplay
 BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (ou REPLAY) no ecrã enquanto o jogo joga sozinho.
 Discord status	Estado no Discord
@@ -880,3 +880,4 @@ stopped	parado
 twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (o CONTAR do SNIFF)
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: o CONTAR do SNIFF conta as notas de um projeto do FL Studio como o FL Studio toca a sua playlist, como ele faz
  Past a billion notes: each stack saved once.	 Mais de mil milhões de notas: cada pilha gravada uma vez.
+No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Ainda sem chart (a AutoChart está fechada por agora): carrega em 7 para a fazer no editor de charts

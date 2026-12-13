@@ -801,7 +801,12 @@ static void testCounts() {
         CHECK(fmtCount(q) == "1.56e15" && fmtCount(Count(5300000000000ull)) == "5.3e12" && fmtCount(Count(879871)) == "879,871" &&
               fmtCount(mx) == "2e19728");
         cf.style = CountFormat::kFull;
-        CHECK(fmtCount(q) == "1,560,000,000,000,000" && fmtCount(mx) == "2.00352e19728" && fmtCount(p256).find('e') == std::string::npos);
+        // Full: every digit however many (#104: never a power of ten), the same text when written again (kept).
+        const std::string mxAll = fmtCount(mx);
+        CHECK(fmtCount(q) == "1,560,000,000,000,000" && mxAll == mx.grouped() && mxAll.size() == 26305 &&
+              mxAll.rfind("2,003,529,930,406,846,464,979,072,351,560,255,750,447,825,47", 0) == 0 &&
+              fmtCount(mx) == mxAll && fmtCount(mx, false) == mx.str() && fmtCount(p256).find('e') == std::string::npos);
+        for (int k = 0; k < 40; ++k) CHECK(fmtCount(mx - Count(uint64_t(k))) == (mx - Count(uint64_t(k))).grouped());  // past what is kept
         cf.grouped = false;
         CHECK(fmtCount(q) == "1560000000000000" && fmtInt(-1234567) == "-1234567");
         cf = CountFormat{};
