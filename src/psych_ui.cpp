@@ -41,6 +41,22 @@ Texture2D loadTex(const std::string& path) {
     return t;
 }
 
+// The same, the picture kept in memory as well (in `keep`, to unload).
+Texture2D loadTexKeep(const std::string& path, Image& keep) {
+    keep = Image{};
+    if (path.empty()) return Texture2D{};
+    Image img = LoadImage(path.c_str());
+    if (!img.data) return Texture2D{};
+    Texture2D t = LoadTextureFromImage(img);
+    if (!t.id) {
+        UnloadImage(img);
+        return t;
+    }
+    SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
+    keep = img;
+    return t;
+}
+
 void unloadTex(Texture2D& t) {
     if (t.id && IsWindowReady()) UnloadTexture(t);
     t = Texture2D{};
@@ -254,17 +270,23 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
     if (loadNotes(f)) ++found;
     else missing.push_back("note skin (NOTE_assets)");
 
+    // The pictures stay in memory until the popups' texture is made of them
+    // (issue #117: a texture is not read back from the graphics card, which
+    // phones cannot do for grey pictures such as Psych's digits).
     const char* rnames[4] = {"sick", "good", "bad", "shit"};
+    Image ratingImg[4] = {}, numImg[10] = {};
     for (int i = 0; i < 4; ++i) {
-        ratings_[i] = loadTex(findAny(f, {std::string("images/ratings/default/") + rnames[i] + ".png",
-                                          std::string("images/") + rnames[i] + ".png"}));
+        ratings_[i] = loadTexKeep(findAny(f, {std::string("images/ratings/default/") + rnames[i] + ".png",
+                                              std::string("images/") + rnames[i] + ".png"}),
+                                  ratingImg[i]);
         if (ratings_[i].id) ++found;
     }
     for (int i = 0; i < 10; ++i) {
-        nums_[i] = loadTex(findAny(f, {"images/ratings/default/num" + std::to_string(i) + ".png", "images/num" + std::to_string(i) + ".png"}));
+        nums_[i] = loadTexKeep(findAny(f, {"images/ratings/default/num" + std::to_string(i) + ".png", "images/num" + std::to_string(i) + ".png"}),
+                               numImg[i]);
         if (nums_[i].id) ++found;
     }
-    buildPopupAtlas();
+    buildPopupAtlas(ratingImg, numImg);
     if (!ratings_[0].id) missing.push_back("ratings (sick.png...)");
     const char* cnames[3] = {"ready", "set", "go"};
     for (int i = 0; i < 3; ++i) {
@@ -848,7 +870,7 @@ Image commaImage(float h, Vector2& off) {
 }
 }  // namespace
 
-void PsychUi::buildPopupAtlas() {
+void PsychUi::buildPopupAtlas(Image (&ratings)[4], Image (&nums)[10]) {
     unloadTex(popAtlas_);
     commaRef_ = 0;
     struct Piece {
@@ -856,16 +878,20 @@ void PsychUi::buildPopupAtlas() {
         Rectangle* src = nullptr;
     };
     std::vector<Piece> pieces;
-    auto take = [&](const Texture2D& t, Rectangle* src) {
+    // Made of the pictures as loaded (grey ones made colour), each given up.
+    auto take = [&](Image& img, const Texture2D& t, Rectangle* src) {
         *src = Rectangle{};
-        if (!t.id) return;
-        Image img = LoadImageFromTexture(t);
-        if (!img.data) return;
+        if (!img.data || !t.id) {
+            if (img.data) UnloadImage(img);
+            img = Image{};
+            return;
+        }
         ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
         pieces.push_back({img, src});
+        img = Image{};
     };
-    for (int i = 0; i < 4; ++i) take(ratings_[i], &ratingSrc_[i]);
-    for (int i = 0; i < 10; ++i) take(nums_[i], &numSrc_[i]);
+    for (int i = 0; i < 4; ++i) take(ratings[i], ratings_[i], &ratingSrc_[i]);
+    for (int i = 0; i < 10; ++i) take(nums[i], nums_[i], &numSrc_[i]);
     commaSrc_ = Rectangle{};
     if (nums_[0].id) {
         commaRef_ = float(nums_[0].height);  // twice the size it is shown at (the digits at 50%)

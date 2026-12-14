@@ -231,7 +231,7 @@ private:
     Rectangle ratingSrc_[4]{}, numSrc_[10]{}, commaSrc_{};
     Vector2 commaOff_{};   // the comma picture's top left from commaAt's point, at commaRef_
     float commaRef_ = 0;  // the height it was drawn at
-    void buildPopupAtlas();
+    void buildPopupAtlas(Image (&ratings)[4], Image (&nums)[10]);  // gives the pictures up
     bool barOnTop_ = true, timeOnTop_ = true;  // Psych 0.7's frames (see barInset())
     Font font_{};
     // raylib sizes a font by its line height (ascent - descent), Flash by its
