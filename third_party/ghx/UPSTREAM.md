@@ -7,6 +7,7 @@ Chart"), by the same owner as this engine. Pulseforge Rewrite reads every
 (issue #114).
 
 - **Commit**: `11fc0bfc8ffcf9180f19bd7326f20017dc11cd09` (2026-12-12).
+  Upstream's main at `b791707` changes nothing in `native/` since then.
 - **From** `native/` of that repository: `include/ghx/` and `src/` below.
 
 ## Files
@@ -14,7 +15,7 @@ Chart"), by the same owner as this engine. Pulseforge Rewrite reads every
 | Here | Upstream (`native/`) | Changed |
 |---|---|---|
 | `include/ghx/codec.hpp` | `include/ghx/codec.hpp` | no |
-| `include/ghx/reader.hpp` | `include/ghx/reader.hpp` | no |
+| `include/ghx/reader.hpp` | `include/ghx/reader.hpp` | two accessors (below) |
 | `include/ghx/temporal.hpp` | `include/ghx/temporal.hpp` | trimmed (below) |
 | `include/ghx/binary_entropy_research.hpp` | the same | decoder only (below) |
 | `src/codec.cpp` | `src/codec.cpp` | records restored in place (below) |
@@ -50,12 +51,27 @@ and the tests.
   are written straight into the block (`Predictor::decode_into`,
   `put_scaled`) instead of being built from temporary strings; the numbers
   are spelt exactly as before.
+- **`include/ghx/reader.hpp`**: `block_start(i)` (where block `i` starts
+  in the file) and `block_end()` (where the block region ends), so the
+  engine can read a chart of more than a billion notes frame by frame
+  (issue #124) and check that the frames lie back to back.
 - **`temporal.hpp` / `temporal.cpp`**: only what the reader calls (the block
   time bounds it checks). The streaming reader, its cache and the hierarchy
   index (GHXH) are left out, with their OpenSSL, `<future>` and `<random>`
   uses.
 - **`binary_entropy_research.*`**: the codec 40 decoder only; its encoder
   needed `ghx/encoder.hpp`, which is left out.
+
+## Writing
+
+The engine's `.ghx` files are written by `src/ghx_chart.cpp`, from the
+format as this reader reads it (none of upstream's writer is used):
+revision 1 up to a billion notes; past a billion (issue #124) revision 3,
+every note still a record of its own, the blocks found through a paged
+directory (`GHP3`: pages of 4096 block offsets, gaps in LEB128), and a run
+of the same note written as codec 35 blocks (the record once, its ids in
+bits) repeated as many times as the run needs. Reading such a file checks
+every block's SHA-256 and that each frame starts where the directory says.
 
 ## Libraries (`shim/`)
 
@@ -86,6 +102,6 @@ that a changed byte or a cut file is refused, and that the engine's own
 
 Copy the files above from a newer commit, apply the changes again (the
 diff against upstream is small: `reader.cpp`'s JSON strings and plain
-notes, `codec.cpp`'s `restore`, the trimmed `temporal.*` and
-`binary_entropy_research.*`), update the commit here, and run `gh_tests`. New reference files: pack `tests/ghx_vectors.inc`'s chart
+notes, `codec.cpp`'s `restore`, `reader.hpp`'s two accessors, the trimmed
+`temporal.*` and `binary_entropy_research.*`), update the commit here, and run `gh_tests`. New reference files: pack `tests/ghx_vectors.inc`'s chart
 with the new revisions and add them to `kGhxVectors`.

@@ -368,6 +368,10 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
         out.songOffsetMs = std::isfinite(off) ? clampv(off, -600000.0, 600000.0) : 0.0;
     }
     const bool v1 = doc.strOr(doc.get(s, "format"), "").find("psych_v1") != std::string_view::npos;
+    // Holds shorter than a step are taps, as in Psych, unless the chart keeps
+    // them ("shortHolds": the game's own charts made from 2.7.0's count
+    // charts, whose SNIFF holds can be that short - issue #124).
+    const bool shortHolds = json::Document::boolean(doc.get(s, "shortHolds"), false);
 
     const json::Value* sections = doc.get(s, "notes");
     // A lone section ({"mustHitSection", "sectionNotes"}: a fragment recovered
@@ -381,7 +385,7 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
     if (!lone && s.type == Type::Object) {
         static const char* const kOwn[] = {"song",     "bpm",        "speed", "needsVoices", "player1", "player2",
                                            "player3",  "gfVersion",  "stage", "keyCount",    "playerKeyCount",
-                                           "mania",    "events",     "notes", "format",      "autochart"};
+                                           "mania",    "events",     "notes", "format",      "autochart", "shortHolds"};
         for (size_t i = 0; i < doc.size(s); ++i) {
             const std::string_view k = doc.keyAt(s, i);
             bool own = false;
@@ -450,7 +454,7 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
         if (!std::isfinite(t) || di < 0 || di >= kNoteDataValues) return;
         Note n;
         n.time = t;
-        n.length = (std::isfinite(l) && l >= stepMs * 0.999) ? l : 0.0;
+        n.length = (std::isfinite(l) && l > 0 && (shortHolds || l >= stepMs * 0.999)) ? l : 0.0;
         n.lane = uint16_t(di % keys);
         n.stack = std::max<uint16_t>(1, stack);
         if (v1) n.side = di < keys ? 1 : 0;

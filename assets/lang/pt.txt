@@ -772,9 +772,9 @@ SNAP +	GRELHA +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Testes no Android e ideias da JS Engine: estilos de acender os strums, velocidade do arco-íris, botões de toque, showcase e predefinições de cores das notas, e muitas correções
 testing and ideas (Android)	testes e ideias (Android)
 Writes each chart as 	Escreve cada chart como 
-The game's own chart: each note a record, a billion at most (past that, saved as .ghc).	O chart do próprio jogo: cada nota um registo, mil milhões no máximo (acima disso, gravado como .ghc).
+The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc).	O chart do próprio jogo: cada nota um registo, quantas forem (mais do que o disco guarda listadas: gravado como .ghc).
 Psych's JSON: every engine reads it.	O JSON da Psych: todos os motores o leem.
-The game's own chart: no JSON made (a billion notes; past that, saved as .ghc).	O chart do próprio jogo: sem JSON pelo meio (mil milhões de notas; acima disso, gravado como .ghc).
+The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc).	O chart do próprio jogo: sem JSON pelo meio, todas as notas listadas (mais do que o disco guarda: gravado como .ghc).
 The threadripper engine's chart.	O chart do motor threadripper.
 The iutk engine's chart (FNC1).	O chart do motor iutk (FNC1).
 READ FROM	LIDO DE
@@ -885,7 +885,8 @@ the playlist's clips are of a size this version does not know	os clips da playli
 stopped	parado
 twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (o CONTAR do SNIFF)
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: o CONTAR do SNIFF conta as notas de um projeto do FL Studio como o FL Studio toca a sua playlist, como ele faz
- Past a billion notes, more than a .ghx lists: saved as .ghc, every note counted.	 Mais de mil milhões de notas, mais do que um .ghx lista: gravado como .ghc, todas as notas contadas.
+ More notes than the .ghx could list here: saved as .ghc, every note counted.	 Mais notas do que o .ghx podia listar aqui: gravado como .ghc, todas as notas contadas.
+ Past a billion notes: every one listed in the .ghx.	 Mais de mil milhões de notas: todas listadas no .ghx.
 No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Ainda sem chart (a AutoChart está fechada por agora): carrega em 7 para a fazer no editor de charts
 Characters and BG	Personagens e fundo
 OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	DESLIGADO: as músicas não desenham o cenário, as personagens nem o vídeo de fundo - as notas e o HUD sobre preto, como o Characters and BG do JS Engine (mais leve em máquinas lentas; os scripts continuam a correr).
@@ -951,3 +952,8 @@ Done	Feito
 Drawing %s	A desenhar: %s
 F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	F2 outra vez para as substituir: o que foi alterado em mods/Pulseforge Cast é substituído.
 Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Escritas em mods/Pulseforge Cast: as músicas passam a desenhar as figuras a partir desses ficheiros.
+Saving the .ghx: every note listed...	A guardar o .ghx: todas as notas listadas...
+Stopping...	A parar...
+ESC stop saving	ESC parar de guardar
+Saving stopped: nothing was saved.	Gravação parada: nada foi guardado.
+ notes	 notas

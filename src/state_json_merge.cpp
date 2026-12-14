@@ -96,7 +96,7 @@ struct OutFormat {
 };
 constexpr OutFormat kOutFormats[] = {
     {".json", "Psych's JSON: every engine reads it."},
-    {".ghx", "The game's own chart: no JSON made (a billion notes; past that, saved as .ghc)."},
+    {".ghx", "The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc)."},
     {".thr", "The threadripper engine's chart."},
     {".bin", "The iutk engine's chart (FNC1)."},
 };

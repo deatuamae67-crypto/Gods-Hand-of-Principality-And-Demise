@@ -5,6 +5,7 @@
 #include "json_merge.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <thread>
 #include <tuple>
 
 #include "bigit_chart.hpp"
@@ -446,6 +448,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     // A JSON is written as it is made; the other formats are made in memory
     // (the JSON part as text, the notes listed) and written at the end.
     const bool json = kind == OutKind::Json;
+    const float span = json ? 0.4f : 0.2f;  // of the bar: the chart put together (a JSON is written as it goes)
     std::string skeleton;
     StreamedNotes merged;
     std::unique_ptr<StreamedNotesBuilder> builder;
@@ -554,7 +557,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
             }
             writeSectionHead(s, *h);
             drain();
-            step(0.6f + 0.4f * float(i + 1) / float(std::max<size_t>(1, count)));
+            step(0.6f + span * float(i + 1) / float(std::max<size_t>(1, count)));
         }
         // The same event in several parts (each part a copy of the song's events) once.
         std::set<std::tuple<double, std::string, std::string, std::string>> seen;
@@ -595,7 +598,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
                 events.push_back(e);
             }
             end += l.secs.empty() ? 0 : l.secs.back().endMs;
-            step(0.6f + 0.4f * float(p + 1) / float(L.size()));
+            step(0.6f + span * float(p + 1) / float(L.size()));
         }
     }
     if (stopped) return false;  // cancelled (err says so)
@@ -636,9 +639,25 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         for (auto& l : L) l.reset();
         bool ok = false;
         if (kind == OutKind::Ghx) {
-            // Every note a record, a billion at most: past that, the .ghc
-            // beside it, each stack with its count (issue #120).
+            // Every note a record, past a billion too (issue #124; the .ghc
+            // beside it only when the disk cannot hold them, or 2^64 notes
+            // and more, issue #120): the last fifth of the bar, and a stop
+            // stops it.
+            GhxProgress gp;
+            std::atomic<bool> written{false};
+            std::thread watch([&] {
+                while (!written.load()) {
+                    if (cancel && cancel->load()) gp.cancel = true;
+                    step(0.8f + 0.2f * float(gp.fraction()));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            });
+            setGhxProgress(&gp);
             ok = writeOwnChart(out, skeleton, merged, res.written, err);
+            setGhxProgress(nullptr);
+            written = true;
+            watch.join();
+            if (!ok && err == kGhxStopped) err = "cancelled";
         } else if (kind == OutKind::Ghc) {
             ok = writeBinaryChart(out, skeleton, merged, 3, err, streamedTotal(merged) > Count(kGhxMaxNotes));
         } else {

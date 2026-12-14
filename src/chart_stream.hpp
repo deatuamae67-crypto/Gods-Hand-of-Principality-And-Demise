@@ -99,6 +99,12 @@ public:
     // odd shape) is appended to `kept`, comma-separated, for the skeleton
     // after the array's marker. False: not one JSON value.
     bool addElement(std::string_view json, std::string& kept);
+    // The same element `copies` times in a row (a run of one record of a
+    // .ghx listing more notes than a billion, issue #124): a note is added
+    // as one note counting all of them (addCount), anything else is kept
+    // that many times. False: not one JSON value, or more kept than a
+    // chart's JSON could hold.
+    bool addElements(std::string_view json, uint64_t copies, std::string& kept);
     // A note that stands for `count` notes of the file (a count chart's
     // cell), kept on its own: not stacked with the notes around it. `alt`:
     // its own alt animation (the note's, not its section's).

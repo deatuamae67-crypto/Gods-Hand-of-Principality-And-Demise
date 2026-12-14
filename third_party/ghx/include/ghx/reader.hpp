@@ -67,6 +67,10 @@ public:
     struct BlockHeader {unsigned codec; std::uint64_t count,payload_offset; std::size_t raw_size,stored_size; std::string checksum;};
     BlockHeader block_header(std::size_t index,std::uint64_t budget=default_note_budget);
     std::string physical_block_bytes(std::size_t index);
+    // Pulseforge Rewrite: where block `index` starts in the file, and where
+    // the block region ends (its frames lie back to back from offset 8).
+    std::uint64_t block_start(std::size_t index) { return block_offset(index); }
+    std::uint64_t block_end() const noexcept { return manifest_offset_; }
     std::string compact_block_bytes(std::size_t index);
     const ModelBank& model_bank() const noexcept { return models_; }
     struct StoredSectionPage { std::string bytes; std::size_t raw_size; };

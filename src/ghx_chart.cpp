@@ -10,16 +10,20 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
+#include "ghx/codec.hpp"
 #include "ghx/reader.hpp"
 #include "json.hpp"
 #include "miniz.h"
@@ -44,6 +48,13 @@ FILE* openFile(const std::string& path, const char* mode) {
 constexpr size_t kBlockTarget = 1u << 20;  // raw bytes a block (GHX allows 8 MiB)
 constexpr size_t kMaxNoteJson = 1u << 20;
 constexpr uint32_t kNoArray = UINT32_MAX;
+
+// Past this many notes a .ghx is written as revision 3 and read run by run
+// (issue #124): a billion (the tests make it less).
+std::atomic<uint64_t> g_listedPast{kGhxMaxNotes};
+
+using RunSink = std::function<void(uint32_t section, std::string_view note, uint64_t copies)>;
+void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink);
 
 // ------------------------------------------------------------ reading ----
 
@@ -104,8 +115,7 @@ bool readGhxChartJson(const std::string& path, std::string& json) {
 bool readGhxChart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, bool* autoChart) {
     try {
         ghx::Reader r(u8path(path));
-        if (r.declared_notes() > kGhxMaxNotes)
-            throw std::runtime_error("more notes than a .ghx is read with (" + Count(kGhxMaxNotes).grouped() + ")");
+        const bool listed = r.declared_notes() > g_listedPast.load();
         // Which sections hold a sectionNotes array (the JSON reader's arrays, in order).
         const uint64_t sections = r.sections();
         std::vector<uint32_t> arrayOf(size_t(sections), kNoArray);
@@ -117,22 +127,33 @@ bool readGhxChart(const std::string& path, std::string& skeleton, StreamedNotes&
         std::vector<std::string> kept(arrays);
         uint32_t begun = 0, cur = kNoArray;
         uint64_t lastSection = UINT64_MAX;
-        sn.notes.reserve(size_t(std::min<uint64_t>(r.declared_notes(), 1u << 24)));
-        const unsigned hw = std::thread::hardware_concurrency();
-        r.visit_all_parallel(
-            [&](const ghx::NoteRecord& rec) {
-                if (rec.section != lastSection) {
-                    lastSection = rec.section;
-                    cur = rec.section < sections ? arrayOf[rec.section] : kNoArray;
-                    if (cur == kNoArray) throw std::runtime_error("a note outside the sections' notes");
-                    while (begun <= cur) {
-                        b.beginArray();
-                        ++begun;
-                    }
-                }
-                if (!b.addElement(rec.json, kept[cur])) throw std::runtime_error("a note that is not JSON");
-            },
-            kGhxMaxNotes, std::clamp(hw ? hw : 1u, 1u, 4u), 64u << 20);
+        auto arrayFor = [&](uint64_t section) {
+            if (section == lastSection) return;
+            lastSection = section;
+            cur = section < sections ? arrayOf[size_t(section)] : kNoArray;
+            if (cur == kNoArray) throw std::runtime_error("a note outside the sections' notes");
+            while (begun <= cur) {
+                b.beginArray();
+                ++begun;
+            }
+        };
+        if (listed) {
+            // Past a billion (issue #124): each run of one record, one note
+            // counting all of it - as the .ghc keeps each stack.
+            readListed(r, path, [&](uint32_t section, std::string_view note, uint64_t copies) {
+                arrayFor(section);
+                if (!b.addElements(note, copies, kept[cur])) throw std::runtime_error("a note that is not JSON");
+            });
+        } else {
+            sn.notes.reserve(size_t(std::min<uint64_t>(r.declared_notes(), 1u << 24)));
+            const unsigned hw = std::thread::hardware_concurrency();
+            r.visit_all_parallel(
+                [&](const ghx::NoteRecord& rec) {
+                    arrayFor(rec.section);
+                    if (!b.addElement(rec.json, kept[cur])) throw std::runtime_error("a note that is not JSON");
+                },
+                g_listedPast.load(), std::clamp(hw ? hw : 1u, 1u, 4u), 64u << 20);
+        }
         while (begun < arrays) {
             b.beginArray();
             ++begun;
@@ -206,6 +227,18 @@ bool readGhxChart(const std::string& path, std::string& skeleton, StreamedNotes&
 // ------------------------------------------------------------ writing ----
 
 namespace {
+
+// Where this thread's .ghx writes report how far they are (setGhxProgress).
+thread_local GhxProgress* t_progress = nullptr;
+
+// `notes` more written: the screen's count goes on, and a stop asked for
+// ends the writing.
+void reportWritten(uint64_t notes) {
+    GhxProgress* p = t_progress;
+    if (!p) return;
+    p->written.fetch_add(notes, std::memory_order_relaxed);
+    if (p->cancel.load(std::memory_order_relaxed)) throw std::runtime_error(kGhxStopped);
+}
 
 // The digits that read back (as a chart's JSON is read) as the same number:
 // the fewest that do, 15 to 17 significant ones, plain when they can be.
@@ -459,100 +492,334 @@ bool zlibPack(const std::string& in, std::string& out, int level) {
     return true;
 }
 
+// A block's records as runs of one record each (issue #124): each run's
+// record once (its section, its JSON's length and its JSON, as a record is
+// written) and how many copies of it come in a row.
 struct Block {
-    std::string raw;
+    std::string recs;               // each run's record
+    std::vector<uint32_t> recAt;    // where each run's record starts in recs
+    std::vector<uint32_t> copies;   // each run's copies
     uint32_t rows = 0;
-    std::vector<uint32_t> sections;  // per record (the column transform needs them)
-    std::vector<uint32_t> noteAt;    // where each record's JSON starts in raw
-    // Packed:
-    unsigned codec = 0;
-    std::string payload;
-    std::array<uint8_t, 32> sha{};
+    uint64_t raw = 0;  // the records' bytes, every copy
+    // A long run: one record alone filling this block `repeat` times in a
+    // row, after `lead` copies of it as a block of their own.
+    uint64_t repeat = 1;
+    uint32_t lead = 0;
+    // Packed: each frame (block header and payload) as written.
+    std::string frame, leadFrame;
+    size_t runs() const { return copies.size(); }
+    std::string_view rec(size_t i) const {
+        uint32_t len = 0;
+        std::memcpy(&len, recs.data() + recAt[i] + 4, 4);  // little-endian hosts (every one the game runs on)
+        return std::string_view(recs.data() + recAt[i], 8 + size_t(len));
+    }
+    bool sameRecords(const Block& o) const { return lead == 0 && o.lead == 0 && copies == o.copies && recs == o.recs; }
 };
 
-// The smallest of stored, zlib and columns + zlib.
-void packBlock(Block& b) {
-    Sha256 h;
-    h.update(b.raw.data(), b.raw.size());
-    b.sha = h.finish();
-    b.codec = 0;
-    b.payload = b.raw;
+// `copies` of a record into the hash, many at a time.
+void hashCopies(Sha256& h, std::string_view rec, uint64_t copies, std::string& chunk) {
+    if (copies == 0) return;
+    const uint64_t per = std::max<uint64_t>(1, (64u << 10) / rec.size());
+    const uint64_t m = std::min(per, copies);
+    if (m < 4) {
+        for (uint64_t i = 0; i < copies; ++i) h.update(rec.data(), rec.size());
+        return;
+    }
+    if (chunk.size() != m * rec.size() || chunk.compare(0, rec.size(), rec) != 0) {
+        chunk.clear();
+        for (uint64_t i = 0; i < m; ++i) chunk.append(rec);
+    }
+    for (uint64_t k = copies / m; k--;) h.update(chunk.data(), chunk.size());
+    if (copies % m) h.update(chunk.data(), size_t(copies % m) * rec.size());
+}
+
+// The smallest of stored, zlib and columns + zlib (codecs 0, 1 and 4) for
+// these records.
+void packRecords(const std::string& raw, uint32_t rows, unsigned& codec, std::string& payload) {
+    codec = 0;
+    payload = raw;
     std::string z;
-    if (zlibPack(b.raw, z, 6) && z.size() < b.payload.size()) {
-        b.codec = 1;
-        b.payload = std::move(z);
+    if (zlibPack(raw, z, 6) && z.size() < payload.size()) {
+        codec = 1;
+        payload = std::move(z);
     }
     Columns cols;
-    bool ok = true;
-    for (uint32_t i = 0; i < b.rows && ok; ++i) {
-        const uint32_t at = b.noteAt[i];
-        uint32_t len = 0;
-        std::memcpy(&len, b.raw.data() + at - 4, 4);  // little-endian hosts (every one the game runs on)
-        ok = cols.add(b.sections[i], std::string_view(b.raw.data() + at, len));
+    size_t at = 0;
+    for (uint32_t i = 0; i < rows; ++i) {
+        uint32_t section = 0, len = 0;
+        std::memcpy(&section, raw.data() + at, 4);
+        std::memcpy(&len, raw.data() + at + 4, 4);
+        if (!cols.add(section, std::string_view(raw.data() + at + 8, len))) return;
+        at += 8 + size_t(len);
     }
-    if (!ok) return;
     const std::string t = cols.finish();
     if (t.size() < 24 || t.size() > (8u << 20)) return;
     std::string zc;
     if (!zlibPack(t, zc, 9)) return;
-    if (zc.size() + 4 < b.payload.size()) {
-        b.codec = 4;
-        b.payload.clear();
-        put32(b.payload, uint32_t(t.size()));
-        b.payload += zc;
+    if (zc.size() + 4 < payload.size()) {
+        codec = 4;
+        payload.clear();
+        put32(payload, uint32_t(t.size()));
+        payload += zc;
     }
 }
 
-// The file: blocks packed on every core, written in order.
+// Codec 35, GHX's record dictionary (issue #124): each different record
+// once (its section and its JSON), then which of them each row is, w bits
+// a row (w from 1: one record is a bit a row, all 0), deflated - a block of
+// one note repeated is a few dozen bytes. Empty: too big for a block.
+std::string dictionaryPayload(const Block& b, uint32_t rows, bool leadOnly) {
+    std::string body;
+    put32(body, rows);
+    put32(body, 0);  // the different records, below
+    std::unordered_map<std::string_view, uint32_t> ids;
+    std::vector<uint32_t> idOf(leadOnly ? 1 : b.runs());
+    for (size_t i = 0; i < idOf.size(); ++i) {
+        const std::string_view r = b.rec(i);
+        const auto [it, fresh] = ids.emplace(r, uint32_t(ids.size()));
+        idOf[i] = it->second;
+        if (!fresh) continue;
+        put32(body, uint32_t(r.size() - 4));  // its section, then its JSON
+        body.append(r.substr(0, 4));
+        body.append(r.substr(8));
+    }
+    const uint32_t distinct = uint32_t(ids.size());
+    std::memcpy(body.data() + 4, &distinct, 4);
+    unsigned w = 1;
+    while ((uint64_t(1) << w) < distinct) ++w;
+    const size_t at = body.size();
+    body.resize(at + size_t((uint64_t(rows) * w + 7) / 8), '\0');
+    if (body.size() > (8u << 20)) return {};
+    if (distinct > 1) {
+        uint64_t bit = 0;
+        for (size_t i = 0; i < idOf.size(); ++i) {
+            const uint32_t id = idOf[i], n = b.copies[i];
+            if (id == 0) {
+                bit += uint64_t(n) * w;
+                continue;
+            }
+            for (uint32_t c = 0; c < n; ++c, bit += w)
+                for (uint64_t v = uint64_t(id) << (bit & 7), p = at + bit / 8; v; v >>= 8, ++p) body[size_t(p)] |= char(v & 0xFF);
+        }
+    }
+    std::string out(1, '\0');  // mode 0: each record's section in it
+    std::string z;
+    const bool deflated = zlibPack(body, z, 9) && z.size() < body.size();
+    out += char(deflated ? 1 : 0);
+    put32(out, uint32_t(body.size()));
+    out += deflated ? z : body;
+    return out;
+}
+
+std::string frameOf(unsigned codec, uint32_t rows, uint64_t raw, const std::array<uint8_t, 32>& sha, const std::string& payload) {
+    std::string f = "BLK1";
+    f += char(codec);
+    f.append(3, '\0');
+    put32(f, rows);
+    put32(f, uint32_t(raw));
+    put32(f, uint32_t(payload.size()));
+    f.append(reinterpret_cast<const char*>(sha.data()), 32);
+    f += payload;
+    return f;
+}
+
+// A block's frames. Records that repeat (a long run, or runs of few
+// different records) as codec 35, hashed copy by copy without being laid
+// out; notes listed apart as before: the smallest of codecs 0, 1 and 4.
+void packBlock(Block& b) {
+    std::string chunk;
+    if (b.runs() * 2 <= b.rows || b.lead) {
+        Sha256 h;
+        if (b.lead) {  // one pass for both: the lead's hash on the way
+            hashCopies(h, b.rec(0), b.lead, chunk);
+            Sha256 lh = h;
+            const auto leadSha = lh.finish();
+            const uint64_t leadRaw = uint64_t(b.lead) * b.rec(0).size();
+            std::string p = dictionaryPayload(b, b.lead, true);
+            if (p.empty() || leadRaw <= p.size()) {
+                p.clear();
+                for (uint32_t i = 0; i < b.lead; ++i) p.append(b.rec(0));
+                b.leadFrame = frameOf(0, b.lead, leadRaw, leadSha, p);
+            } else {
+                b.leadFrame = frameOf(35, b.lead, leadRaw, leadSha, p);
+            }
+            hashCopies(h, b.rec(0), uint64_t(b.rows) - b.lead, chunk);
+        } else {
+            for (size_t i = 0; i < b.runs(); ++i) hashCopies(h, b.rec(i), b.copies[i], chunk);
+        }
+        const auto sha = h.finish();
+        std::string p = dictionaryPayload(b, b.rows, false);
+        if (!p.empty() && p.size() < b.raw) {
+            b.frame = frameOf(35, b.rows, b.raw, sha, p);
+            return;
+        }
+    }
+    std::string raw;
+    raw.reserve(size_t(b.raw));
+    for (size_t i = 0; i < b.runs(); ++i)
+        for (uint32_t c = 0; c < b.copies[i]; ++c) raw.append(b.rec(i));
+    Sha256 h;
+    h.update(raw.data(), raw.size());
+    unsigned codec = 0;
+    std::string payload;
+    packRecords(raw, b.rows, codec, payload);
+    b.frame = frameOf(codec, b.rows, b.raw, h.finish(), payload);
+}
+
+// Revision 3's paged directory (issue #124: more blocks than revision 1's
+// manifest holds): the blocks' offsets 4096 a page - "PGD1", then each
+// one's distance from the one before (LEB128), deflated when smaller - each
+// page found by a 56-byte entry: where it is, its first block, its sizes and
+// its SHA-256.
+class Pages {
+public:
+    static constexpr uint64_t kRows = 4096;
+    // `times` blocks of `size` bytes from `at` on.
+    void add(uint64_t at, uint64_t times, uint64_t size) {
+        while (times) {
+            if (rows_ == 0 && times >= kRows) {  // whole pages of one gap: one page body for them all
+                const uint32_t body = sameGap(size);
+                for (uint64_t k = times / kRows; k--; at += kRows * size, times -= kRows) pages_.push_back({at, body});
+                continue;
+            }
+            if (rows_ == 0) {
+                first_ = last_ = at;
+                raw_.assign("PGD1", 4);
+            } else {
+                putVar(raw_, at - last_);
+                last_ = at;
+            }
+            at += size;
+            --times;
+            if (++rows_ == kRows) close();
+        }
+    }
+    void finish() {
+        if (rows_) close();
+    }
+    struct Page {
+        uint64_t first;
+        uint32_t body;
+    };
+    const std::vector<Page>& pages() const { return pages_; }
+    const std::string& stored(uint32_t body) const { return bodies_[body].stored; }
+    uint32_t rawSize(uint32_t body) const { return bodies_[body].raw; }
+    const std::array<uint8_t, 32>& sha(uint32_t body) const { return bodies_[body].sha; }
+
+private:
+    struct Body {
+        std::string stored;
+        uint32_t raw;
+        std::array<uint8_t, 32> sha;
+    };
+    uint32_t pack(const std::string& raw) {
+        Body b;
+        std::string z;
+        b.stored = zlibPack(raw, z, 9) && z.size() < raw.size() ? std::move(z) : raw;
+        b.raw = uint32_t(raw.size());
+        Sha256 h;
+        h.update(b.stored.data(), b.stored.size());
+        b.sha = h.finish();
+        bodies_.push_back(std::move(b));
+        return uint32_t(bodies_.size() - 1);
+    }
+    void close() {
+        pages_.push_back({first_, pack(raw_)});
+        rows_ = 0;
+    }
+    uint32_t sameGap(uint64_t size) {
+        const auto it = same_.find(size);
+        if (it != same_.end()) return it->second;
+        std::string raw("PGD1", 4);
+        for (uint64_t i = 1; i < kRows; ++i) putVar(raw, size);
+        return same_[size] = pack(raw);
+    }
+    std::vector<Page> pages_;
+    std::vector<Body> bodies_;
+    std::unordered_map<uint64_t, uint32_t> same_;
+    uint64_t first_ = 0, last_ = 0;
+    uint64_t rows_ = 0;
+    std::string raw_;
+};
+
+// The file: blocks packed on every core, written in order. Revision 1 (a
+// manifest listing every block) up to a billion notes; past that (issue
+// #124), revision 3, its blocks found through the paged directory.
 class GhxFile {
 public:
-    explicit GhxFile(FILE* f) : f_(f) { write(std::string("GHX1\x01\0\0\0", 8)); }
+    GhxFile(FILE* f, bool paged, size_t blockTarget) : f_(f), paged_(paged), target_(blockTarget) {
+        write(std::string(paged ? "GHX1\x03\0\0\0" : "GHX1\x01\0\0\0", 8));
+    }
     void note(uint32_t section, const std::string& json, uint64_t copies) {
         if (json.size() > kMaxNoteJson) throw std::runtime_error("a note of more than 1 MiB");
         if (section < lastSection_) throw std::runtime_error("sections out of order");
         lastSection_ = section;
-        for (uint64_t c = 0; c < copies; ++c) {
-            if (cur_.rows && cur_.raw.size() + 8 + json.size() > kBlockTarget) next();
-            put32(cur_.raw, section);
-            put32(cur_.raw, uint32_t(json.size()));
-            cur_.sections.push_back(section);
-            cur_.noteAt.push_back(uint32_t(cur_.raw.size()));
-            cur_.raw += json;
-            ++cur_.rows;
-            ++notes_;
+        if (copies == 0) return;
+        if (UINT64_MAX - notes_ < copies) throw std::runtime_error("more than 2^64 notes");
+        notes_ += copies;
+        std::string rec;
+        put32(rec, section);
+        put32(rec, uint32_t(json.size()));
+        rec += json;
+        const uint64_t per = std::max<uint64_t>(1, target_ / rec.size());  // records a full block holds
+        if (copies >= per) {  // a long run: full blocks of it alone
+            if (cur_.rows) next();
+            Block b;
+            b.recs = std::move(rec);
+            b.recAt.push_back(0);
+            b.copies.push_back(uint32_t(per));
+            b.rows = uint32_t(per);
+            b.raw = per * b.recs.size();
+            b.repeat = copies / per;
+            b.lead = uint32_t(copies % per);
+            pending_.push_back(std::move(b));
+            if (pending_.size() >= batch()) drain();
+            return;
+        }
+        while (copies) {
+            uint64_t room = (target_ - std::min<uint64_t>(target_, cur_.raw)) / rec.size();
+            if (!cur_.rows) room = std::max<uint64_t>(room, 1);
+            if (room == 0) {
+                next();
+                continue;
+            }
+            const uint32_t k = uint32_t(std::min(copies, room));
+            if (cur_.runs() && cur_.rec(cur_.runs() - 1) == std::string_view(rec)) {
+                cur_.copies.back() += k;
+            } else {
+                cur_.recAt.push_back(uint32_t(cur_.recs.size()));
+                cur_.recs += rec;
+                cur_.copies.push_back(k);
+            }
+            cur_.rows += k;
+            cur_.raw += uint64_t(k) * rec.size();
+            copies -= k;
         }
     }
     void finish(const std::string& chart) {
         if (cur_.rows) next();
         drain();
+        if (paged_) return finishPaged(chart);
         std::string m = "{\"chart\":" + chart + ",\"blocks\":[";
         for (size_t i = 0; i < offsets_.size(); ++i) {
             if (i) m += ',';
             m += std::to_string(offsets_[i]);
         }
         m += "],\"notes\":" + std::to_string(notes_) + "}";
+        if (m.size() > (64u << 20)) throw std::runtime_error("more blocks than a manifest lists");
         // GHXZ (the manifest deflated) when it is smaller.
         const char* tag = "GHXE";
         std::string stored = m, z;
-        if (m.size() <= (64u << 20) && zlibPack(m, z, 9) && z.size() + 4 < m.size()) {
+        if (zlibPack(m, z, 9) && z.size() + 4 < m.size()) {
             stored.clear();
             put32(stored, uint32_t(m.size()));
             stored += z;
             tag = "GHXZ";
         }
-        const uint64_t at = pos_;
-        write(stored);
-        Sha256 h;
-        h.update(stored.data(), stored.size());
-        const auto sha = h.finish();
-        std::string foot(tag, 4);
-        put64(foot, at);
-        put64(foot, stored.size());
-        foot.append(reinterpret_cast<const char*>(sha.data()), 32);
-        write(foot);
+        footer(tag, stored);
     }
     uint64_t notes() const { return notes_; }
-    uint64_t blocks() const { return offsets_.size(); }
+    uint64_t blocks() const { return blocks_; }
     uint64_t bytes() const { return pos_; }
 
 private:
@@ -567,16 +834,14 @@ private:
     }
     void drain() {
         if (pending_.empty()) return;
-        // Identical blocks (a run of the same notes) are packed once.
-        std::vector<int> same(pending_.size(), -1);
-        for (size_t i = 0; i < pending_.size(); ++i) {
-            if (i && pending_[i].raw == pending_[i - 1].raw) same[i] = same[i - 1] >= 0 ? same[i - 1] : int(i - 1);
-            else if (!lastRaw_.empty() && pending_[i].raw == lastRaw_) same[i] = -2;
-        }
+        // A block of the same records as the one before it is packed once.
+        std::vector<char> same(pending_.size(), 0);
+        for (size_t i = 0; i < pending_.size(); ++i)
+            same[i] = i ? pending_[i].sameRecords(pending_[i - 1]) : (haveLast_ && pending_[i].sameRecords(last_));
         std::atomic<size_t> nextJob{0};
         auto work = [&] {
             for (size_t i; (i = nextJob++) < pending_.size();)
-                if (same[i] == -1) packBlock(pending_[i]);
+                if (!same[i]) packBlock(pending_[i]);
         };
         const unsigned hw = std::thread::hardware_concurrency();
         const size_t workers = std::min<size_t>(pending_.size(), std::clamp(hw ? hw : 2u, 1u, 16u));
@@ -586,41 +851,425 @@ private:
         for (auto& t : pool) t.join();
         for (size_t i = 0; i < pending_.size(); ++i) {
             Block& b = pending_[i];
-            if (same[i] >= 0) {
-                const Block& s = pending_[size_t(same[i])];
-                b.codec = s.codec, b.payload = s.payload, b.sha = s.sha;
-            } else if (same[i] == -2) {
-                b.codec = last_.codec, b.payload = last_.payload, b.sha = last_.sha;
-            }
-            offsets_.push_back(pos_);
-            std::string head = "BLK1";
-            head += char(b.codec);
-            head.append(3, '\0');
-            put32(head, b.rows);
-            put32(head, uint32_t(b.raw.size()));
-            put32(head, uint32_t(b.payload.size()));
-            head.append(reinterpret_cast<const char*>(b.sha.data()), 32);
-            write(head);
-            write(b.payload);
+            if (same[i]) b.frame = i ? pending_[i - 1].frame : last_.frame;
+            if (b.lead) emit(b.leadFrame, 1, b.lead);
+            emit(b.frame, b.repeat, b.rows);
         }
-        Block& tail = pending_.back();
-        lastRaw_ = std::move(tail.raw);
-        last_.codec = tail.codec, last_.payload = std::move(tail.payload), last_.sha = tail.sha;
+        last_ = std::move(pending_.back());
+        haveLast_ = true;
         pending_.clear();
     }
-    void write(const std::string& s) {
+    // `times` copies of a frame (of `rows` notes) in a row.
+    void emit(const std::string& frame, uint64_t times, uint64_t rows) {
+        if (times == 0) return;
+        if (paged_) pages_.add(pos_, times, frame.size());
+        else
+            for (uint64_t t = 0; t < times; ++t) offsets_.push_back(pos_ + t * frame.size());
+        blocks_ += times;
+        if (times == 1) {
+            write(frame);
+            return reportWritten(rows);
+        }
+        const uint64_t per = std::max<uint64_t>(1, (1u << 20) / frame.size());
+        std::string run;
+        for (uint64_t i = std::min(times, per); i--;) run += frame;
+        for (uint64_t left = times; left;) {
+            const uint64_t k = std::min(left, per);
+            write(std::string_view(run.data(), size_t(k * frame.size())));
+            left -= k;
+            reportWritten(k * rows);
+        }
+    }
+    void finishPaged(const std::string& chart) {
+        pages_.finish();
+        const uint64_t blockEnd = pos_;
+        for (const auto& p : pages_.pages()) write(pages_.stored(p.body));
+        const uint64_t directory = pos_;
+        Sha256 dh;
+        std::string entries;
+        uint64_t at = blockEnd;
+        for (const auto& p : pages_.pages()) {
+            const std::string& s = pages_.stored(p.body);
+            std::string e;
+            put64(e, at);
+            put64(e, p.first);
+            put32(e, uint32_t(s.size()));
+            put32(e, pages_.rawSize(p.body));
+            e.append(reinterpret_cast<const char*>(pages_.sha(p.body).data()), 32);
+            dh.update(e.data(), e.size());
+            entries += e;
+            at += s.size();
+            if (entries.size() >= (1u << 20)) {
+                write(entries);
+                entries.clear();
+            }
+        }
+        write(entries);
+        const std::string root = "{\"chart\":" + chart + ",\"notes\":" + std::to_string(notes_) + ",\"blocks\":" +
+                                 std::to_string(blocks_) + ",\"page_rows\":" + std::to_string(Pages::kRows) +
+                                 ",\"block_end\":" + std::to_string(blockEnd) + ",\"directory\":" + std::to_string(directory) +
+                                 ",\"directory_sha256\":\"" + dh.finishHex() + "\",\"indexed\":false}";
+        if (root.size() > (64u << 20)) throw std::runtime_error("a chart too big for a .ghx's root");
+        // Its envelope: 0 and the root as it is, or 1 and the root deflated when smaller.
+        std::string env, z;
+        const bool deflated = zlibPack(root, z, 9) && z.size() < root.size();
+        env += char(deflated ? 1 : 0);
+        put64(env, root.size());
+        env += deflated ? z : root;
+        footer("GHP3", env);
+    }
+    // The manifest (or root) and the 52-byte footer: tag, where it is, its size, its SHA-256.
+    void footer(const char* tag, const std::string& stored) {
+        const uint64_t at = pos_;
+        write(stored);
+        Sha256 h;
+        h.update(stored.data(), stored.size());
+        const auto sha = h.finish();
+        std::string foot(tag, 4);
+        put64(foot, at);
+        put64(foot, stored.size());
+        foot.append(reinterpret_cast<const char*>(sha.data()), 32);
+        write(foot);
+    }
+    void write(std::string_view s) {
         if (!s.empty() && std::fwrite(s.data(), 1, s.size(), f_) != s.size()) throw std::runtime_error("cannot write");
         pos_ += s.size();
     }
     FILE* f_;
-    uint64_t pos_ = 0, notes_ = 0;
+    bool paged_;
+    size_t target_;
+    uint64_t pos_ = 0, notes_ = 0, blocks_ = 0;
     uint32_t lastSection_ = 0;
     std::vector<uint64_t> offsets_;
+    Pages pages_;
     Block cur_;
     std::vector<Block> pending_;
-    std::string lastRaw_;
     Block last_;
+    bool haveLast_ = false;
 };
+
+// A .ghx listing more notes than a billion (issue #124), read run by run:
+// every block checked as GHX's reader checks it - its frame, its records,
+// its SHA-256 - but a block the same, byte for byte, as the one before it is
+// that block again (no need to undo it), a block of codec 35 is checked
+// without laying its records out (each different record checked once, each
+// copy hashed), and the rest are undone and checked on every core. What
+// comes out is each run of one record, however long: the notes it lists, as
+// one note counting all of them.
+class ListedReader {
+public:
+    using Sink = std::function<void(uint32_t section, std::string_view note, uint64_t copies)>;
+    ListedReader(ghx::Reader& r, const std::string& path) : r_(r), path_(path) {}
+    void read(const Sink& sink) {
+        r_.validate_sections();
+        const uint64_t blocks = r_.blocks(), end = r_.block_end();
+        // (Revisions 1 to 3, unindexed: GHX's own reader checks the rest.)
+        const bool own = r_.revision() <= 3 && !r_.indexed();
+        FILE* f = openFile(path_, "rb");
+        if (!f) throw std::runtime_error("cannot open it");
+        std::unique_ptr<FILE, int (*)(FILE*)> hold(f, &std::fclose);
+        std::vector<char> buf(8u << 20);
+        std::setvbuf(f, buf.data(), _IOFBF, buf.size());
+        uint64_t pos = 8;
+        if (!seekTo(f, pos)) throw std::runtime_error("cannot read it");
+        std::string frame, prev;
+        for (uint64_t i = 0; i < blocks; ++i) {
+            const uint64_t start = r_.block_start(size_t(i));
+            const uint64_t stop = i + 1 < blocks ? r_.block_start(size_t(i + 1)) : end;
+            if (start != pos || stop <= start || stop - start > ghx::max_block + 52)
+                throw std::runtime_error("blocks that do not follow one another");
+            if (!own) {
+                flush(sink);
+                std::vector<Run> runs;
+                r_.visit_block(size_t(i), [&](const ghx::NoteRecord& rec) { addRun(runs, rec.section, rec.json, 1); },
+                               UINT64_MAX);
+                if (!seekTo(f, stop)) throw std::runtime_error("cannot read it");
+                pos = stop;
+                for (const Run& run : runs) give(sink, run.section, run.note, run.copies);
+                continue;
+            }
+            frame.resize(size_t(stop - start));
+            if (std::fread(frame.data(), 1, frame.size(), f) != frame.size()) throw std::runtime_error("cut short");
+            pos = stop;
+            if (i && frame == prev) {  // the block before, again
+                ++items_.back().times;
+                continue;
+            }
+            // A codec 35 block after one of the same record but fewer copies
+            // (a long run's lead, then its full blocks): hashed in one pass.
+            const bool chain = !jobs_.empty() && jobs_.back().frames.size() == 1 && items_.back().job == jobs_.size() - 1 &&
+                               codecOf(frame) == 35 && codecOf(jobs_.back().frames[0]) == 35 &&
+                               rowsOf(jobs_.back().frames[0]) < rowsOf(frame);
+            if (chain) {
+                jobs_.back().frames.push_back(frame);
+                jobs_.back().runs.emplace_back();
+            } else {
+                jobs_.emplace_back();
+                jobs_.back().frames.push_back(frame);
+                jobs_.back().runs.emplace_back();
+            }
+            items_.push_back({uint32_t(jobs_.size() - 1), uint32_t(jobs_.back().frames.size() - 1), 1});
+            work_ += rawOf(frame);
+            prev.swap(frame);
+            if (jobs_.size() >= 512 || work_ >= (512u << 20)) flush(sink);
+        }
+        flush(sink);
+        if (pos != end) throw std::runtime_error("blocks that do not reach their end");
+        if (count_ != r_.declared_notes()) throw std::runtime_error("not the notes it says it has");
+        if (started_) sink(section_, note_, copies_);
+    }
+
+private:
+    struct Run {
+        uint32_t section;
+        std::string note;
+        uint64_t copies;
+    };
+    struct Job {
+        std::vector<std::string> frames;
+        std::vector<std::vector<Run>> runs;  // each frame's
+        std::string err;
+    };
+    struct Item {
+        uint32_t job, frame;  // job kLast: the last frame of the batch before
+        uint64_t times;
+    };
+    static constexpr uint32_t kLast = UINT32_MAX;
+
+    static bool seekTo(FILE* f, uint64_t at) {
+#if defined(_WIN32)
+        return _fseeki64(f, int64_t(at), SEEK_SET) == 0;
+#else
+        return fseeko(f, off_t(at), SEEK_SET) == 0;
+#endif
+    }
+    static uint32_t le32(const char* p) {
+        uint32_t v;
+        std::memcpy(&v, p, 4);  // little-endian hosts (every one the game runs on)
+        return v;
+    }
+    static unsigned codecOf(const std::string& f) { return f.size() >= 52 ? unsigned(uint8_t(f[4])) : 256u; }
+    static uint32_t rowsOf(const std::string& f) { return f.size() >= 52 ? le32(f.data() + 8) : 0; }
+    static uint32_t rawOf(const std::string& f) { return f.size() >= 52 ? le32(f.data() + 12) : 0; }
+
+    static void addRun(std::vector<Run>& runs, uint32_t section, std::string_view note, uint64_t copies) {
+        if (!runs.empty() && runs.back().section == section && runs.back().note == note) runs.back().copies += copies;
+        else runs.push_back({section, std::string(note), copies});
+    }
+
+    // One frame of revisions 1 to 3, checked as GHX's reader checks it.
+    struct Chain {
+        std::string rec;
+        uint64_t fed = 0;
+        Sha256 h;
+    };
+    static void check(bool ok, const char* what) {
+        if (!ok) throw std::runtime_error(what);
+    }
+    static void frameRuns(const std::string& f, std::vector<Run>& runs, Chain& chain) {
+        check(f.size() > 52 && f.compare(0, 4, "BLK1") == 0 && f[5] == 0 && f[6] == 0 && f[7] == 0, "invalid block header");
+        const unsigned codec = uint8_t(f[4]);
+        const uint32_t rows = le32(f.data() + 8), raw = le32(f.data() + 12), stored = le32(f.data() + 16);
+        check(stored == f.size() - 52 && raw > 0 && raw <= ghx::max_block && stored <= ghx::max_block && rows > 0 &&
+                  rows <= raw / 8,
+              "invalid block sizes");
+        const std::string_view sha(f.data() + 20, 32), payload(f.data() + 52, stored);
+        if (codec == 35) return dictionaryRuns(payload, rows, raw, sha, runs, chain);
+        const std::string data = ghx::decode_block(codec, payload, raw);
+        Sha256 h;
+        h.update(data.data(), data.size());
+        check(std::memcmp(h.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        size_t at = 0;
+        uint32_t found = 0;
+        std::string_view last;
+        while (at < data.size()) {
+            check(data.size() - at >= 8, "truncated note record");
+            const uint32_t section = le32(data.data() + at), n = le32(data.data() + at + 4);
+            at += 8;
+            check(n > 0 && n <= ghx::max_note && n <= data.size() - at && ++found <= rows, "invalid note record");
+            const std::string_view note(data.data() + at, n);
+            at += n;
+            if (note != last) ghx::validate_note_json(note);
+            last = note;
+            addRun(runs, section, note, 1);
+        }
+        check(found == rows, "actual block count differs from declaration");
+    }
+    // Codec 35 (ghx's record_dictionary, the same checks), its rows as runs.
+    static void dictionaryRuns(std::string_view data, uint32_t rows, uint32_t expected, std::string_view sha,
+                               std::vector<Run>& runs, Chain& chain) {
+        check(data.size() > 6, "invalid record dictionary header");
+        const unsigned mode = uint8_t(data[0]), codec = uint8_t(data[1]);
+        const uint32_t n = le32(data.data() + 2);
+        check(mode <= 1 && (codec == 0 || codec == 1 || codec == 21) && n >= 8 && n <= ghx::max_block,
+              "invalid record dictionary header");
+        const std::string stored = codec == 21 ? std::string(1, '\0') + std::string(data.substr(6)) : std::string(data.substr(6));
+        const std::string body = ghx::decode_block(codec, stored, n);
+        size_t at = 0;
+        auto take = [&](size_t k) {
+            check(k <= body.size() - at, "truncated record dictionary");
+            const std::string_view v(body.data() + at, k);
+            at += k;
+            return v;
+        };
+        const uint32_t count = le32(take(4).data()), distinct = le32(take(4).data());
+        check(distinct > 0 && distinct <= count && count <= expected / 9 && count == rows, "invalid dictionary counters");
+        std::vector<std::string_view> keys(distinct);
+        std::unordered_set<std::string_view> unique;
+        const uint32_t prefix = mode == 0 ? 4 : 0;
+        for (auto& k : keys) {
+            const uint32_t len = le32(take(4).data());
+            check(len > prefix && len <= ghx::max_note + prefix, "invalid dictionary entry length");
+            k = take(len);
+            check(unique.insert(k).second, "duplicate dictionary entry");
+        }
+        const std::string_view sections = mode == 1 ? take(size_t(count) * 4) : std::string_view();
+        unsigned w = 1;
+        while ((uint64_t(1) << w) < distinct) ++w;
+        const std::string_view ids = take(size_t((uint64_t(count) * w + 7) / 8));
+        check(at == body.size(), "trailing dictionary bytes");
+        // The rows, each a record of its key: runs of the same key (and section).
+        std::vector<std::pair<uint32_t, uint32_t>> idRuns;  // (row, id) where a run starts
+        uint64_t acc = 0, out = 0;
+        unsigned used = 0;
+        size_t byte = 0;
+        uint32_t next = 0;
+        if (distinct == 1 && mode == 0) {  // one record: every bit 0
+            check(std::all_of(ids.begin(), ids.end(), [](char c) { return c == 0; }), "invalid dictionary identifier");
+            idRuns.push_back({0, 0});
+            next = 1;
+            const uint64_t note = keys[0].size() - prefix;
+            check(note <= expected && uint64_t(count) * (8 + note) == expected, "dictionary output limit");
+            out = expected;
+        } else {
+            for (uint32_t i = 0; i < count; ++i) {
+                while (used < w) {
+                    acc |= uint64_t(uint8_t(ids[byte++])) << used;
+                    used += 8;
+                }
+                const uint32_t id = uint32_t(acc & ((uint64_t(1) << w) - 1));
+                acc >>= w;
+                used -= w;
+                check(id < distinct && id <= next, "invalid dictionary identifier");
+                if (id == next) ++next;
+                const bool newRun = idRuns.empty() || idRuns.back().second != id ||
+                                    (mode == 1 && sections.compare(4 * size_t(i), 4, sections, 4 * size_t(i - 1), 4) != 0);
+                if (newRun) idRuns.push_back({i, id});
+                const uint64_t note = keys[id].size() - prefix;
+                check(out <= expected && 8 + note <= expected - out, "dictionary output limit");
+                out += 8 + note;
+            }
+            check(acc == 0 && byte == ids.size(), "dictionary extent, padding or usage mismatch");
+        }
+        check(next == distinct && out == expected, "dictionary extent, padding or usage mismatch");
+        // Each key's record once (its shape checked), each copy hashed.
+        std::vector<char> checked(distinct, 0);
+        Sha256 own;
+        const bool one = distinct == 1 && mode == 0;
+        std::string rec, chunk;
+        for (size_t r = 0; r < idRuns.size(); ++r) {
+            const uint32_t id = idRuns[r].second;
+            const uint32_t copies = (r + 1 < idRuns.size() ? idRuns[r + 1].first : count) - idRuns[r].first;
+            const std::string_view key = keys[id];
+            const std::string_view sec = mode == 0 ? key.substr(0, 4) : sections.substr(4 * size_t(idRuns[r].first), 4);
+            const std::string_view note = mode == 0 ? key.substr(4) : key;
+            if (!checked[id]) {
+                ghx::validate_note_json(note);
+                checked[id] = 1;
+            }
+            rec.assign(sec);
+            put32(rec, uint32_t(note.size()));
+            rec.append(note);
+            if (one) {  // a long run: on from the lead's hash when it is the same record
+                if (chain.rec != rec || chain.fed > copies) {
+                    chain.rec = rec;
+                    chain.fed = 0;
+                    chain.h = Sha256();
+                }
+                hashCopies(chain.h, rec, copies - chain.fed, chunk);
+                chain.fed = copies;
+                Sha256 done = chain.h;
+                check(std::memcmp(done.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+            } else {
+                hashCopies(own, rec, copies, chunk);
+            }
+            addRun(runs, le32(sec.data()), note, copies);
+        }
+        if (!one) check(std::memcmp(own.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+    }
+
+    // The batch's frames checked on every core, then their runs given in order.
+    void flush(const Sink& sink) {
+        if (items_.empty()) return;
+        std::atomic<size_t> nextJob{0};
+        auto work = [&] {
+            for (size_t j; (j = nextJob++) < jobs_.size();) {
+                Job& job = jobs_[j];
+                try {
+                    Chain chain;
+                    for (size_t k = 0; k < job.frames.size(); ++k) frameRuns(job.frames[k], job.runs[k], chain);
+                } catch (const std::exception& e) {
+                    job.err = e.what();
+                }
+            }
+        };
+        const unsigned hw = std::thread::hardware_concurrency();
+        const size_t workers = std::min<size_t>(jobs_.size(), std::clamp(hw ? hw : 2u, 1u, 8u));
+        std::vector<std::thread> pool;
+        for (size_t w = 1; w < workers; ++w) pool.emplace_back(work);
+        work();
+        for (auto& t : pool) t.join();
+        for (const Job& job : jobs_)
+            if (!job.err.empty()) throw std::runtime_error(job.err);
+        for (const Item& it : items_) {
+            const std::vector<Run>& runs = it.job == kLast ? last_ : jobs_[it.job].runs[it.frame];
+            if (runs.size() == 1) {  // one record: all its copies at once
+                const Run& run = runs[0];
+                check(it.times <= UINT64_MAX / run.copies, "more than 2^64 notes");
+                give(sink, run.section, run.note, run.copies * it.times);
+                continue;
+            }
+            for (uint64_t t = 0; t < it.times; ++t)
+                for (const Run& run : runs) give(sink, run.section, run.note, run.copies);
+        }
+        const Item& tail = items_.back();
+        if (tail.job != kLast) last_ = std::move(jobs_[tail.job].runs[tail.frame]);
+        jobs_.clear();
+        items_.clear();
+        items_.push_back({kLast, 0, 0});  // the next batch's repeats of its last frame
+        work_ = 0;
+    }
+    // A run on to the sink, joined to the one before when it is the same record.
+    void give(const Sink& sink, uint32_t section, std::string_view note, uint64_t copies) {
+        if (copies == 0) return;
+        check(copies <= r_.declared_notes() - std::min(count_, r_.declared_notes()), "more notes than it says it has");
+        count_ += copies;
+        check(section < r_.sections() && r_.section_has_notes(section) && (!started_ || section >= section_),
+              "invalid note record");
+        if (started_ && section == section_ && note == note_) {
+            copies_ += copies;
+            return;
+        }
+        if (started_) sink(section_, note_, copies_);
+        started_ = true;
+        section_ = section;
+        note_.assign(note);
+        copies_ = copies;
+    }
+
+    ghx::Reader& r_;
+    std::string path_;
+    std::vector<Job> jobs_;
+    std::vector<Item> items_;
+    std::vector<Run> last_;
+    uint64_t work_ = 0, count_ = 0;
+    bool started_ = false;
+    uint32_t section_ = 0;
+    std::string note_;
+    uint64_t copies_ = 0;
+};
+
+void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink) { ListedReader(r, path).read(sink); }
 
 // One record: [time, noteData, sustain, "type" | true]. A stacked note can
 // be both: its first note's `true` and a later one's type (reading keeps
@@ -697,8 +1346,76 @@ bool legacyEvent(const json::Document& d, const json::Value& v, std::string& out
     return true;
 }
 
+// What a chart past a billion notes is written as (issue #124): refused,
+// each note once, or every note listed.
+enum class Past { Refuse, EachOnce, ListAll };
+
+// About how many bytes a .ghx listing every note of sn takes with blocks of
+// `target` bytes: each block of a long run a frame of a hundred bytes or so
+// (most of them the same), the other notes about a third of their records.
+double listedBytes(const StreamedNotes& sn, size_t target) {
+    // A long run: its frames, each the record once and its ids in bits. The
+    // notes of shorter runs share blocks: each record about a third of its
+    // bytes (packed), each of its copies a few bits (codec 35's ids, packed).
+    double bytes = 4096, frames = 0, mixedRecs = 0, mixedCopies = 0, mixedRaw = 0;
+    for (size_t i = 0; i < sn.notes.size(); ++i) {
+        const uint64_t c = sn.countAt(i).sat64();
+        const double rec = 8.0 + double(noteJson(sn.notes[i], sn).size());
+        const uint64_t per = std::max<uint64_t>(1, uint64_t(double(target) / rec));
+        if (c >= per) {
+            const double f = double(c / per) + (c % per ? 1 : 0);
+            frames += f;
+            bytes += f * (94 + rec + double(per) / 8000);
+        } else {
+            mixedRecs += rec;
+            mixedCopies += double(c);
+            mixedRaw += double(c) * rec;
+        }
+    }
+    return bytes + mixedRecs / 3 + mixedCopies / 20 + (mixedRaw / double(target) + 1) * 52 + frames * 2.06;
+}
+
+std::string sizeText(double bytes) {
+    const char* units[] = {"bytes", "KB", "MB", "GB", "TB", "PB", "EB"};
+    int u = 0;
+    while (bytes >= 1000 && u < 6) {
+        bytes /= 1000;
+        ++u;
+    }
+    char b[48];
+    std::snprintf(b, sizeof b, u ? "%.1f %s" : "%.0f %s", bytes, units[u]);
+    return b;
+}
+
+// Past a billion, every note listed (issue #124): blocks of 1 MiB - or
+// 8 MiB when that would pass 16 GB - when there are fewer than 2^64 notes
+// and the disk holds them (with 1 GiB to spare). False: the .ghc instead,
+// whyGhc saying why (without the count, which err has too).
+bool planListed(const std::string& path, const StreamedNotes& sn, const Count& total, size_t& target, double& need,
+                std::string& whyGhc, std::string& err) {
+    target = kBlockTarget;
+    need = 0;
+    if (!total.fits64()) {
+        whyGhc = "a .ghx lists every note, 2^64 - 1 at most";
+        err = "this chart counts " + total.shown(30) + " notes: " + whyGhc;
+        return false;
+    }
+    need = listedBytes(sn, target);
+    if (need > 16e9) need = listedBytes(sn, target = 8u << 20);
+    std::error_code sec;
+    const fs::path dir = u8path(path).parent_path();
+    const fs::space_info sp = fs::space(dir.empty() ? fs::path(".") : dir, sec);
+    if (!sec && need + double(1u << 30) > double(sp.available)) {
+        const std::string sizes = sizeText(need) + " (" + sizeText(double(sp.available)) + " free)";
+        whyGhc = "listing every one, the .ghx would take about " + sizes;
+        err = "listing every one of its " + total.shown(30) + " notes, the .ghx would take about " + sizes;
+        return false;
+    }
+    return true;
+}
+
 bool writeGhxPsych(const std::string& path, const json::Document& d, const json::Value& songObj, bool wrapped,
-                   const StreamedNotes& sn, std::string& err, GhxWriteStats& st, bool countEachOnce) {
+                   const StreamedNotes& sn, std::string& err, GhxWriteStats& st, Past past) {
     const json::Value* notes = d.get(songObj, "notes");
     // The sections' arrays: marker k -> section index.
     std::vector<uint32_t> sectionOfArray(sn.rangeStart.empty() ? 0 : sn.rangeStart.size() - 1, kNoArray);
@@ -718,13 +1435,29 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     // they are listed (see writeGhx).
     const Count total = streamedTotal(sn);
     st.total = total;
-    const bool once = total > Count(kGhxMaxNotes);
-    if (once && !countEachOnce) {
-        err = "this chart counts " + total.grouped() + " notes: a .ghx lists every note, " +
-              Count(kGhxMaxNotes).grouped() + " at most";
+    const bool beyond = total > Count(g_listedPast.load());
+    if (beyond && past == Past::Refuse) {
+        err = "this chart counts " + total.shown(30) + " notes: a .ghx lists every note, " +
+              Count(g_listedPast.load()).grouped() + " at most";
         return false;
     }
+    const bool once = beyond && past == Past::EachOnce;
     st.countedOnce = once;
+    // Every note listed past a billion (issue #124): revision 3 (a paged
+    // directory finds the blocks), blocks of 1 MiB - or 8 MiB when that
+    // would pass 16 GB - if the disk holds it.
+    const bool paged = beyond && past == Past::ListAll;
+    size_t target = kBlockTarget;
+    if (paged) {
+        st.listed = true;
+        double need = 0;
+        const bool fits = planListed(path, sn, total, target, need, st.whyGhc, err);
+        st.estimate = uint64_t(std::min(need, 1.8e19));
+        if (!fits) {
+            st.tooBig = true;
+            return false;
+        }
+    }
 
     // The chart for the manifest: each sectionNotes [], legacy events moved
     // into the song's events.
@@ -832,6 +1565,10 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     }
 
     // The records, section by section.
+    if (GhxProgress* p = t_progress) {
+        p->written = 0;
+        p->total = once ? uint64_t(sn.notes.size()) : std::max<uint64_t>(1, total.sat64());
+    }
     const std::string tmp = path + ".part";
     FILE* f = openFile(tmp, "wb");
     if (!f) {
@@ -840,7 +1577,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     }
     bool ok = true;
     try {
-        GhxFile out(f);
+        GhxFile out(f, paged, target);
         size_t k = 0;
         for (size_t s = 0; s < d.size(*notes); ++s) {
             for (; k < sectionOfArray.size() && sectionOfArray[k] == s; ++k) {
@@ -861,7 +1598,8 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
         st.blocks = out.blocks();
         st.bytes = out.bytes();
     } catch (const std::exception& e) {
-        err = std::string("cannot write ") + path + ": " + e.what();
+        err = std::string_view(e.what()) == kGhxStopped ? std::string(kGhxStopped)
+                                                         : std::string("cannot write ") + path + ": " + e.what();
         ok = false;
     }
     ok = std::fclose(f) == 0 && ok;
@@ -883,10 +1621,10 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     return true;
 }
 
-}  // namespace
+bool writeChartAsGhxPast(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats, Past past);
 
-bool writeGhx(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
-              GhxWriteStats* stats, bool countEachOnce) {
+bool writeGhxPast(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
+                  GhxWriteStats* stats, Past past) {
     GhxWriteStats st;
     json::Document d;
     std::string perr;
@@ -899,15 +1637,15 @@ bool writeGhx(const std::string& path, const std::string& skeleton, const Stream
     const json::Value* notes = song && song->type == json::Type::Object ? d.get(*song, "notes") : nullptr;
     bool ok = false;
     if (notes && notes->type == json::Type::Array) {
-        ok = writeGhxPsych(path, d, *song, false, sn, err, st, countEachOnce);
+        ok = writeGhxPsych(path, d, *song, false, sn, err, st, past);
     } else if ((notes = d.get(root, "notes")) && notes->type == json::Type::Array && root.type == json::Type::Object &&
                (!song || song->type != json::Type::Object)) {
         // Psych 1.0's chart (its song's fields at the top): inside "song", as GHX keeps charts.
-        ok = writeGhxPsych(path, d, root, true, sn, err, st, countEachOnce);
+        ok = writeGhxPsych(path, d, root, true, sn, err, st, past);
     } else {
         err = "not a Psych chart";
     }
-    if (!ok && err.rfind("cannot write", 0) != 0 && err.find("a .ghx lists every note") == std::string::npos) {
+    if (!ok && !st.tooBig && err.rfind("cannot write", 0) != 0 && err.find("a .ghx lists every note") == std::string::npos) {
         // Any other chart (V-Slice, PulseForge...): as the game reads it, then written from that.
         Chart c;
         std::string e2;
@@ -916,14 +1654,13 @@ bool writeGhx(const std::string& path, const std::string& skeleton, const Stream
             return false;
         }
         err.clear();
-        return writeChartAsGhx(path, c, err, stats, countEachOnce);
+        return writeChartAsGhxPast(path, c, err, stats, past);
     }
     if (stats) *stats = st;
     return ok;
 }
 
-bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats,
-                     bool countEachOnce) {
+bool writeChartAsGhxPast(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats, Past past) {
     std::string j;
     StreamedNotes sn;
     if (!chartAsStreamed(chart, j, sn, err, true)) return false;
@@ -935,9 +1672,25 @@ bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& e
     }
     const json::Value* song = d.get(d.root(), "song");
     GhxWriteStats st;
-    const bool ok = writeGhxPsych(path, d, *song, false, sn, err, st, countEachOnce);
+    const bool ok = writeGhxPsych(path, d, *song, false, sn, err, st, past);
     if (stats) *stats = st;  // refused, what the chart counts
     return ok;
+}
+
+}  // namespace
+
+void setGhxListedPast(uint64_t notes) { g_listedPast = notes ? notes : kGhxMaxNotes; }
+void setGhxProgress(GhxProgress* p) { t_progress = p; }
+uint64_t ghxListedPast() { return g_listedPast.load(); }
+
+bool writeGhx(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
+              GhxWriteStats* stats, bool countEachOnce) {
+    return writeGhxPast(path, skeleton, sn, err, stats, countEachOnce ? Past::EachOnce : Past::Refuse);
+}
+
+bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats,
+                     bool countEachOnce) {
+    return writeChartAsGhxPast(path, chart, err, stats, countEachOnce ? Past::EachOnce : Past::Refuse);
 }
 
 Count streamedTotal(const StreamedNotes& sn) {
@@ -957,6 +1710,20 @@ Count streamedTotal(const StreamedNotes& sn) {
     return total + Count(zeros);  // a stack 0 with no count of its own counts one (countAt)
 }
 
+OwnChartPlan planOwnChart(const std::string& path, const StreamedNotes& sn) {
+    OwnChartPlan p;
+    p.total = streamedTotal(sn);
+    p.pastBillion = p.total > Count(g_listedPast.load());
+    if (!p.pastBillion) return p;
+    double need = 0;
+    std::string err;
+    p.asGhc = !planListed(path, sn, p.total, p.blockTarget, need, p.whyGhc, err);
+    p.estimate = uint64_t(std::min(need, 1.8e19));
+    return p;
+}
+
+std::string ghxBytesText(uint64_t bytes) { return sizeText(double(bytes)); }
+
 std::string ghcBeside(const std::string& path) {
     const fs::path p = u8path(path);
     const std::u8string o = (p.parent_path() / fs::path(p.stem().u8string() + u8".ghc")).u8string();
@@ -965,20 +1732,34 @@ std::string ghcBeside(const std::string& path) {
 
 bool writeOwnChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& saved,
                    std::string& err, GhxWriteStats* stats) {
+    saved = path;
     const Count total = streamedTotal(sn);
-    if (!(total > Count(kGhxMaxNotes))) {
-        saved = path;
-        return writeGhx(path, skeleton, sn, err, stats);
-    }
-    // More than a .ghx lists: the .ghc keeps each stack with its count.
-    saved = ghcBeside(path);
+    if (!(total > Count(g_listedPast.load()))) return writeGhx(path, skeleton, sn, err, stats);
+    // Past a billion (issue #124): every note listed all the same, whatever
+    // the file's size - when the disk holds it, and there are fewer than
+    // 2^64 of them.
     GhxWriteStats st;
-    st.total = total;
-    st.asGhc = true;
-    st.notes = sn.notes.size();
+    std::string why;
+    if (writeGhxPast(path, skeleton, sn, why, &st, Past::ListAll)) {
+        if (stats) *stats = st;
+        return true;
+    }
+    if (!st.tooBig) {
+        err = why;
+        if (stats) *stats = st;
+        return false;
+    }
+    // More than that: the .ghc keeps each stack with its count.
+    saved = ghcBeside(path);
+    GhxWriteStats gs;
+    gs.total = total;
+    gs.asGhc = true;
+    gs.notes = sn.notes.size();
+    gs.estimate = st.estimate;
+    gs.whyGhc = st.whyGhc.empty() ? why : st.whyGhc;  // why without the count, which the caller writes
     const bool ok = writeBinaryChart(saved, skeleton, sn, 3, err, true);
-    if (ok) st.bytes = fileSize(saved);
-    if (stats) *stats = st;
+    if (ok) gs.bytes = fileSize(saved);
+    if (stats) *stats = gs;
     return ok;
 }
 

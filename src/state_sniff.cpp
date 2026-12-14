@@ -175,6 +175,10 @@ public:
     ~SniffStudio() override {
         stop_ = true;
         countStop_ = true;
+        if (saver_.joinable()) {
+            saveProgress_->cancel = true;
+            saver_.join();
+        }
         if (loader_.joinable()) loader_.join();
         if (generator_.joinable()) generator_.join();
         if (counter_.joinable()) counter_.join();
@@ -240,6 +244,18 @@ public:
         runActions();
         pollPick();
         if (loader_.joinable() && !loading_.load()) loader_.join();
+        if (saver_.joinable()) {  // a long save: the screen waits for it (ESC stops it)
+            if (!saveDone_.load()) {
+                if (in.back()) saveProgress_->cancel = true;
+                return;
+            }
+            saver_.join();
+            const SaveOutcome o = std::move(saveOutcome_);
+            const bool edit = editAfterSave_;
+            editAfterSave_ = false;
+            if (afterSave(o.ok, o.path, o.saved, o.err, o.st) && edit) this->edit();
+            return;
+        }
         if (generator_.joinable() && !generating_.load()) takeResult();
         if (counter_.joinable() && !counting_.load()) counter_.join();
         if (dirty_ && !loading_.load()) {
@@ -313,7 +329,8 @@ public:
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{24, 22, 30, 255});
         std::lock_guard<std::mutex> lk(mtx_);
         const bool click = ui_.click;
-        if (countShown_) ui_.click = false;  // the screen under the report takes no clicks
+        const bool saving = saver_.joinable();
+        if (countShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
         drawTop();
         drawRack();
         drawPlaylist();
@@ -324,7 +341,10 @@ public:
             DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.6f));
             gfx::text(FontId::Title, "Reading the song's sounds and FL Studio files...", gfx::W / 2, gfx::H / 2 - 20, 28, kIvory, Align::Center, 2.0f);
         }
-        if (countShown_) {
+        if (saving) {
+            drawSaving();
+            hints("ESC stop saving");
+        } else if (countShown_) {
             drawCount();
             hints("UP/DOWN scroll   C, ENTER or ESC close");
         } else {
@@ -336,6 +356,10 @@ public:
 
     TouchLayout touchLayout() const override {
         TouchLayout t;
+        if (saver_.joinable()) {  // a long save: it can be stopped
+            t.keys = {{"STOP", KEY_ESCAPE}};
+            return t;
+        }
         if (countShown_) {  // the arrows scroll the report
             t.keys = {{"CLOSE", KEY_C}};
             return t;
@@ -996,13 +1020,35 @@ private:
             const fs::path f = pathOf(stem + o);
             if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
         }
-        // A .ghx lists every note, a billion at most: past that, the chart is
-        // saved as .ghc (issue #120), each stack with every note it counts.
+        // A .ghx lists every note, past a billion too (issue #124); only when
+        // the disk cannot hold it, the chart is saved as .ghc (issue #120),
+        // each stack with every note it counts. Listing trillions takes
+        // minutes: a thread writes them, the screen showing how far (ESC stops it).
+        if (format_ != 0 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
+            saveProgress_ = std::make_unique<GhxProgress>();
+            saveDone_ = false;
+            saver_ = std::thread([this, path] {
+                setGhxProgress(saveProgress_.get());
+                SaveOutcome o;
+                o.path = o.saved = path;
+                o.ok = writeChartAsOwn(path, chart_, o.saved, o.err, &o.st);
+                setGhxProgress(nullptr);
+                saveOutcome_ = std::move(o);
+                saveDone_ = true;
+            });
+            return false;  // afterSave() once it is written
+        }
         GhxWriteStats st;
         std::string saved = path;
         const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : writeChartAsOwn(path, chart_, saved, err, &st);
+        return afterSave(ok, path, saved, err, st);
+    }
+    // The rest of a save, its file written (or not).
+    bool afterSave(bool ok, const std::string& path, const std::string& saved, const std::string& err, const GhxWriteStats& st) {
+        std::error_code ec;
         if (!ok) {
-            status_ = std::string(i18n::tr("Not saved: ")) + err;
+            status_ = err == kGhxStopped ? std::string(i18n::tr("Saving stopped: nothing was saved."))
+                                         : std::string(i18n::tr("Not saved: ")) + err;
             return false;
         }
         // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
@@ -1028,13 +1074,17 @@ private:
         const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
-        if (st.asGhc) status_ += i18n::tr(" Past a billion notes, more than a .ghx lists: saved as .ghc, every note counted.");
+        if (st.asGhc) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
+        else if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }
     // In the chart editor (saved first).
     void edit() {
-        if (!savedFresh_ && !save()) return;
+        if (!savedFresh_ && !save()) {
+            editAfterSave_ = saver_.joinable();  // a long save: the editor opens once it is written
+            return;
+        }
         if (savedSong_.empty() || savedLabel_.empty()) {
             status_ = "Saved, but the song list does not list it here: open it from the song list's chart editor (7).";
             return;
@@ -1139,6 +1189,22 @@ private:
             }
         }
     }
+    // A save past a billion notes being written: how far it is.
+    void drawSaving() {
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.7f));
+        const GhxProgress& p = *saveProgress_;
+        const double f = p.fraction();
+        gfx::text(FontId::Title, "Saving the .ghx: every note listed...", gfx::W / 2, gfx::H / 2 - 70, 30, kIvory, Align::Center, 2.0f);
+        const Rectangle bar{gfx::W / 2 - 300, gfx::H / 2 - 16, 600, 26};
+        DrawRectangleRec(bar, Color{48, 44, 60, 255});
+        DrawRectangleRec({bar.x, bar.y, float(bar.width * f), bar.height}, kGold);
+        DrawRectangleLinesEx(bar, 2, kIvory);
+        const std::string line = TextFormat("%.1f%%", 100.0 * f) + std::string("   ") + fmtCount(Count(p.written.load())) + " / " +
+                                 fmtCount(Count(p.total.load())) + " notes";
+        gfx::text(FontId::Ui, line, gfx::W / 2, gfx::H / 2 + 30, 22, kIvory, Align::Center);
+        if (p.cancel.load()) gfx::text(FontId::Ui, "Stopping...", gfx::W / 2, gfx::H / 2 + 62, 22, kGold, Align::Center);
+    }
+
     void drawCount() {
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.72f));
         const Rectangle p{50, 30, gfx::W - 100, gfx::H - 86};
@@ -1531,6 +1597,17 @@ private:
     Ui ui_;
     std::vector<std::function<void()>> actions_;
     std::mutex mtx_;
+    // A save past a billion notes, written on a thread of its own (issue #124).
+    struct SaveOutcome {
+        bool ok = false;
+        std::string path, saved, err;
+        GhxWriteStats st;
+    };
+    std::thread saver_;
+    std::unique_ptr<GhxProgress> saveProgress_;
+    std::atomic<bool> saveDone_{false};
+    SaveOutcome saveOutcome_;
+    bool editAfterSave_ = false;
     std::thread loader_, generator_;
     std::atomic<bool> loading_{false}, generating_{false}, stop_{false};
     std::atomic<double> progress_{0};

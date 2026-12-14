@@ -1398,6 +1398,14 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
                     ",\"player1\":" + esc(c.player.empty() ? "bf" : c.player) + ",\"player2\":" + esc(c.opponent.empty() ? "dad" : c.opponent) +
                     ",\"gfVersion\":" + esc(c.gf) + ",\"stage\":" + esc(c.stage) + ",\"needsVoices\":true";
     if (c.autoCharted) j += ",\"autochart\":true";  // a .ghx made by AutoChart (keepAutoChart)
+    // Holds shorter than a step stay holds when the chart has them (2.7.0's
+    // count charts, made from SNIFF's FL Studio notes: issue #124); without
+    // the mark every reader makes them taps, as Psych does.
+    for (const Note& n : c.notes)
+        if (n.length > 0 && n.length < c.stepMs(n.time) * 0.999) {
+            j += ",\"shortHolds\":true";
+            break;
+        }
     // One keyCount: the opponent's beside the player's (Leather) when the
     // sides differ, else the one both use (JSON keeps the first of two).
     // By the keys each side plays: a side without its own count plays the
@@ -1415,7 +1423,7 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     for (const auto& [k, v] : c.songExtras) {
         static const char* const kWritten[] = {"song",     "bpm",   "speed", "needsVoices", "player1", "player2", "player3", "gfVersion",
                                                "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset",
-                                               "autochart"};
+                                               "autochart", "shortHolds"};
         bool own = false;
         for (const char* w : kWritten) own = own || k == w;
         if (!own) j += "," + esc(k) + ":" + v;
@@ -1751,12 +1759,15 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
             return done(st.total, "(.ghc)");
         }
-        // Past a billion notes, more than a .ghx lists: the .ghc beside it,
-        // and the detail says so.
+        // Every note listed, past a billion too (issue #124); only what the
+        // disk cannot hold listed (or 2^64 notes and more) is the .ghc beside
+        // it, and the detail says so.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
         if (st.asGhc)
-            return done(st.total, "(it counts " + countText(st.total) + " notes, more than a .ghx lists: saved as .ghc, every note counted)");
+            return done(st.total, "(it counts " + countText(st.total) + " notes" + (st.whyGhc.empty() ? std::string() : ": " + st.whyGhc) +
+                                      " - saved as .ghc, every note counted)");
         return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
+                                  (st.listed ? ", every note listed (revision 3)" : std::string()) +
                                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
                                   ")");
     }

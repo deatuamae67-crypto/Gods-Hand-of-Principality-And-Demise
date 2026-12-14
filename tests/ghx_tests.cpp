@@ -416,20 +416,42 @@ void testOwnChartAndCache(const fs::path& base) {
         GhxWriteStats st;
         CHECK(writeChartAsOwn(str(base / "own-small.ghx"), small, saved, err, &st) && saved == str(base / "own-small.ghx") &&
               !st.asGhc && st.total == Count(4) && fs::exists(base / "own-small.ghx"));
-        CHECK(writeChartAsOwn(str(base / "own-big.ghx"), big, saved, err, &st) && saved == str(base / "own-big.ghc") && st.asGhc &&
-              st.total == Count(uint64_t(4000000000ull)) && st.bytes == fileSize(saved) && !fs::exists(base / "own-big.ghx"));
+        // Past a billion notes: every one listed all the same (issue #124),
+        // revision 3 - each block of a long run a frame of about a hundred
+        // bytes, the same frame block after block.
+        CHECK(writeChartAsOwn(str(base / "own-big.ghx"), big, saved, err, &st) && saved == str(base / "own-big.ghx") && !st.asGhc &&
+              st.listed && st.notes == 4000000000ull && st.total == Count(uint64_t(4000000000ull)) && st.bytes == fileSize(saved) &&
+              st.bytes < 16000000 && !fs::exists(base / "own-big.ghc"));
+        {
+            ghx::Reader r(base / "own-big.ghx");
+            CHECK(r.revision() == 3 && r.declared_notes() == 4000000000ull && r.blocks() > 4096 && r.blocks() == st.blocks);
+        }
         Chart back;
         CHECK(loadChartFile(saved, "Normal", back, err) && back.notes.size() == 4 && back.playerNotes == Count(uint64_t(4000000000ull)) &&
-              back.compressedSpam);  // played as it is (issue #118): WR mode and Note multipliers OFF count each once
-        back.countEachOnce();
-        CHECK(back.playerNotes == Count(4));
+              !back.compressedSpam && back.countOf(back.notes[3]) == Count(uint64_t(1000000000)));
         CHECK(ghcBeside("a/b.c/song-hard.ghx") == "a/b.c/song-hard.ghc" && ghcBeside("x.ghx") == "x.ghc");
-        // A chart of compressed spam (iutk .bin counts) past a billion: kept
-        // too, though the .ghc writer turns compressed spam away by itself.
+        // A chart of compressed spam (iutk .bin counts) past a billion: the
+        // .ghc writer turns it away by itself; the .ghx lists its notes.
         Chart spam = big;
         spam.compressedSpam = true;
         CHECK(!writeChartAsGhc(str(base / "spam.ghc"), spam, err) && !fs::exists(base / "spam.ghc"));
-        CHECK(writeChartAsOwn(str(base / "spam.ghx"), spam, saved, err, &st) && st.asGhc && saved == str(base / "spam.ghc"));
+        CHECK(writeChartAsOwn(str(base / "spam.ghx"), spam, saved, err, &st) && st.listed && saved == str(base / "spam.ghx"));
+        // More than any .ghx lists (2^64 notes), or more than the disk holds
+        // listed: the .ghc, every note counted, and why.
+        Chart vast = small;
+        Count c64;
+        CHECK(Count::parseExpr("2^64", c64));
+        vast.setCount(vast.notes[0], c64);
+        vast.finalize(120);
+        CHECK(writeChartAsOwn(str(base / "vast.ghx"), vast, saved, err, &st) && st.asGhc && saved == str(base / "vast.ghc") &&
+              st.whyGhc.find("2^64") != std::string::npos && !fs::exists(base / "vast.ghx"));
+        Chart wide = small;
+        wide.setCount(wide.notes[0], Count(uint64_t(1) << 62));
+        wide.finalize(120);
+        CHECK(writeChartAsOwn(str(base / "wide.ghx"), wide, saved, err, &st) && st.asGhc && saved == str(base / "wide.ghc") &&
+              st.whyGhc.find("would take about") != std::string::npos && st.estimate > 1000000000000000ull && !fs::exists(base / "wide.ghx"));
+        Chart wb;
+        CHECK(loadChartFile(saved, "Normal", wb, err) && wb.playerNotes == wide.playerNotes && !wb.compressedSpam);
     }
     // The cache: a .ghx of 3,000,000 records (1,000 notes a lane each
     // millisecond for 0.75 s) stacked into 12,000 notes - kept once read,
@@ -494,6 +516,134 @@ void testOwnChartAndCache(const fs::path& base) {
     }
 }
 
+
+// Issue #124: past a billion notes (here past a lowered limit) every note is
+// listed all the same - notes apart, short runs, long runs (codec 35 blocks:
+// a lead, then full blocks, the same frame again and again), holds, notes of
+// a type - in revision 3: read by GHX's own reader record by record, and by
+// the game run by run (each run one note counting all of it), damage caught,
+// the cache keeping the notes that count more than a stack byte.
+void testListed(const fs::path& base) {
+    std::string err;
+    setGhxListedPast(1000);
+    Chart mix;
+    mix.title = "Mix";
+    mix.tempo.push_back({0, 120, 0});
+    mix.noteTypes.push_back("Hurt Note");
+    for (int k = 0; k < 3000; ++k) {
+        Note n;
+        n.time = 1000 + 37.5 * k;
+        n.lane = uint16_t(k % 4);
+        n.side = uint8_t((k / 4) % 2);
+        if (k % 7 == 0) n.length = 120;
+        if (k % 11 == 0) n.type = 1;
+        mix.notes.push_back(n);
+        // (After the last long run, notes apart: a block of codec 1 or 4.)
+        const uint64_t c = k > 2500 ? 1 : k % 97 == 0 || k == 2500 ? 150000 : k % 13 == 0 ? 300 : k < 600 ? 4 : 1;
+        mix.setCount(mix.notes.back(), Count(c));
+    }
+    mix.finalize(120);
+    const Count total = mix.playerNotes + mix.opponentNotes;
+    std::string saved;
+    GhxWriteStats st;
+    CHECK(writeChartAsOwn(str(base / "mix.ghx"), mix, saved, err, &st) && saved == str(base / "mix.ghx") && st.listed && !st.asGhc &&
+          Count(st.notes) == total && st.bytes == fileSize(saved));
+    if (!st.listed) std::printf("    mix.ghx: %s\n", err.c_str());
+    uint64_t blockEnd = 0;
+    {
+        ghx::Reader r(base / "mix.ghx");
+        unsigned codecs = 0;
+        for (size_t i = 0; i < r.blocks(); ++i) codecs |= 1u << (r.block_header(i).codec == 35 ? 5 : r.block_header(i).codec);
+        blockEnd = r.block_end();
+        CHECK(r.revision() == 3 && Count(r.declared_notes()) == total && r.visit_all(nullptr, UINT64_MAX) == r.declared_notes() &&
+              (codecs & 1u << 5) && (codecs & (1u << 1 | 1u << 4)));
+    }
+    auto sameAs = [&](const Chart& b) {
+        bool same = b.notes.size() == mix.notes.size() && b.playerNotes == mix.playerNotes && b.opponentNotes == mix.opponentNotes &&
+                    !b.compressedSpam;
+        for (size_t i = 0; same && i < mix.notes.size(); ++i) {
+            const Note &x = mix.notes[i], &y = b.notes[i];
+            same = x.time == y.time && x.lane == y.lane && x.side == y.side && x.length == y.length && mix.countOf(x) == b.countOf(y) &&
+                   mix.noteTypes[x.type] == b.noteTypes[y.type];
+            if (!same) std::printf("    mix.ghx: note %zu differs\n", i);
+        }
+        return same;
+    };
+    Chart back;
+    CHECK(loadChartFile(saved, "Normal", back, err) && sameAs(back));
+    // Written again from what was read: the same file.
+    {
+        std::string sk;
+        StreamedNotes sn;
+        std::string again;
+        CHECK(readGhxChart(saved, sk, sn, err) && writeOwnChart(str(base / "mix2.ghx"), sk, sn, again, err, &st) &&
+              slurp(base / "mix2.ghx") == slurp(base / "mix.ghx"));
+    }
+    // Damage anywhere is caught: in a block, the last block, a page.
+    const std::string good = slurp(base / "mix.ghx");
+    for (const uint64_t at : {uint64_t(good.size() / 3), uint64_t(good.size() / 2), blockEnd - 1, blockEnd + 1}) {
+        std::string bad = good;
+        bad[size_t(at)] = char(bad[size_t(at)] ^ 0x5A);
+        put(base / "bad.ghx", bad);
+        std::string sk;
+        StreamedNotes sn;
+        const bool read = readGhxChart(str(base / "bad.ghx"), sk, sn, err);
+        if (read) std::printf("    mix.ghx damaged at %llu of %zu: read\n", (unsigned long long)at, good.size());
+        CHECK(!read);
+    }
+    // The cache keeps it, counts and all: damaged in place, it still loads.
+    {
+        const fs::path dir = base / "listed-cache";
+        const std::string was = chartCacheDir();
+        setChartCacheDir(str(dir));
+        setGhxCacheThreshold(0);
+        Chart a, b;
+        CHECK(loadChartFile(saved, "Normal", a, err) && sameAs(a));
+        const auto when = fs::last_write_time(base / "mix.ghx");
+        {
+            std::fstream io(base / "mix.ghx", std::ios::in | std::ios::out | std::ios::binary);
+            io.seekp(std::streamoff(good.size() / 2));
+            io.put(char(good[good.size() / 2] ^ 0x5A));
+        }
+        fs::last_write_time(base / "mix.ghx", when);
+        CHECK(loadChartFile(saved, "Normal", b, err) && sameAs(b));
+        setGhxCacheThreshold(0.1);
+        setChartCacheDir(was);
+    }
+    // What will be made, how far a write is, and a stop: no file made, the
+    // one there kept as it was.
+    {
+        std::string sk, out;
+        StreamedNotes sn;
+        CHECK(readGhxChart(str(base / "mix2.ghx"), sk, sn, err));
+        const OwnChartPlan plan = planOwnChart(str(base / "p.ghx"), sn);
+        GhxProgress prog;
+        setGhxProgress(&prog);
+        const bool wrote = writeOwnChart(str(base / "p.ghx"), sk, sn, out, err, &st);
+        setGhxProgress(nullptr);
+        CHECK(plan.pastBillion && !plan.asGhc && plan.total == total && plan.blockTarget == (1u << 20) && wrote &&
+              prog.total.load() == total.sat64() && prog.written.load() == total.sat64() && prog.fraction() == 1.0 &&
+              plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2);
+        if (!(plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2))
+            std::printf("    estimate %llu for %llu bytes\n", (unsigned long long)plan.estimate, (unsigned long long)st.bytes);
+        GhxProgress stop;
+        stop.cancel = true;
+        setGhxProgress(&stop);
+        const std::string before = slurp(base / "p.ghx");
+        const bool stopped = !writeOwnChart(str(base / "p.ghx"), sk, sn, out, err, &st) && err == kGhxStopped;
+        setGhxProgress(nullptr);
+        CHECK(stopped && slurp(base / "p.ghx") == before && !fs::exists(base / "p.ghx.part"));
+        Chart small;
+        small.tempo.push_back({0, 120, 0});
+        small.notes.push_back(Note{});
+        small.finalize(120);
+        std::string j;
+        StreamedNotes one;
+        CHECK(chartAsStreamed(small, j, one, err, true) && !planOwnChart(str(base / "q.ghx"), one).pastBillion);
+    }
+    setGhxListedPast(0);
+    CHECK(ghxListedPast() == kGhxMaxNotes);
+}
 }  // namespace
 
 void runGhxTests() {
@@ -505,5 +655,6 @@ void runGhxTests() {
     testReferenceFiles(base);
     testWriter(base);
     testOwnChartAndCache(base);
+    testListed(base);
     fs::remove_all(base);
 }

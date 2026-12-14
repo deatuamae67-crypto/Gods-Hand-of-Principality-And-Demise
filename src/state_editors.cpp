@@ -35,6 +35,7 @@
 #include "count_charts.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "json.hpp"
 #include "lua_host.hpp"
@@ -414,13 +415,14 @@ public:
     }
     ~ChartConverterState() override {
         stop_ = true;
+        progress_.cancel = true;
         if (worker_.joinable()) worker_.join();
     }
     void update(double) override {
         App& a = app();
         Input& in = a.input;
         if (running_.load()) {
-            if (in.back()) stop_ = true;  // stops after the chart being converted
+            if (in.back()) stop_ = progress_.cancel = true;  // the chart being converted too: nothing written of it
             return;
         }
         if (worker_.joinable()) {  // finished: the song list sees the new files
@@ -472,7 +474,10 @@ public:
             gfx::text(FontId::Ui, r.from.empty() ? "-" : extOf(r.from) + "  " + megabytes(r.fromBytes), 700, y, 19, fade(kIvory, 0.8f),
                       Align::Right);
             gfx::text(FontId::Ui, r.toBytes ? megabytes(r.toBytes) : "-", 840, y, 19, fade(kIvory, 0.8f), Align::Right);
-            gfx::text(FontId::Ui, r.note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
+            std::string note = r.note;
+            if (note == "converting..." && progress_.total.load())  // a .ghx being written: how far
+                note += TextFormat(" %.1f%%", 100.0 * progress_.fraction());
+            gfx::text(FontId::Ui, note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
         }
         gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
         gfx::text(FontId::Ui, t.ext, 840, 126, 15, fade(kIvory, 0.5f), Align::Right);
@@ -504,7 +509,7 @@ private:
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghx", "The game's own chart: each note a record, a billion at most (past that, saved as .ghc)."},
+        {".ghx", "The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc)."},
         {".json", "Psych's JSON: every engine reads it."},
     };
     // Every format the game reads a chart from, in the order a tie is read.
@@ -570,9 +575,12 @@ private:
         if (running_.load() || which.empty()) return;
         stop_ = false;
         running_ = true;
+        progress_.cancel = false;
         worker_ = std::thread([this, which] {
+            setGhxProgress(&progress_);  // a .ghx past a billion notes: how far it is (issue #124)
             for (size_t i : which) {
                 if (stop_.load()) break;
+                progress_.total = 0;
                 std::string from, to;
                 {
                     std::lock_guard<std::mutex> lk(mtx_);
@@ -599,6 +607,7 @@ private:
                                           info.seconds)
                              : TextFormat(i18n::trf("%s notes, %.2f s"), fmtCount(info.notes).c_str(), info.seconds);
             }
+            setGhxProgress(nullptr);
             running_ = false;
         });
     }
@@ -609,6 +618,7 @@ private:
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> running_{false}, stop_{false};
+    GhxProgress progress_;
 };
 
 // ========================================================= script editor ==
