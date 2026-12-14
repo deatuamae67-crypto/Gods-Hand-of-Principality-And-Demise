@@ -69,7 +69,12 @@ set_source_files_properties(${GH_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(gh_lua STATIC ${GH_LUA_SOURCES})
 target_include_directories(gh_lua PUBLIC ${lua_SOURCE_DIR})
 # Names may use any UTF-8 letter, as in Psych's LuaJIT (mods have "äniName").
-target_compile_definitions(gh_lua PRIVATE LUA_UCID)
+# LUA_FLOORN2I: a float given where Lua wants a whole number (string.sub,
+# string.format's %d, math.randomseed...) is taken down to one, as LuaJIT
+# takes it, instead of stopping the script with "number has no integer
+# representation" (#104: HSB SYSTEM's fadeEvents.lua). Table keys and for
+# loops are not touched by it.
+target_compile_definitions(gh_lua PRIVATE LUA_UCID LUA_FLOORN2I=F2Ifloor)
 if(GH_IOS)
   target_compile_definitions(gh_lua PRIVATE LUA_USE_IOS)  # os.execute: iOS has no system()
 endif()
@@ -129,6 +134,27 @@ FetchContent_Declare(pl_mpeg
   SOURCE_SUBDIR do-not-add)  # single header, included by src/video.cpp
 FetchContent_MakeAvailable(pl_mpeg)
 
+# ---- GHX (issue #114: .ghx, the engine's own chart format) ----------------------
+# The native reader from the GHX repository (third_party/ghx, see its UPSTREAM.md),
+# built on Pulseforge Rewrite's stand-ins for the libraries it was written for
+# (third_party/ghx/shim): miniz for zlib, an own bzip2 decoder, and the engine's
+# LZMA/.xz decoder and SHA-256 for liblzma and OpenSSL. Its objects go into gh_core.
+set(GHX_DIR ${CMAKE_SOURCE_DIR}/third_party/ghx)
+set(GHX_VENDORED ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/reader.cpp ${GHX_DIR}/src/temporal.cpp
+  ${GHX_DIR}/src/binary_entropy_research.cpp)
+add_library(gh_ghx OBJECT ${GHX_VENDORED}
+  ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
+target_include_directories(gh_ghx BEFORE PRIVATE ${GHX_DIR}/shim)
+target_include_directories(gh_ghx PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(gh_ghx PRIVATE gh_miniz gh_zstd)
+if(MSVC)
+  target_compile_options(gh_ghx PRIVATE /utf-8)
+  set_source_files_properties(${GHX_VENDORED} PROPERTIES COMPILE_OPTIONS /W0)
+else()
+  target_compile_options(gh_ghx PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  set_source_files_properties(${GHX_VENDORED} PROPERTIES COMPILE_OPTIONS -w)
+endif()
+
 # ---- engine core: pure C++, no window/audio dependency ----------------------
 add_library(gh_core STATIC
   src/json.cpp
@@ -146,6 +172,7 @@ add_library(gh_core STATIC
   src/session.cpp
   src/count.cpp
   src/count_charts.cpp
+  src/ghx_chart.cpp
   src/json_merge.cpp
   src/thr_chart.cpp
   src/synth.cpp
@@ -161,6 +188,8 @@ add_library(gh_core STATIC
   src/replay.cpp
   src/mod_install.cpp
   src/mod_sync.cpp
+  src/mods_list.cpp
+  src/char_files.cpp
   src/sha256.cpp
   src/updater.cpp
   src/discord_rpc.cpp
@@ -207,7 +236,7 @@ elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aar
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
   message(STATUS "Note renderer: ARM64 assembly")
 endif()
-target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd)
+target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd gh_ghx)
 if(MSVC)
   target_compile_options(gh_core PRIVATE /W3 /utf-8)
 else()
@@ -216,8 +245,11 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp tests/editor_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
+  if(MSVC)
+    target_compile_options(gh_tests PRIVATE /utf-8)
+  endif()
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
   add_test(NAME core COMMAND gh_tests)
@@ -475,6 +507,9 @@ if(GH_BUILD_GAME)
     src/state_editor.cpp
     src/state_editors.cpp
     src/state_modpacks.cpp
+    src/state_mods.cpp
+    src/state_characters.cpp
+    src/cast_export.cpp
     src/state_json_merge.cpp
     src/state_autochart.cpp
     src/state_sniff.cpp

@@ -180,7 +180,7 @@ void testStageAndApply() {
     UCHECK(get(game / "mods" / "mine" / "song.json") == "the player's mod" && get(game / "settings.cfg") == "volume=1");
     UCHECK(!fs::exists(game / "lib") && !fs::exists(game / "include") && !fs::exists(root / "evil.txt"));
     UCHECK(!fs::exists(game / "update" / "ready.txt") && !fs::exists(game / "update" / "staging"));
-    UCHECK(update::takeAppliedNote(base) == "Updated to God's Hand v9.9.9." && update::takeAppliedNote(base).empty());
+    UCHECK(update::takeAppliedNote(base) == "Updated to Pulseforge Rewrite v9.9.9." && update::takeAppliedNote(base).empty());
     UCHECK(update::pendingVersion(base).empty() && !update::applyPending(base).done);  // once only
     // The replaced files went to .old; they go once nothing uses them.
     update::removeOldFiles(base);
@@ -348,6 +348,29 @@ void testModFailures() {
     fs::remove_all(root / "mods" / "Pack" / "images" / "a.png", ec);
     UCHECK(modsync::undoChanges(mods, "Pack", msg) && get(root / "mods" / "Pack" / "images" / "a.png") == "a v2");
     UCHECK(!modsync::undoInfo(mods, "Pack").exists && modsync::loadRecord(mods, "Pack", rec) && rec.zips[0].sha256 == "bbbb");
+    fs::remove_all(root, ec);
+}
+
+// A zip that unpacks to more than the disk has free (an 11 GB chart deflates
+// to 149 MB) installs nothing, says how much it needs, and installs once there is room.
+void testModNoRoom() {
+    const fs::path root = fs::temp_directory_path() / "gh_modroom_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const std::string mods = str(root / "mods") + "/";
+    fs::create_directories(root / "mods");
+    const fs::path z = root / "dl" / "GodsHand-mod-big.zip";
+    makeZip(z, {{"Big/data/s/s-GHX.ghx", std::string(200000, 'n')}, {"Big/README.txt", "readme"}});
+    modsync::InstallResult res;
+    modsync::setFreeSpaceForTests((64ull << 20) + 100000);  // short of the 200 KB and the margin
+    UCHECK(!modsync::installZips(mods, {str(z)}, modsync::InstallOptions{}, res));
+    UCHECK(res.message.find("Big: unpacked, it takes 200.0 KB and the disk has 67.2 MB free: nothing was installed") == 0);
+    modsync::Record rec;
+    UCHECK(!fs::exists(root / "mods" / "Big") && !modsync::loadRecord(mods, "Big", rec) && !modsync::undoInfo(mods, "Big").exists);
+    modsync::setFreeSpaceForTests((64ull << 20) + 300000);
+    UCHECK(modsync::installZips(mods, {str(z)}, modsync::InstallOptions{}, res) && res.written == 2);
+    UCHECK(fs::file_size(root / "mods" / "Big" / "data" / "s" / "s-GHX.ghx", ec) == 200000);
+    modsync::setFreeSpaceForTests(0);
     fs::remove_all(root, ec);
 }
 
@@ -685,6 +708,7 @@ void runUpdateTests() {
     testZipDirectory();
     testModChanges();
     testModFailures();
+    testModNoRoom();
     testModFailureOwner();
     testUndoChecks();
     testPackCompare();

@@ -113,20 +113,19 @@ inline std::string fmtTime(double sec) {
     std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
     return buf;
 }
-// Counts for the screen: every digit up to 80 of them, the first digits and
-// the power of ten past that (Count::shown).
-inline std::string fmtThousands(const Count& v) { return v.shown(); }
-inline std::string fmtThousands(const ScoreCount& v) { return v.shown(); }
-inline std::string fmtThousands(long long v) {
-    bool neg = v < 0;
-    unsigned long long u = neg ? (unsigned long long)(-v) : (unsigned long long)v;
-    std::string d = std::to_string(u), r;
-    int n = 0;
-    for (size_t i = d.size(); i-- > 0;) {
-        r.insert(r.begin(), d[i]);
-        if (++n % 3 == 0 && i > 0) r.insert(r.begin(), ',');
-    }
-    return neg ? "-" + r : r;
+// A time that may run to hours (how long a render takes): "4:05", "1:02:09".
+inline std::string fmtDuration(double sec) {
+    if (!(sec > 0)) sec = 0;
+    const long long s = sec > 3.6e9 ? 3600000000LL : (long long)sec;
+    char buf[48];
+    if (s < 3600) std::snprintf(buf, sizeof buf, "%lld:%02lld", s / 60, s % 60);
+    else std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60);
+    return buf;
 }
+// Counts for the screen, as the options say (Count style, Three digit
+// delimiter; count.hpp's fmtCount).
+inline std::string fmtThousands(const Count& v) { return fmtCount(v); }
+inline std::string fmtThousands(const ScoreCount& v) { return fmtScore(v); }
+inline std::string fmtThousands(long long v) { return fmtCountLL(v); }
 
 }  // namespace gh

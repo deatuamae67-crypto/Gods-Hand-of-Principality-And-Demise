@@ -12,6 +12,7 @@
 
 #include "basegame.hpp"
 #include "builtin_events.hpp"
+#include "char_files.hpp"
 #include "chart_tools.hpp"
 #include "common.hpp"
 #include "effects.hpp"
@@ -255,6 +256,137 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
     return c;
 }
 
+// ------------------------------------- characters from files on the game's own stage --
+
+void PlayState::setupFileCharacters() {
+    App& a = app();
+    const Settings& s = a.settings;
+    fileChar_[0].reset();
+    fileChar_[1].reset();
+    scene::Scene& sc = *scene_;
+    // The song's own folders first (a chart with no stage of its own), then
+    // the Psych copy's and every mod's.
+    sc.files.setSharedRoots(a.characterRoots());
+    auto exists = [&](const char* n) {
+        return n && *n && (!sc.files.find(std::string("characters/") + n + ".json").empty() ||
+                           !sc.files.find(std::string("data/characters/") + n + ".json").empty());
+    };
+    // One of the game's figures: its spritesheet when it was written out
+    // (Characters... > Export, issue #115), so what is changed there shows.
+    auto figure = [&](CharId id) -> std::string {
+        const char* f = castFileName(int(id));
+        return exists(f) ? std::string(f) : std::string();
+    };
+    std::string want[2];
+    for (int i = 0; i < 2; ++i) {
+        const std::string& v = i == 1 ? s.playerChar : s.opponentChar;
+        CharacterState& cs = i == 1 ? right_ : left_;
+        if (v.size() > 1 && v[0] == '@') {  // a figure of the game's, chosen
+            cs.id = charFromName(v.substr(1));
+            cs.tint = gfx::rgb(entry_->color);
+            (i == 1 ? rightColor_ : leftColor_) = cs.id == CharId::Shade ? gfx::rgb(entry_->color) : charColor(cs.id);
+            want[i] = figure(cs.id);
+        } else if (!v.empty()) {
+            want[i] = v;
+        } else if (i == 1) {
+            // Auto: the Psych copy's BF (issue #107), else Hype.
+            want[i] = !a.psychFolderInUse.empty() && exists("bf") ? std::string("bf") : figure(CharId::Herald);
+        } else {
+            want[i] = figure(cs.id);  // the song's own
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (want[i].empty()) continue;
+        CharacterPtr c = makeCharacter(want[i], i == 1, i == 1 ? 0 : 1);
+        if (!c || c->builtin) {
+            debugNotice("character " + want[i] + " not found: the game's own figure stands in", false, false);
+            continue;
+        }
+        const Vector2 feet = i == 1 ? Vector2{960, 652} : Vector2{320, 640};
+        placeCharacterAt(*c, feet.x, feet.y);
+        // A shadow on the floor, as the figures have: one of theirs as large
+        // as theirs, any other as wide as its idle pose.
+        FileShadow& sh = fileShadow_[i];
+        sh.at = feet;
+        const int cast = castIdOfFile(want[i]);
+        if (cast >= 0) {
+            const float scale = CharId(cast) == CharId::Demise ? 1.14f : 1.2f;
+            sh.look = figureShadow(CharId(cast));
+            sh.look.rx *= scale;
+            sh.look.ry *= scale;
+        } else {
+            float l = 0, r = 0, b = 0;
+            if (drawnExtent(*c, l, r, b)) sh.at.x = (l + r) * 0.5f;
+            sh.look.rx = std::clamp((r - l) * 0.22f, 40.0f, 120.0f);
+            sh.look.ry = sh.look.rx * 0.16f;
+            sh.look.alpha = 0.3f;
+        }
+        fileChar_[i] = std::move(c);
+    }
+    if (fileChar_[0] || fileChar_[1]) {
+        loadIcons(fileChar_[0].get(), fileChar_[1].get());
+        renderer_.preload(sc);
+    }
+}
+
+void PlayState::fileCharSing(int side, const GameEvent& ev) {
+    Character* ch = fileCharOf(side);
+    if (!ch || (ev.flags & kFlagNoAnim)) return;
+    std::string anim = singAnim(side, ev.lane, ev.flags);
+    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
+    ch->sing(anim);
+    if ((ev.flags & kFlagHey) && ch->hasAnim("hey")) {
+        ch->playAnim("hey", true);
+        ch->specialAnim = true;
+        ch->heyTimer = 0.6;
+    }
+}
+
+void PlayState::fileCharMiss(const GameEvent& ev) {
+    Character* ch = fileCharOf(1);
+    if (!ch) return;
+    if (ev.type == GameEvent::PlayerMine && ch->hasAnim("hurt")) {
+        ch->playAnim("hurt", true);
+        ch->specialAnim = true;
+    } else if (ch->hasMiss && !(ev.flags & kFlagNoMissAnim)) {
+        ch->playAnim(singAnim(1, ev.lane, 0) + "miss", true);
+    }
+}
+
+void PlayState::fileCharsBeat(int b) {
+    for (const CharacterPtr& p : fileChar_) {
+        Character* c = p.get();
+        if (!c) continue;
+        const int every = std::max(1, c->danceEvery);
+        if (((b % every) + every) % every == 0 && c->curAnimName().rfind("sing", 0) != 0 && !c->stunned) c->dance();
+    }
+}
+
+void PlayState::fileCharsUpdate(double dt) {
+    // Holds: a pose a step, as psychHoldRefresh.
+    const double now = app().now;
+    const double stepMs = chart_.stepMs(std::max(0.0, songMs_));
+    const double stepSec = stepMs / 1000.0 / rate_;
+    for (int side = 0; side < 2; ++side) {
+        Character* ch = fileCharOf(side);
+        if (!ch) continue;
+        for (int l = 0; l < chart_.keys; ++l) {
+            const long long h = session_.activeHold(side, l);
+            if (h < 0 || now - holdRefresh_[side][l] < stepSec) continue;
+            holdRefresh_[side][l] = now;
+            const LaneNote& n = session_.lane(side, l)[size_t(h)];
+            if (!(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
+        }
+    }
+    bool holding = false;
+    for (int l = 0; l < chart_.keys; ++l) holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+    for (const CharacterPtr& p : fileChar_)
+        if (p) {
+            p->updateAnim(dt);
+            p->updateChar(dt, stepMs, p.get() == fileCharOf(1) && holding);
+        }
+}
+
 void PlayState::setScriptGlobals() {
     App& a = app();
     const Settings& s = a.settings;
@@ -361,7 +493,7 @@ void PlayState::setScriptGlobals() {
     {
         const Settings& st = app().settings;
         set("noteSkin", st.noteSkin.empty() ? std::string("Default") : st.noteSkin);
-        set("noteSkinPostfix", st.noteSkin.empty() ? std::string() : "-" + st.noteSkin);
+        set("noteSkinPostfix", st.noteSkin.empty() ? std::string() : "-" + noteSkinKey(st.noteSkin));  // "-future", as Psych
         set("splashSkin", st.splashSkin.empty() ? std::string("Psych") : st.splashSkin);
         set("splashSkinPostfix", splashSkinPostfix(st.splashSkin, false));
         set("splashAlpha", double(st.splashAlpha));
@@ -735,7 +867,7 @@ bool PlayState::setupPsych() {
 
     for (Character* c : {sc.dad.get(), sc.bf.get()})
         if (c) barColor_[c == sc.dad.get() ? 0 : 1] = c->barColor;
-    loadIcons();
+    loadIcons(sc.dad.get(), sc.bf.get());
     renderer_.preload(sc);
     backdrop_ = stageLua.empty() && !baseStage_ && sc.stage.objects.empty();
     if (!sc.gfx.missing.empty()) {
@@ -746,13 +878,13 @@ bool PlayState::setupPsych() {
     return true;
 }
 
-void PlayState::loadIcons() {
+void PlayState::loadIcons(Character* left, Character* right) {
     scene::Scene& sc = *scene_;
     for (int i = 0; i < 2; ++i) {
         if (iconTex_[i].id && IsWindowReady()) UnloadTexture(iconTex_[i]);
         iconTex_[i] = Texture2D{};
         hasPsychIcon_[i] = false;
-        Character* c = i == 0 ? sc.dad.get() : sc.bf.get();
+        Character* c = i == 0 ? left : right;
         if (!c || c->builtin) continue;
         std::string f = sc.files.find("images/icons/icon-" + c->icon + ".png");
         if (f.empty()) f = sc.files.find("images/icons/" + c->icon + ".png");
@@ -773,6 +905,7 @@ void PlayState::loadIcons() {
 // ----------------------------------------------------------------- update --
 
 void PlayState::psychUpdate(double dt) {
+    ++frameNo_;  // a note angle set from now on is this frame's
     App& a = app();
     scene::Scene& sc = *scene_;
     ghostChecks_[0] = ghostChecks_[1] = 0;
@@ -808,6 +941,22 @@ void PlayState::psychUpdate(double dt) {
     (void)a;
 }
 
+void PlayState::holdPose(Character& ch, int side, int lane, uint8_t flags) {
+    std::string anim = singAnim(side, lane, flags);
+    if ((flags & kFlagAlt) && !ch.builtin && !ch.hasAnim(anim)) anim = singAnim(side, lane, 0);
+    if (app().settings.sustainAnim == 1) {
+        ch.holdTimer = 0;  // JS Engine: the note's pose stays, not started over
+        return;
+    }
+    // Psych: each piece starts the pose over, or plays the character's
+    // "-hold" pose once (Psych 1.0).
+    const std::string hold = anim + "-hold";
+    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
+    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
+    if (hasHold && (cur == hold || cur == hold + "-loop")) ch.holdTimer = 0;
+    else ch.sing(hasHold ? hold : anim);
+}
+
 void PlayState::psychHoldRefresh() {
     const double now = app().now;
     const double stepSec = chart_.stepMs(std::max(0.0, songMs_)) / 1000.0 / rate_;
@@ -819,21 +968,7 @@ void PlayState::psychHoldRefresh() {
             holdRefresh_[side][l] = now;
             const LaneNote& n = session_.lane(side, l)[size_t(h)];
             Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(side);
-            if (ch && !(n.flags & kFlagNoAnim)) {
-                std::string anim = singAnim(side, l, n.flags);
-                if ((n.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, l, 0);
-                if (app().settings.sustainAnim == 1) {
-                    ch->holdTimer = 0;  // JS Engine: the note's pose stays, not started over
-                } else {
-                    // Psych: each piece starts the pose over, or plays the
-                    // character's "-hold" pose once (Psych 1.0).
-                    const std::string hold = anim + "-hold";
-                    const bool hasHold = !ch->builtin && ch->hasAnim(hold);
-                    const std::string cur = ch->builtin ? ch->lastAnim : ch->curAnimName();
-                    if (hasHold && (cur == hold || cur == hold + "-loop")) ch->holdTimer = 0;
-                    else ch->sing(hasHold ? hold : anim);
-                }
-            }
+            if (ch && !(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
             crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";
             if (noteCallbacksFor(n.type))
@@ -885,7 +1020,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
 
 bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim) {
     const Settings& s = app().settings;
-    if (!s.doubleGhost || ch.builtin || !ch.graphic || greenScreen_ || ghostChecks_[side] >= 4) return false;
+    if (!s.doubleGhost || ch.builtin || !ch.graphic || bgHidden_ || ghostChecks_[side] >= 4) return false;
     ++ghostChecks_[side];
     // JS Engine's rows: a 48th of a beat (Conductor.secsToRow); a chord is
     // two notes or more of the side in one (a stack counts each of its notes).
@@ -929,7 +1064,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
 
 void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
     const Settings& s = app().settings;
-    if (s.crossFadeMode == kCrossFadeOff || greenScreen_) return;
+    if (s.crossFadeMode == kCrossFadeOff || bgHidden_) return;
     const bool typeBf = noteType && int(noteType) == crossFadeTypes_[0], typeGf = noteType && int(noteType) == crossFadeTypes_[1];
     bool section = false;
     if (!crossFadeSections_.empty()) {
@@ -1650,7 +1785,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         return true;
     }
     if (n == "Windows Notification") {
-        notices_.push_back({v1.empty() ? std::string("God's Hand") : e.v1, e.v2, a.now, 1});
+        notices_.push_back({v1.empty() ? std::string(kWindowTitle) : e.v1, e.v2, a.now, 1});
         return true;
     }
     if (n == "Enable Bot Energy" || n == "Disable Bot Energy") {
@@ -1841,7 +1976,7 @@ void PlayState::changeCharacter(int who, const std::string& name) {
         rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
     }
     if (who < 2) {
-        loadIcons();
+        loadIcons(sc.dad.get(), sc.bf.get());
         updateDrain();  // the new opponent's health_drain
     }
     if (scripts_) {
@@ -1911,7 +2046,7 @@ void PlayState::psychDraw() {
     scene::Scene& sc = *scene_;
     const double now = a.now;
     gfx::beginCanvas();
-    if (backdrop_ && !greenScreen_) {
+    if (backdrop_ && !bgHidden_) {
         gfx::endCanvas();
         gfx::beginCanvas(0.94f, {640, 370});
         stage_.drawBack(now);
@@ -1986,16 +2121,27 @@ void PlayState::psychDraw() {
         renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(rw), float(rh)});
         gfx::beginCanvas();
     };
+    // The cameras in FlxG.cameras' order, bottom first: Psych's three and
+    // those the scripts made and put between them (a character on a camera of
+    // its own stays clear of the game camera's shaders, issue #104).
     // The song's own background video takes the game camera's place: no
     // stage, no characters.
     // Showcase Mode's green screen (issue #69): neither (JS Engine's
     // Characters and BG off, with its chroma screen).
-    if (greenScreen_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
-    else if (bgVideo_) drawBackgroundVideo();
-    else pass(scene::Cam::Game, sc.camGame, false);
-    if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
-    pass(scene::Cam::Hud, sc.camHud, true);
-    pass(scene::Cam::Other, sc.camOther, false);
+    // Options > Characters and BG off (JS Engine's): black.
+    renderer_.hideCharacters = bgHidden_ || bgVideo_;
+    const std::vector<scene::Cam> cams = sc.camList;  // a copy: drawing the HUD may run scripts
+    for (const scene::Cam c : cams) {
+        if (c != scene::Cam::Game) {
+            pass(c, sc.cam(c), c == scene::Cam::Hud);
+            continue;
+        }
+        if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
+        else if (bgVideo_) drawBackgroundVideo();
+        else pass(c, sc.camGame, false);
+        if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
+    }
+    renderer_.hideCharacters = false;
     gfx::endCanvas();
     for (const std::string& e : renderer_.errors) debugNotice(e, true, false);
     renderer_.errors.clear();
@@ -2158,7 +2304,7 @@ bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name,
     s->tag = tag;
     s->x = x;
     s->y = y;
-    s->cam = scene::Scene::camFromName(cam);
+    s->cam = scene_->camByName(cam);
     if (auto it = sc.objects.find(tag); it != sc.objects.end()) sc.remove(it->second);
     sc.objects[tag] = s;
     sc.addFront(s);
@@ -2361,7 +2507,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
         if (w == "height") return num(gfx::H);
         if (w == "x") return num(pos.x);
         if (w == "y") return num(pos.y);
-        if (w == "title") { out = std::string("God's Hand"); return true; }
+        if (w == "title") { out = std::string(kWindowTitle); return true; }
         if (w == "fullscreen") return flag(IsWindowFullscreen());
         if (w == "resizable") return flag(!platform::kMobile);
         if (w == "borderless" || w == "maximized" || w == "minimized") return flag(false);
@@ -2407,7 +2553,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     // Showcase Mode (issue #69): JS Engine's flags for it, and its rendering mode.
     if (c == "ClientPrefs.showcaseMode") return flag(showcase_ != kShowcaseOff);
     if (c == "ClientPrefs.showcaseST") { out = std::string(showcase_ == kShowcaseAmz ? "AMZ" : "JS"); return true; }
-    if (c == "ClientPrefs.charsAndBG") return flag(!greenScreen_);
+    if (c == "ClientPrefs.charsAndBG") return flag(!bgHidden_);
     if (c == "ClientPrefs.ffmpegMode") return flag(rendering_);
     if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
     // The player's own options, by Psych's names (ClientPrefs / ClientPrefs.data).
@@ -2739,8 +2885,15 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
     if (f == "offsetY") { out = double(vis ? vis->offsetY : 0.0f); return true; }
     if (f == "multSpeed") { out = double(vis ? vis->multSpeed : 1.0f); return true; }
     if (f == "x") { out = double(strum(side, lane).x + (vis ? vis->offsetX : 0.0f)); return true; }
+    if (f == "angle") {  // the strum's direction and angle (copyAngle), or what a script set
+        const scene::Strum& st = strum(side, lane);
+        out = double(vis && (vis->angleFrame == frameNo_ || (!vis->copyAngle && vis->angleFrame)) ? vis->angle
+                                                                                                 : st.direction - 90.0f + st.angle);
+        return true;
+    }
     if (getTypeLook(side, n->type, f, out)) return true;  // texture, rgbShader, noteSplashData... (the type's)
-    if (f == "copyAlpha" || f == "copyX" || f == "copyY" || f == "copyAngle") { out = true; return true; }
+    if (f == "copyAngle") { out = vis ? vis->copyAngle : true; return true; }
+    if (f == "copyAlpha" || f == "copyX" || f == "copyY") { out = true; return true; }
     if (f == "lowPriority") { out = false; return true; }
     if (f == "hitHealth") { out = 0.023; return true; }
     if (f == "missHealth") { out = 0.0475; return true; }
@@ -2782,6 +2935,13 @@ bool PlayState::noteSet(std::string_view group, int index, std::string_view f, c
     if (f == "offsetX") { noteVis_[n->id].offsetX = float(scene::toNum(v)); return true; }
     if (f == "offsetY") { noteVis_[n->id].offsetY = float(scene::toNum(v)); return true; }
     if (f == "multSpeed") { noteVis_[n->id].multSpeed = float(std::max(0.05, scene::toNum(v, 1))); return true; }
+    if (f == "angle") {
+        NoteVis& nv = noteVis_[n->id];
+        nv.angle = float(scene::toNum(v));
+        nv.angleFrame = frameNo_;
+        return true;
+    }
+    if (f == "copyAngle") { noteVis_[n->id].copyAngle = scene::toBool(v, true); return true; }
     // The note's picture, colours and splash (issues #76, #79): every note of its type on its side.
     if (setTypeLook(side, n->type, f, v)) return true;
     return true;  // copyX and friends: accepted, no visual change

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 #include "raylib.h"
@@ -33,7 +34,8 @@ public:
     void opponentHit();
     void miss();
     void beat();
-    void draw(Rectangle area, float alpha) const;
+    // time: written in the pane's top right corner ("1:07 / 3:40", #104), or nothing.
+    void draw(Rectangle area, float alpha, std::string_view time = {}) const;
 
 private:
     Spectrum spec_{40, 4096};

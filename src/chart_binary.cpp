@@ -201,9 +201,9 @@ bool isBinaryChart(const std::string& path) {
 }
 
 bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level,
-                      std::string& err) {
+                      std::string& err, bool pastGhx) {
     level = std::clamp(level, 1, 9);
-    if (sn.compressedSpam) {
+    if (sn.compressedSpam && !pastGhx) {
         err = kCompressedSpamRefused;
         return false;
     }
@@ -234,8 +234,10 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
     }
     std::string head;
     // Version 3 when no note needs the big table, so older versions of the
-    // game read it; else 6 (notes listed one by one past a stack byte).
-    const uint32_t version = sn.big.empty() ? 3u : kVersion;
+    // game read it; else 6 (notes listed one by one past a stack byte) - or
+    // 5 for compressed spam kept past a billion (issue #124: read back as
+    // such, its counts a count chart's cells, not notes listed).
+    const uint32_t version = sn.big.empty() ? 3u : sn.compressedSpam ? 5u : kVersion;
     putU32(head, kMagic);
     putU32(head, version);
     putU64(head, n);

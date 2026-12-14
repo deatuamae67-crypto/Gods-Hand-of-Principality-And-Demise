@@ -32,6 +32,18 @@ struct CharacterState {
 
 // feet: ground anchor. faceLeft mirrors the body (the player faces left).
 void drawCharacter(const CharacterState& s, Vector2 feet, float scale, double now, bool faceLeft);
+// Off while the figures are written out as spritesheets (issue #115): no
+// shadow on the floor and no bubbles floating round them, the figure alone.
+void setFigureSurroundings(bool on);
+// The shadow a figure casts on the floor round its feet: its size in the
+// figure's own units (times the scale it is drawn at) and how dark it is.
+struct FloorShadow {
+    float rx = 0, ry = 0, alpha = 0;
+};
+FloorShadow figureShadow(CharId id);
+// That shadow, sized in the units drawn in, round feet (a character from a
+// file on the game's own stage, whose picture has none).
+void drawFloorShadow(Vector2 feet, const FloorShadow& f);
 // The head alone, for the health bar and the song list; faceLeft turns it.
 void drawIcon(CharId id, Color tint, Vector2 center, float size, bool losing, double now, bool faceLeft = false);
 

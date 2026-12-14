@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // Chart editor (Freeplay: 7). A Psych / JS Engine style grid: an event lane,
@@ -8,6 +8,7 @@
 // this game, Psych Engine and JS Engine all read.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -22,10 +23,12 @@
 #include <numeric>
 #include <optional>
 #include <random>
+#include <thread>
 #include <unordered_map>
 
 #include "app.hpp"
 #include "audio_decode.hpp"
+#include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "chart_tools.hpp"
@@ -35,6 +38,7 @@
 #include "editor_ui.hpp"
 #include "keys.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "raylib.h"
 #include "scene.hpp"
@@ -63,14 +67,14 @@ const char* kBaseNoteTypes[] = {"", "Alt Animation", "Hurt Note", "GF Sing", "No
 const int kSnaps[] = {4, 8, 12, 16, 24, 32, 48, 64, 96, 192};
 const std::string kNoType;
 
-// Song tab, "Save as": what a save writes (issue #22); a count chart (.ghn,
-// issue #36) holds each stack as one note with its count.
-// "Compressed JSON" is JS Engine's "Save Compressed": the same JSON with no
-// spaces or line breaks (Json.stringify without indent), any engine reads it.
-enum SaveFormat { kSaveJson = 0, kSaveGhc = 1, kSaveBoth = 2, kSaveGhn = 3, kSaveJsonCompressed = 4 };
+// The Song tab's "Save as" (issue #22): Psych's JSON, the game's .ghx (issue
+// #114: every note a record of its own), both (the .ghx beside the JSON, which
+// the game plays), or "Compressed JSON" - JS Engine's "Save Compressed": the
+// same JSON with no spaces or line breaks (Json.stringify without indent),
+// any engine reads it.
+enum SaveFormat { kSaveJson = 0, kSaveGhx = 1, kSaveBoth = 2, kSaveJsonCompressed = 3 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
-// memory: more than this many notes are saved as .ghc, .ghb or .ghn, which
-// hold any number of them.
+// memory: more than this many notes are saved as .ghx, which holds a billion.
 constexpr uint64_t kMaxJsonNotes = uint64_t(1) << 31;
 
 // JSON with the spaces and line breaks between its tokens taken out (strings kept as they are).
@@ -161,6 +165,10 @@ public:
         loadEditorSettings();
     }
     ~ChartEditorState() override {
+        if (saver_.joinable()) {  // leaving while a save is written: it stops, nothing written
+            saveProgress_->cancel = true;
+            saver_.join();
+        }
         full_.reset();
         for (Buddy& b : buddies_) {
             if (b.job.valid()) {
@@ -194,7 +202,8 @@ public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
-        if (loaded_ && error_.empty())
+        if (saver_.joinable()) t.keys = {{"STOP", KEY_ESCAPE}};  // a long save: it can be stopped
+        else if (loaded_ && error_.empty())
             t.keys = {{"PLAY", KEY_SPACE}, {"SAVE", KEY_F2}, {"UNDO", KEY_F3}, {"BACK", KEY_ESCAPE}};
         return t;
     }
@@ -223,9 +232,27 @@ public:
             if (!p.ok) error_ = p.error.empty() ? "cannot load the chart" : p.error;
             else load(p);
         }
+        if (saver_.joinable()) {  // a save past a billion notes being written: the editor waits
+            pollSave();
+            if (saver_.joinable()) return;
+        }
         if (!error_.empty() || !loaded_) {
             if (in.back() || in.accept()) a.change(makeFreeplay());
-            if (!error_.empty() && !a.autoRun.editorExport.empty()) a.quit = true;
+            if (!error_.empty() && (!a.autoRun.editorExport.empty() || a.autoRun.editorSave)) {
+                if (a.autoRun.editorSave) std::printf("%s\n", error_.c_str());
+                a.quit = true;
+            }
+            return;
+        }
+        if (a.autoRun.editorSave) {  // testing: saved as the Song tab says, and quit
+            save(false);
+            if (saver_.joinable()) {  // past a billion notes: its thread, waited for here
+                saver_.join();
+                SaveJob job = std::move(saveJob_);
+                finishWrite(job);
+            }
+            std::printf("%s\n", flash_.c_str());
+            a.quit = true;
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
@@ -436,7 +463,9 @@ public:
             return;
         }
         if (advanced_) {
+            if (saver_.joinable()) ui_.click = ui_.rclick = false;
             drawAdvanced();
+            drawSaving();
             gfx::endCanvas();
             return;
         }
@@ -447,7 +476,7 @@ public:
         const bool onPreview = previewMode_ != kPreviewOff && previewMouse();
         const bool click = ui_.click, rclick = ui_.rclick;
         const float wheel = ui_.wheel;
-        if (onPreview || help_) {  // the help (F1) takes every click: one closes it
+        if (onPreview || help_ || saver_.joinable()) {  // the help (F1) takes every click: one closes it (a save, every one)
             ui_.click = ui_.rclick = false;
             ui_.wheel = 0;
         }
@@ -462,14 +491,33 @@ public:
             drawHelp();
         }
         ui_.overlays();  // the panel's and the menus' open lists, over everything
-        if (!ui_.used && !typing_ && !onPreview) handleGridMouse();
+        if (!ui_.used && !typing_ && !onPreview && !saver_.joinable()) handleGridMouse();
         ui_.click = click;
         ui_.rclick = rclick;
         ui_.wheel = wheel;
         if (a.now - flashAt_ < 3.0)
             gfx::text(FontId::Ui, flash_, kGridCenter, gfx::H - 40, 24,
                       gfx::fade(gfx::rgb(0xFFE08A), float(std::min(1.0, 3.0 - (a.now - flashAt_)))), Align::Center, 1.5f);
+        drawSaving();
         gfx::endCanvas();
+    }
+
+    // A save past a billion notes being written (issue #124): how far.
+    void drawSaving() {
+        if (!saver_.joinable()) return;
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(BLACK, 0.7f));
+        const GhxProgress& p = *saveProgress_;
+        const double f = p.fraction();
+        gfx::text(FontId::Ui, "Saving the .ghx: every note listed...", gfx::W / 2, gfx::H / 2 - 70, 30, WHITE, Align::Center, 2.0f);
+        const Rectangle bar{gfx::W / 2 - 300, gfx::H / 2 - 16, 600, 26};
+        DrawRectangleRec(bar, Color{48, 44, 60, 255});
+        DrawRectangleRec({bar.x, bar.y, float(bar.width * f), bar.height}, gfx::rgb(0xFFE08A));
+        DrawRectangleLinesEx(bar, 2, WHITE);
+        const std::string line = TextFormat("%.1f%%", 100.0 * f) + std::string("   ") + fmtCount(Count(p.written.load())) + " / " +
+                                 fmtCount(Count(p.total.load())) + " notes";
+        gfx::text(FontId::Ui, line, gfx::W / 2, gfx::H / 2 + 30, 22, WHITE, Align::Center);
+        gfx::text(FontId::Ui, p.cancel.load() ? "Stopping..." : (app().touchMode ? "STOP to stop saving" : "ESC stop saving"),
+                  gfx::W / 2, gfx::H / 2 + 62, 22, gfx::fade(WHITE, 0.7f), Align::Center);
     }
 
 private:
@@ -506,29 +554,7 @@ private:
         events_.clear();
         selEvent_ = -1;
         const double endMs = std::max({c.lengthMs + 4000.0, audioMs, 8000.0});
-        if (!c.sections.empty()) {
-            // The chart's own sections, lengths and tempos included.
-            for (const SectionInfo& si : c.sections) {
-                EdSection s;
-                s.mustHit = si.mustHit;
-                s.gf = si.gf;
-                s.altAnim = si.alt;
-                s.beats = si.beats > 0 ? si.beats : 4;
-                s.bpm = si.bpm > 0 ? si.bpm : c.bpmAt(si.timeMs + 0.01);
-                s.extras = si.extras;  // its other keys (JS Engine's crossFade...), written back as they came
-                sections_.push_back(s);
-            }
-        } else {
-            // Sections of 4 beats with the BPM in force at their start.
-            double t = 0;
-            while (t < endMs && sections_.size() < 200000) {
-                EdSection s;
-                s.bpm = c.bpmAt(t + 0.01);
-                s.mustHit = c.focusAt(t + 1) == 1;
-                sections_.push_back(s);
-                t += 4 * 60000.0 / s.bpm;
-            }
-        }
+        sections_ = edtools::sectionsOf(c, endMs);  // the chart's own, and those before them (issue #120)
         notes_.reserve(c.notes.size());
         std::vector<uint16_t> ids(c.noteTypes.size());
         for (size_t i = 0; i < ids.size(); ++i) ids[i] = typeId(c.noteTypes[i]);
@@ -567,8 +593,8 @@ private:
             for (const auto& f : fs::directory_iterator(toPath(entry_->dataDir), ec))
                 if (equalsI(pathStr(f.path().filename()), "events.json")) eventsFile_ = pathStr(f.path());
         }
-        // Saved as it was found: a .ghc alone stays a .ghc (a chart of a
-        // billion notes is not written out as JSON), a .ghc with its JSON
+        // Saved as it was found: a .ghx alone stays a .ghx (a chart of a
+        // billion notes is not written out as JSON), a .ghx with its JSON
         // keeps both.
         saveFormat_ = kSaveJson;
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
@@ -583,23 +609,33 @@ private:
                 }
             }
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
-            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kCountChartExt)) saveFormat_ = kSaveGhn;
-        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
-            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kBinaryChartExt)) {
+            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kGhxExt)) {
                 std::error_code ec;
                 const std::string& g = entry_->chartPaths[i];
-                saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kBinaryChartExt)) + ".json"), ec) ? kSaveBoth
-                                                                                                                       : kSaveGhc;
+                saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kGhxExt)) + ".json"), ec) ? kSaveBoth : kSaveGhx;
             }
-        // AutoChart's charts stay AutoChart's: saved as .ghac only (issue #36).
+        // One of the game's old charts past a billion notes stays the game's
+        // own: a .ghx listing every note (issue #124), or the .ghc when there
+        // are 2^64 or more (issue #120).
+        // (One within a billion - listed as it is from a folder the scan
+        // could not write - is saved as .ghx.)
+        pastOld_ = false;
+        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
+            if (entry_->diffs[i] == diff_ && oldOwnChartName(entry_->chartPaths[i])) {
+                pastOld_ = c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
+                saveFormat_ = kSaveGhx;
+            }
+        // AutoChart's charts stay AutoChart's: saved as .ghx only, with its
+        // mark (issue #36).
         autoCharted_ = c.autoCharted;
-        if (autoCharted_) saveFormat_ = kSaveGhn;
+        if (autoCharted_) saveFormat_ = kSaveGhx;
         loaded_ = true;
         App& a = app();
         a.mixer.setTracks(inst_, voiceP_, voiceO_);
         a.mixer.setRate(1.0);
         if (entry_->builtin) flash("Built-in song: saving makes an editable copy in songs/");
-        if (autoCharted_) flash("Made by AutoChart: it saves as .ghac only, which no other engine reads");
+        if (autoCharted_) flash("Made by AutoChart: it saves as .ghx only, which keeps the shame watermark");
+        else if (pastOld_) flash("Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)");
         else if (compressedSpam_) flash("Compressed spam (notes worth more than one): it saves as iutk .bin, its own format");
     }
 
@@ -909,8 +945,9 @@ private:
                 r.first->sel = true;
                 ++count;
             }
+        userSel_ = true;
         statsDirty_ = true;
-        flash(TextFormat("%d notes selected", count));
+        flash(TextFormat("%s notes selected", fmtCountLL(count).c_str()));
     }
     void deleteSelection() {
         double a = 1e300, b = -1e300;
@@ -944,36 +981,73 @@ private:
         return -1;
     }
 
-    // Copy: the selected notes (or the section under the line), relative to
-    // the first one's snapped time; paste puts them at the line.
+    // The clipboard holds beats from where the copy starts (JS Engine's), so
+    // what is copied under one BPM pastes as the same rhythm under another.
+    // clipWhole_: it holds whole sections, pasted at a section's start.
+    void clipNote(const EdNote& n, double baseBeat) {
+        EdNote c = n;
+        const double b = beatAt(n.t);
+        c.t = b - baseBeat;
+        c.len = n.len > 0 ? beatAt(n.t + n.len) - b : 0;
+        c.sel = false;
+        clipboard_.push_back(c);
+    }
+    void clipEvent(const psych::ChartEvent& e, double baseBeat) {
+        psych::ChartEvent c = e;
+        c.timeMs = beatAt(e.timeMs) - baseBeat;
+        clipEvents_.push_back(c);
+    }
+    // Copy (CTRL + C) takes the selection when it was made on purpose and
+    // some of it is on screen; else the section under the line - a note just
+    // placed, notes pasted earlier or a selection scrolled away do not stand
+    // in for the section (issue #113).
+    bool selectionToCopy() {
+        if (!userSel_ || !anySelected()) return false;
+        const double tTop = cur_ - (lineY() - 40) / pxPerMs() - laneW() / pxPerMs(), tBot = cur_ + (gfx::H - lineY()) / pxPerMs();
+        for (auto r = notesIn(tTop, tBot); r.first != r.second; ++r.first)
+            if (r.first->sel) return true;
+        return false;
+    }
     void copySelectionOrSection() {
+        if (selectionToCopy()) copySelected();
+        else copySection();
+    }
+    void copySelected() {
+        const EdNote* first = firstSelected();
+        if (!first) return;
         clipboard_.clear();
         clipEvents_.clear();
-        double base;
-        if (anySelected()) {
-            base = msAtBeat(snapBeat(beatAt(firstSelected()->t)));
-            for (const EdNote& n : notes_)
-                if (n.sel) clipboard_.push_back(n);
-        } else {
-            const int s = sectionAt(cur_);
-            base = sectionStart(s);
-            const double b = sectionStart(s + 1);
-            if (affectNotes_)
-                for (auto r = notesIn(base - 0.5, b - 0.5); r.first != r.second; ++r.first)
-                    if (r.first->t < b - 0.5) clipboard_.push_back(*r.first);
-            if (affectEvents_)
-                for (const psych::ChartEvent& e : events_)
-                    if (e.timeMs >= base - 0.5 && e.timeMs < b - 0.5) clipEvents_.push_back(e);
-        }
-        for (EdNote& n : clipboard_) {
-            n.t -= base;
-            n.sel = false;
-        }
-        for (psych::ChartEvent& e : clipEvents_) e.timeMs -= base;
-        flash(TextFormat("Copied %d notes", int(clipboard_.size())));
+        const double b = beatAt(first->t), base = cells() ? cellBeat(b) : snapBeat(b);
+        for (const EdNote& n : notes_)
+            if (n.sel) clipNote(n, base);
+        clipWhole_ = false;
+        flash(clipboard_.size() == 1 ? std::string("Copied the selected note")
+                                     : "Copied the " + fmtCountLL((long long)clipboard_.size()) + " selected notes");
+    }
+    // The section under the line: its notes and events (as the Section tab's
+    // Notes / Events boxes say).
+    void copySection() {
+        clipboard_.clear();
+        clipEvents_.clear();
+        const int s = sectionAt(cur_);
+        const double a = sectionStart(s), b = sectionStart(s + 1), base = beatAt(a);
+        if (affectNotes_)
+            for (auto r = notesIn(a - 0.5, b - 0.5); r.first != r.second; ++r.first)
+                if (r.first->t < b - 0.5) clipNote(*r.first, base);
+        if (affectEvents_)
+            for (const psych::ChartEvent& e : events_)
+                if (e.timeMs >= a - 0.5 && e.timeMs < b - 0.5) clipEvent(e, base);
+        clipWhole_ = true;
+        flash("Copied section " + std::to_string(s) + ": " + clipSummary());
+    }
+    std::string clipSummary() const {
+        std::string r = fmtCountLL((long long)clipboard_.size()) + (clipboard_.size() == 1 ? " note" : " notes");
+        if (!clipEvents_.empty()) r += ", " + fmtCountLL((long long)clipEvents_.size()) + (clipEvents_.size() == 1 ? " event" : " events");
+        return r;
     }
     // JS Engine's copy of a range of sections: their notes and events go to
-    // the clipboard, from the start of the first one; paste puts them at the line.
+    // the clipboard, from the start of the first one; paste puts them at the
+    // start of the section under the line.
     void copySectionRange(int from, int to) {
         if (from > to) std::swap(from, to);
         from = std::max(0, from);
@@ -981,21 +1055,13 @@ private:
         if (to < from) return;
         clipboard_.clear();
         clipEvents_.clear();
-        const double base = sectionStart(from), end = sectionStart(to + 1);
-        for (auto r = notesIn(base - 0.5, end - 0.5); affectNotes_ && r.first != r.second; ++r.first)
-            if (r.first->t < end - 0.5) {
-                EdNote n = *r.first;
-                n.t -= base;
-                n.sel = false;
-                clipboard_.push_back(n);
-            }
+        const double a = sectionStart(from), end = sectionStart(to + 1), base = beatAt(a);
+        for (auto r = notesIn(a - 0.5, end - 0.5); affectNotes_ && r.first != r.second; ++r.first)
+            if (r.first->t < end - 0.5) clipNote(*r.first, base);
         for (const psych::ChartEvent& e : events_)
-            if (affectEvents_ && e.timeMs >= base - 0.5 && e.timeMs < end - 0.5) {
-                psych::ChartEvent c = e;
-                c.timeMs -= base;
-                clipEvents_.push_back(c);
-            }
-        flash(TextFormat("Copied sections %d to %d: %d notes", from, to, int(clipboard_.size())));
+            if (affectEvents_ && e.timeMs >= a - 0.5 && e.timeMs < end - 0.5) clipEvent(e, base);
+        clipWhole_ = true;
+        flash(TextFormat("Copied sections %d to %d: %s", from, to, clipSummary().c_str()));
     }
 
     void reloadAudio() {
@@ -1020,31 +1086,71 @@ private:
 
     // Cut: copy, then remove what was copied (the selection, or the section's notes and events).
     void cutSelectionOrSection() {
-        const bool sel = anySelected();
-        copySelectionOrSection();
-        if (sel) deleteSelection();
-        else clearSection(affectNotes_, affectEvents_);
-        flash(TextFormat("Cut %d notes", int(clipboard_.size())));
+        if (selectionToCopy()) {
+            copySelected();
+            deleteSelection();
+            flash("Cut " + clipSummary());
+        } else {
+            cutSection();
+        }
     }
+    void cutSection() {
+        copySection();
+        clearSection(affectNotes_, affectEvents_);
+        flash("Cut section " + std::to_string(sectionAt(cur_)) + ": " + clipSummary());
+    }
+    // Paste (CTRL + V): sections at the start of the section under the line,
+    // notes at the line (its cell).
     void paste() {
-        if (clipboard_.empty() && clipEvents_.empty()) return;
+        const double b = beatAt(cur_);
+        if (clipWhole_) pasteSection();
+        else pasteAt(cells() ? cellBeat(b) : snapBeat(b), "at the line");
+    }
+    void pasteSection() {
+        const int s = sectionAt(cur_);
+        pasteAt(beatAt(sectionStart(s)), ("on section " + std::to_string(s)).c_str());
+    }
+    // The clipboard at beat `at`: the notes pasted are selected (DEL removes
+    // them again); a note where one already is is not doubled, nor an event.
+    void pasteAt(double at, const char* where) {
+        if (clipboard_.empty() && clipEvents_.empty()) {
+            flash("Nothing copied yet");
+            return;
+        }
         snapshot();
         clearSelection();
-        const double at = anySelected() ? cur_ : msAtBeat(snapBeat(beatAt(cur_)));
-        statsDirty_ = true;
+        userSel_ = false;
+        const size_t n0 = notes_.size();
+        auto taken = [&](double t, int col) {
+            auto it = std::lower_bound(notes_.begin(), notes_.begin() + long(n0), t - 0.5, [](const EdNote& n, double v) { return n.t < v; });
+            for (; it != notes_.begin() + long(n0) && it->t <= t + 0.5; ++it)
+                if (it->col == col) return true;
+            return false;
+        };
+        long long added = 0;
         for (EdNote c : clipboard_) {
-            c.t += at;
+            const double b = at + c.t;
+            c.t = msAtBeat(b);
+            c.len = c.len > 0 ? msAtBeat(b + c.len) - c.t : 0;
             c.sel = true;
-            if (findNote(c.t, c.col, 0.5) < 0) notes_.push_back(c);
+            if (c.col >= 2 * keys_ || taken(c.t, c.col)) continue;
+            notes_.push_back(c);
+            ++added;
         }
+        const size_t e0 = events_.size();
         for (psych::ChartEvent e : clipEvents_) {
-            e.timeMs += at;
-            events_.push_back(e);
+            e.timeMs = msAtBeat(at + e.timeMs);
+            bool dup = false;
+            for (size_t i = 0; i < e0 && !dup; ++i)
+                dup = std::fabs(events_[i].timeMs - e.timeMs) < 0.5 && events_[i].name == e.name && events_[i].v1 == e.v1 && events_[i].v2 == e.v2;
+            if (!dup) events_.push_back(e);
         }
         sortNotes();
         sortEvents();
         dirty_ = statsDirty_ = true;
-        flash(TextFormat("Pasted %d notes", int(clipboard_.size())));
+        std::string msg = "Pasted " + fmtCountLL(added) + (added == 1 ? " note" : " notes");
+        if (events_.size() > e0) msg += ", " + fmtCountLL((long long)(events_.size() - e0)) + (events_.size() - e0 == 1 ? " event" : " events");
+        flash(msg + " " + where);
     }
     void clearSection(bool notes, bool events) {
         snapshot();
@@ -1091,12 +1197,14 @@ private:
         const int s = sectionAt(cur_), from = s - back;
         if (from < 0) return;
         snapshot();
-        const double fa = sectionStart(from), fb = sectionStart(from + 1), to = sectionStart(s);
+        const double fa = sectionStart(from), fb = sectionStart(from + 1), shift = beatAt(sectionStart(s)) - beatAt(fa);
         std::vector<EdNote> add;
         for (const EdNote& n : notes_)
-            if (n.t >= fa - 0.5 && n.t < fb - 0.5) {
+            if (n.t >= fa - 0.5 && n.t < fb - 0.5) {  // in beats: the same rhythm under another BPM
                 EdNote c = n;
-                c.t = to + (n.t - fa);
+                const double b = beatAt(n.t) + shift;
+                c.t = msAtBeat(b);
+                c.len = n.len > 0 ? msAtBeat(beatAt(n.t + n.len) + shift) - c.t : 0;
                 c.sel = false;
                 add.push_back(c);
             }
@@ -1178,9 +1286,47 @@ private:
     Rectangle laneBar() const { return {viewL(), 31, viewR() - viewL(), 7}; }
     float lineY() const { return 220.0f; }
     float pxPerMs() const { return 0.45f * zoom_; }
+    // Psych's grid (issue #113): the lines are the cells' edges and a note
+    // sits in its cell, its top on its time - a click puts it in the cell
+    // under the mouse. The Lines grid: notes centred on the nearest line.
+    bool cells() const { return grid_ == 0; }
+    // How far below its time a note's centre is drawn: half a lane (a
+    // square cell's) in Psych's grid, nothing on lines.
+    float noteDrop() const { return cells() ? laneW() * 0.5f : 0.0f; }
+    double cellBeat(double b) const { return std::floor(b / snapBeats() + 1e-9) * snapBeats(); }
+    double timeAtY(float y) const { return cur_ + (y - lineY()) / pxPerMs(); }
     double snappedTimeAtY(float y) {
-        const double raw = cur_ + (y - lineY()) / pxPerMs();
-        return msAtBeat(snapBeat(beatAt(std::max(0.0, raw))));
+        const double b = beatAt(std::max(0.0, timeAtY(y)));
+        return msAtBeat(cells() ? cellBeat(b) : snapBeat(b));
+    }
+    // The note of column `col` drawn under the point at y (-1: none): in
+    // Psych's grid the one whose square, from its time down, holds it (the
+    // latest: it is drawn over the others), on lines the nearest one within
+    // its square. Exact placement: only a note in this very cell counts, so
+    // one can go right after another one at a fine snap.
+    long noteAtY(int col, float y) {
+        const double tm = timeAtY(y), box = laneW() / pxPerMs();
+        if (!exactPlace_) return edtools::noteAt(notes_, col, tm, box, cells());
+        const double b = beatAt(std::max(0.0, tm));
+        const double cb = cells() ? cellBeat(b) : snapBeat(b) - snapBeats() * 0.5;
+        return edtools::noteAt(notes_, col, tm, box, cells(), msAtBeat(cb) - 1e-6, msAtBeat(cb + snapBeats()) - 1e-6);
+    }
+    // The event drawn under the point at y (-1: none), as noteAtY.
+    long eventAtY(float y) {
+        const double tm = timeAtY(y), sq = laneW() / pxPerMs();
+        long best = -1;
+        double bestD = 1e300;
+        for (size_t i = 0; i < events_.size(); ++i) {
+            const double et = events_[i].timeMs;
+            const bool in = cells() ? (et <= tm && et > tm - sq) : std::fabs(et - tm) <= sq * 0.48;
+            if (!in) continue;
+            const double d = std::fabs(tm - et);
+            if (d <= bestD) {
+                bestD = d;
+                best = long(i);
+            }
+        }
+        return best;
     }
     bool mouseCell(int& col, double& t) {
         const Vector2 m = ui_.mouse;
@@ -1198,19 +1344,26 @@ private:
         return t >= 0;
     }
 
+    // The grid's mouse, as Psych's (issue #113): a click on a note removes it,
+    // CTRL + click (or SHIFT + click) adds it to the selection or takes it out,
+    // ALT + click selects it alone with the Note tab's type, a click on an
+    // empty cell puts a note there (drag down: a hold), right click removes,
+    // SHIFT + drag selects a box. A note is clicked where it is drawn.
     void handleGridMouse() {
         const Input& in = app().input;
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
         const bool ctrl = in.isDown(KEY_LEFT_CONTROL) || in.isDown(KEY_RIGHT_CONTROL);
+        const bool alt = in.isDown(KEY_LEFT_ALT) || in.isDown(KEY_RIGHT_ALT);
+        const bool tapSel = app().touchMode && touchSelect_;  // touch: SELECT on
         int col = 0;
         double t = 0;
         const bool inGrid = mouseCell(col, t);
         double et = 0;
         const bool inEvents = mouseEventCell(et);
-        const double tol = std::max(4.0, 60000.0 / bpmAt(t) * snapBeats() * 0.45);
-        // Event lane: click selects or adds, right click removes.
+        // Event lane: a click on an event selects it (the Events tab edits
+        // it), elsewhere adds one; right click removes.
         if (inEvents && ui_.click) {
-            const long hit = findEvent(et, tol);
+            const long hit = eventAtY(ui_.mouse.y);
             if (hit >= 0) {
                 selEvent_ = hit;
             } else if (view_ & kViewLockEvents) {
@@ -1231,7 +1384,7 @@ private:
             return;
         }
         if (inEvents && ui_.rclick) {
-            const long hit = findEvent(et, tol);
+            const long hit = eventAtY(ui_.mouse.y);
             if (hit >= 0) {
                 snapshot();
                 events_.erase(events_.begin() + hit);
@@ -1251,8 +1404,20 @@ private:
                 boxing_ = false;
                 const float ya = std::min(boxA_.y, ui_.mouse.y), yb = std::max(boxA_.y, ui_.mouse.y);
                 const float xa = std::min(boxA_.x, ui_.mouse.x), xb = std::max(boxA_.x, ui_.mouse.x);
-                const double ta = cur_ + (ya - lineY()) / pxPerMs(), tb = cur_ + (yb - lineY()) / pxPerMs();
-                const int ca = int((xa - gridX()) / laneW()), cb = int((xb - gridX()) / laneW());
+                if (yb - ya < 4 && xb - xa < 4) {  // SHIFT + click: as CTRL + click (Psych 1.0)
+                    const int c = int(std::floor((boxA_.x - gridX()) / laneW()));
+                    const long hit = c >= 0 && c < 2 * keys_ ? noteAtY(c, boxA_.y) : -1;
+                    if (hit >= 0) {
+                        notes_[size_t(hit)].sel = !notes_[size_t(hit)].sel;
+                        userSel_ = true;
+                        statsDirty_ = true;
+                    }
+                    return;
+                }
+                // The notes drawn with their middle in the box.
+                const double drop = noteDrop() / pxPerMs();
+                const double ta = timeAtY(ya) - drop, tb = timeAtY(yb) - drop;
+                const int ca = int(std::floor((xa - gridX()) / laneW())), cb = int(std::floor((xb - gridX()) / laneW()));
                 if (!ctrl) clearSelection();
                 int count = 0;
                 for (auto r = notesIn(ta, tb); r.first != r.second; ++r.first)
@@ -1260,34 +1425,40 @@ private:
                         r.first->sel = true;
                         ++count;
                     }
+                userSel_ = true;
                 statsDirty_ = true;
-                flash(TextFormat("%d notes selected", ctrl ? selectedCount() : count));
+                flash(TextFormat("%s notes selected", fmtCountLL(ctrl ? selectedCount() : count).c_str()));
             }
             return;
         }
         if (ui_.click && inGrid) {
-            // Exact placement (Charting tab): a note only counts as clicked
-            // when it sits in this very cell, so a note can go at a section's
-            // start right after one at the end of the section before.
-            const long hit = findNote(t, col, exactPlace_ ? 0.5 : tol);
+            const long hit = noteAtY(col, ui_.mouse.y);
             if (hit >= 0) {
                 EdNote& n = notes_[size_t(hit)];
-                if (ctrl) {
+                if (ctrl || tapSel) {
                     n.sel = !n.sel;
-                    statsDirty_ = true;
-                } else if (n.sel && selectedCount() == 1) {  // second click on a selected note removes it
+                    userSel_ = true;
+                } else if (alt) {
+                    snapshotRange(n.t, n.t);
+                    clearSelection();
+                    EdNote& m = notes_[size_t(hit)];
+                    m.sel = true;
+                    m.type = typeId(noteTypes_[size_t(typeIdx_)]);
+                    userSel_ = true;
+                    dirty_ = true;
+                } else {
                     snapshotRange(n.t, n.t);
                     notes_.erase(notes_.begin() + hit);
-                    dirty_ = statsDirty_ = true;
-                } else {
-                    clearSelection();
-                    notes_[size_t(hit)].sel = true;
+                    dirty_ = true;
                 }
                 statsDirty_ = true;
-            } else {
+            } else if (!alt && !tapSel) {
                 if (ezMode_) snapshot();
                 else snapshotRange(t, t);
-                clearSelection();
+                if (!ctrl) {  // CTRL keeps the selection: the new note joins it
+                    clearSelection();
+                    userSel_ = false;
+                }
                 EdNote n;
                 n.t = t;
                 n.col = uint16_t(col);
@@ -1299,6 +1470,8 @@ private:
                     sortNotes();
                 }
                 dragging_ = true;
+                dragT_ = t;
+                dragCol_ = col;
                 dirty_ = statsDirty_ = true;
             }
             tab_ = tab_ == 3 ? 2 : tab_;
@@ -1307,18 +1480,18 @@ private:
             // Drag down to stretch the new note into a hold: the holds drawn
             // (holdRuns_, stats()) are worked out again when its length
             // changes - on a snap, not every frame.
-            if (EdNote* n = firstSelected()) {
-                const double len = std::max(0.0, snappedTimeAtY(ui_.mouse.y) - n->t);
-                if (len != n->len) {
-                    n->len = len;
+            if (const long i = findNote(dragT_, dragCol_, 0.01); i >= 0) {
+                EdNote& n = notes_[size_t(i)];
+                const double len = std::max(0.0, snappedTimeAtY(ui_.mouse.y) - n.t);
+                if (len != n.len) {
+                    n.len = len;
                     statsDirty_ = true;
                 }
             }
         }
         if (in.mouseReleased(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (ui_.rclick && inGrid) {
-            const long hit = findNote(t, col, exactPlace_ ? 0.5 : tol);
-            if (hit >= 0) {
+            if (const long hit = noteAtY(col, ui_.mouse.y); hit >= 0) {
                 snapshotRange(notes_[size_t(hit)].t, notes_[size_t(hit)].t);
                 notes_.erase(notes_.begin() + hit);
                 dirty_ = statsDirty_ = true;
@@ -1394,9 +1567,9 @@ private:
         return o + (events_.empty() ? "]" : "\n  ]");
     }
 
-    // The chart as Psych JSON. With `bin`, the skeleton of a binary chart
-    // instead: the same JSON with each section's notes sent to `bin`, as
-    // reading that JSON would give them (a .ghc saved without the JSON).
+    // The chart as Psych JSON. With `bin`, the skeleton of a .ghx instead:
+    // the same JSON with each section's notes sent to `bin`, as reading that
+    // JSON would give them (a .ghx saved without the JSON).
     std::string buildJson(bool withEvents, StreamedNotesBuilder* bin = nullptr) {
         // Sections up to the last note or event (at least one).
         int last = 0;
@@ -1413,6 +1586,15 @@ private:
         if (!stage_.empty()) o += ",\n  \"stage\": " + jsonStr(stage_);
         if (keys_ != 4) o += ",\n  \"keyCount\": " + std::to_string(keys_) + ",\n  \"mania\": " + std::to_string(keys_ - 1);
         for (const auto& [k, v] : songExtras_) o += ",\n  " + jsonStr(k) + ": " + v;  // the Data tab's, and what else the chart had
+        if (autoCharted_) o += ",\n  \"autochart\": true";  // AutoChart's mark (a .ghx keeps it: the shame watermark)
+        // Holds shorter than a step stay holds (issue #124: SNIFF's FL Studio
+        // notes): marked, as the converter marks them, or reading the chart
+        // makes them taps, as Psych does.
+        for (const EdNote& n : notes_)
+            if (n.len > 0 && n.len < 15000.0 / bpmAt(n.t) * 0.999) {
+                o += ",\n  \"shortHolds\": true";
+                break;
+            }
         o += ",\n  \"events\": " + (withEvents ? eventsJson() : std::string("[]"));
         o += ",\n  \"notes\": [";
         size_t ni = 0;
@@ -1441,8 +1623,8 @@ private:
                     // As num() writes them (6 decimals), so both files hold the same chart.
                     const double t6 = std::round(n.t * 1e6) / 1e6, l6 = std::round(n.len * 1e6) / 1e6;
                     const std::string& type = n.type ? typeNames_[n.type] : kNoType;
-                    // A stack: its notes listed one by one, kept as one note
-                    // counting them all (any number: .ghc 6 / .ghb 4).
+                    // A stack: one note counting them all (the .ghx lists
+                    // each of them).
                     if (onceStacks_ || n.stack == 1) bin->add(t6, data, l6, type);
                     else {
                         Count small;
@@ -1471,6 +1653,13 @@ private:
     // (the original is kept once as .bak); generated charts get a new file.
     // A chart file written in Psych's format (an FL Studio project, a
     // PulseForge chart or a V-Slice chart is not overwritten).
+    // The game's old own charts (.ghc, .ghb, .ghn, .ghac), by name: the song
+    // list lists them only past a billion notes (issue #118).
+    static bool oldOwnChartName(const std::string& path) {
+        return endsWithI(path, kBinaryChartExt) || endsWithI(path, kBigitChartExt) || endsWithI(path, kCountChartExt) ||
+               endsWithI(path, kAutoChartExt);
+    }
+
     static bool psychJsonFile(const std::string& path) {
         std::string file;
         int pattern = 0;
@@ -1490,9 +1679,11 @@ private:
         for (size_t i = 0; i < e.diffs.size(); ++i)
             if (e.diffs[i] == diff_ && i < e.chartPaths.size() && !e.chartPaths[i].empty() && e.metaPath.empty()) {
                 if (psychJsonFile(e.chartPaths[i])) return e.chartPaths[i];
-                // A binary chart: the Psych JSON beside it is what is saved (the .ghc follows).
-                if (endsWithI(e.chartPaths[i], kBinaryChartExt))
-                    return e.chartPaths[i].substr(0, e.chartPaths[i].size() - std::strlen(kBinaryChartExt)) + ".json";
+                // A .ghx (or one of the game's old charts past a billion
+                // notes, issue #120): the Psych JSON beside it is what is
+                // saved (the .ghx or .ghc follows).
+                if (endsWithI(e.chartPaths[i], kGhxExt) || oldOwnChartName(e.chartPaths[i]))
+                    return pathStr(toPath(e.chartPaths[i]).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
                 std::string file = e.chartPaths[i];
                 int pattern = 0;
@@ -1524,7 +1715,7 @@ private:
 
     // The chart as the game reads it with each stack as one note counting for
     // all of its notes (notes of a lane within 1 ms are one, as the game
-    // merges them): what a count chart (.ghn) holds.
+    // merges them): what the preview plays.
     bool chartForCount(Chart& out, std::string& err, bool withEvents) {
         StreamedNotes sn;
         StreamedNotesBuilder bin(sn);
@@ -1551,11 +1742,11 @@ private:
         return true;
     }
 
-    // A chart with compressed spam (issue #51) is saved as iutk's .bin - God's
-    // Hand's formats and JSON list notes, never one worth more: over the .bin
-    // it came from, or beside the chart it came from (a count file of before
+    // A chart with compressed spam (issue #51) is saved as iutk's .bin - the
+    // game's .ghx and JSON list notes, never one worth more: over the .bin it
+    // came from, or beside the chart it came from (a count file of before
     // 2.5.0, a .raid), which then steps aside as .bak, as save() moves an old
-    // .ghc, so that the .bin is the song's chart. True when a playtest began.
+    // .ghx, so that the .bin is the song's chart. True when a playtest began.
     bool saveCompressedSpam(const std::string& jsonPath, bool playtest) {
         App& a = app();
         std::string src;
@@ -1594,7 +1785,7 @@ private:
             else fs::remove(sp, ec);
         }
         dirty_ = false;
-        flash(std::string(i18n::tr("Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): ")) +
+        flash(std::string(i18n::tr("Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): ")) +
               pathStr(bp.filename()) + also);
         // The song list again, so that Freeplay and the playtest play the .bin.
         if (!rescanTo(bp)) return false;
@@ -1640,40 +1831,79 @@ private:
         return writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
     }
 
+    // A file of the game's that would be played instead of what was just
+    // saved, moved out of the way as <name>.bak (or .bak2, .bak3...: a .bak
+    // already there is kept). The name it went to; "" when it could not move.
+    static std::string stepAside(const fs::path& f) {
+        std::error_code ec;
+        for (int k = 1; k < 1000; ++k) {
+            const fs::path to = toPath(pathStr(f) + (k == 1 ? std::string(".bak") : ".bak" + std::to_string(k)));
+            if (fs::exists(to, ec)) continue;
+            fs::rename(f, to, ec);
+            return ec ? std::string() : pathStr(to.filename());
+        }
+        return {};
+    }
+
+    // Each file as it was is kept once, as .bak. `replaced`: the new file
+    // will be put in its place (the .ghx and .ghc writers write beside it
+    // and rename), so a hard link keeps the old one - no copy of gigabytes.
+    static void backUp(const fs::path& f, bool& done, bool replaced = false) {
+        std::error_code ec;
+        if (done || !fs::exists(f, ec)) return;
+        const fs::path bak = toPath(pathStr(f) + ".bak");
+        if (!fs::exists(bak, ec)) {
+            if (replaced) fs::create_hard_link(f, bak, ec);
+            if (!replaced || ec) {
+                ec.clear();
+                fs::copy_file(f, bak, ec);
+            }
+        }
+        done = true;
+    }
+
+    // A save under way: what it was asked for and what was there, and the
+    // game's own chart's writing (on a thread of its own past a billion
+    // notes, issue #124).
+    struct SaveJob {
+        bool playtest = false, wantJson = false, wantGhx = false;
+        bool hadJson = false, hadGhx = false, hadGhc = false;
+        Count listed;
+        std::string path, stemPath, ghxPath, ghcPath;
+        std::string note;  // what the message adds
+        bool ok = false;   // the .ghx (or .ghc) written
+        std::string saved, err;
+        GhxWriteStats st;
+    };
+
     bool save(bool playtest) {
-        App& a = app();
-        const std::string path = savePath();  // the JSON's place (the .ghc goes beside it)
+        if (saver_.joinable()) return false;  // one is being written
+        const std::string path = savePath();  // the JSON's place (the .ghx goes beside it)
         std::error_code ec;
         const fs::path p = toPath(path);
         fs::create_directories(p.parent_path(), ec);
-        const std::string ghcPath = path.substr(0, path.size() - pathStr(p.extension()).size()) + kBinaryChartExt;
-        const fs::path gp = toPath(ghcPath);
-        // The count chart: the one it was read from, or beside the JSON.
-        std::string ghnPath = path.substr(0, path.size() - pathStr(p.extension()).size()) + kCountChartExt;
-        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
-            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kCountChartExt)) ghnPath = entry_->chartPaths[i];
-        if (autoCharted_ && !endsWithI(ghnPath, kAutoChartExt))
-            ghnPath = ghnPath.substr(0, ghnPath.size() - std::strlen(kCountChartExt)) + kAutoChartExt;
-        const fs::path np = toPath(ghnPath);
-        if (autoCharted_) saveFormat_ = kSaveGhn;
-        const bool wantGhn = saveFormat_ == kSaveGhn;
-        const bool wantJson = !wantGhn && saveFormat_ != kSaveGhc;
-        const bool wantGhc = !wantGhn && (saveFormat_ == kSaveGhc || saveFormat_ == kSaveBoth);
-        const bool hadJson = fs::exists(p, ec), hadGhc = fs::exists(gp, ec), hadGhn = fs::exists(np, ec);
-        Count listed;
-        for (const EdNote& n : notes_) addStackTo(n, listed);
-        if (compressedSpam_) return saveCompressedSpam(path, playtest);  // iutk .bin, the only place it goes (issue #51)
-        if (wantJson && listed > Count(kMaxJsonNotes)) {
-            flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
+        SaveJob job;
+        job.playtest = playtest;
+        job.path = path;
+        job.stemPath = path.substr(0, path.size() - pathStr(p.extension()).size());
+        job.ghxPath = job.stemPath + kGhxExt;
+        job.ghcPath = job.stemPath + kBinaryChartExt;
+        const fs::path gp = toPath(job.ghxPath), hp = toPath(job.ghcPath);
+        if (autoCharted_) saveFormat_ = kSaveGhx;
+        job.wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth;
+        job.wantJson = saveFormat_ != kSaveGhx;
+        job.hadJson = fs::exists(p, ec);
+        job.hadGhx = fs::exists(gp, ec);
+        job.hadGhc = fs::exists(hp, ec);
+        for (const EdNote& n : notes_) addStackTo(n, job.listed);
+        // iutk .bin, the only place compressed spam goes (issue #51) - but
+        // the game's old charts past a billion notes stay the game's own
+        // (issues #120 and #124).
+        if (compressedSpam_ && !pastOld_) return saveCompressedSpam(path, playtest);
+        if (job.wantJson && job.listed > Count(kMaxJsonNotes)) {
+            flash("A JSON writes each of its " + fmtCount(job.listed) + " notes out as text: Save as .ghx (Song tab), which lists any number of them");
             return false;
         }
-        // Each file as it was is kept once, as .bak.
-        auto backUp = [&](const fs::path& f, bool& done) {
-            if (done || !fs::exists(f, ec)) return;
-            const fs::path bak = toPath(pathStr(f) + ".bak");
-            if (!fs::exists(bak, ec)) fs::copy_file(f, bak, ec);
-            done = true;
-        };
         // Audio for charts that had none on disk.
         if (entry_->builtin) {
             if (inst_) writeWav(pathStr(p.parent_path() / "Inst.wav"), *inst_);
@@ -1682,7 +1912,7 @@ private:
         } else if (entry_->autoChart && !entry_->inst.empty()) {
             keepSongAudio(entry_->inst, pathStr(p.parent_path()));  // where the song list finds a charted song's audio
         }
-        if (wantJson) {
+        if (job.wantJson) {
             backUp(p, backedUp_);
             const std::string json = buildJson(eventsInChart());
             if (!writeText(p, saveFormat_ == kSaveJsonCompressed ? minifyJson(json) : json)) {
@@ -1690,77 +1920,123 @@ private:
                 return false;
             }
         }
-        // The binary chart, straight from the notes: what reading the JSON
-        // would give, without writing the JSON first.
-        std::string note;
-        bool wroteGhc = false, wroteGhn = false;
-        GhnStats ghn;
-        if (wantGhn) {
-            backUp(np, backedUpGhn_);
-            Chart c;
-            std::string err;
-            wroteGhn = chartForCount(c, err, eventsInChart());
-            c.autoCharted = autoCharted_;
-            wroteGhn = wroteGhn && writeGhn(ghnPath, c, err, &ghn);
-            if (!wroteGhn) {
-                flash("Could not save the .ghn: " + err);
-                return false;
+        if (!job.wantGhx) {
+            if (job.hadGhx) {
+                // Saved as Psych JSON only: the .ghx would still be what the
+                // game plays, so it steps aside (.ghx.bak, or .bak2... beside an
+                // older one: nothing is deleted; the JSON just written holds the chart).
+                const std::string to = stepAside(gp);
+                job.note = to.empty() ? "; the .ghx beside it could not be moved, and the game still plays it" : "; the old .ghx is now " + to;
             }
+            return finishSave(job, false, false);
         }
-        if (wantGhc) {
-            backUp(gp, backedUpGhc_);
-            StreamedNotes sn;
-            StreamedNotesBuilder bin(sn);
-            const std::string skeleton = buildJson(eventsInChart(), &bin);
-            std::string err;
-            wroteGhc = writeBinaryChart(ghcPath, skeleton, sn, 3, err);
-            if (!wroteGhc && !wantJson) {
-                flash("Could not save the .ghc: " + err);
+        // The game's own chart, straight from the notes: what reading the
+        // JSON would give, without writing the JSON first. A .ghx lists
+        // every note, past a billion too (issue #124); the .ghc only when it
+        // cannot (2^64 notes or more, or more than the disk holds).
+        auto sn = std::make_shared<StreamedNotes>();
+        auto skeleton = std::make_shared<std::string>();
+        {
+            StreamedNotesBuilder bin(*sn);
+            *skeleton = buildJson(eventsInChart(), &bin);
+        }
+        const OwnChartPlan plan = planOwnChart(job.ghxPath, *sn);
+        if (plan.asGhc) backUp(hp, backedUpGhc_, true);
+        else backUp(gp, backedUpGhx_, true);
+        if (!plan.pastBillion) {
+            job.ok = writeOwnChart(job.ghxPath, *skeleton, *sn, job.saved, job.err, &job.st);
+            return finishWrite(job);
+        }
+        // Listing trillions of notes takes minutes: a thread writes them, the
+        // editor showing how far (ESC stops it, and nothing is written).
+        saveProgress_ = std::make_unique<GhxProgress>();
+        saveDone_ = false;
+        saveJob_ = std::move(job);
+        saver_ = std::thread([this, sn, skeleton] {
+            setGhxProgress(saveProgress_.get());
+            SaveJob& j = saveJob_;
+            j.ok = writeOwnChart(j.ghxPath, *skeleton, *sn, j.saved, j.err, &j.st);
+            setGhxProgress(nullptr);
+            saveDone_ = true;
+        });
+        return false;
+    }
+
+    // A save past a billion notes being written: done yet? Then the rest of
+    // it. While it is written the editor waits (ESC stops it).
+    void pollSave() {
+        if (!saver_.joinable()) return;
+        if (!saveDone_.load()) {
+            if (app().input.back()) saveProgress_->cancel = true;
+            return;
+        }
+        saver_.join();
+        SaveJob job = std::move(saveJob_);
+        finishWrite(job);
+    }
+
+    // The rest of a save, the game's own chart written (or not).
+    bool finishWrite(SaveJob& job) {
+        const bool wroteGhc = job.ok && job.st.asGhc, wroteGhx = job.ok && !job.st.asGhc;
+        if (!job.ok) {
+            if (job.err == kGhxStopped) {
+                job.note = "; saving the .ghx stopped: it was not written";
+                if (!job.wantJson) {
+                    flash("Saving stopped: nothing was saved");
+                    return false;
+                }
+            } else if (!job.wantJson) {
+                flash("Could not save the .ghx: " + job.err);
                 return false;
+            } else {
+                job.note = "; the .ghx failed: " + job.err;
             }
-            if (!wroteGhc) note = "; the .ghc failed: " + err;
-            else if (!wantJson && hadJson) note = "; the .json beside it was left as it was";
-        } else if (hadGhc && !wantGhn) {
-            // Saved as Psych JSON only: the old .ghc would still be what the
-            // game plays, so it steps aside (as .ghc.bak, unless the original
-            // is already kept there; the JSON just written holds the chart).
-            const fs::path bak = toPath(ghcPath + ".bak");
-            const bool keptBefore = fs::exists(bak, ec);
-            if (!keptBefore) fs::rename(gp, bak, ec);
-            else fs::remove(gp, ec);
-            note = fs::exists(gp, ec) ? "; the old .ghc beside it could not be moved, and the game still plays it"
-                   : keptBefore       ? "; the old .ghc was removed (its original is in .ghc.bak)"
-                                      : "; the old .ghc is now .ghc.bak";
+        } else {
+            if (wroteGhc) job.note = "; " + (job.st.whyGhc.empty() ? std::string("more than a .ghx lists") : job.st.whyGhc) + ": .ghc keeps every note counted";
+            else if (job.st.listed) job.note = "; past a billion notes, every one listed (" + ghxBytesText(job.st.bytes) + ")";
+            if (!job.wantJson && job.hadJson) job.note += "; the .json beside it was left as it was";
         }
-        if (hadGhn && !wantGhn) {
-            // Saved as JSON or .ghc: the old .ghn comes first for the game,
-            // so it steps aside the same way (as .ghn.bak).
-            const fs::path bak = toPath(ghnPath + ".bak");
-            const bool keptBefore = fs::exists(bak, ec);
-            if (!keptBefore) fs::rename(np, bak, ec);
-            else fs::remove(np, ec);
-            note += fs::exists(np, ec) ? "; the old .ghn beside it could not be moved, and the game still plays it"
-                    : keptBefore       ? "; the old .ghn was removed (its original is in .ghn.bak)"
-                                       : "; the old .ghn is now .ghn.bak";
+        // A .ghx beside the .ghc would hold an older chart: it steps aside.
+        if (wroteGhc && job.hadGhx) {
+            const std::string to = stepAside(toPath(job.ghxPath));
+            job.note += to.empty() ? "; the .ghx beside it could not be moved" : "; the old .ghx is now " + to;
+        }
+        return finishSave(job, wroteGhx, wroteGhc);
+    }
+
+    bool finishSave(SaveJob& job, bool wroteGhx, bool wroteGhc) {
+        App& a = app();
+        std::error_code ec;
+        const fs::path p = toPath(job.path), gp = toPath(job.ghxPath), hp = toPath(job.ghcPath);
+        std::string& note = job.note;
+        // The game's old charts of this name (.ghc, .ghb, .ghn, .ghac: made
+        // a .ghx, or played instead of it, issue #114 and #118) step aside -
+        // all but the .ghc just written (issue #120).
+        bool movedOld = false;
+        for (const char* ext : {kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt}) {
+            if (wroteGhc && std::string_view(ext) == kBinaryChartExt) continue;
+            const fs::path old = toPath(job.stemPath + ext);
+            if (!fs::exists(old, ec)) continue;
+            const std::string to = stepAside(old);
+            movedOld = movedOld || !to.empty();
+            note += to.empty() ? "; the old " + std::string(ext) + " beside it could not be moved" : "; the old " + std::string(ext) + " is now " + to;
         }
         if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
-        const Count total = listed;
-        const bool hasGhc = fs::exists(gp, ec), hasJson = fs::exists(p, ec), hasGhn = fs::exists(np, ec);
+        const bool hasGhx = fs::exists(gp, ec), hasGhc = fs::exists(hp, ec), hasJson = fs::exists(p, ec);
         const std::string stem = pathStr(p.stem());
-        const std::string wrote = wroteGhn                ? pathStr(np.filename())
-                                  : wantJson && wroteGhc ? stem + ".json and .ghc"
-                                  : wroteGhc             ? stem + kBinaryChartExt
-                                                         : pathStr(p.filename());
-        flash("Saved " + wrote + " (" + (wroteGhn ? ghn.total.shown() : total.shown()) + " notes, " +
-              std::to_string(events_.size()) + " events)" + note);
-        // New files, or a .ghc gone: rescan so Freeplay (and the playtest)
+        const std::string own = wroteGhc ? kBinaryChartExt : kGhxExt;
+        const std::string wrote = job.wantJson && (wroteGhx || wroteGhc) ? stem + ".json and " + own
+                                  : (wroteGhx || wroteGhc)                ? stem + own
+                                                                          : pathStr(p.filename());
+        flash("Saved " + wrote + " (" + fmtCount(job.listed) + " notes, " + std::to_string(events_.size()) + " events)" + note);
+        // New files, or a .ghx gone: rescan so Freeplay (and the playtest)
         // see the chart the game will now play.
         std::string id = songId_;
-        if (entry_->builtin || entry_->autoChart || hasGhc != hadGhc || hasJson != hadJson || hasGhn != hadGhn) {
-            auto ours = [&](const std::string& cp) {
-                return !cp.empty() &&
-                       (fs::equivalent(toPath(cp), p, ec) || fs::equivalent(toPath(cp), gp, ec) || fs::equivalent(toPath(cp), np, ec));
+        if (entry_->builtin || entry_->autoChart || hasGhx != job.hadGhx || hasGhc != job.hadGhc || hasJson != job.hadJson || movedOld) {
+            auto ours = [&](const std::string& f) {
+                return !f.empty() && (fs::equivalent(toPath(f), p, ec) || fs::equivalent(toPath(f), gp, ec) ||
+                                      fs::equivalent(toPath(f), hp, ec));
             };
             // The full preview's play screen points into the song list the scan
             // replaces: it goes first, and is made again for the song as it is now.
@@ -1778,7 +2054,7 @@ private:
             for (size_t i = 0; i < entry_->chartPaths.size(); ++i)
                 if (ours(entry_->chartPaths[i])) diff_ = entry_->diffs[i];
         }
-        if (playtest) {
+        if (job.playtest) {
             stopPlay();
             PlayRequest r;
             r.songId = songId_;
@@ -1829,6 +2105,27 @@ private:
             clipLanes(false);
             DrawRectangleRec({ex, ya, lw, yb - ya}, th.events);
         }
+        const float drop = noteDrop();  // Psych's grid: notes drawn from their time down
+        if (cells()) {
+            // Psych's checkerboard: every other cell a shade darker. A cell
+            // is a snap; one too thin to see (far out, a fine snap) is
+            // joined with the next ones.
+            const double bt0 = beatAt(std::max(0.0, tTop)), bb = beatAt(std::max(0.0, tBot));
+            const double pxPerBeat = 60000.0 / std::max(1e-6, bpmAt(cur_)) * pp;
+            double rb = snapBeats();
+            while ((rb * pxPerBeat < 8 || (bb - bt0) / rb > 300) && rb < 1e9) rb *= 2;
+            const double bt = std::floor(bt0 / rb) * rb;
+            for (double b = bt; b < bb; b += rb) {
+                const float y = ly + float((msAtBeat(b) - cur_) * pp), y2 = ly + float((msAtBeat(b + rb) - cur_) * pp);
+                const float ya = std::max(40.0f, y), yb = std::min(float(gfx::H), y2);
+                if (yb <= ya) continue;
+                const long long k = (long long)std::llround(b / rb);
+                if ((k - 1) & 1) DrawRectangleRec({ex, ya, lw, yb - ya}, th.cell);  // the events lane too
+                clipLanes(true);
+                for (int c = c0 + int((k + c0 + 1) & 1); c < c1; c += 2) DrawRectangleRec({x0 + c * lw, ya, lw, yb - ya}, th.cell);
+                clipLanes(false);
+            }
+        }
         if (wave_ > 0) {  // the waveform, behind the lines and notes
             clipLanes(true);
             drawWaveform(x0, lw, ly, pp);
@@ -1858,13 +2155,14 @@ private:
         // Events
         for (size_t i = 0; i < events_.size(); ++i) {
             const psych::ChartEvent& e = events_[i];
-            const float y = ly + float((e.timeMs - cur_) * pp);
+            const float y = ly + float((e.timeMs - cur_) * pp) + drop;
             if (y < 30 || y > gfx::H + 20) continue;
             const bool sel = long(i) == selEvent_;
             DrawRectangleRounded({ex + 4, y - lw * 0.32f, lw - 8, lw * 0.64f}, 0.3f, 6, sel ? kAccent : Color{150, 120, 220, 255});
             gfx::text(FontId::Ui, "E", ex + lw * 0.5f, y - 10, 18, Color{20, 12, 36, 255}, Align::Center);
             if (sel || (i + 1 < events_.size() && events_[i + 1].timeMs == e.timeMs && i + 1 == size_t(selEvent_))) {
-                gfx::text(FontId::Ui, e.name, ex - 8, y + 6, 16, theme_ == 1 ? Color{120, 70, 0, 255} : gfx::fade(kAccent, 0.9f), Align::Right);
+                const bool darkInk = int(th.ink.r) + th.ink.g + th.ink.b < 384;
+                gfx::text(FontId::Ui, e.name, ex - 8, y + 6, 16, darkInk ? Color{120, 70, 0, 255} : gfx::fade(kAccent, 0.9f), Align::Right);
             }
         }
         // Notes in view (sustains first). Only what is on screen is walked:
@@ -1874,41 +2172,54 @@ private:
         auto byTime = [](const EdNote& n, double v) { return n.t < v; };
         const Stats& st = stats();
         const double msPerPx = 1.0 / std::max(1e-9, double(pp));
-        float lastY[2 * kMaxKeys];
-        std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         clipLanes(true);
         if (st.maxLen > 0)
             for (int col = c0; col < c1; ++col) {
                 const int dir = gfx::laneDir(keys_, col % keys_);
                 const float cx = x0 + (col + 0.5f) * lw;
                 forHoldRuns(col, tTop, tBot, [&](double a, double b) {
-                    const float y = ly + float((a - cur_) * pp), yEnd = ly + float((b - cur_) * pp);
+                    const float y = ly + float((a - cur_) * pp) + drop, yEnd = ly + float((b - cur_) * pp) + drop;
                     gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, std::max(y, -40.0f), std::min(yEnd, gfx::H + 40.0f),
                                      lw * 0.32f, 0.85f, yEnd < gfx::H + 40);
                 });
             }
         // A note is ~lw tall: one every few pixels per column looks the same
-        // as one per pixel, at a fraction of the drawing.
+        // as one per pixel, at a fraction of the drawing. The rows are the
+        // chart's (rowPx pixels of its time, counted from its start), not the
+        // screen's: as it scrolls, each row keeps its notes and the same ones
+        // stay drawn - a spam chart's notes do not flicker (issue #104). A
+        // row whose columns all have their note is jumped over, so a chart of
+        // millions of notes draws as fast as a small one.
         const float rowPx = std::max(1.0f, lw * 0.08f);
+        const double rowsPerMs = double(pp) / rowPx;
+        const int inView = std::max(1, c1 - c0), rowCap = 64 * inView;  // the notes of a row looked at, at most
+        std::vector<double>& lastRow = rowOfCol_;
+        lastRow.assign(size_t(2 * kMaxKeys), -1e300);
         auto it = std::lower_bound(notes_.begin(), notes_.end(), tTop - 2 * msPerPx * lw, byTime);
-        double rowEnd = -1e300;
-        int inRow = 0;
+        double row = -1e300;
+        int covered = 0, walked = 0;
         while (it != notes_.end() && it->t <= tBot) {
             const EdNote& n = *it;
-            if (n.t >= rowEnd) {
-                rowEnd = n.t + msPerPx * rowPx;
-                inRow = 0;
-            } else if (++inRow > 2 * cols && !n.sel) {
-                it = std::lower_bound(it, notes_.end(), rowEnd, byTime);
+            const double r = std::floor(n.t * rowsPerMs);
+            if (r != row) {
+                row = r;
+                covered = walked = 0;
+            }
+            if (!n.sel && (covered >= inView || walked >= rowCap)) {
+                const auto next = std::lower_bound(it, notes_.end(), (r + 1) / rowsPerMs, byTime);
+                it = next == it ? it + 1 : next;
                 continue;
             }
+            ++walked;
             ++it;
-            const float y = ly + float((n.t - cur_) * pp);
+            const float y = ly + float((n.t - cur_) * pp) + drop;
             if (y < 30 || y > gfx::H + 30 || n.col >= 2 * kMaxKeys || n.col < c0 || n.col >= c1) continue;
-            // Spam charts: one note per pixel row is enough to see them.
-            if (std::fabs(y - lastY[n.col]) < rowPx && !n.sel) continue;
-            lastY[n.col] = y;
+            // Spam charts: one note a row in each column is enough to see them.
+            if (lastRow[n.col] == r && !n.sel) continue;
+            if (lastRow[n.col] != r) ++covered;
+            lastRow[n.col] = r;
             VisNote v;
+            v.t = n.t;
             v.cx = x0 + (n.col + 0.5f) * lw;
             v.y = y;
             v.dir = gfx::laneDir(keys_, n.col % keys_);
@@ -1929,15 +2240,16 @@ private:
         for (const VisNote& v : vis_) {
             if (v.mine) DrawCircleV({v.cx, v.y}, lw * 0.32f, Color{220, 40, 60, 255});
             else if (v.typed) DrawCircleV({v.cx + lw * 0.3f, v.y - lw * 0.3f}, 5, gfx::rgb(0xFFD54A));
-            if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, gfx::rgb(0xFFFFFF));
+            if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, th.light ? gfx::rgb(0x1E5ADC) : gfx::rgb(0xFFFFFF));
         }
-        float lastLabel[2 * kMaxKeys];  // "xN" (stacked notes) only where it has room
-        std::fill(std::begin(lastLabel), std::end(lastLabel), -1e9f);
+        // "xN" (stacked notes) where it has room: in each 16 px of the chart a
+        // column's first, unless the first of the 16 px before is nearer
+        // than that - chosen by the chart, not the screen, so they hold still.
+        LabelRoom labels(pp, 16.0f);
         for (const VisNote& v : vis_) {
             if (v.stack == 1) continue;
             const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
-            if (std::fabs(v.y - lastLabel[c]) < 16.0f) continue;
-            lastLabel[c] = v.y;
+            if (!labels.fits(c, v.t, v.y)) continue;
             // As small as it must be to stay in its lane (a count of 19,729 digits too).
             const std::string label = "x" + v.count;
             float size = 14;
@@ -1945,17 +2257,15 @@ private:
             gfx::text(FontId::Ui, label, v.cx + lw * 0.42f, v.y + 2, size, kAccent, Align::Right, 1.0f);
         }
         if ((view_ & kViewTypes) && lw >= 20) {  // View: each typed note's type, where it has room
-            float lastType[2 * kMaxKeys];
-            std::fill(std::begin(lastType), std::end(lastType), -1e9f);
+            LabelRoom names(pp, 14.0f);
             for (const VisNote& v : vis_) {
                 if (!v.typed || v.type >= typeNames_.size()) continue;
                 const int c = std::clamp(int((v.cx - x0) / lw), 0, 2 * kMaxKeys - 1);
-                if (std::fabs(v.y - lastType[c]) < 14.0f) continue;
-                lastType[c] = v.y;
+                if (!names.fits(c, v.t, v.y)) continue;
                 std::string name = typeNames_[v.type];
                 float size = 11;
                 if (const float w = gfx::measure(FontId::Ui, name, size).x; w > lw * 0.98f) size = std::max(7.0f, size * lw * 0.98f / w);
-                gfx::text(FontId::Ui, name, v.cx, v.y + lw * 0.26f, size, gfx::rgb(0xFFD54A), Align::Center, 1.0f);
+                gfx::text(FontId::Ui, name, v.cx, v.y + lw * 0.26f, size, th.light ? gfx::rgb(0x8A5A00) : gfx::rgb(0xFFD54A), Align::Center, 1.0f);
             }
         }
         vis_.clear();
@@ -1970,19 +2280,33 @@ private:
             DrawRectangleLinesEx(r, 1.5f, Color{255, 255, 255, 160});
         } else if (mouseCell(col, t)) {
             const float y = ly + float((t - cur_) * pp);
+            const Color hi = th.light ? Color{0, 0, 0, 40} : Color{255, 255, 255, 40};
             clipLanes(true);
-            DrawRectangleRec({x0 + col * lw + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, Color{255, 255, 255, 40});
+            if (const long hit = noteAtY(col, ui_.mouse.y); hit >= 0) {
+                // The note a click removes (CTRL: selects).
+                const float ny = ly + float((notes_[size_t(hit)].t - cur_) * pp) + drop, cx = x0 + (col + 0.5f) * lw;
+                DrawRectangleLinesEx({cx - lw * 0.5f, ny - lw * 0.5f, lw, lw}, 2, Color{230, 60, 70, 220});
+            } else if (cells()) {
+                // The cell a click fills, the note to come faint at its top.
+                const float y2 = ly + float((msAtBeat(beatAt(t) + snapBeats()) - cur_) * pp);
+                DrawRectangleRec({x0 + col * lw, y, lw, std::max(2.0f, y2 - y)}, hi);
+                gfx::drawNote(gfx::laneDir(keys_, col % keys_), {x0 + (col + 0.5f) * lw, y + drop}, lw * 0.82f, 0.35f);
+            } else {
+                DrawRectangleRec({x0 + col * lw + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, hi);
+            }
             clipLanes(false);
         } else if (mouseEventCell(t)) {
             const float y = ly + float((t - cur_) * pp);
-            DrawRectangleRec({ex + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, Color{255, 255, 255, 40});
+            const Color hi = th.light ? Color{0, 0, 0, 40} : Color{255, 255, 255, 40};
+            if (cells()) DrawRectangleRec({ex, y, lw, lw}, hi);
+            else DrawRectangleRec({ex + 2, y - lw * 0.45f, lw - 4, lw * 0.9f}, hi);
         }
         // Strum line and receptors
         DrawRectangleRec({ex - 6, ly - 2, gridR - ex + 12, 4}, Color{255, 220, 120, 220});
         clipLanes(true);
         for (int c = c0; c < c1; ++c) {
             const int dir = gfx::laneDir(keys_, c % keys_);
-            gfx::drawReceptor(dir, {x0 + (c + 0.5f) * lw, ly}, lw * 0.82f, Color{200, 190, 230, 120});
+            gfx::drawReceptor(dir, {x0 + (c + 0.5f) * lw, ly + drop}, lw * 0.82f, Color{200, 190, 230, 120});
         }
         clipLanes(false);
         // Top bar
@@ -2108,8 +2432,6 @@ private:
         BeginScissorMode(int(o.x + box.x * cs), int(o.y + box.y * cs), int(box.width * cs), int(box.height * cs));
         for (int c = 0; c < cols; ++c)
             gfx::drawReceptor(gfx::laneDir(keys_, c % keys_), {x0 + (c + 0.5f) * lw, recY}, lw * 0.9f, Color{200, 190, 230, 150});
-        float lastY[2 * kMaxKeys];
-        std::fill(std::begin(lastY), std::end(lastY), -1e9f);
         const Stats& st = stats();
         if (st.maxLen > 0)  // the holds still to play, as runs (issue #95)
             for (int col = 0; col < cols; ++col) {
@@ -2122,22 +2444,40 @@ private:
                     gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, y0, yEnd, lw * 0.3f, 0.8f, b <= cur_ + ahead + 200.0);
                 });
             }
+        // One note in each 2 px of the chart a column (the chart's rows, not
+        // the screen's: the same notes stay drawn as it scrolls, issue #104);
+        // a row whose columns all have one is jumped over.
         auto r = notesIn(cur_ - 1, cur_ + ahead);
-        for (auto it = r.first; it != r.second; ++it) {
+        const double rowsPerMs = pp / 2.0;
+        const int rowCap = 64 * cols;
+        std::vector<double>& lastRow = rowOfCol_;
+        lastRow.assign(size_t(2 * kMaxKeys), -1e300);
+        double row = -1e300;
+        int covered = 0, walked = 0;
+        for (auto it = r.first; it != r.second;) {
             const EdNote& n = *it;
-            if (n.col >= 2 * kMaxKeys) continue;
-            const float y = recY + sign * float((n.t - cur_) * pp);
-            const float cx = x0 + (n.col + 0.5f) * lw;
-            const int dir = gfx::laneDir(keys_, n.col % keys_);
-            if (n.t < cur_ - 1 || std::fabs(y - lastY[n.col]) < 2.0f) continue;  // played already / same pixel row
-            lastY[n.col] = y;
+            const double rw = std::floor(n.t * rowsPerMs);
+            if (rw != row) {
+                row = rw;
+                covered = walked = 0;
+            }
+            if (covered >= cols || walked >= rowCap) {
+                const auto next = std::lower_bound(it, r.second, (rw + 1) / rowsPerMs, [](const EdNote& e, double v) { return e.t < v; });
+                it = next == it ? it + 1 : next;
+                continue;
+            }
+            ++walked;
+            ++it;
+            if (n.col >= 2 * kMaxKeys || int(n.col) >= cols || n.t < cur_ - 1) continue;  // not shown / played already
+            if (lastRow[n.col] == rw) continue;
+            ++covered;
+            lastRow[n.col] = rw;
             VisNote v;
-            v.cx = cx;
-            v.y = y;
-            v.dir = dir;
+            v.cx = x0 + (n.col + 0.5f) * lw;
+            v.y = recY + sign * float((n.t - cur_) * pp);
+            v.dir = gfx::laneDir(keys_, n.col % keys_);
             v.mine = n.type < typeHurt_.size() && typeHurt_[n.type];
             vis_.push_back(v);
-            if (vis_.size() > 20000) break;
         }
         for (int d = 0; d <= gfx::kCenter; ++d)
             for (const VisNote& v : vis_)
@@ -2222,25 +2562,26 @@ private:
         std::error_code ec;
         fs::create_directories(toPath(a.userDir + "cache"), ec);
         // Stacked notes (a count chart's, of any size) go to the preview as
-        // a .ghn - each stack one note counting for all of them, as the game
-        // plays it - never written out one by one.
+        // they are - each stack one note counting for all of them, as the
+        // game plays it - never written out one by one: the chart itself,
+        // with no file.
         bool counted = autoCharted_ || compressedSpam_;  // an AutoChart chart keeps its mark (the shame watermark) in the preview
         for (const EdNote& n : notes_)
             if (n.stack != 1) {
                 counted = true;
                 break;
             }
-        const std::string path = a.userDir + (counted ? "cache/editor-preview.ghn" : "cache/editor-preview.json");
+        const std::string path = a.userDir + "cache/editor-preview.json";
         const double t0 = nowSec();
+        std::shared_ptr<Chart> chart;
         if (counted) {
-            Chart c;
+            chart = std::make_shared<Chart>();
             std::string err;
-            const bool built = chartForCount(c, err, true);
-            c.autoCharted = autoCharted_;
-            if (!built || !writeGhnPreview(path, c, err)) {  // compressed spam stays compressed spam (issue #51)
-                fullError_ = err.empty() ? "cannot write " + path : err;
+            if (!chartForCount(*chart, err, true)) {  // compressed spam stays compressed spam (issue #51)
+                fullError_ = err.empty() ? "cannot build the preview" : err;
                 return;
             }
+            chart->autoCharted = autoCharted_;
         } else if (!writeText(toPath(path), buildJson(true))) {
             fullError_ = "cannot write " + path;
             return;
@@ -2250,7 +2591,8 @@ private:
         r.songId = songId_;
         r.diff = diff_;
         r.preview = true;
-        r.chartFile = path;
+        if (chart) r.chart = std::move(chart);
+        else r.chartFile = path;
         r.previewFromMs = std::max(0.0, cur_);
         full_ = std::make_unique<PlayState>(r);
         PreviewScope scope(a.settings, previewDown_);
@@ -2330,17 +2672,41 @@ private:
         line(diff_ + (dirty_ ? "  (unsaved)" : ""), gfx::fade(WHITE, 0.7f));
         const int sec = sectionAt(cur_);
         const double beat = beatAt(cur_);
-        line(fmtTime(cur_ / 1000.0) + TextFormat(".%03d  Step %d", int(std::fmod(std::max(0.0, cur_), 1000.0)), int(std::floor(beat * 4))));
-        line(TextFormat("Section %d  BPM %.2f", sec, bpmAt(cur_)));
+        line(fmtTime(cur_ / 1000.0) + TextFormat(".%03d  Step ", int(std::fmod(std::max(0.0, cur_), 1000.0))) +
+             fmtInt((long long)std::floor(beat * 4)));
+        line("Section " + fmtInt(sec) + TextFormat("  BPM %.2f", bpmAt(cur_)));
         line(TextFormat("Snap 1/%d  Zoom %.2fx", kSnaps[snapIdx_], zoom_));
         const Stats& st = stats();
-        line("Notes " + shortCount(st.total) + TextFormat("  Events %d", int(events_.size())));
-        if (st.selected) line(TextFormat("Selected %d", st.selected), gfx::rgb(0x9AE6FF));
+        // The chart's notes as the options write counts (issue #104: every
+        // digit, grouped): on more lines, smaller, when they need it; only a
+        // count too long for the panel even so is shortened.
+        {
+            const std::string notes = "Notes " + fmtCount(st.total), evs = "Events " + fmtInt((long long)events_.size());
+            const float bottom = infoBottom() - 8 - (st.selected ? 23.0f : 0.0f);
+            if (gfx::measure(FontId::Ui, notes + "  " + evs, 18).x <= 220) {
+                line(notes + "  " + evs);
+            } else {
+                bool drawn = false;
+                for (float size : {18.0f, 15.0f, 12.0f, 10.0f}) {
+                    const std::vector<std::string> rows = splitToWidth(notes, 220, size);
+                    if (y + float(rows.size()) * (size + 5) + 23 > bottom) continue;
+                    for (const std::string& r : rows) line(r, kInk, size);
+                    drawn = true;
+                    break;
+                }
+                if (!drawn) line("Notes " + shortCount(st.total));
+                line(evs);
+            }
+        }
+        if (st.selected) line("Selected " + fmtInt(st.selected), gfx::rgb(0x9AE6FF));
         y += 4;
         if (touch) {
             // Touchscreens (issue #61): the chart moves with these, as the
             // wheel and the keys move it (UP and DOWN go on while held).
-            const float bw = 107, bh = 40, x2 = x - 6 + bw + 6;
+            // SELECT: a tap on a note selects it (or not) instead of removing
+            // it - CTRL + click, with no keyboard (issue #113); START / END
+            // as HOME / END (issue #104).
+            const float bw = 70, bh = 40, x2 = x - 6 + bw + 6, x3 = x2 + bw + 6;
             if (ui_.button({x - 6, y, bw, bh}, "UP")) {
                 stepBy(-1);
                 holdDir_ = -1;
@@ -2351,15 +2717,19 @@ private:
                 holdDir_ = 1;
                 holdNext_ = app().now + 0.35;
             }
+            if (ui_.button({x3, y, bw, bh}, "SELECT", touchSelect_)) touchSelect_ = !touchSelect_;
             y += bh + 6;
-            if (ui_.button({x - 6, y, bw, bh}, "SECTION -")) gotoSection(std::max(0, sectionAt(cur_) - 1));
-            if (ui_.button({x2, y, bw, bh}, "SECTION +")) gotoSection(sectionAt(cur_) + 1);
+            if (ui_.button({x - 6, y, bw, bh}, "SEC -")) gotoSection(std::max(0, sectionAt(cur_) - 1));
+            if (ui_.button({x2, y, bw, bh}, "SEC +")) gotoSection(sectionAt(cur_) + 1);
+            if (ui_.button({x3, y, bw, bh}, "START")) cur_ = 0;
             y += bh + 6;
             if (ui_.button({x - 6, y, bw, bh}, "ZOOM -")) zoom_ = std::max(0.25f, zoom_ / 1.25f);
             if (ui_.button({x2, y, bw, bh}, "ZOOM +")) zoom_ = std::min(8.0f, zoom_ * 1.25f);
+            if (ui_.button({x3, y, bw, bh}, "END")) cur_ = songLength();
             y += bh + 6;
             if (ui_.button({x - 6, y, bw, bh}, "SNAP -")) snapIdx_ = std::max(0, snapIdx_ - 1);
             if (ui_.button({x2, y, bw, bh}, "SNAP +")) snapIdx_ = std::min(int(std::size(kSnaps)) - 1, snapIdx_ + 1);
+            if (ui_.button({x3, y, bw, bh}, "UNSEL")) clearSelection();
             return;
         }
         line("F1 keys and mouse, F6 advanced", gfx::fade(WHITE, 0.55f), 15);
@@ -2470,9 +2840,9 @@ private:
                 if (!eventsFile_.empty() && ui_.check(row(), "Events in events.json", eventsSeparate_)) dirty_ = statsDirty_ = true;
                 if (autoCharted_) {
                     const Rectangle r = row();
-                    gfx::text(FontId::Ui, "Save as: AutoChart .ghac (only)", r.x, r.y + 4, 17, kAccent);
+                    gfx::text(FontId::Ui, "Save as: .ghx (AutoChart's)", r.x, r.y + 4, 17, kAccent);
                 } else {
-                    ui_.choice(row(), "Save as", {"Psych JSON", "Binary .ghc", "Both", "Count .ghn", "Compressed JSON"}, saveFormat_);
+                    ui_.choice(row(), "Save as", {"Psych JSON", ".ghx", "Both", "Compressed JSON"}, saveFormat_);
                 }
                 y += 6;
                 if (ui_.button(half(0), "Save (F2)")) save(false);
@@ -2611,9 +2981,9 @@ private:
                 }
                 {
                     const float tw3 = (w - 8) / 3.0f;
-                    if (ui_.button({x, y, tw3 - 2, 30}, "Copy (Ctrl+C)")) copySelectionOrSection();
-                    if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Cut (Ctrl+X)")) cutSelectionOrSection();
-                    if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste (Ctrl+V)")) paste();
+                    if (ui_.button({x, y, tw3 - 2, 30}, "Copy section")) copySection();
+                    if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Cut section")) cutSection();
+                    if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste section")) pasteSection();
                     y += 30 + gap;
                 }
                 if (ui_.button(half(0), "Clear the section")) clearSection(affectNotes_, affectEvents_);
@@ -2856,7 +3226,11 @@ private:
                     viewCheck("Note type names on notes", kViewTypes);
                     viewCheck("Notes a second graph (click: go there)", kViewNps);
                     viewCheck("Lil' Buddies (Threadripper)", kViewBuddies);
-                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom"};
+                    static const std::vector<std::string> grids = {"Psych (cells)", "Lines"};
+                    if (ui_.choice(row(), "Grid", grids, grid_, 128)) saveEditorSettings();
+                    note(grid_ == 0 ? "A note goes in the cell clicked, its top on the time."
+                                    : "A note goes on the nearest line, centred on the time.");
+                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom", "Psych"};
                     if (ui_.choice(row(), "Theme", themes, theme_, 128)) saveEditorSettings();
                     if (theme_ == 3) {
                         static const char* names[3] = {"Lanes", "Camera side", "Background"};
@@ -2897,7 +3271,7 @@ private:
                 twoButtons("x2 SM", "x0.5 SM", ezMult_, 0, kNoTop);
                 ui_.stepper(row(), "Spam Scroll Amount", ezScroll_, 1, -kNoTop, kNoTop, "%.0f");
                 const double placed = std::max(1.0, std::floor(ezCount_ * ezMult_));
-                note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", Count::fromDouble(placed).shown().c_str(), ezMult_)
+                note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", fmtCount(Count::fromDouble(placed)).c_str(), ezMult_)
                              : "Placing a note places Spam Count x Spam Multiplier notes when on.");
                 y += 4;
                 {
@@ -3261,6 +3635,7 @@ private:
         autosaveMax_ = s.editorAutosaveMax;
         theme_ = s.editorTheme;
         for (int i = 0; i < 3; ++i) custom_[i] = s.editorCustom[i];
+        grid_ = s.editorGrid;
         view_ = s.editorView;
         wave_ = s.editorWave;
         freeScroll_ = s.editorFreeScroll;
@@ -3276,6 +3651,7 @@ private:
         s.editorAutosaveMax = int(autosaveMax_);
         s.editorTheme = theme_;
         for (int i = 0; i < 3; ++i) s.editorCustom[i] = custom_[i];
+        s.editorGrid = grid_;
         s.editorView = view_;
         s.editorWave = wave_;
         s.editorFreeScroll = freeScroll_;
@@ -3285,9 +3661,13 @@ private:
         s.editorMetroOffset = float(metroOffset_);
         app().saveSettings();
     }
-    // The grid's colours: Default, Light, Dark or the player's own.
+    // The grid's colours: Default, Light, Dark, the player's own or Psych's.
+    // `cell` darkens (or lightens) every other cell of the Psych grid; `light`:
+    // light cells, so what is written on them is dark.
     struct Theme {
         Color bg, off, on, gf, events, beat, snap, line, ink;
+        Color cell = {255, 255, 255, 12};
+        bool light = false;
     };
     Theme theme() const {
         auto rgb = [](unsigned v) { return Color{(unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v, 255}; };
@@ -3297,7 +3677,10 @@ private:
         switch (theme_) {
             case 1:
                 return {{214, 210, 226, 255}, {188, 182, 208, 255}, {230, 224, 244, 255}, {238, 212, 226, 255}, {198, 192, 216, 255},
-                        {90, 70, 130, 150}, {90, 70, 130, 70}, {120, 100, 160, 170}, {40, 30, 60, 255}};
+                        {90, 70, 130, 150}, {90, 70, 130, 70}, {120, 100, 160, 170}, {40, 30, 60, 255}, {40, 20, 80, 16}, true};
+            case 4:  // Psych's: its grey checkerboard (E7E6E6 / D9D5D5), the camera's side the lighter one
+                return {{34, 34, 34, 255}, {200, 198, 198, 255}, {231, 230, 230, 255}, {236, 214, 226, 255}, {205, 203, 214, 255},
+                        {40, 40, 40, 150}, {40, 40, 40, 60}, {60, 60, 60, 140}, {235, 235, 235, 255}, {30, 20, 20, 16}, true};
             case 2:
                 return {{4, 4, 6, 255}, {12, 12, 16, 255}, {24, 24, 32, 255}, {34, 22, 30, 255}, {8, 8, 12, 255},
                         {90, 90, 110, 140}, {60, 60, 76, 70}, {56, 56, 70, 160}, {220, 220, 230, 255}};
@@ -3305,8 +3688,10 @@ private:
                 const Color off = rgb(custom_[0]), on = rgb(custom_[1]), bg = rgb(custom_[2]);
                 const bool light = int(bg.r) + bg.g + bg.b > 384;
                 const Color ink = light ? Color{30, 24, 40, 255} : Color{232, 226, 246, 255};
+                const bool lightCells = int(on.r) + on.g + on.b > 384;
                 return {bg, off, on, mix(on, Color{200, 90, 140, 255}, 0.25f), mix(bg, off, 0.5f),
-                        Color{ink.r, ink.g, ink.b, 120}, Color{ink.r, ink.g, ink.b, 50}, Color{ink.r, ink.g, ink.b, 110}, ink};
+                        Color{ink.r, ink.g, ink.b, 120}, Color{ink.r, ink.g, ink.b, 50}, Color{ink.r, ink.g, ink.b, 110}, ink,
+                        lightCells ? Color{0, 0, 0, 16} : Color{255, 255, 255, 12}, lightCells};
             }
             default:
                 return {{14, 10, 22, 255}, {28, 22, 40, 255}, {44, 34, 66, 255}, {54, 40, 52, 255}, {24, 18, 34, 255},
@@ -3336,7 +3721,7 @@ private:
         const float y = bar.y, mw = (bar.width - 6) / 3, mh = bar.height, x0 = bar.x;
         auto tick = [](bool on, const std::string& s) { return std::string(on ? "[x] " : "[ ] ") + s; };
         static const char* waves[] = {"Off", "Instrumental", "Player voices", "Opponent voices"};
-        static const char* themes[] = {"Default", "Light", "Dark", "Custom"};
+        static const char* themes[] = {"Default", "Light", "Dark", "Custom", "Psych"};
         static const char* previews[] = {"Off", "Notes only", "Full visuals"};
         enum { F_New, F_S1, F_Open, F_Auto, F_Events, F_S2, F_Save, F_Play, F_ExpEvents, F_ExpVSlice, F_S3, F_Audio, F_Chart, F_S4, F_Exit };
         const int f = ui_.menu("m:file", {x0, y, mw, mh}, "File",
@@ -3348,7 +3733,7 @@ private:
             case F_New: newChart(); break;
             case F_Open:
                 if (confirmDiscard("Open chart"))
-                    startPick(kPickChart, "A chart (Psych, JS Engine, V-Slice, God's Hand...)", "*.json;*.ghc;*.ghn;*.ghb;*.ghac;*.bin;*.thr;*.raid");
+                    startPick(kPickChart, "A chart (Psych, JS Engine, V-Slice, .ghx...)", "*.json;*.ghx;*.bin;*.thr;*.raid");
                 break;
             case F_Auto: listAutosaves(); break;
             case F_Events: startPick(kPickEvents, "Events (events.json or a chart)", "*.json"); break;
@@ -3363,10 +3748,11 @@ private:
             case F_Exit: leave(); break;
             default: break;
         }
-        enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror, E_Swap, E_Duet, E_S4,
-               E_ClearSec, E_ClearNotes, E_ClearEvents };
+        enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_CopySec, E_PasteSec, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror,
+               E_Swap, E_Duet, E_S4, E_ClearSec, E_ClearNotes, E_ClearEvents };
         const int e = ui_.menu("m:edit", {x0 + mw + 3, y, mw, mh}, "Edit",
-                               {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "-",
+                               {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "Copy the section",
+                                "Paste on the section", "-",
                                 "Select the section\tCtrl+A", "Select every note", "Unselect", "Delete the selected\tDEL", "-",
                                 "Mirror lanes\tM", "Swap sides", "Duet (both sides)", "-", "Clear the section", "Clear every note",
                                 "Clear every event"},
@@ -3377,9 +3763,12 @@ private:
             case E_Copy: copySelectionOrSection(); break;
             case E_Cut: cutSelectionOrSection(); break;
             case E_Paste: paste(); break;
+            case E_CopySec: copySection(); break;
+            case E_PasteSec: pasteSection(); break;
             case E_SelSec: selectSection(); break;
             case E_SelAll:
                 for (EdNote& n : notes_) n.sel = true;
+                userSel_ = true;
                 statsDirty_ = true;
                 break;
             case E_Unsel: clearSelection(); break;
@@ -3392,12 +3781,13 @@ private:
             case E_ClearEvents: clearAll(false, true); break;
             default: break;
         }
-        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Preview, V_S3, V_Help, V_Adv };
+        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Grid, V_Preview, V_S3, V_Help, V_Adv };
         const int v = ui_.menu("m:view", {x0 + 2 * (mw + 3), y, mw, mh}, "View",
                                {"Zoom in\tX", "Zoom out\tZ", "-", tick(view_ & kViewLines, "Snap lines"),
                                 tick(view_ & kViewTypes, "Note type names"), tick(view_ & kViewNps, "Notes a second graph"),
                                 tick(view_ & kViewBuddies, "Lil' Buddies"), "-", std::string("Waveform: ") + waves[wave_ & 3],
-                                std::string("Theme: ") + themes[theme_ & 3], std::string("Preview: ") + previews[std::clamp(previewMode_, 0, 2)],
+                                std::string("Theme: ") + themes[std::clamp(theme_, 0, 4)], std::string("Grid: ") + (grid_ ? "Lines" : "Psych (cells)"),
+                                std::string("Preview: ") + previews[std::clamp(previewMode_, 0, 2)],
                                 "-", "Keys and mouse\tF1", "Advanced editor\tF6"},
                                290);
         switch (v) {
@@ -3412,7 +3802,11 @@ private:
                 saveEditorSettings();
                 break;
             case V_Theme:
-                theme_ = (theme_ + 1) % 4;
+                theme_ = (theme_ + 1) % 5;
+                saveEditorSettings();
+                break;
+            case V_Grid:
+                grid_ = grid_ ? 0 : 1;
                 saveEditorSettings();
                 break;
             case V_Preview:
@@ -3534,7 +3928,7 @@ private:
         s.gf = gf_;
         s.stage = stage_;
         s.difficulty = toLower(diff_.empty() ? std::string("normal") : diff_);
-        s.generatedBy = "God's Hand Engine " GH_VERSION;
+        s.generatedBy = "Pulseforge Rewrite " GH_VERSION;
         s.speed = speed_;
         s.keys = keys_;
         const edtools::VSliceOut o = edtools::vslice(s, notes_, typeNames_, sections_, grid(), events_);
@@ -3708,8 +4102,14 @@ private:
         }
         DrawRectangleRounded(box, 0.08f, 6, kPanel);
         const Rectangle g{box.x + 6, box.y + 20, box.width - 12, box.height - 26};
-        gfx::text(FontId::Ui, TextFormat("Notes a second: peak %s", shortCount(Count::fromDouble(std::floor(nps_.peak))).c_str()), box.x + 8, box.y + 3,
-                  14, kDim);
+        {  // the peak as counts are written (issue #104), smaller when it is long
+            const std::string t = "Notes a second: peak " + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
+            float size = 14;
+            while (size > 9 && gfx::measure(FontId::Ui, t, size).x > box.width - 16) size -= 1;
+            gfx::text(FontId::Ui, gfx::measure(FontId::Ui, t, size).x > box.width - 16
+                                      ? "Notes a second: peak " + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
+                      box.x + 8, box.y + 3, size, kDim);
+        }
         const size_t n = std::max(nps_.player.size(), nps_.opponent.size());
         if (n > 0 && nps_.peak > 0) {
             const float peak = nps_.peak;
@@ -3851,11 +4251,13 @@ private:
             {"SPACE", "play / pause"},               {"ENTER", "save and play"},
             {"Wheel, W/S, UP/DOWN", "move (SHIFT: 4 snaps)"}, {"A/D, PAGE UP/DOWN", "sections (SHIFT: 4)"},
             {"HOME / END", "start / end"},           {"LEFT / RIGHT", "snap"},
-            {"Z / X", "zoom"},                       {"Click", "add a note / select"},
+            {"Z / X", "zoom"},                       {"Click", "a note in the cell / remove one"},
+            {"Ctrl (or SHIFT) + click", "select a note (or not)"}, {"ALT + click", "select it, give it the type"},
             {"Right click", "remove"},               {"SHIFT + drag", "select a box (Ctrl: add to it)"},
             {"Drag down a new note", "a hold"},      {"Q / E", "hold shorter / longer"},
             {"T", "next note type"},                 {"TAB", "camera side of the section"},
             {"Ctrl+C / X / V", "copy / cut / paste"}, {"Ctrl+A", "select the section"},
+            {"Section tab", "copy / cut / paste the section"},
             {"Ctrl+Z / Y, F3", "undo / redo"},       {"DEL", "delete (the section with none)"},
             {"M", "mirror lanes"},                   {"[ / ]", "section BPM"},
             {"- / =", "scroll speed"},               {"1 to 0", "Vortex: a note at the line"},
@@ -4110,7 +4512,17 @@ private:
         const double now = app().now;
         if (!(merge && now - nudgeAt_ < 0.6)) snapshot();
         nudgeAt_ = merge ? now : -10;
-        for (long i : advSel_) events_[size_t(i)].timeMs += ms;
+        for (long i : advSel_) {
+            psych::ChartEvent& e = events_[size_t(i)];
+            // An event that lasts to a step of the song (Rainbow Eyesore's
+            // Last step) keeps its length: that step moves with it, as the
+            // clip did while it was dragged.
+            const edtools::EventField* f = durField(e.name);
+            const double end = f && f->kind == edtools::FieldKind::EndStep ? eventEndMs(e) : e.timeMs;
+            const bool toStep = end > e.timeMs;  // one that lasts (Last step past its own)
+            e.timeMs += ms;
+            if (toStep) writeLength(e, *f, fieldNum(std::round(beatAt(end + ms) * 4.0 * 1e4) / 1e4));
+        }
         resortEvents();
     }
     // A clip's end dragged: its seconds, or the step it lasts to.
@@ -5733,6 +6145,8 @@ private:
     const SongEntry* entry_ = nullptr;
     std::future<Prepared> job_;
     bool loaded_ = false, playing_ = false, dirty_ = false, dragging_ = false, backedUp_ = false, typing_ = false;
+    double dragT_ = 0;  // the note being stretched into a hold
+    int dragCol_ = 0;
     bool needsVoices_ = true, eventsSeparate_ = true, boxing_ = false;
     bool hitPlayer_ = true, hitOpponent_ = true, metronome_ = false;
     double hitVolPlayer_ = 0.6, hitVolOpponent_ = 0.6, schedUpTo_ = 0;  // hitsound volumes; scheduled up to (ms)
@@ -5751,16 +6165,27 @@ private:
     unsigned editGen_ = 0, fullGen_ = 0;  // chart changes made / shown in the preview
     double editAt_ = -10, fullMs_ = 0, buildMs_ = 0;
     std::string fullError_;
-    int saveFormat_ = kSaveJson;  // Song tab: Psych JSON, a binary .ghc, both (as the chart was found), or a count .ghn
-    bool backedUpGhc_ = false, backedUpGhn_ = false;
+    int saveFormat_ = kSaveJson;  // Song tab: Psych JSON, .ghx, both (as the chart was found), or compressed JSON
+    // A save past a billion notes, its .ghx written on a thread of its own (issue #124).
+    std::thread saver_;
+    std::unique_ptr<GhxProgress> saveProgress_;
+    std::atomic<bool> saveDone_{false};
+    SaveJob saveJob_;
+    bool backedUpGhx_ = false;
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
-    bool autoCharted_ = false;  // made by AutoChart: saved as .ghac only
+    bool autoCharted_ = false;  // made by AutoChart: saved as .ghx only, with its mark
     CountTable bigStacks_;      // stacks past 4,294,967,295 notes (EdNote::big)
     std::vector<std::string> bigLabels_;  // their "x..." labels, made when first drawn
     // The chart came with compressed spam (issue #51: iutk's .bin, .raid or a
     // count file of God's Hand before 2.5.0): saved as iutk .bin, never as
-    // God's Hand's formats or JSON, which list notes.
+    // .ghx or JSON, which list notes.
     bool compressedSpam_ = false;
+    // One of the game's old charts past a billion notes (issue #118: listed
+    // as it is): saved as the game's own, every note listed (issue #124) -
+    // never as iutk .bin, even with 2^64 notes or more (compressed spam):
+    // then as .ghc (issue #120), every stack with its count.
+    bool pastOld_ = false;
+    bool backedUpGhc_ = false;
     int holdDir_ = 0;        // a touchscreen's UP / DOWN held: the way it goes on
     double holdNext_ = 0;    // and when the next step comes
     Count stackOf(const EdNote& n) const {
@@ -5781,6 +6206,23 @@ private:
     }
     // "x..." over a stacked note, short ("4.2e9", "5.0e19725" past six
     // digits): a big stack's worked out once, not every frame.
+    // s cut into lines no wider than `width` at `size` (between characters:
+    // a count's digits have no spaces to break at).
+    static std::vector<std::string> splitToWidth(const std::string& s, float width, float size) {
+        std::vector<std::string> out;
+        size_t i = 0;
+        while (i < s.size()) {
+            size_t lo = 1, hi = s.size() - i;  // the longest prefix that fits (at least one character)
+            while (lo < hi) {
+                const size_t mid = (lo + hi + 1) / 2;
+                if (gfx::measure(FontId::Ui, s.substr(i, mid), size).x <= width) lo = mid;
+                else hi = mid - 1;
+            }
+            out.push_back(s.substr(i, lo));
+            i += lo;
+        }
+        return out;
+    }
     static std::string shortCount(const Count& c) {
         std::string s = c.shown(6, 0);
         if (const size_t e = s.find('e'); e != std::string::npos && e > 3) s.erase(3, e - 3);
@@ -5820,6 +6262,7 @@ private:
     Vector2 boxA_{};
     Ui ui_;
     std::vector<EdNote> notes_, clipboard_;
+    bool clipWhole_ = false;  // the clipboard holds whole sections
     std::vector<psych::ChartEvent> clipEvents_;
     std::vector<EdSection> sections_;
     std::vector<double> starts_, beatStarts_;
@@ -5829,6 +6272,7 @@ private:
     std::string eventV1_, eventV2_, eventsFile_;
     std::vector<UndoStep> undo_, redo_;
     struct VisNote {  // a note on screen this frame
+        double t = 0;  // its time
         float cx = 0, y = 0;
         int dir = 0;
         bool mine = false, typed = false, sel = false;
@@ -5837,6 +6281,28 @@ private:
         std::string count;  // a stack's notes, as its label shows them
     };
     std::vector<VisNote> vis_;
+    std::vector<double> rowOfCol_;  // drawing notes: each column's last row of the chart drawn
+    // Where a label fits (each column's notes in time order): in each `room`
+    // px of the chart (`pp` px a ms) a column's first note, unless the first
+    // of the rows before is nearer than `room` on screen - the chart's rows,
+    // not the screen's, so the labels chosen hold still as it scrolls, and
+    // none closer than `room` (each is that far from the row before's first,
+    // shown or not, and that one is at least as far down as any shown).
+    struct LabelRoom {
+        double perMs;
+        float room;
+        std::vector<double> row;
+        std::vector<float> y;
+        LabelRoom(double pp, float room) : perMs(pp / room), room(room), row(size_t(2 * kMaxKeys), -1e300), y(size_t(2 * kMaxKeys), -1e9f) {}
+        bool fits(int col, double t, float at) {
+            const double r = std::floor(t * perMs);
+            if (r == row[size_t(col)]) return false;  // not its row's first
+            row[size_t(col)] = r;
+            const bool ok = at - y[size_t(col)] >= room;
+            y[size_t(col)] = at;
+            return ok;
+        }
+    };
     std::vector<std::string> typeNames_{""};  // EdNote::type -> name
     std::vector<char> typeHurt_{0};           // ... a mine (Hurt Note)
     Stats stats_;
@@ -5868,6 +6334,9 @@ private:
     bool autosave_ = true;
     double autosaveMin_ = 2, autosaveMax_ = 10, autosaveAt_ = 0;
     int theme_ = 0, wave_ = 0;
+    int grid_ = 0;          // 0 Psych's cells, 1 lines (issue #113)
+    bool userSel_ = false;  // the selection was made on purpose (not just the note placed or the notes pasted)
+    bool touchSelect_ = false;  // touchscreens: a tap selects notes instead of removing them
     unsigned view_ = 15;
     unsigned custom_[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     // The advanced editor (issue #87): its timeline (the time at its left

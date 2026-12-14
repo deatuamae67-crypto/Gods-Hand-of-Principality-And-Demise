@@ -331,9 +331,70 @@ void testVSlice() {
     CHECK(!vslice(six, n, types, secs, g, ev).error.empty());
 }
 
+// Issue #113: a note is clicked where it is drawn - in Psych's grid a square
+// from its time down (the latest one on top wins), on lines a square around
+// its time - so a note off the snap (a 1/32 at 1/16) is found too.
+void testNoteAt() {
+    const Notes n = {note(0, 0), note(100, 0), note(150, 0), note(1050, 3), note(1100, 6)};
+    const double box = 106.0;  // a lane of 48 px at 0.45 px a ms
+    CHECK(noteAt(n, 0, 50, box, true) == 0);    // inside the first note's square only
+    CHECK(noteAt(n, 0, 120, box, true) == 1);   // 0's square ends at 106: the note at 100
+    CHECK(noteAt(n, 0, 160, box, true) == 2);   // 100 and 150 both hold it: the later, drawn on top
+    CHECK(noteAt(n, 0, -1, box, true) == -1);   // above the first one: nothing
+    CHECK(noteAt(n, 0, 256, box, true) == -1);  // 150 + 106 = 256: its square has ended
+    CHECK(noteAt(n, 3, 1060, box, true) == 3);  // off the snap: still found
+    CHECK(noteAt(n, 3, 1100, box, true) == 3);
+    CHECK(noteAt(n, 6, 1060, box, true) == -1); // other column's note: not this one
+    // Lines: around the time, the nearest.
+    CHECK(noteAt(n, 0, 130, box, false) == 2);
+    CHECK(noteAt(n, 0, 110, box, false) == 1);
+    CHECK(noteAt(n, 3, 1000, box, false) == 3);
+    CHECK(noteAt(n, 3, 990, box, false) == -1);
+    // Exact placement: that very cell only.
+    CHECK(noteAt(n, 0, 120, box, true, 100, 200) == 1);  // both in the cell: the nearer
+    CHECK(noteAt(n, 0, 210, box, true, 200, 300) == -1);
+    CHECK(noteAt(n, 0, 20, box, true, 0, 100) == 0);
+    CHECK(noteAt({}, 0, 20, box, true) == -1);
+}
+
 }  // namespace
 
+// Sections that start after the song does (a SNIFF .ghn): sections at the
+// tempo in force before them, so their times and that tempo stay (#120).
+void testSectionsOf() {
+    Chart c;
+    c.tempo = {{0, 346.320346, 0}, {11088, 346, 64}};
+    c.focus = {{0, 1}, {11088, 0}};
+    for (int i = 0; i < 3; ++i) c.sections.push_back({11088 + i * 4 * 60000.0 / 346, i != 1, false, false, 4, 346, {}});
+    std::vector<EdSection> s = sectionsOf(c, 20000);
+    CHECK(s.size() == 19);
+    double t = 0;
+    for (int i = 0; i < 16 && i < int(s.size()); ++i) {
+        CHECK(std::fabs(s[size_t(i)].bpm - 346.320346) < 1e-9 && std::fabs(s[size_t(i)].beats - 4) < 1e-6 && s[size_t(i)].mustHit);
+        t += s[size_t(i)].beats * 60000.0 / s[size_t(i)].bpm;
+    }
+    CHECK(std::fabs(t - 11088) < 1e-3);  // the chart's own start where they did
+    CHECK(s.size() == 19 && s[16].bpm == 346 && s[16].mustHit && !s[17].mustHit && s[18].mustHit);
+    // A tempo change inside that time ends a section there.
+    c.tempo = {{0, 120, 0}, {1000, 60, 2}};
+    c.sections = {{3000, true, false, false, 4, 60, {}}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 3 && std::fabs(s[0].beats - 2) < 1e-9 && s[0].bpm == 120 && std::fabs(s[1].beats - 2) < 1e-9 &&
+          s[1].bpm == 60 && s[2].bpm == 60);
+    // Sections from the start: only the chart's own.
+    c.sections = {{0, true, false, false, 4, 120, {}}, {2000, false, false, false, 3, 60, {}}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 2 && s[1].beats == 3 && !s[1].mustHit);
+    // No sections: four beats each at the tempo in force.
+    c.sections.clear();
+    c.tempo = {{0, 120, 0}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 4 && s[3].bpm == 120);
+}
+
 void runEditorTests() {
+    testNoteAt();
+    testSectionsOf();
     testSides();
     testFlipAndJacks();
     testRandom();

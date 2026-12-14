@@ -313,12 +313,7 @@ int PlayState::skinForKey(std::string_view key0) {
     if (!key.empty()) {
         std::string png;
         const std::string& skin = app().settings.noteSkin;
-        if (!skin.empty()) {
-            std::string post = "-" + toLower(trim(skin));
-            for (char& c : post)
-                if (c == ' ') c = '_';
-            png = splashFiles_.find("images/" + key + post + ".png");
-        }
+        if (!skin.empty()) png = splashFiles_.find("images/" + key + "-" + noteSkinKey(skin) + ".png");
         if (png.empty()) png = splashFiles_.find("images/" + key + ".png");
         if (png.empty() && endsWithI(key, ".png")) png = splashFiles_.find("images/" + key);
         if (!png.empty()) idx = psychUi().extraSkin(png);
@@ -350,6 +345,16 @@ void PlayState::refreshNoteLooks() {
     int chartSkin = -1;
     if (std::string a = toLower(trim(chart_.arrowSkin)); !a.empty() && a != "note_assets" && a != "noteskins/note_assets")
         chartSkin = skinForKey(chart_.arrowSkin);
+    // The note skin chosen in the options when the Psych Engine interface does
+    // not draw the notes (it is off, or no Psych copy was found): the game's
+    // own skins and the mods' are drawn all the same (issue #104).
+    if (chartSkin < 0 && !ui.active() && !app().settings.noteSkin.empty()) {
+        if (ownSkinName_ != app().settings.noteSkin) {
+            ownSkinName_ = app().settings.noteSkin;
+            ownSkinPng_ = psychNoteSkinFile({}, app().skinRoots(), ownSkinName_);
+        }
+        if (!ownSkinPng_.empty()) chartSkin = psychUi().extraSkin(ownSkinPng_);
+    }
     const size_t types = std::max<size_t>(1, chart_.noteTypes.size());
     for (int side = 0; side < 2; ++side) {
         const int charSkin = sideSkinKey_[side].empty() ? -1 : skinForKey(sideSkinKey_[side]);

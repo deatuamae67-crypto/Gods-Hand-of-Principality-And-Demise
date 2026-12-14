@@ -638,6 +638,12 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
     }
 }
 
+void SceneRenderer::drawLoose(const Sprite& s) {
+    if (!s.visible) return;
+    drawSprite(s, scene::Camera{});
+    setBlend(blend_, 0);
+}
+
 void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     sc_ = &sc;
     ++layerFrame_;
@@ -769,6 +775,13 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
 
 void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     const scene::TextStyle& t = s.text;
+    // A script's numbers with the Three digit delimiter (issue #104), when it is on.
+    const bool group = t.fromScript && countFormat().grouped;
+    if (group && s.text.groupedFrom != t.text) {
+        s.text.groupedFrom = t.text;
+        s.text.grouped = groupNumbersInText(t.text);
+    }
+    const std::string& shownText = group ? t.grouped : t.text;
     Font* custom = nullptr;
     if (!t.font.empty() && t.font != "vcr.ttf") {
         // Mods ship fonts in fonts/; the scene's file lookup is not reachable
@@ -781,7 +794,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     std::vector<std::string> lines;
     {
         std::string cur;
-        for (char ch : t.text) {
+        for (char ch : shownText) {
             if (ch == '\n') { lines.push_back(cur); cur.clear(); }
             else cur += ch;
         }
@@ -822,7 +835,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
     s.frameW = boxW;
     s.frameH = lineH * float(lines.size()) + 4;
     const float alpha = s.alpha * cam.alpha;
-    if (alpha <= 0.002f || t.text.empty()) return;
+    if (alpha <= 0.002f || shownText.empty()) return;
 
     const Vector2 tl = camPoint(cam, s.x - cam.scrollX * s.scrollX - s.offsetX, s.y - cam.scrollY * s.scrollY - s.offsetY);
     const float z = cam.zoom * std::fabs(s.scaleX);
@@ -850,7 +863,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
 void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
                                const std::function<void(const Sprite& marker)>& marker,
                                const std::function<void(const scene::Character& c, Vector2 feet, float scale)>& builtin) {
-    const Camera& cam = which == Cam::Game ? sc.camGame : which == Cam::Hud ? sc.camHud : sc.camOther;
+    const Camera& cam = sc.cam(which);
     if (!cam.visible) return;
     sc_ = &sc;
     rlDrawRenderBatchActive();
@@ -870,6 +883,7 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
         // A character's ghosts (issue #74) just behind it, its CrossFade
         // copies under its Double Note Ghost (as JS Engine adds their groups),
         // whether or not the character itself shows.
+        if (s.kind == scene::Kind::Character && hideCharacters) continue;
         if (s.kind == scene::Kind::Character && !sc.ghosts.empty())
             for (int pass = 0; pass < 2; ++pass)
                 for (const scene::Ghost& g : sc.ghosts)

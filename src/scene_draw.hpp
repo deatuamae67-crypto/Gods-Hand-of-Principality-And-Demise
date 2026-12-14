@@ -49,6 +49,10 @@ public:
                     const std::function<void(const scene::Sprite& marker)>& marker,
                     const std::function<void(const scene::Character& c, Vector2 feet, float scale)>& builtin);
     void drawEffects(const scene::Camera& c);  // flash / fade overlays (screen space)
+    // One sprite on the current target as a camera of zoom 1 and no scroll
+    // draws it: the game's own stage, with characters from files on it
+    // (Options > Characters...), draws them in its own canvas.
+    void drawLoose(const scene::Sprite& s);
     // World point -> canvas point for a camera and scroll factor.
     static Vector2 toScreen(const scene::Camera& c, float x, float y, float sfx, float sfy);
     Texture2D* texture(const std::string& file);
@@ -69,6 +73,9 @@ public:
     void prepareShaderLayers(scene::Scene& sc);
     // Psych's Anti-Aliasing option: OFF draws every picture with sharp pixels.
     static inline bool smoothScaling = true;
+    // Characters and BG off (and the song's own background video): no
+    // character on any camera, the scripts' own cameras too.
+    bool hideCharacters = false;
 
 private:
     struct CompiledShader {

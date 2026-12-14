@@ -4,11 +4,13 @@
 #include "app.hpp"
 #include "i18n.hpp"
 #include "app_icon.hpp"
+#include "cast_export.hpp"
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
 #include "count_charts.hpp"
 #include "flp_count.hpp"
 #include "json_merge.hpp"
+#include "mods_list.hpp"
 #include "performance.hpp"
 #include "scene_draw.hpp"
 #include "psych_ui.hpp"
@@ -24,8 +26,11 @@
 #include <typeinfo>
 
 #include "chart_stream.hpp"
+#include "colorblind.hpp"
+#include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -122,7 +127,18 @@ void App::applyVolumes() {
     sfxSetVolume(settings.sfxVol);
 }
 
-void App::saveSettings() { settings.save(userDir + "settings.cfg"); }
+void App::saveSettings() {
+    applyCountFormat();
+    settings.save(userDir + "settings.cfg");
+}
+
+void App::applyCountFormat() {
+    CountFormat& f = countFormat();
+    f.style = settings.countStyle;
+    f.grouped = settings.digitGroups;
+    f.groupedScore = settings.digitGroupsScore;
+    f.fromThousand = settings.countFromThousand;
+}
 
 // The first time the per-user folder is used, what the game's folder has
 // (settings, scores, saves, replays) is copied over; nothing is deleted.
@@ -195,11 +211,29 @@ void App::applyNotePalette() {
     }
 }
 
+std::vector<std::string> App::skinRoots() const {
+    std::vector<std::string> r = library.allAssetRoots();
+    r.push_back(base + "assets/");
+    return r;
+}
+
+std::vector<std::string> App::characterRoots() const {
+    std::vector<std::string> r;
+    if (!psychFolderInUse.empty()) {
+        std::string b = psychFolderInUse;
+        if (b.back() != '/' && b.back() != '\\') b += '/';
+        for (const char* sub : {"assets/shared/", "assets/", ""})
+            if (DirectoryExists((b + sub).c_str())) r.push_back(b + sub);
+    }
+    for (const std::string& m : library.allAssetRoots()) r.push_back(m);
+    return r;
+}
+
 void App::applyPsychUi() {
     PsychUi& ui = psychUi();
     ui.unload();
     ui.setNoteSkin(settings.noteSkin);       // Psych's Note Skins option
-    ui.setSkinRoots(library.allAssetRoots());  // skins of every installed mod too
+    ui.setSkinRoots(skinRoots());            // skins of every installed mod and the game's own too
     applyNotePalette();                      // and its Note Colors
     ui.setSmooth(settings.antialiasing);
     psychReport.clear();
@@ -362,6 +396,7 @@ int App::run(int argc, char** argv) {
             autoRun.editorSong = next();
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--editor-export")) autoRun.editorExport = next();
+        else if (!std::strcmp(a, "--editor-save")) autoRun.editorSave = true;
         else if (!std::strcmp(a, "--list-songs")) listSongs = true;
         else if (!std::strcmp(a, "--check-charts")) checkCharts = true;
         else if (!std::strcmp(a, "--check-scripts")) checkScriptsDir = next();
@@ -397,6 +432,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--studio-save")) autoRun.studioSave = true;
         else if (!std::strcmp(a, "--studio-count")) autoRun.studioCount = true;
         else if (!std::strcmp(a, "--make-icon")) makeIconDir = next();
+        else if (!std::strcmp(a, "--export-cast")) exportCastDir = next();
         else if (!std::strcmp(a, "--update")) updateCli = true;  // looks for an update now, without the window
         else if (!std::strcmp(a, "--update-from")) updateApi = next();  // another server than GitHub's API (tests)
         else if (!std::strcmp(a, "--touch")) touchMode = true;
@@ -404,6 +440,11 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--render")) renderCli = true;  // record the --autoplay song to renders/
         else if (!std::strcmp(a, "--autochart")) autoChartCli = true;  // the --autoplay song with an AutoChart
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
+    }
+    if (!kAutoChartOpen && (trainCli || autoChartCli || !autoRun.studioSong.empty() || autoRun.state == "autochart-list")) {
+        std::fprintf(stderr, "AutoChart is closed for now (issue #114): --autochart, --autochart-studio, --train-autochart "
+                             "and the AutoChart song list are turned off.\n");
+        return 1;
     }
     if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
     if (!countFlp.empty()) {  // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]
@@ -423,6 +464,8 @@ int App::run(int argc, char** argv) {
     }
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
+        // A .ghx lists every note (a billion at most): ten million unless told.
+        if (maxNotesTotal.empty() && endsWithI(maxNotesOut, kGhxExt)) maxNotes.total = Count(10000000);
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
                          maxNotesTotal.c_str());
@@ -517,8 +560,10 @@ int App::run(int argc, char** argv) {
         std::filesystem::remove(std::filesystem::path(std::u8string(d.begin(), d.end())), ec);  // only when empty
     }
     settings.load(userDir + "settings.cfg");
+    applyCountFormat();
     if (!langArg.empty()) settings.language = langArg;
     scores.load(userDir + "scores.cfg");
+    modslist::useFiles(userDir + "modSettings.json", base + "mods/");  // what the Mods menu's Settings chose
     if (!autoRun.enabled) {  // Freeplay's modifiers and the song last picked, as they were left
         mods.rate = settings.modRate;
         mods.botplay = settings.modBotplay;
@@ -595,6 +640,15 @@ int App::run(int argc, char** argv) {
         CloseWindow();
         return ok ? 0 : 1;
     }
+    if (!exportCastDir.empty()) {  // godshand --export-cast <folder>: the figures as Psych characters (issue #115)
+        std::string report;
+        const double t0 = GetTime();
+        const bool ok = exportCast(exportCastDir, report);
+        std::printf("%s (%.1f s)\n", report.c_str(), GetTime() - t0);
+        CloseAudioDevice();
+        CloseWindow();
+        return ok ? 0 : 1;
+    }
     appicon::applyToWindow();  // the window's and the Dock's icon, in the game's own look
     library.scan(base, [](const std::string& zip, double f) {
         // Unpacking a big mod pack takes a while: keep the window alive.
@@ -639,6 +693,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "credits") state_ = makeCredits();
     else if (autoRun.state == "calibration") state_ = makeCalibration();
     else if (autoRun.state == "modpacks") state_ = makeModPacks();
+    else if (autoRun.state == "mods") state_ = makeMods();
     else if (autoRun.state == "editors") state_ = makeEditorMenu();
     else if (autoRun.state == "scripts") state_ = makeScriptEditor();
     else if (autoRun.state == "stage-editor") state_ = makeStageEditor();
@@ -646,6 +701,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "json-merge") state_ = makeJsonMerge();
     else if (autoRun.state == "note-colors") state_ = makeNoteColors();
     else if (autoRun.state == "note-skins") state_ = makeNoteSkins();
+    else if (autoRun.state == "characters") state_ = makeCharacters();
     else if (autoRun.state == "key-bindings") state_ = makeKeyBindings();
     else if (autoRun.state == "character-editor") state_ = makeCharacterEditor();
     else if (autoRun.state == "stage-editor") state_ = makeStageEditor();
@@ -736,6 +792,7 @@ int App::run(int argc, char** argv) {
     sfxShutdown();
     if (mbFrame_.id) UnloadRenderTexture(mbFrame_);
     if (mbAccum_.id) UnloadRenderTexture(mbAccum_);
+    if (cbFrame_.id) UnloadRenderTexture(cbFrame_);
     gfx::shutdown();
     CloseAudioDevice();
     CloseWindow();
@@ -809,7 +866,7 @@ void App::frame() {
         if (!id.empty()) {
             discord::Activity act;
             act.details = "In the menus";
-            act.largeText = "God's Hand Engine v" GH_VERSION;
+            act.largeText = "Pulseforge Rewrite v" GH_VERSION;
             state_->presence(act);
             discord::set(act);
         }
@@ -844,7 +901,12 @@ void App::frame() {
                           blurTargets(GetScreenWidth(), GetScreenHeight());
     if (!blurLive) mbPrimed_ = false;
     if (subs == 1) subframe_ = 0;
+    // Options > Colorblind filter: the window's picture drawn aside, then put
+    // in the window through it (what Render Mode records keeps its colours).
+    const bool filterLive = settings.colorblind > 0 && gfx::colorMatrixReady() &&
+                            colorblindTarget(GetScreenWidth(), GetScreenHeight());
     BeginDrawing();
+    if (filterLive) gfx::beginWindowTarget(cbFrame_);
     ClearBackground(BLACK);
     if (rendering) {
         gfx::beginFrameTarget(renderer.target());
@@ -899,6 +961,7 @@ void App::frame() {
         } else {
             renderer.addAudio(renderAudio_.data(), unsigned(renderAudio_.size() / 2));
         }
+        gfx::resumeTarget();  // reading the frame back can leave another framebuffer bound
         if (renderer.active()) {
             const Texture2D& tex = renderer.target().texture;
             const float sw = float(GetScreenWidth()), sh = float(GetScreenHeight());
@@ -924,6 +987,7 @@ void App::frame() {
     gfx::drawLetterbox();
     drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
     if (touchMode) touch.draw();
+    if (filterLive) gfx::endWindowTarget(colorblind::screenMatrix(settings.colorblind, settings.colorblindSimulate).data());
     EndDrawing();
 
     if (autoRun.enabled) {
@@ -1082,7 +1146,8 @@ void App::refreshFpsPanel() {
         const int f = int(fps + 0.5f);
         int cap = s.fpsCap > 0 && !s.vsync ? s.fpsCap : GetMonitorRefreshRate(GetCurrentMonitor());
         if (cap <= 0) cap = 60;
-        lines.push_back({TextFormat("%d FPS", f), f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
+        // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)").
+        lines.push_back({TextFormat(s.wrMode ? "%d FPS (WR Mode)" : "%d FPS", f), f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
     }
     if (s.fpsMemory)
         lines.push_back({"Memory: " + (memNow_ ? sysinfo::formatBytes(memNow_) : std::string("?")) +
@@ -1243,6 +1308,8 @@ bool App::startRender(const std::string& title, const std::string& diff) {
 
 void App::stopRender() {
     if (!renderer.active()) return;
+    lastRenderReal = std::max(0.0, nowSec() - renderStartReal_);
+    lastRenderVideo = double(renderer.frames()) * renderer.frameTime();
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
@@ -1270,6 +1337,14 @@ bool App::blurTargets(int w, int h) {
     mbPrimed_ = false;
     subframe_ = 0;
     return mbFrame_.id && mbAccum_.id;
+}
+
+bool App::colorblindTarget(int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    if (cbFrame_.id && cbFrame_.texture.width == w && cbFrame_.texture.height == h) return true;
+    if (cbFrame_.id) UnloadRenderTexture(cbFrame_);
+    cbFrame_ = LoadRenderTexture(w, h);
+    return cbFrame_.id != 0;
 }
 
 // --press: one key at a time, held for a frame.
@@ -1328,7 +1403,12 @@ void App::drawRenderBadge() {
     const int vs = int(video);
     std::string s = TextFormat("REC  %d:%02d", vs / 60, vs % 60);
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
-    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), video / real, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
+    // How long the recording has taken, and (after a few seconds, once the
+    // pace is known) about how long the rest of the song will take.
+    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDuration(real);
+    const double speed = video / real, left = renderSongLen - renderSongAt;
+    if (real > 3.0 && speed > 1e-6 && left > 0.5) s += TextFormat(i18n::trf(" (%s left)"), fmtDuration(left / speed).c_str());
+    s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), speed, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
     // At the top, in the middle: the FPS counter keeps its corner.
     const Vector2 sz = gfx::measure(gfx::FontId::Ui, s, 18);
     const float w = sz.x + 40, x = (gfx::W - w) * 0.5f;
@@ -1346,88 +1426,13 @@ float menuPulse() {
     return float(std::exp(-frac * 6.0));
 }
 
-namespace {
-
-constexpr Color rgb3(int r, int g, int b) { return Color{(unsigned char)r, (unsigned char)g, (unsigned char)b, 255}; }
-
-}  // namespace
-
-// The menus' backdrop, retro: a night sky of twinkling stars over a striped
-// sun, a grid floor running at you on the beat, and glassy cubes turning in
-// the air, mirrored in the floor. tintHex colours the whole scene.
-static void drawMenuScene(double now, unsigned tintHex, float pulse) {
-    const Color tint = gfx::rgb(tintHex);
-    const float t = float(now);
-    constexpr float kHorizon = 468.0f;
-    const Color skyTop = gfx::mix(rgb3(6, 4, 22), tint, 0.10f), skyLow = gfx::mix(rgb3(70, 18, 86), tint, 0.40f);
-    gfx::gradientRect({-20, -20, gfx::W + 40, kHorizon + 22}, skyTop, skyLow);
-
-    // Stars: a round centre and a ray along each axis, twinkling.
-    Rng rng(77);
-    for (int i = 0; i < 44; ++i) {
-        const float x = float(rng.uniform() * gfx::W), y = float(rng.uniform() * (kHorizon - 70));
-        const float u = float(rng.uniform());
-        const float r = 1.6f + u * u * 7.5f;
-        const float phase = float(rng.uniform() * 6.2831853), speed = float(0.8 + rng.uniform() * 2.4);
-        const float tw = 0.5f + 0.5f * std::sin(t * speed + phase);
-        const Color c = i % 5 == 0 ? gfx::mix(WHITE, tint, 0.45f) : WHITE;
-        gfx::star({x, y}, r * (0.7f + 0.3f * tw + 0.25f * pulse), gfx::fade(c, 0.3f + 0.7f * tw));
-    }
-
-    // The sun on the horizon, cut by stripes near its base.
-    const Vector2 sun{640, kHorizon - 34};
-    const float sunR = 150 + 6 * pulse;
-    gfx::glow(sun, sunR * 1.9f, gfx::fade(gfx::mix(Color{255, 120, 170, 255}, tint, 0.3f), 0.35f));
-    DrawCircleGradient(int(sun.x), int(sun.y), sunR, gfx::fade(Color{255, 226, 90, 255}, 0.85f),
-                       gfx::fade(gfx::mix(Color{255, 70, 150, 255}, tint, 0.25f), 0.85f));
-    for (int k = 0; k < 6; ++k) {
-        const float y = sun.y + 18 + k * 22 + std::fmod(t * 8.0f, 22.0f);
-        const float h = 3 + k * 2.2f;
-        DrawRectangleRec({sun.x - sunR - 4, y, sunR * 2 + 8, h}, gfx::mix(skyTop, skyLow, saturate(y / kHorizon)));
-    }
-
-    // The floor: a grid running toward you, a little faster on the beat.
-    gfx::gradientRect({-20, kHorizon, gfx::W + 40, gfx::H - kHorizon + 20}, gfx::mix(rgb3(24, 6, 36), tint, 0.22f),
-                      rgb3(4, 2, 12));
-    const Color line = gfx::mix(Color{255, 80, 200, 255}, tint, 0.35f);
-    BeginBlendMode(BLEND_ADDITIVE);
-    const float run = std::fmod(t * 0.55f, 1.0f);
-    for (int i = 0; i < 16; ++i) {
-        const float z = float(i) + 1.0f - run;  // depth: the lines come closer and spread apart
-        const float y = kHorizon + 260.0f / z - 6.0f;
-        if (y < kHorizon || y > gfx::H + 4) continue;
-        DrawLineEx({-20, y}, {gfx::W + 20, y}, 1.5f + 1.5f / z, gfx::fade(line, std::min(0.75f, 0.12f + 0.9f / z) * (0.8f + 0.4f * pulse)));
-    }
-    for (int i = -16; i <= 16; ++i)
-        DrawLineEx({640.0f + i * 34.0f, kHorizon}, {640.0f + i * 300.0f, gfx::H + 20.0f}, 1.6f, gfx::fade(line, 0.32f + 0.2f * pulse));
-    DrawLineEx({-20, kHorizon}, {gfx::W + 20, kHorizon}, 2.5f, gfx::fade(line, 0.9f));
-    EndBlendMode();
-
-    // Cubes turning in the air, each with its reflection in the floor.
-    static const Color kCubeColors[5] = {{255, 79, 163, 255}, {40, 220, 255, 255}, {130, 255, 90, 255}, {170, 100, 255, 255},
-                                         {255, 222, 64, 255}};
-    for (int i = 0; i < 6; ++i) {
-        const float fi = float(i);
-        const float x = std::fmod(90.0f + fi * 223.0f + t * (9.0f + fi * 2.0f), gfx::W + 200.0f) - 100.0f;
-        const float y = 150.0f + std::fmod(fi * 97.0f, 230.0f) + std::sin(t * 0.7f + fi * 1.7f) * 14.0f;
-        const float size = (46.0f + std::fmod(fi * 37.0f, 60.0f)) * (1.0f + 0.06f * pulse);
-        const float ax = t * (0.35f + 0.08f * fi) + fi, ay = t * (0.5f - 0.05f * fi) + fi * 2.0f;
-        const Color c = gfx::mix(kCubeColors[i % 5], tint, 0.25f);
-        gfx::cube({x, y}, size, ax, ay, c, 0.22f, true, kHorizon + 8.0f);
-        gfx::cube({x, y}, size, ax, ay, c, 0.85f, false, kHorizon);
-    }
-}
-
 void drawMenuBackground(double now, unsigned tintHex, float pulse) {
     if (pf::on()) {  // PulseForge's look: its gradient, header band and motes
         pf::background(now);
         return;
     }
     // The Psych look (issue #36): every other screen over menuDesat, in its colour.
-    const auto scene = [&] {
-        if (pm::on()) pm::background(pm::kDesat, gfx::mix(gfx::rgb(tintHex), WHITE, 0.15f));
-        else drawMenuScene(now, tintHex, pulse);
-    };
+    const auto scene = [&] { pm::background(pm::kDesat, gfx::mix(gfx::rgb(tintHex), WHITE, 0.15f)); };
     if (app().settings.menuBlur) gfx::drawBlurred(scene);  // Options: Menu background blur
     else scene();
 }

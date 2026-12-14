@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <limits>
 
 #include "audio_decode.hpp"
 #include "common.hpp"
@@ -90,6 +91,10 @@ std::vector<std::string> wrapHud(const std::string& line, float maxW, Width widt
     flush();
     return out;
 }
+
+// A line of text from y, h high: above the screen (-1), on it (0), under it (1).
+// Lines of counts of thousands of digits are only drawn where they show.
+int offScreenLine(float y, float h) { return y + h < -8.0f ? -1 : y > gfx::H + 8.0f ? 1 : 0; }
 
 const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
 const Color kIvory{242, 244, 255, 255};  // text: a cool white
@@ -178,12 +183,13 @@ void PlayState::enter() {
     }
     const SongEntry copy = *entry_;
     const std::string diff = req_.diff, chartFile = req_.chartFile;
+    const std::shared_ptr<const Chart> chart = req_.chart;
     const bool extraKeys = app().settings.extraKeys;
     const bool autoChart = req_.autoChart;
     useAutoChartModel(a.userDir + "autochart-model.txt", a.settings.autoChartTrained);
     if (req_.preview) mirror = false;
-    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile] {
-        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile);
+    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, chart] {
+        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, chart.get());
     });
     loadStart_ = a.now;
     loadStartReal_ = nowSec();
@@ -288,9 +294,11 @@ void PlayState::update(double dt) {
     if (req_.preview && previewMs_ - songMs_ > 1500.0) session_.skipTo(previewMs_);
     const double songOff = chart_.songOffsetMs;
     songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
-    if (bgVideo_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);
+    if (bgVideo_ && !bgHidden_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);  // not decoded when not shown
     if (rendering_) {
-        const int at = int(std::max(0.0, songMs_) / 1000.0), len = int(std::max(songEndMs(), chart_.lengthMs) / 1000.0);
+        a.renderSongAt = std::max(0.0, songMs_) / 1000.0;
+        a.renderSongLen = std::max(songEndMs(), chart_.lengthMs) / 1000.0;
+        const int at = int(a.renderSongAt), len = int(a.renderSongLen);
         a.renderLabel = TextFormat("%d:%02d / %d:%02d", at / 60, at % 60, len / 60, len % 60);
     }
     if (!req_.preview) handleInput();
@@ -318,6 +326,16 @@ void PlayState::update(double dt) {
         maxNps_ = std::max(maxNps_, nps_);
         maxNpsOpp_ = std::max(maxNpsOpp_, npsOpp_);
         maxNpsBoth_ = std::max(maxNpsBoth_, nps_ + npsOpp_);
+    }
+    // Rendered/Skipped: each lane's notes from its first unplayed one to as
+    // far as H-Slice spawns them (1500 ms at a scroll speed of 1: the screen).
+    skippedNow_ = session_.takeSkipped();
+    if (a.settings.renderedNotes > 0) {
+        const double ahead = songMs_ + 1500.0 * rate_ / std::max(1e-3, scrollSpeed());
+        rendered_ = session_.pendingUntil(0, ahead);
+        rendered_ += session_.pendingUntil(1, ahead);
+        if (maxRendered_ < rendered_) maxRendered_ = rendered_;
+        if (maxSkipped_ < skippedNow_) maxSkipped_ = skippedNow_;
     }
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
@@ -347,9 +365,19 @@ void PlayState::update(double dt) {
         if (sec > lastSection_) onSection(sec);
     }
     const bool holdOnce = a.settings.sustainAnim == 1;
+    const bool rainbow = a.settings.colorPreset() == notecolor::kRainbow;
     for (int side = 0; side < 2; ++side)
         for (int l = 0; l < chart_.keys; ++l)
             if (session_.isHolding(side, l)) {
+                // Rainbow (#104): the receptor lit in the colour of the hold's
+                // piece passing it now - each step of a hold has its own, as JS
+                // Engine's hold pieces light the receptor one after another.
+                if (const long long h = session_.activeHold(side, l); rainbow && h >= 0 && size_t(h) < session_.lane(side, l).size()) {
+                    const LaneNote& n = session_.lane(side, l)[size_t(h)];
+                    const double stepMs = std::max(1.0, chart_.stepMs(n.t));
+                    const double piece = n.t + std::floor(std::max(0.0, songMs_ - n.t) / stepMs) * stepMs;
+                    confirmColor_[side][l] = presetColor(side, l, std::min(piece, n.t + std::max(0.0, n.len)), n.flags);
+                }
                 // Psych hits a hold's pieces one step apart, each starting the
                 // receptor's animation over; JS Engine's own style (Sustain
                 // animation: Once) keeps the first one lit to the end.
@@ -366,6 +394,7 @@ void PlayState::update(double dt) {
         if (psych_ && chart_.sections.empty() && !scene_->camForced && !vsliceFocus_) psychFocus(focus);
     }
     if (!psych_) {
+        if (fileChar_[0] || fileChar_[1]) fileCharsUpdate(dt);
         updateIconBounce(dt);
         const bool focusLeft = (focus == 1) == playerLeft_;
         camFocus_.x = approach(camFocus_.x, focusLeft ? 540.0f : 740.0f, 2.4f, float(dt));
@@ -435,9 +464,9 @@ void PlayState::draw() {
             gfx::setViewWidth(gfx::W);
         }
     } else {
-        if (greenScreen_) {  // Showcase Mode's green screen: no stage, no characters (issue #69)
+        if (bgHidden_) {  // Showcase Mode's green screen (issue #69), or Characters and BG off: no stage, no characters
             gfx::beginCanvas();
-            DrawRectangleRec({0, 0, gfx::W, gfx::H}, kShowcaseGreen);
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
             gfx::endCanvas();
         } else if (bgVideo_) {  // the song's video in place of the stage and the characters
             gfx::beginCanvas();
@@ -447,15 +476,20 @@ void PlayState::draw() {
             gfx::beginCanvas(0.94f * camZoom_, camFocus_);
             stage_.drawBack(now);
             const bool demise = left_.id == CharId::Demise;
-            // As large as FNF's cast on its stages (issue #36).
-            drawCharacter(left_, {320, 640}, demise ? 1.14f : 1.2f, now, false);
-            drawCharacter(right_, {960, 652}, 1.2f, now, true);
+            // As large as FNF's cast on its stages (issue #36); characters
+            // from files (Options > Characters...) at their own size.
+            for (int i = 0; i < 2; ++i)
+                if (fileChar_[i]) drawFloorShadow(fileShadow_[i].at, fileShadow_[i].look);
+            if (fileChar_[0]) renderer_.drawLoose(*fileChar_[0]);
+            else drawCharacter(left_, {320, 640}, demise ? 1.14f : 1.2f, now, false);
+            if (fileChar_[1]) renderer_.drawLoose(*fileChar_[1]);
+            else drawCharacter(right_, {960, 652}, 1.2f, now, true);
             stage_.drawFront(now);
             gfx::endCanvas();
         }
 
         gfx::beginCanvas();
-        if (!bgVideo_ && !greenScreen_) stage_.drawOverlay();
+        if (!bgVideo_ && !bgHidden_) stage_.drawOverlay();
         if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
         gfx::endCanvas();
 
@@ -472,7 +506,7 @@ void PlayState::draw() {
     }
     if (phase_ == Phase::Paused && !rendering_ && !shotFits) {  // the first paused frame (or a new window size)
         freePauseShot();
-        Image shot = LoadImageFromScreen();
+        Image shot = gfx::loadScreenImage();
         if (shot.data) pauseShot_ = LoadTextureFromImage(shot);
         UnloadImage(shot);
     }
@@ -550,6 +584,7 @@ void PlayState::setup() {
     // (a replay keeps its own presses); not in the chart editor's preview.
     showcase_ = req_.preview ? 0 : a.settings.showcase;
     greenScreen_ = showcase_ != kShowcaseOff && a.settings.showcaseGreen;
+    bgHidden_ = greenScreen_ || !a.settings.charsAndBg;
     if (showcase_ != kShowcaseOff) cfg_.botplay = true;
     if (replaying_) {
         cfg_.botplay = false;
@@ -618,6 +653,13 @@ void PlayState::setup() {
     psych_ = !entry_->builtin && setupPsych();
     creating_ = false;
     if (!splashReady_) setupSplashes();  // the built-in songs: Psych's splashes from the Psych copy
+    if (!psych_) {
+        // After the splashes: they look where the song's scene looks, which
+        // the characters' folders would change.
+        setupFileCharacters();
+        if (fileChar_[0]) leftColor_ = rgbColor(fileChar_[0]->barColor);
+        if (fileChar_[1]) rightColor_ = rgbColor(fileChar_[1]->barColor);
+    }
     updateDrain();  // Freeplay's Opponent Health Drain, or the opponent's health_drain
     if (!psych_) layoutStrums();  // Psych mode laid them out before its scripts ran
     if (psych_) {
@@ -721,8 +763,8 @@ void PlayState::restart() {
     popups_.clear();
     fx_.clear();
     splashes_.clear();
-    std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start narrow again
-    visYield_ = false;
+    std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start as wide as their counts
+    boxAt_ = -1;
     if (scene_) {  // no ghosts left from the last try (issue #74)
         scene_->ghosts.clear();
         for (scene::Character* c : {scene_->bf.get(), scene_->dad.get(), scene_->gf.get()})
@@ -760,10 +802,17 @@ void PlayState::restart() {
     twistAmount_ = twistShit_ = 1;
     npsWindow_.clear();
     nps_ = maxNps_ = npsOpp_ = maxNpsOpp_ = maxNpsBoth_ = Count();
+    rendered_ = skippedNow_ = maxRendered_ = maxSkipped_ = Count();
     speedMult_ = 1.0;
     speedTweenDur_ = 0;
     left_.singUntil = right_.singUntil = -10;
     left_.dead = right_.dead = false;
+    for (const scene::CharacterPtr& c : fileChar_)
+        if (c) {
+            c->specialAnim = c->stunned = false;
+            c->holdTimer = c->heyTimer = 0;
+            c->dance();
+        }
     finished_ = songStarted_ = countdownStarted_ = endRequested_ = false;
     scriptKeys_.clear();
     if (!req_.preview) a.input.clear();
@@ -1011,25 +1060,47 @@ void PlayState::popup(const std::string& text, Color c, const std::string& timin
     int rating = -1;
     for (int k = 0; k < kRatingCount; ++k)
         if (text == ratingInfo(Rating(k)).name) rating = k;
-    if (!popups_.empty() && now - popups_.back().t0 < 0.03) {  // spam: update instead of stacking
+    if (popupFrame_ != now) {
+        popupBudget_ = std::min(8.0, popupBudget_ + std::max(0.0, now - popupFrame_) * kPopupsPerSecond);
+        popupFrame_ = now;
+    }
+    // Combo stack method (with Combo stacking): BPM Based - hits less than
+    // 30 ms apart update the last popup instead of stacking; No Limit - each
+    // its own, as Psych's popUpScore, while the budget lasts (spam: more
+    // would only be hidden under them).
+    const bool noLimit = a.settings.comboStacking && a.settings.comboStackMethod == 1;
+    if (!popups_.empty() && (noLimit ? popupBudget_ < 1.0 : now - popups_.back().t0 < 0.03)) {
         Popup& p = popups_.back();
         if (p.text == "MISS" && text != "MISS") return;
         p.text = text;
         p.timing = timing;
         p.c = c;
-        p.combo = session_.combo;
+        if (p.combo != session_.combo) {
+            p.combo = session_.combo;
+            p.shown = popupDigits(p.combo);
+        }
         p.rating = rating;
         return;
     }
     // Combo stacking off (Psych's option): the new one replaces the others.
     if (!a.settings.comboStacking) popups_.clear();
-    if (popups_.size() >= 16) popups_.erase(popups_.begin());
+    while (popups_.size() >= (noLimit ? kMaxPopups : size_t(16))) popups_.pop_front();
     Popup p{text, timing, c, now, session_.combo};  // the combo as it is, any size
     p.rating = rating;
     p.seed = uint32_t(GetRandomValue(1, 0x7FFFFFFF));
     const double bpm = chart_.bpmAt(std::max(0.0, songMs_));
     p.beat = float(60.0 / std::max(1.0, bpm));
-    popups_.push_back(p);
+    p.shown = popupDigits(p.combo);
+    popups_.push_back(std::move(p));
+    if (noLimit) popupBudget_ -= 1.0;
+}
+
+// The combo as a popup's digits show it: grouped as Options say, three digits at least.
+std::string PlayState::popupDigits(const Count& combo) const {
+    std::string shown = fmtCount(combo);
+    if (shown.find_first_not_of("0123456789,") == std::string::npos)
+        while (shown.size() < 3) shown.insert(shown.begin(), '0');  // Psych shows three digits at least
+    return shown;
 }
 
 void PlayState::splash(int side, int lane) {
@@ -1072,9 +1143,11 @@ void PlayState::handleNoteEvents() {
                 strumHit(1, ev.lane, ev.time, ev.flags);
                 vis_.hit(int(ev.rating));
                 if (!(ev.flags & kFlagNoAnim)) charOf(1).sing(dir, now, ev.length / 1000.0 / rate_);
+                fileCharSing(1, ev);
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 1.0f);
                 const RatingInfo& ri = ratingInfo(ev.rating);
-                if (!cfg_.botplay && (!cfg_.practice || replaying_)) scoreBopAt_ = now;  // Psych: the score text zooms
+                // Psych: the score text zooms; BOTPLAY's too (#104, as JS Engine's bot hits do).
+                if (cfg_.botplay || !cfg_.practice || replaying_) scoreBopAt_ = now;
                 popup(ri.name, ratingColor(ev.rating),
                       a.settings.showTimings && !cfg_.botplay ? TextFormat("%+.0f ms", ev.errMs) : "");
                 if (ev.rating == kDivine && a.settings.noteSplashes && now - lastSplash_[ev.lane] > 0.06) {
@@ -1096,6 +1169,7 @@ void PlayState::handleNoteEvents() {
             case GameEvent::HoldDrop:
             case GameEvent::GhostMiss:
                 charOf(1).miss(dir, now);
+                fileCharMiss(ev);
                 vis_.miss();
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 0.0f);
                 if (now - lastMissSfx_ > 0.05) {
@@ -1108,6 +1182,7 @@ void PlayState::handleNoteEvents() {
                 break;
             case GameEvent::PlayerMine:
                 charOf(1).miss(dir, now);
+                fileCharMiss(ev);
                 vis_.miss();
                 sfxPlay(Sfx::Mine);
                 minePulse_ = 1.0f;
@@ -1123,6 +1198,7 @@ void PlayState::handleNoteEvents() {
                 strumHit(0, ev.lane, ev.time, ev.flags);
                 vis_.opponentHit();
                 if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
+                fileCharSing(0, ev);
                 if (psych_) psychNoteHit(ev, true);
                 break;
             default: break;
@@ -1149,6 +1225,7 @@ void PlayState::onBeat(int b) {
     App& a = app();
     left_.beat(a.now);
     right_.beat(a.now);
+    if (!psych_) fileCharsBeat(b);
     stage_.onBeat(b);
     beatPulse_ = 1.0f;
     if (b >= 0) vis_.beat();
@@ -1343,6 +1420,7 @@ void PlayState::die() {
     deadLoop_ = false;
     charOf(1).miss(1, a.now);
     charOf(1).dead = true;
+    if (scene::Character* c = fileCharOf(1); c && c->hasAnim("singDOWNmiss")) c->playAnim("singDOWNmiss", true);
     if (scripts_) scripts_->call("onGameOverStart");
 }
 
@@ -1484,10 +1562,15 @@ void PlayState::finish() {
         }
     }
     finished_ = true;
+    const bool recorded = rendering_;
     stopRendering();  // the video ends with the song
     if (scripts_) scripts_->call("onDestroy");
     ResultData r;
     r.req = req_;
+    if (recorded) {
+        r.renderSeconds = a.lastRenderReal;
+        r.renderVideoSeconds = a.lastRenderVideo;
+    }
     r.title = chart_.title.empty() ? entry_->title : chart_.title;
     r.diff = req_.diff;
     r.score = session_.score;  // exact; what is saved (scores, replays) is 64-bit
@@ -1509,7 +1592,7 @@ void PlayState::finish() {
     r.color = entry_->color;
     // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
     // not the song's: no score and no replay under the song's difficulty.
-    const bool ownChart = !req_.chartFile.empty();
+    const bool ownChart = !req_.chartFile.empty() || req_.chart;
     const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
@@ -1738,6 +1821,9 @@ void PlayState::drawLanes() {
                 const int dir = gfx::laneDir(chart_.keysOf(side), lane);
                 const Color col = gfx::dirColor(dir);
                 const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
+                // Notes come along the strum's direction (Psych's noteTweenDirection);
+                // the receptor itself keeps its own angle.
+                const float recAngle = st.angle - (rotated ? st.direction - 90.0f : 0.0f);
                 if (rotated) {
                     if (cpuNotes) noteRaster_.flush();  // the notes so far go on screen unturned
                     rlDrawRenderBatchActive();
@@ -1773,7 +1859,7 @@ void PlayState::drawLanes() {
                         lookColours(dir, lit, NoteLook{}, cc);
                         ui.beginColours(cc);
                     }
-                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, st.angle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
+                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, recAngle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
                     if (strumSh == 1) ui.endDir();
                     else if (strumSh == 2) ui.endColours();
                     const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
@@ -1781,16 +1867,20 @@ void PlayState::drawLanes() {
                         // the Psych Engine interface drew it
                     } else if (conf > 0.01f) {
                         gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
-                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, st.angle);
-                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, st.angle);
+                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, recAngle);
+                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, recAngle);
                     } else if (pressed) {
-                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, st.angle);
+                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, recAngle);
                     } else {
-                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, st.angle);
+                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, recAngle);
                     }
                 }
-                const float dirSign = st.downScroll ? -1.0f : 1.0f;
-                const std::vector<LaneNote>& v = session_.lane(side, lane);
+                // Which way the notes come: the strum's downScroll (Psych 0.7 and
+                // later); along a turned direction, the game's scroll setting, as
+                // JS Engine does, so a script turning the direction and setting
+                // downScroll together (Change Scrolltype) does not turn them twice.
+                const float dirSign = (rotated ? s.downscroll : st.downScroll) ? -1.0f : 1.0f;
+                std::vector<LaneNote>& v = session_.laneMut(side, lane);  // notes drawn are seen (Rendered/Skipped)
                 if (pass != 0 && !v.empty()) {
                     cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
                     curDir = dir;
@@ -1868,11 +1958,16 @@ void PlayState::drawLanes() {
                     if (pass == -1) hi = lo;  // the trails alone this time
                     for (auto it = lo; laneCpu && it != hi; ++it)
                         if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
-                    const float minGap = noteGap_;
-                    float lastY = 1e9f, lastY1 = 1e9f;
+                    // One note in each minGap pixels of the chart - its own pixels,
+                    // counted from its start, not the screen's: as it scrolls each
+                    // keeps its notes, so the same ones stay drawn and a spam
+                    // chart does not flicker (issue #104).
+                    const double gapsPerMs = pxPerMs / std::max(1e-3f, noteGap_);
+                    double lastGap = std::numeric_limits<double>::quiet_NaN();
+                    float lastY1 = 1e9f;
                     for (auto it = hi; it != lo;) {
                         --it;
-                        const LaneNote& n = *it;
+                        LaneNote& n = *it;
                         if (n.state != kPending && n.state != kMissed) continue;
                         const NoteVis* nv = visOf(n);
                         if (nv && !nv->visible) continue;
@@ -1886,9 +1981,11 @@ void PlayState::drawLanes() {
                             ++candidateNotes_;  // what every pixel would draw
                             lastY1 = y;
                         }
-                        if (std::fabs(y - lastY) < minGap && n.len <= 0) continue;
-                        lastY = y;
+                        const double gap = std::floor(n.t * gapsPerMs * mult);
+                        if (gap == lastGap && n.len <= 0) continue;
+                        lastGap = gap;
                         ++drawnNotes_;
+                        n.seen = 1;
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         if (al <= 0.002f) continue;
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
@@ -1899,16 +1996,20 @@ void PlayState::drawLanes() {
                             useSh(LaneSh::None);
                             drawMine(p, size, al, st.angle);
                         } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
-                                   !look && laneCpu && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
+                                   !look && laneCpu && !(nv && nv->angleFrame) && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
                         } else {
                             keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size});
                             uint32_t nr = nc;
                             const int sk = prepare(look, dir, nc, nr);
-                            if (ui.note(dir, p, size, al, st.angle, nr, sk)) {
+                            // A script's own angle for it (the lane is turned by the direction already).
+                            const float na = nv && (nv->angleFrame == frameNo_ || (!nv->copyAngle && nv->angleFrame))
+                                                 ? nv->angle - (st.direction - 90.0f)
+                                                 : st.angle;
+                            if (ui.note(dir, p, size, al, na, nr, sk)) {
                             } else if (nc == notecolor::kOwn) {
-                                gfx::drawNote(dir, p, size, al, 1.0f, st.angle);
+                                gfx::drawNote(dir, p, size, al, 1.0f, na);
                             } else {
-                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, st.angle);
+                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, na);
                             }
                         }
                     }
@@ -2235,18 +2336,19 @@ void PlayState::drawShowcaseSides() {
     for (int i = 0; i < n[2]; ++i) showcaseText(lines[2][i], mx, my + lh2 * float(i), size, WHITE, 0, 2.0f);
 }
 
-// HaxePixel's Version's boxes (issues #85, #88 and #90), along the top of
-// the screen in downscroll too: the left character's notes per second / its
-// most, its hits, all hits, the right character's hits, its notes per
+// HaxePixel's Version's boxes (issues #85, #88, #90 and #104), along the top
+// of the screen in downscroll too: the left character's notes per second /
+// its most, its hits, all hits, the right character's hits, its notes per
 // second / its most; the note multipliers (issue #89) under the hits, each
 // as wide as the box over it - a side's only while it is not 1, all hits'
-// while either side's is not. A box keeps the widest it has been this song,
-// so the row never jitters as the counts change; it is centred between the
-// FPS counter and the visualizer, which steps aside when the row needs its
-// place. The row never leaves the top: counts too wide for the room make it
-// smaller instead.
+// while either side's is not. As in HaxePixel's videos, each box is as wide
+// as its count (growing and shrinking smoothly, or at once: Options), the
+// middle one held in the middle of the screen and the others beside it, so
+// nothing moves but the edges that grow; the audio visualizer is in the
+// bottom-right corner (visualizerArea). Counts too wide for the screen, or
+// reaching the FPS counter, make the row smaller around its middle.
 void PlayState::drawShowcaseBoxes() {
-    auto dots = [](const Count& c) { return c.shown(80, '.'); };
+    auto dots = [](const Count& c) { return fmtCount(c, countFormat().grouped, '.'); };  // HaxePixel groups with dots
     const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
     const Count hits[2] = {session_.opponentHits, session_.judged()};
     const Count* nps[2] = {&npsOpp_, &nps_};
@@ -2262,50 +2364,49 @@ void PlayState::drawShowcaseBoxes() {
     }
     constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
     constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};
+    const Settings& s = app().settings;
     const bool nm = !nmText[2].empty();
-    float tw[5], nw[5] = {}, need[5], row = -kGap, tight = -kGap;
+    // Smooth: a tenth of the way to its count's width every 8 ms or so (in
+    // real time, whatever the frame rate); at once with Instant, or the first time.
+    const double now = app().now;
+    const float step = boxAt_ < 0 || s.showcaseBoxes == 1 ? 1.0f : 1.0f - float(std::exp(-std::max(0.0, now - boxAt_) * 14.0));
+    boxAt_ = now;
+    float tw[5], nw[5] = {};
     for (int i = 0; i < 5; ++i) {
         tw[i] = gfx::measure(FontId::Pixel, box[i], kText).x;
         if (!nmText[i].empty()) nw[i] = gfx::measure(FontId::Pixel, nmText[i], kText).x;
-        need[i] = std::max(tw[i], nw[i]) + 2 * kPadX;
-        boxW_[i] = std::max(boxW_[i], need[i]);
-        row += boxW_[i] + kGap;
-        tight += need[i] + kGap;
+        const float need = std::max(tw[i], nw[i]) + 2 * kPadX;
+        boxW_[i] = boxW_[i] <= 0 ? need : boxW_[i] + (need - boxW_[i]) * step;
+        if (std::fabs(boxW_[i] - need) < 0.25f) boxW_[i] = need;
     }
     const float rowH = nm ? kH + kNmGap + kNmH : kH;
-    // The room along the top: after the FPS counter on the window (in this
-    // picture's units) when it is up there, before the visualizer.
-    float lo = kMargin, hi = gfx::W - kMargin;
+    // The middle box in the middle; the room on its wider side, up to the
+    // screen's edge or the FPS counter (on the window, in this picture's units).
+    const float cx = gfx::W * 0.5f;
+    const float leftSpan = boxW_[2] * 0.5f + kGap + boxW_[1] + kGap + boxW_[0];
+    const float rightSpan = boxW_[2] * 0.5f + kGap + boxW_[3] + kGap + boxW_[4];
+    float lo = kMargin;
     if (const Rectangle fr = app().fpsPanelRect(); fr.width > 0 && fr.height > 0) {
         const Vector2 o = gfx::canvasOrigin();
-        const float k = 1.0f / std::max(0.01f, gfx::canvasScale());
-        if ((fr.y - o.y) * k < kMargin + rowH) lo = std::max(lo, (fr.x + fr.width - o.x) * k + kGap);
+        const float kk = 1.0f / std::max(0.01f, gfx::canvasScale());
+        if ((fr.y - o.y) * kk < kMargin + rowH) lo = std::max(lo, (fr.x + fr.width - o.x) * kk + kGap);
     }
-    const Settings& s = app().settings;
-    visYield_ = false;
-    if (s.visualizer && !s.hideHud) {
-        const float vx = visualizerArea().x - kGap;
-        if (row <= vx - lo) hi = std::min(hi, vx);
-        else visYield_ = true;  // too wide for the room beside it: the visualizer steps aside
-    }
-    // Wider than the room even so: the boxes only as wide as their counts
-    // now, then all of it smaller, in the same place (issue #90).
-    if (row > hi - lo) {
-        std::copy(std::begin(need), std::end(need), std::begin(boxW_));
-        row = tight;
-    }
-    const float k = row > hi - lo ? std::max(0.25f, (hi - lo) / row) : 1.0f;
+    const float k = std::max(0.25f, std::min({1.0f, (cx - lo) / std::max(1.0f, leftSpan), (gfx::W - kMargin - cx) / std::max(1.0f, rightSpan)}));
     const float text = kText * k, h = kH * k, nmY = kMargin + (kH + kNmGap) * k, nmH = kNmH * k;
-    float x = clampv((gfx::W - row * k) * 0.5f, lo, std::max(lo, hi - row * k));
+    float xs[5];
+    xs[2] = cx - boxW_[2] * k * 0.5f;
+    xs[1] = xs[2] - (kGap + boxW_[1]) * k;
+    xs[0] = xs[1] - (kGap + boxW_[0]) * k;
+    xs[3] = xs[2] + (boxW_[2] + kGap) * k;
+    xs[4] = xs[3] + (boxW_[3] + kGap) * k;
     for (int i = 0; i < 5; ++i) {
-        const float w = boxW_[i] * k;
+        const float x = xs[i], w = boxW_[i] * k;
         DrawRectangleRounded({x, kMargin, w, h}, 0.2f, 4, kBox);
         gfx::text(FontId::Pixel, box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text, kInk, Align::Left);
         if (!nmText[i].empty()) {
             DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
             gfx::text(FontId::Pixel, nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text, kInk, Align::Left);
         }
-        x += w + kGap * k;
     }
 }
 
@@ -2532,7 +2633,7 @@ void PlayState::updateHudObjects(double dt) {
 std::string PlayState::psychScoreLine() const {
     // Psych 0.7.3's updateScore: "Score: 1200 | Misses: 0 | Rating: Sick! (98.5%) - SFC".
     const Count judged = session_.judged() + session_.misses;
-    std::string line = "Score: " + session_.score.shown(80, 0) + " | Misses: " + session_.misses.shown(80, 0) + " | Rating: " +
+    std::string line = "Score: " + fmtScore(session_.score) + " | Misses: " + fmtCount(session_.misses) + " | Rating: " +
                        (ratingNameOverride_.empty() ? psychRatingName(session_.accuracy(), judged.isZero() ? 0 : 1) : ratingNameOverride_);
     if (!judged.isZero()) {
         // CoolUtil.floorDecimal(percent, 2), written as Haxe writes a Float.
@@ -2583,7 +2684,7 @@ void PlayState::recalculateRating() {
     if (!psych_ || inScoreUpdate_) return;
     scoreDirty_ = true;
     scoreStale_ = false;  // the pending updateScore decides, preUpdateScore included
-    if (!cfg_.botplay) scoreBopAt_ = app().now;
+    scoreBopAt_ = app().now;  // BOTPLAY's bounces too (#104)
 }
 
 // Draws what `draw` draws turned by `angle` degrees and scaled around `c`, as
@@ -2682,7 +2783,7 @@ void PlayState::drawHud() {
         const float angle = io ? io->angle : look ? iconPose_[i].angle : 0.0f;
         const bool flip = io ? io->flipX : i == 1;
         const bool losing = i == 0 ? (playerLeft_ ? playerLosing : oppLosing) : (playerLeft_ ? oppLosing : playerLosing);
-        if (psych_ && hasPsychIcon_[i] && iconTex_[i].id) {
+        if (hasPsychIcon_[i] && iconTex_[i].id) {  // a Psych song's, or a character's from a file
             const int frames = std::max(1, iconFrames_[i]);
             const float fw = float(iconTex_[i].width) / float(frames), fh = float(iconTex_[i].height);
             const int fi = losing && frames > 1 ? 1 : 0;
@@ -2703,6 +2804,16 @@ void PlayState::drawHud() {
     const float scoreX = gfx::W * 0.5f + scoreMoved.x;
     float scoreExtraY = 0;  // the score line's lines past its first
     float liftY = 0;        // how far the score and the counter go up so their last line stays on screen
+    float blockTop = 0, blockBottom = 0;  // where the score line and the note counter are drawn (none: equal)
+    auto inBlock = [&](float top, float bottom) {
+        if (blockBottom <= blockTop) {
+            blockTop = top;
+            blockBottom = bottom;
+        } else {
+            blockTop = std::min(blockTop, top);
+            blockBottom = std::max(blockBottom, bottom);
+        }
+    };
     // The note counter (Options, Note counter): notes hit so far out of the
     // chart's total, for your side, or both sides added up the way H-Slice
     // shows them ("opponent + yours = both"); it follows the score line.
@@ -2725,7 +2836,7 @@ void PlayState::drawHud() {
                     fmtThousands(maxNps_) + ")";
         else
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
-        if (s.renderedNotes) line += "   |   Rendered " + fmtThousands((long long)drawnNotes_);
+        if (s.renderedNotes == 1) line += "   |   Rendered " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_);
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
         counterLines = wrapHud(line, gfx::W - 40.0f, [&](const std::string& t) {
             return psychText ? ui.textWidth(t, counterSize) : gfx::measure(FontId::Ui, t, counterSize).x;
@@ -2761,9 +2872,12 @@ void PlayState::drawHud() {
             liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
             const float top = scoreTop - liftY;
             const float mid = top + lh * 0.5f * float(lines.size() + 1) + 2;
+            inBlock(top, top + lh * float(lines.size()));
+            const bool straight = !so || so->angle == 0.0f;  // lines off the screen are left out then
             turned({scoreX, mid}, so ? so->angle : 0.0f, sx, sy, [&] {
                 for (size_t i = 0; i < lines.size(); ++i)
-                    ui.text(lines[i], scoreX, top + lh * float(i), size, fade(WHITE, scoreAlpha), 0, 1.25f);
+                    if (!straight || offScreenLine(top + lh * float(i), lh * std::max(sy, 1.0f)) == 0)
+                        ui.text(lines[i], scoreX, top + lh * float(i), size, fade(WHITE, scoreAlpha), 0, 1.25f);
             });
         } else {
             const float size = 24, lh = size + 4;
@@ -2773,19 +2887,45 @@ void PlayState::drawHud() {
             const float y0 = home.y + 5 + 36 + scoreMoved.y;
             const float bottom = std::max(y0 + lh * float(lines.size()), y0 + 24 + scoreExtraY + counterLh * float(counterLines.size()));
             liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
+            const bool straight = !so || so->angle == 0.0f;
+            inBlock(y0 - liftY, y0 - liftY + lh * float(lines.size()));
             turned({scoreX, scoreTop + 12 - liftY}, so ? so->angle : 0.0f, 1, 1, [&] {
                 for (size_t i = 0; i < lines.size(); ++i)
-                    gfx::text(FontId::Ui, lines[i], scoreX, y0 - liftY + lh * float(i), size, fade(WHITE, scoreAlpha), Align::Center, 2.0f);
+                    if (!straight || offScreenLine(y0 - liftY + lh * float(i), lh) == 0)
+                        gfx::text(FontId::Ui, lines[i], scoreX, y0 - liftY + lh * float(i), size, fade(WHITE, scoreAlpha), Align::Center, 2.0f);
             });
         }
     }
     for (size_t i = 0; i < counterLines.size(); ++i) {
+        const float y = (psychText ? scoreTop + 22 : home.y + 5 + 60 + scoreMoved.y) + scoreExtraY - liftY + counterLh * float(i);
+        if (offScreenLine(y, counterLh) != 0) continue;
+        inBlock(y, y + counterLh);
         if (psychText)
-            ui.text(counterLines[i], scoreX, scoreTop + 22 + scoreExtraY - liftY + counterLh * float(i), counterSize, fade(WHITE, scoreAlpha), 0,
-                    1.0f);
+            ui.text(counterLines[i], scoreX, y, counterSize, fade(WHITE, scoreAlpha), 0, 1.0f);
         else
-            gfx::text(FontId::Ui, counterLines[i], scoreX, home.y + 5 + 60 + scoreMoved.y + scoreExtraY - liftY + counterLh * float(i),
-                      counterSize, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
+            gfx::text(FontId::Ui, counterLines[i], scoreX, y, counterSize, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
+    }
+    // Rendered notes in a line of their own, as JS Engine's renderedTxt: vcr.ttf
+    // 32, 50 pixels over the health bar (under it in downscroll); H-Slice's
+    // Rendered/Skipped (now / hit unseen this frame / the most of each). A
+    // showcase takes the score line away, the note counter with it, but not
+    // this line (issue #116): there the counter's Rendered is a line too.
+    const bool showcaseLine = showcase_ != kShowcaseOff && showcaseHides("scoreTxt") && s.renderedNotes > 0 && !hideOwn;
+    if ((s.renderedNotes >= 2 && scoreShown) || showcaseLine) {
+        const float alpha = showcaseLine ? 1.0f : scoreAlpha;
+        const std::string text = s.renderedNotes <= 2
+                                     ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
+                                     : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
+                                           fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+        float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
+        // Never over the score line or the note counter (issue #119: in
+        // downscroll the counter is where this line goes): under them in
+        // downscroll, over them otherwise.
+        const float th = psychText ? ui.lineHeight(32) : 30.0f;
+        if (blockBottom > blockTop && y < blockBottom + 2.0f && y + th > blockTop - 2.0f)
+            y = s.downscroll ? blockBottom + 4.0f : blockTop - th - 4.0f;
+        if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, alpha), 0, 1.25f);
+        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, alpha), Align::Center, 2.0f);
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);
@@ -2907,7 +3047,12 @@ void PlayState::drawUnderNotes() {
             // 43 pixels apart, 80 pixels under the middle. Each falls with its own
             // random speed and fades out in 0.2 s: the rating a beat later, the
             // digits two beats later. Misses show nothing.
+            // Gone ones first (they go in about the order they came).
+            while (!popups_.empty() && float((now - popups_.front().t0) * rate_) > 2.0f * popups_.front().beat + 0.25f) popups_.pop_front();
+            const size_t timingsFrom = popups_.size() > 16 ? popups_.size() - 16 : 0;  // timings: the newest 16 (the rest are under them)
+            size_t index = 0;
             for (const Popup& p : popups_) {
+                const size_t at = index++;
                 if (p.rating < 0) continue;
                 const float tau = float((now - p.t0) * rate_);
                 if (tau > 2.0f * p.beat + 0.2f) continue;
@@ -2932,31 +3077,47 @@ void PlayState::drawUnderNotes() {
                 const float da = tau < 2.0f * p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - 2.0f * p.beat) / 0.2f);
                 // A combo too long for the screen (count charts reach thousands
                 // of digits) goes on to more lines at the same size, from where
-                // Psych starts it to the right edge; past 80 digits, its first
-                // digits and its power of ten, in the HUD's font.
-                const float room = gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]);
-                const size_t perLine = std::max<size_t>(3, size_t(room / 43.0f));
-                const std::string shown = p.combo.shown();
-                if (shown.find('e') != std::string::npos) {
+                // Psych starts it to the right edge. With the delimiter, a comma
+                // every three digits (drawn like them, as H-Slice+JS, or plain);
+                // shortened counts ("1.56 quadrillion") in the HUD's font.
+                const float room = std::max(129.0f, gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]));
+                const std::string& shown = p.shown;
+                if (shown.find_first_not_of("0123456789,") != std::string::npos) {
                     if (da > 0.002f)
                         ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
                                 40, fade(WHITE, da * comboAlpha), -1, 2.0f);
                 } else {
-                    std::string digits = p.combo.str();
-                    while (digits.size() < 3) digits.insert(digits.begin(), '0');
-                    for (size_t i = 0; i < digits.size(); ++i) {
-                        const int d = digits[i] - '0';
-                        const float ay = irange(200, 300), vy = -irange(140, 160), vx = rnd() * 10.0f - 5.0f;
-                        const Vector2 ns = ui.numSize(d);
-                        if (ns.x <= 0 || da <= 0.002f) continue;
-                        const float nk = std::floor(ns.x * 0.5f) / ns.x;
-                        const float x = gfx::W * 0.35f + 43.0f * float(i % perLine) - 90.0f + off[2] + vx * tau;
-                        const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(i / perLine) - off[3] + vy * tau +
-                                        0.5f * ay * tau * tau;
-                        ui.numAt(d, x, y, nk, da * comboAlpha);
+                    constexpr float kDigitW = 43.0f, kCommaW = 18.0f;
+                    float cx = 0, vx = 0, vy = 0, ay = 0;
+                    int line = 0;
+                    for (size_t i = 0; i < shown.size(); ++i) {
+                        const bool comma = shown[i] == ',';
+                        const float w = comma ? kCommaW : kDigitW;
+                        if (!comma && cx > 0 && cx + w > room) {  // the next line, at the same size (a comma stays on its line)
+                            cx = 0;
+                            ++line;
+                        }
+                        if (!comma) {  // each digit falls its own way; a comma with the digit before it
+                            ay = irange(200, 300);
+                            vy = -irange(140, 160);
+                            vx = rnd() * 10.0f - 5.0f;
+                        }
+                        const Vector2 ns = ui.numSize(comma ? 0 : shown[i] - '0');
+                        // Lines under the screen are left out (Full counts of thousands of
+                        // digits): a digit rises 64 pixels at most before it falls.
+                        if (line > 0 && (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(line) - off[3] - 64.0f > gfx::H) break;
+                        if (ns.x > 0 && da > 0.002f) {
+                            const float nk = std::floor(ns.x * 0.5f) / ns.x;
+                            const float x = gfx::W * 0.35f + cx - 90.0f + off[2] + vx * tau;
+                            const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(line) - off[3] + vy * tau + 0.5f * ay * tau * tau;
+                            if (!comma) ui.numAt(shown[i] - '0', x, y, nk, da * comboAlpha);
+                            else if (s.comboComma == 0) ui.commaAt(x - 6.0f, y, ns.y * nk, da * comboAlpha);
+                            else ui.text(",", x - 4.0f, y + ns.y * nk * 0.42f, ns.y * nk * 0.62f, fade(WHITE, da * comboAlpha), -1, 2.0f);
+                        }
+                        cx += w;
                     }
                 }
-                if (!p.timing.empty() && ra > 0.002f)
+                if (!p.timing.empty() && ra > 0.002f && at >= timingsFrom)
                     ui.text(p.timing, rx + rs.x * rk * 0.5f, ry - 22.0f, 20, fade(WHITE, ra * comboAlpha), 0, 1.25f);
             }
         } else {
@@ -2972,9 +3133,9 @@ void PlayState::drawUnderNotes() {
                 if (p.combo >= Count(3) && p.text != "MISS") {
                     // The same size however long: more lines when it does not fit.
                     const float size = 34 * pop;
-                    const std::vector<std::string> lines = wrapHud("x" + p.combo.shown(), gfx::W - 40.0f,
+                    const std::vector<std::string> lines = wrapHud("x" + fmtCount(p.combo), gfx::W - 40.0f,
                                                                    [&](const std::string& t) { return gfx::measure(FontId::Ui, t, size).x; });
-                    for (size_t i = 0; i < lines.size(); ++i)
+                    for (size_t i = 0; i < lines.size() && y + 52 + (size + 2) * float(i) < gfx::H; ++i)  // none under the screen
                         gfx::text(FontId::Ui, lines[i], px, y + 52 + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
                 }
                 if (!p.timing.empty()) gfx::text(FontId::Ui, p.timing, px, y - 26, 22, fade(kIvory, al * 0.9f), Align::Center, 1.5f);
@@ -3009,20 +3170,7 @@ void PlayState::drawPause() {
         drawPsychPause();
         return;
     }
-    if (pf::on()) {
-        drawForgePause();
-        return;
-    }
-    DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{6, 4, 12, 190});
-    gfx::glowText(FontId::Title, "PAUSED", gfx::W / 2, 140, 80, kGold, Color{255, 170, 60, 255});
-    gfx::text(FontId::Ui, chart_.title + "  -  " + req_.diff, gfx::W / 2, 250, 30, kIvory, Align::Center, 1.5f);
-    const std::vector<std::string> items = pauseItems(false);
-    const float gap = items.size() > 4 ? 58.0f : 70.0f;
-    for (int i = 0; i < int(items.size()); ++i) {
-        const bool on = i == pauseSel_;
-        gfx::text(FontId::Title, items[size_t(i)], gfx::W / 2, 330.0f + i * gap, on ? 48.0f : 40.0f, on ? kGold : fade(kIvory, 0.6f),
-                  Align::Center, 2.0f);
-    }
+    drawForgePause();  // the engine's own look (issue #114)
 }
 
 // PulseForge's pause: the song dimmed under its indigo, a panel with the
@@ -3092,9 +3240,30 @@ void PlayState::drawPsychPause() {
 // ------------------------------------------------------- audio visualizer --
 
 // The top-right corner, 280 pixels wide: as high as the room over the arrows
-// there allows (more in downscroll), 30 to 56 pixels.
+// there allows (more in downscroll), 30 to 56 pixels. With HaxePixel's boxes
+// along the top (#104), the bottom-right corner: as high as the room under
+// the arrows allows.
 Rectangle PlayState::visualizerArea() const {
-    const float w = 280, x = gfx::W - 14 - w, top = 8;
+    const float w = 280, x = gfx::W - 14 - w;
+    if (showcase_ == kShowcaseHaxePixel) {
+        const float bottom = gfx::H - 8;
+        float top = bottom - 56;
+        if (scene_)
+            for (int side = 0; side < 2; ++side) {
+                const int K = chart_.keysOf(side);
+                const float lw = laneWidth(K);
+                for (int l = 0; l < K; ++l) {
+                    const scene::Strum& st = strum(side, l);
+                    if (!st.visible || st.alpha < 0.05f) continue;
+                    const bool home = st.defX != 0 || st.defY != 0;
+                    const float sx = (home ? st.defX : st.x) + 56 - lw * 0.5f, sy = home ? st.defY : st.y;
+                    if (sx < x + w && sx + lw > x && sy < bottom && sy + 112 > top) top = std::max(top, sy + 112 - 6);
+                }
+            }
+        top = std::min(top, bottom - 30);
+        return {x, top, w, bottom - top};
+    }
+    const float top = 8;
     float bottom = top + 56;
     if (scene_) {
         for (int side = 0; side < 2; ++side) {
@@ -3136,10 +3305,12 @@ void PlayState::drawVisualizer() const {
     const Settings& s = a.settings;
     // Not in Showcase AMZ: the notes alone (issue #85).
     if (!s.visualizer || s.hideHud || showcase_ == kShowcaseAmz || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
-    if (visYield_ && showcase_ == kShowcaseHaxePixel) return;  // HaxePixel's boxes need the top of the screen (drawShowcaseBoxes)
     float alpha = 1;
     if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
-    vis_.draw(visualizerArea(), alpha);
+    // The time into the song and its length (#104), as the time bar counts them (the song's own time).
+    const double lengthS = std::max(0.0, shownLengthMs() / 1000.0);
+    const std::string time = fmtTime(std::floor(std::clamp(songMs_ / 1000.0, 0.0, lengthS))) + " / " + fmtTime(std::floor(lengthS));
+    vis_.draw(visualizerArea(), alpha, time);
 }
 
 // Discord status (Options): the song, its difficulty, the score so far and
@@ -3151,8 +3322,10 @@ void PlayState::presence(discord::Activity& a) const {
     }
     const std::string title = chart_.title.empty() ? entry_->title : chart_.title;
     a.details = (req_.preview ? "Testing a chart: " : rendering_ ? "Recording: " : "") + title + (req_.diff.empty() ? "" : " [" + req_.diff + "]");
-    a.state = std::string(phase_ == Phase::Paused ? "Paused | " : "") + "Score " + session_.score.shown(24) + " | Misses " +
-              session_.misses.shown(24) + TextFormat(" | %.2f%%", session_.accuracy() * 100.0);
+    // Discord shows 128 characters at most: counts past that keep their short form.
+    const auto fit = [](std::string t, const std::string& shorter) { return t.size() > 32 ? shorter : t; };
+    a.state = std::string(phase_ == Phase::Paused ? "Paused | " : "") + "Score " + fit(fmtScore(session_.score), session_.score.shown(24)) +
+              " | Misses " + fit(fmtCount(session_.misses), session_.misses.shown(24)) + TextFormat(" | %.2f%%", session_.accuracy() * 100.0);
     if (phase_ == Phase::Playing && songStarted_ && rate_ > 0) {
         const int64_t end = int64_t(std::time(nullptr)) + int64_t(std::max(0.0, (songEndMs() - songMs_) / 1000.0 / rate_));
         if (std::llabs(end - presenceEnd_) > 2) presenceEnd_ = end;
@@ -3165,8 +3338,9 @@ void PlayState::presence(discord::Activity& a) const {
 void PlayState::drawWatermark() {
     const Settings& s = app().settings;
     if (!s.watermark || s.hideHud || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
-    // As the issue asked: "Gods Hand engine v.(version) (platform) edition".
-    static const std::string plain = std::string("God's Hand Engine v." GH_VERSION " ") + platform::kName + " Edition";
+    // As the issue asked: "Gods Hand engine v.(version) (platform) edition", under
+    // the engine's new name (issue #114).
+    static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_VERSION " ") + platform::kName + " Edition";
     const std::string text = s.wrMode ? plain + "  |  WR mode" : plain;
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);

@@ -23,12 +23,43 @@ Settings::Settings() {
         for (int j = 0; j < 2; ++j) keys4[i][j] = def[i][j];
 }
 
+namespace {
+
+// One line of settings.cfg into the setting of forEachExtra() it names.
+struct ExtraLoader {
+    const std::string& key;
+    const std::string& value;
+    void operator()(const char* k, bool& f) const {
+        if (key == k) f = value == "1" || value == "true";
+    }
+    void operator()(const char* k, int& f, int lo, int hi) const {
+        if (key == k) f = clampv(std::atoi(value.c_str()), lo, hi);
+    }
+    void operator()(const char* k, float& f, float lo, float hi) const {
+        if (key == k) f = clampv(float(std::atof(value.c_str())), lo, hi);
+    }
+    void operator()(const char* k, std::string& f) const {
+        if (key == k) f = value;
+    }
+};
+
+struct ExtraSaver {
+    std::ostream& out;
+    void operator()(const char* k, bool f) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, int f, int, int) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, float f, float, float) const { out << k << "=" << f << "\n"; }
+    void operator()(const char* k, const std::string& f) const { out << k << "=" << f << "\n"; }
+};
+
+}  // namespace
+
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
     bool hasRenderedNotes = false;  // written by 2.4.0 or later
+    bool hasEditorGrid = false;     // written by 2.8.0 or later
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -96,7 +127,6 @@ bool Settings::load(const std::string& path) {
         else if (k == "luaWarnings") luaWarnings = clampv(int(d), 0, 2);
         else if (k == "psychUi") psychUi = b;
         else if (k == "psychMenus") { psychMenus = b; hasPsychMenus = true; }
-        else if (k == "menuStyle") menuStyle = clampv(int(d), 0, 1);
         else if (k == "notePreset") notePreset = clampv(int(d), 0, 4);
         else if (k == "noteColorsOn") noteColorsOn = d != 0;
         else if (k == "rainbowTime") rainbowTime = std::isfinite(d) ? clampv(float(d), 0.0f, 100.0f) : 5.0f;
@@ -125,7 +155,10 @@ bool Settings::load(const std::string& path) {
         // Two chains, not one: Visual C++ stops at 128 nested blocks and every
         // "else if" is one more (each key matches one name only, so splitting
         // changes nothing).
-        if (k == "renderedNotes") { renderedNotes = b; hasRenderedNotes = true; }
+        if (k == "renderedNotes") {  // on/off before 2.8.0: on is the note counter's
+            renderedNotes = v == "true" ? 1 : clampv(int(d), 0, 3);
+            hasRenderedNotes = true;
+        }
         else if (k == "wrMode") wrMode = b;
         else if (k == "discord") discord = b;
         else if (k == "language") language = v.empty() ? "auto" : v;
@@ -168,7 +201,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorAutosave") editorAutosave = b;
         else if (k == "editorAutosaveMin") editorAutosaveMin = clampv(int(d), 1, 120);
         else if (k == "editorAutosaveMax") editorAutosaveMax = clampv(int(d), 1, 100);
-        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 3);
+        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 4);
         else if (k == "editorCustom") {
             unsigned cc[3] = {};
             if (std::sscanf(v.c_str(), "%x,%x,%x", &cc[0], &cc[1], &cc[2]) == 3)
@@ -193,13 +226,18 @@ bool Settings::load(const std::string& path) {
         else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
         else if (k == "freeplaySong") freeplaySong = v;
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
+        forEachExtra(ExtraLoader{k, v});
+        if (k == "editorGrid") hasEditorGrid = true;
     }
-    // Settings from before 2.1.0: the Psych Engine look is the default now
+    // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
+    // becomes Psych's grey grid, once; another theme chosen stays.
+    if (!hasEditorGrid && editorTheme == 0) editorTheme = 4;
+    // Settings from before 2.1.0: the Psych Engine interface is the default
     // (issue #36), once; turning it off again is kept.
-    if (!hasPsychMenus) {
-        psychUi = true;
-        psychMenus = true;
-    }
+    if (!hasPsychMenus) psychUi = true;
+    // From 2.8.0 the menus have PulseForge's look, the engine's own (issue
+    // #114): once for settings saved before it; Psych menus chosen again stay.
+    if (!hasEditorGrid) psychMenus = false;
     // 2.4.0 turns the FPS counter (with no extras) on by default: on once for
     // settings saved before it; turning it off afterwards stays.
     if (!hasRenderedNotes) showFps = true;
@@ -258,13 +296,14 @@ bool Settings::save(const std::string& path) const {
       << "\neditorMetroOffset=" << editorMetroOffset << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
-      << "\nmenuStyle=" << menuStyle << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
+      << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
       << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nplayerStrums=" << playerStrums << "\nbotStrums=" << botStrums << "\nsustainAnim=" << sustainAnim << "\nholdsOpaque=" << holdsOpaque << "\nholdsUnder=" << holdsUnder << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
       << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
       << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin
       << "\ndoubleGhost=" << doubleGhost << "\ndoubleGhostZoom=" << doubleGhostZoom << "\ncrossFadeMode=" << crossFadeMode
       << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
       << "\n";
+    const_cast<Settings*>(this)->forEachExtra(ExtraSaver{f});
     return bool(f);
 }
 

@@ -49,10 +49,11 @@ public:
     // Heavy work (decoding, composing, parsing). Thread-safe.
     // extraKeys = false: every chart gets 4 keys (Options, Extra keys).
     // forceAutoChart: a chart made from the song's audio even when it has charts.
-    // chartFile: this chart instead of the song's own (the chart editor's
-    // preview: its notes and events as they are, so events.json is not read).
+    // chartFile: this chart instead of the song's own (its notes and events
+    // as they are, so events.json is not read); chart: one made in memory,
+    // the same way (AutoChart's, SNIFF's, the chart editor's preview).
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
-                     const std::string& chartFile = std::string());
+                     const std::string& chartFile = std::string(), const Chart* chart = nullptr);
     PcmPtr preview(const SongEntry& e);  // instrumental only, for menus
     // The song's audio read again from its files, the chart left alone (the
     // chart editor's Reload audio).

@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "thr_chart.hpp"
@@ -145,7 +145,7 @@ public:
             }
             return true;
         }
-        err = std::string(st.m_filename) + " is packed in a way God's Hand does not know (method " + std::to_string(st.m_method) + ")";
+        err = std::string(st.m_filename) + " is packed in a way Pulseforge Rewrite does not know (method " + std::to_string(st.m_method) + ")";
         return false;
     }
 
@@ -464,7 +464,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             }
             const double beats = (fl & kSecHasBeats) && std::isfinite(sb) && sb > 0 ? sb : 4.0;
             const bool must = (fl & kSecMustHit) != 0;
-            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur});
+            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur, {}});
             if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
             at += beats * 60000.0 / cur;  // as God's Hand reads a Psych chart's sections
         }
@@ -478,7 +478,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             if (std::isfinite(t0)) {
                 const double at = std::max(0.0, t0);
                 if (std::isfinite(b) && b > 0 && b != out.tempo.back().bpm) out.tempo.push_back({at, b, 0});
-                out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm});
+                out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm, {}});
                 if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
             }
         }
@@ -594,7 +594,7 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
 
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghx";
         return false;
     }
     if (c.compressedSpam) {  // a .thr lists notes, never one worth more (issue #51)
@@ -606,7 +606,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     const Count total = c.playerNotes + c.opponentNotes;
     if (!total.fits64() || total.w[0] > (uint64_t(1) << 53)) {
         err = "a .thr lists every note as a record numbered in 64-bit floating point, exact up to 9,007,199,254,740,992; "
-              "this chart has " + total.grouped() + ": keep it as .ghn, .ghc or .ghb (any number of notes)";
+              "this chart has " + total.grouped() + ": keep it as the iutk engine's .bin (64-bit counts)";
         return false;
     }
     const int keys = std::max(1, c.keys);
@@ -827,7 +827,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         char times[96];
         std::snprintf(times, sizeof times, ",\"firstTime\":%.17g,\"lastTime\":%.17g", c.notes.empty() ? 0.0 : c.notes.front().time,
                       c.notes.empty() ? 0.0 : c.notes.back().time);
-        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"God's Hand Engine\",\"compression\":\"Normal\"," +
+        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"Pulseforge Rewrite\",\"compression\":\"Normal\"," +
                 "\"method\":\"Deflate\",\"filter\":true,\"parts\":[{\"name\":\"normal\",\"prefix\":\"\",\"keyCount\":" +
                 std::to_string(keys) + ",\"maxLane\":" + std::to_string(2 * keys - 1) + ",\"types\":" + types +
                 ",\"notesPerFile\":" + std::to_string(perFile) + ",\"noteFiles\":" + std::to_string(files) +

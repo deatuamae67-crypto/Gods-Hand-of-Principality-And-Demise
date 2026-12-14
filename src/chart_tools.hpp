@@ -18,6 +18,8 @@
 
 namespace gh {
 
+struct Chart;
+
 // A note of the chart editor, copied as plain memory: charts of many
 // millions of notes stay light to keep, draw and undo.
 struct EdNote {
@@ -47,6 +49,14 @@ using Notes = std::vector<EdNote>;
 
 inline bool before(const EdNote& a, const EdNote& b) { return a.t != b.t ? a.t < b.t : a.col < b.col; }
 void sortNotes(Notes& notes);
+
+// The editor's sections for a chart: its own (lengths and tempos included),
+// with sections of four beats at the tempo in force before them when they
+// start after the song does (a SNIFF .ghn, one moved by --offset), each
+// ending at a tempo change, so its own keep their times and that tempo is
+// not lost (as its .ghx keeps them, issue #52). A chart without sections:
+// four beats each at the tempo in force, up to endMs.
+std::vector<EdSection> sectionsOf(const Chart& c, double endMs);
 
 // Where the sections are: start[i] where section i starts (ms), start[n]
 // where the last one ends; bpm[i] its tempo.
@@ -204,6 +214,14 @@ struct NpsGraph {
     double peakMs = 0;
 };
 NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs = 50);
+
+// The chart editor's grid (issue #113): the note of column `col` drawn under
+// a point at time tm, or -1. In Psych's grid (cells) a note is a square
+// boxMs tall from its time down and the latest one under the point wins (it
+// is drawn over the others); on lines a note's square is centred on its
+// time and the nearest one wins. With a cell [cellA, cellB) (exact
+// placement) only a note in that very cell counts. `notes` sorted by time.
+long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, double cellA = -1, double cellB = -1);
 
 // A track's waveform: the lowest and highest sample (-127..127) of each bin
 // of `binFrames` frames of 16-bit audio (channels interleaved).

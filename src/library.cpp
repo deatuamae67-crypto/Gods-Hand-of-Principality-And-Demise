@@ -112,24 +112,37 @@ static PcmPtr streamOrNull(const std::string& path, double startFraction = 0.0) 
 }
 
 Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
-                          const std::string& chartFile) {
+                          const std::string& chartFile, const Chart* chart) {
     Prepared p;
-    // A chart given instead of the song's own (the chart editor's preview):
-    // it is played over the song's audio, whatever made the song's chart.
+    // A chart given instead of the song's own (the chart editor's preview,
+    // AutoChart's and SNIFF's PLAY CHART): it is played over the song's
+    // audio, whatever made the song's chart.
+    const bool given = chart || !chartFile.empty();
     auto override = [&]() {
-        std::string err;
-        if (!loadChartFile(chartFile, diff, p.chart, err, {}, 0, extraKeys)) {
-            p.error = err;
-            return false;
+        if (chart) {
+            p.chart = *chart;
+            if (!extraKeys && p.chart.keys != 4) {
+                // Extra keys off: 4 keys, as a JSON chart gets (lane = value % 4).
+                for (Note& n : p.chart.notes) n.lane = uint16_t(n.lane % 4);
+                p.chart.keys = 4;
+                p.chart.sideKeys[0] = p.chart.sideKeys[1] = 0;
+                p.chart.finalize(p.chart.tempo.empty() ? 120 : p.chart.tempo.front().bpm);
+            }
+        } else {
+            std::string err;
+            if (!loadChartFile(chartFile, diff, p.chart, err, {}, 0, extraKeys)) {
+                p.error = err;
+                return false;
+            }
+            p.chartPath = chartFile;
         }
-        p.chartPath = chartFile;
         if (p.chart.title.empty()) p.chart.title = e.title;
         p.chart.difficulty = diff;
         return true;
     };
     if (e.builtin && e.def && !forceAutoChart) {
         BuiltinAudio a = builtinAudio(*e.def);
-        if (!chartFile.empty()) {
+        if (given) {
             if (!override()) return p;
         } else {
             buildChart(*e.def, *a.comp, diff, p.chart);
@@ -167,20 +180,26 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             }
         }
         if (!p.inst) { p.error = "cannot decode " + e.inst; return p; }
-        // A difficulty AutoChart saved (.ghac): read, not made again.
+        // A difficulty AutoChart saved (.ghx): read, not made again.
         std::string saved;
         for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i)
             if (e.diffs[i] == diff && !e.chartPaths[i].empty() && !forceAutoChart) saved = e.chartPaths[i];
-        if (!chartFile.empty() || !saved.empty()) {
+        if (given) {
+            if (!override()) return p;
+        } else if (!saved.empty()) {
             std::string err;
-            p.chartPath = chartFile.empty() ? saved : chartFile;
-            if (!loadChartFile(chartFile.empty() ? saved : chartFile, diff, p.chart, err, {}, 0, extraKeys)) {
+            p.chartPath = saved;
+            if (!loadChartFile(saved, diff, p.chart, err, {}, 0, extraKeys)) {
                 p.error = err;
                 return p;
             }
             if (p.chart.title.empty()) p.chart.title = e.title;
             p.chart.difficulty = diff;
         } else {
+            if (!kAutoChartOpen) {  // issue #114: nothing is charted by AutoChart for now
+                p.error = "This song has no chart, and AutoChart is closed for now: chart it in the chart editor or SNIFF";
+                return p;
+            }
             AutoChartInfo info;
             const auto model = autoChartModel();  // trained on the mods' charts, when Options allow it
             if (!autoChart(p.inst->data.data(), p.inst->frames(), p.inst->channels, Mixer::kRate, d, p.chart, &info, model.get())) {
@@ -195,19 +214,23 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         size_t idx = 0;
         for (size_t i = 0; i < e.diffs.size(); ++i)
             if (e.diffs[i] == diff) idx = i;
-        if (idx >= e.chartPaths.size() && chartFile.empty()) { p.error = "no chart for difficulty " + diff; return p; }
-        std::string meta;
-        if (!e.metaPath.empty() && chartFile.empty()) readTextFile(e.metaPath, meta);
-        std::string err;
-        p.chartPath = chartFile.empty() ? e.chartPaths[idx] : chartFile;
-        if (!loadChartFile(chartFile.empty() ? e.chartPaths[idx] : chartFile, diff, p.chart, err, meta, 0, extraKeys)) {
-            p.error = err;
-            return p;
+        if (idx >= e.chartPaths.size() && !given) { p.error = "no chart for difficulty " + diff; return p; }
+        if (given) {
+            if (!override()) return p;
+        } else {
+            std::string meta;
+            if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
+            std::string err;
+            p.chartPath = e.chartPaths[idx];
+            if (!loadChartFile(e.chartPaths[idx], diff, p.chart, err, meta, 0, extraKeys)) {
+                p.error = err;
+                return p;
+            }
+            if (p.chart.title.empty()) p.chart.title = e.title;
+            p.chart.difficulty = diff;
         }
-        if (p.chart.title.empty()) p.chart.title = e.title;
-        p.chart.difficulty = diff;
         // Psych keeps events in a separate events.json next to the charts.
-        for (const fs::path& f : chartFile.empty() ? listDir(toPath(e.dataDir), false) : std::vector<fs::path>{}) {
+        for (const fs::path& f : given ? std::vector<fs::path>{} : listDir(toPath(e.dataDir), false)) {
             if (!equalsI(pathStr(f.filename()), "events.json")) continue;
             std::string evText;
             if (readTextFile(pathStr(f), evText)) {

@@ -46,7 +46,7 @@ enum class Surface { Generic, Options, Freeplay, Story, Mods, Controls, Credits,
 
 void background(double now, Color accent = kAccent);                  // gradient, header band, accent line, motes
 void surface(Surface s, double now, Color accent = kAccent);          // the rails left and right
-void title(std::string_view t, Color accent = kAccent);               // "GOD'S HAND  //  <t>" in the header
+void title(std::string_view t, Color accent = kAccent);               // "PULSEFORGE REWRITE  //  <t>" in the header
 void hint(std::string_view keys);                                     // the keys, under the title
 void volume(Color accent = kAccent);                                  // the volume, top right
 void panel(Rectangle r, Color accent = kAccent);                      // a panel with a faint outline

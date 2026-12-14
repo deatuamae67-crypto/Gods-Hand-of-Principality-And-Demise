@@ -87,6 +87,7 @@ constexpr Color kShade{44, 22, 74, 255};      // what a colour's shaded side lea
 constexpr Color kMissTone{96, 84, 170, 255};  // a miss turns the colours to this (FNF's purple)
 constexpr float kLine = 6.0f;                 // outline width, in character units
 constexpr float kPi = 3.14159265f;
+bool g_surroundings = true;                   // setFigureSurroundings
 
 struct Xf {
     Vector2 o{};
@@ -148,6 +149,11 @@ void ell(const Xf& X, float cx, float cy, float rx, float ry, Color c, int seg =
     Vector2 v[Circle::kMax];
     for (int i = 0; i < seg; ++i) v[i] = X(cx + k.c[i] * rx, cy + k.s[i] * ry);
     gfx::convex(v, size_t(seg), c);
+}
+
+void floorShadow(const Xf& X, CharId id) {
+    const FloorShadow f = figureShadow(id);
+    ell(X, 0, 0, f.rx, f.ry, fade(BLACK, f.alpha));
 }
 
 void cap(const Xf& X, float ax, float ay, float bx, float by, float r, Color c) {
@@ -587,8 +593,10 @@ void hypeHead(const Xf& H, const Face& f, const HypeLook& k) {
 void drawHype(const CharacterState& s, const Pose& P, Vector2 feet, float sc, double now, bool flip, bool shade) {
     const HypeLook k = hypeLook(shade, s.tint, P.missing);
     Xf base{feet, sc};
-    ell(base, 0, 0, 66, 11, fade(BLACK, 0.3f));
-    bubbles(base, 0, -30, 220, 320, 7, now, 0.16f, 1.0f);
+    if (g_surroundings) {
+        floorShadow(base, CharId::Herald);
+        bubbles(base, 0, -30, 220, 320, 7, now, 0.16f, 1.0f);
+    }
     Xf X{{feet.x + P.dx * sc, feet.y + P.dy * sc}, sc, P.sx, P.sy, P.rot, flip};
     const Slot slot = slotOf(P, flip);
     const float sway = P.singing ? 0.0f : std::sin(float(now) * 2.0f) * 2.0f;
@@ -736,8 +744,10 @@ void drawPrincipal(const CharacterState& s, const Pose& P, Vector2 feet, float s
     const Color skirt = tone({98, 36, 94, 255}), legs = tone({72, 52, 96, 255}), shoes = tone({168, 28, 70, 255});
     const Color shirt = tone({250, 250, 252, 255}), tie = tone({255, 208, 44, 255}), skin = tone({246, 206, 178, 255});
     Xf base{feet, sc};
-    ell(base, 0, 0, 52, 9, fade(BLACK, 0.3f));
-    bubbles(base, 0, -30, 200, 400, 6, now, 0.14f, 2.0f);
+    if (g_surroundings) {
+        floorShadow(base, CharId::Principality);
+        bubbles(base, 0, -30, 200, 400, 6, now, 0.14f, 2.0f);
+    }
     Xf X{{feet.x + P.dx * sc, feet.y + P.dy * sc}, sc, P.sx, P.sy, P.rot, flip};
     const Slot slot = slotOf(P, flip);
     // the far arm: a hand on the hip when quiet
@@ -850,7 +860,7 @@ void djGlove(const Xf& G, const Face& f, const GloveLook& c, float spread, float
 void drawHand(const CharacterState& s, const Pose& P, Vector2 feet, float sc, double now, bool flip) {
     const GloveLook look = gloveLook(P.missing);
     Xf base{feet, sc};
-    ell(base, 0, 0, 96, 13, fade(BLACK, 0.32f));
+    if (g_surroundings) floorShadow(base, CharId::Hand);
     // the DJ booth stays on the floor
     Xf B{feet, sc, 1, 1, 0, flip};
     Ink(B).p({{-84, -98}, {84, -98}, {76, 0}, {-76, 0}}, Color{36, 104, 156, 255}).draw();
@@ -881,7 +891,7 @@ void drawHand(const CharacterState& s, const Pose& P, Vector2 feet, float sc, do
         if (P.dir == 2) { lift = -24; spread = 1.5f; }
         if (P.dir == 1) { lift = 16; curl = 0.5f; }
     }
-    bubbles(B, 0, -70, 160, 330, 8, now, 0.22f, 3.0f);  // the speakers blow bubbles
+    if (g_surroundings) bubbles(B, 0, -70, 160, 330, 8, now, 0.22f, 3.0f);  // the speakers blow bubbles
     Xf G{{feet.x + P.dx * sc * 0.6f, feet.y + (-236 + hover + lift + P.dy * 0.5f) * sc}, sc, P.sx, P.sy, P.rot + tilt, flip};
     djGlove(G, faceFor(P, now, flip, 2.6f), look, spread, curl, point, now);
 }
@@ -978,8 +988,10 @@ void drawDemise(const CharacterState& s, const Pose& P, Vector2 feet, float sc, 
     const Color silver{208, 214, 230, 255}, red{255, 48, 84, 255}, strap{30, 26, 38, 255};
     const SkullLook skull = skullLook(P.missing);
     Xf base{feet, sc};
-    ell(base, 0, 0, 80, 12, fade(BLACK, 0.35f));
-    bubbles(base, 0, -30, 240, 420, 6, now, 0.13f, 4.0f);
+    if (g_surroundings) {
+        floorShadow(base, CharId::Demise);
+        bubbles(base, 0, -30, 240, 420, 6, now, 0.13f, 4.0f);
+    }
     Xf X{{feet.x + P.dx * sc, feet.y + P.dy * sc}, sc, P.sx, P.sy, P.rot, flip};
     const Slot slot = slotOf(P, flip);
     // the far arm
@@ -1037,6 +1049,19 @@ void drawDemise(const CharacterState& s, const Pose& P, Vector2 feet, float sc, 
 }
 
 }  // namespace
+
+void setFigureSurroundings(bool on) { g_surroundings = on; }
+
+FloorShadow figureShadow(CharId id) {
+    switch (id) {
+        case CharId::Principality: return {52, 9, 0.3f};
+        case CharId::Hand: return {96, 13, 0.32f};
+        case CharId::Demise: return {80, 12, 0.35f};
+        default: return {66, 11, 0.3f};  // Hype, and the shade drawn as Hype
+    }
+}
+
+void drawFloorShadow(Vector2 feet, const FloorShadow& f) { ell(Xf{feet, 1}, 0, 0, f.rx, f.ry, fade(BLACK, f.alpha)); }
 
 void drawCharacter(const CharacterState& s, Vector2 feet, float scale, double now, bool faceLeft) {
     const Pose P = computePose(s, now);

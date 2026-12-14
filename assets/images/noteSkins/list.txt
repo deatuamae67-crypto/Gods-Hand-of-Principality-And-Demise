@@ -1,0 +1,7 @@
+Bubble
+Sharp
+Outline
+Circles
+Bars
+Diamonds
+Pixel

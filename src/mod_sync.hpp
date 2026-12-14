@@ -105,8 +105,10 @@ struct InstallResult {
     std::string message;
 };
 // Installs zips of one mod as described above (the zips stay where they are).
+// Nothing is written when what they unpack to would not fit on the disk.
 bool installZips(const std::string& modsDir, const std::vector<std::string>& zipPaths, const InstallOptions& opt, InstallResult& res,
                  const Progress& progress = {});
+void setFreeSpaceForTests(uint64_t bytes);  // 0: what the disk reports
 
 // The last change installed into a mod, kept to be removed again.
 struct UndoInfo {
