@@ -135,14 +135,17 @@ struct MaxNotesSpec {
 };
 bool makeMaxNotesChart(const MaxNotesSpec& spec, Chart& out, std::string& err);
 // godshand --max-notes <out> <from ms> <to ms> [bpm] [title] [--notes <total>]:
-// one saved as .ghx (a billion notes at most, each a record), .thr (2^53 at
-// most) or the iutk engine's .bin (64-bit counts). 0 when it worked.
+// one saved as .ghx (a billion notes at most, each a record: past that the
+// .ghc beside it, issue #120), .ghc (any number), .thr (2^53 at most) or the
+// iutk engine's .bin (64-bit counts). 0 when it worked.
 int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 
 // godshand --convert <chart> <out>: any chart the game reads to its .ghx
-// (issue #114), the iutk engine's .bin, the threadripper engine's .thr or
-// Psych's JSON, by the output's extension (the game's old .ghc, .ghb, .ghn
-// and .ghac are read, never written). Prints what it did; 0 when it worked. `title` (from
+// (issue #114; past a billion notes, more than a .ghx lists, the .ghc beside
+// it: issue #120), its old .ghc (any number of notes), the iutk engine's
+// .bin, the threadripper engine's .thr or Psych's JSON, by the output's
+// extension (the game's old .ghb, .ghn and .ghac are read, never written).
+// Prints what it did; 0 when it worked. `title` (from
 // --title) names the song, for a chart with none (an FL Studio project read
 // from standard input: "-#playlist", as a decompressor gives it); `offsetMs`
 // (--offset) moves the whole chart later (or earlier), to where its audio has it;
@@ -157,6 +160,7 @@ struct ChartConvertInfo {
     uint64_t outBytes = 0;  // the file written
     double seconds = 0;
     std::string detail;     // how the format kept them
+    std::string written;    // that file: the .ghc beside a .ghx asked for past a billion notes (issue #120)
 };
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info = nullptr,
                   const std::string& title = "", double offsetMs = 0, double bpm = 0);

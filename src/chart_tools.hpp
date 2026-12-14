@@ -18,6 +18,8 @@
 
 namespace gh {
 
+struct Chart;
+
 // A note of the chart editor, copied as plain memory: charts of many
 // millions of notes stay light to keep, draw and undo.
 struct EdNote {
@@ -47,6 +49,14 @@ using Notes = std::vector<EdNote>;
 
 inline bool before(const EdNote& a, const EdNote& b) { return a.t != b.t ? a.t < b.t : a.col < b.col; }
 void sortNotes(Notes& notes);
+
+// The editor's sections for a chart: its own (lengths and tempos included),
+// with sections of four beats at the tempo in force before them when they
+// start after the song does (a SNIFF .ghn, one moved by --offset), each
+// ending at a tempo change, so its own keep their times and that tempo is
+// not lost (as its .ghx keeps them, issue #52). A chart without sections:
+// four beats each at the tempo in force, up to endMs.
+std::vector<EdSection> sectionsOf(const Chart& c, double endMs);
 
 // Where the sections are: start[i] where section i starts (ms), start[n]
 // where the last one ends; bpm[i] its tempo.

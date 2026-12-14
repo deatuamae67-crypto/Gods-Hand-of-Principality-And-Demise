@@ -1569,19 +1569,24 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
         return 1;
     }
     bool ok;
-    if (endsWithI(out, kGhxExt)) ok = writeChartAsGhx(out, c, err);    // a billion notes at most, each a record
-    else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
-    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);      // 64-bit counts at most
+    std::string saved = out;
+    if (endsWithI(out, kGhxExt)) ok = writeChartAsOwn(out, c, saved, err);  // a billion notes at most, each a record (past that, .ghc)
+    else if (endsWithI(out, kBinaryChartExt)) {                              // any number: each cell one note counting all of its
+        std::string j;
+        StreamedNotes sn;
+        ok = chartAsStreamed(c, j, sn, err) && writeBinaryChart(out, j, sn, 3, err, streamedTotal(sn) > Count(kGhxMaxNotes));
+    } else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
+    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);        // 64-bit counts at most
     else {
-        err = "a max-notes chart is saved as .ghx (a billion notes at most), .thr or .bin";
+        err = "a max-notes chart is saved as .ghx (a billion notes at most), .ghc, .thr or .bin";
         ok = false;
     }
     if (!ok) {
         std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
         return 1;
     }
-    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", out.c_str(), c.playerNotes.shown().c_str(), Count(c.notes.size()).grouped().c_str(),
-                Count(fileSize(out)).grouped().c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", saved.c_str(), c.playerNotes.shown().c_str(), Count(c.notes.size()).grouped().c_str(),
+                Count(fileSize(saved)).grouped().c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return 0;
 }
 
@@ -1668,21 +1673,22 @@ std::string countText(const Count& c) {
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
+    std::string written = out;  // a .ghx asked for past a billion notes is a .ghc (issue #120)
     auto done = [&](const Count& notes, std::string detail) {
         if (info) {
             info->notes = notes;
-            info->outBytes = fileSize(out);
+            info->outBytes = fileSize(written);
             info->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             info->detail = std::move(detail);
+            info->written = written;
         }
         return true;
     };
-    if (endsWithI(out, kBinaryChartExt) || endsWithI(out, kBigitChartExt) || endsWithI(out, kCountChartExt) ||
-        endsWithI(out, kAutoChartExt)) {
-        err = "the game's old formats (.ghc, .ghb, .ghn, .ghac) are no longer written: write .ghx";
+    if (endsWithI(out, kBigitChartExt) || endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
+        err = "the game's old .ghb, .ghn and .ghac are no longer written: write .ghx (or .ghc, which holds any number of notes)";
         return false;
     }
-    const bool toGhx = endsWithI(out, kGhxExt);
+    const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
     if (isAutoChartFile(in) && !toGhx) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
         return false;
@@ -1702,34 +1708,37 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
-    if (toGhx) {  // the game's own (issue #114): every note a record, a billion at most
-        // Past a billion notes, each stack is written once (what playing with
-        // no multipliers gives), and the detail says so.
-        GhxWriteStats st;
-        auto detail = [&] {
-            return "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
-                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
-                   (st.countedOnce ? "; it counts " + countText(st.total) + " notes, past a billion: each stack once" : std::string()) + ")";
-        };
-        auto written = [&] { return st.countedOnce ? Count(st.notes) : st.total; };
+    if (toGhx || toGhc) {  // the game's own: .ghx (issue #114), or .ghc for any number of notes (issue #120)
+        std::string skeleton;
+        StreamedNotes sn;
         if (!fromFlp && !edit && !isCountChart(in) && !isThrChart(in) && !isAutoChartFile(in)) {
             // A JSON or a .ghx (or an old .ghc, .ghb): its notes as they are, never all in a Chart.
-            std::string skeleton;
-            StreamedNotes sn;
             const bool read = isGhxChart(in)      ? readGhxChart(in, skeleton, sn, err)
                               : isBinaryChart(in) ? readBinaryChart(in, skeleton, sn, err)
                               : isBigitChart(in)  ? readBigitChart(in, skeleton, sn, err)
                                                   : streamChartSkeleton(in, skeleton, sn, err);
-            if (!read || !writeGhx(out, skeleton, sn, err, &st, true)) return false;
-            return done(written(), detail());
+            if (!read) return false;
+        } else {
+            // A count chart (the iutk engine's .bin, .raid, an old .ghn or
+            // .ghac), a .thr or an FL Studio project (a pattern, or
+            // song.flp#playlist): read, then its notes as the game's.
+            Chart c;
+            if (!load(c) || !chartAsStreamed(c, skeleton, sn, err, true)) return false;
         }
-        // A count chart (the iutk engine's .bin, .raid, an old .ghn or .ghac),
-        // a .thr or an FL Studio project (a pattern, or song.flp#playlist):
-        // read, then its notes listed.
-        Chart c;
-        if (!load(c)) return false;
-        if (!writeChartAsGhx(out, c, err, &st, true)) return false;
-        return done(written(), detail());
+        GhxWriteStats st;
+        if (toGhc) {  // asked for: each stack one note counting all of its notes
+            st.total = streamedTotal(sn);
+            if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
+            return done(st.total, "(.ghc)");
+        }
+        // Past a billion notes, more than a .ghx lists: the .ghc beside it,
+        // and the detail says so.
+        if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
+        if (st.asGhc)
+            return done(st.total, "(it counts " + countText(st.total) + " notes, more than a .ghx lists: saved as .ghc, every note counted)");
+        return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
+                                  (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
+                                  ")");
     }
     Chart c;
     if (!load(c)) return false;
@@ -1749,7 +1758,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghx, .thr, .bin or .json";
+    err = "write .ghx, .ghc, .thr, .bin or .json";
     return false;
 }
 
@@ -1760,7 +1769,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
         std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
         return 1;
     }
-    std::printf("%s -> %s: %s notes%s%s, %s bytes, %.2f s\n", in.c_str(), out.c_str(), info.notes.shown().c_str(),
+    std::printf("%s -> %s: %s notes%s%s, %s bytes, %.2f s\n", in.c_str(), info.written.c_str(), info.notes.shown().c_str(),
                 info.detail.empty() ? "" : " ", info.detail.c_str(), Count(info.outBytes).grouped().c_str(), info.seconds);
     return 0;
 }

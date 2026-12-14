@@ -183,6 +183,7 @@ public:
         double quitAfter = -1;
         bool botplay = true;
         std::string editorSong, editorExport;  // --editor <song> [diff], --editor-export <file>
+        bool editorSave = false;  // --editor-save: the chart editor saves the chart (as its Song tab says) and quits
         bool mergeGo = false;  // --state json-merge --merge-go: merges the parts in merge/ once they are read
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
         std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)

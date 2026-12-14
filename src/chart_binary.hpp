@@ -25,9 +25,12 @@ constexpr const char* kBinaryChartExt = ".ghc";
 // The file starts like a binary chart.
 bool isBinaryChart(const std::string& path);
 
-// level: deflate's, 1 (fastest) to 9 (smallest).
+// level: deflate's, 1 (fastest) to 9 (smallest). A chart with compressed
+// spam is refused (issue #51) unless pastGhx: a chart counting more notes
+// than a .ghx lists (issue #120), kept as it is - it plays as compressed
+// spam (issue #118).
 bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level,
-                      std::string& err);
+                      std::string& err, bool pastGhx = false);
 // What streamChartSkeleton gives for the chart it was made from.
 bool readBinaryChart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, int threads = -1);
 // The JSON part only (song name, characters... for the song list).

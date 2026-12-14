@@ -9,6 +9,7 @@
 // the same lane within 1 ms are merged while streaming, as finalize() would,
 // so memory stays proportional to the playable notes.
 #include <algorithm>
+#include <atomic>
 #if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
 #include <emmintrin.h>
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -17,6 +18,7 @@
 #elif defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #endif
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -1325,8 +1327,11 @@ constexpr uint32_t kCacheMagic = 0x43434847u;  // "GHCC"
 constexpr uint32_t kCacheVersion = 4;  // 3: noteData up to 2047 (1024 keys), 2048 counts; 4: \\u in note types
 constexpr uint64_t kCacheLimit = 4ull << 30;
 
+// Flags of a cached chart (CacheHeader::flags): a .ghx made by AutoChart.
+constexpr uint32_t kCacheAutoChart = 1;
+
 struct CacheHeader {
-    uint32_t magic = kCacheMagic, version = kCacheVersion, noteSize = uint32_t(sizeof(StreamedNote)), reserved = 0;
+    uint32_t magic = kCacheMagic, version = kCacheVersion, noteSize = uint32_t(sizeof(StreamedNote)), flags = 0;
     uint64_t sourceSize = 0;
     int64_t sourceTime = 0;
 };
@@ -1367,7 +1372,8 @@ bool getAll(FILE* f, T* p, uint64_t n, uint64_t& left) {
     return n == 0 || std::fread(p, sizeof(T), size_t(n), f) == size_t(n);
 }
 
-bool readCache(const std::string& file, uint64_t size, int64_t time, std::string& skeleton, StreamedNotes& sn) {
+bool readCache(const std::string& file, uint64_t size, int64_t time, std::string& skeleton, StreamedNotes& sn,
+               uint32_t* flags = nullptr) {
     std::error_code ec;
     uint64_t left = fs::file_size(u8(file), ec);
     if (ec) return false;
@@ -1407,6 +1413,7 @@ bool readCache(const std::string& file, uint64_t size, int64_t time, std::string
         skeleton.clear();
         sn = StreamedNotes();
     }
+    if (ok && flags) *flags = h.flags;
     return ok;
 }
 
@@ -1431,7 +1438,7 @@ void trimCache(const std::string& dir, const fs::path& keep) {
 }
 
 void writeCache(const std::string& dir, const std::string& file, uint64_t size, int64_t time, const std::string& skeleton,
-                const StreamedNotes& sn) {
+                const StreamedNotes& sn, uint32_t flags = 0) {
     std::error_code ec;
     fs::create_directories(u8(dir), ec);
     // A name of its own while it is written: another load never reads half a file.
@@ -1441,6 +1448,7 @@ void writeCache(const std::string& dir, const std::string& file, uint64_t size, 
     CacheHeader h;
     h.sourceSize = size;
     h.sourceTime = time;
+    h.flags = flags;
     const uint64_t counts[4] = {skeleton.size(), sn.notes.size(), sn.rangeStart.size(), sn.types.size()};
     bool ok = putAll(f, &h, 1) && putAll(f, &counts[0], 1) && putAll(f, skeleton.data(), counts[0]) && putAll(f, &counts[1], 1) &&
               putAll(f, sn.notes.data(), counts[1]) && putAll(f, &counts[2], 1) && putAll(f, sn.rangeStart.data(), counts[2]) &&
@@ -1460,7 +1468,21 @@ void writeCache(const std::string& dir, const std::string& file, uint64_t size, 
     trimCache(dir, u8(file));
 }
 
+// A .ghx worth keeping in the cache (issue #120): one whose records stack
+// into far fewer notes (spam), read again from the cache many times faster
+// than from the .ghx - not one of notes listed apart, whose cache would be
+// far bigger than the time it saves.
+std::atomic<double> g_ghxCacheSeconds{0.1};
+
+bool ghxWorthCaching(const StreamedNotes& sn, const std::string& skeleton, double seconds) {
+    if (!sn.big.empty() || sn.compressedSpam || seconds < g_ghxCacheSeconds.load()) return false;
+    const double bytes = double(sn.notes.size()) * double(sizeof(StreamedNote)) + double(skeleton.size());
+    return bytes <= std::min(1024.0 * 1024 * 1024, seconds * 64.0 * 1024 * 1024);
+}
+
 }  // namespace
+
+void setGhxCacheThreshold(double seconds) { g_ghxCacheSeconds = seconds; }
 
 void setChartCacheDir(const std::string& dir) {
     std::lock_guard<std::mutex> lk(g_cacheMtx);
@@ -1508,7 +1530,23 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
         std::string skeleton;
         StreamedNotes sn;
         bool autoChart = false;
-        if (!readGhxChart(path, skeleton, sn, err, &autoChart)) return false;
+        // Its notes as read before (issue #120): a .ghx of spam - a great
+        // many records that stack into few notes - loads as fast as a .ghc.
+        const std::string dir = chartCacheDir();
+        uint64_t srcSize = 0;
+        int64_t srcTime = 0;
+        const bool cacheable = !dir.empty() && sourceStamp(path, srcSize, srcTime);
+        const std::string cached = cacheable ? cacheFileFor(dir, path) : std::string();
+        uint32_t flags = 0;
+        if (cacheable && readCache(cached, srcSize, srcTime, skeleton, sn, &flags)) {
+            autoChart = (flags & kCacheAutoChart) != 0;
+        } else {
+            const auto t0 = std::chrono::steady_clock::now();
+            if (!readGhxChart(path, skeleton, sn, err, &autoChart)) return false;
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (cacheable && ghxWorthCaching(sn, skeleton, secs))
+                writeCache(dir, cached, srcSize, srcTime, skeleton, sn, autoChart ? kCacheAutoChart : 0);
+        }
         if (!parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys)) return false;
         out.autoCharted = autoChart;
         return true;

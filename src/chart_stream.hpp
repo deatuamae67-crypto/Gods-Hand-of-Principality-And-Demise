@@ -121,6 +121,9 @@ bool readNoteNumber(const char*& p, const char* e, double& v);
 // needed and kept under 4 GB, the oldest files going first.
 void setChartCacheDir(const std::string& dir);
 std::string chartCacheDir();
+// How long reading a .ghx of spam takes before its notes are kept in that
+// cache too (issue #120): a tenth of a second (the tests use 0).
+void setGhxCacheThreshold(double seconds);
 
 // Loads any chart file: small ones are parsed whole, big ones are streamed.
 bool loadChartFile(const std::string& path, const std::string& difficulty, Chart& out, std::string& err,

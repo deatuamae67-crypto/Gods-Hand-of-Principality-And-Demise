@@ -68,7 +68,8 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 // OFF, PLAYER, OPPONENT, SNIFF KEYS
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
-// SAVE's formats: Psych's JSON (what SNIFF makes) or the game's .ghx.
+// SAVE's formats: Psych's JSON (what SNIFF makes) or the game's .ghx (.ghc
+// past a billion notes, issue #120).
 const char* kFormatNames[2] = {"JSON", ".ghx"};
 const char* kSaveExts[2] = {".json", kGhxExt};
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
@@ -995,21 +996,24 @@ private:
             const fs::path f = pathOf(stem + o);
             if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
         }
-        // A .ghx lists every note: a chart of more than a billion counts each
-        // stack once (what Options' No Multipliers plays).
+        // A .ghx lists every note, a billion at most: past that, the chart is
+        // saved as .ghc (issue #120), each stack with every note it counts.
         GhxWriteStats st;
-        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : writeChartAsGhx(path, chart_, err, &st, true);
+        std::string saved = path;
+        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : writeChartAsOwn(path, chart_, saved, err, &st);
         if (!ok) {
             status_ = std::string(i18n::tr("Not saved: ")) + err;
             return false;
         }
+        // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
+        if (st.asGhc && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         savedSong_.clear();
         savedLabel_.clear();
         for (const SongEntry& e : a.library.songs())
             for (size_t i = 0; i < e.chartPaths.size() && i < e.diffs.size(); ++i)
-                if (!e.chartPaths[i].empty() && fs::equivalent(pathOf(e.chartPaths[i]), pathOf(path), ec)) {
+                if (!e.chartPaths[i].empty() && fs::equivalent(pathOf(e.chartPaths[i]), pathOf(saved), ec)) {
                     savedSong_ = e.id;
                     savedLabel_ = e.diffs[i];
                 }
@@ -1021,10 +1025,10 @@ private:
             entry_ = a.library.find(songId_);
         }
         savedFresh_ = true;
-        const std::string file = textOf(pathOf(path).filename());
+        const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
-        if (st.countedOnce) status_ += i18n::tr(" Past a billion notes: each stack saved once.");
+        if (st.asGhc) status_ += i18n::tr(" Past a billion notes, more than a .ghx lists: saved as .ghc, every note counted.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }

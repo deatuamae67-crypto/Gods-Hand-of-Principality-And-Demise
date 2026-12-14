@@ -201,9 +201,9 @@ bool isBinaryChart(const std::string& path) {
 }
 
 bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level,
-                      std::string& err) {
+                      std::string& err, bool pastGhx) {
     level = std::clamp(level, 1, 9);
-    if (sn.compressedSpam) {
+    if (sn.compressedSpam && !pastGhx) {
         err = kCompressedSpamRefused;
         return false;
     }

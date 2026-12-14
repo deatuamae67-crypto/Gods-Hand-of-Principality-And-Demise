@@ -61,6 +61,7 @@ struct MergeResult {
     MergeMode mode = MergeMode::Auto;  // what was used
     uint64_t bytes = 0;
     double seconds = 0;
+    std::string written;  // the file: the .ghc beside a .ghx asked for past a billion notes (issue #120)
 };
 // Merges the parts, in this order, into `out` (a Psych chart), written as it
 // is made: any number of notes, in the memory of one part (a big part's

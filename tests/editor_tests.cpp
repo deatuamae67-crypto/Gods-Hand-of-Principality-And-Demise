@@ -359,8 +359,42 @@ void testNoteAt() {
 
 }  // namespace
 
+// Sections that start after the song does (a SNIFF .ghn): sections at the
+// tempo in force before them, so their times and that tempo stay (#120).
+void testSectionsOf() {
+    Chart c;
+    c.tempo = {{0, 346.320346, 0}, {11088, 346, 64}};
+    c.focus = {{0, 1}, {11088, 0}};
+    for (int i = 0; i < 3; ++i) c.sections.push_back({11088 + i * 4 * 60000.0 / 346, i != 1, false, false, 4, 346, {}});
+    std::vector<EdSection> s = sectionsOf(c, 20000);
+    CHECK(s.size() == 19);
+    double t = 0;
+    for (int i = 0; i < 16 && i < int(s.size()); ++i) {
+        CHECK(std::fabs(s[size_t(i)].bpm - 346.320346) < 1e-9 && std::fabs(s[size_t(i)].beats - 4) < 1e-6 && s[size_t(i)].mustHit);
+        t += s[size_t(i)].beats * 60000.0 / s[size_t(i)].bpm;
+    }
+    CHECK(std::fabs(t - 11088) < 1e-3);  // the chart's own start where they did
+    CHECK(s.size() == 19 && s[16].bpm == 346 && s[16].mustHit && !s[17].mustHit && s[18].mustHit);
+    // A tempo change inside that time ends a section there.
+    c.tempo = {{0, 120, 0}, {1000, 60, 2}};
+    c.sections = {{3000, true, false, false, 4, 60, {}}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 3 && std::fabs(s[0].beats - 2) < 1e-9 && s[0].bpm == 120 && std::fabs(s[1].beats - 2) < 1e-9 &&
+          s[1].bpm == 60 && s[2].bpm == 60);
+    // Sections from the start: only the chart's own.
+    c.sections = {{0, true, false, false, 4, 120, {}}, {2000, false, false, false, 3, 60, {}}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 2 && s[1].beats == 3 && !s[1].mustHit);
+    // No sections: four beats each at the tempo in force.
+    c.sections.clear();
+    c.tempo = {{0, 120, 0}};
+    s = sectionsOf(c, 8000);
+    CHECK(s.size() == 4 && s[3].bpm == 120);
+}
+
 void runEditorTests() {
     testNoteAt();
+    testSectionsOf();
     testSides();
     testFlipAndJacks();
     testRandom();

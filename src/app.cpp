@@ -396,6 +396,7 @@ int App::run(int argc, char** argv) {
             autoRun.editorSong = next();
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--editor-export")) autoRun.editorExport = next();
+        else if (!std::strcmp(a, "--editor-save")) autoRun.editorSave = true;
         else if (!std::strcmp(a, "--list-songs")) listSongs = true;
         else if (!std::strcmp(a, "--check-charts")) checkCharts = true;
         else if (!std::strcmp(a, "--check-scripts")) checkScriptsDir = next();

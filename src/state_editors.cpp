@@ -504,7 +504,7 @@ private:
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghx", "The game's own chart: loads fastest (a billion notes at most, each a record)."},
+        {".ghx", "The game's own chart: each note a record, a billion at most (past that, saved as .ghc)."},
         {".json", "Psych's JSON: every engine reads it."},
     };
     // Every format the game reads a chart from, in the order a tie is read.
@@ -592,6 +592,7 @@ private:
                     r.note = err;
                     continue;
                 }
+                if (!info.written.empty()) r.to = info.written;  // a .ghc past a billion notes (issue #120)
                 r.toBytes = info.outBytes;
                 r.note = info.outBytes < r.fromBytes
                              ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),

@@ -6,6 +6,7 @@
 // they came from; the game's writer makes files that read back the same, one
 // record a note; damaged files are turned away; the old formats become .ghx.
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -374,6 +375,125 @@ void testSha256() {
     std::printf("  SHA-256: %s\n", gh::sha256Accelerated() ? "the processor's instructions" : "portable");
 }
 
+// Issue #120: the game's own chart is a .ghx while a .ghx lists it, else
+// the old .ghc beside it, every note counted; and a .ghx of spam - a great
+// many records stacking into few notes - comes back from the chart cache.
+void testOwnChartAndCache(const fs::path& base) {
+    std::string err;
+    // The total of stacked notes: stack bytes, and counts past them.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        b.add(100, 0, 0, "");
+        b.add(100.2, 0, 0, "");  // stacked on the first
+        b.addCount(200, 1, 0, "", Count(300));                     // past a stack byte: one of `big`
+        b.addCount(300, 2, 0, "", Count::allOnes(100));            // 2^100 - 1
+        b.addCount(400, 3, 0, "", Count(7));
+        b.finish();
+        CHECK(sn.notes.size() == 4 && sn.big.size() == 2);
+        Count each;
+        for (size_t i = 0; i < sn.notes.size(); ++i) each += sn.countAt(i);
+        CHECK(streamedTotal(sn) == each && each == Count::allOnes(100) + Count(309));
+    }
+    // A chart of a few notes, and the same counting four billion (stacks of a billion each).
+    Chart small;
+    small.title = "Own";
+    small.tempo.push_back({0, 120, 0});
+    for (int k = 0; k < 4; ++k) {
+        Note n;
+        n.time = 1000 + 250.0 * k;
+        n.lane = uint16_t(k);
+        n.side = 1;
+        small.notes.push_back(n);
+    }
+    small.finalize(120);
+    Chart big = small;
+    for (Note& n : big.notes) big.setCount(n, Count(uint64_t(1000000000)));
+    big.finalize(120);
+    {
+        std::string saved;
+        GhxWriteStats st;
+        CHECK(writeChartAsOwn(str(base / "own-small.ghx"), small, saved, err, &st) && saved == str(base / "own-small.ghx") &&
+              !st.asGhc && st.total == Count(4) && fs::exists(base / "own-small.ghx"));
+        CHECK(writeChartAsOwn(str(base / "own-big.ghx"), big, saved, err, &st) && saved == str(base / "own-big.ghc") && st.asGhc &&
+              st.total == Count(uint64_t(4000000000ull)) && st.bytes == fileSize(saved) && !fs::exists(base / "own-big.ghx"));
+        Chart back;
+        CHECK(loadChartFile(saved, "Normal", back, err) && back.notes.size() == 4 && back.playerNotes == Count(uint64_t(4000000000ull)) &&
+              back.compressedSpam);  // played as it is (issue #118): WR mode and Note multipliers OFF count each once
+        back.countEachOnce();
+        CHECK(back.playerNotes == Count(4));
+        CHECK(ghcBeside("a/b.c/song-hard.ghx") == "a/b.c/song-hard.ghc" && ghcBeside("x.ghx") == "x.ghc");
+        // A chart of compressed spam (iutk .bin counts) past a billion: kept
+        // too, though the .ghc writer turns compressed spam away by itself.
+        Chart spam = big;
+        spam.compressedSpam = true;
+        CHECK(!writeChartAsGhc(str(base / "spam.ghc"), spam, err) && !fs::exists(base / "spam.ghc"));
+        CHECK(writeChartAsOwn(str(base / "spam.ghx"), spam, saved, err, &st) && st.asGhc && saved == str(base / "spam.ghc"));
+    }
+    // The cache: a .ghx of 3,000,000 records (1,000 notes a lane each
+    // millisecond for 0.75 s) stacked into 12,000 notes - kept once read,
+    // here at once (the game: when reading took a tenth of a second).
+    {
+        MaxNotesSpec sp;
+        sp.fromMs = 1000;
+        sp.toMs = 1749;
+        sp.total = Count(uint64_t(3000000));
+        Chart m;
+        CHECK(makeMaxNotesChart(sp, m, err) && writeChartAsGhx(str(base / "spam-cells.ghx"), m, err));
+        const fs::path dir = base / "cache";
+        const std::string was = chartCacheDir();
+        setChartCacheDir(str(dir));
+        setGhxCacheThreshold(0);
+        auto cacheFiles = [&] {
+            size_t n = 0;
+            std::error_code ec;
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) n += it->path().extension() == ".ghcc";
+            return n;
+        };
+        Chart a, b;
+        CHECK(loadChartFile(str(base / "spam-cells.ghx"), "Normal", a, err) && a.playerNotes == Count(uint64_t(3000000)) &&
+              cacheFiles() == 1);
+        // The second load reads the cache, not the file: a .ghx damaged in
+        // place (its size and time kept) still loads - from the cache.
+        {
+            const fs::path f = base / "spam-cells.ghx";
+            const auto when = fs::last_write_time(f);
+            std::fstream io(f, std::ios::in | std::ios::out | std::ios::binary);
+            io.seekp(std::streamoff(fs::file_size(f) / 2));
+            io.put('\x5A');
+            io.close();
+            fs::last_write_time(f, when);
+            std::string sk;
+            StreamedNotes direct;
+            CHECK(!readGhxChart(str(f), sk, direct, err));  // the .ghx itself: its checksums say no
+        }
+        CHECK(loadChartFile(str(base / "spam-cells.ghx"), "Normal", b, err) && b.playerNotes == a.playerNotes &&
+              b.notes.size() == a.notes.size() && b.lengthMs == a.lengthMs && !b.autoCharted);
+        bool same = a.notes.size() == b.notes.size();
+        for (size_t i = 0; same && i < a.notes.size(); ++i)
+            same = a.notes[i].time == b.notes[i].time && a.notes[i].lane == b.notes[i].lane && a.countOf(a.notes[i]) == b.countOf(b.notes[i]);
+        CHECK(same);
+        // Changed (a new time): read from the file again - damaged, refused.
+        fs::last_write_time(base / "spam-cells.ghx", fs::last_write_time(base / "spam-cells.ghx") + std::chrono::seconds(5));
+        Chart c;
+        CHECK(!loadChartFile(str(base / "spam-cells.ghx"), "Normal", c, err));
+        // AutoChart's mark comes back from the cache.
+        Chart ac = m;
+        ac.autoCharted = true;
+        CHECK(writeChartAsGhx(str(base / "ac-cells.ghx"), ac, err));
+        Chart ac1, ac2;
+        CHECK(loadChartFile(str(base / "ac-cells.ghx"), "Normal", ac1, err) && ac1.autoCharted && cacheFiles() == 2 &&
+              loadChartFile(str(base / "ac-cells.ghx"), "Normal", ac2, err) && ac2.autoCharted && ac2.playerNotes == ac1.playerNotes);
+        // A .ghx of notes listed apart is not kept: its cache would be as
+        // big as the time it saves is small.
+        setGhxCacheThreshold(0.1);
+        Chart d;
+        CHECK(loadChartFile(str(base / "own-small.ghx"), "Normal", d, err) && cacheFiles() == 2);
+        setChartCacheDir(was);
+    }
+}
+
 }  // namespace
 
 void runGhxTests() {
@@ -384,5 +504,6 @@ void runGhxTests() {
     testSha256();
     testReferenceFiles(base);
     testWriter(base);
+    testOwnChartAndCache(base);
     fs::remove_all(base);
 }

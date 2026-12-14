@@ -313,10 +313,11 @@ void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const Strea
 }
 
 // What the merged chart is written as, by its extension.
-enum class OutKind { Json, Ghx, Thr, Fnc1, None };
+enum class OutKind { Json, Ghx, Ghc, Thr, Fnc1, None };
 OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, ".json")) return OutKind::Json;
     if (endsWithI(path, kGhxExt)) return OutKind::Ghx;
+    if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;  // the game's old .ghc again: any number of notes (issue #120)
     if (endsWithI(path, kThrExt)) return OutKind::Thr;
     if (endsWithI(path, ".bin")) return OutKind::Fnc1;
     return OutKind::None;
@@ -423,7 +424,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     };
     const OutKind kind = outKindOf(out);
     if (kind == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .ghc, .thr or .bin";
         return false;
     }
     bool spam = false;
@@ -635,10 +636,11 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         for (auto& l : L) l.reset();
         bool ok = false;
         if (kind == OutKind::Ghx) {
-            // Every note a record: past a billion it is refused (the iutk
-            // engine's .bin keeps counts).
-            ok = writeGhx(out, skeleton, merged, err);
-            if (!ok && err.rfind("this chart counts", 0) == 0) err += ": merge it as the iutk engine's .bin";
+            // Every note a record, a billion at most: past that, the .ghc
+            // beside it, each stack with its count (issue #120).
+            ok = writeOwnChart(out, skeleton, merged, res.written, err);
+        } else if (kind == OutKind::Ghc) {
+            ok = writeBinaryChart(out, skeleton, merged, 3, err, streamedTotal(merged) > Count(kGhxMaxNotes));
         } else {
             Chart c;
             ok = parseChartStreamed(skeleton, merged, "Normal", c, err, true);
@@ -652,7 +654,8 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
             return false;
         }
     }
-    res.bytes = fileSize(out);
+    if (res.written.empty()) res.written = out;
+    res.bytes = fileSize(res.written);
     res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     step(1.0f);
     return true;
@@ -669,7 +672,7 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         return false;
     }
     if (outKindOf(out) == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .ghc, .thr or .bin";
         return false;
     }
     auto cancelled = [&] {
@@ -738,7 +741,7 @@ bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err)
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);
@@ -749,7 +752,7 @@ int mergeChartFiles(const std::string& out, const std::vector<std::string>& part
         std::fprintf(stderr, "merge failed: %s\n", err.c_str());
         return 1;
     }
-    std::printf("%s: %llu notes, %zu sections, %zu events, %llu bytes (%s), %.2f s\n", out.c_str(), (unsigned long long)res.notes,
+    std::printf("%s: %llu notes, %zu sections, %zu events, %llu bytes (%s), %.2f s\n", res.written.c_str(), (unsigned long long)res.notes,
                 res.sections, res.events, (unsigned long long)res.bytes, res.mode == MergeMode::Overlay ? "overlay" : "append",
                 res.seconds);
     return 0;

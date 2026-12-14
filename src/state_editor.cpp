@@ -227,7 +227,16 @@ public:
         }
         if (!error_.empty() || !loaded_) {
             if (in.back() || in.accept()) a.change(makeFreeplay());
-            if (!error_.empty() && !a.autoRun.editorExport.empty()) a.quit = true;
+            if (!error_.empty() && (!a.autoRun.editorExport.empty() || a.autoRun.editorSave)) {
+                if (a.autoRun.editorSave) std::printf("%s\n", error_.c_str());
+                a.quit = true;
+            }
+            return;
+        }
+        if (a.autoRun.editorSave) {  // testing: saved as the Song tab says, and quit
+            save(false);
+            std::printf("%s\n", flash_.c_str());
+            a.quit = true;
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
@@ -508,29 +517,7 @@ private:
         events_.clear();
         selEvent_ = -1;
         const double endMs = std::max({c.lengthMs + 4000.0, audioMs, 8000.0});
-        if (!c.sections.empty()) {
-            // The chart's own sections, lengths and tempos included.
-            for (const SectionInfo& si : c.sections) {
-                EdSection s;
-                s.mustHit = si.mustHit;
-                s.gf = si.gf;
-                s.altAnim = si.alt;
-                s.beats = si.beats > 0 ? si.beats : 4;
-                s.bpm = si.bpm > 0 ? si.bpm : c.bpmAt(si.timeMs + 0.01);
-                s.extras = si.extras;  // its other keys (JS Engine's crossFade...), written back as they came
-                sections_.push_back(s);
-            }
-        } else {
-            // Sections of 4 beats with the BPM in force at their start.
-            double t = 0;
-            while (t < endMs && sections_.size() < 200000) {
-                EdSection s;
-                s.bpm = c.bpmAt(t + 0.01);
-                s.mustHit = c.focusAt(t + 1) == 1;
-                sections_.push_back(s);
-                t += 4 * 60000.0 / s.bpm;
-            }
-        }
+        sections_ = edtools::sectionsOf(c, endMs);  // the chart's own, and those before them (issue #120)
         notes_.reserve(c.notes.size());
         std::vector<uint16_t> ids(c.noteTypes.size());
         for (size_t i = 0; i < ids.size(); ++i) ids[i] = typeId(c.noteTypes[i]);
@@ -590,6 +577,16 @@ private:
                 const std::string& g = entry_->chartPaths[i];
                 saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kGhxExt)) + ".json"), ec) ? kSaveBoth : kSaveGhx;
             }
+        // One of the game's old charts past a billion notes stays the game's
+        // own: .ghc, as .ghx cannot list it (issue #120).
+        // (One within a billion - listed as it is from a folder the scan
+        // could not write - is saved as .ghx.)
+        pastOld_ = false;
+        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
+            if (entry_->diffs[i] == diff_ && oldOwnChartName(entry_->chartPaths[i])) {
+                pastOld_ = c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
+                saveFormat_ = kSaveGhx;
+            }
         // AutoChart's charts stay AutoChart's: saved as .ghx only, with its
         // mark (issue #36).
         autoCharted_ = c.autoCharted;
@@ -600,6 +597,7 @@ private:
         a.mixer.setRate(1.0);
         if (entry_->builtin) flash("Built-in song: saving makes an editable copy in songs/");
         if (autoCharted_) flash("Made by AutoChart: it saves as .ghx only, which keeps the shame watermark");
+        else if (pastOld_) flash("Past a billion notes: it saves as .ghc, which keeps every note counted");
         else if (compressedSpam_) flash("Compressed spam (notes worth more than one): it saves as iutk .bin, its own format");
     }
 
@@ -1609,6 +1607,13 @@ private:
     // (the original is kept once as .bak); generated charts get a new file.
     // A chart file written in Psych's format (an FL Studio project, a
     // PulseForge chart or a V-Slice chart is not overwritten).
+    // The game's old own charts (.ghc, .ghb, .ghn, .ghac), by name: the song
+    // list lists them only past a billion notes (issue #118).
+    static bool oldOwnChartName(const std::string& path) {
+        return endsWithI(path, kBinaryChartExt) || endsWithI(path, kBigitChartExt) || endsWithI(path, kCountChartExt) ||
+               endsWithI(path, kAutoChartExt);
+    }
+
     static bool psychJsonFile(const std::string& path) {
         std::string file;
         int pattern = 0;
@@ -1628,9 +1633,11 @@ private:
         for (size_t i = 0; i < e.diffs.size(); ++i)
             if (e.diffs[i] == diff_ && i < e.chartPaths.size() && !e.chartPaths[i].empty() && e.metaPath.empty()) {
                 if (psychJsonFile(e.chartPaths[i])) return e.chartPaths[i];
-                // A .ghx: the Psych JSON beside it is what is saved (the .ghx follows).
-                if (endsWithI(e.chartPaths[i], kGhxExt))
-                    return e.chartPaths[i].substr(0, e.chartPaths[i].size() - std::strlen(kGhxExt)) + ".json";
+                // A .ghx (or one of the game's old charts past a billion
+                // notes, issue #120): the Psych JSON beside it is what is
+                // saved (the .ghx or .ghc follows).
+                if (endsWithI(e.chartPaths[i], kGhxExt) || oldOwnChartName(e.chartPaths[i]))
+                    return pathStr(toPath(e.chartPaths[i]).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
                 std::string file = e.chartPaths[i];
                 int pattern = 0;
@@ -1799,17 +1806,22 @@ private:
         const fs::path p = toPath(path);
         fs::create_directories(p.parent_path(), ec);
         const std::string stemPath = path.substr(0, path.size() - pathStr(p.extension()).size());
-        const std::string ghxPath = stemPath + kGhxExt;
-        const fs::path gp = toPath(ghxPath);
+        const std::string ghxPath = stemPath + kGhxExt, ghcPath = stemPath + kBinaryChartExt;
+        const fs::path gp = toPath(ghxPath), hp = toPath(ghcPath);
         if (autoCharted_) saveFormat_ = kSaveGhx;
         const bool wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth;
         const bool wantJson = saveFormat_ != kSaveGhx;
-        const bool hadJson = fs::exists(p, ec), hadGhx = fs::exists(gp, ec);
+        const bool hadJson = fs::exists(p, ec), hadGhx = fs::exists(gp, ec), hadGhc = fs::exists(hp, ec);
         Count listed;
         for (const EdNote& n : notes_) addStackTo(n, listed);
-        if (compressedSpam_) return saveCompressedSpam(path, playtest);  // iutk .bin, the only place it goes (issue #51)
+        // iutk .bin, the only place compressed spam goes (issue #51) - but
+        // the game's old charts past a billion notes are kept as .ghc (#120).
+        if (compressedSpam_ && !pastOld_) return saveCompressedSpam(path, playtest);
+        // More notes than a .ghx lists: the game's own chart is the old .ghc
+        // (issue #120), each stack one note counting all of its notes.
+        const bool asGhc = wantGhx && listed > Count(kGhxMaxNotes);
         if (wantJson && listed > Count(kMaxJsonNotes)) {
-            flash("A JSON writes each of its " + fmtCount(listed) + " notes out as text: Save as .ghx (Song tab), which holds a billion");
+            flash("A JSON writes each of its " + fmtCount(listed) + " notes out as text: Save as .ghx (Song tab), which holds a billion (past that, it saves as .ghc)");
             return false;
         }
         // Each file as it was is kept once, as .bak.
@@ -1835,27 +1847,33 @@ private:
                 return false;
             }
         }
-        // The .ghx, straight from the notes: what reading the JSON would
-        // give, without writing the JSON first. Past a billion notes each
-        // stack is saved once (what Options' No Multipliers plays).
+        // The game's own chart, straight from the notes: what reading the
+        // JSON would give, without writing the JSON first. A .ghx lists
+        // every note, a billion at most; past that, the .ghc (issue #120).
         std::string note;
-        bool wroteGhx = false;
-        GhxWriteStats gs;
+        bool wroteGhx = false, wroteGhc = false;
         if (wantGhx) {
-            backUp(gp, backedUpGhx_);
+            const char* ext = asGhc ? kBinaryChartExt : kGhxExt;
+            backUp(asGhc ? hp : gp, asGhc ? backedUpGhc_ : backedUpGhx_);
             StreamedNotes sn;
             StreamedNotesBuilder bin(sn);
             const std::string skeleton = buildJson(eventsInChart(), &bin);
             std::string err;
-            wroteGhx = writeGhx(ghxPath, skeleton, sn, err, &gs, true);
-            if (!wroteGhx && !wantJson) {
-                flash("Could not save the .ghx: " + err);
+            if (asGhc) wroteGhc = writeBinaryChart(ghcPath, skeleton, sn, 3, err, true);
+            else wroteGhx = writeGhx(ghxPath, skeleton, sn, err);
+            if (!wroteGhx && !wroteGhc && !wantJson) {
+                flash(std::string("Could not save the ") + ext + ": " + err);
                 return false;
             }
-            if (!wroteGhx) note = "; the .ghx failed: " + err;
+            if (!wroteGhx && !wroteGhc) note = std::string("; the ") + ext + " failed: " + err;
             else {
-                if (gs.countedOnce) note = "; past a billion notes, each stack was saved once";
+                if (wroteGhc) note = "; past a billion notes, more than a .ghx lists: .ghc keeps every note counted";
                 if (!wantJson && hadJson) note += "; the .json beside it was left as it was";
+            }
+            // A .ghx beside the .ghc would hold an older chart: it steps aside.
+            if (wroteGhc && hadGhx) {
+                const std::string to = stepAside(gp);
+                note += to.empty() ? "; the .ghx beside it could not be moved" : "; the old .ghx is now " + to;
             }
         } else if (hadGhx) {
             // Saved as Psych JSON only: the .ghx would still be what the
@@ -1864,10 +1882,12 @@ private:
             const std::string to = stepAside(gp);
             note = to.empty() ? "; the .ghx beside it could not be moved, and the game still plays it" : "; the old .ghx is now " + to;
         }
-        // The game's old charts of this name (.ghc, .ghb, .ghn, .ghac: no
-        // longer played, issue #114) would be made a .ghx again: they step aside.
+        // The game's old charts of this name (.ghc, .ghb, .ghn, .ghac: made
+        // a .ghx, or played instead of it, issue #114 and #118) step aside -
+        // all but the .ghc just written (issue #120).
         bool movedOld = false;
         for (const char* ext : {kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt}) {
+            if (wroteGhc && std::string_view(ext) == kBinaryChartExt) continue;
             const fs::path old = toPath(stemPath + ext);
             if (!fs::exists(old, ec)) continue;
             const std::string to = stepAside(old);
@@ -1876,17 +1896,20 @@ private:
         }
         if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
-        const Count total = gs.countedOnce ? Count(gs.notes) : listed;
-        const bool hasGhx = fs::exists(gp, ec), hasJson = fs::exists(p, ec);
+        const bool hasGhx = fs::exists(gp, ec), hasGhc = fs::exists(hp, ec), hasJson = fs::exists(p, ec);
         const std::string stem = pathStr(p.stem());
-        const std::string wrote = wantJson && wroteGhx ? stem + ".json and .ghx" : wroteGhx ? stem + kGhxExt : pathStr(p.filename());
-        flash("Saved " + wrote + " (" + fmtCount(total) + " notes, " + std::to_string(events_.size()) + " events)" + note);
+        const std::string own = wroteGhc ? kBinaryChartExt : kGhxExt;
+        const std::string wrote = wantJson && (wroteGhx || wroteGhc) ? stem + ".json and " + own
+                                  : (wroteGhx || wroteGhc)            ? stem + own
+                                                                      : pathStr(p.filename());
+        flash("Saved " + wrote + " (" + fmtCount(listed) + " notes, " + std::to_string(events_.size()) + " events)" + note);
         // New files, or a .ghx gone: rescan so Freeplay (and the playtest)
         // see the chart the game will now play.
         std::string id = songId_;
-        if (entry_->builtin || entry_->autoChart || hasGhx != hadGhx || hasJson != hadJson || movedOld) {
-            auto ours = [&](const std::string& cp) {
-                return !cp.empty() && (fs::equivalent(toPath(cp), p, ec) || fs::equivalent(toPath(cp), gp, ec));
+        if (entry_->builtin || entry_->autoChart || hasGhx != hadGhx || hasGhc != hadGhc || hasJson != hadJson || movedOld) {
+            auto ours = [&](const std::string& f) {
+                return !f.empty() && (fs::equivalent(toPath(f), p, ec) || fs::equivalent(toPath(f), gp, ec) ||
+                                      fs::equivalent(toPath(f), hp, ec));
             };
             // The full preview's play screen points into the song list the scan
             // replaces: it goes first, and is made again for the song as it is now.
@@ -6025,6 +6048,11 @@ private:
     // count file of God's Hand before 2.5.0): saved as iutk .bin, never as
     // .ghx or JSON, which list notes.
     bool compressedSpam_ = false;
+    // One of the game's old charts past a billion notes (issue #118: listed
+    // as it is): saved back as .ghc (issue #120), every stack with its count,
+    // not as iutk .bin though it plays as compressed spam.
+    bool pastOld_ = false;
+    bool backedUpGhc_ = false;
     int holdDir_ = 0;        // a touchscreen's UP / DOWN held: the way it goes on
     double holdNext_ = 0;    // and when the next step comes
     Count stackOf(const EdNote& n) const {

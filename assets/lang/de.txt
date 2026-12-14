@@ -686,8 +686,9 @@ ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB mod
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
 Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den .ghx und JSON nicht aufnehmen): 
 A JSON writes each of its 	Ein JSON schreibt jede seiner 
- notes out as text: Save as .ghx (Song tab), which holds a billion	 Noten als Text: als .ghx speichern (Reiter Song), das eine Milliarde aufnimmt
+ notes out as text: Save as .ghx (Song tab), which holds a billion (past that, it saves as .ghc)	 Noten als Text: als .ghx speichern (Reiter Song), das eine Milliarde aufnimmt (darüber wird als .ghc gespeichert)
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format
+Past a billion notes: it saves as .ghc, which keeps every note counted	Über eine Milliarde Noten: wird als .ghc gespeichert, das jede Note mitzählt
 The notes were saved, but not the events: events.json could not be written: 	Die Noten wurden gespeichert, die Events nicht: events.json konnte nicht geschrieben werden: 
 Strum light up style	Aufleuchten der Strums
 How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.	Wie die Empfänger aufleuchten, wenn der Gegner oder der Bot eine Note trifft, wie JS Engines Strum Light Up Style. Nach BPM: für eineinviertel Schritte des Songtempos, wie in Psych (ein schneller Song zeigt nur den Anfang der Animation). Ganze Animation: die ganze Treffer-Animation läuft, egal wie schnell der Song ist.
@@ -766,9 +767,9 @@ SNAP +	RASTER +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Tests auf Android und Ideen aus JS Engine: Strum-Leuchtstile, Regenbogen-Geschwindigkeit, Touch-Tasten, Showcase und Notenfarben-Vorlagen, und viele Korrekturen
 testing and ideas (Android)	Tests und Ideen (Android)
 Writes each chart as 	Schreibt jeden Chart als 
-The game's own chart: loads fastest (a billion notes at most, each a record).	Der eigene Chart des Spiels: lädt am schnellsten (höchstens eine Milliarde Noten, jede ein Eintrag).
+The game's own chart: each note a record, a billion at most (past that, saved as .ghc).	Der eigene Chart des Spiels: jede Note ein Eintrag, höchstens eine Milliarde (darüber als .ghc gespeichert).
 Psych's JSON: every engine reads it.	Psychs JSON: jede Engine liest es.
-The game's own chart: loads fastest, no JSON made (a billion notes).	Der eigene Chart des Spiels: lädt am schnellsten, ohne JSON dazwischen (eine Milliarde Noten).
+The game's own chart: no JSON made (a billion notes; past that, saved as .ghc).	Der eigene Chart des Spiels: ohne JSON dazwischen (eine Milliarde Noten; darüber als .ghc gespeichert).
 The threadripper engine's chart.	Der Chart der threadripper-Engine.
 The iutk engine's chart (FNC1).	Der Chart der iutk-Engine (FNC1).
 READ FROM	GELESEN AUS
@@ -879,7 +880,7 @@ the playlist's clips are of a size this version does not know	die Clips der Play
 stopped	gestoppt
 twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (ZÄHLEN in SNIFF)
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: ZÄHLEN in SNIFF zählt die Noten eines FL-Studio-Projekts so, wie FL Studio seine Playlist spielt, wie er es tut
- Past a billion notes: each stack saved once.	 Mehr als eine Milliarde Noten: jeder Stapel einmal gespeichert.
+ Past a billion notes, more than a .ghx lists: saved as .ghc, every note counted.	 Über eine Milliarde Noten, mehr als eine .ghx aufnimmt: als .ghc gespeichert, jede Note mitgezählt.
 No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Noch kein Chart (AutoChart ist vorerst geschlossen): drücke 7, um es im Chart-Editor zu erstellen
 Characters and BG	Figuren und Hintergrund
 OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	AUS: Songs zeichnen keine Bühne, keine Figuren und kein Hintergrundvideo - die Noten und das HUD auf Schwarz, wie Characters and BG von JS Engine (leichter für langsame Rechner; Skripte laufen weiter).

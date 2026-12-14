@@ -716,8 +716,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
         }
     // How many notes each note of sn is: the chart's total decides whether
     // they are listed (see writeGhx).
-    Count total;
-    for (size_t i = 0; i < sn.notes.size(); ++i) total += sn.countAt(i);
+    const Count total = streamedTotal(sn);
     st.total = total;
     const bool once = total > Count(kGhxMaxNotes);
     if (once && !countEachOnce) {
@@ -939,6 +938,56 @@ bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& e
     const bool ok = writeGhxPsych(path, d, *song, false, sn, err, st, countEachOnce);
     if (stats) *stats = st;  // refused, what the chart counts
     return ok;
+}
+
+Count streamedTotal(const StreamedNotes& sn) {
+    // The stack bytes in a machine word (255 a note at most: no overflow
+    // before 2^56 notes), each note past them (stack 0) by its count.
+    uint64_t small = 0, zeros = 0;
+    for (const StreamedNote& n : sn.notes) {
+        small += n.stack;
+        zeros += n.stack == 0;
+    }
+    Count total(small);
+    for (const auto& [i, v] : sn.big)
+        if (i < sn.notes.size() && sn.notes[size_t(i)].stack == 0 && v < sn.bigValues.size() && zeros) {
+            total += sn.bigValues[v];
+            --zeros;
+        }
+    return total + Count(zeros);  // a stack 0 with no count of its own counts one (countAt)
+}
+
+std::string ghcBeside(const std::string& path) {
+    const fs::path p = u8path(path);
+    const std::u8string o = (p.parent_path() / fs::path(p.stem().u8string() + u8".ghc")).u8string();
+    return std::string(o.begin(), o.end());
+}
+
+bool writeOwnChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& saved,
+                   std::string& err, GhxWriteStats* stats) {
+    const Count total = streamedTotal(sn);
+    if (!(total > Count(kGhxMaxNotes))) {
+        saved = path;
+        return writeGhx(path, skeleton, sn, err, stats);
+    }
+    // More than a .ghx lists: the .ghc keeps each stack with its count.
+    saved = ghcBeside(path);
+    GhxWriteStats st;
+    st.total = total;
+    st.asGhc = true;
+    st.notes = sn.notes.size();
+    const bool ok = writeBinaryChart(saved, skeleton, sn, 3, err, true);
+    if (ok) st.bytes = fileSize(saved);
+    if (stats) *stats = st;
+    return ok;
+}
+
+bool writeChartAsOwn(const std::string& path, const Chart& chart, std::string& saved, std::string& err,
+                     GhxWriteStats* stats) {
+    std::string j;
+    StreamedNotes sn;
+    if (!chartAsStreamed(chart, j, sn, err, true)) return false;
+    return writeOwnChart(path, j, sn, saved, err, stats);
 }
 
 bool isLegacyOwnChart(const std::string& path) {

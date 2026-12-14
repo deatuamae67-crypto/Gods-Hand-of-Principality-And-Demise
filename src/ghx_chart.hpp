@@ -48,8 +48,13 @@ struct GhxWriteStats {
     uint64_t leftOut = 0;    // sectionNotes elements that are neither notes nor events (not kept)
     uint64_t eventsMoved = 0;  // legacy sectionNotes events moved to the song's events
     bool countedOnce = false;  // notes worth more than one, written once each (see writeGhx)
+    bool asGhc = false;      // past a billion notes: saved as .ghc instead (writeOwnChart, issue #120)
     Count total;             // what the chart counted before
 };
+
+// Every note of the chart counted (each stack, each count chart's cell, by
+// what it stands for).
+Count streamedTotal(const StreamedNotes& sn);
 
 // Writes a chart read as chart_stream.hpp reads one (any skeleton: a Psych
 // one directly, any other through a Chart). Stacked notes are written as the
@@ -64,9 +69,22 @@ bool writeGhx(const std::string& path, const std::string& skeleton, const Stream
 bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats = nullptr,
                      bool countEachOnce = false);
 
-// God's Hand's old own formats (issue #114: no longer written; played as
-// they are only when a .ghx cannot list every note of them, issue #118):
-// .ghc, .ghb, .ghn and AutoChart's .ghac, by what the file holds.
+// What the game saves as its own chart (issue #120): the .ghx at `path`
+// while the chart counts a billion notes at most. Past that - more than a
+// .ghx lists - the game's old .ghc beside it (<name>.ghc), which keeps each
+// stack as one note counting all of its notes, any number of them, and plays
+// as it is (issue #118). `saved`: the file written; stats->asGhc says which.
+bool writeOwnChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& saved,
+                   std::string& err, GhxWriteStats* stats = nullptr);
+bool writeChartAsOwn(const std::string& path, const Chart& chart, std::string& saved, std::string& err,
+                     GhxWriteStats* stats = nullptr);
+// <name>.ghc for <name>.<any extension>.
+std::string ghcBeside(const std::string& path);
+
+// God's Hand's old own formats (issue #114: made into .ghx; played as they
+// are only when a .ghx cannot list every note of them, issue #118, and .ghc
+// written again for those charts alone, issue #120): .ghc, .ghb, .ghn and
+// AutoChart's .ghac, by what the file holds.
 bool isLegacyOwnChart(const std::string& path);
 // One of them as <the same name>.ghx (an AutoChart chart keeps its mark).
 // Every note listed: a chart counting more than a .ghx lists is refused

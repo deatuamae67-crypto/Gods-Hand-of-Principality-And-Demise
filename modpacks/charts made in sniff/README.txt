@@ -31,7 +31,11 @@ max-notes charts, each note placed. The songs count far more notes than a
   all the notes of its time and lane (compressed spam).
 
 Until 2.7.0 the pack also had GHC and GHB difficulties (the old .ghc and
-.ghb): the same chart as GHN.
+.ghb): the same chart as GHN. From 2.8.0 the game writes .ghc again past a
+billion notes (issue #120): the chart editor, SNIFF and the converter save
+charts like these as .ghc, every note counted, as GHN keeps them
+(godshand --convert <song>-GHN.ghn <song>.ghc; a .ghx asked for is saved
+as .ghc too).
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
@@ -160,8 +164,9 @@ over the song's part.
 In the GHN charts each of these millisecond notes is a run, all of them
 adding up to 2^65,536 - 1 notes each (a number of 19,729 digits: 2.0035...
 x 10^19728), each run an equal share of the total, the first with what is
-left over as well, so that they add up exactly. No format the game writes
-now holds that many: a .ghx lists every note (a billion at most), FNC1
+left over as well, so that they add up exactly. Of the formats the game
+writes, only .ghc holds that many (2.8.0, issue #120: godshand --max-notes
+out.ghc ..., 1.5 KB): a .ghx lists every note (a billion at most), FNC1
 (.bin) keeps 64-bit counts, .raid stacks 65,535 notes an event and .thr
 numbers its notes in 64-bit floating point (2^53 at most). So the GHX
 charts list each run once:

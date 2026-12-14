@@ -96,7 +96,7 @@ struct OutFormat {
 };
 constexpr OutFormat kOutFormats[] = {
     {".json", "Psych's JSON: every engine reads it."},
-    {".ghx", "The game's own chart: loads fastest, no JSON made (a billion notes)."},
+    {".ghx", "The game's own chart: no JSON made (a billion notes; past that, saved as .ghc)."},
     {".thr", "The threadripper engine's chart."},
     {".bin", "The iutk engine's chart (FNC1)."},
 };
@@ -442,8 +442,9 @@ private:
             std::lock_guard<std::mutex> lk(mtx_);
             ok_ = ok;
             res_ = res;
-            result_ = ok ? "Merged into " + textOf(pathOf(out).filename()) : "Not merged: " + err;
-            where_ = ok ? "in " + platform::displayPath(textOf(pathOf(out).parent_path())) : std::string();
+            const std::string file = res.written.empty() ? out : res.written;  // a .ghc past a billion notes (issue #120)
+            result_ = ok ? "Merged into " + textOf(pathOf(file).filename()) : "Not merged: " + err;
+            where_ = ok ? "in " + platform::displayPath(textOf(pathOf(file).parent_path())) : std::string();
             merging_ = false;
         });
     }
