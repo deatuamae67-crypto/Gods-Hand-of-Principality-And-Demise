@@ -19,6 +19,7 @@
 
 #include "basegame.hpp"
 #include "builtin_events.hpp"
+#include "char_files.hpp"
 #include "chart.hpp"
 #include "common.hpp"
 #include "lua_host.hpp"
@@ -2414,6 +2415,83 @@ void testNoteSkinList() {
 
 // The engine's own Lua (base-game stages and the events engines have built
 // in) compiles, and the event table says which events it keeps for itself.
+// Characters from files on the game's own stage (issues #107, #115): the
+// files of every root, each name once; the game's figures' file names; a
+// character stood on the spot or put where Psych's stages put BF.
+void testCharacterFiles() {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / "gh_char_files";
+    fs::remove_all(base);
+    auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    put(base / "copy" / "characters" / "bf.json", "{}");
+    put(base / "copy" / "characters" / "Pico.json", "{}");
+    put(base / "copy" / "characters" / "readme.txt", "not one");
+    put(base / "copy" / "characters" / ".json", "no name");
+    put(base / "copy" / "data" / "characters" / "spooky.json", "{}");
+    put(base / "mod" / "characters" / "BF.json", "{}");  // the same name again: the first root's
+    put(base / "mod" / "characters" / "bambi.JSON", "{}");
+    const std::string copy = (base / "copy").string(), mod = (base / "mod").string() + "/";
+    const std::vector<CharacterFile> found = listCharacterFiles({copy, mod, "", (base / "none").string(), copy});
+    std::vector<std::string> names;
+    for (const CharacterFile& c : found) names.push_back(c.name);
+    PCHECK((names == std::vector<std::string>{"bambi", "bf", "Pico", "spooky"}));
+    PCHECK(found.size() == 4 && found[1].root.rfind(copy, 0) == 0 && found[0].root == mod &&
+           found[3].path.find("data") != std::string::npos);
+    PCHECK(listCharacterFiles({}).empty());
+    fs::remove_all(base);
+
+    PCHECK(std::string(castFileName(0)) == "hype" && std::string(castFileName(1)) == "principal-p" &&
+           std::string(castFileName(2)) == "dj-hand" && std::string(castFileName(3)) == "d-mize" && !castFileName(4) &&
+           !castFileName(-1));
+    PCHECK(castIdOfFile("hype") == 0 && castIdOfFile("D-Mize") == 3 && castIdOfFile("bf") == -1 && castIdOfFile("") == -1);
+
+    // A frame whose picture (100 x 200) sits 5 in and 20 down in 120 x 240.
+    auto g = std::make_shared<scene::Graphic>();
+    g->files.push_back("fake.png");
+    g->sizes.push_back({100, 200});
+    psych::AtlasFrame f;
+    f.name = "idle0000";
+    f.w = 100;
+    f.h = 200;
+    f.fx = -5;
+    f.fy = -20;
+    f.fw = 120;
+    f.fh = 240;
+    g->frames.push_back(f);
+    auto make = [&](bool flip, float posX, float posY) {
+        auto c = std::make_shared<scene::Character>();
+        c->kind = scene::Kind::Character;
+        c->setGraphic(g);
+        scene::Anim a;
+        a.name = "idle";
+        a.frames = {0};
+        c->addAnim(std::move(a));
+        c->flipX = flip;
+        c->posX = posX;
+        c->posY = posY;
+        return c;
+    };
+    float l = 0, r = 0, b = 0;
+    for (bool flip : {false, true}) {
+        auto c = make(flip, 0, 0);
+        standCharacterAt(*c, 500, 600);  // stood on the spot: its picture's bottom there, its middle over it
+        PCHECK(drawnExtent(*c, l, r, b) && pnear(l, 450) && pnear(r, 550) && pnear(b, 600));
+        PCHECK(pnear(characterHeight(*c), 200));
+    }
+    // Where Psych's stages put BF: its file's position puts its feet near his.
+    auto c = make(false, 150, 540);
+    placeCharacterAt(*c, 500, 600);
+    PCHECK(pnear(c->x, 500 - 210 + 150) && pnear(c->y, 600 - 765 + 540));
+    PCHECK(drawnExtent(*c, l, r, b) && pnear(b, 595) && pnear((l + r) * 0.5f, 495));
+    // Made for some other place (far off either way): on the spot instead.
+    c = make(false, -200, 300);
+    placeCharacterAt(*c, 500, 600);
+    PCHECK(drawnExtent(*c, l, r, b) && pnear(b, 600) && pnear((l + r) * 0.5f, 500));
+}
+
 void testBuiltinScripts() {
     auto compiles = [](const char* name, const char* code) {
         lua_State* L = luaL_newstate();
@@ -2463,6 +2541,7 @@ void runExtraTests(bool audio) {
     testScriptCameras();
     testNoteSplashes();
     testNoteSkinList();
+    testCharacterFiles();
     testNoteTypeSkins();
     if (!audio) return;
     // AutoChart on the built-in songs: report the tempo it hears.

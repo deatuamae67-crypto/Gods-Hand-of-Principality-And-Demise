@@ -272,6 +272,14 @@ struct Settings {
     // 30 ms apart share a popup, each lasting its beats - or 1 No Limit, a
     // popup a hit as Psych's popUpScore (H-Slice+JS's No Limit method).
     int comboStackMethod = 0;
+    // Options > Characters... (issues #107, #115): who stands on the game's
+    // own stage in songs without characters of their own. A character's file
+    // name (characters/<name>.json in the Psych copy or a mod), or one of the
+    // game's own figures as @herald, @principality, @hand or @demise.
+    // playerChar "": Auto - the Psych copy's BF with the Psych Engine
+    // interface on, else Hype; opponentChar "": each song's own.
+    std::string playerChar;
+    std::string opponentChar;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -288,6 +296,8 @@ struct Settings {
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("playerChar", playerChar);
+        f("opponentChar", opponentChar);
     }
 
     Settings();

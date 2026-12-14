@@ -394,6 +394,7 @@ void PlayState::update(double dt) {
         if (psych_ && chart_.sections.empty() && !scene_->camForced && !vsliceFocus_) psychFocus(focus);
     }
     if (!psych_) {
+        if (fileChar_[0] || fileChar_[1]) fileCharsUpdate(dt);
         updateIconBounce(dt);
         const bool focusLeft = (focus == 1) == playerLeft_;
         camFocus_.x = approach(camFocus_.x, focusLeft ? 540.0f : 740.0f, 2.4f, float(dt));
@@ -475,9 +476,14 @@ void PlayState::draw() {
             gfx::beginCanvas(0.94f * camZoom_, camFocus_);
             stage_.drawBack(now);
             const bool demise = left_.id == CharId::Demise;
-            // As large as FNF's cast on its stages (issue #36).
-            drawCharacter(left_, {320, 640}, demise ? 1.14f : 1.2f, now, false);
-            drawCharacter(right_, {960, 652}, 1.2f, now, true);
+            // As large as FNF's cast on its stages (issue #36); characters
+            // from files (Options > Characters...) at their own size.
+            for (int i = 0; i < 2; ++i)
+                if (fileChar_[i]) drawFloorShadow(fileShadow_[i].at, fileShadow_[i].look);
+            if (fileChar_[0]) renderer_.drawLoose(*fileChar_[0]);
+            else drawCharacter(left_, {320, 640}, demise ? 1.14f : 1.2f, now, false);
+            if (fileChar_[1]) renderer_.drawLoose(*fileChar_[1]);
+            else drawCharacter(right_, {960, 652}, 1.2f, now, true);
             stage_.drawFront(now);
             gfx::endCanvas();
         }
@@ -647,6 +653,13 @@ void PlayState::setup() {
     psych_ = !entry_->builtin && setupPsych();
     creating_ = false;
     if (!splashReady_) setupSplashes();  // the built-in songs: Psych's splashes from the Psych copy
+    if (!psych_) {
+        // After the splashes: they look where the song's scene looks, which
+        // the characters' folders would change.
+        setupFileCharacters();
+        if (fileChar_[0]) leftColor_ = rgbColor(fileChar_[0]->barColor);
+        if (fileChar_[1]) rightColor_ = rgbColor(fileChar_[1]->barColor);
+    }
     updateDrain();  // Freeplay's Opponent Health Drain, or the opponent's health_drain
     if (!psych_) layoutStrums();  // Psych mode laid them out before its scripts ran
     if (psych_) {
@@ -794,6 +807,12 @@ void PlayState::restart() {
     speedTweenDur_ = 0;
     left_.singUntil = right_.singUntil = -10;
     left_.dead = right_.dead = false;
+    for (const scene::CharacterPtr& c : fileChar_)
+        if (c) {
+            c->specialAnim = c->stunned = false;
+            c->holdTimer = c->heyTimer = 0;
+            c->dance();
+        }
     finished_ = songStarted_ = countdownStarted_ = endRequested_ = false;
     scriptKeys_.clear();
     if (!req_.preview) a.input.clear();
@@ -1124,6 +1143,7 @@ void PlayState::handleNoteEvents() {
                 strumHit(1, ev.lane, ev.time, ev.flags);
                 vis_.hit(int(ev.rating));
                 if (!(ev.flags & kFlagNoAnim)) charOf(1).sing(dir, now, ev.length / 1000.0 / rate_);
+                fileCharSing(1, ev);
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 1.0f);
                 const RatingInfo& ri = ratingInfo(ev.rating);
                 // Psych: the score text zooms; BOTPLAY's too (#104, as JS Engine's bot hits do).
@@ -1149,6 +1169,7 @@ void PlayState::handleNoteEvents() {
             case GameEvent::HoldDrop:
             case GameEvent::GhostMiss:
                 charOf(1).miss(dir, now);
+                fileCharMiss(ev);
                 vis_.miss();
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 0.0f);
                 if (now - lastMissSfx_ > 0.05) {
@@ -1161,6 +1182,7 @@ void PlayState::handleNoteEvents() {
                 break;
             case GameEvent::PlayerMine:
                 charOf(1).miss(dir, now);
+                fileCharMiss(ev);
                 vis_.miss();
                 sfxPlay(Sfx::Mine);
                 minePulse_ = 1.0f;
@@ -1176,6 +1198,7 @@ void PlayState::handleNoteEvents() {
                 strumHit(0, ev.lane, ev.time, ev.flags);
                 vis_.opponentHit();
                 if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
+                fileCharSing(0, ev);
                 if (psych_) psychNoteHit(ev, true);
                 break;
             default: break;
@@ -1202,6 +1225,7 @@ void PlayState::onBeat(int b) {
     App& a = app();
     left_.beat(a.now);
     right_.beat(a.now);
+    if (!psych_) fileCharsBeat(b);
     stage_.onBeat(b);
     beatPulse_ = 1.0f;
     if (b >= 0) vis_.beat();
@@ -1396,6 +1420,7 @@ void PlayState::die() {
     deadLoop_ = false;
     charOf(1).miss(1, a.now);
     charOf(1).dead = true;
+    if (scene::Character* c = fileCharOf(1); c && c->hasAnim("singDOWNmiss")) c->playAnim("singDOWNmiss", true);
     if (scripts_) scripts_->call("onGameOverStart");
 }
 
@@ -2758,7 +2783,7 @@ void PlayState::drawHud() {
         const float angle = io ? io->angle : look ? iconPose_[i].angle : 0.0f;
         const bool flip = io ? io->flipX : i == 1;
         const bool losing = i == 0 ? (playerLeft_ ? playerLosing : oppLosing) : (playerLeft_ ? oppLosing : playerLosing);
-        if (psych_ && hasPsychIcon_[i] && iconTex_[i].id) {
+        if (hasPsychIcon_[i] && iconTex_[i].id) {  // a Psych song's, or a character's from a file
             const int frames = std::max(1, iconFrames_[i]);
             const float fw = float(iconTex_[i].width) / float(frames), fh = float(iconTex_[i].height);
             const int fi = losing && frames > 1 ? 1 : 0;

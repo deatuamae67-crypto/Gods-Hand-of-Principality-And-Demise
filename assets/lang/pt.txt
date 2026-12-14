@@ -929,3 +929,24 @@ Press a key (ESC: leave it, BACKSPACE: none)	Carrega numa tecla (ESC: deixar com
 This mod's settings.json has no settings the game can read.	O settings.json deste mod não tem definições que o jogo consiga ler.
 Reloading the songs...	A recarregar as músicas...
 In the Mods menu	No menu de mods
+Characters...	Personagens...
+Who stands on the stage in songs without characters of their own (the game's songs): yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change.	Quem está no palco nas músicas sem personagens próprias (as do jogo): a tua e a do adversário, à vista. Auto é o BF da tua cópia da Psych (senão a Hype); também as figuras do jogo e todas as personagens da cópia da Psych e dos mods. Lá, o F2 escreve as figuras do jogo como personagens da Psych para alterar.
+CHARACTERS	PERSONAGENS
+LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   ENTER/ESC back	ESQUERDA/DIREITA a tua ou a do adversário   CIMA/BAIXO, uma letra ou clique: personagem   F2 escrever as figuras   ENTER/ESC voltar
+YOURS (RIGHT)	A TUA (DIREITA)
+OPPONENT (LEFT)	ADVERSÁRIO (ESQUERDA)
+YOURS	A TUA
+WRITE OUT	ESCREVER
+The song's own	A da música
+Yours:	A tua:
+Opponent:	Adversário:
+Psych copy	Cópia da Psych
+not found	não encontrada
+drawn by the game	desenhada pelo jogo
+Principal P's song; each song its own	A Principal P nesta música; cada música a sua
+Not loaded:	Não carregada:
+Not written:	Não escritas:
+Done	Feito
+Drawing %s	A desenhar: %s
+F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	F2 outra vez para as substituir: o que foi alterado em mods/Pulseforge Cast é substituído.
+Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Escritas em mods/Pulseforge Cast: as músicas passam a desenhar as figuras a partir desses ficheiros.

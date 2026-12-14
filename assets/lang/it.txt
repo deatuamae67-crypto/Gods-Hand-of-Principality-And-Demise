@@ -927,3 +927,24 @@ Press a key (ESC: leave it, BACKSPACE: none)	Premi un tasto (ESC: lascia così, 
 This mod's settings.json has no settings the game can read.	Il settings.json di questa mod non ha impostazioni che il gioco sappia leggere.
 Reloading the songs...	Ricaricamento delle canzoni...
 In the Mods menu	Nel menu delle mod
+Characters...	Personaggi...
+Who stands on the stage in songs without characters of their own (the game's songs): yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change.	Chi sta sul palco nelle canzoni senza personaggi propri (quelle del gioco): il tuo e quello dell'avversario, in anteprima. Auto è il BF della tua copia di Psych (altrimenti Hype); anche le figure del gioco e ogni personaggio della copia di Psych e dei mod. Lì, F2 scrive le figure del gioco come personaggi Psych da modificare.
+CHARACTERS	PERSONAGGI
+LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   ENTER/ESC back	SINISTRA/DESTRA il tuo o quello dell'avversario   SU/GIÙ, una lettera o un clic: personaggio   F2 scrivi le figure   INVIO/ESC indietro
+YOURS (RIGHT)	IL TUO (DESTRA)
+OPPONENT (LEFT)	AVVERSARIO (SINISTRA)
+YOURS	IL TUO
+WRITE OUT	SCRIVI
+The song's own	Quello della canzone
+Yours:	Il tuo:
+Opponent:	Avversario:
+Psych copy	Copia di Psych
+not found	non trovato
+drawn by the game	disegnato dal gioco
+Principal P's song; each song its own	Principal P in questa canzone; ogni canzone il suo
+Not loaded:	Non caricato:
+Not written:	Non scritti:
+Done	Fatto
+Drawing %s	Disegno: %s
+F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	F2 di nuovo per sovrascriverli: ciò che è stato cambiato in mods/Pulseforge Cast viene sostituito.
+Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Scritti in mods/Pulseforge Cast: ora le canzoni disegnano le figure da quei file.

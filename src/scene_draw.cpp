@@ -638,6 +638,12 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
     }
 }
 
+void SceneRenderer::drawLoose(const Sprite& s) {
+    if (!s.visible) return;
+    drawSprite(s, scene::Camera{});
+    setBlend(blend_, 0);
+}
+
 void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     sc_ = &sc;
     ++layerFrame_;

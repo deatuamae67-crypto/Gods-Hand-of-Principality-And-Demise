@@ -8,6 +8,7 @@
 
 #include "app.hpp"
 #include "autochart.hpp"
+#include "characters.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
@@ -156,6 +157,9 @@ public:
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
             {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
              "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
+            {Row::Action, "Characters...", "Who stands on the stage in songs without characters of their own (the game's songs): "
+             "yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every "
+             "character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change."},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
             {Row::Choice, "Colorblind filter", "For colour blindness: the whole screen's colours shifted so those you mix up "
              "can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for "
@@ -366,6 +370,17 @@ public:
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
+            if (r.label == "Characters...") {
+                r.action = [] { app().change(makeCharacters()); };
+                r.value = [&s] {
+                    auto name = [](const std::string& v, const char* none) {
+                        if (v.empty()) return std::string(i18n::tr(none));
+                        if (v[0] == '@') return std::string(charDisplayName(charFromName(v.substr(1))));
+                        return v;
+                    };
+                    return name(s.playerChar, "Auto") + " / " + name(s.opponentChar, "The song's own");
+                };
+            }
             if (r.label == "Note skin...") {
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };

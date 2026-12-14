@@ -37,6 +37,10 @@ The Psych Engine layout:
 | `weeks/` | Psych's week files. Pulseforge Rewrite lists every song of the mod in Freeplay; its Story mode has the game's own songs |
 | `data/settings.json` | The mod's settings: chosen in MODS → SETTINGS, read with `getModSetting` |
 
+### Characters for the game's own songs
+
+Any character file of a mod (`characters/` or `data/characters/`) can stand in the game's own songs: Options → "Characters..." lists them for your side and the opponent's ([Options: characters](Options.md#characters)). F2 there writes the game's own figures out as a mod, `mods/Pulseforge Cast/`: their Sparrow atlases, Psych character files and icons, which the game's songs then draw them from. Change them there, or copy them into a mod of your own.
+
 ### Characters that drain health
 
 A character JSON can carry JS Engine's health drain and screen shake (issues #59 and #65), as JS Engine's character editor writes them:

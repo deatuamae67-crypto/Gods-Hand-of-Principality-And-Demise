@@ -12,6 +12,7 @@
 
 #include "basegame.hpp"
 #include "builtin_events.hpp"
+#include "char_files.hpp"
 #include "chart_tools.hpp"
 #include "common.hpp"
 #include "effects.hpp"
@@ -253,6 +254,137 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
     }
     placeCharacter(*c, slot);
     return c;
+}
+
+// ------------------------------------- characters from files on the game's own stage --
+
+void PlayState::setupFileCharacters() {
+    App& a = app();
+    const Settings& s = a.settings;
+    fileChar_[0].reset();
+    fileChar_[1].reset();
+    scene::Scene& sc = *scene_;
+    // The song's own folders first (a chart with no stage of its own), then
+    // the Psych copy's and every mod's.
+    sc.files.setSharedRoots(a.characterRoots());
+    auto exists = [&](const char* n) {
+        return n && *n && (!sc.files.find(std::string("characters/") + n + ".json").empty() ||
+                           !sc.files.find(std::string("data/characters/") + n + ".json").empty());
+    };
+    // One of the game's figures: its spritesheet when it was written out
+    // (Characters... > Export, issue #115), so what is changed there shows.
+    auto figure = [&](CharId id) -> std::string {
+        const char* f = castFileName(int(id));
+        return exists(f) ? std::string(f) : std::string();
+    };
+    std::string want[2];
+    for (int i = 0; i < 2; ++i) {
+        const std::string& v = i == 1 ? s.playerChar : s.opponentChar;
+        CharacterState& cs = i == 1 ? right_ : left_;
+        if (v.size() > 1 && v[0] == '@') {  // a figure of the game's, chosen
+            cs.id = charFromName(v.substr(1));
+            cs.tint = gfx::rgb(entry_->color);
+            (i == 1 ? rightColor_ : leftColor_) = cs.id == CharId::Shade ? gfx::rgb(entry_->color) : charColor(cs.id);
+            want[i] = figure(cs.id);
+        } else if (!v.empty()) {
+            want[i] = v;
+        } else if (i == 1) {
+            // Auto: the Psych copy's BF (issue #107), else Hype.
+            want[i] = !a.psychFolderInUse.empty() && exists("bf") ? std::string("bf") : figure(CharId::Herald);
+        } else {
+            want[i] = figure(cs.id);  // the song's own
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (want[i].empty()) continue;
+        CharacterPtr c = makeCharacter(want[i], i == 1, i == 1 ? 0 : 1);
+        if (!c || c->builtin) {
+            debugNotice("character " + want[i] + " not found: the game's own figure stands in", false, false);
+            continue;
+        }
+        const Vector2 feet = i == 1 ? Vector2{960, 652} : Vector2{320, 640};
+        placeCharacterAt(*c, feet.x, feet.y);
+        // A shadow on the floor, as the figures have: one of theirs as large
+        // as theirs, any other as wide as its idle pose.
+        FileShadow& sh = fileShadow_[i];
+        sh.at = feet;
+        const int cast = castIdOfFile(want[i]);
+        if (cast >= 0) {
+            const float scale = CharId(cast) == CharId::Demise ? 1.14f : 1.2f;
+            sh.look = figureShadow(CharId(cast));
+            sh.look.rx *= scale;
+            sh.look.ry *= scale;
+        } else {
+            float l = 0, r = 0, b = 0;
+            if (drawnExtent(*c, l, r, b)) sh.at.x = (l + r) * 0.5f;
+            sh.look.rx = std::clamp((r - l) * 0.22f, 40.0f, 120.0f);
+            sh.look.ry = sh.look.rx * 0.16f;
+            sh.look.alpha = 0.3f;
+        }
+        fileChar_[i] = std::move(c);
+    }
+    if (fileChar_[0] || fileChar_[1]) {
+        loadIcons(fileChar_[0].get(), fileChar_[1].get());
+        renderer_.preload(sc);
+    }
+}
+
+void PlayState::fileCharSing(int side, const GameEvent& ev) {
+    Character* ch = fileCharOf(side);
+    if (!ch || (ev.flags & kFlagNoAnim)) return;
+    std::string anim = singAnim(side, ev.lane, ev.flags);
+    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
+    ch->sing(anim);
+    if ((ev.flags & kFlagHey) && ch->hasAnim("hey")) {
+        ch->playAnim("hey", true);
+        ch->specialAnim = true;
+        ch->heyTimer = 0.6;
+    }
+}
+
+void PlayState::fileCharMiss(const GameEvent& ev) {
+    Character* ch = fileCharOf(1);
+    if (!ch) return;
+    if (ev.type == GameEvent::PlayerMine && ch->hasAnim("hurt")) {
+        ch->playAnim("hurt", true);
+        ch->specialAnim = true;
+    } else if (ch->hasMiss && !(ev.flags & kFlagNoMissAnim)) {
+        ch->playAnim(singAnim(1, ev.lane, 0) + "miss", true);
+    }
+}
+
+void PlayState::fileCharsBeat(int b) {
+    for (const CharacterPtr& p : fileChar_) {
+        Character* c = p.get();
+        if (!c) continue;
+        const int every = std::max(1, c->danceEvery);
+        if (((b % every) + every) % every == 0 && c->curAnimName().rfind("sing", 0) != 0 && !c->stunned) c->dance();
+    }
+}
+
+void PlayState::fileCharsUpdate(double dt) {
+    // Holds: a pose a step, as psychHoldRefresh.
+    const double now = app().now;
+    const double stepMs = chart_.stepMs(std::max(0.0, songMs_));
+    const double stepSec = stepMs / 1000.0 / rate_;
+    for (int side = 0; side < 2; ++side) {
+        Character* ch = fileCharOf(side);
+        if (!ch) continue;
+        for (int l = 0; l < chart_.keys; ++l) {
+            const long long h = session_.activeHold(side, l);
+            if (h < 0 || now - holdRefresh_[side][l] < stepSec) continue;
+            holdRefresh_[side][l] = now;
+            const LaneNote& n = session_.lane(side, l)[size_t(h)];
+            if (!(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
+        }
+    }
+    bool holding = false;
+    for (int l = 0; l < chart_.keys; ++l) holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+    for (const CharacterPtr& p : fileChar_)
+        if (p) {
+            p->updateAnim(dt);
+            p->updateChar(dt, stepMs, p.get() == fileCharOf(1) && holding);
+        }
 }
 
 void PlayState::setScriptGlobals() {
@@ -735,7 +867,7 @@ bool PlayState::setupPsych() {
 
     for (Character* c : {sc.dad.get(), sc.bf.get()})
         if (c) barColor_[c == sc.dad.get() ? 0 : 1] = c->barColor;
-    loadIcons();
+    loadIcons(sc.dad.get(), sc.bf.get());
     renderer_.preload(sc);
     backdrop_ = stageLua.empty() && !baseStage_ && sc.stage.objects.empty();
     if (!sc.gfx.missing.empty()) {
@@ -746,13 +878,13 @@ bool PlayState::setupPsych() {
     return true;
 }
 
-void PlayState::loadIcons() {
+void PlayState::loadIcons(Character* left, Character* right) {
     scene::Scene& sc = *scene_;
     for (int i = 0; i < 2; ++i) {
         if (iconTex_[i].id && IsWindowReady()) UnloadTexture(iconTex_[i]);
         iconTex_[i] = Texture2D{};
         hasPsychIcon_[i] = false;
-        Character* c = i == 0 ? sc.dad.get() : sc.bf.get();
+        Character* c = i == 0 ? left : right;
         if (!c || c->builtin) continue;
         std::string f = sc.files.find("images/icons/icon-" + c->icon + ".png");
         if (f.empty()) f = sc.files.find("images/icons/" + c->icon + ".png");
@@ -809,6 +941,22 @@ void PlayState::psychUpdate(double dt) {
     (void)a;
 }
 
+void PlayState::holdPose(Character& ch, int side, int lane, uint8_t flags) {
+    std::string anim = singAnim(side, lane, flags);
+    if ((flags & kFlagAlt) && !ch.builtin && !ch.hasAnim(anim)) anim = singAnim(side, lane, 0);
+    if (app().settings.sustainAnim == 1) {
+        ch.holdTimer = 0;  // JS Engine: the note's pose stays, not started over
+        return;
+    }
+    // Psych: each piece starts the pose over, or plays the character's
+    // "-hold" pose once (Psych 1.0).
+    const std::string hold = anim + "-hold";
+    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
+    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
+    if (hasHold && (cur == hold || cur == hold + "-loop")) ch.holdTimer = 0;
+    else ch.sing(hasHold ? hold : anim);
+}
+
 void PlayState::psychHoldRefresh() {
     const double now = app().now;
     const double stepSec = chart_.stepMs(std::max(0.0, songMs_)) / 1000.0 / rate_;
@@ -820,21 +968,7 @@ void PlayState::psychHoldRefresh() {
             holdRefresh_[side][l] = now;
             const LaneNote& n = session_.lane(side, l)[size_t(h)];
             Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(side);
-            if (ch && !(n.flags & kFlagNoAnim)) {
-                std::string anim = singAnim(side, l, n.flags);
-                if ((n.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, l, 0);
-                if (app().settings.sustainAnim == 1) {
-                    ch->holdTimer = 0;  // JS Engine: the note's pose stays, not started over
-                } else {
-                    // Psych: each piece starts the pose over, or plays the
-                    // character's "-hold" pose once (Psych 1.0).
-                    const std::string hold = anim + "-hold";
-                    const bool hasHold = !ch->builtin && ch->hasAnim(hold);
-                    const std::string cur = ch->builtin ? ch->lastAnim : ch->curAnimName();
-                    if (hasHold && (cur == hold || cur == hold + "-loop")) ch->holdTimer = 0;
-                    else ch->sing(hasHold ? hold : anim);
-                }
-            }
+            if (ch && !(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
             crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";
             if (noteCallbacksFor(n.type))
@@ -1842,7 +1976,7 @@ void PlayState::changeCharacter(int who, const std::string& name) {
         rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
     }
     if (who < 2) {
-        loadIcons();
+        loadIcons(sc.dad.get(), sc.bf.get());
         updateDrain();  // the new opponent's health_drain
     }
     if (scripts_) {

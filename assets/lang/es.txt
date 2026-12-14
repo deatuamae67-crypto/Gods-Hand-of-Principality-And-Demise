@@ -930,3 +930,24 @@ Press a key (ESC: leave it, BACKSPACE: none)	Pulsa una tecla (ESC: dejarla, RETR
 This mod's settings.json has no settings the game can read.	El settings.json de este mod no tiene ajustes que el juego pueda leer.
 Reloading the songs...	Recargando las canciones...
 In the Mods menu	En el menú de mods
+Characters...	Personajes...
+Who stands on the stage in songs without characters of their own (the game's songs): yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change.	Quién está en el escenario en las canciones sin personajes propios (las del juego): el tuyo y el del rival, a la vista. Auto es el BF de tu copia de Psych (si no, Hype); también las figuras del juego y todos los personajes de la copia de Psych y de los mods. Allí, F2 escribe las figuras del juego como personajes de Psych para cambiarlas.
+CHARACTERS	PERSONAJES
+LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   ENTER/ESC back	IZQUIERDA/DERECHA el tuyo o el del rival   ARRIBA/ABAJO, una letra o clic: personaje   F2 escribir las figuras   ENTER/ESC volver
+YOURS (RIGHT)	EL TUYO (DERECHA)
+OPPONENT (LEFT)	RIVAL (IZQUIERDA)
+YOURS	EL TUYO
+WRITE OUT	ESCRIBIR
+The song's own	El de la canción
+Yours:	El tuyo:
+Opponent:	Rival:
+Psych copy	Copia de Psych
+not found	no encontrado
+drawn by the game	dibujado por el juego
+Principal P's song; each song its own	Principal P en esta canción; cada canción el suyo
+Not loaded:	No cargado:
+Not written:	No escritos:
+Done	Hecho
+Drawing %s	Dibujando: %s
+F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	F2 otra vez para reemplazarlos: lo que se cambió en mods/Pulseforge Cast se reemplaza.
+Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Escritos en mods/Pulseforge Cast: las canciones dibujan ahora las figuras con esos archivos.

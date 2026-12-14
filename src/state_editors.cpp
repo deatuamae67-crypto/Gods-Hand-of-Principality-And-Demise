@@ -28,6 +28,7 @@
 
 #include "app.hpp"
 #include "basegame.hpp"
+#include "char_files.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
@@ -242,76 +243,6 @@ std::string fileName(std::string s) {
 }
 
 // ------------------------------------------------------------- characters --
-
-bool loadCharacterDef(const scene::Scene& sc, const std::string& name, psych::CharacterDef& def, std::string& path, std::string& text,
-                      std::string& err) {
-    def = psych::CharacterDef{};
-    text.clear();
-    path = sc.files.find("characters/" + name + ".json");
-    if (path.empty()) path = sc.files.find("data/characters/" + name + ".json");
-    if (!path.empty()) {
-        if (!scene::readFile(path, text)) {
-            err = "could not read " + path;
-            return false;
-        }
-        return psych::parseCharacter(text, def, err);
-    }
-    if (const char* base = basegame::characterJson(name)) {  // older engines' hard-coded characters
-        path.clear();
-        return psych::parseCharacter(base, def, err);
-    }
-    err = "characters/" + name + ".json not found";
-    return false;
-}
-
-std::string imageKeys(const psych::CharacterDef& def) {
-    std::string keys;
-    for (const std::string& im : def.images) keys += (keys.empty() ? "" : ",") + im;
-    return keys;
-}
-
-// The character as the play state builds it (Psych's Character), or nullptr
-// when its image cannot be found.
-scene::CharacterPtr buildCharacter(scene::Scene& sc, const psych::CharacterDef& def, bool isPlayer, std::string& err) {
-    const std::string keys = imageKeys(def);
-    scene::GraphicPtr g = keys.empty() ? nullptr : sc.gfx.atlas(keys);
-    if (!g) {
-        err = "image not found: " + (keys.empty() ? std::string("(none)") : keys);
-        return nullptr;
-    }
-    auto c = std::make_shared<scene::Character>();
-    c->kind = scene::Kind::Character;
-    c->def = def;
-    c->isPlayer = isPlayer;
-    c->setGraphic(g);
-    for (const psych::AnimDef& ad : def.anims) {
-        scene::Anim a;
-        a.name = ad.anim;
-        a.frames = ad.indices.empty() ? psych::framesByPrefix(g->frames, ad.prefix) : psych::framesByIndices(g->frames, ad.prefix, ad.indices);
-        if (a.frames.empty()) continue;
-        a.fps = ad.fps;
-        a.loop = ad.loop;
-        a.hasOffset = true;
-        a.offX = ad.offX;
-        a.offY = ad.offY;
-        c->addAnim(std::move(a));
-    }
-    if (def.scale != 1.0) {
-        c->setGraphicSize(std::floor(c->width * float(def.scale)), 0);
-        c->updateHitbox();
-    }
-    c->flipX = def.flipX != isPlayer;
-    c->antialiasing = def.antialiasing;
-    c->camX = def.camX;
-    c->camY = def.camY;
-    c->posX = def.posX;
-    c->posY = def.posY;
-    c->icon = def.icon;
-    c->barColor = def.barColor;
-    c->singDuration = def.singDuration;
-    if (!def.anims.empty()) c->playAnim(def.anims[0].anim, true);
-    return c;
-}
 
 // The animation names an atlas holds (frame names without their numbers).
 std::vector<std::string> atlasPrefixes(const scene::Graphic& g) {

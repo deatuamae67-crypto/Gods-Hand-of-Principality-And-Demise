@@ -4,6 +4,7 @@
 #include "app.hpp"
 #include "i18n.hpp"
 #include "app_icon.hpp"
+#include "cast_export.hpp"
 #include "check_scripts.hpp"
 #include "autochart_train.hpp"
 #include "count_charts.hpp"
@@ -216,6 +217,18 @@ std::vector<std::string> App::skinRoots() const {
     return r;
 }
 
+std::vector<std::string> App::characterRoots() const {
+    std::vector<std::string> r;
+    if (!psychFolderInUse.empty()) {
+        std::string b = psychFolderInUse;
+        if (b.back() != '/' && b.back() != '\\') b += '/';
+        for (const char* sub : {"assets/shared/", "assets/", ""})
+            if (DirectoryExists((b + sub).c_str())) r.push_back(b + sub);
+    }
+    for (const std::string& m : library.allAssetRoots()) r.push_back(m);
+    return r;
+}
+
 void App::applyPsychUi() {
     PsychUi& ui = psychUi();
     ui.unload();
@@ -418,6 +431,7 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--studio-save")) autoRun.studioSave = true;
         else if (!std::strcmp(a, "--studio-count")) autoRun.studioCount = true;
         else if (!std::strcmp(a, "--make-icon")) makeIconDir = next();
+        else if (!std::strcmp(a, "--export-cast")) exportCastDir = next();
         else if (!std::strcmp(a, "--update")) updateCli = true;  // looks for an update now, without the window
         else if (!std::strcmp(a, "--update-from")) updateApi = next();  // another server than GitHub's API (tests)
         else if (!std::strcmp(a, "--touch")) touchMode = true;
@@ -625,6 +639,15 @@ int App::run(int argc, char** argv) {
         CloseWindow();
         return ok ? 0 : 1;
     }
+    if (!exportCastDir.empty()) {  // godshand --export-cast <folder>: the figures as Psych characters (issue #115)
+        std::string report;
+        const double t0 = GetTime();
+        const bool ok = exportCast(exportCastDir, report);
+        std::printf("%s (%.1f s)\n", report.c_str(), GetTime() - t0);
+        CloseAudioDevice();
+        CloseWindow();
+        return ok ? 0 : 1;
+    }
     appicon::applyToWindow();  // the window's and the Dock's icon, in the game's own look
     library.scan(base, [](const std::string& zip, double f) {
         // Unpacking a big mod pack takes a while: keep the window alive.
@@ -677,6 +700,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "json-merge") state_ = makeJsonMerge();
     else if (autoRun.state == "note-colors") state_ = makeNoteColors();
     else if (autoRun.state == "note-skins") state_ = makeNoteSkins();
+    else if (autoRun.state == "characters") state_ = makeCharacters();
     else if (autoRun.state == "key-bindings") state_ = makeKeyBindings();
     else if (autoRun.state == "character-editor") state_ = makeCharacterEditor();
     else if (autoRun.state == "stage-editor") state_ = makeStageEditor();

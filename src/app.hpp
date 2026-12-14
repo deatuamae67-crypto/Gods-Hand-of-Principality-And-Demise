@@ -150,6 +150,7 @@ public:
     std::vector<std::string> mergeParts;
     bool trainCli = false;  // --train-autochart: AutoChart learns from every charted song (no window)
     std::string makeIconDir;      // --make-icon <folder>: the icon's pictures (tools/make_icons.py)
+    std::string exportCastDir;    // --export-cast <folder>: the game's figures as Psych characters (issue #115)
     bool updateCli = false;       // --update: look for a newer release, download and stage it, no window
     std::string updateApi;        // --update-from <url>: the API's address instead of GitHub's (tests)
     bool autoChartCli = false;    // --autochart: the --autoplay song played with an AutoChart
@@ -243,6 +244,9 @@ public:
     // Where note skins are looked for besides the Psych copy: every installed
     // mod's folders, then the game's own (assets/images/noteSkins, issue #104).
     std::vector<std::string> skinRoots() const;
+    // Where characters are looked for (Options > Characters..., the game's
+    // own songs): the Psych copy in use, then every installed mod in order.
+    std::vector<std::string> characterRoots() const;
     // During a song: the Psych interface takes what the song's own mod has
     // first (fonts, health bar, notes, ratings, sounds); {} goes back.
     void psychUiForSong(const std::vector<std::string>& modRoots);
@@ -373,6 +377,7 @@ std::unique_ptr<State> makeCredits();
 std::unique_ptr<State> makeCalibration();
 std::unique_ptr<State> makeNoteColors();  // Options: Psych's Note Colors
 std::unique_ptr<State> makeNoteSkins();   // Options: Psych's Note Skins, with the notes on show
+std::unique_ptr<State> makeCharacters();  // Options: who stands on the game's own stage (issues #107, #115)
 std::unique_ptr<State> makeKeyBindings();  // Options: the keys of 1 to 18 key charts
 std::unique_ptr<State> makePlay(const PlayRequest& req);
 std::unique_ptr<State> makeResults(const ResultData& r);

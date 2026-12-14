@@ -909,3 +909,24 @@ Press a key (ESC: leave it, BACKSPACE: none)	Appuie sur une touche (ÉCHAP : lai
 This mod's settings.json has no settings the game can read.	Le settings.json de ce mod n'a aucun paramètre que le jeu sait lire.
 Reloading the songs...	Rechargement des chansons...
 In the Mods menu	Dans le menu des mods
+Characters...	Personnages...
+Who stands on the stage in songs without characters of their own (the game's songs): yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change.	Qui se tient sur scène dans les chansons sans personnages à elles (celles du jeu) : le tien et celui de l'adversaire, en aperçu. Auto est le BF de ta copie de Psych (sinon Hype) ; aussi les figures du jeu et chaque personnage de la copie de Psych et des mods. Là, F2 écrit les figures du jeu comme personnages Psych à modifier.
+CHARACTERS	PERSONNAGES
+LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   ENTER/ESC back	GAUCHE/DROITE le tien ou celui de l'adversaire   HAUT/BAS, une lettre ou un clic : personnage   F2 écrire les figures   ENTRÉE/ÉCHAP retour
+YOURS (RIGHT)	LE TIEN (DROITE)
+OPPONENT (LEFT)	ADVERSAIRE (GAUCHE)
+YOURS	LE TIEN
+WRITE OUT	ÉCRIRE
+The song's own	Celui de la chanson
+Yours:	Le tien :
+Opponent:	Adversaire :
+Psych copy	Copie de Psych
+not found	introuvable
+drawn by the game	dessiné par le jeu
+Principal P's song; each song its own	Principal P dans cette chanson ; chaque chanson le sien
+Not loaded:	Non chargé :
+Not written:	Non écrits :
+Done	Terminé
+Drawing %s	Dessin : %s
+F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	F2 encore pour les remplacer : ce qui a été modifié dans mods/Pulseforge Cast est remplacé.
+Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Écrits dans mods/Pulseforge Cast : les chansons dessinent maintenant les figures à partir de ces fichiers.

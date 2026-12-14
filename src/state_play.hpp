@@ -233,7 +233,33 @@ private:
     void moveCameraFollow(float x, float y, const std::string& ease, double seconds);
     scene::Character* charForSide(int side);
     std::string singAnim(int side, int lane, uint8_t flags) const;
-    void loadIcons();
+    // A hold's piece on its singer: Psych starts the pose over each step (or
+    // plays the character's "-hold" pose once, Psych 1.0); JS Engine's
+    // Sustain animation: Once keeps the note's pose.
+    void holdPose(scene::Character& ch, int side, int lane, uint8_t flags);
+    // The health bar's pictures of these two (icons/icon-<name>.png), the
+    // left one's (iconP2) and the right one's (iconP1).
+    void loadIcons(scene::Character* left, scene::Character* right);
+
+    // ---- characters from files on the game's own stage (play_psych.cpp)
+    // Songs without characters of their own (the game's songs, charts with
+    // no stage or script): the characters Options > Characters... chooses
+    // (issues #107, #115) - the Psych copy's BF, a mod's, the game's own
+    // figures written out as spritesheets - stand where the figures do.
+    // [0] on the left (the opponent's place), [1] on the right; null: the
+    // figure drawn by the game.
+    scene::CharacterPtr fileChar_[2];
+    struct FileShadow {
+        Vector2 at{};
+        FloorShadow look;
+    };
+    FileShadow fileShadow_[2];  // on the floor under them, as under the figures
+    void setupFileCharacters();
+    scene::Character* fileCharOf(int side) { return fileChar_[(side == 1) == playerLeft_ ? 0 : 1].get(); }
+    void fileCharSing(int side, const GameEvent& ev);
+    void fileCharMiss(const GameEvent& ev);
+    void fileCharsBeat(int b);
+    void fileCharsUpdate(double dt);
     void updateSounds(double dt);
     void releaseAudio();
     bool shadersEnabled() override;
