@@ -201,6 +201,11 @@ private:
     static constexpr size_t kSumStep = 256;
     std::vector<Count> sums_[2][kMaxKeys];
     Count countsIn(int side, int lane, size_t from, size_t to) const;  // notes [from, to), each state
+    void addNoteTo(CountTally& t, const LaneNote& n) const {  // the notes of the file n stands for
+        if (!(n.flags & kFlagBigCount)) t.add(n.stack ? n.stack : 1);
+        else if (n.stack < bigCounts_.size()) t.addBig(bigCounts_[n.stack]);
+        else t.add(1);
+    }
     Count skipped_;
     void hitUnseen(const LaneNote& n, const Count& k) {
         if (!n.seen) skipped_ += k;

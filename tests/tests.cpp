@@ -288,6 +288,46 @@ static void testRenderedNotes() {
     }
     CHECK(same);
     CHECK(s.pendingUntil(1, 1e9).isZero() && s.pendingUntil(0, 1e9).isZero());
+    // Many notes of big counts, a dozen different ones (issue #123: each
+    // added once, times its notes): the same sums as note by note.
+    {
+        Chart b;
+        b.keys = 4;
+        Note m;
+        m.side = 1;
+        std::vector<Count> bigs;
+        for (int k = 0; k < 12; ++k) bigs.push_back(Count(1).shiftLeft(size_t(2000 + 61 * k)) + Count(uint64_t(k)));
+        Count want;
+        for (int i = 0; i < 4000; ++i) {
+            m.time = 1000 + 2.0 * i;
+            m.lane = uint16_t(i % 4);
+            m.flags = 0;
+            m.setCount32(1);
+            b.notes.push_back(m);
+            if (i % 5) b.setCount(b.notes.back(), bigs[size_t(i % 12)]);
+            want += i % 5 ? bigs[size_t(i % 12)] : Count(1);
+        }
+        b.finalize(120);
+        CHECK(b.playerNotes == want);
+        Session t;
+        t.init(b, bot);
+        CHECK(t.totalPlayerNotes == want);
+        t.update(0);
+        CHECK(t.pendingUntil(1, 1e9) == want);
+        auto bruteB = [&](double to) {
+            Count r;
+            for (int l = 0; l < 4; ++l)
+                for (const LaneNote& x : t.lane(1, l))
+                    if (x.state == kPending && x.t <= to) r += t.countOf(x);
+            return r;
+        };
+        bool sameB = true;
+        for (double at = 0; at < 9500; at += 611) {
+            t.update(at);
+            for (double ahead : {0.0, 7.0, 1500.0, 1e9}) sameB = sameB && t.pendingUntil(1, at + ahead) == bruteB(at + ahead);
+        }
+        CHECK(sameB);
+    }
     // Drawn once (seen), a note is not skipped; the multiplier counts in it.
     s.init(c, bot);
     for (LaneNote& x : s.laneMut(1, 0)) x.seen = x.t < 2000;
@@ -1028,6 +1068,26 @@ static void testCounts() {
     CountTable table;
     const uint32_t i0 = table.intern(big), i1 = table.intern(mx), i2 = table.intern(Count(1).shiftLeft(5000));
     CHECK(i0 == 0 && i1 == 1 && i2 == 0 && table.size() == 2 && table[1] == mx);
+    // Counts added up many at a time (issue #123): the same as one by one,
+    // past a machine word of small ones and past the big ones kept apart.
+    {
+        std::vector<Count> bigs;
+        for (int k = 0; k < 12; ++k) bigs.push_back(Count(1).shiftLeft(size_t(3000 + 97 * k)) + Count(uint64_t(k)));
+        CountTally tally;
+        Count direct;
+        for (int i = 0; i < 5000; ++i) {
+            const Count& b = bigs[size_t((i * 7) % 12)];
+            tally.addBig(b);
+            direct += b;
+            const uint64_t small = i % 3 ? UINT64_MAX / 3 : uint64_t(i);
+            tally.add(small);
+            direct += Count(small);
+        }
+        CHECK(tally.total() == direct);
+        Count onTop(5);
+        tally.addTo(onTop);
+        CHECK(onTop == direct + Count(5));
+    }
     // A score below zero.
     ScoreCount sc;
     sc.add(5);

@@ -1553,6 +1553,10 @@ void testOldChartsPastGhx() {
             if (e.songKey == key) return &e;
         return nullptr;
     };
+    // What was found is kept in the chart cache's folder for the next run
+    // (issue #123: every old chart read again at each start took seconds).
+    const std::string cacheWas = chartCacheDir();
+    setChartCacheDir(str(base / "cache"));
     for (int pass = 0; pass < 2; ++pass) {  // read again: the same (remembered while the game runs)
         SongScan s;
         scanModsDir(str(base / "mods"), s);
@@ -1575,6 +1579,18 @@ void testOldChartsPastGhx() {
             SCHECK(loadChartFile(made->chartPaths[0], "Normal", n, err) && n.title == "Made" && !n.compressedSpam);
         }
     }
+    {
+        std::ifstream in(base / "cache" / "old-charts.txt", std::ios::binary);
+        std::string line, spamLine;
+        int lines = 0;
+        while (std::getline(in, line)) {
+            ++lines;
+            if (endsWithI(line, "spam-GHN.ghn")) spamLine = line;
+        }
+        SCHECK(lines >= 2 && spamLine.find("\t1\t") != std::string::npos &&
+               spamLine.substr(0, spamLine.find('\t')) == std::to_string(fs::file_size(spamOld)));
+    }
+    setChartCacheDir(cacheWas);
     // The old chart made again within the billion (newer than the .ghx): made a
     // .ghx again, every note listed.
     {

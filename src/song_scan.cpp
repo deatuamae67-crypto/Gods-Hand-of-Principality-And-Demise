@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -193,25 +194,72 @@ bool legacyOwnName(const std::string& lowerName) {
 }
 
 // Whether an old chart counts more notes than a .ghx lists (issue #118), as
-// found for the file as it is (its size and time) while the game runs: -1
-// not known yet.
+// found for the file as it is (its size and time): -1 not known yet. Kept
+// between runs in the chart cache's folder (issue #123: reading every old
+// chart again took seconds at each start, 3.3 s for the "charts made in
+// sniff" pack), a line a chart: size, time, 0 or 1, path.
 struct PastGhxSeen {
     uint64_t size = 0;
-    fs::file_time_type time;
+    int64_t time = 0;
     bool past = false;
 };
 std::mutex g_pastGhxMtx;
 std::unordered_map<std::string, PastGhxSeen> g_pastGhx;
+std::string g_pastGhxFrom;  // the cache folder read into g_pastGhx
+constexpr const char* kPastGhxFile = "old-charts.txt";
+
+int64_t timeKey(fs::file_time_type t) { return int64_t(t.time_since_epoch().count()); }
+
+void loadPastGhxLocked() {
+    const std::string dir = chartCacheDir();
+    if (dir.empty() || dir == g_pastGhxFrom) return;
+    g_pastGhxFrom = dir;
+    std::ifstream in(toPath(dir + kPastGhxFile), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        char* p = line.data();
+        char* e = nullptr;
+        PastGhxSeen v;
+        v.size = std::strtoull(p, &e, 10);
+        if (e == p || *e != '\t') continue;
+        p = e + 1;
+        v.time = std::strtoll(p, &e, 10);
+        if (e == p || *e != '\t' || (e[1] != '0' && e[1] != '1') || e[2] != '\t') continue;
+        v.past = e[1] == '1';
+        g_pastGhx.emplace(std::string(e + 3), v);  // one found while running stays
+    }
+}
+
+void savePastGhxLocked() {
+    const std::string dir = chartCacheDir();
+    if (dir.empty()) return;
+    std::error_code ec;
+    fs::create_directories(toPath(dir), ec);
+    const std::string file = dir + kPastGhxFile, tmp = file + ".tmp";
+    {
+        std::ofstream out(toPath(tmp), std::ios::binary | std::ios::trunc);
+        for (const auto& [path, v] : g_pastGhx)
+            if (path.find('\n') == std::string::npos) out << v.size << '\t' << v.time << '\t' << (v.past ? 1 : 0) << '\t' << path << '\n';
+        if (!out) return;
+    }
+    fs::rename(toPath(tmp), toPath(file), ec);
+}
 
 int pastGhxKnown(const std::string& key, uint64_t size, fs::file_time_type time) {
     std::lock_guard<std::mutex> lk(g_pastGhxMtx);
+    loadPastGhxLocked();
     const auto it = g_pastGhx.find(key);
-    return it != g_pastGhx.end() && it->second.size == size && it->second.time == time ? int(it->second.past) : -1;
+    return it != g_pastGhx.end() && it->second.size == size && it->second.time == timeKey(time) ? int(it->second.past) : -1;
 }
 
 void rememberPastGhx(const std::string& key, uint64_t size, fs::file_time_type time, bool past) {
     std::lock_guard<std::mutex> lk(g_pastGhxMtx);
-    g_pastGhx[key] = {size, time, past};
+    loadPastGhxLocked();
+    PastGhxSeen& v = g_pastGhx[key];
+    const PastGhxSeen now{size, timeKey(time), past};
+    if (v.size == now.size && v.time == now.time && v.past == now.past) return;
+    v = now;
+    savePastGhxLocked();
 }
 
 // An old chart this big is not read again to check the .ghx made of it

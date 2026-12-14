@@ -911,12 +911,25 @@ struct Entry {
 // chart: every copy as a note when they are few; else those falling in the
 // same millisecond of a lane become one note counting for all of them.
 bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e, size_t& foldedAt, std::string& err) {
-    auto addNote = [&](const Note& n, double timeMs, const Count& count) {
+    // A count's place in the chart (in the note, or its index in bigCounts),
+    // found once for the copies that share it: a max-notes chart's 356,004
+    // cells are copies of four notes, each counting 8 KB (issue #123).
+    struct Place {
+        bool big = false;
+        uint32_t v = 1;
+    };
+    auto placeOf = [&](const Count& c) {
+        Place p;
+        if (c.fits64() && c.w[0] <= kMaxStack) p.v = uint32_t(c.w[0] ? c.w[0] : 1);
+        else p = {true, out.bigCounts.intern(c)};
+        return p;
+    };
+    auto addNote = [&](const Note& n, double timeMs, const Place& p) {
         Note x = n;
         x.time = timeMs;
-        x.flags = uint8_t(x.flags & ~kFlagBigCount);
+        x.flags = uint8_t(p.big ? (x.flags | kFlagBigCount) : (x.flags & ~kFlagBigCount));
+        x.setCount32(p.v);
         out.notes.push_back(x);
-        out.setCount(out.notes.back(), count);
     };
     auto countOf = [&](const Note& n) {
         if (!(n.flags & kFlagBigCount)) return Count(n.count32());
@@ -931,9 +944,10 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         const Count k = countOf(n);
         if (few || e.shift == 0) {
             if (e.shift == 0) {
-                addNote(n, double(t0) / 1e6, k.times(e.copies));
+                addNote(n, double(t0) / 1e6, placeOf(k.times(e.copies)));
             } else {
-                for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, k);
+                const Place p = placeOf(k);
+                for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, p);
                 foldIfLarge(out, foldedAt);
             }
             continue;
@@ -951,12 +965,18 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         }
         // In the order of time: j counted from the earliest copy.
         const int64_t base = e.shift > 0 ? t0 : last;
+        uint64_t lastTimes = 0;  // the copies a millisecond holds: mostly the same each time
+        Place lastPlace;
         for (int64_t b = b0; b <= b1; ++b) {
             const int64_t from = b * kNsPerMs - base, to = (b + 1) * kNsPerMs - base;  // relative to the earliest copy
             const int64_t j0 = std::max<int64_t>(0, from <= 0 ? 0 : (from + step - 1) / step);
             const int64_t j1 = std::min<int64_t>(int64_t(e.copies), to <= 0 ? 0 : (to + step - 1) / step);
             if (j1 <= j0) continue;
-            addNote(n, double(base + j0 * step) / 1e6, k.times(uint64_t(j1 - j0)));
+            if (uint64_t(j1 - j0) != lastTimes) {
+                lastTimes = uint64_t(j1 - j0);
+                lastPlace = placeOf(k.times(lastTimes));
+            }
+            addNote(n, double(base + j0 * step) / 1e6, lastPlace);
         }
         foldIfLarge(out, foldedAt);
     }

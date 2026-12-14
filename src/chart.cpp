@@ -212,10 +212,16 @@ void Chart::finalize(double baseBpm) {
 
     lengthMs = 0;
     playerNotes = opponentNotes = Count();
+    CountTally sides[2];  // each big count once, times its notes (issue #123)
     for (const Note& n : notes) {
         lengthMs = std::max(lengthMs, n.time + std::max(0.0, double(n.length)));
-        addCountOf(n, n.side ? playerNotes : opponentNotes);
+        CountTally& t = sides[n.side ? 1 : 0];
+        if (!(n.flags & kFlagBigCount)) t.add(n.count32() ? n.count32() : 1);
+        else if (n.count32() < bigCounts.size()) t.addBig(bigCounts[n.count32()]);
+        else t.add(1);
     }
+    sides[0].addTo(opponentNotes);
+    sides[1].addTo(playerNotes);
 
     std::stable_sort(focus.begin(), focus.end(), [](const FocusPoint& a, const FocusPoint& b) { return a.timeMs < b.timeMs; });
     if (focus.empty() && !notes.empty()) {

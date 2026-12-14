@@ -118,6 +118,51 @@ private:
     std::unordered_multimap<uint64_t, uint32_t> index_;  // hash -> index
 };
 
+// Many counts added up (issue #123): the small ones in a machine word, and
+// each big one (a count of a table, by where it is) once, times how many
+// came - adding a count of thousands of words note by note costs that many
+// words a note, 2^65,536 - 1 a millisecond on four lanes a whole frame. A few
+// different big ones are kept apart; past that they are added as they come.
+class CountTally {
+public:
+    void add(uint64_t n) {
+        if (small_ > UINT64_MAX - n) {
+            spill_ += Count(small_);
+            small_ = 0;
+        }
+        small_ += n;
+    }
+    void addBig(const Count& c) {
+        for (int i = 0; i < kept_; ++i)
+            if (bigs_[size_t(i)].c == &c) {
+                ++bigs_[size_t(i)].times;
+                return;
+            }
+        if (kept_ < int(bigs_.size())) bigs_[size_t(kept_++)] = {&c, 1};
+        else spill_ += c;
+    }
+    void addTo(Count& out) const {  // out += all of them
+        if (small_) out += Count(small_);
+        if (!spill_.isZero()) out += spill_;
+        for (int i = 0; i < kept_; ++i) out.addTimes(*bigs_[size_t(i)].c, bigs_[size_t(i)].times);
+    }
+    Count total() const {
+        Count t;
+        addTo(t);
+        return t;
+    }
+
+private:
+    struct Big {
+        const Count* c = nullptr;
+        uint64_t times = 0;
+    };
+    uint64_t small_ = 0;
+    Count spill_;
+    std::array<Big, 8> bigs_{};
+    int kept_ = 0;
+};
+
 // A score: it goes up with hits and down with misses (Psych takes 10 a miss),
 // so it can be below zero. Exact at any size, as counts are.
 struct ScoreCount {

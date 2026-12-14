@@ -35,6 +35,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     bgHolds_.clear();
     totalPlayerNotes = totalOpponentNotes = Count();
     bigCounts_ = chart.bigCounts.values();  // the notes' indexes into it stay as they are
+    CountTally totals[2];  // each big count once, times its notes (issue #123)
     for (size_t i = 0; i < chart.notes.size(); ++i) {
         const Note& n = chart.notes[i];
         if (n.lane >= keys_) continue;
@@ -48,8 +49,15 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
         ln.stack = (n.flags & kFlagBigCount) ? n.count32() : std::max<uint32_t>(1, n.count32());
         lanes_[n.side][n.lane].push_back(ln);
         maxSus_[n.side][n.lane] = std::max(maxSus_[n.side][n.lane], double(n.length));
-        if (n.kind == kNormal) chart.addCountOf(n, n.side == 1 ? totalPlayerNotes : totalOpponentNotes);
+        if (n.kind == kNormal) {
+            CountTally& t = totals[n.side == 1 ? 1 : 0];
+            if (!(n.flags & kFlagBigCount)) t.add(n.count32() ? n.count32() : 1);
+            else if (n.count32() < bigCounts_.size()) t.addBig(bigCounts_[n.count32()]);
+            else t.add(1);
+        }
     }
+    totals[0].addTo(totalOpponentNotes);
+    totals[1].addTo(totalPlayerNotes);
     // The lanes' running counts every kSumStep notes, for pendingUntil.
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < keys_; ++l) {
@@ -444,14 +452,9 @@ Count Session::countsIn(int side, int lane, size_t from, size_t to) const {
     const std::vector<LaneNote>& v = lanes_[side][lane];
     const std::vector<Count>& sums = sums_[side][lane];
     Count out;
-    uint64_t small = 0;  // the notes of no big count (a few thousand at most, of 2^32 each)
+    CountTally tally;  // each big count once, times its notes (issue #123)
     auto add = [&](size_t a, size_t b) {
-        for (size_t i = a; i < b; ++i) {
-            const LaneNote& n = v[i];
-            if (!(n.flags & kFlagBigCount)) small += n.stack ? n.stack : 1;
-            else if (n.stack < bigCounts_.size()) out += bigCounts_[n.stack];
-            else ++small;
-        }
+        for (size_t i = a; i < b; ++i) addNoteTo(tally, v[i]);
     };
     // The whole steps in between from the running counts, the notes around them one by one.
     const size_t b0 = (from + kSumStep - 1) / kSumStep, b1 = to / kSumStep;
@@ -463,19 +466,15 @@ Count Session::countsIn(int side, int lane, size_t from, size_t to) const {
     } else {
         add(from, to);
     }
-    if (small) out += Count(small);
+    tally.addTo(out);
     return out;
 }
 
 Count Session::pendingUntil(int side, double toMs) const {
     side &= 1;
     Count total;
-    uint64_t small = 0;
-    auto addNote = [&](const LaneNote& n) {
-        if (!(n.flags & kFlagBigCount)) small += n.stack ? n.stack : 1;
-        else if (n.stack < bigCounts_.size()) total += bigCounts_[n.stack];
-        else ++small;
-    };
+    CountTally tally;  // each big count once, times its notes (issue #123)
+    auto addNote = [&](const LaneNote& n) { addNoteTo(tally, n); };
     // A key plays notes in its hit window, past a note still unplayed: those
     // one by one; after them every note waits for its turn.
     const double played = lastMs_ + cfg_.windows[kSinful] * cfg_.rate + 100.0;
@@ -493,7 +492,7 @@ Count Session::pendingUntil(int side, double toMs) const {
     }
     for (const BgHold& b : bgHolds_)
         if (b.side == side) addNote(lanes_[b.side][b.lane][b.idx]);
-    if (small) total += Count(small);
+    tally.addTo(total);
     return mult_[side] == 1 ? total : total.times(uint64_t(mult_[side]));
 }
 
