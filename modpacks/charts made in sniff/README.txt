@@ -2,10 +2,13 @@ charts made in sniff
 ====================
 
 Charts made with the game for issue #36 (then God's Hand, now Pulseforge
-Rewrite), in the formats it keeps since issue #114:
+Rewrite). Each song has one difficulty per chart format:
 
+  GHN   .ghn  the game's old count chart (version 3, as 2.5.0 to 2.7.0
+              wrote it): every note of the song, with its holds - FLP
+              accurate
   GHX   .ghx  Pulseforge Rewrite's own chart: every note a record of its own,
-              a billion notes at most
+              a billion notes at most - so each run of the song once
   FNC1  .bin  the iutk engine's chart: counted cells, counts up to 2^64 - 1,
               no holds (the FL Studio songs only)
 
@@ -14,18 +17,21 @@ song - in the FL Studio projects, each note a pattern clip plays; in the
 max-notes charts, each note placed. The songs count far more notes than a
 .ghx lists (trillions and more), so:
 
-- GHX lists each run of the chart once: the notes on one lane less than
-  1 ms apart, which the game plays as one note, are one note here, as WR
-  mode and Note multipliers OFF play them. Its totals are the run counts
-  given below, not the songs' notes.
-- FNC1 keeps the songs' totals: each cell a note worth all the notes of its
-  time and lane (compressed spam), so WR mode plays GHX and not FNC1.
+- GHN keeps every one of them: each run (the notes on one lane less than
+  1 ms apart, which the game plays as one note) with all of its notes and
+  its length, adding up to the totals given below, as 2.7.0 played them.
+  Issue #114 retired the game's old formats (it no longer writes them, and
+  makes a .ghx of one it finds), but no .ghx can list these, so the game
+  plays them as they are (issue #118). A note of the file stands for many,
+  so they are compressed spam: WR mode and Note multipliers OFF count each
+  run once, as GHX does.
+- GHX lists each run once, as WR mode and Note multipliers OFF play them:
+  its totals are the run counts given below, not the songs' notes.
+- FNC1 keeps the songs' totals without the holds: each cell a note worth
+  all the notes of its time and lane (compressed spam).
 
-Until 2.7.0 the pack had GHN, GHC and GHB difficulties (the game's old
-.ghn, .ghc and .ghb), which kept every run with its length. Issue #114
-retired those formats: their runs are compressed spam too. The GHX charts
-are made from them, and play as the GHC ones did (a hold shorter than a
-step is a tap, as in every JSON chart and in Psych Engine).
+Until 2.7.0 the pack also had GHC and GHB difficulties (the old .ghc and
+.ghb): the same chart as GHN.
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
@@ -151,19 +157,22 @@ Max-notes charts, 4 keys, the player's side alone, with each song's
 instrumental and video: a note every millisecond on each of the 4 lanes,
 over the song's part.
 
-Until 2.7.0 each of these millisecond notes was a run, all of them adding
-up to 2^65,536 - 1 notes (a number of 19,729 digits), which only the old
-.ghn, .ghc and .ghb could keep. No format the game writes now holds that
-many: a .ghx lists every note (a billion at most), FNC1 (.bin) keeps
-64-bit counts, .raid stacks 65,535 notes an event and .thr numbers its
-notes in 64-bit floating point (2^53 at most). So the GHX charts list each
-run once:
+In the GHN charts each of these millisecond notes is a run, all of them
+adding up to 2^65,536 - 1 notes each (a number of 19,729 digits: 2.0035...
+x 10^19728), each run an equal share of the total, the first with what is
+left over as well, so that they add up exactly. No format the game writes
+now holds that many: a .ghx lists every note (a billion at most), FNC1
+(.bin) keeps 64-bit counts, .raid stacks 65,535 notes an event and .thr
+numbers its notes in 64-bit floating point (2^53 at most). So the GHX
+charts list each run once:
 
-  Andromeda Galaxy       356,004 notes   5,451 bytes
-  Hopeless (Pixelified)  312,004 notes   4,827 bytes
+  Andromeda Galaxy       356,004 notes   5,451 bytes (GHN: 12,613)
+  Hopeless (Pixelified)  312,004 notes   4,827 bytes (GHN: 17,076)
 
 Their tempo, 120 BPM, only places the beat lines.
 
-Made with (the same bytes as the 2.7.0 charts' runs, each once):
+Made with:
+  godshand --max-notes andromeda-galaxy-GHN.ghn 36000 125000 120 "Andromeda Galaxy"   (2.7.0)
+  godshand --max-notes hopeless-pixelified-GHN.ghn 142000 220000 120 "Hopeless (Pixelified)"   (2.7.0)
   godshand --max-notes andromeda-galaxy-GHX.ghx 36000 125000 120 "Andromeda Galaxy" --notes 356004
   godshand --max-notes hopeless-pixelified-GHX.ghx 142000 220000 120 "Hopeless (Pixelified)" --notes 312004

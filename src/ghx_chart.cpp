@@ -936,16 +936,17 @@ bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& e
     }
     const json::Value* song = d.get(d.root(), "song");
     GhxWriteStats st;
-    if (!writeGhxPsych(path, d, *song, false, sn, err, st, countEachOnce)) return false;
-    if (stats) *stats = st;
-    return true;
+    const bool ok = writeGhxPsych(path, d, *song, false, sn, err, st, countEachOnce);
+    if (stats) *stats = st;  // refused, what the chart counts
+    return ok;
 }
 
 bool isLegacyOwnChart(const std::string& path) {
     return isBinaryChart(path) || isBigitChart(path) || countChartKind(path) == CountChartKind::Ghn;
 }
 
-bool convertLegacyToGhx(const std::string& path, std::string& ghxPath, std::string& err, GhxWriteStats* stats) {
+bool convertLegacyToGhx(const std::string& path, std::string& ghxPath, std::string& err, GhxWriteStats* stats,
+                        bool countEachOnce) {
     const fs::path p = u8path(path);
     const std::u8string stem = p.stem().u8string();
     const fs::path out = p.parent_path() / fs::path(stem + u8".ghx");
@@ -956,12 +957,12 @@ bool convertLegacyToGhx(const std::string& path, std::string& ghxPath, std::stri
         StreamedNotes sn;
         if (!(isBinaryChart(path) ? readBinaryChart(path, skeleton, sn, err) : readBigitChart(path, skeleton, sn, err)))
             return false;
-        return writeGhx(ghxPath, skeleton, sn, err, stats, true);
+        return writeGhx(ghxPath, skeleton, sn, err, stats, countEachOnce);
     }
     if (countChartKind(path) == CountChartKind::Ghn) {
         Chart c;
         if (!loadCountChart(path, c, err)) return false;
-        return writeChartAsGhx(ghxPath, c, err, stats, true);
+        return writeChartAsGhx(ghxPath, c, err, stats, countEachOnce);
     }
     err = "not one of God's Hand's old charts";
     return false;

@@ -64,13 +64,15 @@ bool writeGhx(const std::string& path, const std::string& skeleton, const Stream
 bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats = nullptr,
                      bool countEachOnce = false);
 
-// God's Hand's old own formats (issue #114: no longer played or written):
+// God's Hand's old own formats (issue #114: no longer written; played as
+// they are only when a .ghx cannot list every note of them, issue #118):
 // .ghc, .ghb, .ghn and AutoChart's .ghac, by what the file holds.
 bool isLegacyOwnChart(const std::string& path);
-// One of them as <the same name>.ghx (an AutoChart chart keeps its mark). A
-// count past what a .ghx lists counts each note once (GhxWriteStats).
-// ghxPath: where it went.
+// One of them as <the same name>.ghx (an AutoChart chart keeps its mark).
+// Every note listed: a chart counting more than a .ghx lists is refused
+// (stats->total says how many it counts), unless countEachOnce writes each
+// of its notes once (GhxWriteStats::countedOnce). ghxPath: where it goes.
 bool convertLegacyToGhx(const std::string& path, std::string& ghxPath, std::string& err,
-                        GhxWriteStats* stats = nullptr);
+                        GhxWriteStats* stats = nullptr, bool countEachOnce = false);
 
 }  // namespace gh

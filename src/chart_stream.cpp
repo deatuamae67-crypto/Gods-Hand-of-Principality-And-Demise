@@ -1473,6 +1473,22 @@ std::string chartCacheDir() {
     return g_cacheDir;
 }
 
+namespace {
+
+// An old chart of the game's (.ghc, .ghb, .ghn, .ghac) counting more notes
+// than a .ghx lists (issue #118): played as it is, its counts and holds as
+// 2.7.0 played them - but each of its notes stands for more than itself, as
+// no .ghx can list them: compressed spam (WR mode and Note multipliers OFF
+// count each once, as GHX would have it). One within a .ghx's billion plays
+// as the .ghx made of it, every note counted.
+bool pastGhx(Chart& c) {
+    const Count total = c.playerNotes + c.opponentNotes;
+    if (total > Count(kGhxMaxNotes) && total > Count(uint64_t(c.notes.size()))) c.compressedSpam = true;
+    return true;
+}
+
+}  // namespace
+
 bool loadChartFile(const std::string& path, const std::string& difficulty, Chart& out, std::string& err,
                    std::string_view vsliceMetadata, size_t streamThreshold, bool extraKeys) {
     std::string flpFile;
@@ -1497,17 +1513,17 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
         out.autoCharted = autoChart;
         return true;
     }
-    if (isBinaryChart(path)) {  // God's Hand's own binary chart (.ghc)
+    if (isBinaryChart(path)) {  // God's Hand's old binary chart (.ghc)
         std::string skeleton;
         StreamedNotes sn;
         if (!readBinaryChart(path, skeleton, sn, err)) return false;
-        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys) && pastGhx(out);
     }
-    if (isBigitChart(path)) {  // its bigit chart (.ghb): the notes as one big number
+    if (isBigitChart(path)) {  // its old bigit chart (.ghb): the notes as one big number
         std::string skeleton;
         StreamedNotes sn;
         if (!readBigitChart(path, skeleton, sn, err)) return false;
-        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys) && pastGhx(out);
     }
     if (isCountChart(path)) {  // a chart of counts: the iutk engine's, R-Slice's, God's Hand's
         if (!loadCountChart(path, out, err)) return false;
@@ -1520,7 +1536,7 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
             out.sideKeys[0] = out.sideKeys[1] = 0;
             out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);
         }
-        return true;
+        return countChartKind(path) != CountChartKind::Ghn || pastGhx(out);  // an old .ghn or .ghac
     }
     const uint64_t size = fileSize(path);
     if (size == 0 && !fileExistsAt(path)) { err = "cannot read " + path; return false; }
