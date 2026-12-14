@@ -2804,6 +2804,16 @@ void PlayState::drawHud() {
     const float scoreX = gfx::W * 0.5f + scoreMoved.x;
     float scoreExtraY = 0;  // the score line's lines past its first
     float liftY = 0;        // how far the score and the counter go up so their last line stays on screen
+    float blockTop = 0, blockBottom = 0;  // where the score line and the note counter are drawn (none: equal)
+    auto inBlock = [&](float top, float bottom) {
+        if (blockBottom <= blockTop) {
+            blockTop = top;
+            blockBottom = bottom;
+        } else {
+            blockTop = std::min(blockTop, top);
+            blockBottom = std::max(blockBottom, bottom);
+        }
+    };
     // The note counter (Options, Note counter): notes hit so far out of the
     // chart's total, for your side, or both sides added up the way H-Slice
     // shows them ("opponent + yours = both"); it follows the score line.
@@ -2862,6 +2872,7 @@ void PlayState::drawHud() {
             liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
             const float top = scoreTop - liftY;
             const float mid = top + lh * 0.5f * float(lines.size() + 1) + 2;
+            inBlock(top, top + lh * float(lines.size()));
             const bool straight = !so || so->angle == 0.0f;  // lines off the screen are left out then
             turned({scoreX, mid}, so ? so->angle : 0.0f, sx, sy, [&] {
                 for (size_t i = 0; i < lines.size(); ++i)
@@ -2877,6 +2888,7 @@ void PlayState::drawHud() {
             const float bottom = std::max(y0 + lh * float(lines.size()), y0 + 24 + scoreExtraY + counterLh * float(counterLines.size()));
             liftY = std::max(0.0f, bottom - (gfx::H - 4.0f));
             const bool straight = !so || so->angle == 0.0f;
+            inBlock(y0 - liftY, y0 - liftY + lh * float(lines.size()));
             turned({scoreX, scoreTop + 12 - liftY}, so ? so->angle : 0.0f, 1, 1, [&] {
                 for (size_t i = 0; i < lines.size(); ++i)
                     if (!straight || offScreenLine(y0 - liftY + lh * float(i), lh) == 0)
@@ -2887,6 +2899,7 @@ void PlayState::drawHud() {
     for (size_t i = 0; i < counterLines.size(); ++i) {
         const float y = (psychText ? scoreTop + 22 : home.y + 5 + 60 + scoreMoved.y) + scoreExtraY - liftY + counterLh * float(i);
         if (offScreenLine(y, counterLh) != 0) continue;
+        inBlock(y, y + counterLh);
         if (psychText)
             ui.text(counterLines[i], scoreX, y, counterSize, fade(WHITE, scoreAlpha), 0, 1.0f);
         else
@@ -2904,7 +2917,13 @@ void PlayState::drawHud() {
                                      ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
                                      : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
                                            fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
-        const float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
+        float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
+        // Never over the score line or the note counter (issue #119: in
+        // downscroll the counter is where this line goes): under them in
+        // downscroll, over them otherwise.
+        const float th = psychText ? ui.lineHeight(32) : 30.0f;
+        if (blockBottom > blockTop && y < blockBottom + 2.0f && y + th > blockTop - 2.0f)
+            y = s.downscroll ? blockBottom + 4.0f : blockTop - th - 4.0f;
         if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, alpha), 0, 1.25f);
         else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, alpha), Align::Center, 2.0f);
     }
