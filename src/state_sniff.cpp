@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -68,10 +69,12 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 // OFF, PLAYER, OPPONENT, SNIFF KEYS
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
-// SAVE's formats: Psych's JSON (what SNIFF makes) or the game's .ghx (.ghc
-// past a billion notes, issue #120).
-const char* kFormatNames[2] = {"JSON", ".ghx"};
-const char* kSaveExts[2] = {".json", kGhxExt};
+// SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
+// note listed, past a billion too: issue #124) or its old .ghc (each stack
+// one note with its count, issue #122).
+constexpr int kSaveFormats = 3;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -215,7 +218,7 @@ public:
             again = k.sources;
             tempo_ = k.tempo;
             layout_ = k.layout;
-            format_ = k.format == 1 ? 1 : 0;
+            format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -300,7 +303,7 @@ public:
         if (in.pressed(KEY_E)) edit();
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % 2;
+        if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -1024,7 +1027,7 @@ private:
         // the disk cannot hold it, the chart is saved as .ghc (issue #120),
         // each stack with every note it counts. Listing trillions takes
         // minutes: a thread writes them, the screen showing how far (ESC stops it).
-        if (format_ != 0 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
+        if (format_ == 1 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
             saveProgress_ = std::make_unique<GhxProgress>();
             saveDone_ = false;
             saver_ = std::thread([this, path] {
@@ -1040,7 +1043,9 @@ private:
         }
         GhxWriteStats st;
         std::string saved = path;
-        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : writeChartAsOwn(path, chart_, saved, err, &st);
+        const bool ok = format_ == 0   ? writeSniffJson(path, chart_, err)
+                        : format_ == 2 ? writeChartAsOwnGhc(path, chart_, err, &st)
+                                       : writeChartAsOwn(path, chart_, saved, err, &st);
         return afterSave(ok, path, saved, err, st);
     }
     // The rest of a save, its file written (or not).
@@ -1052,14 +1057,21 @@ private:
             return false;
         }
         // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
-        if (st.asGhc && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
+        if (st.asGhc && endsWithI(path, kGhxExt) && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         savedSong_.clear();
         savedLabel_.clear();
+        // A .ghc of a billion notes or fewer is listed as the .ghx the song
+        // list makes of it (issue #114).
+        const std::string madeGhx =
+            endsWithI(saved, kBinaryChartExt) ? saved.substr(0, saved.size() - std::strlen(kBinaryChartExt)) + kGhxExt : std::string();
+        auto isSaved = [&](const std::string& p) {
+            return fs::equivalent(pathOf(p), pathOf(saved), ec) || (!madeGhx.empty() && fs::equivalent(pathOf(p), pathOf(madeGhx), ec));
+        };
         for (const SongEntry& e : a.library.songs())
             for (size_t i = 0; i < e.chartPaths.size() && i < e.diffs.size(); ++i)
-                if (!e.chartPaths[i].empty() && fs::equivalent(pathOf(e.chartPaths[i]), pathOf(saved), ec)) {
+                if (!e.chartPaths[i].empty() && isSaved(e.chartPaths[i])) {
                     savedSong_ = e.id;
                     savedLabel_ = e.diffs[i];
                 }
@@ -1074,7 +1086,7 @@ private:
         const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
-        if (st.asGhc) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
+        if (st.asGhc && format_ == 1) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
         else if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
@@ -1557,7 +1569,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % 2; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % kSaveFormats; });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;

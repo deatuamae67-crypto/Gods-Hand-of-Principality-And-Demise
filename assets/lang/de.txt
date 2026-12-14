@@ -635,7 +635,7 @@ UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	HOCH/RUNTER wählen   LI
 No song in this mod to chart: choose one in Freeplay and press 7 there	Kein Song in diesem Mod zum Charten: wähle einen in Freeplay und drücke dort 7
 mods/ (no mod)	mods/ (kein Mod)
 Chart converter   mod: 	Chart-Konverter   Mod: 
-Reads .json, .ghx, .thr, .bin and .raid: the newest of the chart's files.	Liest .json, .ghx, .thr, .bin und .raid: die neueste Datei des Charts.
+Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.	Liest .json, .ghx, .thr, .bin, .raid, .ghc, .ghn und .ghb: die neueste Datei des Charts.
 No charts in this mod.	Keine Charts in diesem Mod.
 Converting...   ESC stop	Konvertiere...   ESC stoppen
 UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   ESC zurück
@@ -686,9 +686,10 @@ ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB mod
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
 Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den .ghx und JSON nicht aufnehmen): 
 A JSON writes each of its 	Ein JSON schreibt jede seiner 
- notes out as text: Save as .ghx (Song tab), which holds a billion (past that, it saves as .ghc)	 Noten als Text: als .ghx speichern (Reiter Song), das eine Milliarde aufnimmt (darüber wird als .ghc gespeichert)
+ notes out as text: Save as .ghx (Song tab), which lists any number of them	 Noten als Text: als .ghx speichern (Reiter Song), das beliebig viele auflistet
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format
-Past a billion notes: it saves as .ghc, which keeps every note counted	Über eine Milliarde Noten: wird als .ghc gespeichert, das jede Note mitzählt
+Past a billion notes: it saves as .ghc, as it was found (Save as .ghx lists every note: gigabytes)	Über eine Milliarde Noten: wird als .ghc gespeichert, wie es gefunden wurde (als .ghx speichern listet jede Note: Gigabytes)
+Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)	Über eine Milliarde Noten: wird als .ghx gespeichert, jede gelistet (als .ghc ab 2^64)
 The notes were saved, but not the events: events.json could not be written: 	Die Noten wurden gespeichert, die Events nicht: events.json konnte nicht geschrieben werden: 
 Strum light up style	Aufleuchten der Strums
 How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.	Wie die Empfänger aufleuchten, wenn der Gegner oder der Bot eine Note trifft, wie JS Engines Strum Light Up Style. Nach BPM: für eineinviertel Schritte des Songtempos, wie in Psych (ein schneller Song zeigt nur den Anfang der Animation). Ganze Animation: die ganze Treffer-Animation läuft, egal wie schnell der Song ist.
@@ -768,8 +769,10 @@ Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shif
 testing and ideas (Android)	Tests und Ideen (Android)
 Writes each chart as 	Schreibt jeden Chart als 
 The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc).	Das eigene Chart des Spiels: jede Note ein Eintrag, beliebig viele (mehr als die Festplatte aufgelistet fasst: als .ghc gespeichert).
+The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele, klein bei jeder Anzahl (Issue #122).
 Psych's JSON: every engine reads it.	Psychs JSON: jede Engine liest es.
 The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc).	Das eigene Chart des Spiels: ohne JSON, jede Note aufgelistet (mehr als die Festplatte fasst: als .ghc gespeichert).
+The game's old chart: each stack one note with its count, any number of them (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele (Issue #122).
 The threadripper engine's chart.	Der Chart der threadripper-Engine.
 The iutk engine's chart (FNC1).	Der Chart der iutk-Engine (FNC1).
 READ FROM	GELESEN AUS

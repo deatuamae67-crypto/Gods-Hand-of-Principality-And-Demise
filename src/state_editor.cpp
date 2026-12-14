@@ -69,12 +69,13 @@ const std::string kNoType;
 
 // The Song tab's "Save as" (issue #22): Psych's JSON, the game's .ghx (issue
 // #114: every note a record of its own), both (the .ghx beside the JSON, which
-// the game plays), or "Compressed JSON" - JS Engine's "Save Compressed": the
+// the game plays), "Compressed JSON" - JS Engine's "Save Compressed": the
 // same JSON with no spaces or line breaks (Json.stringify without indent),
-// any engine reads it.
-enum SaveFormat { kSaveJson = 0, kSaveGhx = 1, kSaveBoth = 2, kSaveJsonCompressed = 3 };
+// any engine reads it - or the game's old .ghc (issue #122: each stack one
+// note with its count, any number of them, small and quick at any count).
+enum SaveFormat { kSaveJson = 0, kSaveGhx = 1, kSaveBoth = 2, kSaveJsonCompressed = 3, kSaveGhc = 4 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
-// memory: more than this many notes are saved as .ghx, which holds a billion.
+// memory: more than this many notes are saved as .ghx, which lists any number.
 constexpr uint64_t kMaxJsonNotes = uint64_t(1) << 31;
 
 // JSON with the spaces and line breaks between its tokens taken out (strings kept as they are).
@@ -614,16 +615,15 @@ private:
                 const std::string& g = entry_->chartPaths[i];
                 saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kGhxExt)) + ".json"), ec) ? kSaveBoth : kSaveGhx;
             }
-        // One of the game's old charts past a billion notes stays the game's
-        // own: a .ghx listing every note (issue #124), or the .ghc when there
-        // are 2^64 or more (issue #120).
-        // (One within a billion - listed as it is from a folder the scan
-        // could not write - is saved as .ghx.)
+        // One of the game's old charts stays the game's own: a .ghc stays a
+        // .ghc (issue #122); a .ghn, .ghb or .ghac, no longer written, becomes
+        // a .ghx listing every note, past a billion too (issue #124: the .ghc
+        // when there are 2^64 or more, issue #120). Save as says otherwise.
         pastOld_ = false;
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
             if (entry_->diffs[i] == diff_ && oldOwnChartName(entry_->chartPaths[i])) {
                 pastOld_ = c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
-                saveFormat_ = kSaveGhx;
+                saveFormat_ = endsWithI(entry_->chartPaths[i], kBinaryChartExt) ? kSaveGhc : kSaveGhx;
             }
         // AutoChart's charts stay AutoChart's: saved as .ghx only, with its
         // mark (issue #36).
@@ -635,6 +635,7 @@ private:
         a.mixer.setRate(1.0);
         if (entry_->builtin) flash("Built-in song: saving makes an editable copy in songs/");
         if (autoCharted_) flash("Made by AutoChart: it saves as .ghx only, which keeps the shame watermark");
+        else if (pastOld_ && saveFormat_ == kSaveGhc) flash("Past a billion notes: it saves as .ghc, as it was found (Save as .ghx lists every note: gigabytes)");
         else if (pastOld_) flash("Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)");
         else if (compressedSpam_) flash("Compressed spam (notes worth more than one): it saves as iutk .bin, its own format");
     }
@@ -1866,7 +1867,7 @@ private:
     // game's own chart's writing (on a thread of its own past a billion
     // notes, issue #124).
     struct SaveJob {
-        bool playtest = false, wantJson = false, wantGhx = false;
+        bool playtest = false, wantJson = false, wantGhx = false, wantGhc = false;
         bool hadJson = false, hadGhx = false, hadGhc = false;
         Count listed;
         std::string path, stemPath, ghxPath, ghcPath;
@@ -1891,7 +1892,8 @@ private:
         const fs::path gp = toPath(job.ghxPath), hp = toPath(job.ghcPath);
         if (autoCharted_) saveFormat_ = kSaveGhx;
         job.wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth;
-        job.wantJson = saveFormat_ != kSaveGhx;
+        job.wantGhc = saveFormat_ == kSaveGhc;
+        job.wantJson = saveFormat_ != kSaveGhx && saveFormat_ != kSaveGhc;
         job.hadJson = fs::exists(p, ec);
         job.hadGhx = fs::exists(gp, ec);
         job.hadGhc = fs::exists(hp, ec);
@@ -1920,7 +1922,7 @@ private:
                 return false;
             }
         }
-        if (!job.wantGhx) {
+        if (!job.wantGhx && !job.wantGhc) {
             if (job.hadGhx) {
                 // Saved as Psych JSON only: the .ghx would still be what the
                 // game plays, so it steps aside (.ghx.bak, or .bak2... beside an
@@ -1939,6 +1941,12 @@ private:
         {
             StreamedNotesBuilder bin(*sn);
             *skeleton = buildJson(eventsInChart(), &bin);
+        }
+        if (job.wantGhc) {  // asked for: written at once, any number of notes
+            backUp(hp, backedUpGhc_, true);
+            job.ok = writeOwnGhc(job.ghcPath, *skeleton, *sn, job.err, &job.st);
+            job.saved = job.ghcPath;
+            return finishWrite(job);
         }
         const OwnChartPlan plan = planOwnChart(job.ghxPath, *sn);
         if (plan.asGhc) backUp(hp, backedUpGhc_, true);
@@ -1986,13 +1994,14 @@ private:
                     return false;
                 }
             } else if (!job.wantJson) {
-                flash("Could not save the .ghx: " + job.err);
+                flash(std::string("Could not save the ") + (job.wantGhc ? ".ghc: " : ".ghx: ") + job.err);
                 return false;
             } else {
                 job.note = "; the .ghx failed: " + job.err;
             }
         } else {
-            if (wroteGhc) job.note = "; " + (job.st.whyGhc.empty() ? std::string("more than a .ghx lists") : job.st.whyGhc) + ": .ghc keeps every note counted";
+            if (wroteGhc && !job.wantGhc)
+                job.note = "; " + (job.st.whyGhc.empty() ? std::string("more than a .ghx lists") : job.st.whyGhc) + ": .ghc keeps every note counted";
             else if (job.st.listed) job.note = "; past a billion notes, every one listed (" + ghxBytesText(job.st.bytes) + ")";
             if (!job.wantJson && job.hadJson) job.note += "; the .json beside it was left as it was";
         }
@@ -2842,7 +2851,7 @@ private:
                     const Rectangle r = row();
                     gfx::text(FontId::Ui, "Save as: .ghx (AutoChart's)", r.x, r.y + 4, 17, kAccent);
                 } else {
-                    ui_.choice(row(), "Save as", {"Psych JSON", ".ghx", "Both", "Compressed JSON"}, saveFormat_);
+                    ui_.choice(row(), "Save as", {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc"}, saveFormat_);
                 }
                 y += 6;
                 if (ui_.button(half(0), "Save (F2)")) save(false);

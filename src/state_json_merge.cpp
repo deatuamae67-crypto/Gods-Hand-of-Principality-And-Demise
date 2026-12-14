@@ -99,6 +99,7 @@ constexpr OutFormat kOutFormats[] = {
     {".ghx", "The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc)."},
     {".thr", "The threadripper engine's chart."},
     {".bin", "The iutk engine's chart (FNC1)."},
+    {".ghc", "The game's old chart: each stack one note with its count, any number of them (issue #122)."},
 };
 int& outFormat() {  // the one chosen, kept while the game runs
     static int f = 0;

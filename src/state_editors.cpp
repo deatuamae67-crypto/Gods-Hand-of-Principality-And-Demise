@@ -402,10 +402,11 @@ struct Status {
 // ======================================================= chart converter ==
 // Issue #22, then #78 and #114: each chart of a mod - in any format the game
 // reads: Psych's JSON, the game's .ghx, the threadripper engine's .thr, the
-// iutk engine's .bin, R-Slice's .raid - written beside it in the format
-// chosen (F): .ghx or JSON. The file read is the newest of the chart's other
-// formats (the one last saved). When a chart is in several formats the game
-// loads its own .ghx: read the fastest.
+// iutk engine's .bin, R-Slice's .raid, the game's old .ghc, .ghn and .ghb -
+// written beside it in the format chosen (F): .ghx, JSON or .ghc (issue
+// #122). The file read is the newest of the chart's other formats (the one
+// last saved). When a chart is in several formats the game loads its own
+// .ghx: read the fastest.
 
 class ChartConverterState : public State {
 public:
@@ -459,7 +460,7 @@ public:
         const Target& t = kTargets[target()];
         gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
-        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin and .raid: the newest of the chart's files.", 60, 100, 15,
+        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
         std::lock_guard<std::mutex> lk(mtx_);
         if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
@@ -511,9 +512,11 @@ private:
     static constexpr Target kTargets[] = {
         {".ghx", "The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc)."},
         {".json", "Psych's JSON: every engine reads it."},
+        {".ghc", "The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122)."},
     };
-    // Every format the game reads a chart from, in the order a tie is read.
-    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid"};
+    // Every format the game reads a chart from, in the order a tie is read
+    // (the game's old .ghc, .ghn and .ghb too).
+    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid", ".ghc", ".ghn", ".ghb"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
