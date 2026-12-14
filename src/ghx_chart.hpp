@@ -123,6 +123,13 @@ bool writeOwnChart(const std::string& path, const std::string& skeleton, const S
                    std::string& err, GhxWriteStats* stats = nullptr);
 bool writeChartAsOwn(const std::string& path, const Chart& chart, std::string& saved, std::string& err,
                      GhxWriteStats* stats = nullptr);
+// The game's old .ghc, asked for (Save as .ghc, issue #122): each stack one
+// note counting all of its notes, any number of them - small and quick to
+// load at any count. Notes worth more than themselves (compressed spam) only
+// past a billion notes (issues #51 and #120). stats: asGhc, total, bytes.
+bool writeOwnGhc(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
+                   GhxWriteStats* stats = nullptr);
+bool writeChartAsOwnGhc(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats = nullptr);
 // What writeOwnChart will make of a chart: its total, whether it counts
 // more than a billion notes (every one listed all the same, issue #124),
 // and whether the .ghc beside `path` is saved instead (2^64 notes or more,

@@ -1763,6 +1763,24 @@ bool writeOwnChart(const std::string& path, const std::string& skeleton, const S
     return ok;
 }
 
+bool writeOwnGhc(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
+                   GhxWriteStats* stats) {
+    GhxWriteStats gs;
+    gs.total = streamedTotal(sn);
+    gs.asGhc = true;
+    gs.notes = sn.notes.size();
+    const bool ok = writeBinaryChart(path, skeleton, sn, 3, err, gs.total > Count(kGhxMaxNotes));
+    if (ok) gs.bytes = fileSize(path);
+    if (stats) *stats = gs;
+    return ok;
+}
+
+bool writeChartAsOwnGhc(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats) {
+    std::string j;
+    StreamedNotes sn;
+    return chartAsStreamed(chart, j, sn, err) && writeOwnGhc(path, j, sn, err, stats);
+}
+
 bool writeChartAsOwn(const std::string& path, const Chart& chart, std::string& saved, std::string& err,
                      GhxWriteStats* stats) {
     std::string j;

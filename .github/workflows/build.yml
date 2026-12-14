@@ -363,7 +363,7 @@ jobs:
           | `GodsHand-macos-arm64.zip` | macOS (Apple Silicon) | Extract; the first time, right-click `godshand` > Open |
           | `GodsHand-macos-x64.zip` | macOS (Intel Macs) | Extract; the first time, right-click `godshand` > Open |
           | `GodsHand-android.apk` | Android 7+ | Open it on the phone and allow installing from this source |
-          | `GodsHand-ios.ipa` | iPhone and iPad (iOS/iPadOS 14+) | Install it with a sideloading app (AltStore, Sideloadly...); mods go in Files > God's Hand |
+          | `GodsHand-ios.ipa` | iPhone and iPad (iOS/iPadOS 14+) | Install it with a sideloading app (AltStore, Sideloadly...); mods go in Files > Pulseforge Rewrite |
 
           Mod packs: Freeplay > MOD PACKS in the game, or the [`mods`](https://github.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/tag/mods) release. Not all of the mods are by deatuamae67-crypto: some are, and the others belong to their original creators.
 
@@ -375,7 +375,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "God's Hand $tag" --notes-file notes.md
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Pulseforge Rewrite $tag" --notes-file notes.md
           fi
       - name: Keep only the newest release and the mod packs
         # Older releases are removed with their tags (and so with the source code

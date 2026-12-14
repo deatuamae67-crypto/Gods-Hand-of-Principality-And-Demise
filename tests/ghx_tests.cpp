@@ -430,6 +430,21 @@ void testOwnChartAndCache(const fs::path& base) {
         CHECK(loadChartFile(saved, "Normal", back, err) && back.notes.size() == 4 && back.playerNotes == Count(uint64_t(4000000000ull)) &&
               !back.compressedSpam && back.countOf(back.notes[3]) == Count(uint64_t(1000000000)));
         CHECK(ghcBeside("a/b.c/song-hard.ghx") == "a/b.c/song-hard.ghc" && ghcBeside("x.ghx") == "x.ghc");
+        // The .ghc asked for (Save as .ghc, issue #122): any count, a few
+        // bytes for four billion notes; compressed spam only past a billion.
+        {
+            GhxWriteStats gst;
+            CHECK(writeChartAsOwnGhc(str(base / "asked.ghc"), big, err, &gst) && gst.asGhc && gst.total == Count(uint64_t(4000000000ull)) &&
+                  gst.notes == 4 && gst.bytes == fileSize(str(base / "asked.ghc")) && gst.bytes < 4096);
+            Chart askedBack;
+            CHECK(loadChartFile(str(base / "asked.ghc"), "Normal", askedBack, err) && askedBack.playerNotes == big.playerNotes &&
+                  askedBack.notes.size() == 4 && !askedBack.compressedSpam);
+            CHECK(writeChartAsOwnGhc(str(base / "asked-small.ghc"), small, err, &gst) && gst.total == Count(4));
+            Chart spamSmall = small;
+            for (Note& n : spamSmall.notes) spamSmall.setCount(n, Count(3));
+            spamSmall.compressedSpam = true;
+            CHECK(!writeChartAsOwnGhc(str(base / "spam-small.ghc"), spamSmall, err) && !fs::exists(base / "spam-small.ghc"));
+        }
         // A chart of compressed spam (iutk .bin counts) past a billion: the
         // .ghc writer turns it away by itself; the .ghx lists its notes.
         Chart spam = big;
