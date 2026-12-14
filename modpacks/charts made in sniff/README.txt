@@ -4,38 +4,41 @@ charts made in sniff
 Charts made with the game for issue #36 (then God's Hand, now Pulseforge
 Rewrite). Each song has one difficulty per chart format:
 
+  GHC   .ghc  the game's own chart for what a .ghx cannot hold here (2.8.0,
+              issues #120 and #124): every note of the song, with its holds
+              - FLP accurate
   GHN   .ghn  the game's old count chart (version 3, as 2.5.0 to 2.7.0
-              wrote it): every note of the song, with its holds - FLP
-              accurate
-  GHX   .ghx  Pulseforge Rewrite's own chart: every note a record of its own,
-              a billion notes at most - so each run of the song once
+              wrote it): the same chart as GHC
   FNC1  .bin  the iutk engine's chart: counted cells, counts up to 2^64 - 1,
               no holds (the FL Studio songs only)
 
+The .ghx of every note - Pulseforge Rewrite's own chart, each note a record
+of its own - is Amfoternost's alone: 11.0 GB, in the pack "charts made in
+sniff - every note" (below). The others' would take more than a disk holds
+(Overflow Redemption about 89 GB, The System Failure Trap about 2.5 TB:
+godshand --convert <song>-GHC.ghc <song>-GHX.ghx makes them where the disk
+holds that), and the max-notes charts count more than any .ghx lists
+(2^64 - 1 at most). Until 2.8.0's test builds this pack had a GHX of each
+song that listed each run once: 99.8% of the notes left out, so it is gone
+(issue #124).
+
 How the notes are counted: every note of these charts is a note of the
 song - in the FL Studio projects, each note a pattern clip plays; in the
-max-notes charts, each note placed. The songs count far more notes than a
-.ghx lists (trillions and more), so:
+max-notes charts, each note placed.
 
-- GHN keeps every one of them: each run (the notes on one lane less than
-  1 ms apart, which the game plays as one note) with all of its notes and
-  its length, adding up to the totals given below, as 2.7.0 played them.
-  Issue #114 retired the game's old formats (it no longer writes them, and
-  makes a .ghx of one it finds), but no .ghx can list these, so the game
-  plays them as they are (issue #118). A note of the file stands for many,
-  so they are compressed spam: WR mode and Note multipliers OFF count each
-  run once, as GHX does.
-- GHX lists each run once, as WR mode and Note multipliers OFF play them:
-  its totals are the run counts given below, not the songs' notes.
+- GHC and GHN keep every one of them: each run (the notes on one lane less
+  than 1 ms apart, which the game plays as one note) with all of its notes
+  and its length, adding up to the totals given below, as 2.7.0 played
+  them. Their runs are notes the song lists, so WR mode counts every one
+  of them (issue #124). The max-notes charts count 2^64 notes and more,
+  which no .ghx lists: they are compressed spam, and WR mode and Note
+  multipliers OFF count each run once.
 - FNC1 keeps the songs' totals without the holds: each cell a note worth
-  all the notes of its time and lane (compressed spam).
+  all the notes of its time and lane (compressed spam, as the iutk
+  engine's cells are).
 
-Until 2.7.0 the pack also had GHC and GHB difficulties (the old .ghc and
-.ghb): the same chart as GHN. From 2.8.0 the game writes .ghc again past a
-billion notes (issue #120): the chart editor, SNIFF and the converter save
-charts like these as .ghc, every note counted, as GHN keeps them
-(godshand --convert <song>-GHN.ghn <song>.ghc; a .ghx asked for is saved
-as .ghc too).
+Until 2.7.0 the pack also had GHB difficulties (the old .ghb): the same
+chart as GHN.
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
@@ -62,8 +65,9 @@ records, 50,056 pattern clips.
   beat long or more, holds for its length less a step.
 - Alt Animation: the notes of the (Alt) channels, and portamento notes.
 - Notes on the same lane less than 1 ms apart are one run (the game times
-  notes to the millisecond): 627,826 runs, the GHX chart's 627,826 notes;
-  the longest run, at one time on one lane, is 19,313,960 notes.
+  notes to the millisecond): 627,826 runs, each played as one note counting
+  all of its notes; the longest run, at one time on one lane, is 19,313,960
+  notes.
 - The notes run from 0:26 to 6:40 of the song's 7:10; nearly all of them
   are between 4:00 and 5:50.
 - Audio: the instrumental of the AMFOTERNOST mod (songs/amphotercity in it);
@@ -72,11 +76,15 @@ records, 50,056 pattern clips.
 Made with:
   godshand --convert "Amfoternost (Preobrazovanyi).flp#playlist" amfoternost-GHN.ghn   (2.7.0)
   godshand --convert amfoternost-GHN.ghn amfoternost-FNC1.bin                         (2.7.0)
-  godshand --convert amfoternost-GHN.ghn amfoternost-GHX.ghx   (each run once: 343,502 bytes)
+  godshand --convert amfoternost-GHN.ghn amfoternost-GHC.ghc                          (243,603 bytes)
+  godshand --convert amfoternost-GHC.ghc amfoternost-GHX.ghx   (every note listed: 11.0 GB, 48 s;
+                                                              the "every note" pack's)
 
-Every note as a record would not fit a .ghx (a billion at most) or a .thr
-(16 bytes a note: terabytes); R-Slice's .raid stacks 65,535 notes an event
-at most (55,725,072 events; the game reads .raid but does not write it).
+Every note as a record: the .ghx of the "every note" pack (revision 3 of
+the format, 91,181,776 blocks: each run's record once a block, its copies
+in bits); a .thr would take 57 TB (16 bytes a note), and R-Slice's .raid
+stacks 65,535 notes an event at most (55,725,072 events; the game reads
+.raid but does not write it).
 
 
 Overflow Redemption but spam is extremely amplified - data/overflow-redemption
@@ -96,9 +104,9 @@ records, 2,211,861 pattern clips.
 - The spam: patterns of 72 and 76 million notes at a single tick (and five
   more), played 2.2 million times in all, in two parts - 1:35.7 to 2:05.1
   and 3:02.1 to 3:31.5 of the song.
-- Notes on the same lane less than 1 ms apart are one run: 418,704 runs,
-  the GHX chart's 418,704 notes; the longest run, at one time on one lane,
-  is 1,476,074,878 notes (at 3:27.9).
+- Notes on the same lane less than 1 ms apart are one run: 418,704 runs;
+  the longest run, at one time on one lane, is 1,476,074,878 notes (at
+  3:27.9).
 - Audio and background: the chart's video ("Overflow Redemption but spam is
   extremely amplified - 170 trillion notes"). The project holds no audio:
   the chart starts 14.751 s into the video (issue #52), where the singing
@@ -116,7 +124,8 @@ Made with (the project is read as unzip gives it, never unpacked on disk):
   unzip -p "170 trillion notes buff holy fuck.zip" "Overflow Redemption but spam is extremely amplified.flp" |
     godshand --convert "-#playlist" overflow-redemption-GHN.ghn --title "Overflow Redemption but spam is extremely amplified" --offset 14751   (2.7.0)
   godshand --convert overflow-redemption-GHN.ghn overflow-redemption-FNC1.bin   (2.7.0)
-  godshand --convert overflow-redemption-GHN.ghn overflow-redemption-GHX.ghx   (each run once: 280,137 bytes)
+  godshand --convert overflow-redemption-GHN.ghn overflow-redemption-GHC.ghc    (228,330 bytes)
+  godshand --convert overflow-redemption-GHC.ghc overflow-redemption-GHX.ghx    (every note listed: about 89 GB)
 
 
 The System Failure Trap but spam is extremely amplified - data/the-system-failure-trap
@@ -136,9 +145,9 @@ records, 58,490,885 pattern clips.
 - Tempo: the project keeps FL Studio's own 120 BPM, but its song runs at
   346 BPM (measured on the audio: 346.00 over one bar and over 32 bars
   alike), so it is converted at 346, as SNIFF takes the song's BPM.
-- Notes on the same lane less than 1 ms apart are one run: 122,698 runs,
-  the GHX chart's 122,698 notes; the longest run, at one time on one lane,
-  is 59,722,571,650 notes (at 0:44.4).
+- Notes on the same lane less than 1 ms apart are one run: 122,698 runs;
+  the longest run, at one time on one lane, is 59,722,571,650 notes (at
+  0:44.4).
 - Audio and background: the chart's video ("The System Failure Trap but spam
   is extremely amplified"). The project holds no audio: the chart starts
   11.088 s into the video, where the video's own part titles change exactly
@@ -152,7 +161,8 @@ Made with (the project is read as xz unpacks it, never on disk):
   xz -dc "The System Failure Trap but spam is extremely amplified.flp.xz" |
     godshand --convert "-#playlist" the-system-failure-trap-GHN.ghn --title "The System Failure Trap but spam is extremely amplified" --bpm 346 --offset 11088   (2.7.0)
   godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-FNC1.bin   (2.7.0)
-  godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-GHX.ghx   (each run once: 63,099 bytes)
+  godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-GHC.ghc    (45,286 bytes)
+  godshand --convert the-system-failure-trap-GHC.ghc the-system-failure-trap-GHX.ghx    (every note listed: about 2.5 TB)
 
 Andromeda Galaxy - data/andromeda-galaxy (the omniverse, 0:36 to 2:05)
 Hopeless (Pixelified) - data/hopeless-pixelified (vs. redacted fantrack, 2:22 to 3:40)
@@ -161,23 +171,36 @@ Max-notes charts, 4 keys, the player's side alone, with each song's
 instrumental and video: a note every millisecond on each of the 4 lanes,
 over the song's part.
 
-In the GHN charts each of these millisecond notes is a run, all of them
-adding up to 2^65,536 - 1 notes each (a number of 19,729 digits: 2.0035...
-x 10^19728), each run an equal share of the total, the first with what is
-left over as well, so that they add up exactly. Of the formats the game
-writes, only .ghc holds that many (2.8.0, issue #120: godshand --max-notes
-out.ghc ..., 1.5 KB): a .ghx lists every note (a billion at most), FNC1
-(.bin) keeps 64-bit counts, .raid stacks 65,535 notes an event and .thr
-numbers its notes in 64-bit floating point (2^53 at most). So the GHX
-charts list each run once:
+In the GHC and GHN charts each of these millisecond notes is a run, all of
+them adding up to 2^65,536 - 1 notes each (a number of 19,729 digits:
+2.0035... x 10^19728), each run an equal share of the total, the first with
+what is left over as well, so that they add up exactly. Of the formats the
+game writes, only .ghc holds that many (2.8.0, issue #120): a .ghx lists
+every note, 2^64 - 1 at most, FNC1 (.bin) keeps 64-bit counts, .raid stacks
+65,535 notes an event and .thr numbers its notes in 64-bit floating point
+(2^53 at most). They count 2^64 notes and more, so they are compressed
+spam: WR mode and Note multipliers OFF count each run once (356,004 and
+312,004 notes).
 
-  Andromeda Galaxy       356,004 notes   5,451 bytes (GHN: 12,613)
-  Hopeless (Pixelified)  312,004 notes   4,827 bytes (GHN: 17,076)
+  Andromeda Galaxy       356,004 runs   GHC 4,691 bytes, GHN 12,613
+  Hopeless (Pixelified)  312,004 runs   GHC 5,748 bytes, GHN 17,076
 
 Their tempo, 120 BPM, only places the beat lines.
 
 Made with:
   godshand --max-notes andromeda-galaxy-GHN.ghn 36000 125000 120 "Andromeda Galaxy"   (2.7.0)
   godshand --max-notes hopeless-pixelified-GHN.ghn 142000 220000 120 "Hopeless (Pixelified)"   (2.7.0)
-  godshand --max-notes andromeda-galaxy-GHX.ghx 36000 125000 120 "Andromeda Galaxy" --notes 356004
-  godshand --max-notes hopeless-pixelified-GHX.ghx 142000 220000 120 "Hopeless (Pixelified)" --notes 312004
+  godshand --convert andromeda-galaxy-GHN.ghn andromeda-galaxy-GHC.ghc
+  godshand --convert hopeless-pixelified-GHN.ghn hopeless-pixelified-GHC.ghc
+
+
+charts made in sniff - every note (a pack of its own)
+----------------------------------------------------
+Amfoternost with every one of its 3,560,023,825,730 notes a record of the
+.ghx (data/amfoternost/amfoternost-GHX.ghx, 11.0 GB once unpacked, about
+85 MB to download), with the song's audio and video: issue #124 asked for
+the charts' every note, "no matter what the final file size ends up
+being". It is a pack of its own so that the 11 GB come only to whoever
+chooses them. The game reads it in about 40 s the first time (every block
+checked) and from its cache in a twentieth of a second after that; it plays
+as GHC does, note for note.
