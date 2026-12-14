@@ -2894,15 +2894,19 @@ void PlayState::drawHud() {
     }
     // Rendered notes in a line of their own, as JS Engine's renderedTxt: vcr.ttf
     // 32, 50 pixels over the health bar (under it in downscroll); H-Slice's
-    // Rendered/Skipped (now / hit unseen this frame / the most of each).
-    if (s.renderedNotes >= 2 && scoreShown) {
-        const std::string text = s.renderedNotes == 2
+    // Rendered/Skipped (now / hit unseen this frame / the most of each). A
+    // showcase takes the score line away, the note counter with it, but not
+    // this line (issue #116): there the counter's Rendered is a line too.
+    const bool showcaseLine = showcase_ != kShowcaseOff && showcaseHides("scoreTxt") && s.renderedNotes > 0 && !hideOwn;
+    if ((s.renderedNotes >= 2 && scoreShown) || showcaseLine) {
+        const float alpha = showcaseLine ? 1.0f : scoreAlpha;
+        const std::string text = s.renderedNotes <= 2
                                      ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
                                      : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
                                            fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
         const float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
-        if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, scoreAlpha), 0, 1.25f);
-        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, scoreAlpha), Align::Center, 2.0f);
+        if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, alpha), 0, 1.25f);
+        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, alpha), Align::Center, 2.0f);
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);
