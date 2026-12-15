@@ -141,8 +141,8 @@ public:
     // notes an FL Studio project plays (issue #97), without the window.
     std::string countFlp;
     bool countWithMuted = false, countSha = false, countPatterns = true;
-    std::string maxNotesOut;             // --max-notes <out.ghx|.bin|.thr> <from ms> <to ms> [bpm] [title]
-    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000 for a .ghx, else 2^65,536 - 1)
+    std::string maxNotesOut;             // --max-notes <out.ghx|.json|.ghc|.ghb|.ghn|.thr|.bin> <from ms> <to ms> [bpm] [title]
+    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000)
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
     // JSON merging without the window.

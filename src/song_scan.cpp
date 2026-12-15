@@ -193,8 +193,9 @@ bool legacyOwnName(const std::string& lowerName) {
            endsWithI(lowerName, kCountChartExt) || endsWithI(lowerName, kAutoChartExt);
 }
 
-// Whether an old chart counts more notes than a .ghx lists (issue #118), as
-// found for the file as it is (its size and time): -1 not known yet. Kept
+// Whether an old chart of the game's counts more notes than a .ghx listed
+// before 2.8.0 (a billion: issue #118), as found for the file as it is (its
+// size and time): -1 not known yet. Kept
 // between runs in the chart cache's folder (issue #123: reading every old
 // chart again took seconds at each start, 3.3 s for the "charts made in
 // sniff" pack), a line a chart: size, time, 0 or 1, path.
@@ -263,45 +264,118 @@ void rememberPastGhx(const std::string& key, uint64_t size, fs::file_time_type t
 }
 
 // An old chart this big is not read again to check the .ghx made of it
-// (counts past a billion come from small files: a few stacks, each huge).
+
+// An old chart this big lists its notes (counts past a billion come from
+// small files: a few stacks, each huge): not read to find out.
 constexpr uint64_t kPastGhxCheckBytes = 8ull << 20;
 
-// The .ghx of an old chart: made (or made again, when the old one is newer)
-// beside it, every note listed. Empty when there is none (issue #118): the
-// chart counts more notes than a .ghx lists - a .ghx made of it beside it
-// counts each stack once (as 2.8.0's test builds made them) and is set aside
-// - or the folder cannot be written, or the chart is damaged. The old chart
-// is then played as it is.
-std::string ghxForLegacy(const fs::path& legacy) {
+bool oldChartPastBillion(const fs::path& old) {
     std::error_code ec;
-    const std::string key = pathStr(legacy);
-    const uint64_t size = fs::file_size(legacy, ec);
-    const auto time = ec ? fs::file_time_type() : fs::last_write_time(legacy, ec);
-    if (ec) return {};
+    const std::string key = pathStr(old);
+    const uint64_t size = fs::file_size(old, ec);
+    const auto time = ec ? fs::file_time_type() : fs::last_write_time(old, ec);
+    if (ec || size > kPastGhxCheckBytes) return false;
     const int known = pastGhxKnown(key, size, time);
-    if (known == 1) return {};
-    const fs::path ghx = legacy.parent_path() / toPath(pathStr(legacy.stem()) + kGhxExt);
-    if (fs::exists(ghx, ec) && isGhxChart(pathStr(ghx))) {
-        const auto made = fs::last_write_time(ghx, ec);
-        if (!ec && made >= time) {
-            if (known == 0 || size > kPastGhxCheckBytes) return pathStr(ghx);
-            Chart c;
-            std::string err;
-            const bool past = loadChartFile(key, "Normal", c, err) && c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
-            rememberPastGhx(key, size, time, past);
-            return past ? std::string() : pathStr(ghx);
+    if (known >= 0) return known == 1;
+    Chart c;
+    std::string err;
+    const bool past = loadChartFile(key, "Normal", c, err) && c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
+    rememberPastGhx(key, size, time, past);
+    return past;
+}
+
+// A .ghx listing past a billion notes (revision 3, issue #124).
+bool ghxListsPastBillion(const fs::path& ghx) {
+    std::ifstream in(ghx, std::ios::binary);
+    unsigned char h[8] = {};
+    in.read(reinterpret_cast<char*>(h), 8);
+    return in.gcount() == 8 && h[4] == 3 && h[5] == 0 && h[6] == 0 && h[7] == 0;
+}
+
+// One chart a name (2.9.0): every format the game reads is played as it is
+// - none is made into another when a song is found - and of a chart saved
+// in several of them, the newest file is the one played: two within 2 s of
+// each other (the JSON and the .ghx the chart editor saves beside it; FAT's
+// times, in steps of 2 s) go by this order. iutk's .bin and R-Slice's .raid
+// (four lanes a side, no holds) give way to any other format of the name; a
+// .thr of several charts (a song's difficulties) is always read.
+int chartFormatRank(const std::string& lowerName) {
+    static constexpr const char* kOrder[] = {".ghx", ".json", ".ghc", ".ghn", ".ghb", ".ghac", ".thr", ".bin", ".raid"};
+    for (size_t i = 0; i < std::size(kOrder); ++i)
+        if (endsWithI(lowerName, kOrder[i])) return int(i);
+    return int(std::size(kOrder));
+}
+
+void keepOneChartAName(std::vector<fs::path>& charts) {
+    struct Found {
+        fs::path file;
+        std::string stem;
+        int rank = 0;
+        bool lossy = false;
+        fs::file_time_type at{};
+    };
+    std::vector<Found> named;
+    std::vector<fs::path> kept;
+    for (const fs::path& c : charts) {
+        const std::string n = toLower(pathStr(c.filename()));
+        if (endsWithI(n, kThrExt) && thrPartNames(pathStr(c)).size() > 1) {
+            kept.push_back(c);  // a bundle: its charts are difficulties of their own
+            continue;
         }
+        Found f;
+        f.file = c;
+        f.stem = toLower(pathStr(c.stem()));
+        f.rank = chartFormatRank(n);
+        f.lossy = endsWithI(n, ".bin") || endsWithI(n, ".raid");
+        std::error_code ec;
+        f.at = fs::last_write_time(c, ec);
+        named.push_back(std::move(f));
     }
-    std::string out, err;
-    GhxWriteStats st;
-    const bool ok = convertLegacyToGhx(key, out, err, &st);
-    rememberPastGhx(key, size, time, !ok && st.total > Count(kGhxMaxNotes));
-    return ok ? out : std::string();
+    std::stable_sort(named.begin(), named.end(), [](const Found& a, const Found& b) { return a.stem < b.stem; });
+    for (size_t i = 0, j; i < named.size(); i = j) {
+        j = i + 1;
+        while (j < named.size() && named[j].stem == named[i].stem) ++j;
+        // A .ghx beside an old chart of the game's counting past a billion
+        // notes is that chart only when it lists them all (revision 3): one
+        // listing fewer is a copy 2.8.0's test builds made, each stack once
+        // (issue #118) - the old chart is played, every note counted.
+        bool hasGhx = false, hasOld = false;
+        for (size_t k = i; k < j; ++k) {
+            hasGhx = hasGhx || named[k].rank == 0;
+            hasOld = hasOld || (named[k].rank >= 2 && named[k].rank <= 5);
+        }
+        if (hasGhx && hasOld) {
+            bool past = false;
+            for (size_t k = i; k < j && !past; ++k)
+                if (named[k].rank >= 2 && named[k].rank <= 5) past = oldChartPastBillion(named[k].file);
+            if (past)
+                for (size_t k = i; k < j; ++k)
+                    if (named[k].rank == 0 && !ghxListsPastBillion(named[k].file)) named[k].lossy = true;  // never played while the old one is there
+        }
+        bool lossless = false;
+        for (size_t k = i; k < j; ++k) lossless = lossless || !named[k].lossy;
+        fs::file_time_type newest = fs::file_time_type::min();
+        for (size_t k = i; k < j; ++k)
+            if (!(lossless && named[k].lossy)) newest = std::max(newest, named[k].at);
+        const Found* best = nullptr;
+        for (size_t k = i; k < j; ++k) {
+            const Found& f = named[k];
+            if (lossless && f.lossy) continue;
+            if (newest - f.at > std::chrono::seconds(2)) continue;
+            if (!best || f.rank < best->rank) best = &f;
+        }
+        if (best) kept.push_back(best->file);
+    }
+    // In the order they were found (the folder's), as before.
+    std::vector<fs::path> ordered;
+    for (const fs::path& c : charts)
+        if (std::find(kept.begin(), kept.end(), c) != kept.end()) ordered.push_back(c);
+    charts.swap(ordered);
 }
 
 // A chart: Psych JSON, a .ghx (which may be the only one there: a chart of a
-// billion notes kept without its JSON), an old chart of the game's (made a
-// .ghx when the song is read) or a count chart.
+// billion notes kept without its JSON), one of the game's formats of before
+// or another engine's count chart.
 bool hasChartFile(const fs::path& dir) {
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
@@ -583,15 +657,14 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     const std::string key = songPathName(folder);
     std::vector<fs::path> charts;
     fs::path meta, vsliceChart;
-    std::vector<fs::path> legacy;
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
         if (endsWithI(n, kGhxExt)) {  // the game's own chart (.ghx)
             if (isGhxChart(pathStr(f))) charts.push_back(f);
             continue;
         }
-        if (legacyOwnName(n)) {  // .ghc, .ghb, .ghn, .ghac: as .ghx (below)
-            if (isLegacyOwnChart(pathStr(f))) legacy.push_back(f);
+        if (legacyOwnName(n)) {  // the game's formats of before: .ghc, .ghb, .ghn, .ghac (played as they are)
+            if (isLegacyOwnChart(pathStr(f))) charts.push_back(f);
             continue;
         }
         if (countChartName(n)) {  // the iutk engine's Chart.bin and other count charts
@@ -604,49 +677,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
         if (endsWithI(n, "-chart.json")) vsliceChart = f;
         charts.push_back(f);
     }
-    auto has = [](const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); };
-    std::vector<std::string> ghxStems, oldStems;
-    for (const fs::path& c : charts)
-        if (endsWithI(pathStr(c.filename()), kGhxExt)) ghxStems.push_back(toLower(pathStr(c.stem())));
-    // Old charts of the game's (issue #114): each name once as .ghx - from the
-    // one the game used to play first (.ghn or .ghac, then .ghc, then .ghb).
-    // One a .ghx cannot list (issue #118) is played as it is.
-    auto rank = [](const fs::path& f) {
-        const std::string n = toLower(pathStr(f.filename()));
-        return endsWithI(n, kCountChartExt) || endsWithI(n, kAutoChartExt) ? 0 : endsWithI(n, kBinaryChartExt) ? 1 : 2;
-    };
-    std::stable_sort(legacy.begin(), legacy.end(), [&](const fs::path& a, const fs::path& b) { return rank(a) < rank(b); });
-    std::vector<std::string> done;
-    for (const fs::path& f : legacy) {
-        const std::string stem = toLower(pathStr(f.stem()));
-        if (has(done, stem)) continue;
-        done.push_back(stem);
-        const std::string ghx = ghxForLegacy(f);
-        if (ghx.empty()) {
-            charts.push_back(f);
-            oldStems.push_back(stem);
-        } else if (!has(ghxStems, stem)) {
-            charts.push_back(toPath(ghx));
-            ghxStems.push_back(stem);
-        }
-    }
-    // The same chart as .ghx and as .json: the .ghx (the editor saves it
-    // beside the JSON; it loads faster). A .thr, .bin or .raid the chart
-    // converter wrote from it (issue #78) gives way to it as well - not a
-    // .thr of several charts. An old chart played as it is takes the .ghx's
-    // place: the .ghx of its name (each stack once) goes too.
-    charts.erase(std::remove_if(charts.begin(), charts.end(),
-                                [&](const fs::path& c) {
-                                    const std::string n = toLower(pathStr(c.filename())), stem = toLower(pathStr(c.stem()));
-                                    if (has(oldStems, stem)) {
-                                        if (legacyOwnName(n)) return false;
-                                    } else if (!has(ghxStems, stem) || endsWithI(n, kGhxExt)) {
-                                        return false;
-                                    }
-                                    if (endsWithI(n, kThrExt)) return thrPartNames(pathStr(c)).size() <= 1;
-                                    return true;
-                                }),
-                 charts.end());
+    keepOneChartAName(charts);
     SongEntry e;
     e.title = prettyName(folder);
     e.subtitle = source;
@@ -818,29 +849,23 @@ double audioSeconds(const std::string& path) {
 // ------------------------------------------------------------- songs/ ----
 
 // A song of loose audio (its AutoChart made from the sound): the charts
-// AutoChart saved for it beside the audio ("<song>-autochart-<difficulty>.ghx";
-// an old .ghac becomes one) join its difficulties.
+// AutoChart saved for it beside the audio ("<song>-autochart-<difficulty>.ghx",
+// or .ghac, its format of before: one a name, the newest) join its
+// difficulties.
 void addSavedAutoCharts(SongEntry& e) {
     if (e.dataDir.empty() || e.songKey.empty()) return;
     const std::string prefix = toLower(e.songKey) + "-autochart-";
     std::vector<std::pair<std::string, std::string>> found;
-    std::vector<fs::path> files = listDir(toPath(e.dataDir), false);
-    std::vector<std::string> asIs;  // old ones a .ghx cannot list (issue #118): their stems
-    for (const fs::path& f : files) {  // old .ghac first: made .ghx
-        const std::string n = toLower(pathStr(f.filename()));
-        if (n.rfind(prefix, 0) == 0 && endsWithI(n, kAutoChartExt) && isLegacyOwnChart(pathStr(f))) {
-            const std::string ghx = ghxForLegacy(f);
-            if (ghx.empty()) asIs.push_back(toLower(pathStr(f.stem())));
-            else if (std::find(files.begin(), files.end(), toPath(ghx)) == files.end()) files.push_back(toPath(ghx));
-        }
-    }
-    for (const fs::path& f : files) {
+    std::vector<fs::path> saved;
+    for (const fs::path& f : listDir(toPath(e.dataDir), false)) {
         const std::string n = toLower(pathStr(f.filename()));
         if (n.rfind(prefix, 0) != 0) continue;
+        if ((endsWithI(n, kGhxExt) && isGhxChart(pathStr(f))) || (endsWithI(n, kAutoChartExt) && isLegacyOwnChart(pathStr(f))))
+            saved.push_back(f);
+    }
+    keepOneChartAName(saved);
+    for (const fs::path& f : saved) {
         const std::string stem = pathStr(f.stem());
-        const bool old = std::find(asIs.begin(), asIs.end(), toLower(stem)) != asIs.end();
-        if (old ? !endsWithI(n, kAutoChartExt) || !isLegacyOwnChart(pathStr(f)) : !endsWithI(n, kGhxExt) || !isGhxChart(pathStr(f)))
-            continue;
         found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {

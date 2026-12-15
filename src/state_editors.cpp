@@ -503,20 +503,26 @@ private:
         uint64_t fromBytes = 0, toBytes = 0;
         bool bad = false;
     };
-    // What the converter writes. Not .thr or .bin: beside a chart the game
-    // would list them as more difficulties (--convert writes them).
+    // What the converter writes: every format the game reads and wrote
+    // before (2.9.0), each listing every note as a note of its own - never
+    // one counting for more. Written beside the chart: the game plays the
+    // newest file of a name (iutk's .bin only when it is the only one).
     struct Target {
         const char* ext;
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghx", "The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc)."},
+        {".ghx", "The game's own chart: each note a record, any number of them."},
         {".json", "Psych's JSON: every engine reads it."},
-        {".ghc", "The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122)."},
+        {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
+        {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
+        {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
+        {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+        {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647."},
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).
-    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid", ".ghc", ".ghn", ".ghb"};
+    static constexpr const char* kSources[] = {".ghx", ".json", ".ghc", ".ghn", ".ghb", ".thr", ".bin", ".raid"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -603,7 +609,7 @@ private:
                     r.note = err;
                     continue;
                 }
-                if (!info.written.empty()) r.to = info.written;  // a .ghc past a billion notes (issue #120)
+                if (!info.written.empty()) r.to = info.written;
                 r.toBytes = info.outBytes;
                 r.note = info.outBytes < r.fromBytes
                              ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),

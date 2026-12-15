@@ -7,7 +7,11 @@ Chart"), by the same owner as this engine. Pulseforge Rewrite reads every
 (issue #114).
 
 - **Commit**: `11fc0bfc8ffcf9180f19bd7326f20017dc11cd09` (2026-12-12).
-  Upstream's main at `b791707` changes nothing in `native/` since then.
+  Upstream's main at `c629638` (2026-12-14, "GHX v10": GHXS compression,
+  individual-note verification and a bounded ordinal lookup) changes none
+  of the files here: its changes are in the opt-in research readers
+  (`explicit_lookup.hpp`, `explicit_id_research.*`, `ordinal_research.*`),
+  left out below. Nothing written by the engine needs them.
 - **From** `native/` of that repository: `include/ghx/` and `src/` below.
 
 ## Files
@@ -28,7 +32,7 @@ Left out: the writing side of upstream's `ghx_native` library
 (`encoder.cpp`, `writer.cpp`, `import.cpp`, `checkpoint.cpp`,
 `stage_index.cpp`), its command-line tool (`main.cpp`), the research code
 built only into upstream's research tests (`compact_*.cpp`,
-`explicit_id_research.cpp`, `indexed_entropy_research.cpp`,
+`explicit_id_research.cpp`, `explicit_lookup.hpp`, `indexed_entropy_research.cpp`,
 `mapped_payload_research.cpp`, `ordinal_research.cpp`), the Python tools
 and the tests.
 

@@ -9,13 +9,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <future>
+#include <memory>
 #include <string_view>
 #include <thread>
 #include <vector>
 
 #include "chart_stream.hpp"
 #include "common.hpp"
+#include "ghx_chart.hpp"
 #include "json.hpp"
 #include "keys.hpp"
 #include "lzma_dec.hpp"
@@ -502,6 +505,21 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
     bool must = false;
     bool started = false;
     std::vector<uint8_t> raw, plain;
+    // Records of the same note one after the other (spam, listed: 2.9.0
+    // writes every note a record) are one note counting all of them, as
+    // finalize would stack them: memory stays with the chart's different
+    // notes, never with its count. Past a few million different ones the
+    // chart is folded as it goes (as a count chart is).
+    uint64_t records = 0, run = 0;
+    size_t foldedAt = 0;
+    auto endRun = [&] {
+        if (run && !out.notes.empty()) out.setCount(out.notes.back(), out.countOf(out.notes.back()) + Count(run));
+        run = 0;
+    };
+    auto same = [](const Note& a, const Note& b) {
+        return std::memcmp(&a.time, &b.time, sizeof a.time) == 0 && std::memcmp(&a.length, &b.length, sizeof a.length) == 0 &&
+               a.lane == b.lane && a.side == b.side && a.kind == b.kind && a.flags == b.flags && a.type == b.type;
+    };
     for (long long f = 0; f < noteFiles; ++f) {
         char name[64];
         std::snprintf(name, sizeof name, "notes-%05lld.bin", f);
@@ -524,7 +542,6 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             unfilter(recs, plain.data(), count, kNoteRec);
             recs = plain.data();
         }
-        out.notes.reserve(out.notes.size() + count);
         for (size_t i = 0; i < count; ++i) {
             while (secLeft == 0 && (started ? section + 1 : section) < secCount) {
                 if (started) ++section;
@@ -548,9 +565,22 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             const uint16_t type = rd16(r + 14);
             if (type < types.size() && !types[type].empty()) applyNoteType(types[type], n, out);
             if (!std::isfinite(n.time)) continue;
+            ++records;
+            if (!out.notes.empty() && same(out.notes.back(), n) && !(out.notes.back().flags & kFlagBigCount)) {
+                ++run;
+                continue;
+            }
+            endRun();
             out.notes.push_back(n);
+            if (out.notes.size() >= (size_t(8) << 20) && out.notes.size() >= 2 * foldedAt) {
+                const bool hadFocus = !out.focus.empty();
+                out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);
+                if (!hadFocus) out.focus.clear();
+                foldedAt = out.notes.size();
+            }
         }
     }
+    endRun();
     // Notes too big for a 16-byte record (more fields, odd values), kept
     // whole in extras.bin with their section: [[section, [time, lane, length, type...]], ...].
     if (json::Document::num(d.get(part, "extras"), 0) > 0) {
@@ -584,12 +614,49 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
                     else if (t.kind == HxValue::Number && t.num == 3) applyNoteType("Hurt Note", n, out);  // old Psych's id
                 }
                 out.notes.push_back(n);
+                ++records;
             }
         }
     }
-    out.rawNoteCount = Count(uint64_t(out.notes.size()));
+    out.rawNoteCount = Count(records);  // the file's records: each one a note
     out.finalize(bpm);
     return true;
+}
+
+namespace {
+// zlib's crc32_combine: the CRC-32 of A then B, from A's, B's and B's length.
+uint32_t gf2Times(const uint32_t* mat, uint32_t vec) {
+    uint32_t sum = 0;
+    for (; vec; vec >>= 1, ++mat)
+        if (vec & 1) sum ^= *mat;
+    return sum;
+}
+void gf2Square(uint32_t* square, const uint32_t* mat) {
+    for (int n = 0; n < 32; ++n) square[n] = gf2Times(mat, mat[n]);
+}
+}  // namespace
+
+uint32_t crc32Combine(uint32_t crc1, uint32_t crc2, uint64_t len2) {
+    if (!len2) return crc1;
+    uint32_t even[32], odd[32];
+    odd[0] = 0xEDB88320u;  // the CRC-32 polynomial: one zero bit
+    uint32_t row = 1;
+    for (int n = 1; n < 32; ++n) {
+        odd[n] = row;
+        row <<= 1;
+    }
+    gf2Square(even, odd);  // two zero bits
+    gf2Square(odd, even);  // four
+    do {  // len2 zero bytes on crc1
+        gf2Square(even, odd);
+        if (len2 & 1) crc1 = gf2Times(even, crc1);
+        len2 >>= 1;
+        if (!len2) break;
+        gf2Square(odd, even);
+        if (len2 & 1) crc1 = gf2Times(odd, crc1);
+        len2 >>= 1;
+    } while (len2);
+    return crc1 ^ crc2;
 }
 
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
@@ -597,16 +664,12 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghx";
         return false;
     }
-    if (c.compressedSpam) {  // a .thr lists notes, never one worth more (issue #51)
-        err = kCompressedSpamRefused;
-        return false;
-    }
     // Each note a record of its own, numbered (and counted per section) in
     // 64-bit floating point by threadripper's own files: exact up to 2^53.
     const Count total = c.playerNotes + c.opponentNotes;
     if (!total.fits64() || total.w[0] > (uint64_t(1) << 53)) {
         err = "a .thr lists every note as a record numbered in 64-bit floating point, exact up to 9,007,199,254,740,992; "
-              "this chart has " + total.grouped() + ": keep it as the iutk engine's .bin (64-bit counts)";
+              "this chart has " + total.shown() + " (.ghx lists any number)";
         return false;
     }
     const int keys = std::max(1, c.keys);
@@ -708,7 +771,11 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     }
     // The note files, several at once on the processor's cores (each one's
     // records, filtered and deflated, then put into the zip in order): where
-    // each file starts is found first, a whole note at a time.
+    // each file starts is found first, a whole note at a time. A file's
+    // header (its number, how many records) is a stored block of its own
+    // before its deflated records, so that a file of one note's records
+    // (spam, listed) the same as one before it is those records again:
+    // filtered and deflated once, written each time.
     struct Start {
         size_t note = 0;
         uint64_t copy = 0;
@@ -717,10 +784,14 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         void* data = nullptr;
         size_t bytes = 0, raw = 0;
         mz_uint32 crc = 0;
+        Packed() = default;
+        Packed(const Packed&) = delete;
+        Packed& operator=(const Packed&) = delete;
+        ~Packed() { mz_free(data); }
     };
-    auto makeFile = [&](size_t f, Start st) {
-        const size_t count = size_t(std::min<uint64_t>(perFile, listed - uint64_t(f) * perFile));
-        std::vector<uint8_t> rec(kHeader + count * kNoteRec, 0), pk(kHeader + count * kNoteRec, 0);
+    using Job = std::shared_future<std::shared_ptr<const Packed>>;
+    auto makeRecords = [&c, &countAt, &typeOf, keys](size_t count, Start st) {
+        std::vector<uint8_t> rec(count * kNoteRec, 0), pk(count * kNoteRec, 0);
         uint64_t k = countAt(st.note);
         for (size_t i = 0; i < count; ++i) {
             while (st.note < c.notes.size() && st.copy >= k) {
@@ -729,57 +800,104 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
             }
             const Note& n = c.notes[std::min(st.note, c.notes.size() - 1)];
             ++st.copy;
-            uint8_t* r = rec.data() + kHeader + i * kNoteRec;
+            uint8_t* r = rec.data() + i * kNoteRec;
             wrf64(r, n.time);
             wrf32(r + 8, n.length);
             wr16(r + 12, uint16_t(n.side ? n.lane : n.lane + keys));
             wr16(r + 14, typeOf(n));
         }
-        // Filtered: the same records, packed smaller. The header as
-        // threadripper writes it: version 1, the record's size, the records,
-        // the first one's number, flags (1 filtered, 2 in time order).
-        wr32(pk.data(), kMagicNotes);
-        wr16(pk.data() + 4, 1);
-        wr16(pk.data() + 6, uint16_t(kNoteRec));
-        wrf64(pk.data() + 8, double(count));
-        wrf64(pk.data() + 16, double(uint64_t(f) * perFile));
-        wr32(pk.data() + 24, kFiltered | 2u);
-        filter(rec.data() + kHeader, pk.data() + kHeader, count, kNoteRec);
-        Packed out;
-        out.raw = pk.size();
-        out.crc = mz_uint32(mz_crc32(MZ_CRC32_INIT, pk.data(), pk.size()));
-        out.data = tdefl_compress_mem_to_heap(pk.data(), pk.size(), &out.bytes,
-                                              int(tdefl_create_comp_flags_from_zip_params(MZ_DEFAULT_LEVEL, -MZ_DEFAULT_WINDOW_BITS, MZ_DEFAULT_STRATEGY)));
-        return out;
+        // Filtered: the same records, packed smaller.
+        filter(rec.data(), pk.data(), count, kNoteRec);
+        auto out = std::make_shared<Packed>();
+        out->raw = pk.size();
+        out->crc = mz_uint32(mz_crc32(MZ_CRC32_INIT, pk.data(), pk.size()));
+        out->data = tdefl_compress_mem_to_heap(pk.data(), pk.size(), &out->bytes,
+                                               int(tdefl_create_comp_flags_from_zip_params(MZ_DEFAULT_LEVEL, -MZ_DEFAULT_WINDOW_BITS, MZ_DEFAULT_STRATEGY)));
+        return std::shared_ptr<const Packed>(std::move(out));
+    };
+    // The same record: what a note file keeps of a note.
+    auto sameRecord = [&typeOf](const Note& a, const Note& b) {
+        return std::memcmp(&a.time, &b.time, sizeof a.time) == 0 && std::memcmp(&a.length, &b.length, sizeof a.length) == 0 &&
+               a.side == b.side && a.lane == b.lane && typeOf(a) == typeOf(b);
     };
     const size_t workers = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 4);  // two 64 MB buffers each
-    for (size_t f0 = 0; f0 < files && ok; f0 += workers) {
-        const size_t batch = std::min(workers, files - f0);
-        std::vector<std::future<Packed>> jobs;
-        for (size_t b = 0; b < batch; ++b) {
-            jobs.push_back(std::async(std::launch::async, makeFile, f0 + b, Start{noteIdx, copyIdx}));
-            // The next file's start: this one's records further on.
-            uint64_t left = std::min<uint64_t>(perFile, listed - uint64_t(f0 + b) * perFile);
-            while (left > 0 && noteIdx < c.notes.size()) {
-                const uint64_t take = std::min(noteCount - copyIdx, left);
-                copyIdx += take;
-                left -= take;
-                if (copyIdx >= noteCount) {
-                    noteCount = countAt(++noteIdx);
-                    copyIdx = 0;
-                }
+    struct InFlight {
+        size_t file, count;
+        Job job;
+    };
+    std::deque<InFlight> flight;
+    Job uniform;  // the last file of one note's records: that note and how many
+    size_t uniformNote = 0, uniformCount = 0;
+    ghxProgressStart(listed);  // a screen showing how far (a save past a billion notes), which can stop it
+    auto settle = [&](size_t keep) {
+        while (flight.size() > keep) {
+            const InFlight fl = std::move(flight.front());
+            flight.pop_front();
+            const std::shared_ptr<const Packed> pk = fl.job.get();
+            if (!ok) continue;
+            if (!pk || !pk->data) {
+                ok = false;
+                continue;
+            }
+            // The header as threadripper writes it: version 1, the record's
+            // size, the records, the first one's number, flags (1 filtered,
+            // 2 in time order) - stored, then the records as deflated.
+            uint8_t head[kHeader] = {};
+            wr32(head, kMagicNotes);
+            wr16(head + 4, 1);
+            wr16(head + 6, uint16_t(kNoteRec));
+            wrf64(head + 8, double(fl.count));
+            wrf64(head + 16, double(uint64_t(fl.file) * perFile));
+            wr32(head + 24, kFiltered | 2u);
+            std::vector<uint8_t> data(5 + kHeader + pk->bytes);
+            data[0] = 0;  // a stored block, not the last
+            data[1] = uint8_t(kHeader);
+            data[2] = uint8_t(kHeader >> 8);
+            data[3] = uint8_t(~kHeader);
+            data[4] = uint8_t(~kHeader >> 8);
+            std::memcpy(data.data() + 5, head, kHeader);
+            std::memcpy(data.data() + 5 + kHeader, pk->data, pk->bytes);
+            const mz_uint32 crc = crc32Combine(mz_uint32(mz_crc32(MZ_CRC32_INIT, head, kHeader)), pk->crc, pk->raw);
+            char name[64];
+            std::snprintf(name, sizeof name, "notes/notes-%05zu.bin", fl.file);
+            ok = mz_zip_writer_add_mem_ex(&zip, name, data.data(), data.size(), nullptr, 0,
+                                          mz_uint(MZ_DEFAULT_LEVEL) | mz_uint(MZ_ZIP_FLAG_COMPRESSED_DATA), kHeader + pk->raw, crc);
+            if (ok && !ghxProgressWritten(fl.count)) {
+                err = kGhxStopped;
+                ok = false;
             }
         }
-        for (size_t b = 0; b < batch; ++b) {
-            Packed pk = jobs[b].get();
-            char name[64];
-            std::snprintf(name, sizeof name, "notes/notes-%05zu.bin", f0 + b);
-            ok = ok && pk.data &&
-                 mz_zip_writer_add_mem_ex(&zip, name, pk.data, pk.bytes, nullptr, 0, mz_uint(MZ_DEFAULT_LEVEL) | mz_uint(MZ_ZIP_FLAG_COMPRESSED_DATA), pk.raw,
-                                          pk.crc);
-            mz_free(pk.data);
+    };
+    for (size_t f = 0; f < files && ok; ++f) {
+        const size_t count = size_t(std::min<uint64_t>(perFile, listed - uint64_t(f) * perFile));
+        const Start st{noteIdx, copyIdx};
+        const bool oneNote = noteIdx < c.notes.size() && noteCount - copyIdx >= count;
+        Job job;
+        if (oneNote && uniform.valid() && uniformCount == count && sameRecord(c.notes[uniformNote], c.notes[noteIdx])) {
+            job = uniform;
+        } else {
+            job = std::async(std::launch::async, makeRecords, count, st).share();
+            if (oneNote) {
+                uniform = job;
+                uniformNote = noteIdx;
+                uniformCount = count;
+            }
         }
+        flight.push_back({f, count, job});
+        // The next file's start: this one's records further on.
+        uint64_t left = count;
+        while (left > 0 && noteIdx < c.notes.size()) {
+            const uint64_t take = std::min(noteCount - copyIdx, left);
+            copyIdx += take;
+            left -= take;
+            if (copyIdx >= noteCount) {
+                noteCount = countAt(++noteIdx);
+                copyIdx = 0;
+            }
+        }
+        settle(workers - 1);
     }
+    settle(0);
     if (ok) {
         // Sections as threadripper keeps them: the number of the first note,
         // its notes, Psych's fields in the flags (mustHitSection, changeBPM,
@@ -849,7 +967,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     }
     if (!ok) {
         std::remove(tmp.c_str());
-        err = "cannot write " + path;
+        if (err.empty()) err = "cannot write " + path;
     }
     return ok;
 }

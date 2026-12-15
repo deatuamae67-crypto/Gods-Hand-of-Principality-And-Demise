@@ -65,9 +65,72 @@ struct StreamedNotes {
     uint16_t typeIndex(const std::string& name);
 };
 
-// What God's Hand's formats and .thr say when asked to keep a chart with
-// compressed spam (issue #51): they keep notes listed, never notes worth more.
-extern const char* const kCompressedSpamRefused;
+// No file the game writes has compressed spam, whatever its notes (2.9.0):
+// every format lists every note of the chart as a note of its own - a
+// stack of notes as that many notes, a count chart's cell as that many
+// notes - never one note counting for more. ListedNotes is that listing of
+// a chart read as chart_stream reads one, made a block at a time as it is
+// written (a view of `sn`, not a copy): note i of sn is start[i + 1] -
+// start[i] notes in a row, each of stack 1.
+struct ListedNotes {
+    const StreamedNotes* sn = nullptr;
+    std::vector<uint64_t> start;  // where note i's notes begin; start.back(): every note
+    uint64_t total() const { return start.empty() ? 0 : start.back(); }
+    size_t noteAt(uint64_t listed) const;  // the note of sn a note of the listing is
+    // The listing's notes [from, from + count) into out, each of stack 1.
+    void copy(uint64_t from, size_t count, StreamedNote* out) const;
+    // A note of sn when the listing's notes [from, from + count) are all
+    // that same note (spam listed: such blocks of notes are the same
+    // block), else -1.
+    int64_t uniform(uint64_t from, size_t count) const;
+    // sn's rangeStart in the listing.
+    std::vector<uint64_t> ranges() const;
+    // The listing's notes per noteData value (what dataCount holds).
+    std::array<uint64_t, kNoteDataValues> dataCount() const;
+};
+// The most notes a .ghc, .ghb or .ghn lists (a .ghc's and a .ghb's
+// sections start at 32-bit indices).
+constexpr uint64_t kMaxListedNotes = 0xFFFFFFFFull;
+// False (err says why) when the chart has more notes than `max`: no
+// format but .ghx lists that many (`format`: the one asked for).
+bool listNotes(const StreamedNotes& sn, ListedNotes& out, uint64_t max, const char* format, std::string& err);
+// The same note, its stack aside (time, length, noteData, type and alt).
+bool sameNote(const StreamedNote& a, const StreamedNote& b);
+
+// The other way: a file's notes as it lists them (one by one since 2.9.0)
+// stacked again as reading a chart's JSON stacks them
+// (StreamedNotesBuilder::add, step for step), so that a chart of spam takes
+// the memory it took before it was listed - the same notes either way. Past
+// a billion notes (`runs`), as a .ghx that long is read: each run of the
+// same note one note counting all of it (StreamedNotesBuilder::addCount). A
+// note the file keeps with a stack of its own (before 2.9.0) is kept as it
+// is.
+class ListedStacker {
+public:
+    // ranges: the file's sections in its notes, with the end marker; big:
+    // its (note, count) pairs, in its notes, in order. Fills out's notes,
+    // rangeStart and big (the rest - types, counts - is the file's).
+    ListedStacker(StreamedNotes& out, std::vector<uint64_t> ranges, std::vector<std::pair<uint64_t, uint32_t>> big,
+                  bool runs = false);
+    // The file's next `count` notes, each the same `n`.
+    void add(const StreamedNote& n, uint64_t count);
+    // False: more stacked notes than a chart in memory holds.
+    bool finish();
+
+private:
+    void sections();
+    void run(const StreamedNote& n, uint64_t count);  // within one section
+    void flush();  // the run being counted, as one note
+    StreamedNotes& out_;
+    std::vector<uint64_t> ranges_;
+    std::vector<std::pair<uint64_t, uint32_t>> big_;
+    std::vector<double> lastT_;
+    size_t r_ = 0, b_ = 0, from_ = 0;
+    uint64_t at_ = 0;
+    bool runs_ = false, pending_ = false;
+    StreamedNote pend_;
+    Count pendCount_;
+};
 
 // Reads the file, sending every sectionNotes array to `notes` and the rest of
 // the JSON to `skeleton` (with {"__gh_stream": k} where array k was). In a

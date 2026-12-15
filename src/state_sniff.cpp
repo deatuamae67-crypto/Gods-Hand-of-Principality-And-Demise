@@ -53,6 +53,7 @@
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
+#include "thr_chart.hpp"
 
 namespace gh {
 
@@ -70,11 +71,39 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
 // SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
-// note listed, past a billion too: issue #124) or its old .ghc (each stack
-// one note with its count, issue #122).
-constexpr int kSaveFormats = 3;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
-const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
+// note listed, past a billion too: issue #124), or any it wrote before
+// (2.9.0): its .ghc, .ghb and .ghn, threadripper's .thr, iutk's .bin - each
+// listing every note, as a note of its own (no note counting for more).
+constexpr int kSaveFormats = 7;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc", ".ghb", ".ghn", ".thr", ".bin"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt, ".bin"};
+
+// The chart as SAVE's format `format`.
+bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
+    saved = path;
+    switch (format) {
+        case 0: return writeSniffJson(path, c, err);
+        case 1: return writeChartAsOwn(path, c, saved, err, &st);
+        case 2: return writeChartAsOwnGhc(path, c, err, &st);
+        case 3: return writeChartAsGhb(path, c, err);
+        case 4: return writeGhn(path, c, err);
+        case 5: return writeThrChart(path, c, err);
+        default: return writeFnc1(path, c, err);
+    }
+}
+
+// A file of the chart in another format, which the game would play instead
+// of the one saved (it plays one chart a name), moved out of the way as
+// <name>.bak (.bak2, .bak3...: one there already is kept).
+void stepAside(const fs::path& f) {
+    std::error_code ec;
+    for (int k = 1; k < 1000; ++k) {
+        const fs::path to = fs::path(f).concat(k == 1 ? std::string(".bak") : ".bak" + std::to_string(k));
+        if (fs::exists(to, ec)) continue;
+        fs::rename(f, to, ec);
+        return;
+    }
+}
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -1016,25 +1045,29 @@ private:
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
         const std::string path = stem + kSaveExts[format_];
-        // The same chart saved before in the other format (or in one of the
-        // game's old ones) would be read first: it is kept as .bak.
-        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
+        // The same chart saved before in another format would be read
+        // instead (the game plays one chart a name): it steps aside as .bak.
+        // A .thr of several charts (a song's difficulties) stays.
+        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin", ".raid"}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;
             const fs::path f = pathOf(stem + o);
-            if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
+            if (!fs::exists(f, ec)) continue;
+            if (std::string_view(o) == kThrExt && thrPartNames(stem + o).size() > 1) continue;
+            if ((std::string_view(o) == ".bin" || std::string_view(o) == ".raid") && !isCountChart(stem + o)) continue;
+            stepAside(f);
         }
-        // A .ghx lists every note, past a billion too (issue #124); only when
-        // the disk cannot hold it, the chart is saved as .ghc (issue #120),
-        // each stack with every note it counts. Listing trillions takes
-        // minutes: a thread writes them, the screen showing how far (ESC stops it).
-        if (format_ == 1 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
+        // Every format lists every note, past a billion too (issue #124).
+        // Listing billions takes minutes: a thread writes them, the screen
+        // showing how far (ESC stops it, and nothing is written).
+        const int format = format_;
+        if (format != 0 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
             saveProgress_ = std::make_unique<GhxProgress>();
             saveDone_ = false;
-            saver_ = std::thread([this, path] {
+            saver_ = std::thread([this, path, format] {
                 setGhxProgress(saveProgress_.get());
                 SaveOutcome o;
-                o.path = o.saved = path;
-                o.ok = writeChartAsOwn(path, chart_, o.saved, o.err, &o.st);
+                o.path = path;
+                o.ok = writeSniffAs(format, path, chart_, o.saved, o.err, o.st);
                 setGhxProgress(nullptr);
                 saveOutcome_ = std::move(o);
                 saveDone_ = true;
@@ -1042,10 +1075,8 @@ private:
             return false;  // afterSave() once it is written
         }
         GhxWriteStats st;
-        std::string saved = path;
-        const bool ok = format_ == 0   ? writeSniffJson(path, chart_, err)
-                        : format_ == 2 ? writeChartAsOwnGhc(path, chart_, err, &st)
-                                       : writeChartAsOwn(path, chart_, saved, err, &st);
+        std::string saved;
+        const bool ok = writeSniffAs(format, path, chart_, saved, err, st);
         return afterSave(ok, path, saved, err, st);
     }
     // The rest of a save, its file written (or not).
@@ -1056,19 +1087,11 @@ private:
                                          : std::string(i18n::tr("Not saved: ")) + err;
             return false;
         }
-        // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
-        if (st.asGhc && endsWithI(path, kGhxExt) && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         savedSong_.clear();
         savedLabel_.clear();
-        // A .ghc of a billion notes or fewer is listed as the .ghx the song
-        // list makes of it (issue #114).
-        const std::string madeGhx =
-            endsWithI(saved, kBinaryChartExt) ? saved.substr(0, saved.size() - std::strlen(kBinaryChartExt)) + kGhxExt : std::string();
-        auto isSaved = [&](const std::string& p) {
-            return fs::equivalent(pathOf(p), pathOf(saved), ec) || (!madeGhx.empty() && fs::equivalent(pathOf(p), pathOf(madeGhx), ec));
-        };
+        auto isSaved = [&](const std::string& p) { return fs::equivalent(pathOf(p), pathOf(saved), ec); };
         for (const SongEntry& e : a.library.songs())
             for (size_t i = 0; i < e.chartPaths.size() && i < e.diffs.size(); ++i)
                 if (!e.chartPaths[i].empty() && isSaved(e.chartPaths[i])) {
@@ -1086,8 +1109,8 @@ private:
         const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
-        if (st.asGhc && format_ == 1) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
-        else if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
+        if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
+        else if (chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) status_ += i18n::tr(" Past a billion notes: every one listed.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }

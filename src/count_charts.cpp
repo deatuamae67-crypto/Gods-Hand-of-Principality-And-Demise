@@ -9,7 +9,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -116,26 +119,67 @@ bool readFnc1V2(InFile& f, Chart& out, std::string& err) {
     return true;
 }
 
+void foldIfLarge(Chart& c, size_t& foldedAt);
+
 bool readFnc1V3(InFile& f, Chart& out, std::string& err) {
     unsigned char h[12];
     if (!f.read(h, 12)) { err = "iutk chart: cut short"; return false; }
     const uint32_t cells = le32(h);
     const uint64_t declared = le64(h + 4);
     if (cells > 0x7FFFFFFFu || 17 + uint64_t(cells) * 13 > f.size()) { err = "iutk chart: cut short (cells)"; return false; }
-    std::vector<unsigned char> times(size_t(cells) * 4), lanes(cells), counts(size_t(cells) * 8);
-    if (!f.read(times.data(), times.size()) || !f.read(lanes.data(), lanes.size()) || !f.read(counts.data(), counts.size())) {
-        err = "iutk chart: cut short";
-        return false;
-    }
-    out.notes.reserve(cells);
+    // In parts (a chart of a cell a note can be gigabytes): each column's
+    // cells of the part; cells of one time and lane in a row are one note
+    // counting all of them, as finalize stacks them.
+    constexpr uint32_t kPart = 1u << 20;
+    std::vector<unsigned char> times, lanes, counts;
     uint64_t sum = 0;
-    for (uint32_t i = 0; i < cells; ++i) {
-        if (lanes[i] >= kIutkLanes) { err = "iutk chart: lane " + std::to_string(lanes[i]) + " out of range"; return false; }
-        const uint64_t c = le64(&counts[size_t(i) * 8]);
-        if (sum + c < sum) { err = "iutk chart: its notes add up past 64 bits"; return false; }
-        sum += c;
-        if (c) addCell(out, int32_t(le32(&times[size_t(i) * 4])), lanes[i], Count(c));
+    size_t foldedAt = 0;
+    int32_t runT = 0;
+    int runLane = -1;
+    Count run;
+    auto flushRun = [&] {
+        if (runLane >= 0 && !run.isZero()) {
+            Note n;
+            n.time = double(runT);
+            n.lane = uint16_t(runLane & 3);
+            n.side = runLane >= 4 ? 1 : 0;
+            out.setCount(n, run);
+            out.notes.push_back(n);
+        }
+        runLane = -1;
+        run = Count();
+    };
+    for (uint32_t at = 0; at < cells; at += kPart) {
+        const uint32_t k = std::min(kPart, cells - at);
+        times.resize(size_t(k) * 4);
+        lanes.resize(k);
+        counts.resize(size_t(k) * 8);
+        if (!f.seek(17 + uint64_t(at) * 4) || !f.read(times.data(), times.size()) || !f.seek(17 + uint64_t(cells) * 4 + at) ||
+            !f.read(lanes.data(), lanes.size()) || !f.seek(17 + uint64_t(cells) * 5 + uint64_t(at) * 8) ||
+            !f.read(counts.data(), counts.size())) {
+            err = "iutk chart: cut short";
+            return false;
+        }
+        for (uint32_t i = 0; i < k; ++i) {
+            if (lanes[i] >= kIutkLanes) { err = "iutk chart: lane " + std::to_string(lanes[i]) + " out of range"; return false; }
+            const uint64_t c = le64(&counts[size_t(i) * 8]);
+            if (sum + c < sum) { err = "iutk chart: its notes add up past 64 bits"; return false; }
+            sum += c;
+            if (!c) continue;
+            if (c > 1) out.compressedSpam = true;  // a cell counting more than itself (issue #51)
+            const int32_t t = int32_t(le32(&times[size_t(i) * 4]));
+            if (lanes[i] == runLane && t == runT) {
+                run += Count(c);
+            } else {
+                flushRun();
+                runT = t;
+                runLane = lanes[i];
+                run = Count(c);
+            }
+        }
+        foldIfLarge(out, foldedAt);
     }
+    flushRun();
     if (sum != declared) {
         err = "iutk chart: it says " + std::to_string(declared) + " notes but its cells hold " + std::to_string(sum);
         return false;
@@ -349,6 +393,116 @@ void foldIfLarge(Chart& c, size_t& foldedAt) {
     c.finalize(c.tempo.empty() ? 120 : c.tempo.front().bpm);
     if (!hadFocus) c.focus.clear();
     foldedAt = c.notes.size();
+}
+
+// A chart's notes listed (2.9.0: no file the game writes keeps notes
+// counting for more): note i of the chart is start[i + 1] - start[i] notes
+// in a row - a stack, a count chart's cell, as that many notes - each a
+// note of its own.
+struct ChartListing {
+    const Chart* c = nullptr;
+    std::vector<uint64_t> start;
+    uint64_t total() const { return start.empty() ? 0 : start.back(); }
+    size_t noteAt(uint64_t k) const {
+        const size_t i = size_t(std::upper_bound(start.begin(), start.end(), k) - start.begin());
+        return std::min(i ? i - 1 : 0, c->notes.size() - 1);
+    }
+    // The listing's notes [from, from + count), each counting one.
+    void copy(uint64_t from, size_t count, Note* out) const {
+        if (!count || c->notes.empty()) return;
+        size_t i = noteAt(from);
+        uint64_t left = start[i + 1] - from;
+        for (size_t k = 0; k < count; ++k) {
+            while (left == 0 && i + 1 < c->notes.size()) {
+                ++i;
+                left = start[i + 1] - start[i];
+            }
+            out[k] = c->notes[i];
+            out[k].flags = uint8_t(out[k].flags & ~kFlagBigCount);
+            out[k].setCount32(1);
+            if (left) --left;
+        }
+    }
+    static bool same(const Note& a, const Note& b) {
+        return std::memcmp(&a.time, &b.time, sizeof a.time) == 0 && std::memcmp(&a.length, &b.length, sizeof a.length) == 0 &&
+               a.lane == b.lane && a.side == b.side && a.kind == b.kind && (a.flags & ~kFlagBigCount) == (b.flags & ~kFlagBigCount) &&
+               a.type == b.type;
+    }
+    // A note of the chart when the listing's notes [from, from + count) are
+    // all that same note (spam listed: such blocks are the same block), else -1.
+    int64_t uniform(uint64_t from, size_t count) const {
+        if (!count || c->notes.empty()) return -1;
+        const size_t i = noteAt(from), j = noteAt(from + count - 1);
+        for (size_t k = i + 1; k <= j; ++k)
+            if (!same(c->notes[k], c->notes[i])) return -1;
+        return int64_t(i);
+    }
+};
+
+// False (err says why) when the chart has more notes than `max`: `format`
+// lists no more (.ghx lists any number). `keep`: the notes listed (all when null).
+bool listChart(const Chart& c, ChartListing& out, uint64_t max, const char* format, std::string& err,
+               bool (*keep)(const Note&) = nullptr) {
+    out.c = &c;
+    out.start.assign(c.notes.size() + 1, 0);
+    uint64_t at = 0;
+    for (size_t i = 0; i < c.notes.size(); ++i) {
+        out.start[i] = at;
+        const Note& n = c.notes[i];
+        if (keep && !keep(n)) continue;
+        uint64_t k = 0;
+        bool fits = true;
+        if (n.flags & kFlagBigCount) {
+            const Count* big = n.count32() < c.bigCounts.size() ? &c.bigCounts[n.count32()] : nullptr;
+            fits = !big || big->fits64();
+            k = big ? (fits ? big->w[0] : 0) : 1;
+        } else {
+            k = std::max<uint32_t>(1, n.count32());
+        }
+        if (!fits || k > max - at) {  // at <= max all along
+            err = std::string("this chart has ") + (c.playerNotes + c.opponentNotes).shown() + " notes: " + format + " lists at most " +
+                  Count(max).grouped() + ", each a note of its own (no file is written with notes counting for more; .ghx lists any number)";
+            out.start.clear();
+            return false;
+        }
+        at += k;
+    }
+    out.start.back() = at;
+    return true;
+}
+
+// Whether a file of about `bytes` fits beside `path` (with 1 GiB to spare);
+// else err says so.
+bool fitsOnDisk(const std::string& path, double bytes, const char* format, std::string& err) {
+    std::error_code ec;
+    const std::filesystem::path p(std::u8string(path.begin(), path.end()));
+    const std::filesystem::path dir = p.parent_path();
+    const std::filesystem::space_info sp = std::filesystem::space(dir.empty() ? std::filesystem::path(".") : dir, ec);
+    if (ec || bytes + double(1u << 30) <= double(sp.available)) return true;
+    err = std::string("listing every note, the ") + format + " would take about " + ghxBytesText(uint64_t(std::min(bytes, 1.8e19))) +
+          " (" + ghxBytesText(sp.available) + " free)";
+    return false;
+}
+
+// The cores packing a file's blocks at once.
+size_t packWorkers() { return std::max(1u, std::min(std::thread::hardware_concurrency(), 16u)); }
+
+// A file position past 2 GB as well.
+bool seekTo(FILE* f, uint64_t off) {
+#ifdef _WIN32
+    return _fseeki64(f, (long long)off, SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(off), SEEK_SET) == 0;
+#endif
+}
+
+// A file that could not be written: why, when it is the disk being full.
+std::string writeFailText(const std::string& path) {
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::path(std::u8string(path.begin(), path.end())).parent_path();
+    const std::filesystem::space_info sp = std::filesystem::space(dir.empty() ? std::filesystem::path(".") : dir, ec);
+    if (!ec && sp.available < (uint64_t(64) << 20)) return "cannot write " + path + ": the disk is full";
+    return "cannot write " + path;
 }
 
 void metaChart(const json::Document& d, const json::Value& r, Chart& out) {
@@ -732,7 +886,7 @@ std::string num(double v) {
     return b;
 }
 
-std::string metaOf(const Chart& c) {
+std::string metaOf(const Chart& c, const Count* rawNotes = nullptr) {
     std::string j = "{\"ghn\":1,\"title\":" + esc(c.title) + ",\"difficulty\":" + esc(c.difficulty) + ",\"opponent\":" + esc(c.opponent) +
                     ",\"player\":" + esc(c.player) + ",\"gf\":" + esc(c.gf) + ",\"stage\":" + esc(c.stage) +
                     ",\"keys\":" + std::to_string(c.keys) + ",\"sideKeys\":[" + std::to_string(c.sideKeys[0]) + "," +
@@ -771,7 +925,7 @@ std::string metaOf(const Chart& c) {
         j += "]";
     }
     j += ",\"playerNotes\":\"" + c.playerNotes.str() + "\",\"opponentNotes\":\"" + c.opponentNotes.str() + "\",\"rawNotes\":\"" +
-         (c.rawNoteCount.isZero() ? (c.playerNotes + c.opponentNotes).str() : c.rawNoteCount.str()) + "\"}";
+         (rawNotes ? rawNotes->str() : c.rawNoteCount.isZero() ? (c.playerNotes + c.opponentNotes).str() : c.rawNoteCount.str()) + "\"}";
     return j;
 }
 
@@ -803,12 +957,8 @@ Shape shapeOf(const Chart& c, const Note& n) {
 // Version 3 (2.5.0): a note's count is notes listed one by one - the same
 // note again, each one a note of the chart (issue #51) - laid out as version 2
 // (a count of 0: the one before's). Versions 1 and 2 held count charts' cells
-// (notes worth more than one: compressed spam) and are read as such.
-uint32_t ghnVersionFor(const Chart& c) {
-    (void)c;
-    return 3;
-}
-
+// (notes worth more than one: compressed spam) and are read as such. Since
+// 2.9.0 every count written is 1: each note of the chart a note of its own.
 std::string encodeBlock(const Chart& c, const Note* n, size_t cnt, int64_t first, uint32_t version) {
     std::string t, ls, kf, ty, ln, ct;
     int64_t prev = first;
@@ -896,6 +1046,24 @@ bool decodeBlock(const unsigned char* p, const unsigned char* end, size_t cnt, i
     }
     if (c.p != end) { err = "a block holds more than it says"; return false; }
     return true;
+}
+
+// A block's notes in runs of the same note (spam listed: one run), each
+// run one note counting all of it - what finalize makes of them anyway, so
+// that a chart of spam listed takes the memory it took as stacks.
+void compactRuns(Decoded& d) {
+    std::vector<Note>& v = d.notes;
+    size_t k = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        const Note& n = v[i];
+        if (k && !(n.flags & kFlagBigCount) && !(v[k - 1].flags & kFlagBigCount) && ChartListing::same(v[k - 1], n) &&
+            uint64_t(std::max<uint32_t>(1, v[k - 1].count32())) + std::max<uint32_t>(1, n.count32()) <= kMaxStack) {
+            v[k - 1].setCount32(std::max<uint32_t>(1, v[k - 1].count32()) + std::max<uint32_t>(1, n.count32()));
+            continue;
+        }
+        v[k++] = n;
+    }
+    v.resize(k);
 }
 
 struct Entry {
@@ -1056,54 +1224,106 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
         }
         if (!dc.ok) { err = ".ghn: cut short"; return false; }
     }
-    // Notes blocks, read in order and decoded on every core.
-    std::vector<std::vector<unsigned char>> raw(blocks);
-    for (uint32_t i = 0; i < blocks; ++i) {
-        const Entry& e = entries[i];
-        if (e.kind != 0) continue;
-        if (!raidfmt::readSection(f, dataOff + e.offset, e.packed, e.rawSize, raw[i], err)) return false;
-        if (crc32Of(raw[i].data(), raw[i].size()) != e.crc) { err = ".ghn: damaged block " + std::to_string(i); return false; }
-    }
-    std::vector<Decoded> dec(blocks);
-    std::vector<std::string> errs(blocks);
-    {
-        const unsigned workers = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
-        std::atomic<uint32_t> next{0};
-        std::vector<std::thread> pool;
-        for (unsigned w = 0; w < workers; ++w)
-            pool.emplace_back([&] {
-                for (uint32_t i; (i = next++) < blocks;) {
-                    const Entry& e = entries[i];
-                    if (e.kind != 0) continue;
-                    decodeBlock(raw[i].data(), raw[i].data() + raw[i].size(), size_t(e.notes), e.first, version, dec[i], errs[i]);
-                }
-            });
-        for (std::thread& t : pool) t.join();
-    }
+    // Which blocks repeats copy (kept decoded to the end; the others go once added).
+    std::vector<char> copied(blocks, 0);
+    for (const Entry& e : entries)
+        if (e.kind == 1) copied[size_t(e.source)] = 1;
+    // The notes blocks in order, a window of them read and decoded on every
+    // core at once. The same block again in a row (spam listed, as every
+    // .ghn since 2.9.0 holds it: a block of one note's notes over and over)
+    // is read and decoded once; a block's notes in runs of the same note are
+    // one note counting the run, as finalize would stack them.
+    std::vector<std::shared_ptr<const Decoded>> dec(blocks);
+    std::shared_ptr<const Decoded> lastDec;
+    std::vector<unsigned char> lastStored;
+    int64_t prevLit = -1;
     size_t foldedAt = 0;
-    for (uint32_t i = 0; i < blocks; ++i) {
-        if (!errs[i].empty()) { err = ".ghn: block " + std::to_string(i) + ": " + errs[i]; return false; }
-        if (version < 3 && dec[i].counted) out.compressedSpam = true;  // a count chart's cells (issue #51)
-        const Entry& e = entries[i];
-        if (e.kind == 0) {
-            const Decoded& b = dec[i];
-            std::vector<uint32_t> remap(b.big.size(), UINT32_MAX);  // the block's counts in the chart's table
-            for (Note n : b.notes) {
-                if ((n.flags & kFlagBigCount) && n.count32() < b.big.size()) {
-                    uint32_t& r = remap[n.count32()];
-                    if (r == UINT32_MAX) r = out.bigCounts.intern(b.big[n.count32()]);
-                    out.notes.push_back(n);
-                    out.setBigCount(out.notes.back(), r);
-                } else {
-                    n.flags = uint8_t(n.flags & ~kFlagBigCount);
-                    out.notes.push_back(n);
-                }
+    const unsigned workers = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
+    const uint32_t window = workers * 4;
+    for (uint32_t w0 = 0; w0 < blocks; w0 += window) {
+        const uint32_t w1 = std::min(blocks, w0 + window);
+        std::vector<std::vector<unsigned char>> stored(w1 - w0);
+        std::vector<char> fresh(w1 - w0, 0);
+        for (uint32_t i = w0; i < w1; ++i) {
+            const Entry& e = entries[i];
+            if (e.kind != 0) continue;
+            const uint64_t size = e.packed ? e.packed : e.rawSize;
+            if (e.rawSize > (uint64_t(512) << 20) || size > f.size() || dataOff > f.size() - size || e.offset > f.size() - size - dataOff) {
+                err = ".ghn: block " + std::to_string(i) + " is out of the file";
+                return false;
             }
-            foldIfLarge(out, foldedAt);
-        } else if (!addCopies(out, dec[size_t(e.source)], entries[size_t(e.source)].first, e, foldedAt, err)) {
-            err = ".ghn: " + err;
-            return false;
+            std::vector<unsigned char>& st = stored[i - w0];
+            st.resize(size_t(size));
+            if (!f.seek(dataOff + e.offset) || !f.read(st.data(), st.size())) { err = ".ghn: cut short"; return false; }
+            bool same = false;
+            if (prevLit >= 0) {
+                const Entry& p = entries[size_t(prevLit)];
+                const std::vector<unsigned char>& ps = uint32_t(prevLit) >= w0 ? stored[size_t(prevLit) - w0] : lastStored;
+                same = p.notes == e.notes && p.rawSize == e.rawSize && p.packed == e.packed && p.crc == e.crc && p.first == e.first && ps == st;
+            }
+            fresh[i - w0] = !same;
+            prevLit = int64_t(i);
         }
+        std::vector<std::shared_ptr<Decoded>> made(w1 - w0);
+        std::vector<std::string> errs(w1 - w0);
+        {
+            std::atomic<uint32_t> next{w0};
+            std::vector<std::thread> pool;
+            for (unsigned w = 0; w < std::min<unsigned>(workers, w1 - w0); ++w)
+                pool.emplace_back([&] {
+                    for (uint32_t i; (i = next++) < w1;) {
+                        if (!fresh[i - w0]) continue;
+                        const Entry& e = entries[i];
+                        const std::vector<unsigned char>& st = stored[i - w0];
+                        std::vector<unsigned char> raw;
+                        if (e.packed) {
+                            if (!inflateTo(st.data(), st.size(), size_t(e.rawSize), raw)) {
+                                errs[i - w0] = "does not unpack";
+                                continue;
+                            }
+                        } else {
+                            raw = st;
+                        }
+                        if (crc32Of(raw.data(), raw.size()) != e.crc) {
+                            errs[i - w0] = "damaged";
+                            continue;
+                        }
+                        auto d = std::make_shared<Decoded>();
+                        if (decodeBlock(raw.data(), raw.data() + raw.size(), size_t(e.notes), e.first, version, *d, errs[i - w0]))
+                            compactRuns(*d);
+                        made[i - w0] = std::move(d);
+                    }
+                });
+            for (std::thread& t : pool) t.join();
+        }
+        for (uint32_t i = w0; i < w1; ++i) {
+            if (!errs[i - w0].empty()) { err = ".ghn: block " + std::to_string(i) + ": " + errs[i - w0]; return false; }
+            const Entry& e = entries[i];
+            if (e.kind == 0) {
+                const std::shared_ptr<const Decoded> d = fresh[i - w0] ? std::shared_ptr<const Decoded>(made[i - w0]) : lastDec;
+                if (!d) { err = ".ghn: block " + std::to_string(i) + " was not read"; return false; }
+                lastDec = d;
+                if (copied[i]) dec[i] = d;
+                if (version < 3 && d->counted) out.compressedSpam = true;  // a count chart's cells (issue #51)
+                std::vector<uint32_t> remap(d->big.size(), UINT32_MAX);  // the block's counts in the chart's table
+                for (Note n : d->notes) {
+                    if ((n.flags & kFlagBigCount) && n.count32() < d->big.size()) {
+                        uint32_t& r = remap[n.count32()];
+                        if (r == UINT32_MAX) r = out.bigCounts.intern(d->big[n.count32()]);
+                        out.notes.push_back(n);
+                        out.setBigCount(out.notes.back(), r);
+                    } else {
+                        n.flags = uint8_t(n.flags & ~kFlagBigCount);
+                        out.notes.push_back(n);
+                    }
+                }
+                foldIfLarge(out, foldedAt);
+            } else if (!addCopies(out, *dec[size_t(e.source)], entries[size_t(e.source)].first, e, foldedAt, err)) {
+                err = ".ghn: " + err;
+                return false;
+            }
+        }
+        if (prevLit >= int64_t(w0)) lastStored = std::move(stored[size_t(prevLit) - w0]);
     }
     for (const Note& n : out.notes) out.keys = std::max(out.keys, int(n.lane) + 1);
     out.keys = std::min(out.keys, kMaxKeys);
@@ -1119,155 +1339,129 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     return true;
 }
 
-namespace ghnfmt {
-// The shortest period p (notes) after which the chart repeats itself moved
-// in time - a pattern spammed over and over - looked for in its first notes;
-// 0 when there is none.
-size_t periodOf(const Chart& c) {
-    const size_t n = c.notes.size();
-    if (n < 4 * kBlockNotes) return 0;
-    const size_t look = std::min<size_t>(n, 1 << 20);
-    std::vector<Shape> sh(look);
-    std::vector<int64_t> dt(look);
-    for (size_t i = 0; i < look; ++i) {
-        sh[i] = shapeOf(c, c.notes[i]);
-        dt[i] = i + 1 < look ? toNs(c.notes[i + 1].time) - toNs(c.notes[i].time) : 0;
-    }
-    for (size_t p = 1; p <= 4096 && 4 * p < look; ++p) {
-        bool same = true;
-        for (size_t i = 0; i + p + 1 < look && same; ++i) same = sh[i] == sh[i + p] && dt[i] == dt[i + p];
-        if (same) return p;
-    }
-    return 0;
-}
-}  // namespace ghnfmt
 
-}  // namespace
-
-namespace {
-bool writeGhnAs(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats, uint32_t version);
 }  // namespace
 
 bool writeGhn(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats) {
-    if (chart.compressedSpam) {
-        err = kCompressedSpamRefused;
-        return false;
-    }
-    return writeGhnAs(path, chart, err, stats, ghnfmt::ghnVersionFor(chart));
-}
-
-bool writeGhnPreview(const std::string& path, const Chart& chart, std::string& err) {
-    // Version 2 holds counts that are compressed spam, and is read as such.
-    return writeGhnAs(path, chart, err, nullptr, chart.compressedSpam ? 2u : ghnfmt::ghnVersionFor(chart));
-}
-
-namespace {
-bool writeGhnAs(const std::string& path, const Chart& chart, std::string& err, GhnStats* stats, const uint32_t version) {
     using namespace ghnfmt;
-    const std::string meta = metaOf(chart);
-    const size_t n = chart.notes.size();
-    // Blocks of notes, a whole number of periods each when the chart repeats.
-    size_t blockNotes = kBlockNotes;
-    if (const size_t p = periodOf(chart)) blockNotes = p * std::max<size_t>(1, kBlockNotes / p);
-    struct Out {
-        Entry e;
-        std::string payload;
-    };
-    std::vector<Out> outs;
-    size_t lastLiteral = SIZE_MAX;
-    auto sameMoved = [&](size_t a, size_t b, size_t cnt, int64_t& shift) {  // block b == block a moved by shift
-        shift = toNs(chart.notes[b].time) - toNs(chart.notes[a].time);
-        for (size_t i = 0; i < cnt; ++i) {
-            if (toNs(chart.notes[b + i].time) - toNs(chart.notes[a + i].time) != shift) return false;
-            if (!(shapeOf(chart, chart.notes[a + i]) == shapeOf(chart, chart.notes[b + i]))) return false;
-        }
-        return true;
-    };
-    std::vector<size_t> literalStart;  // first note of each literal entry
-    uint64_t dataSize = 0;
-    for (size_t from = 0; from < n; from += blockNotes) {
-        const size_t cnt = std::min(blockNotes, n - from);
-        int64_t shift = 0;
-        if (lastLiteral != SIZE_MAX && cnt == outs[lastLiteral].e.notes && sameMoved(literalStart[lastLiteral], from, cnt, shift)) {
-            Out& prev = outs.back();
-            if (prev.e.kind == 1 && prev.e.source == lastLiteral &&
-                ((prev.e.copies == 1 && toNs(chart.notes[from].time) - prev.e.start != 0) ||
-                 (prev.e.copies > 1 && toNs(chart.notes[from].time) == prev.e.start + int64_t(prev.e.copies) * prev.e.shift))) {
-                if (prev.e.copies == 1) prev.e.shift = toNs(chart.notes[from].time) - prev.e.start;
-                ++prev.e.copies;  // no new entry: literalStart stays one a directory entry
-                continue;
-            }
-            Out rep;
-            rep.e.kind = 1;
-            rep.e.source = lastLiteral;
-            rep.e.copies = 1;
-            rep.e.start = toNs(chart.notes[from].time);
-            outs.push_back(rep);
-            literalStart.push_back(SIZE_MAX);
-            continue;
-        }
-        Out lit;
-        lit.e.kind = 0;
-        lit.e.notes = cnt;
-        lit.e.first = toNs(chart.notes[from].time);
-        const std::string raw = encodeBlock(chart, chart.notes.data() + from, cnt, lit.e.first, version);
-        lit.e.rawSize = raw.size();
-        lit.e.crc = crc32Of(raw.data(), raw.size());
-        std::string packed = deflateOf(raw, 6);
-        if (!packed.empty() && packed.size() < raw.size()) {
-            lit.e.packed = packed.size();
-            lit.payload = std::move(packed);
-        } else {
-            lit.payload = raw;
-        }
-        lit.e.offset = dataSize;
-        dataSize += lit.payload.size();
-        lastLiteral = outs.size();
-        outs.push_back(std::move(lit));
-        literalStart.push_back(from);
-    }
-    std::string dir;
-    for (const Out& o : outs) {
-        dir += char(o.e.kind);
-        if (o.e.kind == 0) {
-            putVar(dir, o.e.notes);
-            putVar(dir, o.e.rawSize);
-            putVar(dir, o.e.packed);
-            put32(dir, o.e.crc);
-            putZig(dir, o.e.first);
-            putVar(dir, o.e.offset);
-        } else {
-            putVar(dir, o.e.source);
-            putVar(dir, o.e.copies);
-            putZig(dir, o.e.shift);
-            putZig(dir, o.e.start);
-        }
-    }
+    const char* format = chart.autoCharted ? ".ghac" : ".ghn";
+    // Every note a note of its own (2.9.0): a stack, a count chart's cell,
+    // as that many notes, each counting one - never one counting for more.
+    ChartListing list;
+    if (!listChart(chart, list, kMaxListedNotes, format, err)) return false;
+    const uint64_t n = list.total();
+    const Count all(n);
+    const std::string meta = metaOf(chart, &all);
     std::string metaStored = deflateOf(meta, 9);
     const bool metaPacked = !metaStored.empty() && metaStored.size() < meta.size();
     if (!metaPacked) metaStored = meta;
-    std::string head = chart.autoCharted ? "GHAC" : "GHN1";
-    put32(head, version);
-    put32(head, 0);
-    put32(head, uint32_t(outs.size()));
-    const uint64_t metaOff = kHeader, dirOff = metaOff + metaStored.size(), dataOff = dirOff + dir.size();
-    put64(head, metaOff);
-    put32(head, metaPacked ? uint32_t(metaStored.size()) : 0);
-    put32(head, uint32_t(meta.size()));
-    put32(head, crc32Of(meta.data(), meta.size()));
-    put64(head, dirOff);
-    put32(head, uint32_t(dir.size()));
-    put32(head, crc32Of(dir.data(), dir.size()));
-    put64(head, dataOff);
-    put32(head, crc32Of(head.data(), 60));
+    const uint64_t metaOff = kHeader, dataOff = metaOff + metaStored.size();
+    // Written beside it and moved in place: a reader never sees half a file.
+    // The header goes in last, once the rest is known; the notes' blocks
+    // follow the meta, and the directory them (a reader goes by the
+    // header's offsets): no block is kept in memory once written.
     const std::string tmp = path + ".part";
     FILE* f = std::fopen(tmp.c_str(), "wb");
-    if (!f) { err = "cannot write " + path; return false; }
-    bool ok = std::fwrite(head.data(), 1, head.size(), f) == head.size() &&
-              std::fwrite(metaStored.data(), 1, metaStored.size(), f) == metaStored.size() &&
-              std::fwrite(dir.data(), 1, dir.size(), f) == dir.size();
-    for (const Out& o : outs)
-        if (ok && !o.payload.empty()) ok = std::fwrite(o.payload.data(), 1, o.payload.size(), f) == o.payload.size();
+    if (!f) {
+        err = "cannot write " + path;
+        return false;
+    }
+    const std::string zeros(kHeader, '\0');
+    bool ok = std::fwrite(zeros.data(), 1, zeros.size(), f) == zeros.size() &&
+              std::fwrite(metaStored.data(), 1, metaStored.size(), f) == metaStored.size();
+    // Packed on every core and written in order as they come, a few blocks
+    // in flight at once. A block of one note's notes (spam listed) the same
+    // as the block before it is that block again: packed once, its bytes
+    // written each time.
+    struct Packed {
+        Entry e;
+        std::string payload;
+    };
+    using Job = std::shared_future<std::shared_ptr<const Packed>>;
+    std::deque<std::pair<Job, size_t>> flight;  // each block and its notes
+    Job last;
+    int64_t lastNote = -1;
+    size_t lastCnt = 0;
+    std::string dir;
+    uint64_t dataSize = 0;
+    uint32_t blocks = 0;
+    const size_t window = packWorkers() * 2;
+    ghxProgressStart(n);  // a screen showing how far (a save past a billion notes), which can stop it
+    auto settle = [&](size_t keep) {
+        while (flight.size() > keep) {
+            const std::shared_ptr<const Packed> p = flight.front().first.get();
+            const size_t cnt = flight.front().second;
+            flight.pop_front();
+            if (!ok) continue;
+            const Entry& e = p->e;
+            dir += char(e.kind);
+            putVar(dir, e.notes);
+            putVar(dir, e.rawSize);
+            putVar(dir, e.packed);
+            put32(dir, e.crc);
+            putZig(dir, e.first);
+            putVar(dir, dataSize);  // the block's offset in the data
+            dataSize += p->payload.size();
+            ++blocks;
+            ok = p->payload.empty() || std::fwrite(p->payload.data(), 1, p->payload.size(), f) == p->payload.size();
+            if (ok && !ghxProgressWritten(cnt)) {
+                err = kGhxStopped;
+                ok = false;
+            }
+        }
+    };
+    for (uint64_t from = 0; ok && from < n; from += kBlockNotes) {
+        const size_t cnt = size_t(std::min<uint64_t>(kBlockNotes, n - from));
+        const int64_t one = list.uniform(from, cnt);
+        if (!(one >= 0 && lastNote >= 0 && cnt == lastCnt && ChartListing::same(chart.notes[size_t(one)], chart.notes[size_t(lastNote)])))
+            last = std::async(std::launch::async, [&list, &chart, from, cnt] {
+                       auto p = std::make_shared<Packed>();
+                       std::vector<Note> buf(cnt);
+                       list.copy(from, cnt, buf.data());
+                       p->e.kind = 0;
+                       p->e.notes = cnt;
+                       p->e.first = toNs(buf[0].time);
+                       const std::string raw = encodeBlock(chart, buf.data(), cnt, p->e.first, 3);
+                       p->e.rawSize = raw.size();
+                       p->e.crc = crc32Of(raw.data(), raw.size());
+                       std::string packed = deflateOf(raw, 6);
+                       if (!packed.empty() && packed.size() < raw.size()) {
+                           p->e.packed = packed.size();
+                           p->payload = std::move(packed);
+                       } else {
+                           p->e.packed = 0;
+                           p->payload = raw;
+                       }
+                       return std::shared_ptr<const Packed>(std::move(p));
+                   }).share();
+        lastNote = one;
+        lastCnt = cnt;
+        flight.emplace_back(last, cnt);
+        settle(window - 1);
+    }
+    settle(0);
+    if (ok && dir.size() > 0xFFFFFFFFull) {
+        err = std::string("a ") + format + "'s directory holds 4 GB at most";
+        ok = false;
+    }
+    const uint64_t dirOff = dataOff + dataSize;
+    if (ok) ok = std::fwrite(dir.data(), 1, dir.size(), f) == dir.size();
+    if (ok) {
+        std::string head = chart.autoCharted ? "GHAC" : "GHN1";
+        put32(head, 3);  // version 3: what a note's count says is notes listed (each 1 here)
+        put32(head, 0);
+        put32(head, blocks);
+        put64(head, metaOff);
+        put32(head, metaPacked ? uint32_t(metaStored.size()) : 0);
+        put32(head, uint32_t(meta.size()));
+        put32(head, crc32Of(meta.data(), meta.size()));
+        put64(head, dirOff);
+        put32(head, uint32_t(dir.size()));
+        put32(head, crc32Of(dir.data(), dir.size()));
+        put64(head, dataOff);
+        put32(head, crc32Of(head.data(), 60));
+        ok = seekTo(f, 0) && std::fwrite(head.data(), 1, head.size(), f) == head.size();
+    }
     ok = std::fclose(f) == 0 && ok;
     std::error_code ec;
     auto u8 = [](const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); };
@@ -1281,21 +1475,20 @@ bool writeGhnAs(const std::string& path, const Chart& chart, std::string& err, G
         }
     }
     if (!ok || ec) {
-        std::filesystem::remove(u8(tmp), ec);
-        err = "cannot write " + path;
+        std::error_code rm;
+        std::filesystem::remove(u8(tmp), rm);
+        if (err.empty()) err = writeFailText(path);
         return false;
     }
     if (stats) {
         stats->notes = n;
-        stats->blocks = 0;
+        stats->blocks = blocks;
         stats->repeats = 0;
-        for (const Out& o : outs) (o.e.kind == 0 ? stats->blocks : stats->repeats) += 1;
-        stats->bytes = dataOff + dataSize;
+        stats->bytes = dirOff + dir.size();
         stats->total = chart.playerNotes + chart.opponentNotes;
     }
     return true;
 }
-}  // namespace
 
 CountChartKind countChartKind(const std::string& path) {
     if (isThrChart(path)) return CountChartKind::Thr;
@@ -1334,45 +1527,114 @@ bool writeFnc1(const std::string& path, const Chart& chart, std::string& err) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
-    // Cells by time, then lane (as the converter sorts them).
-    struct Cell {
-        int32_t time;
-        uint8_t lane;
-        uint64_t count;
-    };
-    std::vector<Cell> cells;
-    uint64_t total = 0;
-    for (const Note& n : chart.notes) {
-        if (n.kind != kNormal) continue;
-        const Count c = chart.countOf(n);
-        if (!c.fits64() || total + c.w[0] < total) { err = "an iutk chart holds up to 2^64 - 1 notes"; return false; }
-        if (n.time < -2147483648.0 || n.time > 2147483647.0) { err = "an iutk chart holds times of 32 bits"; return false; }
-        total += c.w[0];
-        cells.push_back({int32_t(n.time), uint8_t((n.lane & 3) + (n.side ? 4 : 0)), c.w[0]});
+    // Every note a cell of its own counting one (2.9.0: no file the game
+    // writes keeps notes counting for more) - a stack, a count chart's cell,
+    // as that many cells - up to what the iutk engine reads (2^31 - 1).
+    for (const Note& n : chart.notes)
+        if (n.kind == kNormal && (n.time < -2147483648.0 || n.time > 2147483647.0)) {
+            err = "an iutk chart holds times of 32 bits";
+            return false;
+        }
+    ChartListing list;
+    if (!listChart(chart, list, 0x7FFFFFFFull, "an iutk .bin", err, [](const Note& n) { return n.kind == kNormal; })) return false;
+    const uint64_t cells = list.total();
+    if (!fitsOnDisk(path, 17.0 + 13.0 * double(cells), "iutk .bin", err)) return false;
+    // Cells by time, then lane (as the converter sorts them): the chart keeps
+    // its notes by time, side and lane, so only notes of one millisecond
+    // (lanes past 4 a side fold onto the first four) are put in order.
+    auto cellLane = [](const Note& n) { return uint8_t((n.lane & 3) + (n.side ? 4 : 0)); };
+    std::vector<uint32_t> order;
+    order.reserve(chart.notes.size());
+    for (size_t i = 0; i < chart.notes.size(); ++i)
+        if (list.start[i + 1] > list.start[i]) order.push_back(uint32_t(i));
+    for (size_t i = 0, j; i < order.size(); i = j) {
+        const int32_t t = int32_t(chart.notes[order[i]].time);
+        for (j = i + 1; j < order.size() && int32_t(chart.notes[order[j]].time) == t;) ++j;
+        if (j - i > 1)
+            std::stable_sort(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(j),
+                             [&](uint32_t a, uint32_t b) { return cellLane(chart.notes[a]) < cellLane(chart.notes[b]); });
     }
-    std::stable_sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return a.time != b.time ? a.time < b.time : a.lane < b.lane; });
-    // The same time and lane twice: one cell.
-    std::vector<Cell> merged;
-    for (const Cell& c : cells) {
-        if (!merged.empty() && merged.back().time == c.time && merged.back().lane == c.lane) merged.back().count += c.count;
-        else merged.push_back(c);
-    }
-    FILE* f = std::fopen(path.c_str(), "wb");
+    // Not sorted by time (a chart not finalized): all of them, by time then lane.
+    bool inTime = true;
+    for (size_t i = 1; i < order.size() && inTime; ++i) inTime = int32_t(chart.notes[order[i - 1]].time) <= int32_t(chart.notes[order[i]].time);
+    if (!inTime)
+        std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+            const int32_t ta = int32_t(chart.notes[a].time), tb = int32_t(chart.notes[b].time);
+            return ta != tb ? ta < tb : cellLane(chart.notes[a]) < cellLane(chart.notes[b]);
+        });
+    const std::string tmp = path + ".part";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) { err = "cannot write " + path; return false; }
-    std::string out = "FNC1";
-    out += char(3);
-    auto put32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) out += char(v >> (8 * i)); };
-    put32(uint32_t(merged.size()));
-    put32(uint32_t(total));
-    put32(uint32_t(total >> 32));
-    for (const Cell& c : merged) put32(uint32_t(c.time));
-    for (const Cell& c : merged) out += char(c.lane);
-    for (const Cell& c : merged) {
-        put32(uint32_t(c.count));
-        put32(uint32_t(c.count >> 32));
+    auto put32 = [](std::string& o, uint32_t v) { for (int i = 0; i < 4; ++i) o += char(v >> (8 * i)); };
+    std::string head = "FNC1";
+    head += char(3);
+    put32(head, uint32_t(cells));
+    put32(head, uint32_t(cells));  // the notes: one a cell
+    put32(head, uint32_t(cells >> 32));
+    bool ok = std::fwrite(head.data(), 1, head.size(), f) == head.size();
+    // The three columns - times, lanes, counts (each 1) - each at its place
+    // in the file, filled in one pass over the cells, a run of a note's
+    // cells at once.
+    std::string col[3];
+    uint64_t at[3] = {17, 17 + 4 * cells, 17 + 5 * cells};
+    uint64_t pending = 0;  // cells put in since the last report
+    constexpr size_t kChunk = size_t(8) << 20;  // the counts' column (8 bytes a cell) written at this
+    auto flush = [&](bool force) {
+        if (!ok || (!force && col[2].size() < kChunk)) return;
+        for (int c = 0; c < 3 && ok; ++c) {
+            if (col[c].empty()) continue;
+            ok = seekTo(f, at[c]) && std::fwrite(col[c].data(), 1, col[c].size(), f) == col[c].size();
+            at[c] += col[c].size();
+            col[c].clear();
+        }
+        if (ok && !ghxProgressWritten(pending)) {
+            err = kGhxStopped;
+            ok = false;
+        }
+        pending = 0;
+    };
+    auto repeat = [](std::string& o, const char* bytes, size_t len, size_t times) {
+        const size_t from = o.size();
+        o.resize(from + len * times);
+        for (size_t k = 0; k < times; ++k) std::memcpy(o.data() + from + k * len, bytes, len);
+    };
+    static const char kOne[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    ghxProgressStart(cells);  // a screen showing how far, which can stop it
+    for (const uint32_t i : order) {
+        if (!ok) break;
+        const Note& n = chart.notes[i];
+        const uint32_t t = uint32_t(int32_t(n.time));
+        const char time[4] = {char(t), char(t >> 8), char(t >> 16), char(t >> 24)};
+        const char lane = char(cellLane(n));
+        for (uint64_t k = list.start[i + 1] - list.start[i]; k && ok;) {
+            const size_t m = size_t(std::min<uint64_t>(k, std::max<size_t>(1, (kChunk - std::min(kChunk, col[2].size())) / 8)));
+            repeat(col[0], time, 4, m);
+            col[1].append(m, lane);
+            repeat(col[2], kOne, 8, m);
+            k -= m;
+            pending += m;
+            flush(false);
+        }
     }
-    const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
-    if (std::fclose(f) != 0 || !ok) { err = "cannot write " + path; return false; }
+    flush(true);
+    ok = std::fclose(f) == 0 && ok;
+    std::error_code ec;
+    auto u8 = [](const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); };
+    if (ok) {
+        std::filesystem::rename(u8(tmp), u8(path), ec);
+        if (ec) {  // Windows does not rename over a file: the old chart goes first
+            std::error_code rm;
+            std::filesystem::remove(u8(path), rm);
+            ec.clear();
+            std::filesystem::rename(u8(tmp), u8(path), ec);
+        }
+    }
+    if (!ok || ec) {
+        std::error_code rm;
+        std::filesystem::remove(u8(tmp), rm);
+        if (err.empty()) err = writeFailText(path);
+        return false;
+    }
     return true;
 }
 
@@ -1391,7 +1653,7 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
         return false;
     }
     sn = StreamedNotes{};
-    sn.compressedSpam = c.compressedSpam;  // the writers turn it away (issue #51)
+    sn.compressedSpam = c.compressedSpam;  // what it came as (issue #51): the writers list every note all the same (2.9.0)
     StreamedNotesBuilder b(sn);
     const double bpm0 = c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
     j = "{\"song\":{\"song\":" + esc(c.title) + ",\"bpm\":" + num(bpm0) + ",\"speed\":" + num(c.speed) +
@@ -1598,15 +1860,25 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     }
     bool ok;
     std::string saved = out;
-    if (endsWithI(out, kGhxExt)) ok = writeChartAsOwn(out, c, saved, err);  // a billion notes at most, each a record (past that, .ghc)
-    else if (endsWithI(out, kBinaryChartExt)) {                              // any number: each cell one note counting all of its
+    // Every note listed in any of them (2.9.0): .ghx any number the disk
+    // holds, .thr 2^53, .ghc, .ghb and .ghn 4,294,967,295, iutk .bin 2^31 - 1.
+    if (endsWithI(out, kGhxExt)) {
+        ok = writeChartAsOwn(out, c, saved, err);
+    } else if (endsWithI(out, kBinaryChartExt) || endsWithI(out, kBigitChartExt)) {
         std::string j;
         StreamedNotes sn;
-        ok = chartAsStreamed(c, j, sn, err) && writeBinaryChart(out, j, sn, 3, err, streamedTotal(sn) > Count(kGhxMaxNotes));
-    } else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
-    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);        // 64-bit counts at most
-    else {
-        err = "a max-notes chart is saved as .ghx (a billion notes at most), .ghc, .thr or .bin";
+        ok = chartAsStreamed(c, j, sn, err) &&
+             (endsWithI(out, kBinaryChartExt) ? writeBinaryChart(out, j, sn, 3, err) : writeBigitChart(out, j, sn, err));
+    } else if (endsWithI(out, kCountChartExt)) {
+        ok = writeGhn(out, c, err);
+    } else if (endsWithI(out, kThrExt)) {
+        ok = writeThrChart(out, c, err);
+    } else if (endsWithI(out, ".bin")) {
+        ok = writeFnc1(out, c, err);
+    } else if (endsWithI(out, ".json")) {
+        ok = writeChartAsJson(out, c, err);
+    } else {
+        err = "a max-notes chart is saved as .ghx, .json, .ghc, .ghb, .ghn, .thr or .bin";
         ok = false;
     }
     if (!ok) {
@@ -1686,22 +1958,10 @@ WrRefusal wrModeRefusal(const Chart& c) {
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
 }
 
-namespace {
-
-// A count for a line of text: every digit up to 30 of them, past that its
-// first three and the power of ten (2^65,536 - 1 has 19,729 digits).
-std::string countText(const Count& c) {
-    if (c.bits() <= 99) return c.grouped();
-    const std::string d = c.str();
-    return "about " + d.substr(0, 1) + "." + d.substr(1, 2) + "e" + std::to_string(d.size() - 1);
-}
-
-}  // namespace
-
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
-    std::string written = out;  // a .ghx asked for past a billion notes is a .ghc (issue #120)
+    std::string written = out;
     auto done = [&](const Count& notes, std::string detail) {
         if (info) {
             info->notes = notes;
@@ -1712,13 +1972,16 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         }
         return true;
     };
-    if (endsWithI(out, kBigitChartExt) || endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
-        err = "the game's old .ghb, .ghn and .ghac are no longer written: write .ghx (or .ghc, which holds any number of notes)";
+    // Every format the game has read and written (2.9.0), every note listed
+    // in each: no file the game writes keeps notes counting for more.
+    const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt), toGhb = endsWithI(out, kBigitChartExt);
+    const bool toGhac = endsWithI(out, kAutoChartExt);
+    if (isAutoChartFile(in) && !toGhx && !toGhac) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
         return false;
     }
-    const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
-    if (isAutoChartFile(in) && !toGhx) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+    if (toGhac && !isAutoChartFile(in)) {
+        err = ".ghac is AutoChart's own: write .ghn";
         return false;
     }
     std::string flpFile;
@@ -1736,7 +1999,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
-    if (toGhx || toGhc) {  // the game's own: .ghx (issue #114), or .ghc for any number of notes (issue #120)
+    if (toGhx || toGhc || toGhb) {  // the game's own: .ghx (issue #114), and its old .ghc and .ghb (issues #120 and #122)
         std::string skeleton;
         StreamedNotes sn;
         if (!fromFlp && !edit && !isCountChart(in) && !isThrChart(in) && !isAutoChartFile(in)) {
@@ -1754,18 +2017,14 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             if (!load(c) || !chartAsStreamed(c, skeleton, sn, err, true)) return false;
         }
         GhxWriteStats st;
-        if (toGhc) {  // asked for: each stack one note counting all of its notes
+        if (toGhc || toGhb) {  // every note listed, up to 4,294,967,295
             st.total = streamedTotal(sn);
-            if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
-            return done(st.total, "(.ghc)");
+            if (toGhc ? !writeBinaryChart(out, skeleton, sn, 3, err) : !writeBigitChart(out, skeleton, sn, err)) return false;
+            return done(st.total, toGhc ? "(.ghc, every note listed)" : "(.ghb, every note listed)");
         }
-        // Every note listed, past a billion too (issue #124); only what the
-        // disk cannot hold listed (or 2^64 notes and more) is the .ghc beside
-        // it, and the detail says so.
+        // Every note listed, past a billion too (issue #124); what the disk
+        // cannot hold listed (or 2^64 notes and more) is not written.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
-        if (st.asGhc)
-            return done(st.total, "(it counts " + countText(st.total) + " notes" + (st.whyGhc.empty() ? std::string() : ": " + st.whyGhc) +
-                                      " - saved as .ghc, every note counted)");
         return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
                                   (st.listed ? ", every note listed (revision 3)" : std::string()) +
                                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
@@ -1773,8 +2032,13 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     }
     Chart c;
     if (!load(c)) return false;
+    if (endsWithI(out, kCountChartExt) || toGhac) {  // the game's old count file: every note listed (count 1)
+        GhnStats gs;
+        if (!writeGhn(out, c, err, &gs)) return false;
+        return done(c.playerNotes + c.opponentNotes, std::string(toGhac ? "(AutoChart .ghac" : "(.ghn") + ", every note listed)");
+    }
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
         return false;
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
@@ -1783,13 +2047,13 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     }
     if (endsWithI(out, ".bin")) {
         if (!writeFnc1(out, c, err)) return false;
-        return done(c.playerNotes + c.opponentNotes, "(iutk FNC1)");
+        return done(c.playerNotes + c.opponentNotes, "(iutk FNC1, a cell a note)");
     }
     if (endsWithI(out, ".json")) {  // Psych's JSON, which every FNF engine reads (issue #78)
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghx, .ghc, .thr, .bin or .json";
+    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr or .bin";
     return false;
 }
 

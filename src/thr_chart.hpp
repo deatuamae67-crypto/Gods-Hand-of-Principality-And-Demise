@@ -51,8 +51,12 @@ bool loadThrChart(const std::string& path, Chart& out, std::string& err);
 // unnamed); empty when it is not one.
 std::vector<std::string> thrPartNames(const std::string& path);
 // The chart as .thr (deflated, filtered), as threadripper reads it: every
-// note a record of its own, up to 2^53 (its files number them in 64-bit
-// floating point); refused for compressed spam (issue #51).
+// note a record of its own - a stack, a count chart's cell, as that many
+// records (2.9.0: no file the game writes keeps notes counting for more) -
+// up to 2^53 (its files number them in 64-bit floating point). Reading one,
+// records of the same note in a row are one note counting all of them.
 bool writeThrChart(const std::string& path, const Chart& chart, std::string& err);
+// zlib's crc32_combine: the CRC-32 of A then B from A's, B's and B's length.
+uint32_t crc32Combine(uint32_t crc1, uint32_t crc2, uint64_t len2);
 
 }  // namespace gh

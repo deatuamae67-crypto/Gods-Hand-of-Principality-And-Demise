@@ -690,7 +690,23 @@ This chart has compressed spam (notes worth more than one), kept only as iutk .b
 Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Salvato come .bin di iutk (questo chart ha compressed spam, che il .ghx e il JSON non contengono): 
 A JSON writes each of its 	Un JSON scrive ognuna delle sue 
  notes out as text: Save as .ghx (Song tab), which lists any number of them	 note come testo: salva come .ghx (scheda Song), che ne elenca quante se ne vuole
-Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed spam (note che valgono più di una): si salva come .bin di iutk, il suo formato
+The game's own chart: each note a record, any number of them.	Il chart del gioco stesso: ogni nota un record, quante se ne vuole.
+The game's own chart: no JSON made, every note listed, any number of them.	Il chart del gioco stesso: senza JSON, ogni nota elencata, quante se ne vuole.
+The game's binary chart of before: every note listed, up to 4,294,967,295.	Il vecchio chart binario del gioco: ogni nota elencata, fino a 4.294.967.295.
+The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295.	Il vecchio chart bigit del gioco, il più piccolo: ogni nota elencata, fino a 4.294.967.295.
+The game's count chart of before: every note listed, up to 4,294,967,295.	Il vecchio chart di conteggi del gioco: ogni nota elencata, fino a 4.294.967.295.
+The threadripper engine's chart: every note a record, up to 2^53.	Il chart del motore threadripper: ogni nota un record, fino a 2^53.
+The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647.	Il chart del motore iutk (FNC1): quattro corsie per lato, niente note tenute; ogni nota una cella, fino a 2.147.483.647.
+The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes.	Il chart del motore iutk (FNC1): quattro corsie per lato, niente note tenute; fino a 2.147.483.647 note.
+ Past a billion notes: every one listed.	 Oltre un miliardo di note: tutte elencate.
+Made by AutoChart: it saves as .ghx or .ghac only, which keep the shame watermark	Fatto da AutoChart: si salva solo come .ghx o .ghac, che tengono la filigrana della vergogna
+Compressed spam (notes worth more than one): saving lists every one of its notes, in any format	Compressed spam (note che valgono più di una): salvando, ogni sua nota viene elencata, in qualsiasi formato
+Save as	Salva come
+Psych JSON	JSON di Psych
+Both	Entrambi
+Compressed JSON	JSON compresso
+.ghx (AutoChart's)	.ghx (di AutoChart)
+.ghac (AutoChart's)	.ghac (di AutoChart)
 Past a billion notes: it saves as .ghc, as it was found (Save as .ghx lists every note: gigabytes)	Oltre un miliardo di note: si salva come .ghc, come è stato trovato (salvare come .ghx elenca ogni nota: gigabyte)
 Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)	Oltre un miliardo di note: si salva come .ghx, ognuna elencata (come .ghc da 2^64 in su)
 The notes were saved, but not the events: events.json could not be written: 	Le note sono state salvate, ma non gli eventi: impossibile scrivere events.json: 
@@ -771,13 +787,7 @@ SNAP +	GRIGLIA +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Test su Android e idee da JS Engine: stili di accensione degli strum, velocità dell'arcobaleno, pulsanti touch, showcase e preimpostazioni dei colori delle note, e molte correzioni
 testing and ideas (Android)	test e idee (Android)
 Writes each chart as 	Scrive ogni chart come 
-The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc).	Il chart del gioco stesso: ogni nota un record, quante se ne vuole (più di quante il disco ne contenga elencate: salvato come .ghc).
-The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122).	Il vecchio chart del gioco: ogni pila una nota con il suo conteggio, quante se ne vuole, piccolo a qualsiasi conteggio (issue #122).
 Psych's JSON: every engine reads it.	Il JSON di Psych: ogni motore lo legge.
-The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc).	Il chart del gioco stesso: senza JSON, ogni nota elencata (più di quanto il disco contenga: salvato come .ghc).
-The game's old chart: each stack one note with its count, any number of them (issue #122).	Il vecchio chart del gioco: ogni pila una nota con il suo conteggio, quante se ne vuole (issue #122).
-The threadripper engine's chart.	Il chart del motore threadripper.
-The iutk engine's chart (FNC1).	Il chart del motore iutk (FNC1).
 READ FROM	LETTO DA
 %s notes, %.2f s	%s note, %.2f s
 CONVERT ALL	CONVERTI TUTTI

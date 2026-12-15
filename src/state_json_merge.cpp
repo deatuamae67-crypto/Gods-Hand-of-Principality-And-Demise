@@ -94,12 +94,16 @@ struct OutFormat {
     const char* ext;
     const char* what;
 };
+// Every format the game reads and wrote before (2.9.0), each listing every
+// note as a note of its own - never one counting for more.
 constexpr OutFormat kOutFormats[] = {
     {".json", "Psych's JSON: every engine reads it."},
-    {".ghx", "The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc)."},
-    {".thr", "The threadripper engine's chart."},
-    {".bin", "The iutk engine's chart (FNC1)."},
-    {".ghc", "The game's old chart: each stack one note with its count, any number of them (issue #122)."},
+    {".ghx", "The game's own chart: no JSON made, every note listed, any number of them."},
+    {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+    {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes."},
+    {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
+    {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
+    {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
 };
 int& outFormat() {  // the one chosen, kept while the game runs
     static int f = 0;
