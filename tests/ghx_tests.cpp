@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "chart.hpp"
+#include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
@@ -170,7 +171,7 @@ void testReferenceFiles(const fs::path& base) {
     if (!wrote || st.notes != 22 || st.blocks != 1)
         std::printf("    engine.ghx: %s, %llu notes of %llu, %llu blocks\n", wrote ? "written" : err.c_str(), (unsigned long long)st.notes,
                     (unsigned long long)nj.rawCount, (unsigned long long)st.blocks);
-    CHECK(wrote && st.notes == 22 && nj.rawCount == 21 && st.blocks == 1 && st.bytes == fs::file_size(base / "engine.ghx") && !st.countedOnce);
+    CHECK(wrote && st.notes == 22 && nj.rawCount == 21 && st.blocks == 1 && st.bytes == fs::file_size(base / "engine.ghx"));
     {
         std::string sw, why;
         StreamedNotes nw;
@@ -286,15 +287,11 @@ void testWriter(const fs::path& base) {
         huge.setCount(huge.notes.back(), Count(uint64_t(400000000)));
     }
     huge.finalize(120);
-    CHECK(!writeChartAsGhx(str(base / "huge.ghx"), huge, err) && err.find("1,000,000,000") != std::string::npos &&
-          !fs::exists(base / "huge.ghx"));
+    // Past a billion notes writeGhx refuses (writeOwnChart lists them all,
+    // below); no writer counts each of them once (2.9.0: no note left out).
     GhxWriteStats hs;
-    CHECK(writeChartAsGhx(str(base / "huge.ghx"), huge, err, &hs, true) && hs.countedOnce && hs.notes == 4 &&
-          hs.total == Count(uint64_t(1600000000)));
-    {
-        Chart h;
-        CHECK(loadChartFile(str(base / "huge.ghx"), "Normal", h, err) && h.notes.size() == 4 && h.playerNotes == Count(4));
-    }
+    CHECK(!writeChartAsGhx(str(base / "huge.ghx"), huge, err, &hs) && err.find("1,000,000,000") != std::string::npos &&
+          !fs::exists(base / "huge.ghx") && hs.total == Count(uint64_t(1600000000)));
     // AutoChart's mark, kept through the file.
     Chart ac = huge;
     ac.notes.resize(2);
@@ -429,44 +426,57 @@ void testOwnChartAndCache(const fs::path& base) {
         Chart back;
         CHECK(loadChartFile(saved, "Normal", back, err) && back.notes.size() == 4 && back.playerNotes == Count(uint64_t(4000000000ull)) &&
               !back.compressedSpam && back.countOf(back.notes[3]) == Count(uint64_t(1000000000)));
-        CHECK(ghcBeside("a/b.c/song-hard.ghx") == "a/b.c/song-hard.ghc" && ghcBeside("x.ghx") == "x.ghc");
-        // The .ghc asked for (Save as .ghc, issue #122): any count, a few
-        // bytes for four billion notes; compressed spam only past a billion.
+        // The .ghc asked for (Save as .ghc, issue #122): every note listed
+        // too (2.9.0: no file the game writes keeps notes counting for
+        // more) - four billion of them in about twenty megabytes (a block of
+        // one note's notes the same as the one before it is packed once, at
+        // what deflate packs it to), read back as the four stacks they are.
         {
             GhxWriteStats gst;
             CHECK(writeChartAsOwnGhc(str(base / "asked.ghc"), big, err, &gst) && gst.asGhc && gst.total == Count(uint64_t(4000000000ull)) &&
-                  gst.notes == 4 && gst.bytes == fileSize(str(base / "asked.ghc")) && gst.bytes < 4096);
+                  gst.notes == 4000000000ull && gst.bytes == fileSize(str(base / "asked.ghc")) && gst.bytes < 24000000);
             Chart askedBack;
             CHECK(loadChartFile(str(base / "asked.ghc"), "Normal", askedBack, err) && askedBack.playerNotes == big.playerNotes &&
-                  askedBack.notes.size() == 4 && !askedBack.compressedSpam);
-            CHECK(writeChartAsOwnGhc(str(base / "asked-small.ghc"), small, err, &gst) && gst.total == Count(4));
+                  askedBack.notes.size() == 4 && !askedBack.compressedSpam &&
+                  askedBack.countOf(askedBack.notes[2]) == Count(uint64_t(1000000000)));
+            CHECK(writeChartAsOwnGhc(str(base / "asked-small.ghc"), small, err, &gst) && gst.total == Count(4) && gst.notes == 4);
+            // Compressed spam (notes worth three): listed, each a note.
             Chart spamSmall = small;
             for (Note& n : spamSmall.notes) spamSmall.setCount(n, Count(3));
             spamSmall.compressedSpam = true;
-            CHECK(!writeChartAsOwnGhc(str(base / "spam-small.ghc"), spamSmall, err) && !fs::exists(base / "spam-small.ghc"));
+            CHECK(writeChartAsOwnGhc(str(base / "spam-small.ghc"), spamSmall, err, &gst) && gst.notes == 12);
+            std::string sk;
+            StreamedNotes sn;
+            CHECK(readBinaryChart(str(base / "spam-small.ghc"), sk, sn, err) && sn.rawCount == 12 && sn.notes.size() == 4 &&
+                  !sn.compressedSpam && sn.big.empty());
+            Chart ss;
+            CHECK(loadChartFile(str(base / "spam-small.ghc"), "Normal", ss, err) && ss.playerNotes == Count(12) && !ss.compressedSpam);
         }
-        // A chart of compressed spam (iutk .bin counts) past a billion: the
-        // .ghc writer turns it away by itself; the .ghx lists its notes.
+        // A chart of compressed spam (iutk .bin counts) past a billion: each
+        // writer lists its notes.
         Chart spam = big;
         spam.compressedSpam = true;
-        CHECK(!writeChartAsGhc(str(base / "spam.ghc"), spam, err) && !fs::exists(base / "spam.ghc"));
+        CHECK(writeChartAsGhc(str(base / "spam.ghc"), spam, err) && fs::exists(base / "spam.ghc"));
         CHECK(writeChartAsOwn(str(base / "spam.ghx"), spam, saved, err, &st) && st.listed && saved == str(base / "spam.ghx"));
         // More than any .ghx lists (2^64 notes), or more than the disk holds
-        // listed: the .ghc, every note counted, and why.
+        // listed: nothing is written (never a file of notes counting for
+        // more), and why.
         Chart vast = small;
         Count c64;
         CHECK(Count::parseExpr("2^64", c64));
         vast.setCount(vast.notes[0], c64);
         vast.finalize(120);
-        CHECK(writeChartAsOwn(str(base / "vast.ghx"), vast, saved, err, &st) && st.asGhc && saved == str(base / "vast.ghc") &&
-              st.whyGhc.find("2^64") != std::string::npos && !fs::exists(base / "vast.ghx"));
+        CHECK(!writeChartAsOwn(str(base / "vast.ghx"), vast, saved, err, &st) && st.tooBig && !st.asGhc &&
+              st.whyTooBig.find("2^64") != std::string::npos && !fs::exists(base / "vast.ghx") && !fs::exists(base / "vast.ghc"));
         Chart wide = small;
         wide.setCount(wide.notes[0], Count(uint64_t(1) << 62));
         wide.finalize(120);
-        CHECK(writeChartAsOwn(str(base / "wide.ghx"), wide, saved, err, &st) && st.asGhc && saved == str(base / "wide.ghc") &&
-              st.whyGhc.find("would take about") != std::string::npos && st.estimate > 1000000000000000ull && !fs::exists(base / "wide.ghx"));
-        Chart wb;
-        CHECK(loadChartFile(saved, "Normal", wb, err) && wb.playerNotes == wide.playerNotes && !wb.compressedSpam);
+        CHECK(!writeChartAsOwn(str(base / "wide.ghx"), wide, saved, err, &st) && st.tooBig && !st.asGhc &&
+              st.whyTooBig.find("would take about") != std::string::npos && st.estimate > 1000000000000000ull &&
+              !fs::exists(base / "wide.ghx") && !fs::exists(base / "wide.ghc"));
+        // The formats of before past what they list: refused, nothing written.
+        CHECK(!writeChartAsOwnGhc(str(base / "wide.ghc"), wide, err) && err.find(".ghx lists any number") != std::string::npos &&
+              !fs::exists(base / "wide.ghc") && !fs::exists(base / "wide.ghc.part"));
     }
     // The cache: a .ghx of 3,000,000 records (1,000 notes a lane each
     // millisecond for 0.75 s) stacked into 12,000 notes - kept once read,
@@ -636,7 +646,7 @@ void testListed(const fs::path& base) {
         setGhxProgress(&prog);
         const bool wrote = writeOwnChart(str(base / "p.ghx"), sk, sn, out, err, &st);
         setGhxProgress(nullptr);
-        CHECK(plan.pastBillion && !plan.asGhc && plan.total == total && plan.blockTarget == (1u << 20) && wrote &&
+        CHECK(plan.pastBillion && !plan.tooBig && plan.total == total && plan.blockTarget == (1u << 20) && wrote &&
               prog.total.load() == total.sat64() && prog.written.load() == total.sat64() && prog.fraction() == 1.0 &&
               plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2);
         if (!(plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2))

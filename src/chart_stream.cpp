@@ -1309,9 +1309,188 @@ Count StreamedNotes::countAt(size_t i) const {
     return c ? *c : Count(1);
 }
 
-const char* const kCompressedSpamRefused =
-    "this chart has compressed spam (notes worth more than one note: iutk's .bin, .raid, or a count file of God's Hand "
-    "before 2.5.0); .thr keeps notes listed one by one, never a note worth more: keep it as iutk .bin";
+bool listNotes(const StreamedNotes& sn, ListedNotes& out, uint64_t max, const char* format, std::string& err) {
+    out.sn = &sn;
+    out.start.assign(sn.notes.size() + 1, 0);
+    uint64_t at = 0;
+    size_t b = 0;  // sn.big, in order of their notes
+    for (size_t i = 0; i < sn.notes.size(); ++i) {
+        out.start[i] = at;
+        Count c(sn.notes[i].stack ? sn.notes[i].stack : 1);
+        if (!sn.notes[i].stack) {
+            while (b < sn.big.size() && sn.big[b].first < i) ++b;
+            if (b < sn.big.size() && sn.big[b].first == i && sn.big[b].second < sn.bigValues.size()) c = sn.bigValues[sn.big[b].second];
+        }
+        if (!c.fits64() || c.w[0] > max - at) {  // at <= max all along
+            Count all;
+            for (size_t k = 0; k < sn.notes.size(); ++k) all += sn.countAt(k);
+            err = std::string("this chart has ") + all.shown() + " notes: " + format + " lists at most " + Count(max).grouped() +
+                  ", each a note of its own (no file is written with notes counting for more; .ghx lists any number)";
+            out.start.clear();
+            return false;
+        }
+        at += c.w[0];
+    }
+    out.start.back() = at;
+    return true;
+}
+
+size_t ListedNotes::noteAt(uint64_t listed) const {
+    const size_t i = size_t(std::upper_bound(start.begin(), start.end(), listed) - start.begin());
+    return std::min(i ? i - 1 : 0, sn->notes.size() - 1);
+}
+
+void ListedNotes::copy(uint64_t from, size_t count, StreamedNote* out) const {
+    if (!count || sn->notes.empty()) return;
+    size_t i = noteAt(from);
+    uint64_t left = start[i + 1] - from;  // note i's notes from `from` on
+    for (size_t k = 0; k < count; ++k) {
+        while (left == 0 && i + 1 < sn->notes.size()) {
+            ++i;
+            left = start[i + 1] - start[i];
+        }
+        out[k] = sn->notes[i];
+        out[k].stack = 1;
+        if (left) --left;
+    }
+}
+
+int64_t ListedNotes::uniform(uint64_t from, size_t count) const {
+    if (!count || sn->notes.empty()) return -1;
+    const size_t i = noteAt(from), j = noteAt(from + count - 1);
+    for (size_t k = i + 1; k <= j; ++k)
+        if (!sameNote(sn->notes[k], sn->notes[i])) return -1;
+    return int64_t(i);
+}
+
+bool sameNote(const StreamedNote& a, const StreamedNote& b) {
+    return std::memcmp(&a.time, &b.time, sizeof a.time) == 0 && std::memcmp(&a.length, &b.length, sizeof a.length) == 0 &&
+           a.data == b.data && a.type == b.type;
+}
+
+ListedStacker::ListedStacker(StreamedNotes& out, std::vector<uint64_t> ranges, std::vector<std::pair<uint64_t, uint32_t>> big,
+                             bool runs)
+    : out_(out), ranges_(std::move(ranges)), big_(std::move(big)), lastT_(kNoteDataValues, -1e300), runs_(runs) {
+    out_.notes.clear();
+    out_.rangeStart.clear();
+    out_.big.clear();
+}
+
+void ListedStacker::flush() {
+    if (!pending_) return;
+    pending_ = false;
+    StreamedNote n = pend_;
+    if (pendCount_.fits64() && pendCount_.w[0] <= 255) {
+        n.stack = uint8_t(pendCount_.w[0]);
+    } else {
+        n.stack = 0;
+        out_.addBig(uint64_t(out_.notes.size()), pendCount_);
+    }
+    lastT_[size_t(n.noteData())] = -1e300;  // as addCount: nothing stacks on it
+    out_.notes.push_back(n);
+}
+
+void ListedStacker::sections() {
+    if (r_ < ranges_.size() && ranges_[r_] <= at_) flush();
+    while (r_ < ranges_.size() && ranges_[r_] <= at_) {
+        out_.rangeStart.push_back(uint32_t(out_.notes.size()));
+        from_ = out_.notes.size();
+        std::fill(lastT_.begin(), lastT_.end(), -1e300);
+        ++r_;
+    }
+}
+
+void ListedStacker::add(const StreamedNote& n, uint64_t count) {
+    while (count) {
+        sections();
+        uint64_t len = count;
+        if (r_ < ranges_.size()) len = std::min(len, ranges_[r_] - at_);  // up to the next section
+        run(n, len);
+        at_ += len;
+        count -= len;
+    }
+}
+
+void ListedStacker::run(const StreamedNote& n, uint64_t count) {
+    const int data = n.noteData();
+    if (runs_ && n.stack == 1) {  // past a billion: the run counted, one note
+        if (pending_ && sameNote(pend_, n)) {
+            pendCount_ += Count(count);
+        } else {
+            flush();
+            pend_ = n;
+            pendCount_ = Count(count);
+            pending_ = true;
+        }
+        return;
+    }
+    flush();
+    if (n.stack != 1) {  // a note the file keeps with its stack, or a count's cell: as it is
+        for (uint64_t k = 0; k < count; ++k) {
+            if (n.stack == 0) {
+                const uint64_t idx = at_ + k;
+                while (b_ < big_.size() && big_[b_].first < idx) ++b_;
+                if (b_ < big_.size() && big_[b_].first == idx) out_.big.push_back({uint64_t(out_.notes.size()), big_[b_].second});
+                lastT_[size_t(data)] = -1e300;  // as addCount: nothing stacks on it
+            } else {
+                lastT_[size_t(data)] = n.time;
+            }
+            out_.notes.push_back(n);
+        }
+        return;
+    }
+    // A run of the same note finds the same note to stack on until that one
+    // is full (what is between was passed over and is as it was): it takes
+    // as many as it has room for at once.
+    while (count) {
+        double& last = lastT_[size_t(data)];
+        StreamedNote* k = nullptr;
+        if (std::fabs(n.time - last) < 1.0 && !out_.notes.empty()) {
+            for (size_t i = out_.notes.size(); i-- > from_;) {
+                StreamedNote& c = out_.notes[i];
+                if (c.noteData() == data && std::fabs(c.time - n.time) < 1.0 && c.stack != 0 && c.stack < 255) {
+                    k = &c;
+                    break;
+                }
+                if (out_.notes.size() - i > 64) break;
+            }
+        }
+        if (!k) {
+            last = n.time;
+            out_.notes.push_back(n);
+            --count;
+            continue;
+        }
+        const uint64_t take = std::min<uint64_t>(count, uint64_t(255 - k->stack));
+        k->length = std::max(k->length, n.length);
+        if (n.typeIdx() && !k->typeIdx()) k->setTypeIdx(n.typeIdx());
+        k->stack = uint8_t(k->stack + take);
+        count -= take;
+    }
+}
+
+bool ListedStacker::finish() {
+    flush();
+    while (r_ < ranges_.size()) {  // the end marker (and sections past the notes)
+        out_.rangeStart.push_back(uint32_t(out_.notes.size()));
+        ++r_;
+    }
+    return out_.notes.size() <= 0xFFFFFFFFull;
+}
+
+std::vector<uint64_t> ListedNotes::ranges() const {
+    std::vector<uint64_t> r;
+    r.reserve(sn->rangeStart.size());
+    for (uint32_t x : sn->rangeStart) r.push_back(x < start.size() ? start[x] : total());
+    return r;
+}
+
+std::array<uint64_t, kNoteDataValues> ListedNotes::dataCount() const {
+    std::array<uint64_t, kNoteDataValues> d{};
+    for (size_t i = 0; i + 1 < start.size(); ++i) d[size_t(sn->notes[i].noteData())] += start[i + 1] - start[i];
+    return d;
+}
+
 
 uint16_t StreamedNotes::typeIndex(const std::string& name) {
     for (size_t i = 0; i < types.size(); ++i)

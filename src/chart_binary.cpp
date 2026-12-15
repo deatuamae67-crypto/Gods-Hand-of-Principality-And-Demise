@@ -24,13 +24,18 @@
 //       compressed spam into a .ghc.
 //   blocks: u32 bytes, u32 packed, each; then the packed blocks
 //
+// Since 2.9.0 every .ghc is version 3 with each note of the chart a note of
+// its own - stack 1, rawCount the notes - whatever the chart (no file
+// holds compressed spam): reading one stacks its notes again as reading a
+// chart's JSON does. A block of one note's notes (spam listed) is packed
+// once and written as many times as it comes in a row.
+//
 // A block holds five columns, their lengths first (u32 each): times (the
 // change of the gap from the note before, in ns, zigzag varints), lengths
 // (us, zigzag varints), noteData (version 3: varints, 0..2047; before: bytes),
 // stack bytes (0: the count is in the big table), types (varints; bit 15 the
 // alt flag). Version 1 kept the alt flag in bit 7 of noteData (values 0..63
-// only). Version 3 is written when no note needs the big table, else 6; 1 to
-// 5 are still read.
+// only). 1 to 6 are read.
 #include "chart_binary.hpp"
 
 #include "bigit_chart.hpp"
@@ -47,6 +52,7 @@
 #include <thread>
 #include <vector>
 
+#include "ghx_chart.hpp"
 #include "miniz.h"
 
 namespace gh {
@@ -54,7 +60,7 @@ namespace gh {
 namespace {
 
 constexpr uint32_t kMagic = 0x42434847u;  // "GHCB"
-constexpr uint32_t kVersion = 6;  // 1 to 5 are still read
+constexpr uint32_t kVersion = 6;  // the newest read; 3 is written
 constexpr uint32_t kBlockNotes = 1u << 18;  // 262144 notes: enough blocks for every core
 
 void putU32(std::string& o, uint32_t v) {
@@ -186,6 +192,14 @@ int workerCount(int threads) {
     return std::max(1, int(std::thread::hardware_concurrency()));
 }
 
+bool seekTo(FILE* f, uint64_t off) {
+#ifdef _WIN32
+    return _fseeki64(f, (long long)off, SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(off), SEEK_SET) == 0;
+#endif
+}
+
 }  // namespace
 
 std::string ghcColumns(const StreamedNote* notes, size_t count) { return encodeBlock(notes, count); }
@@ -200,57 +214,29 @@ bool isBinaryChart(const std::string& path) {
     return ok;
 }
 
-bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level,
-                      std::string& err, bool pastGhx) {
+bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level, std::string& err) {
     level = std::clamp(level, 1, 9);
-    if (sn.compressedSpam && !pastGhx) {
-        err = kCompressedSpamRefused;
-        return false;
-    }
-    const size_t n = sn.notes.size();
+    // Every note a note of its own (2.9.0): a stack of notes as that many
+    // notes, a count as that many - never one note counting for more.
+    ListedNotes list;
+    if (!listNotes(sn, list, kMaxListedNotes, ".ghc", err)) return false;
+    const uint64_t n = list.total();
     const uint32_t blocks = uint32_t((n + kBlockNotes - 1) / kBlockNotes);
-    // The blocks, packed on every core.
-    std::vector<std::string> packed(blocks);
-    std::vector<uint32_t> rawLens(blocks);
-    {
-        const int workers = workerCount(-1);
-        std::vector<std::future<bool>> jobs;
-        for (int w = 0; w < workers; ++w)
-            jobs.push_back(std::async(std::launch::async, [&, w] {
-                for (uint32_t b = uint32_t(w); b < blocks; b += uint32_t(workers)) {
-                    const size_t from = size_t(b) * kBlockNotes, cnt = std::min<size_t>(kBlockNotes, n - from);
-                    const std::string raw = encodeBlock(sn.notes.data() + from, cnt);
-                    rawLens[b] = uint32_t(raw.size());
-                    if (!pack(raw, packed[b], level)) return false;
-                }
-                return true;
-            }));
-        bool ok = true;
-        for (auto& j : jobs) ok = j.get() && ok;
-        if (!ok) {
-            err = "could not pack the notes";
-            return false;
-        }
-    }
     std::string head;
-    // Version 3 when no note needs the big table, so older versions of the
-    // game read it; else 6 (notes listed one by one past a stack byte) - or
-    // 5 for compressed spam kept past a billion (issue #124: read back as
-    // such, its counts a count chart's cells, not notes listed).
-    const uint32_t version = sn.big.empty() ? 3u : sn.compressedSpam ? 5u : kVersion;
     putU32(head, kMagic);
-    putU32(head, version);
+    putU32(head, 3);  // no note counting for more: every version of the game since 1.x reads it
     putU64(head, n);
-    putU64(head, sn.rawCount);
+    putU64(head, n);  // the notes of the file: each one note
     putU32(head, uint32_t(int32_t(sn.maxData)));
     putU32(head, kBlockNotes);
     putU32(head, blocks);
     putU32(head, uint32_t(sn.types.size()));
     // The counts up to the last noteData used: most charts need 8.
-    size_t values = sn.dataCount.size();
-    while (values > 0 && sn.dataCount[values - 1] == 0) --values;
+    const auto counts = list.dataCount();
+    size_t values = counts.size();
+    while (values > 0 && counts[values - 1] == 0) --values;
     putU32(head, uint32_t(values));
-    for (size_t i = 0; i < values; ++i) putU64(head, sn.dataCount[i]);
+    for (size_t i = 0; i < values; ++i) putU64(head, counts[i]);
     for (const std::string& t : sn.types) {
         putU32(head, uint32_t(t.size()));
         head += t;
@@ -264,8 +250,9 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
     putU64(head, skel.size());
     head += skel;
     std::string ranges, rangesPacked;
-    uint32_t prev = 0;
-    for (uint32_t r : sn.rangeStart) {
+    const std::vector<uint64_t> starts = list.ranges();
+    uint64_t prev = 0;
+    for (uint64_t r : starts) {
         putVar(ranges, r - prev);
         prev = r;
     }
@@ -273,34 +260,13 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
         err = "could not pack the sections";
         return false;
     }
-    putU64(head, sn.rangeStart.size());
+    putU64(head, starts.size());
     putU64(head, ranges.size());
     putU64(head, rangesPacked.size());
     head += rangesPacked;
-    if (version >= 4) {
-        std::string big, bigPacked;
-        uint64_t last = 0;
-        uint32_t prev = UINT32_MAX;
-        for (const auto& [idx, vi] : sn.big) {
-            putVar(big, idx - last);
-            last = idx;
-            if (version >= 5 && vi == prev) big += '\0';  // the same count as the one before
-            else sn.bigValues[vi].appendVarint(big);
-            prev = vi;
-        }
-        if (!pack(big, bigPacked, level)) {
-            err = "could not pack the counts";
-            return false;
-        }
-        putU64(head, sn.big.size());
-        putU64(head, big.size());
-        putU64(head, bigPacked.size());
-        head += bigPacked;
-    }
-    for (uint32_t b = 0; b < blocks; ++b) {
-        putU32(head, rawLens[b]);
-        putU32(head, uint32_t(packed[b].size()));
-    }
+    // The blocks' sizes, filled in once they are packed.
+    const size_t table = head.size();
+    head.append(size_t(blocks) * 8, '\0');
     // Written beside it and moved in place: a reader never sees half a file.
     const std::string tmp = path + ".part";
     FILE* f = std::fopen(tmp.c_str(), "wb");
@@ -309,7 +275,64 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
         return false;
     }
     bool ok = std::fwrite(head.data(), 1, head.size(), f) == head.size();
-    for (uint32_t b = 0; ok && b < blocks; ++b) ok = std::fwrite(packed[b].data(), 1, packed[b].size(), f) == packed[b].size();
+    // Packed on every core and written in order as they come, a few blocks
+    // in flight at once. A block of one note's notes (spam listed) the same
+    // as the block before it is that block again: packed once.
+    struct Packed {
+        std::string bytes;
+        uint32_t rawLen = 0;
+        bool ok = false;
+    };
+    using Job = std::shared_future<std::shared_ptr<const Packed>>;
+    std::deque<std::pair<Job, size_t>> flight;  // each block and its notes
+    Job last;
+    int64_t lastNote = -1;
+    size_t lastCnt = 0;
+    std::string sizes;
+    sizes.reserve(size_t(blocks) * 8);
+    const size_t window = size_t(workerCount(-1)) * 2;
+    ghxProgressStart(n);  // a screen showing how far (a save past a billion notes), which can stop it
+    auto settle = [&](size_t keep) {
+        while (flight.size() > keep) {
+            const std::shared_ptr<const Packed> p = flight.front().first.get();
+            const size_t cnt = flight.front().second;
+            flight.pop_front();
+            if (!p || !p->ok) {
+                if (ok) err = "could not pack the notes";
+                ok = false;
+                continue;
+            }
+            putU32(sizes, p->rawLen);
+            putU32(sizes, uint32_t(p->bytes.size()));
+            ok = ok && std::fwrite(p->bytes.data(), 1, p->bytes.size(), f) == p->bytes.size();
+            if (ok && !ghxProgressWritten(cnt)) {
+                err = kGhxStopped;
+                ok = false;
+            }
+        }
+    };
+    for (uint32_t b = 0; ok && b < blocks; ++b) {
+        const uint64_t from = uint64_t(b) * kBlockNotes;
+        const size_t cnt = size_t(std::min<uint64_t>(kBlockNotes, n - from));
+        const int64_t one = list.uniform(from, cnt);
+        if (!(one >= 0 && lastNote >= 0 && cnt == lastCnt && sameNote(sn.notes[size_t(one)], sn.notes[size_t(lastNote)])))
+            last = std::async(std::launch::async, [&list, from, cnt, level] {
+                       auto p = std::make_shared<Packed>();
+                       std::vector<StreamedNote> notes(cnt);
+                       list.copy(from, cnt, notes.data());
+                       const std::string raw = encodeBlock(notes.data(), cnt);
+                       p->rawLen = uint32_t(raw.size());
+                       p->ok = pack(raw, p->bytes, level);
+                       return std::shared_ptr<const Packed>(std::move(p));
+                   }).share();
+        lastNote = one;
+        lastCnt = cnt;
+        flight.emplace_back(last, cnt);
+        settle(window - 1);
+    }
+    settle(0);
+    if (ok && sizes.size() == size_t(blocks) * 8 && blocks)
+        ok = seekTo(f, table) && std::fwrite(sizes.data(), 1, sizes.size(), f) == sizes.size();
     ok = (std::fclose(f) == 0) && ok;
     if (ok) {
         std::remove(path.c_str());
@@ -317,7 +340,7 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
     }
     if (!ok) {
         std::remove(tmp.c_str());
-        err = "cannot write " + path;
+        if (err.empty()) err = "cannot write " + path;
     }
     return ok;
 }
@@ -330,6 +353,7 @@ struct Head {
     uint64_t notes = 0, rawCount = 0;
     int32_t maxData = -1;
     uint32_t blockNotes = 0, blocks = 0, types = 0;
+    std::vector<uint64_t> ranges;  // the sections' starts in the file's notes, with the end marker
 };
 
 bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::string& err) {
@@ -385,15 +409,15 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
         err = "damaged binary chart";
         return false;
     }
-    sn->rangeStart.resize(size_t(ranges));
+    h.ranges.resize(size_t(ranges));
     const uint8_t* p = reinterpret_cast<const uint8_t*>(gaps.data());
     const uint8_t* e = p + gaps.size();
     uint64_t at = 0;
-    for (uint32_t& r : sn->rangeStart) {
+    for (uint64_t& r : h.ranges) {
         uint64_t v;
-        if (!getVar(p, e, v)) { err = "damaged binary chart"; return false; }
+        if (!getVar(p, e, v) || v > h.notes - std::min(h.notes, at)) { err = "damaged binary chart"; return false; }
         at += v;
-        r = uint32_t(at);
+        r = at;
     }
     if (version >= 4) {  // the counts of the notes whose stack is 0
         uint64_t bigN = 0, bigRaw = 0, bigPacked = 0;
@@ -458,10 +482,16 @@ bool readBinaryChart(const std::string& path, std::string& skeleton, StreamedNot
     bool ok = readHead(f, h, skeleton, &sn, err);
     std::vector<uint32_t> rawLens(ok ? h.blocks : 0), packedLens(ok ? h.blocks : 0);
     for (uint32_t b = 0; ok && b < h.blocks; ++b) ok = readU32(f, rawLens[b]) && readU32(f, packedLens[b]);
-    if (ok) {
+    const size_t window = size_t(workerCount(threads)) * 2;
+    // Each note of the file one note (as every .ghc since 2.9.0 lists
+    // them): stacked again as they come, as a chart's JSON is. Else the
+    // file's stacks are the game's own, read as they are.
+    const bool listed = ok && h.notes == h.rawCount;
+    if (ok && !listed) {
+        sn.rangeStart.assign(h.ranges.size(), 0);
+        for (size_t i = 0; i < h.ranges.size(); ++i) sn.rangeStart[i] = uint32_t(h.ranges[i]);
         sn.notes.resize(size_t(h.notes));
         // Read in order, unpacked on every core: a few blocks in flight at once.
-        const size_t window = size_t(workerCount(threads)) * 2;
         std::deque<std::future<bool>> flight;
         for (uint32_t b = 0; ok && b < h.blocks; ++b) {
             auto packed = std::make_shared<std::string>(packedLens[b], '\0');
@@ -487,8 +517,68 @@ bool readBinaryChart(const std::string& path, std::string& skeleton, StreamedNot
             ok = flight.front().get() && ok;
             flight.pop_front();
         }
-        if (!ok && err.empty()) err = "damaged binary chart";
+    } else if (ok) {
+        ListedStacker stack(sn, std::move(h.ranges), std::move(sn.big), h.notes > ghxListedPast());
+        // Each block as runs of the same note (spam listed: one run), unpacked
+        // on every core and stacked in order. A block the same as the one
+        // before it (bytes and all) is that block again: unpacked once.
+        struct Runs {
+            std::vector<std::pair<StreamedNote, uint32_t>> runs;
+            bool ok = false;
+        };
+        using Job = std::shared_future<std::shared_ptr<const Runs>>;
+        std::deque<Job> flight;
+        Job last;
+        std::shared_ptr<const std::string> lastPacked;
+        uint32_t lastRaw = 0;
+        size_t lastCnt = 0;
+        auto settle = [&](size_t keep) {
+            while (flight.size() > keep) {
+                const std::shared_ptr<const Runs> r = flight.front().get();
+                flight.pop_front();
+                ok = ok && r && r->ok;
+                if (ok)
+                    for (const auto& [n, count] : r->runs) stack.add(n, count);
+            }
+        };
+        for (uint32_t b = 0; ok && b < h.blocks; ++b) {
+            auto packed = std::make_shared<std::string>(packedLens[b], '\0');
+            if (!packed->empty() && !readAll(f, packed->data(), packed->size())) {
+                ok = false;
+                break;
+            }
+            const uint64_t from = uint64_t(b) * h.blockNotes;
+            const size_t cnt = size_t(std::min<uint64_t>(h.blockNotes, h.notes - from));
+            const uint32_t rawLen = rawLens[b], version = h.version;
+            if (!(lastPacked && rawLen == lastRaw && cnt == lastCnt && *packed == *lastPacked)) {
+                last = std::async(std::launch::async, [packed, cnt, rawLen, version] {
+                           auto r = std::make_shared<Runs>();
+                           std::string raw;
+                           std::vector<StreamedNote> notes(cnt);
+                           r->ok = unpack(reinterpret_cast<const uint8_t*>(packed->data()), packed->size(), raw, rawLen) &&
+                                   decodeBlock(raw, notes.data(), cnt, version);
+                           for (size_t i = 0; r->ok && i < cnt;) {
+                               size_t j = i + 1;
+                               while (j < cnt && notes[j].stack == notes[i].stack && sameNote(notes[j], notes[i])) ++j;
+                               r->runs.push_back({notes[i], uint32_t(j - i)});
+                               i = j;
+                           }
+                           return std::shared_ptr<const Runs>(std::move(r));
+                       }).share();
+                lastPacked = packed;
+                lastRaw = rawLen;
+                lastCnt = cnt;
+            }
+            flight.push_back(last);
+            settle(window - 1);
+        }
+        settle(0);
+        if (ok && !stack.finish()) {
+            ok = false;
+            err = "more notes than the game holds of one chart";
+        }
     }
+    if (!ok && err.empty()) err = "damaged binary chart";
     std::fclose(f);
     if (!ok) sn = StreamedNotes{};
     return ok;

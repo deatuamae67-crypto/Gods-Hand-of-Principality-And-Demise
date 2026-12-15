@@ -16,8 +16,9 @@
 //       one note: it turns a 3 away instead)
 //   version 4 (2.5.0): as 3, but what a note's stack and big count say is notes listed one by one
 //       (issue #51): the same note again, each one a note of the chart. Versions 2 and 3 held count
-//       charts' cells (notes worth more than one: compressed spam) and are read as such; God's Hand
-//       writes no compressed spam into a .ghb. 1 is written when no note needs the big table, else 4
+//       charts' cells (notes worth more than one: compressed spam) and are read as such. Since 2.9.0
+//       every .ghb is version 1 with each note of the chart a note of its own (stack 1, rawCount the
+//       notes), whatever the chart: reading one stacks its notes again as reading a chart's JSON does
 //   blocks: u64 kept bytes, u8 how (0 the notes' model, 1 the columns' mixed models), u64 the columns' bytes
 //       (1 only), each; then the blocks (bigits)
 //
@@ -40,6 +41,7 @@
 #include <thread>
 #include <vector>
 
+#include "ghx_chart.hpp"
 #include "miniz.h"
 
 namespace gh {
@@ -187,7 +189,7 @@ using bigit::Encoder;
 using bigit::kHalf;
 
 constexpr uint32_t kMagic = 0x47424847u;  // "GHBG"
-constexpr uint32_t kVersion = 4;  // 1 to 3 are still read (and 1 written when it holds the chart)
+constexpr uint32_t kVersion = 4;  // the newest read; 1 is written
 constexpr uint32_t kBlockNotes = 1u << 19;  // with its model: about 14 MB a block at work
 
 uint64_t zig(int64_t v) { return (uint64_t(v) << 1) ^ uint64_t(v >> 63); }
@@ -853,6 +855,14 @@ bool readBytes(FILE* f, std::string& s, uint64_t n) {
     return readAll(f, s.data(), s.size());
 }
 
+bool seekTo(FILE* f, uint64_t off) {
+#ifdef _WIN32
+    return _fseeki64(f, (long long)off, SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(off), SEEK_SET) == 0;
+#endif
+}
+
 int workerCount(int threads) {
     if (threads > 0) return threads;
     return std::max(1, int(std::thread::hardware_concurrency()));
@@ -988,45 +998,18 @@ bool isBigitChart(const std::string& path) {
 }
 
 bool writeBigitChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err) {
-    if (sn.compressedSpam) {
-        err = kCompressedSpamRefused;
-        return false;
-    }
-    const size_t n = sn.notes.size();
+    // Every note a note of its own (2.9.0): a stack of notes as that many
+    // notes, a count as that many - never one note counting for more.
+    ListedNotes list;
+    if (!listNotes(sn, list, kMaxListedNotes, ".ghb", err)) return false;
+    const uint64_t n = list.total();
     const uint32_t blocks = uint32_t((n + kBlockNotes - 1) / kBlockNotes);
     const int laneBits = laneBitsFor(sn);
-    // Each block both ways - the notes' model, and the columns' mixed
-    // models - and the smaller kept.
-    std::vector<std::string> coded(blocks);
-    std::vector<uint8_t> codec(blocks, 0);
-    std::vector<uint64_t> rawLen(blocks, 0);
-    {
-        const int workers = workerCount(-1);
-        std::vector<std::future<void>> jobs;
-        for (int w = 0; w < workers; ++w)
-            jobs.push_back(std::async(std::launch::async, [&, w] {
-                for (uint32_t b = uint32_t(w); b < blocks; b += uint32_t(workers)) {
-                    const size_t from = size_t(b) * kBlockNotes, cnt = std::min<size_t>(kBlockNotes, n - from);
-                    coded[b] = encodeNotes(sn.notes.data() + from, cnt, laneBits);
-                    const std::string raw = ghcColumns(sn.notes.data() + from, cnt);
-                    std::string cols = cm::encode(raw);
-                    if (cols.size() < coded[b].size()) {
-                        coded[b] = std::move(cols);
-                        codec[b] = 1;
-                        rawLen[b] = raw.size();
-                    }
-                }
-            }));
-        for (auto& j : jobs) j.get();
-    }
     std::string head;
     putU32(head, kMagic);
-    // Version 1 when no note needs the big table, so older versions of the
-    // game read it; else 4 (notes listed one by one past a stack byte).
-    const uint32_t version = sn.big.empty() ? 1u : kVersion;
-    putU32(head, version);
+    putU32(head, 1);  // no note counting for more: every version of the game reads it
     putU64(head, n);
-    putU64(head, sn.rawCount);
+    putU64(head, n);  // the notes of the file: each one note
     putU32(head, uint32_t(int32_t(sn.maxData)));
     putU32(head, uint32_t(laneBits));
     putU32(head, kBlockNotes);
@@ -1064,49 +1047,19 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
     putU64(head, skeleton.size());
     putU64(head, kept->size());
     head += *kept;
-    size_t values = sn.dataCount.size();
-    while (values > 0 && sn.dataCount[values - 1] == 0) --values;
-    const std::string tables = encodeTables(sn.dataCount, values, sn.rangeStart);
+    const auto counts = list.dataCount();
+    size_t values = counts.size();
+    while (values > 0 && counts[values - 1] == 0) --values;
+    std::vector<uint32_t> ranges;
+    for (uint64_t r : list.ranges()) ranges.push_back(uint32_t(r));  // all within kMaxListedNotes
+    const std::string tables = encodeTables(counts, values, ranges);
     putU64(head, values);
-    putU64(head, sn.rangeStart.size());
+    putU64(head, ranges.size());
     putU64(head, tables.size());
     head += tables;
-    if (!sn.big.empty()) {  // version 2: the counts no stack byte holds
-        std::string big;
-        uint64_t last = 0;
-        uint32_t prev = UINT32_MAX;
-        for (const auto& [idx, vi] : sn.big) {
-            uint64_t gap = idx - last;
-            last = idx;
-            while (gap >= 0x80) {
-                big += char(uint8_t(gap) | 0x80);
-                gap >>= 7;
-            }
-            big += char(uint8_t(gap));
-            if (version >= 3 && vi == prev) big += '\0';  // the same count as the one before
-            else sn.bigValues[vi].appendVarint(big);
-            prev = vi;
-        }
-        const std::string kept2 = cm::encode(big);
-        putU64(head, sn.big.size());
-        putU64(head, big.size());
-        putU64(head, kept2.size());
-        head += kept2;
-    }
-    for (uint32_t b = 0; b < blocks; ++b) {
-        putU64(head, coded[b].size());
-        head += char(codec[b]);
-        putU64(head, rawLen[b]);
-    }
-    if (std::getenv("GH_BIGIT_DEBUG")) {
-        size_t notesBytes = 0;
-        for (const std::string& c : coded) notesBytes += c.size();
-        int byColumns = 0;
-        for (uint8_t c : codec) byColumns += c;
-        std::fprintf(stderr, "[ghb] notes %zu: %zu bytes (%.3f bits a note, %d of %u blocks by columns); json %zu -> deflate %zu / order-1 %zu / mixed %zu; tables %zu\n",
-                     n, notesBytes, n ? 8.0 * double(notesBytes) / double(n) : 0.0, byColumns, blocks, skeleton.size(), deflated.size(),
-                     modelled.size(), mixed.size(), tables.size());
-    }
+    // The blocks' sizes, filled in once they are coded.
+    const size_t table = head.size();
+    head.append(size_t(blocks) * 17, '\0');
     const std::string tmp = path + ".part";
     FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) {
@@ -1114,7 +1067,73 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
         return false;
     }
     bool ok = std::fwrite(head.data(), 1, head.size(), f) == head.size();
-    for (uint32_t b = 0; ok && b < blocks; ++b) ok = std::fwrite(coded[b].data(), 1, coded[b].size(), f) == coded[b].size();
+    // Each block both ways - the notes' model, and the columns' mixed
+    // models - and the smaller kept: on every core, written in order as
+    // they come. A block of one note's notes (spam listed) the same as the
+    // block before it is that block again: coded once.
+    struct Coded {
+        std::string bytes;
+        uint8_t codec = 0;
+        uint64_t rawLen = 0;
+    };
+    using Job = std::shared_future<std::shared_ptr<const Coded>>;
+    std::deque<std::pair<Job, size_t>> flight;  // each block and its notes
+    Job last;
+    int64_t lastNote = -1;
+    size_t lastCnt = 0;
+    std::string sizes;
+    sizes.reserve(size_t(blocks) * 17);
+    size_t notesBytes = 0;
+    int byColumns = 0;
+    const size_t window = size_t(workerCount(-1));
+    ghxProgressStart(n);  // a screen showing how far (a save past a billion notes), which can stop it
+    auto settle = [&](size_t keep) {
+        while (flight.size() > keep) {
+            const std::shared_ptr<const Coded> c = flight.front().first.get();
+            const size_t cnt = flight.front().second;
+            flight.pop_front();
+            putU64(sizes, c->bytes.size());
+            sizes += char(c->codec);
+            putU64(sizes, c->rawLen);
+            notesBytes += c->bytes.size();
+            byColumns += c->codec;
+            ok = ok && std::fwrite(c->bytes.data(), 1, c->bytes.size(), f) == c->bytes.size();
+            if (ok && !ghxProgressWritten(cnt)) {
+                err = kGhxStopped;
+                ok = false;
+            }
+        }
+    };
+    for (uint32_t b = 0; ok && b < blocks; ++b) {
+        const uint64_t from = uint64_t(b) * kBlockNotes;
+        const size_t cnt = size_t(std::min<uint64_t>(kBlockNotes, n - from));
+        const int64_t one = list.uniform(from, cnt);
+        if (!(one >= 0 && lastNote >= 0 && cnt == lastCnt && sameNote(sn.notes[size_t(one)], sn.notes[size_t(lastNote)])))
+            last = std::async(std::launch::async, [&list, from, cnt, laneBits] {
+                       auto c = std::make_shared<Coded>();
+                       std::vector<StreamedNote> notes(cnt);
+                       list.copy(from, cnt, notes.data());
+                       c->bytes = encodeNotes(notes.data(), cnt, laneBits);
+                       const std::string raw = ghcColumns(notes.data(), cnt);
+                       std::string cols = cm::encode(raw);
+                       if (cols.size() < c->bytes.size()) {
+                           c->bytes = std::move(cols);
+                           c->codec = 1;
+                           c->rawLen = raw.size();
+                       }
+                       return std::shared_ptr<const Coded>(std::move(c));
+                   }).share();
+        lastNote = one;
+        lastCnt = cnt;
+        flight.emplace_back(last, cnt);
+        settle(window - 1);
+    }
+    settle(0);
+    if (ok && blocks) ok = seekTo(f, table) && std::fwrite(sizes.data(), 1, sizes.size(), f) == sizes.size();
+    if (std::getenv("GH_BIGIT_DEBUG"))
+        std::fprintf(stderr, "[ghb] notes %llu: %zu bytes (%.3f bits a note, %d of %u blocks by columns); json %zu -> deflate %zu / order-1 %zu / mixed %zu; tables %zu\n",
+                     (unsigned long long)n, notesBytes, n ? 8.0 * double(notesBytes) / double(n) : 0.0, byColumns, blocks, skeleton.size(),
+                     deflated.size(), modelled.size(), mixed.size(), tables.size());
     ok = (std::fclose(f) == 0) && ok;
     if (ok) {
         std::remove(path.c_str());
@@ -1122,7 +1141,7 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
     }
     if (!ok) {
         std::remove(tmp.c_str());
-        err = "cannot write " + path;
+        if (err.empty()) err = "cannot write " + path;
     }
     return ok;
 }
@@ -1151,12 +1170,16 @@ bool readBigitChart(const std::string& path, std::string& skeleton, StreamedNote
     for (uint32_t b = 0; ok && b < h.blocks; ++b)
         ok = readU64(f, lens[b]) && lens[b] <= (uint64_t(1) << 34) && readAll(f, &codecs[b], 1) && codecs[b] <= 1 &&
              readU64(f, rawLens[b]) && rawLens[b] <= (uint64_t(1) << 34);
-    if (ok) {
+    const size_t window = size_t(workerCount(threads));
+    const int laneBits = int(h.laneBits);
+    // Each note of the file one note (as every .ghb since 2.9.0 lists
+    // them): stacked again as they come, as a chart's JSON is. Else the
+    // file's stacks are the game's own, read as they are.
+    const bool listed = ok && h.notes == h.rawCount;
+    if (ok && !listed) {
         sn.notes.resize(size_t(h.notes));
         // Read in order, each block's number taken apart on a core of its own.
-        const size_t window = size_t(workerCount(threads));
         std::deque<std::future<bool>> flight;
-        const int laneBits = int(h.laneBits);
         for (uint32_t b = 0; ok && b < h.blocks; ++b) {
             auto bytes = std::make_shared<std::string>();
             if (!readBytes(f, *bytes, lens[b])) {
@@ -1181,8 +1204,75 @@ bool readBigitChart(const std::string& path, std::string& skeleton, StreamedNote
             ok = flight.front().get() && ok;
             flight.pop_front();
         }
-        if (!ok && err.empty()) err = "damaged bigit chart";
+    } else if (ok) {
+        std::vector<uint64_t> ranges(sn.rangeStart.begin(), sn.rangeStart.end());
+        ListedStacker stack(sn, std::move(ranges), std::move(sn.big), h.notes > ghxListedPast());
+        // Each block as runs of the same note (spam listed: one run), taken
+        // apart on every core and stacked in order. A block the same as the
+        // one before it (bytes and all) is that block again: taken apart once.
+        struct Runs {
+            std::vector<std::pair<StreamedNote, uint32_t>> runs;
+            bool ok = false;
+        };
+        using Job = std::shared_future<std::shared_ptr<const Runs>>;
+        std::deque<Job> flight;
+        Job last;
+        std::shared_ptr<const std::string> lastBytes;
+        uint64_t lastRaw = 0;
+        uint8_t lastCodec = 0;
+        size_t lastCnt = 0;
+        auto settle = [&](size_t keep) {
+            while (flight.size() > keep) {
+                const std::shared_ptr<const Runs> r = flight.front().get();
+                flight.pop_front();
+                ok = ok && r && r->ok;
+                if (ok)
+                    for (const auto& [n, count] : r->runs) stack.add(n, count);
+            }
+        };
+        for (uint32_t b = 0; ok && b < h.blocks; ++b) {
+            auto bytes = std::make_shared<std::string>();
+            if (!readBytes(f, *bytes, lens[b])) {
+                ok = false;
+                break;
+            }
+            const uint64_t from = uint64_t(b) * h.blockNotes;
+            const size_t cnt = size_t(std::min<uint64_t>(h.blockNotes, h.notes - from));
+            const uint8_t codec = codecs[b];
+            const uint64_t rawLen = rawLens[b];
+            if (!(lastBytes && codec == lastCodec && rawLen == lastRaw && cnt == lastCnt && *bytes == *lastBytes)) {
+                last = std::async(std::launch::async, [bytes, cnt, laneBits, codec, rawLen] {
+                           auto r = std::make_shared<Runs>();
+                           std::vector<StreamedNote> notes(cnt);
+                           if (codec == 0) {
+                               r->ok = decodeNotes(*bytes, notes.data(), cnt, laneBits);
+                           } else {
+                               std::string raw;
+                               r->ok = cm::decode(*bytes, size_t(rawLen), raw) && ghcFromColumns(raw, notes.data(), cnt);
+                           }
+                           for (size_t i = 0; r->ok && i < cnt;) {
+                               size_t j = i + 1;
+                               while (j < cnt && notes[j].stack == notes[i].stack && sameNote(notes[j], notes[i])) ++j;
+                               r->runs.push_back({notes[i], uint32_t(j - i)});
+                               i = j;
+                           }
+                           return std::shared_ptr<const Runs>(std::move(r));
+                       }).share();
+                lastBytes = bytes;
+                lastRaw = rawLen;
+                lastCodec = codec;
+                lastCnt = cnt;
+            }
+            flight.push_back(last);
+            settle(window - 1);
+        }
+        settle(0);
+        if (ok && !stack.finish()) {
+            ok = false;
+            err = "more notes than the game holds of one chart";
+        }
     }
+    if (!ok && err.empty()) err = "damaged bigit chart";
     std::fclose(f);
     if (!ok) sn = StreamedNotes{};
     return ok;

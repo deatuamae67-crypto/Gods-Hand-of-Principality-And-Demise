@@ -38,6 +38,8 @@ namespace gh {
 constexpr const char* kBigitChartExt = ".ghb";
 
 bool isBigitChart(const std::string& path);
+// Every note of the chart a note of its own (2.9.0), up to kMaxListedNotes
+// of them: past that, false (err says .ghx lists any number).
 bool writeBigitChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err);
 // What streamChartSkeleton gives for the chart it was made from.
 bool readBigitChart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, int threads = -1);

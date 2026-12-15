@@ -1347,8 +1347,9 @@ bool legacyEvent(const json::Document& d, const json::Value& v, std::string& out
 }
 
 // What a chart past a billion notes is written as (issue #124): refused,
-// each note once, or every note listed.
-enum class Past { Refuse, EachOnce, ListAll };
+// or every note listed. (Never each note once: no file the game writes
+// leaves notes out, 2.9.0.)
+enum class Past { Refuse, ListAll };
 
 // About how many bytes a .ghx listing every note of sn takes with blocks of
 // `target` bytes: each block of a long run a frame of a hundred bytes or so
@@ -1389,15 +1390,15 @@ std::string sizeText(double bytes) {
 
 // Past a billion, every note listed (issue #124): blocks of 1 MiB - or
 // 8 MiB when that would pass 16 GB - when there are fewer than 2^64 notes
-// and the disk holds them (with 1 GiB to spare). False: the .ghc instead,
-// whyGhc saying why (without the count, which err has too).
+// and the disk holds them (with 1 GiB to spare). False: nothing written,
+// why saying why (without the count, which err has too).
 bool planListed(const std::string& path, const StreamedNotes& sn, const Count& total, size_t& target, double& need,
-                std::string& whyGhc, std::string& err) {
+                std::string& why, std::string& err) {
     target = kBlockTarget;
     need = 0;
     if (!total.fits64()) {
-        whyGhc = "a .ghx lists every note, 2^64 - 1 at most";
-        err = "this chart counts " + total.shown(30) + " notes: " + whyGhc;
+        why = "a .ghx lists every note, 2^64 - 1 at most";
+        err = "this chart counts " + total.shown(30) + " notes: " + why;
         return false;
     }
     need = listedBytes(sn, target);
@@ -1407,7 +1408,7 @@ bool planListed(const std::string& path, const StreamedNotes& sn, const Count& t
     const fs::space_info sp = fs::space(dir.empty() ? fs::path(".") : dir, sec);
     if (!sec && need + double(1u << 30) > double(sp.available)) {
         const std::string sizes = sizeText(need) + " (" + sizeText(double(sp.available)) + " free)";
-        whyGhc = "listing every one, the .ghx would take about " + sizes;
+        why = "listing every one, the .ghx would take about " + sizes;
         err = "listing every one of its " + total.shown(30) + " notes, the .ghx would take about " + sizes;
         return false;
     }
@@ -1441,8 +1442,6 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
               Count(g_listedPast.load()).grouped() + " at most";
         return false;
     }
-    const bool once = beyond && past == Past::EachOnce;
-    st.countedOnce = once;
     // Every note listed past a billion (issue #124): revision 3 (a paged
     // directory finds the blocks), blocks of 1 MiB - or 8 MiB when that
     // would pass 16 GB - if the disk holds it.
@@ -1451,7 +1450,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     if (paged) {
         st.listed = true;
         double need = 0;
-        const bool fits = planListed(path, sn, total, target, need, st.whyGhc, err);
+        const bool fits = planListed(path, sn, total, target, need, st.whyTooBig, err);
         st.estimate = uint64_t(std::min(need, 1.8e19));
         if (!fits) {
             st.tooBig = true;
@@ -1567,7 +1566,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
     // The records, section by section.
     if (GhxProgress* p = t_progress) {
         p->written = 0;
-        p->total = once ? uint64_t(sn.notes.size()) : std::max<uint64_t>(1, total.sat64());
+        p->total = std::max<uint64_t>(1, total.sat64());
     }
     const std::string tmp = path + ".part";
     FILE* f = openFile(tmp, "wb");
@@ -1583,7 +1582,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
             for (; k < sectionOfArray.size() && sectionOfArray[k] == s; ++k) {
                 for (uint32_t i = sn.rangeStart[k]; i < sn.rangeStart[k + 1]; ++i) {
                     const StreamedNote& n = sn.notes[i];
-                    uint64_t copies = once ? 1 : sn.countAt(i).sat64();
+                    uint64_t copies = sn.countAt(i).sat64();
                     if (n.alt() && n.typeIdx() && copies > 1) {
                         out.note(uint32_t(s), noteJson(n, sn, true), 1);
                         --copies;
@@ -1681,16 +1680,29 @@ bool writeChartAsGhxPast(const std::string& path, const Chart& chart, std::strin
 
 void setGhxListedPast(uint64_t notes) { g_listedPast = notes ? notes : kGhxMaxNotes; }
 void setGhxProgress(GhxProgress* p) { t_progress = p; }
+
+void ghxProgressStart(uint64_t total) {
+    if (GhxProgress* p = t_progress) {
+        p->written = 0;
+        p->total = std::max<uint64_t>(1, total);
+    }
+}
+
+bool ghxProgressWritten(uint64_t notes) {
+    GhxProgress* p = t_progress;
+    if (!p) return true;
+    p->written.fetch_add(notes, std::memory_order_relaxed);
+    return !p->cancel.load(std::memory_order_relaxed);
+}
 uint64_t ghxListedPast() { return g_listedPast.load(); }
 
 bool writeGhx(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
-              GhxWriteStats* stats, bool countEachOnce) {
-    return writeGhxPast(path, skeleton, sn, err, stats, countEachOnce ? Past::EachOnce : Past::Refuse);
+              GhxWriteStats* stats) {
+    return writeGhxPast(path, skeleton, sn, err, stats, Past::Refuse);
 }
 
-bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats,
-                     bool countEachOnce) {
-    return writeChartAsGhxPast(path, chart, err, stats, countEachOnce ? Past::EachOnce : Past::Refuse);
+bool writeChartAsGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats) {
+    return writeChartAsGhxPast(path, chart, err, stats, Past::Refuse);
 }
 
 Count streamedTotal(const StreamedNotes& sn) {
@@ -1717,18 +1729,12 @@ OwnChartPlan planOwnChart(const std::string& path, const StreamedNotes& sn) {
     if (!p.pastBillion) return p;
     double need = 0;
     std::string err;
-    p.asGhc = !planListed(path, sn, p.total, p.blockTarget, need, p.whyGhc, err);
+    p.tooBig = !planListed(path, sn, p.total, p.blockTarget, need, p.whyTooBig, err);
     p.estimate = uint64_t(std::min(need, 1.8e19));
     return p;
 }
 
 std::string ghxBytesText(uint64_t bytes) { return sizeText(double(bytes)); }
-
-std::string ghcBeside(const std::string& path) {
-    const fs::path p = u8path(path);
-    const std::u8string o = (p.parent_path() / fs::path(p.stem().u8string() + u8".ghc")).u8string();
-    return std::string(o.begin(), o.end());
-}
 
 bool writeOwnChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& saved,
                    std::string& err, GhxWriteStats* stats) {
@@ -1737,29 +1743,11 @@ bool writeOwnChart(const std::string& path, const std::string& skeleton, const S
     if (!(total > Count(g_listedPast.load()))) return writeGhx(path, skeleton, sn, err, stats);
     // Past a billion (issue #124): every note listed all the same, whatever
     // the file's size - when the disk holds it, and there are fewer than
-    // 2^64 of them.
+    // 2^64 of them. Else nothing is written (2.9.0: no file the game writes
+    // keeps notes counting for more): err says why.
     GhxWriteStats st;
-    std::string why;
-    if (writeGhxPast(path, skeleton, sn, why, &st, Past::ListAll)) {
-        if (stats) *stats = st;
-        return true;
-    }
-    if (!st.tooBig) {
-        err = why;
-        if (stats) *stats = st;
-        return false;
-    }
-    // More than that: the .ghc keeps each stack with its count.
-    saved = ghcBeside(path);
-    GhxWriteStats gs;
-    gs.total = total;
-    gs.asGhc = true;
-    gs.notes = sn.notes.size();
-    gs.estimate = st.estimate;
-    gs.whyGhc = st.whyGhc.empty() ? why : st.whyGhc;  // why without the count, which the caller writes
-    const bool ok = writeBinaryChart(saved, skeleton, sn, 3, err, true);
-    if (ok) gs.bytes = fileSize(saved);
-    if (stats) *stats = gs;
+    const bool ok = writeGhxPast(path, skeleton, sn, err, &st, Past::ListAll);
+    if (stats) *stats = st;
     return ok;
 }
 
@@ -1768,9 +1756,11 @@ bool writeOwnGhc(const std::string& path, const std::string& skeleton, const Str
     GhxWriteStats gs;
     gs.total = streamedTotal(sn);
     gs.asGhc = true;
-    gs.notes = sn.notes.size();
-    const bool ok = writeBinaryChart(path, skeleton, sn, 3, err, gs.total > Count(kGhxMaxNotes));
-    if (ok) gs.bytes = fileSize(path);
+    const bool ok = writeBinaryChart(path, skeleton, sn, 3, err);
+    if (ok) {
+        gs.notes = gs.total.sat64();  // every one listed (2.9.0)
+        gs.bytes = fileSize(path);
+    }
     if (stats) *stats = gs;
     return ok;
 }
@@ -1791,29 +1781,6 @@ bool writeChartAsOwn(const std::string& path, const Chart& chart, std::string& s
 
 bool isLegacyOwnChart(const std::string& path) {
     return isBinaryChart(path) || isBigitChart(path) || countChartKind(path) == CountChartKind::Ghn;
-}
-
-bool convertLegacyToGhx(const std::string& path, std::string& ghxPath, std::string& err, GhxWriteStats* stats,
-                        bool countEachOnce) {
-    const fs::path p = u8path(path);
-    const std::u8string stem = p.stem().u8string();
-    const fs::path out = p.parent_path() / fs::path(stem + u8".ghx");
-    const std::u8string o = out.u8string();
-    ghxPath.assign(o.begin(), o.end());
-    if (isBinaryChart(path) || isBigitChart(path)) {
-        std::string skeleton;
-        StreamedNotes sn;
-        if (!(isBinaryChart(path) ? readBinaryChart(path, skeleton, sn, err) : readBigitChart(path, skeleton, sn, err)))
-            return false;
-        return writeGhx(ghxPath, skeleton, sn, err, stats, countEachOnce);
-    }
-    if (countChartKind(path) == CountChartKind::Ghn) {
-        Chart c;
-        if (!loadCountChart(path, c, err)) return false;
-        return writeChartAsGhx(ghxPath, c, err, stats, countEachOnce);
-    }
-    err = "not one of God's Hand's old charts";
-    return false;
 }
 
 }  // namespace gh
