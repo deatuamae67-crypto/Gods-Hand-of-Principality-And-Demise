@@ -31,3 +31,19 @@ Security changes from standalone 3c6be034309e3eae16f16772c439699f59ff2d0b: valid
 Compared with engine upstream `dc109b5f999dc3353d086c4db71682d5464bc9c0` (integration commit `a4801a20`, Discord fix `ef5d4829`). Port the in-place column decoder and conservative allocation-free numeric-note validation while retaining the fork's SAX/DOM, event validation, GHXO research, temporal paging, writer and security checks. The engine's own SHA-256 implementation now has upstream runtime hardware dispatch with portable fallback; GHX's OpenSSL verification path is unchanged. The Discord startup regression test now waits for READY before publishing a status.
 
 Do not import count-chart expansion, grouped gameplay scoring or automatic legacy conversion into individual-note verification. A file produced from a multiplier is not proof of independently saved original occurrences. The original engine's integrated save/converter UI and build shims require separate compatibility work; this port does not replace the fork's editor or enable GHXS v10. Test gates must pass before merging.
+
+## Ordinary GHX codec compatibility
+
+The game uses the codec dispatcher from God's Hand 2.8.0 at
+`dc109b5f999dc3353d086c4db71682d5464bc9c0`. It includes the record dictionary
+(35) and binary record entropy (40). The existing binary decoder is shared
+by the game and research targets. The optional selector can still try the
+experimental tag 41. Ordinary GHX rejects 41. Neither of the two restored
+decoders changes the strict GHXO frame allowlist, authoring policy, or how
+many notes are credited.
+
+The ordinary codec test uses fixed Python vectors with distinct section
+numbers, repeated notes and exact decimal spellings. The cross-reader job
+packs the original 20,000-note Absolute regression and compares the game
+event streams for 4,097 taps with codecs 0, 35 and 40. The unordered
+Absolute input exercises storage and export only.

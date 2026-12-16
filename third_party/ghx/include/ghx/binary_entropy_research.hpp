@@ -5,7 +5,7 @@
 #include <cstddef>
 
 namespace ghx::research {
-// Tag 40 research only; not registered with production readers.
+// Tag 40 is available for ordinary GHX reads. Encoder selection remains opt-in.
 // Empty encode result means the block does not have exactly two keys.
 std::string encode_binary_entropy(std::string_view raw);
 // All eligible unwrapped models, for index-aware selection.

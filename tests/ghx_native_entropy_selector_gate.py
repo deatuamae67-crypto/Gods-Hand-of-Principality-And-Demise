@@ -55,7 +55,7 @@ def compare(binary,raw,profile,work,base,binary_ref,multi_ref,validator):
         if ref.decode(actual[1:],len(raw))!=raw or ref.decode_independent(actual[1:],len(raw))!=raw:
             raise RuntimeError("selected research inverse mismatch")
         output.write_bytes(actual[1:])
-        call(binary,"--reject-production" if actual[0]==40 else "--reject-production-multi",output,raw_path)
+        call(binary,"--accept-production" if actual[0]==40 else "--reject-production-multi",output,raw_path)
     else:
         if validator.decode(actual[0],actual[1:],len(raw))!=raw:
             raise RuntimeError("selected ordinary inverse mismatch")

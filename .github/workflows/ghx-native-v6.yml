@@ -5,6 +5,11 @@ on:
       - 'third_party/ghx/**'
       - 'CMakeLists.txt'
       - 'tests/ghx_native_v6_gate.py'
+      - 'tests/ghx_production_codecs.py'
+      - 'src/ghx_*.cpp'
+      - 'src/ghx_*.hpp'
+      - 'tools/ghx_paged_play_main.cpp'
+      - 'tools/ghx_edit_main.cpp'
       - '.github/workflows/ghx-native-v6.yml'
   workflow_dispatch:
 permissions:
@@ -17,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
-          ref: 7ab1edea9fe33539291fa5199ca410c9231d062d
+          ref: a16892bbc5f2634fd85b20b37d6a35b4eacaa7bc
           path: upstream-ghx
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -26,5 +31,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libzstd-dev libbrotli-dev libssl-dev rapidjson-dev
       - run: python -m pip install -r upstream-ghx/requirements-codecs.txt
       - run: cmake -S . -B build/engine -G Ninja -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=OFF -DGH_ENABLE_GHX=ON -DGH_GHX_BINARY_ENTROPY_RESEARCH=ON -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build/engine --target ghx-embedded-ordinal-research-test --parallel 2
+      - run: cmake --build build/engine --target ghx-embedded-ordinal-research-test ghx-paged-play ghx-edit --parallel 2
       - run: python tests/ghx_native_v6_gate.py --engine build/engine --upstream upstream-ghx
+      - name: Read Absolute and compare paged tap events across ordinary codecs
+        run: python tests/ghx_production_codecs.py --engine build/engine --upstream upstream-ghx

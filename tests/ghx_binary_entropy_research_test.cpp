@@ -62,12 +62,16 @@ int main(int argc,char** argv){
         }else if(mode=="--decode"){
             auto payload=read(argv[2]),raw=read(argv[3]);
             if(decode(payload,raw.size())!=raw)throw std::runtime_error("decoded bytes differ");
-        }else if(mode=="--reject-production"){
+        }else if(mode=="--accept-production" && !multi){
+            auto payload=read(argv[2]),raw=read(argv[3]);
+            if(ghx::decode_block(40,payload,raw.size())!=raw)
+                throw std::runtime_error("ordinary tag 40 record bytes differ");
+        }else if(mode=="--reject-production" && multi){
             auto payload=read(argv[2]),raw=read(argv[3]);
             // Positive research control: the input really is decodable.
             if(decode(payload,raw.size())!=raw)
                 throw std::runtime_error("invalid research fixture");
-            try{(void)ghx::decode_block(multi?41:40,payload,raw.size());}
+            try{(void)ghx::decode_block(41,payload,raw.size());}
             catch(const std::runtime_error&){return 0;}
             throw std::runtime_error("production decoder accepted research tag");
         }else throw std::runtime_error("unknown mode");

@@ -4,6 +4,7 @@
 #include "raw_lzma.hpp"
 #include "context_model.hpp"
 #include "ghx/codec.hpp"
+#include "ghx/binary_entropy_research.hpp"
 #include "ieee.hpp"
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+#include <set>
 #include <zlib.h>
 #include <bzlib.h>
 #include <lzma.h>
@@ -215,6 +217,9 @@ S context(V data,std::size_t n) {
     for(unsigned i=0;i<17;++i) check(positions[i]==streams[i].size(),"unused context bytes");
     return out;
 }
+// Pulseforge Rewrite: the number spelt as decode() always spelt it (the
+// digits of |value|, at least scale + 1 of them, a point before the last
+// scale, a minus in front), appended where it goes instead of built apart.
 void put_scaled(S& out,I value,unsigned scale) {
     U mag=value<0?U(-value):U(value);
     char digits[24]; unsigned count=0;
@@ -260,6 +265,38 @@ struct HighPredictor {
         return token;
     }
 };
+S record_dictionary(V data,std::size_t expected){
+    Cursor outer{data};auto mode=outer.byte(),codec=outer.byte();auto n=outer.little(4);
+    check(mode<=1 && (codec==0 || codec==1 || codec==21) && n>=8 && n<=max_block && !outer.done(),"invalid record dictionary header");
+    auto stored=outer.take(data.size()-outer.pos);
+    S body=codec==21?raw_lzma(stored,static_cast<std::size_t>(n)):standard(codec,stored,static_cast<std::size_t>(n));
+    Cursor cur{body};U rows=cur.little(4),distinct=cur.little(4);
+    check(distinct>0 && distinct<=rows && rows<=expected/9,"invalid dictionary counters");
+    std::vector<V> entries;std::set<V> unique;
+    for(U i=0;i<distinct;++i){
+        auto len=cur.little(4);U prefix=mode==0?4:0;
+        check(len>prefix && len<=max_note+prefix,"invalid dictionary entry length");
+        auto key=cur.take(static_cast<std::size_t>(len));check(unique.insert(key).second,"duplicate dictionary entry");
+        entries.push_back(key);
+    }
+    V sections=mode==1?cur.take(static_cast<std::size_t>(rows*4)):V{};
+    unsigned w=1;while((U(1)<<w)<distinct)++w;
+    auto ids=cur.take(static_cast<std::size_t>((rows*w+7)/8));check(cur.done(),"trailing dictionary bytes");
+    Cursor codes{ids};U acc=0,next=0;unsigned used=0;S out;out.reserve(expected);
+    for(U i=0;i<rows;++i){
+        while(used<w){acc|=U(codes.byte())<<used;used+=8;}
+        U id=acc&((U(1)<<w)-1);acc>>=w;used-=w;
+        check(id<distinct && id<=next,"invalid dictionary identifier");
+        if(id==next)++next;
+        auto key=entries[static_cast<std::size_t>(id)];
+        auto sec=mode==0?key.substr(0,4):sections.substr(static_cast<std::size_t>(4*i),4);
+        auto note=mode==0?key.substr(4):key;
+        check(out.size()<=expected && 8+note.size()<=expected-out.size(),"dictionary output limit");
+        out.append(sec);put32(out,note.size());out.append(note);
+    }
+    check(!acc && codes.done() && next==distinct && out.size()==expected,"dictionary extent, padding or usage mismatch");
+    return out;
+}
 S predictor_columns(V data,std::size_t n){
     Cursor c{data};auto rows=c.var();check(rows>0 && rows<=n/8,"invalid predictor rows");
     struct Entry{unsigned codec;U raw,stored;};std::array<Entry,5> entries{};
@@ -304,7 +341,7 @@ S restore(U rows,const std::array<V,5>& views,std::size_t n,int cross=-1,bool ex
         section=add(section,signed_var(c[0].var()));
         check(section>=0 && U(section)<=0xffffffffu,"invalid section");
         auto tail=c[4].blob();
-        // Write the record in place and patch its verified length.
+        // Pulseforge Rewrite: the record written in place (its length after).
         const std::size_t head=out.size();
         put32(out,U(section)); put32(out,0); out.push_back('[');
         if(cross<0) {
@@ -606,7 +643,7 @@ S cross_columns(V data,std::size_t n,bool extended=false) {
 }
 std::string decode_trained(V data,std::size_t expected,const ModelBank& models) {
     check(expected>0 && expected<=max_block && !data.empty() && data.size()<=max_block,"invalid trained bounds");
-    // All five distributions must be valid even when columns are stored raw.
+    // Validate the entire bank even if no selected column uses rANS.
     for(const auto& row:models){unsigned sum=0;for(auto f:row){check(f>0 && f<=4096-sum,"invalid trained frequency");sum+=f;}check(sum==4096,"invalid trained frequency sum");}
     Cursor c{data};auto rows=c.var();check(rows>0 && rows<=expected/8,"invalid trained rows");
     struct Entry {unsigned codec;U n,stored;};
@@ -658,6 +695,8 @@ std::string decode_block(unsigned codec,V data,std::size_t expected) {
         case 25: return cross_columns(data,expected,true);
         case 26: return binary_columns(data,expected,3,true,true,true,true,true);
         case 30: return predictor_columns(data,expected);
+        case 35: return record_dictionary(data,expected);
+        case 40: return research::decode_binary_entropy(data,expected);
         case 11: case 15: return mixed(data,expected,codec==15);
         case 4: case 5: case 6: case 8: case 10: case 14: {
             Cursor c{data}; auto size=c.little(4);

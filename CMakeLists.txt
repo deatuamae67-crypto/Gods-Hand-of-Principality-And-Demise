@@ -244,28 +244,25 @@ if(GH_ENABLE_GHX)
   set(RAPIDJSON_INCLUDE_DIR "${GH_RAPIDJSON_INCLUDE_DIR}")
   include(third_party/ghx/cmake/RapidJsonStack.cmake)
   set(GH_RAPIDJSON_INCLUDE_DIR "${GHX_RAPIDJSON_INCLUDE_DIR}")
-  add_library(ghx_reader STATIC third_party/ghx/src/codec.cpp third_party/ghx/src/reader.cpp third_party/ghx/src/temporal.cpp third_party/ghx/src/encoder.cpp third_party/ghx/src/writer.cpp third_party/ghx/src/import.cpp)
+  add_library(ghx_reader STATIC third_party/ghx/src/codec.cpp third_party/ghx/src/binary_entropy_research.cpp third_party/ghx/src/reader.cpp third_party/ghx/src/temporal.cpp third_party/ghx/src/encoder.cpp third_party/ghx/src/writer.cpp third_party/ghx/src/import.cpp)
   target_include_directories(ghx_reader PUBLIC third_party/ghx/include PRIVATE ${GH_RAPIDJSON_INCLUDE_DIR})
   target_link_libraries(ghx_reader PRIVATE Threads::Threads ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA OpenSSL::Crypto gh_zstd)
   if(GH_GHX_BINARY_ENTROPY_RESEARCH)
-    # Research code is linked only to this opt-in executable.
+    # Share the tag 40 implementation with the ordinary game reader.
     add_executable(ghx-binary-entropy-research-test
       tests/ghx_binary_entropy_research_test.cpp
-      third_party/ghx/src/binary_entropy_research.cpp
       third_party/ghx/src/multisymbol_entropy_research.cpp
       third_party/ghx/src/entropy_selection_research.cpp)
     target_link_libraries(ghx-binary-entropy-research-test PRIVATE ghx_reader)
     add_executable(ghx-compact-entropy-index-test
       tests/ghx_compact_entropy_index_test.cpp
-      third_party/ghx/src/compact_entropy_index_research.cpp
-      third_party/ghx/src/binary_entropy_research.cpp)
+      third_party/ghx/src/compact_entropy_index_research.cpp)
     target_link_libraries(ghx-compact-entropy-index-test PRIVATE ghx_reader)
     add_executable(ghx-embedded-ordinal-research-test
       tests/ghx_embedded_ordinal_research_test.cpp
       third_party/ghx/src/ghxo_research.cpp
       third_party/ghx/src/compact_global_ordinal.cpp
       third_party/ghx/src/compact_entropy_index_research.cpp
-      third_party/ghx/src/binary_entropy_research.cpp
       third_party/ghx/src/multisymbol_entropy_research.cpp
       third_party/ghx/src/indexed_multisymbol_entropy_research.cpp
       third_party/ghx/src/indexed_entropy_research.cpp

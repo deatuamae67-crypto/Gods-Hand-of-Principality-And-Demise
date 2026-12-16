@@ -51,3 +51,13 @@ The three remaining PR #3 overlap paths are reconciled. The strict converter use
 ## Editor and CI follow-up
 
 Integrated 111 upstream editor diff hunks for beat-relative clipboard, section copy/paste, Psych grid and touch selection, rendering density/label placement, in-memory preview, and editor presentation. Preserved all four fork-specific editor changes and the strict separate GHX export, existing legacy save options and provenance policy. Upstream grouped-note save/automatic fallback and its associated async UI are intentionally not imported; remaining compatible save features require review. The GHX integration workflow now runs for every test-source change, including scanner and update regressions. Revision `955265e` passed nine general checks; the prior GHX integration run failed on transformed-title test expectations which `955265e` addressed, but GHX-enabled rerun was missing. New CI pending.
+
+## Reading ordinary 2.8.0 GHX files
+
+Reconciled the production block dispatcher with upstream. Codecs 35 and
+40 now reach the same reader as the existing paged game and editor.
+The fork keeps its explicit occurrence rules and additional encoder
+experiments. There is no grouped-score import or automatic migration.
+The native v6 workflow also checks the fixed GHX reference at `a16892bb`
+against the ordinary editor and botplay. This is separate from loading
+GHXO or GHXS in the game. Keep those items open until tested end to end.
