@@ -86,6 +86,23 @@ void testSha256() {
         step = step * 3 % 997 + 1;
     }
     UCHECK(h.finishHex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    // Compare runtime dispatch against the independent portable path at
+    // padding, block and unaligned-input boundaries.
+    const std::string pattern = [] {
+        std::string s(4098, '\0');
+        for (size_t i = 0; i < s.size(); ++i) s[i] = char((i * 73 + 19) & 255);
+        return s;
+    }();
+    for (size_t n : {0u, 1u, 55u, 56u, 63u, 64u, 65u, 119u, 120u, 127u, 128u, 4096u}) {
+        std::array<uint8_t, 32> portable{};
+        sha256Portable(pattern.data() + 1, n, portable.data());
+        Sha256 dispatched;
+        const size_t first = n / 3;
+        dispatched.update(pattern.data() + 1, first);
+        dispatched.update(nullptr, 0);
+        dispatched.update(pattern.data() + 1 + first, n - first);
+        UCHECK(dispatched.finish() == portable);
+    }
     const fs::path f = fs::temp_directory_path() / "gh_sha_test.bin";
     put(f, "abc");
     std::string fileHex;

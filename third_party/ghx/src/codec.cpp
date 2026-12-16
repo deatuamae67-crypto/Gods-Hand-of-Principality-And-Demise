@@ -215,21 +215,29 @@ S context(V data,std::size_t n) {
     for(unsigned i=0;i<17;++i) check(positions[i]==streams[i].size(),"unused context bytes");
     return out;
 }
+void put_scaled(S& out,I value,unsigned scale) {
+    U mag=value<0?U(-value):U(value);
+    char digits[24]; unsigned count=0;
+    do { digits[count++]=char('0'+mag%10); mag/=10; } while(mag);
+    const unsigned total=count<=scale?scale+1:count;
+    if(value<0) out.push_back('-');
+    for(unsigned i=total;i-->0;) {
+        if(scale && i+1==scale) out.push_back('.');
+        out.push_back(i<count?digits[i]:'0');
+    }
+}
+void patch32(S& s,std::size_t at,U x) { for(unsigned i=0;i<4;++i) s[at+i]=char((x>>(8*i))&255); }
 struct Predictor {
     unsigned order; std::array<I,13> last{},gap{};
-    S decode(Cursor& c) {
+    void decode_into(Cursor& c,S& out) {
         unsigned scale=c.byte();
-        if(scale==13) return S(c.blob());
+        if(scale==13) { out.append(c.blob()); return; }
         check(scale<=12,"invalid numeric scale");
         I prediction=order==0?0:order==1?last[scale]:last[scale]+gap[scale];
         I value=add(prediction,signed_var(c.var()));
         check(value>=-1000000000000000000LL && value<=1000000000000000000LL,"numeric coefficient out of bounds");
         gap[scale]=value-last[scale]; last[scale]=value;
-        S s=std::to_string(value<0?-value:value);
-        if(s.size()<=scale) s.insert(0,scale+1-s.size(),'0');
-        if(scale) s.insert(s.size()-scale,1,'.');
-        if(value<0) s.insert(s.begin(),'-');
-        return s;
+        put_scaled(out,value,scale);
     }
 };
 struct HighPredictor {
@@ -291,22 +299,30 @@ S restore(U rows,const std::array<V,5>& views,std::size_t n,int cross=-1,bool ex
     unsigned prior=0;
     if(cross>=0)for(unsigned j=0;j<(extended?256u:16u);++j){times[j].order=1+(cross&1);sustains[j].order=(cross>>1)&1;}
     S out; out.reserve(n); I section=0;
+    S lane;
     for(U i=0;i<rows;++i) {
         section=add(section,signed_var(c[0].var()));
         check(section>=0 && U(section)<=0xffffffffu,"invalid section");
-        S note;
         auto tail=c[4].blob();
-        if(cross<0) note="["+t.decode(c[1])+","+l.decode(c[2])+","+s.decode(c[3]);
-        else {
-            auto lane=l.decode(c[2]);
+        // Write the record in place and patch its verified length.
+        const std::size_t head=out.size();
+        put32(out,U(section)); put32(out,0); out.push_back('[');
+        if(cross<0) {
+            t.decode_into(c[1],out); out.push_back(',');
+            l.decode_into(c[2],out); out.push_back(',');
+            s.decode_into(c[3],out);
+        } else {
+            lane.clear(); l.decode_into(c[2],lane);
             unsigned ctx=extended?detail::combined_context(lane,tail,prior,unsigned(cross)):detail::lane_context(lane,15);
             prior=detail::lane_context(lane,15);
-            note="["+times[ctx].decode(c[1])+","+lane+","+sustains[ctx].decode(c[3]);
+            times[ctx].decode_into(c[1],out); out.push_back(','); out+=lane; out.push_back(',');
+            sustains[ctx].decode_into(c[3],out);
         }
         check(tail.empty() || tail.front()==',',"invalid suffix");
-        note.append(tail); note+=']';
-        check(note.size()<=max_note && out.size()+8+note.size()<=n,"restored length exceeds bound");
-        put32(out,U(section)); put32(out,note.size()); out+=note;
+        out.append(tail); out.push_back(']');
+        const std::size_t size=out.size()-head-8;
+        check(size<=max_note && head+8+size<=n,"restored length exceeds bound");
+        patch32(out,head+4,size);
     }
     for(auto& stream:c) check(stream.done(),"trailing column data");
     check(out.size()==n,"restored size mismatch"); return out;

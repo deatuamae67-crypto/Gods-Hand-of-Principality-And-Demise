@@ -27,6 +27,12 @@ private:
     uint64_t total_ = 0;
 };
 
+// True when the processor's own SHA-256 instructions are used (x86's SHA
+// extensions or ARMv8's SHA2, found when the program starts).
+bool sha256Accelerated();
+// The digest computed without them, for the tests to compare with.
+void sha256Portable(const void* data, size_t bytes, uint8_t out[32]);
+
 // Lowercase hex of a file's SHA-256; false (and why) if it cannot be read.
 bool sha256File(const std::string& path, std::string& hex, std::string* err = nullptr);
 
