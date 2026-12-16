@@ -227,8 +227,42 @@ bool simple_note(V data,rapidjson::Reader& reader){
         rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag;
     return bool(reader.Parse<flags>(stream,h))&&stream.Tell()==data.size()&&h.ended;
 }
+// Adapt the original engine's allocation-free plain-note check.
+// Restrict this shortcut to exactly three numeric fields; the existing
+// SAX/DOM paths remain authoritative for strings and nested extras.
+bool numeric_note(V d){
+    std::size_t p=0;
+    auto ws=[&]{while(p<d.size() && (d[p]==' ' || d[p]=='\t' || d[p]=='\r' || d[p]=='\n'))++p;};
+    auto digit=[&]{return p<d.size() && d[p]>='0' && d[p]<='9';};
+    ws();
+    if(p==d.size() || d[p++]!='[')return false;
+    for(unsigned field=0;field<3;++field){
+        ws();
+        if(p<d.size() && d[p]=='-')++p;
+        if(!digit())return false;
+        const auto start=p;
+        if(d[p]=='0')++p;else while(digit())++p;
+        if(p<d.size() && d[p]=='.'){
+            if(field==1)return false;
+            ++p;if(!digit())return false;while(digit())++p;
+        }
+        // Only bypass the full parser for bounded ordinary numbers. Large
+        // significands and exponents keep the existing parser's semantics.
+        if(p-start>15)return false;
+        if(p<d.size() && (d[p]=='e'||d[p]=='E')){
+            if(field==1)return false;
+            ++p;if(p<d.size() && (d[p]=='+'||d[p]=='-'))++p;
+            const auto exponent=p;
+            if(!digit())return false;while(digit())++p;
+            if(p-exponent>2)return false;
+        }
+        ws();
+        if(p==d.size() || d[p++]!=(field==2?']':','))return false;
+    }
+    ws();return p==d.size();
+}
 void note_shape(V data,rapidjson::Reader& scratch) {
-    if(simple_note(data,scratch))return;
+    if(numeric_note(data)||simple_note(data,scratch))return;
     auto n=parse(data);
     check(n.type==Node::Array && n.array.size()>=3 &&
           n.array[0].type==Node::Number && n.array[1].type==Node::Number &&

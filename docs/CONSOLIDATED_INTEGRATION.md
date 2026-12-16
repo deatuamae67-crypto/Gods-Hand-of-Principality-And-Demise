@@ -24,7 +24,7 @@ For each path, compare the pinned baseline, PR #3, and PR #5 before adapting or 
 - [ ] `src/state_sniff.cpp` (PR3 blob `73c41c76b5679ce9379f404becbfeaaf49780c75`, PR5 blob `7bcd810238d645ef812e62b416f6a4eb5c14a822`)
 - [ ] `tests/tests.cpp` (PR3 blob `c977372bb1b33da2dd95d785d2b3a46a6ee42cfe`, PR5 blob `2b69552a538fea73315e63551cdf79ce989db91f`)
 - [ ] `tests/update_tests.cpp` (PR3 blob `e2def2de17454796f16b2d0de7fb0f3497001218`, PR5 blob `0eb5d13375bc7e410b1bca7fa0f0572037a54381`)
-- [ ] `third_party/ghx/src/reader.cpp` (PR3 blob `35aaab7a71a8862845c44dfe4f7c742fe5302a43`, PR5 blob `5e8a3134301f8b0070a655cf453f01f32bd4684f`)
+- [x] `third_party/ghx/src/reader.cpp` (PR #5 differs from the baseline only by the macOS type fix; PR #3 includes it. Numeric fast path now bounded; larger values use the existing parser. Pending CI.) (PR3 blob `35aaab7a71a8862845c44dfe4f7c742fe5302a43`, PR5 blob `5e8a3134301f8b0070a655cf453f01f32bd4684f`)
 
 ## Outstanding work inherited from PR #5 / #4
 
