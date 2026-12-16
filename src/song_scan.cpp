@@ -777,7 +777,29 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         std::vector<LooseDir> loose;
     };
     std::vector<ModScan> mods;
-    for (const fs::path& mod : listDir(modsDir, true)) {
+    auto directories = listDir(modsDir, true);
+    // Keep the explicit Psych mod order, followed by unlisted directories
+    // in the established filesystem-independent alphabetical order.
+    std::map<std::string,size_t> rank;
+    std::string modList;
+    if(readTextFile(pathStr(modsDir/"modsList.txt"),modList)){
+        size_t start=0;
+        while(start<modList.size()){
+            auto end=modList.find('\n',start);
+            if(end==std::string::npos)end=modList.size();
+            auto line=trim(std::string_view(modList).substr(start,end-start));
+            const auto bar=line.rfind('|');
+            auto key=toLower(trim(line.substr(0,bar)));
+            if(!key.empty())rank.try_emplace(key,rank.size());
+            start=end+1;
+        }
+    }
+    auto order=[&](const fs::path& p){
+        auto it=rank.find(toLower(pathStr(p.filename())));
+        return it==rank.end()?rank.size():it->second;
+    };
+    std::stable_sort(directories.begin(),directories.end(),[&](const fs::path& a,const fs::path& b){return order(a)<order(b);});
+    for (const fs::path& mod : directories) {
         ModScan m;
         m.dir = mod;
         m.folder = pathStr(mod.filename());
