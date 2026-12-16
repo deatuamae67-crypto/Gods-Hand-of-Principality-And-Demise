@@ -240,7 +240,33 @@ private:
     void moveCameraFollow(float x, float y, const std::string& ease, double seconds);
     scene::Character* charForSide(int side);
     std::string singAnim(int side, int lane, uint8_t flags) const;
-    void loadIcons();
+    // A hold's piece on its singer: Psych starts the pose over each step (or
+    // plays the character's "-hold" pose once, Psych 1.0); JS Engine's
+    // Sustain animation: Once keeps the note's pose.
+    void holdPose(scene::Character& ch, int side, int lane, uint8_t flags);
+    // The health bar's pictures of these two (icons/icon-<name>.png), the
+    // left one's (iconP2) and the right one's (iconP1).
+    void loadIcons(scene::Character* left, scene::Character* right);
+
+    // ---- characters from files on the game's own stage (play_psych.cpp)
+    // Songs without characters of their own (the game's songs, charts with
+    // no stage or script): the characters Options > Characters... chooses
+    // (issues #107, #115) - the Psych copy's BF, a mod's, the game's own
+    // figures written out as spritesheets - stand where the figures do.
+    // [0] on the left (the opponent's place), [1] on the right; null: the
+    // figure drawn by the game.
+    scene::CharacterPtr fileChar_[2];
+    struct FileShadow {
+        Vector2 at{};
+        FloorShadow look;
+    };
+    FileShadow fileShadow_[2];  // on the floor under them, as under the figures
+    void setupFileCharacters();
+    scene::Character* fileCharOf(int side) { return fileChar_[(side == 1) == playerLeft_ ? 0 : 1].get(); }
+    void fileCharSing(int side, const GameEvent& ev);
+    void fileCharMiss(const GameEvent& ev);
+    void fileCharsBeat(int b);
+    void fileCharsUpdate(double dt);
     void updateSounds(double dt);
     void releaseAudio();
     bool shadersEnabled() override;
@@ -290,6 +316,7 @@ private:
         int rating = -1;     // 0 sick .. 3 shit (the Psych interface's pictures)
         uint32_t seed = 0;   // Psych's random fall for this one (popUpScore's velocities)
         float beat = 0.5f;   // a beat (s) when it popped: Psych fades the rating a beat later
+        std::string shown;   // the combo as its digits show it (written once, not each frame)
     };
     struct DebugLine {
         std::string text;
@@ -312,8 +339,14 @@ private:
     Color timeBarFill_{0, 0, 0, 0}, timeBarBack_{0, 0, 0, 0};
     struct NoteVis {
         float alpha = 1, offsetX = 0, offsetY = 0, multSpeed = 1;
-        bool visible = true;
+        // A script's angle for the note: for the frame it was set in (Psych
+        // copies the strum's over it every frame), or for good with
+        // copyAngle false.
+        float angle = 0;
+        uint32_t angleFrame = 0;
+        bool visible = true, copyAngle = true;
     };
+    uint32_t frameNo_ = 1;  // the update the scripts are in (NoteVis::angleFrame)
 
     PlayRequest req_;
     const SongEntry* entry_ = nullptr;
@@ -389,7 +422,17 @@ private:
     float confirmGlow(int side, int lane, double* since = nullptr) const;  // 0: not lit
     int heldCount_[kMaxKeys] = {};
     std::vector<int> keyLane_ = std::vector<int>(Input::kMaxCodes, -1);
-    std::vector<Popup> popups_;
+    // Hit popups, oldest first. Combo stack method BPM Based: hits less than
+    // 30 ms apart share one, 16 at most; No Limit: one a hit, as Psych's - on
+    // spam kPopupsPerSecond new ones (each frame's fall where the frame's
+    // hits are: the pile looks the same as one a hit, without drawing the
+    // screen over hundreds of times) and kMaxPopups at once.
+    std::deque<Popup> popups_;
+    std::string popupDigits(const Count& combo) const;
+    static constexpr double kPopupsPerSecond = 120;
+    static constexpr size_t kMaxPopups = 512;
+    double popupFrame_ = -1;   // the frame (its time) the budget was last topped up in
+    double popupBudget_ = 0;   // No Limit: new popups still allowed now
     // Notes per second for the note counter (JS Engine / H-Slice): hits in the last second.
     struct NpsMark {
         double t;
@@ -398,10 +441,15 @@ private:
     std::deque<NpsMark> npsWindow_;
     Count nps_, maxNps_, npsOpp_, maxNpsOpp_;  // yours, the opponent's
     Count maxNpsBoth_;                         // both sides together at most (HaxePixel's showcase)
+    // H-Slice's and JS Engine's Rendered/Skipped (issue #104): the notes
+    // coming on screen, the ones hit this frame without being drawn, and the
+    // most of each - every note of a stack, times the note multiplier.
+    Count rendered_, skippedNow_, maxRendered_, maxSkipped_;
     // Options: Showcase mode (issue #69) for this song - the preset
     // (kShowcase...) and its green screen.
     int showcase_ = 0;
     bool greenScreen_ = false;
+    bool bgHidden_ = false;  // no stage, characters or background video: the green screen, or Options > Characters and BG off
     static constexpr Color kShowcaseGreen{0, 128, 0, 255};  // FlxColor.GREEN
     bool showcaseHides(const char* name) const;  // a HUD object the preset hides
     std::string showcaseBotText() const;         // JS (V1): the hits and notes per second where BOTPLAY goes
@@ -410,8 +458,8 @@ private:
     void drawShowcaseBoxes();                    // HaxePixel's Version: the boxes along the top
     bool showcaseNm(int side) const;             // a side's note multiplier's "NM:" count is shown (issue #89)
     static std::string totalMultiplierText(const std::string& left, const std::string& right, const char* sep);
-    float boxW_[5] = {};                         // HaxePixel's boxes: the widest each has been this song
-    bool visYield_ = false;                      // HaxePixel's row took the visualizer's place this frame
+    float boxW_[5] = {};                         // HaxePixel's boxes: each one's width now (growing or shrinking to its count's)
+    double boxAt_ = -1;                          // when they were last drawn (their smooth steps)
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
@@ -488,6 +536,7 @@ private:
     bool sideOwn_[2] = {false, false};    // ... drawn in its own colours (a JS Engine noteskin)
     int sideLook_[2] = {-1, -1};          // ... its look (for note types without their own)
     std::string sideSkinKey_[2];
+    std::string ownSkinName_, ownSkinPng_;  // Options' note skin without the Psych interface, and its picture
     uint32_t looksGen_ = 1, looksBuilt_ = 0, looksUiGen_ = 0, looksEpoch_ = 0;
     int noteRules_ = -1;  // SplashRules for note types' own looks (the note skin's), -1 without the Psych interface
     std::map<std::string, int, std::less<>> skinOfKey_;  // a texture key -> its PsychUi skin

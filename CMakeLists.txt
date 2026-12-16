@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.7.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,7 +74,12 @@ set_source_files_properties(${GH_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(gh_lua STATIC ${GH_LUA_SOURCES})
 target_include_directories(gh_lua PUBLIC ${lua_SOURCE_DIR})
 # Names may use any UTF-8 letter, as in Psych's LuaJIT (mods have "äniName").
-target_compile_definitions(gh_lua PRIVATE LUA_UCID)
+# LUA_FLOORN2I: a float given where Lua wants a whole number (string.sub,
+# string.format's %d, math.randomseed...) is taken down to one, as LuaJIT
+# takes it, instead of stopping the script with "number has no integer
+# representation" (#104: HSB SYSTEM's fadeEvents.lua). Table keys and for
+# loops are not touched by it.
+target_compile_definitions(gh_lua PRIVATE LUA_UCID LUA_FLOORN2I=F2Ifloor)
 if(GH_IOS)
   target_compile_definitions(gh_lua PRIVATE LUA_USE_IOS)  # os.execute: iOS has no system()
 endif()
@@ -143,6 +148,10 @@ FetchContent_Declare(pl_mpeg
   SOURCE_SUBDIR do-not-add)  # single header, included by src/video.cpp
 FetchContent_MakeAvailable(pl_mpeg)
 
+# The fork's single native GHX implementation is configured below.
+# Upstream's portable shims need a separate compatibility port; never link
+# two implementations of the same ghx::Reader symbols.
+
 # ---- engine core: pure C++, no window/audio dependency ----------------------
 add_library(gh_core STATIC
   src/json.cpp
@@ -177,6 +186,8 @@ add_library(gh_core STATIC
   src/replay.cpp
   src/mod_install.cpp
   src/mod_sync.cpp
+  src/mods_list.cpp
+  src/char_files.cpp
   src/sha256.cpp
   src/updater.cpp
   src/discord_rpc.cpp
@@ -302,8 +313,11 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp tests/editor_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
+  if(MSVC)
+    target_compile_options(gh_tests PRIVATE /utf-8)
+  endif()
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
   add_test(NAME core COMMAND gh_tests)
@@ -578,6 +592,9 @@ if(GH_BUILD_GAME)
     src/state_editor.cpp
     src/state_editors.cpp
     src/state_modpacks.cpp
+    src/state_mods.cpp
+    src/state_characters.cpp
+    src/cast_export.cpp
     src/state_json_merge.cpp
     src/state_autochart.cpp
     src/state_sniff.cpp
