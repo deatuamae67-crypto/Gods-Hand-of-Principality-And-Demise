@@ -4,7 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'third_party/ghx/**'
-      - 'tests/ghx*'
+      - 'tests/**'
       - 'tools/ghx_pages_main.cpp'
       - 'tools/ghx_edit_main.cpp'
       - 'tools/ghx_paged_play_main.cpp'
