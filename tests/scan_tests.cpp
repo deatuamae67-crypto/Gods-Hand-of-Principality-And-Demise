@@ -2501,6 +2501,10 @@ void testAutoChartFiles() {
 #ifdef GH_ENABLE_GHX
     put(base/"real.json",legacyChart("Real",8));
     SCHECK(convertChartFile(str(base/"real.json"),str(base/"real.ghx"))==0);
+    SCHECK(convertChartFile(str(base/"real.json"),str(base/"renamed.ghx"),"Changed")!=0 &&
+           !fs::exists(base/"renamed.ghx"));
+    SCHECK(convertChartFile(str(base/"real.ghx"),str(base/"shifted.ghx"),"",100)!=0 &&
+           !fs::exists(base/"shifted.ghx"));
     Chart m;
     SCHECK(loadChartFile(str(base/"real.ghx"),"Normal",m,err)&&!m.autoCharted&&m.notes.size()==8);
 #endif

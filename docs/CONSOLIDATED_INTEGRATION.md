@@ -15,13 +15,13 @@ Keep both source branches and their commit histories. Neither PR #3 nor upstream
 
 For each path, compare the pinned baseline, PR #3, and PR #5 before adapting or explicitly documenting an equivalent implementation. The current staged tree retains the PR #5 version of these paths.
 
-- [ ] `src/count_charts.cpp` (PR3 blob `c2741b836beff4bc064040daf0c378418f09d516`, PR5 blob `4128e3a57685e7b1b3166c6d590ed354ea840924`)
+- [x] `src/count_charts.cpp` (direct JSON uses equivalent upstream-compatible verified writer and progress adapter; transformed explicit inputs refused; unit-only legacy projection retained without fallback; CI pending) (PR3 blob `c2741b836beff4bc064040daf0c378418f09d516`, PR5 blob `4128e3a57685e7b1b3166c6d590ed354ea840924`)
 - [x] `src/discord_rpc.cpp` (explicit connection reset restored; upstream explanatory comments retained) (PR3 blob `a1f952819f8ea1bcf580b5756aa75ea5d3bb4bdd`, PR5 blob `f00114bbf0fef7589184235b7ff2b427f617d441`)
 - [x] `src/discord_rpc.hpp` (equivalent declaration and comment) (PR3 blob `401da68d5e6fdb2231c7e844c432974f77cc8e7a`, PR5 blob `433417a367bb6f27c6e3768404a02601ffa83ac9`)
 - [x] `src/sha256.cpp` (zero-length guards restored from PR #3; retained upstream header) (PR3 blob `4657c9faf3a96f39aca31a2c95a98d9429a0edce`, PR5 blob `18f9cd0c9459614c6fdb0efca976f991c080600e`)
 - [x] `src/sha256.hpp` (only the upstream copyright header differs) (PR3 blob `bb090cfe88445e358da19aad0d8c17bf123a386b`, PR5 blob `500a29ec30fe5df0e972160997e32b5bfc0f4f72`)
-- [ ] `src/state_editors.cpp` (PR3 blob `8c2edc14e725275637d1901b81a6accaa835f5ee`, PR5 blob `8708c20555d8524eacd278971eee0c592434f097`)
-- [ ] `src/state_sniff.cpp` (PR3 blob `73c41c76b5679ce9379f404becbfeaaf49780c75`, PR5 blob `7bcd810238d645ef812e62b416f6a4eb5c14a822`)
+- [x] `src/state_editors.cpp` (strict JSON source selection, fresh destination, conditional GHX target; CI pending) (PR3 blob `8c2edc14e725275637d1901b81a6accaa835f5ee`, PR5 blob `8708c20555d8524eacd278971eee0c592434f097`)
+- [x] `src/state_sniff.cpp` (transactional separate GHX copy with unit-record and size checks, no rename on GHX export; legacy outputs retained; CI pending) (PR3 blob `73c41c76b5679ce9379f404becbfeaaf49780c75`, PR5 blob `7bcd810238d645ef812e62b416f6a4eb5c14a822`)
 - [x] `tests/tests.cpp` (PR #3 connected-state assertions already present) (PR3 blob `c977372bb1b33da2dd95d785d2b3a46a6ee42cfe`, PR5 blob `2b69552a538fea73315e63551cdf79ce989db91f`)
 - [x] `tests/update_tests.cpp` (portable versus dispatch boundary tests restored) (PR3 blob `e2def2de17454796f16b2d0de7fb0f3497001218`, PR5 blob `0eb5d13375bc7e410b1bca7fa0f0572037a54381`)
 - [x] `third_party/ghx/src/reader.cpp` (PR #5 differs from the baseline only by the macOS type fix; PR #3 includes it. Numeric fast path now bounded; larger values use the existing parser. Pending CI.) (PR3 blob `35aaab7a71a8862845c44dfe4f7c742fe5302a43`, PR5 blob `5e8a3134301f8b0070a655cf453f01f32bd4684f`)
@@ -43,3 +43,7 @@ At the fork maintainer's request, automatic CI no longer schedules macOS Intel/A
 ## Reconciliation after the first green CI
 
 Revision `7cd75ad` passed 14 applicable checks. Apple/iOS and publication were intentionally skipped. Restored PR #3 zero-length SHA-256 guards, boundary tests, and explicit Discord stop state; six overlap paths are reconciled. Three PR #3 overlap paths remain (count_charts, state_editors, state_sniff), along with the outstanding upstream reconciliation. No main merge yet.
+
+## Export reconciliation
+
+The three remaining PR #3 overlap paths are reconciled. The strict converter uses the existing progress-aware verified JSON writer, refuses implicit transformations of explicit sources and reports unit-only projected exports accurately. The converter UI selects physical JSON for GHX and refuses existing destinations. SNIFF uses separate transactional GHX copies with no grouped occurrences or backup renames on that path. Existing legacy GHC/JSON outputs are preserved. All 10 PR #3 overlap paths are now addressed; upstream-only reconciliation and CI remain pending. No claim of byte-exact raw legacy import or native GHXS v10 gameplay.

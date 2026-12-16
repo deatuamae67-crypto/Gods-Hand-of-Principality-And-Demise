@@ -53,6 +53,9 @@
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 namespace gh {
 
@@ -72,9 +75,17 @@ const Color kSoundColor{150, 150, 175, 255};
 // SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
 // note listed, past a billion too: issue #124) or its old .ghc (each stack
 // one note with its count, issue #122).
+// Keep stable JSON/GHX/GHC indices, including remembered format selection.
 constexpr int kSaveFormats = 3;
 const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
 const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
+int nextSaveFormat(int current){
+    int next=(current+1)%kSaveFormats;
+#ifndef GH_ENABLE_GHX
+    if(next==1)next=2;
+#endif
+    return next;
+}
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -219,6 +230,9 @@ public:
             tempo_ = k.tempo;
             layout_ = k.layout;
             format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
+#ifndef GH_ENABLE_GHX
+            if(format_==1)format_=0;
+#endif
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -303,7 +317,7 @@ public:
         if (in.pressed(KEY_E)) edit();
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
+        if (in.pressed(KEY_O)) format_ = nextSaveFormat(format_);
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -1016,6 +1030,33 @@ private:
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
         const std::string path = stem + kSaveExts[format_];
+        // GHX exports are separate copies; do not rename other formats or
+        // overwrite an existing destination, even when export is rejected.
+        if(format_==1){
+#ifdef GH_ENABLE_GHX
+            const std::string destination=stem+"-ghx-export.ghx";
+            GhxWriteStats st;
+            bool ok=false;
+            if(chart_.autoCharted||chart_.compressedSpam||
+               std::any_of(chart_.notes.begin(),chart_.notes.end(),[](const Note& n){
+                   return n.count32()!=1||(n.flags&kFlagBigCount);
+               })){
+                err="GHX export requires explicit unit notes; grouped/AutoChart data refused";
+            }else if(chart_.notes.size()>1000000){
+                err="Use the streaming GHX converter for more than 1 million notes";
+            }else try{
+                const auto n=exportGeneratedGhx(pathOf(destination),chart_.notes.size(),[&](const fs::path& temporary){
+                    std::string error;
+                    if(!writeSniffJson(textOf(temporary),chart_,error))throw std::runtime_error(error);
+                });
+                st.notes=n;st.total=Count(n);st.bytes=fileSize(destination);
+                ok=true;
+            }catch(const std::exception& ex){err=ex.what();}
+            return afterSave(ok,destination,destination,err,st);
+#else
+            status_="GHX support is disabled in this build";return false;
+#endif
+        }
         // The same chart saved before in the other format (or in one of the
         // game's old ones) would be read first: it is kept as .bak.
         for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
@@ -1023,29 +1064,9 @@ private:
             const fs::path f = pathOf(stem + o);
             if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
         }
-        // A .ghx lists every note, past a billion too (issue #124); only when
-        // the disk cannot hold it, the chart is saved as .ghc (issue #120),
-        // each stack with every note it counts. Listing trillions takes
-        // minutes: a thread writes them, the screen showing how far (ESC stops it).
-        if (format_ == 1 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
-            saveProgress_ = std::make_unique<GhxProgress>();
-            saveDone_ = false;
-            saver_ = std::thread([this, path] {
-                setGhxProgress(saveProgress_.get());
-                SaveOutcome o;
-                o.path = o.saved = path;
-                o.ok = writeChartAsOwn(path, chart_, o.saved, o.err, &o.st);
-                setGhxProgress(nullptr);
-                saveOutcome_ = std::move(o);
-                saveDone_ = true;
-            });
-            return false;  // afterSave() once it is written
-        }
         GhxWriteStats st;
-        std::string saved = path;
-        const bool ok = format_ == 0   ? writeSniffJson(path, chart_, err)
-                        : format_ == 2 ? writeChartAsOwnGhc(path, chart_, err, &st)
-                                       : writeChartAsOwn(path, chart_, saved, err, &st);
+        const std::string saved=path;
+        const bool ok=format_==0?writeSniffJson(path,chart_,err):writeChartAsOwnGhc(path,chart_,err,&st);
         return afterSave(ok, path, saved, err, st);
     }
     // The rest of a save, its file written (or not).
@@ -1569,7 +1590,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % kSaveFormats; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = nextSaveFormat(format_); });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;

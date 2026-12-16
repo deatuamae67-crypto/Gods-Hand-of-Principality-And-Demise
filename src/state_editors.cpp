@@ -510,7 +510,9 @@ private:
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghx", "The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc)."},
+#ifdef GH_ENABLE_GHX
+        {".ghx", "Explicit Psych JSON to verified GHX; new destination only."},
+#endif
         {".json", "Psych's JSON: every engine reads it."},
         {".ghc", "The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122)."},
     };
@@ -557,7 +559,7 @@ private:
                 std::error_code ec;
                 fs::file_time_type newest{};
                 for (const char* s : kSources) {
-                    if (s == to) continue;
+                    if (s == to || (to==".ghx" && std::string_view(s)!=".json")) continue;
                     const fs::path f = toPath(base + s);
                     if (!fs::is_regular_file(f, ec)) continue;
                     const fs::file_time_type at = fs::last_write_time(f, ec);
@@ -566,7 +568,10 @@ private:
                         newest = at;
                     }
                 }
-                if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
+                if(to==".ghx" && fs::exists(toPath(r.to),ec)){
+                    r.from.clear();r.note="GHX destination exists; no overwrite";
+                }else if(r.from.empty() && to==".ghx")r.note="Explicit JSON source required";
+                else if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
                 else r.fromBytes = fileSize(r.from);
                 rows_.push_back(std::move(r));
             }

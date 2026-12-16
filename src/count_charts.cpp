@@ -1701,7 +1701,7 @@ std::string countText(const Count& c) {
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
-    std::string written = out;  // a .ghx asked for past a billion notes is a .ghc (issue #120)
+    std::string written = out;  // strict GHX never falls back to another format
     auto done = [&](const Count& notes, std::string detail) {
         if (info) {
             info->notes = notes;
@@ -1737,6 +1737,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
+    // Never round-trip explicit JSON/GHX through the grouped, floating-point
+    // gameplay representation to apply implicit export transformations.
+    if(toGhx && edit && (endsWithI(in,".json") || isGhxChart(in))){
+        err="GHX export requires an explicit source without title/time transformation";return false;
+    }
     if(toGhx && !fromFlp && !edit && endsWithI(in,".json")){
         GhxWriteStats st;
         if(!writeExplicitJsonGhx(in,out,err,&st))return false;
@@ -1769,17 +1774,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
             return done(st.total, "(.ghc)");
         }
-        // Every note listed, past a billion too (issue #124); only what the
-        // disk cannot hold listed (or 2^64 notes and more) is the .ghc beside
-        // it, and the detail says so.
+        // Other admitted inputs must contain only unit records. Their
+        // engine-projected numeric values are not a byte-exact import.
+        // Never expand counts, silently reduce them, or substitute GHC.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
-        if (st.asGhc)
-            return done(st.total, "(it counts " + countText(st.total) + " notes" + (st.whyGhc.empty() ? std::string() : ": " + st.whyGhc) +
-                                      " - saved as .ghc, every note counted)");
-        return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
-                                  (st.listed ? ", every note listed (revision 3)" : std::string()) +
-                                  (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
-                                  ")");
+        return done(st.total, "(verified unit GHX records)");
     }
     Chart c;
     if (!load(c)) return false;
