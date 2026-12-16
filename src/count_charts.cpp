@@ -1736,6 +1736,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
+    if(toGhx && !fromFlp && !edit && endsWithI(in,".json")){
+        GhxWriteStats st;
+        if(!writeExplicitJsonGhx(in,out,err,&st))return false;
+        return done(st.total,"(verified explicit GHX)");
+    }
     if (toGhx || toGhc) {  // the game's own: .ghx (issue #114), or .ghc for any number of notes (issue #120)
         std::string skeleton;
         StreamedNotes sn;
