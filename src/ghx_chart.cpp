@@ -13,6 +13,9 @@
 #include "ghx_pages.hpp"
 #include "sha256.hpp"
 #include <charconv>
+#include <locale>
+#include <sstream>
+#include <iomanip>
 #include <fstream>
 #include <random>
 #include "json.hpp"
@@ -213,9 +216,17 @@ void packExplicit(const fs::path& source,const fs::path& dest,const fs::path& wo
 }
 std::string number(double n){
     require(std::isfinite(n),"nonfinite chart note");
+#ifdef __APPLE__
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream << std::setprecision(std::numeric_limits<double>::max_digits10) << n;
+    require(bool(stream),"cannot serialize chart number");
+    return stream.str();
+#else
     char buffer[64];auto result=std::to_chars(buffer,buffer+sizeof(buffer),n,std::chars_format::general);
     require(result.ec==std::errc{},"cannot serialize chart number");
     return std::string(buffer,result.ptr);
+#endif
 }
 // The ordinary engine has already interpreted the notes into numeric fields.
 // Reconstitute only unit records. Refuse ambiguous markers and all extras
