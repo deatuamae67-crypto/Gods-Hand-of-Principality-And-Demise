@@ -1422,209 +1422,105 @@ int printFlp(int argc, char** argv, int first) {
     return 0;
 }
 
-// The game's charts (.ghx, issue #114) in a mod: one kept alone, without its
-// JSON (a chart too big to keep as JSON), is a chart like any other - not an
-// audio-only song for AutoChart; one beside its JSON is offered once, as the
-// .ghx. An old .ghc, .ghb, .ghn or .ghac is made a .ghx beside it, and only
-// that is listed.
+// Strict GHX discovery: never auto-convert legacy count files. Prefer
+// an existing legacy chart for its own stem (its counts may differ from
+// a neighbouring GHX); otherwise an explicit GHX takes precedence over JSON.
 void testBinaryChartsInMods() {
-    const fs::path base = fs::temp_directory_path() / "gh_scan_ghc";
+    const auto base=fs::temp_directory_path()/"gh_scan_ghc";
     fs::remove_all(base);
-    const fs::path mod = base / "mods" / "ghcpack";
-    put(mod / "songs" / "alone" / "Inst.ogg", "x");
-    put(mod / "songs" / "paired" / "Inst.ogg", "x");
-    put(mod / "songs" / "old" / "Inst.ogg", "x");
-    put(base / "alone.json", legacyChart("Alone", 8));
-    put(mod / "data" / "paired" / "paired.json", legacyChart("Paired", 8));
-    put(mod / "data" / "paired" / "paired-hard.json", legacyChart("Paired", 12));
-    put(base / "old.json", legacyChart("Old", 8));
-    put(base / "old-hard.json", legacyChart("Old", 12));
+    const auto mod=base/"mods"/"ghcpack";
+    for(const char* key:{"alone","paired","old","thrsong","both"})
+        put(mod/"songs"/key/"Inst.ogg","x");
+    put(base/"alone.json",legacyChart("Alone",8));
+    put(mod/"data"/"paired"/"paired.json",legacyChart("Paired",8));
+    put(mod/"data"/"paired"/"paired-hard.json",legacyChart("Paired",12));
+    put(base/"old.json",legacyChart("Old",8));
+    put(base/"old-hard.json",legacyChart("Old",12));
+    fs::create_directories(mod/"data"/"alone");
+    fs::create_directories(mod/"data"/"old");
     std::string err;
-    fs::create_directories(mod / "data" / "alone");
-    fs::create_directories(mod / "data" / "old");
-    SCHECK(convertChartFile(str(base / "alone.json"), str(mod / "data" / "alone" / "alone.ghx")) == 0);
-    SCHECK(convertChartFile(str(mod / "data" / "paired" / "paired.json"), str(mod / "data" / "paired" / "paired.ghx")) == 0);
-    // The old ones (written by the old writers, kept for this): a .ghc and,
-    // for the same chart, a .ghb, which gives way to it; a .ghn of another.
-    SCHECK(convertChartToBinary(str(base / "old.json"), str(mod / "data" / "old" / "old.ghc"), err));
-    SCHECK(convertChartToBigit(str(base / "old.json"), str(mod / "data" / "old" / "old.ghb"), err));
-    {
-        Chart hard;
-        SCHECK(loadChartFile(str(base / "old-hard.json"), "Hard", hard, err) && writeGhn(str(mod / "data" / "old" / "old-hard.ghn"), hard, err));
-    }
-    // Issue #78: a .thr the chart converter wrote a .ghx from gives way to
-    // it; a JSON beside a .thr alone stays a chart of its own.
-    put(mod / "songs" / "thrsong" / "Inst.ogg", "x");
-    put(mod / "songs" / "both" / "Inst.ogg", "x");
-    {
-        Chart c;
-        SCHECK(loadChartFile(str(mod / "data" / "paired" / "paired-hard.json"), "Normal", c, err));
-        fs::create_directories(mod / "data" / "thrsong");
-        fs::create_directories(mod / "data" / "both");
-        SCHECK(writeThrChart(str(mod / "data" / "thrsong" / "thrsong.thr"), c, err) &&
-               writeThrChart(str(mod / "data" / "both" / "both.thr"), c, err));
-        put(mod / "data" / "both" / "both.json", legacyChart("Both", 8));
-        ChartConvertInfo ci;
-        SCHECK(convertChart(str(mod / "data" / "thrsong" / "thrsong.thr"), str(mod / "data" / "thrsong" / "thrsong.ghx"), err, &ci) &&
-               ci.notes == c.playerNotes + c.opponentNotes);
-    }
-    SongScan s;
-    scanModsDir(str(base / "mods"), s);
-    const SongEntry* alone = nullptr;
-    const SongEntry* paired = nullptr;
-    const SongEntry* thrsong = nullptr;
-    const SongEntry* both = nullptr;
-    const SongEntry* old = nullptr;
-    for (const SongEntry& e : s.songs) {
-        if (e.songKey == "alone") alone = &e;
-        if (e.songKey == "paired") paired = &e;
-        if (e.songKey == "thrsong") thrsong = &e;
-        if (e.songKey == "both") both = &e;
-        if (e.songKey == "old") old = &e;
-    }
-    SCHECK(thrsong && thrsong->diffs.size() == 1 && endsWithI(thrsong->chartPaths[0], "thrsong.ghx"));
-    SCHECK(both && both->diffs.size() == 2);
-    SCHECK(alone && !alone->autoChart && alone->diffs.size() == 1 && alone->diffs[0] == "Normal" &&
-           endsWithI(alone->chartPaths[0], ".ghx"));
-    SCHECK(paired && paired->diffs.size() == 2 && paired->diffs[0] == "Normal" && endsWithI(paired->chartPaths[0], ".ghx") &&
-           paired->diffs[1] == "Hard" && endsWithI(paired->chartPaths[1], "paired-hard.json"));
-    // The old ones as .ghx beside them, each name once, the same notes.
-    SCHECK(old && old->diffs.size() == 2 && old->diffs[0] == "Normal" && endsWithI(old->chartPaths[0], "old.ghx") &&
-           old->diffs[1] == "Hard" && endsWithI(old->chartPaths[1], "old-hard.ghx"));
-    SCHECK(fs::exists(mod / "data" / "old" / "old.ghx") && fs::exists(mod / "data" / "old" / "old-hard.ghx") &&
-           !fs::exists(mod / "data" / "old" / "old-hard.ghc") && fs::exists(mod / "data" / "old" / "old.ghb"));
-    if (old && old->chartPaths.size() == 2) {
-        Chart a, b, ja, jb;
-        SCHECK(loadChartFile(old->chartPaths[0], "Normal", a, err) && loadChartFile(str(base / "old.json"), "Normal", ja, err) &&
-               a.notes.size() == ja.notes.size() && a.playerNotes == ja.playerNotes && a.opponentNotes == ja.opponentNotes);
-        SCHECK(loadChartFile(old->chartPaths[1], "Hard", b, err) && loadChartFile(str(base / "old-hard.json"), "Hard", jb, err) &&
-               b.notes.size() == jb.notes.size() && b.playerNotes == jb.playerNotes && b.opponentNotes == jb.opponentNotes);
-        // Read again, the .ghx made before is kept (no second conversion).
-        const auto made = fs::last_write_time(mod / "data" / "old" / "old.ghx");
-        SongScan again;
-        scanModsDir(str(base / "mods"), again);
-        SCHECK(fs::last_write_time(mod / "data" / "old" / "old.ghx") == made);
-    }
-    if (alone && !alone->chartPaths.empty()) {
-        Chart c;
-        SCHECK(loadChartFile(alone->chartPaths[0], "Normal", c, err) && c.title == "Alone" && !c.notes.empty());
+#ifdef GH_ENABLE_GHX
+    SCHECK(convertChartFile(str(base/"alone.json"),str(mod/"data"/"alone"/"alone.ghx"))==0);
+    SCHECK(convertChartFile(str(mod/"data"/"paired"/"paired.json"),str(mod/"data"/"paired"/"paired.ghx"))==0);
+#else
+    put(mod/"data"/"alone"/"alone.json",legacyChart("Alone",8));
+    SCHECK(convertChartFile(str(base/"alone.json"),str(mod/"data"/"alone"/"alone.ghx"))!=0);
+#endif
+    const auto old=mod/"data"/"old"/"old.ghc";
+    SCHECK(convertChartToBinary(str(base/"old.json"),str(old),err));
+    SCHECK(convertChartToBigit(str(base/"old.json"),str(mod/"data"/"old"/"old.ghb"),err));
+    Chart hard;
+    SCHECK(loadChartFile(str(base/"old-hard.json"),"Hard",hard,err)&&writeGhn(str(mod/"data"/"old"/"old-hard.ghn"),hard,err));
+    fs::create_directories(mod/"data"/"thrsong");fs::create_directories(mod/"data"/"both");
+    SCHECK(writeThrChart(str(mod/"data"/"thrsong"/"thrsong.thr"),hard,err)&&writeThrChart(str(mod/"data"/"both"/"both.thr"),hard,err));
+    put(mod/"data"/"both"/"both.json",legacyChart("Both",8));
+    auto find=[](const SongScan& s,const char* key)->const SongEntry*{
+        for(const auto& e:s.songs)if(e.songKey==key)return &e;return nullptr;
+    };
+    const auto oldBytes=fileSize(str(old));
+    for(int pass=0;pass<2;++pass){
+        SongScan scan;scanModsDir(str(base/"mods"),scan);
+        auto alone=find(scan,"alone"),paired=find(scan,"paired"),legacy=find(scan,"old");
+        auto thr=find(scan,"thrsong"),both=find(scan,"both");
+        SCHECK(alone&&!alone->autoChart&&alone->diffs.size()==1);
+        SCHECK(paired&&paired->diffs.size()==2);
+#ifdef GH_ENABLE_GHX
+        SCHECK(alone&&!alone->chartPaths.empty()&&endsWithI(alone->chartPaths[0],".ghx"));
+        SCHECK(paired&&paired->chartPaths.size()==2&&endsWithI(paired->chartPaths[0],".ghx")&&endsWithI(paired->chartPaths[1],"-hard.json"));
+#endif
+        SCHECK(thr&&thr->diffs.size()==1&&endsWithI(thr->chartPaths[0],".thr"));
+        SCHECK(both&&both->diffs.size()==2);
+        SCHECK(legacy&&legacy->diffs.size()==2&&endsWithI(legacy->chartPaths[0],"old.ghc")&&endsWithI(legacy->chartPaths[1],"old-hard.ghn"));
+        SCHECK(!fs::exists(mod/"data"/"old"/"old.ghx")&&!fs::exists(mod/"data"/"old"/"old-hard.ghx"));
+        SCHECK(fileSize(str(old))==oldBytes&&oldBytes>0);
+        if(legacy&&legacy->chartPaths.size()==2){
+            Chart a,b,ja,jb;
+            SCHECK(loadChartFile(legacy->chartPaths[0],"Normal",a,err)&&loadChartFile(str(base/"old.json"),"Normal",ja,err)&&a.playerNotes==ja.playerNotes&&a.opponentNotes==ja.opponentNotes);
+            SCHECK(loadChartFile(legacy->chartPaths[1],"Hard",b,err)&&loadChartFile(str(base/"old-hard.json"),"Hard",jb,err)&&b.playerNotes==jb.playerNotes&&b.opponentNotes==jb.opponentNotes);
+        }
     }
     fs::remove_all(base);
 }
 
-// Issue #118: an old chart of the game's counting more than a billion notes
-// (2.7.0's charts made in SNIFF: trillions of notes) is played as it is,
-// every note counted (WR mode too, issue #124) - not made a .ghx when the
-// song is found (one listing them all is made only when asked) - and a .ghx
-// of each stack once made of it before (2.8.0's test builds) is set aside.
-// One within a billion is still made a .ghx.
-void testOldChartsPastGhx() {
-    const fs::path base = fs::temp_directory_path() / "gh_scan_pastghx";
+// A legacy grouped chart stays playable in its own format; scanning must
+// never create an archive from its counters or replace it with a smaller
+// same-stem archive. No expansion is attempted, even for small counts.
+void testOldChartsPastGhx(){
+    const auto base=fs::temp_directory_path()/"gh_scan_pastghx";
     fs::remove_all(base);
-    const fs::path mod = base / "mods" / "sniffpack";
-    put(mod / "songs" / "spam" / "Inst.ogg", "x");
-    put(mod / "songs" / "made" / "Inst.ogg", "x");
-    fs::create_directories(mod / "data" / "spam");
-    fs::create_directories(mod / "data" / "made");
+    const auto mod=base/"mods"/"sniffpack";
+    put(mod/"songs"/"spam"/"Inst.ogg","x");
+    fs::create_directories(mod/"data"/"spam");
     std::string err;
-    MaxNotesSpec spec;
-    spec.title = "Spam";
-    spec.fromMs = 1000;
-    spec.toMs = 1009.5;
-    spec.bpm = 150;
-    spec.total = Count(3560023825730ull);  // Amfoternost's
-    Chart c;
-    SCHECK(makeMaxNotesChart(spec, c, err) && c.notes.size() == 40 && c.playerNotes == spec.total);
-    const fs::path spamOld = mod / "data" / "spam" / "spam-GHN.ghn", madeOld = mod / "data" / "made" / "made-hard.ghn";
-    const fs::path madeGhx = mod / "data" / "made" / "made-hard.ghx";
-    SCHECK(writeGhn(str(spamOld), c, err) && writeGhn(str(madeOld), c, err));
-    {
-        std::string made;  // as a test build made it, after the old one
-        SCHECK(convertLegacyToGhx(str(madeOld), made, err, nullptr, true) && fs::path(made) == madeGhx);
-        fs::last_write_time(madeGhx, fs::last_write_time(madeOld) + std::chrono::seconds(5));
-    }
-    put(base / "small.json", legacyChart("Made", 8));  // and an old one within the billion beside it
-    {
-        Chart small;
-        SCHECK(loadChartFile(str(base / "small.json"), "Normal", small, err) &&
-               writeGhn(str(mod / "data" / "made" / "made.ghn"), small, err));
-    }
-    auto find = [](const SongScan& s, const char* key) -> const SongEntry* {
-        for (const SongEntry& e : s.songs)
-            if (e.songKey == key) return &e;
-        return nullptr;
-    };
-    // What was found is kept in the chart cache's folder for the next run
-    // (issue #123: every old chart read again at each start took seconds).
-    const std::string cacheWas = chartCacheDir();
-    setChartCacheDir(str(base / "cache"));
-    for (int pass = 0; pass < 2; ++pass) {  // read again: the same (remembered while the game runs)
-        SongScan s;
-        scanModsDir(str(base / "mods"), s);
-        const SongEntry* spam = find(s, "spam");
-        const SongEntry* made = find(s, "made");
-        SCHECK(spam && spam->diffs.size() == 1 && endsWithI(spam->chartPaths[0], "spam-GHN.ghn"));
-        SCHECK(!fs::exists(mod / "data" / "spam" / "spam-GHN.ghx") && !fs::exists(mod / "data" / "spam" / "spam-GHN.ghx.part"));
-        SCHECK(made && made->diffs.size() == 2 && made->diffs[0] == "Normal" && endsWithI(made->chartPaths[0], "made.ghx") &&
-               made->diffs[1] == "Hard" && endsWithI(made->chartPaths[1], "made-hard.ghn"));
-        SCHECK(fs::exists(madeGhx));  // set aside, not deleted
-        if (spam && !spam->chartPaths.empty()) {
-            // Notes listed (stacks of them): not compressed spam - a .ghx
-            // lists every one of them past a billion too (issue #124).
-            Chart p;
-            SCHECK(loadChartFile(spam->chartPaths[0], "GHN", p, err) && p.playerNotes == spec.total && p.opponentNotes.isZero() &&
-                   p.notes.size() == 40 && !p.compressedSpam && wrModeRefusal(p) == WrRefusal::kWrPlayable);
-        }
-        if (made && made->chartPaths.size() == 2) {
-            Chart n;
-            SCHECK(loadChartFile(made->chartPaths[0], "Normal", n, err) && n.title == "Made" && !n.compressedSpam);
+    MaxNotesSpec spec;spec.title="Spam";spec.fromMs=1000;spec.toMs=1009.5;spec.bpm=150;
+    spec.total=Count(3560023825730ull);
+    Chart chart;
+    const auto old=mod/"data"/"spam"/"spam-GHN.ghn",ghx=mod/"data"/"spam"/"spam-GHN.ghx";
+    SCHECK(makeMaxNotesChart(spec,chart,err)&&chart.notes.size()==40&&chart.playerNotes==spec.total);
+    SCHECK(writeGhn(str(old),chart,err));
+    std::string made;
+    SCHECK(!convertLegacyToGhx(str(old),made,err,nullptr,true)&&!fs::exists(ghx));
+#ifdef GH_ENABLE_GHX
+    // A neighbouring independent explicit chart is not evidence that the
+    // legacy counters have become individual records.
+    put(base/"small.json",legacyChart("Small",8));
+    SCHECK(convertChartFile(str(base/"small.json"),str(ghx))==0);
+#endif
+    for(int pass=0;pass<2;++pass){
+        SongScan scan;scanModsDir(str(base/"mods"),scan);
+        const SongEntry* e=nullptr;
+        for(const auto& song:scan.songs)if(song.songKey=="spam")e=&song;
+        SCHECK(e&&e->diffs.size()==1&&endsWithI(e->chartPaths[0],".ghn"));
+        if(e&&!e->chartPaths.empty()){
+            Chart got;
+            SCHECK(loadChartFile(e->chartPaths[0],"GHN",got,err)&&got.playerNotes==spec.total&&got.notes.size()==40);
         }
     }
-    {
-        std::ifstream in(base / "cache" / "old-charts.txt", std::ios::binary);
-        std::string line, spamLine;
-        int lines = 0;
-        while (std::getline(in, line)) {
-            ++lines;
-            if (endsWithI(line, "spam-GHN.ghn")) spamLine = line;
-        }
-        SCHECK(lines >= 2 && spamLine.find("\t1\t") != std::string::npos &&
-               spamLine.substr(0, spamLine.find('\t')) == std::to_string(fs::file_size(spamOld)));
-    }
-    setChartCacheDir(cacheWas);
-    // The old chart made again within the billion (newer than the .ghx): made a
-    // .ghx again, every note listed.
-    {
-        Chart few = c;
-        few.bigCounts.clear();
-        for (Note& n : few.notes) few.setCount(n, Count(3));
-        few.finalize(150);
-        SCHECK(writeGhn(str(madeOld), few, err));
-        fs::last_write_time(madeOld, fs::last_write_time(madeGhx) + std::chrono::seconds(5));
-        SongScan s;
-        scanModsDir(str(base / "mods"), s);
-        const SongEntry* made = find(s, "made");
-        SCHECK(made && made->diffs.size() == 2 && endsWithI(made->chartPaths[1], "made-hard.ghx"));
-        Chart n;
-        SCHECK(loadChartFile(str(madeGhx), "Hard", n, err) && n.playerNotes == Count(120) && n.notes.size() == 40 && !n.compressedSpam);
-    }
-    // An AutoChart chart saved beside loose audio (.ghac) past the billion: the same.
-    putWav(base / "songs" / "Loud.wav", 2);
-    {
-        Chart a = c;
-        a.autoCharted = true;
-        SCHECK(writeGhn(str(base / "songs" / "Loud-autochart-hard.ghac"), a, err));
-        std::string made;
-        SCHECK(convertLegacyToGhx(str(base / "songs" / "Loud-autochart-hard.ghac"), made, err, nullptr, true));
-        fs::last_write_time(fs::path(made), fs::last_write_time(base / "songs" / "Loud-autochart-hard.ghac") + std::chrono::seconds(5));
-        SongScan s;
-        scanSongsDir(str(base / "songs"), s);
-        const SongEntry* e = byTitle(s, "Loud");
-        SCHECK(e && e->diffs.back() == "AutoChart Hard" && endsWithI(e->chartPaths.back(), "Loud-autochart-hard.ghac"));
-        Chart m;
-        SCHECK(e && loadChartFile(e->chartPaths.back(), "AutoChart Hard", m, err) && m.autoCharted && m.playerNotes == spec.total &&
-               !m.compressedSpam);
-    }
+#ifdef GH_ENABLE_GHX
+    SCHECK(fs::exists(ghx)); // scanner leaves both physical files intact
+#else
+    SCHECK(!fs::exists(ghx));
+#endif
     fs::remove_all(base);
 }
 

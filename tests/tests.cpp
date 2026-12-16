@@ -1490,6 +1490,8 @@ static int benchCharts(int argc, char** argv, int first) {
 }
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout,nullptr,_IONBF,0); // keep failure diagnostics if a test aborts
+
     bool audio = false;
     const char* wav = nullptr;
     for (int i = 1; i + 1 < argc; ++i)

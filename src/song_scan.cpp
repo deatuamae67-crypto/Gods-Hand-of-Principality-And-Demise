@@ -502,8 +502,9 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     // too: the count chart (the editor saves its stacks there whole). A
     // .thr, .bin or .raid the chart converter wrote one of those three from
     // (issue #78) gives way to it as well - not a .thr of several charts.
-    std::vector<std::string> binaryStems, bigitStems, countStems;
+    std::vector<std::string> binaryStems, bigitStems, countStems, ghxStems;
     for (const fs::path& c : charts) {
+        if (hasGhxExtension(pathStr(c.filename()))) ghxStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kBinaryChartExt)) binaryStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kBigitChartExt)) bigitStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kCountChartExt)) countStems.push_back(toLower(pathStr(c.stem())));
@@ -513,7 +514,11 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
                                 [&](const fs::path& c) {
                                     const std::string n = pathStr(c.filename()), stem = toLower(pathStr(c.stem()));
                                     const bool ours = has(binaryStems, stem) || has(bigitStems, stem) || has(countStems, stem);
-                                    if (endsWithI(n, ".json")) return ours;
+                                    // Legacy same-stem counts remain authoritative; never manufacture
+                                    // or replace them with GHX. Prefer explicit GHX over JSON only
+                                    // when no legacy own-format file competes for the same stem.
+                                    if (hasGhxExtension(n)) return ours;
+                                    if (endsWithI(n, ".json")) return ours || has(ghxStems, stem);
                                     if (endsWithI(n, ".bin") || endsWithI(n, ".raid")) return ours;
                                     if (endsWithI(n, kThrExt)) return ours && thrPartNames(pathStr(c)).size() <= 1;
                                     if (endsWithI(n, kBigitChartExt)) return has(binaryStems, stem) || has(countStems, stem);
