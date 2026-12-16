@@ -337,6 +337,7 @@ void stop() {
     std::lock_guard<std::mutex> lk(g_m);  // a later start() waits for its own status
     g_latest = Activity();
     g_haveLatest = g_dirty = false;
+    g_connected = false;
 }
 
 bool connected() { return g_connected; }
