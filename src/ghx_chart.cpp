@@ -11,13 +11,12 @@
 #include "ghx/reader.hpp"
 #include "ghx/writer.hpp"
 #include "ghx_pages.hpp"
-#include "sha256.hpp"
+#include "ghx_editor.hpp"
 #include <charconv>
 #include <locale>
 #include <sstream>
 #include <iomanip>
 #include <fstream>
-#include <random>
 #include "json.hpp"
 #include <cmath>
 #include <filesystem>
@@ -179,41 +178,6 @@ namespace fs=std::filesystem;
 fs::path ghxPath(const std::string& s){return fs::path(std::u8string(s.begin(),s.end()));}
 void progressCheck(){if(activeProgress&&activeProgress->cancel.load())throw std::runtime_error(kGhxStopped);}
 #ifdef GH_ENABLE_GHX
-struct ExportTemp {
-    fs::path path;
-    explicit ExportTemp(const fs::path& destination){
-        auto parent=destination.has_parent_path()?destination.parent_path():fs::path(".");
-        std::error_code ec;
-        const auto free=fs::space(parent,ec);
-        require(!ec&&free.available>=1u<<20,"insufficient GHX destination free space");
-        require(!fs::exists(fs::symlink_status(destination)),"GHX destination already exists");
-        std::random_device random;
-        for(int i=0;i<64;++i){
-            auto p=parent/(".ghx-export-"+std::to_string(random())+"-"+std::to_string(random()));
-            if(fs::create_directory(p)){path=p;return;}
-        }
-        throw std::runtime_error("cannot create GHX export directory");
-    }
-    ~ExportTemp(){std::error_code ec;if(!path.empty())fs::remove_all(path,ec);}
-};
-void packExplicit(const fs::path& source,const fs::path& dest,const fs::path& work,GhxWriteStats& stats,uint64_t expected=0){
-    progressCheck();
-    const auto admission=ghxDesktopAdmission();
-    ghx::WriterOptions options;options.indexed=true;options.page_rows=32;options.compact_blocks=true;
-    options.max_notes=admission.maxNotes;options.workers=admission.workers;
-    const auto candidate=work/"candidate.ghx";
-    const auto sourceU8=source.u8string();
-    const std::string sourcePath(sourceU8.begin(),sourceU8.end());
-    std::string before,after;
-    require(sha256File(sourcePath,before),"cannot hash GHX source");
-    auto count=ghx::pack_json(source,candidate,options,admission.indexBytes,admission.cacheBytes);
-    require(sha256File(sourcePath,after)&&after==before,"GHX source changed during export");
-    require(count>0&&(!expected||count==expected),"GHX explicit record count mismatch");
-    ghx::Reader reader(candidate);stats.notes=count;stats.total=Count(count);
-    stats.blocks=reader.blocks();stats.bytes=fs::file_size(candidate);
-    progressCheck();fs::create_hard_link(candidate,dest);
-    if(activeProgress){activeProgress->total=count;activeProgress->written=count;}
-}
 std::string number(double n){
     require(std::isfinite(n),"nonfinite chart note");
 #ifdef __APPLE__
@@ -305,6 +269,16 @@ void stageUnitJson(const std::string& skeleton,const StreamedNotes& sn,const fs:
 void setGhxListedPast(uint64_t n){listedThreshold=n?n:kGhxMaxNotes;}
 uint64_t ghxListedPast(){return listedThreshold.load();}
 void setGhxProgress(GhxProgress* p){activeProgress=p;}
+std::string ghxProgressText(const GhxProgress& p){
+    if(p.cancel.load())return "Stopping...";
+    const auto phase=p.phase.load();
+    if(phase==GhxExportPhase::hashing)return "Checking source";
+    if(phase==GhxExportPhase::publishing)return "Publishing";
+    if(phase==GhxExportPhase::complete)return "Saved";
+    const auto total=p.total.load(),done=p.written.load();
+    const char* stage=phase==GhxExportPhase::writing?"Writing":phase==GhxExportPhase::verifying?"Verifying":"Preparing";
+    return std::string(stage)+" "+std::to_string(done)+(total?" / "+std::to_string(total):"")+" notes";
+}
 Count streamedTotal(const StreamedNotes& sn){Count total(0);for(size_t i=0;i<sn.notes.size();++i)total+=sn.countAt(i);return total;}
 std::string ghcBeside(const std::string& path){auto p=ghxPath(path);p.replace_extension(".ghc");auto q=p.u8string();return std::string(q.begin(),q.end());}
 std::string ghxBytesText(uint64_t bytes){return std::to_string(bytes)+" bytes";}
@@ -316,11 +290,7 @@ OwnChartPlan planOwnChart(const std::string&,const StreamedNotes& sn){
 bool writeExplicitJsonGhx(const std::string& source,const std::string& path,std::string& err,GhxWriteStats* stats){
 #ifdef GH_ENABLE_GHX
     try{
-        const auto src=ghxPath(source),dst=ghxPath(path);
-        require(fs::is_regular_file(src),"GHX requires a physical JSON source");
-        ExportTemp temp(dst);GhxWriteStats result;
-        packExplicit(src,dst,temp.path,result);
-        if(stats)*stats=result;
+        exportExplicitGhx(ghxPath(source),ghxPath(path),{},activeProgress,stats);
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 #else
@@ -331,12 +301,10 @@ bool writeGhx(const std::string& path,const std::string& skeleton,const Streamed
     if(countEachOnce){err="GHX refuses count expansion or count reduction";return false;}
 #ifdef GH_ENABLE_GHX
     try{
-        progressCheck();const auto dst=ghxPath(path);ExportTemp temp(dst);
-        if(activeProgress){activeProgress->written=0;activeProgress->total=sn.notes.size();}
-        const auto source=temp.path/"source.json";
-        stageUnitJson(skeleton,sn,source);
-        GhxWriteStats result;packExplicit(source,dst,temp.path,result,sn.notes.size());
-        if(stats)*stats=result;return true;
+        exportGeneratedGhx(ghxPath(path),sn.notes.size(),[&](const fs::path& source){
+            stageUnitJson(skeleton,sn,source);
+        },activeProgress,stats);
+        return true;
     }catch(const std::exception& e){err=e.what();return false;}
 #else
     (void)path;(void)skeleton;(void)sn;(void)stats;err="GHX support is disabled in this build";return false;

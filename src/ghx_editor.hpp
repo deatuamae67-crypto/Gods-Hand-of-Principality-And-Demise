@@ -46,11 +46,13 @@ struct GhxSaveControl {
 // Export exact Psych JSON records to a fresh, independently verified GHX.
 // The generated-JSON variant is for UI exporters that have already checked
 // that the chart has one physical record per note, without expanding counts.
+struct GhxProgress;
+struct GhxWriteStats;
 uint64_t exportExplicitGhx(const std::filesystem::path& source,const std::filesystem::path& destination,
-                           std::optional<uint64_t> expected={});
+                           std::optional<uint64_t> expected={},GhxProgress* progress=nullptr,GhxWriteStats* stats=nullptr);
 using GhxJsonGenerator=std::function<void(const std::filesystem::path&)>;
 uint64_t exportGeneratedGhx(const std::filesystem::path& destination,uint64_t expected,
-                            const GhxJsonGenerator& generate);
+                            const GhxJsonGenerator& generate,GhxProgress* progress=nullptr,GhxWriteStats* stats=nullptr);
 // Thread-confined transactional editor. Source must stay immutable.
 // Original addresses remain stable; inserted addresses use {SIZE_MAX,id}.
 // IDs are monotonic within the editor session, never reused after deletion,

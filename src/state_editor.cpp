@@ -166,6 +166,12 @@ public:
         loadEditorSettings();
     }
     ~ChartEditorState() override {
+#ifdef GH_ENABLE_GHX
+        if(ghxExport_.valid()){
+            ghxProgress_->cancel=true;
+            ghxExport_.wait();
+        }
+#endif
         full_.reset();
         for (Buddy& b : buddies_) {
             if (b.job.valid()) {
@@ -199,6 +205,9 @@ public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
+#ifdef GH_ENABLE_GHX
+        if(ghxExport_.valid()){t.keys={{"STOP",KEY_ESCAPE}};return t;}
+#endif
         if (loaded_ && error_.empty())
             t.keys = {{"PLAY", KEY_SPACE}, {"SAVE", KEY_F2}, {"UNDO", KEY_F3}, {"BACK", KEY_ESCAPE}};
         return t;
@@ -207,6 +216,18 @@ public:
     void update(double dt) override {
         App& a = app();
         Input& in = a.input;
+#ifdef GH_ENABLE_GHX
+        if(ghxExport_.valid()){
+            if(ghxExport_.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
+                if(in.back())ghxProgress_->cancel=true;
+                return;
+            }
+            try{flash(ghxExport_.get());}
+            catch(const std::exception& ex){flash(std::string("GHX export: ")+ex.what());}
+            ghxProgress_.reset();
+            return;
+        }
+#endif
         if (job_.valid() && audioOnly_) {  // Reload audio: the editor goes on meanwhile
             if (job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 Prepared p = job_.get();
@@ -428,6 +449,14 @@ public:
         const Color bg = loaded_ ? theme().bg : Color{14, 10, 22, 255};
         ClearBackground(bg);
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, bg);
+#ifdef GH_ENABLE_GHX
+        if(ghxExport_.valid()){
+            gfx::text(FontId::Ui,ghxProgressText(*ghxProgress_),gfx::W/2,gfx::H/2-24,28,WHITE,Align::Center);
+            gfx::text(FontId::Ui,"Exporting GHX copy    ESC to cancel",gfx::W/2,gfx::H/2+24,22,WHITE,Align::Center);
+            gfx::endCanvas();
+            return;
+        }
+#endif
         if (!error_.empty()) {
             gfx::text(FontId::Ui, "Chart editor: " + error_, gfx::W / 2, gfx::H / 2 - 20, 28, gfx::rgb(0xFF8080), Align::Center);
             gfx::text(FontId::Ui, app().touchMode ? "BACK to leave" : "ESC back", gfx::W / 2, gfx::H / 2 + 24, 22,
@@ -1761,7 +1790,10 @@ private:
     }
 
 #ifdef GH_ENABLE_GHX
+    std::shared_ptr<GhxProgress> ghxProgress_;
+    std::future<std::string> ghxExport_;
     void exportGhxCopy() {
+        if(ghxExport_.valid())return;
         // The ordinary editor merges/edits stack counts. Only an ungrouped
         // chart is eligible; do not expand stacks to manufacture occurrences.
         if(autoCharted_||compressedSpam_||notes_.empty()||
@@ -1776,10 +1808,26 @@ private:
             auto dest=toPath(savePath());dest.replace_extension(".ghx");
             auto stem=pathStr(dest.stem());dest=dest.parent_path()/toPath(stem+"-ghx-export.ghx");
             if(dest.has_parent_path())std::filesystem::create_directories(dest.parent_path());
-            const auto count=exportGeneratedGhx(dest,notes_.size(),[&](const fs::path& temporary){
-                if(!writeText(temporary,buildJson(true)))throw std::runtime_error("cannot stage editor JSON");
+            if(fs::exists(fs::symlink_status(dest)))throw std::runtime_error("GHX destination already exists");
+            // Snapshot editor state on the UI thread. The worker owns its input
+            // and never touches the mutable editor, audio or graphics state.
+            ghxProgress_=std::make_shared<GhxProgress>();
+            ghxProgress_->total=notes_.size();
+            ghxExport_=std::async(std::launch::async,[dest,expected=notes_.size(),json=buildJson(true),p=ghxProgress_]{
+                const auto count=exportGeneratedGhx(dest,expected,[&](const fs::path& temporary){
+                    std::ofstream out(temporary,std::ios::binary);
+                    for(size_t off=0;off<json.size();){
+                        if(p->cancel.load())throw std::runtime_error(kGhxStopped);
+                        const auto size=std::min<size_t>(1u<<20,json.size()-off);
+                        out.write(json.data()+off,std::streamsize(size));
+                        if(!out)throw std::runtime_error("cannot stage editor JSON");
+                        off+=size;
+                    }
+                    out.close();
+                    if(!out)throw std::runtime_error("cannot close editor JSON");
+                },p.get());
+                return "Exported "+std::to_string(count)+" individual records: "+pathStr(dest.filename());
             });
-            flash("Exported "+std::to_string(count)+" individual records: "+pathStr(dest.filename()));
         }catch(const std::exception& ex){flash(std::string("GHX export: ")+ex.what());}
     }
 #endif

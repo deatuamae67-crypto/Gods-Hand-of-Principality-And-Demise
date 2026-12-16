@@ -9,11 +9,15 @@ constexpr uint64_t kGhxMaxNotes=1000000000ull; // legacy GHC threshold
 constexpr const char* kGhxStopped="stopped: nothing was saved";
 void setGhxListedPast(uint64_t);
 uint64_t ghxListedPast();
+enum class GhxExportPhase { preparing, hashing, writing, verifying, publishing, complete };
 struct GhxProgress {
     std::atomic<uint64_t> written{0},total{0};
     std::atomic<bool> cancel{false};
+    std::atomic<GhxExportPhase> phase{GhxExportPhase::preparing};
+    uintmax_t minFreeBytes=1u<<20; // Configure before starting the worker.
     double fraction() const {const auto t=total.load();return t?std::min(1.0,double(written.load())/double(t)):0.0;}
 };
+std::string ghxProgressText(const GhxProgress&);
 void setGhxProgress(GhxProgress*);
 bool hasGhxExtension(const std::string&);
 bool isGhxChart(const std::string&);

@@ -1,4 +1,5 @@
 #include "ghx_editor.hpp"
+#include "ghx_chart.hpp"
 #include "ghx/reader.hpp"
 #include "ghx/temporal.hpp"
 #include "sha256.hpp"
@@ -28,17 +29,31 @@ void saveTick(GhxSaveControl* control,uint64_t done) {
     savePoll(control);
     if(control && !(done&1023))control->done.store(done,std::memory_order_relaxed);
 }
-void saveSpace(const fs::path& dest,GhxSaveControl* control) {
-    savePoll(control);
+void checkSpace(const fs::path& dest,uintmax_t reserve) {
     std::error_code ec;
     auto space=fs::space(dest.has_parent_path()?dest.parent_path():fs::path("."),ec);
     require(!ec&&space.available!=uintmax_t(-1),"Cannot determine GHX destination free space");
-    require(space.available>=(control?control->minFreeBytes:1u<<20),"Insufficient GHX destination free space");
+    require(space.available>=reserve,"Insufficient GHX destination free space");
 }
-std::array<uint8_t,32> fileHash(const fs::path& p,GhxSaveControl* control=nullptr) {
+void saveSpace(const fs::path& dest,GhxSaveControl* control) {
+    savePoll(control);
+    checkSpace(dest,control?control->minFreeBytes:1u<<20);
+}
+void exportPoll(GhxProgress* p){
+    require(!p||!p->cancel.load(),kGhxStopped);
+}
+void exportStep(const fs::path& dest,GhxProgress* p,GhxExportPhase phase,uint64_t done,uint64_t total){
+    exportPoll(p);
+    if(p){p->written=done;p->total=total;p->phase=phase;}
+    if(!done||done==total||!(done&65535))checkSpace(dest,p?p->minFreeBytes:1u<<20);
+}
+std::array<uint8_t,32> fileHash(const fs::path& p,GhxSaveControl* control=nullptr,GhxProgress* progress=nullptr) {
     std::ifstream in(p,std::ios::binary);require(bool(in),"cannot hash GHX source");
     Sha256 h;std::vector<char> buf(1u<<20);
-    while(in){savePoll(control);in.read(buf.data(),std::streamsize(buf.size()));h.update(buf.data(),size_t(in.gcount()));}
+    while(in){
+        savePoll(control);exportPoll(progress);
+        in.read(buf.data(),std::streamsize(buf.size()));h.update(buf.data(),size_t(in.gcount()));
+    }
     require(in.eof()&&!in.bad(),"GHX source read failed");return h.finish();
 }
 void recordHash(Sha256& h,const ghx::NoteRecord& r) {
@@ -152,32 +167,51 @@ void validateNote(const std::string& note) {
 }
 }
 
-uint64_t exportExplicitGhx(const fs::path& source,const fs::path& destination,std::optional<uint64_t> expected){
+uint64_t exportExplicitGhx(const fs::path& source,const fs::path& destination,std::optional<uint64_t> expected,
+                           GhxProgress* progress,GhxWriteStats* stats){
+    exportPoll(progress);
     require(!fs::exists(fs::symlink_status(destination)),"GHX destination already exists");
     require(fs::is_regular_file(source),"GHX source must be a regular JSON file");
     require(!expected||*expected>0,"GHX export requires at least one note");
-    saveSpace(destination,nullptr);
-    auto before=fileHash(source);
-    auto admission=ghxDesktopAdmission();
+    exportStep(destination,progress,GhxExportPhase::hashing,0,expected.value_or(0));
+    const auto before=fileHash(source,nullptr,progress);
+    const auto admission=ghxDesktopAdmission();
     ghx::WriterOptions options;
     options.indexed=true;options.page_rows=32;options.compact_blocks=true;
     options.max_notes=admission.maxNotes;options.workers=admission.workers;
+    options.pack_progress=[&](ghx::PackPhase phase,uint64_t done,uint64_t total){
+        const auto step=phase==ghx::PackPhase::writing?GhxExportPhase::writing:
+                        phase==ghx::PackPhase::verifying?GhxExportPhase::verifying:GhxExportPhase::hashing;
+        exportStep(destination,progress,step,done,total?total:expected.value_or(0));
+    };
     Temp staging(destination.has_parent_path()?destination.parent_path():fs::path("."));
     const auto candidate=staging.dir/"verified.ghx";
-    auto count=ghx::pack_json(source,candidate,options,admission.indexBytes,admission.cacheBytes);
+    const auto count=ghx::pack_json(source,candidate,options,admission.indexBytes,admission.cacheBytes);
     require(count>0&&(!expected||count==*expected),"GHX source occurrence count mismatch");
-    require(fileHash(source)==before,"GHX source changed during export");
+    require(fileHash(source,nullptr,progress)==before,"GHX source changed during export");
+    GhxWriteStats result;
+    if(stats){
+        ghx::Reader reader(candidate);
+        result.notes=count;result.total=Count(count);
+        result.blocks=reader.blocks();result.bytes=fs::file_size(candidate);
+    }
+    exportStep(destination,progress,GhxExportPhase::publishing,count,count);
+    exportPoll(progress);
     fs::create_hard_link(candidate,destination);
+    if(progress)progress->phase=GhxExportPhase::complete;
+    if(stats)*stats=std::move(result);
     return count;
 }
-uint64_t exportGeneratedGhx(const fs::path& destination,uint64_t expected,const GhxJsonGenerator& generate){
+uint64_t exportGeneratedGhx(const fs::path& destination,uint64_t expected,const GhxJsonGenerator& generate,
+                            GhxProgress* progress,GhxWriteStats* stats){
+    exportPoll(progress);
     require(expected>0&&expected<=ghxDesktopAdmission().maxNotes,"GHX occurrence count outside admission budget");
     require(!fs::exists(fs::symlink_status(destination)),"GHX destination already exists");
-    saveSpace(destination,nullptr);
+    exportStep(destination,progress,GhxExportPhase::preparing,0,expected);
     Temp staging(destination.has_parent_path()?destination.parent_path():fs::path("."));
     const auto source=staging.dir/"explicit.json";
     generate(source);
-    return exportExplicitGhx(source,destination,expected);
+    return exportExplicitGhx(source,destination,expected,progress,stats);
 }
 struct GhxEditor::Impl {
     fs::path path;

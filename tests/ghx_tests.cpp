@@ -22,7 +22,9 @@
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_editor.hpp"
 #include "ghx/reader.hpp"
+#include "sniff.hpp"
 #include "sha256.hpp"
 
 using namespace gh;
@@ -122,7 +124,8 @@ void testStrictExports(const fs::path& base){
     GhxProgress progress;setGhxProgress(&progress);
     const bool wrote=writeGhx(str(next),skeleton,sn,err,&st);
     setGhxProgress(nullptr);
-    CHECK(wrote&&progress.total==5&&progress.written==5&&progress.fraction()==1.0);
+    CHECK(wrote&&progress.total==5&&progress.written==5&&progress.fraction()==1.0&&
+          progress.phase==GhxExportPhase::complete);
     if(wrote)verify(next,false);
     // Exact bytes are guaranteed by direct JSON import, not by an already
     // parsed floating-point engine chart. Preserve its gameplay count.
@@ -130,8 +133,12 @@ void testStrictExports(const fs::path& base){
     const auto rejected=base/"rejected.ghx";
     GhxProgress stop;stop.cancel=true;setGhxProgress(&stop);
     const bool stopped=!writeGhx(str(rejected),skeleton,sn,err)&&err==kGhxStopped;
+    CHECK(!writeExplicitJsonGhx(str(src),str(rejected),err)&&err==kGhxStopped);
     setGhxProgress(nullptr);
     CHECK(stopped&&!fs::exists(rejected));
+    GhxProgress space;space.minFreeBytes=uintmax_t(-1);setGhxProgress(&space);
+    CHECK(!writeExplicitJsonGhx(str(src),str(rejected),err)&&!fs::exists(rejected));
+    setGhxProgress(nullptr);
     sn.notes.front().stack=2;
     CHECK(!writeGhx(str(rejected),skeleton,sn,err)&&!fs::exists(rejected));
     sn.notes.front().stack=1;
@@ -145,6 +152,17 @@ void testStrictExports(const fs::path& base){
         Chart grouped=chart;
         grouped.setCount(grouped.notes.front(),Count(1000));
         CHECK(!writeChartAsOwn(str(rejected),grouped,saved,err)&&!fs::exists(rejected));
+        // SNIFF writes to a private file. Interrupting its callback must
+        // close the file even on Windows, so the transaction can remove it.
+        fs::path staging;
+        bool cancelled=false;
+        try{
+            exportGeneratedGhx(rejected,chart.notes.size(),[&](const fs::path& p){
+                staging=p;
+                writeSniffJson(str(p),chart,err,[](uint64_t){throw std::runtime_error(kGhxStopped);});
+            });
+        }catch(const std::runtime_error& ex){cancelled=std::string(ex.what())==kGhxStopped;}
+        CHECK(cancelled&&!staging.empty()&&!fs::exists(staging.parent_path())&&!fs::exists(rejected));
     }
     // A corrupted source cannot be loaded from a stale grouped-note cache.
     const std::string cache=chartCacheDir();setChartCacheDir(str(base/"cache"));

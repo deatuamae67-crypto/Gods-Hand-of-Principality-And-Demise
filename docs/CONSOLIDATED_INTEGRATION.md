@@ -29,7 +29,7 @@ For each path, compare the pinned baseline, PR #3, and PR #5 before adapting or 
 ## Outstanding work inherited from PR #5 / #4
 
 - [ ] Reconcile the remaining original 2.8.0 changes (especially editor, GHX codec/reader and portable shims), checking against the actual upstream tree.
-- [ ] Reconcile GHX export entry points and tests with PR #3 transaction and progress controls.
+- [x] Share the strict export transaction across the ordinary editor, SNIFF and converter. Validate progress, cancellation, space and no-overwrite behavior.
 - [x] Scanner and engine tests passed on `7cd75ad` (14/14 applicable CI jobs). Subsequent source changes require revalidation.
 - [ ] Validate native GHX-enabled Linux, Windows and macOS builds and GHXO v6 cross-reader gate.
 - [ ] Native GHXS v10 playback and raw individual THR/FNC1 import remain unfinished.
@@ -61,3 +61,26 @@ experiments. There is no grouped-score import or automatic migration.
 The native v6 workflow also checks the fixed GHX reference at `a16892bb`
 against the ordinary editor and botplay. This is separate from loading
 GHXO or GHXS in the game. Keep those items open until tested end to end.
+
+## Export progress and cancellation
+
+The converter, SNIFF and ordinary chart editor now share the same verified
+export. The converter reads original JSON tokens directly. The ordinary editor
+and SNIFF export their current unit-note representation and retain their
+one-million-note UI limit. The editor snapshots JSON on the UI thread and
+SNIFF copies its chart before starting the worker. Large inputs should use
+the streaming converter. The dedicated paged GHX editor retains its existing
+save controls and edit journal.
+
+During export, Escape requests cancellation. The worker polls during source
+hashing, every 1,024 records of writing and verification, at phase boundaries,
+and before creating a hard link to the new destination. A codec call already
+in progress can delay cancellation. After the final link succeeds the output
+is committed. Free space is checked before staging, at phase boundaries and
+every 65,536 packed or verified records. The default 1 MiB reserve is a
+minimum free-space check. It cannot guarantee that the entire output will fit.
+
+The editor tests interrupt both passes at record 1,024 of 2,049, stop before
+publication, and exercise an insufficient reserve, a cancelled generator and
+an exact successful export. The engine tests also interrupt SNIFF staging and
+check source preservation and the absence of a published file on failure.
