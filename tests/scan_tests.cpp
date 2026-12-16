@@ -3306,9 +3306,16 @@ void testJsonMerge() {
                    !fs::exists(base / "past.ghx") && !fs::exists(base / "past.ghc"));
             SCHECK(mergeChartParts({str(base / "fmt-big.ghc"), str(base / "fmt-2.ghn")}, str(base / "past.ghc"), MergeMode::Overlay, res, err));
             Chart pc;
-            SCHECK(loadChartFile(res.written, "Normal", pc, err) &&
-                   pc.playerNotes + pc.opponentNotes == big.playerNotes + big.opponentNotes + p2.playerNotes + p2.opponentNotes &&
-                   pc.compressedSpam);
+            const bool loaded=loadChartFile(res.written, "Normal", pc, err);
+            const auto expectedTotal=big.playerNotes+big.opponentNotes+p2.playerNotes+p2.opponentNotes;
+            SCHECK(loaded);
+            SCHECK(loaded && pc.playerNotes+pc.opponentNotes==expectedTotal);
+            // 2.8.0 marks legacy counts as compressed spam only for the
+            // applicable legacy wire version or totals beyond uint64.
+            // Regardless of that flag, grouped counts must not enter GHX.
+            SCHECK(loaded && Count(uint64_t(pc.notes.size()))<expectedTotal &&
+                   std::any_of(pc.notes.begin(),pc.notes.end(),[&](const Note& n){return pc.countOf(n)>Count(1);}));
+            if(loaded)SCHECK(!writeChartAsGhx(str(base/"past-rejected.ghx"),pc,err)&&!fs::exists(base/"past-rejected.ghx"));
         }
         // (The game's other old formats are read, never written.)
         for (const char* ext : {".ghb", ".ghn"}) {
