@@ -431,6 +431,10 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     }
     bool spam = false;
     for (const auto& l : L) spam = spam || l->sn.compressedSpam;
+    if (spam && kind == OutKind::Ghx) {
+        err = "strict GHX merge refuses compressed spam";
+        return false;
+    }
     if (spam && kind == OutKind::Json) {
         err = "a part has compressed spam (notes worth more than one note), which a JSON cannot keep: merge it as the iutk engine's .bin";
         return false;
@@ -451,6 +455,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     const float span = json ? 0.4f : 0.2f;  // of the bar: the chart put together (a JSON is written as it goes)
     std::string skeleton;
     StreamedNotes merged;
+    merged.preserveIndividualNotes=kind==OutKind::Ghx;
     std::unique_ptr<StreamedNotesBuilder> builder;
     if (!json) builder = std::make_unique<StreamedNotesBuilder>(merged);
     Out o(out, json ? nullptr : &skeleton);
@@ -500,6 +505,10 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     // Note i of part p, as `d` (noteData), `shift` ms later.
     auto emit = [&](const Loaded& l, const StreamedNote& n, size_t i, int d, double shift, bool& first) {
         const Count c = countOf(l.sn, n, i);
+        if(kind==OutKind::Ghx&&c!=Count(1)){
+            tooMany=true; // refuse, never expand a grouped record
+            return;
+        }
         if (json) {
             const uint64_t times = c.sat64();
             if (times > (uint64_t(1) << 32)) {
@@ -607,7 +616,8 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         return false;
     }
     if (tooMany) {
-        err = "a note stands for more notes than a JSON is written with: merge it as .ghx or .bin";
+        err = kind==OutKind::Ghx ? "strict GHX merge requires individual unit records" :
+              "a note stands for more notes than a JSON is written with: merge it as .ghc or .bin";
         return false;
     }
     std::stable_sort(events.begin(), events.end(), [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });

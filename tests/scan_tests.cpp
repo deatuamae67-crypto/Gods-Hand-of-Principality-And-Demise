@@ -3290,7 +3290,8 @@ void testJsonMerge() {
                writeThrChart(str(base / "fmt-3.thr"), p2, err));
         const MergePart g = inspectPart(str(base / "fmt-1.ghc")), t = inspectPart(str(base / "fmt-3.thr"));
         SCHECK(g.ok && g.notes == 3 && t.ok && t.notes == 5);
-        for (const char* ext : {".json", ".ghx", ".ghc", ".thr", ".bin"}) {  // .ghc again (issue #120)
+        SCHECK(!mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-2.ghn")}, str(base/"mixed.ghx"), MergeMode::Overlay, res, err) && !fs::exists(base/"mixed.ghx"));
+        for (const char* ext : {".json", ".ghc", ".thr", ".bin"}) {
             const std::string out = str(base / (std::string("mixed") + ext));
             SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-2.ghn")}, out, MergeMode::Overlay, res, err));
             SCHECK(res.notes == 8 && plays(out) == both && res.written == out);
@@ -3301,29 +3302,45 @@ void testJsonMerge() {
             big.setCount(big.notes.front(), Count(uint64_t(3000000000ull)));
             big.finalize(big.tempo.empty() ? 120 : big.tempo.front().bpm);
             SCHECK(writeChartAsGhc(str(base / "fmt-big.ghc"), big, err));
-            SCHECK(mergeChartParts({str(base / "fmt-big.ghc"), str(base / "fmt-2.ghn")}, str(base / "past.ghx"), MergeMode::Overlay, res, err) &&
-                   res.written == str(base / "past.ghx") && !fs::exists(base / "past.ghc") && res.bytes == fileSize(res.written));
+            SCHECK(!mergeChartParts({str(base / "fmt-big.ghc"), str(base / "fmt-2.ghn")}, str(base / "past.ghx"), MergeMode::Overlay, res, err) &&
+                   !fs::exists(base / "past.ghx") && !fs::exists(base / "past.ghc"));
+            SCHECK(mergeChartParts({str(base / "fmt-big.ghc"), str(base / "fmt-2.ghn")}, str(base / "past.ghc"), MergeMode::Overlay, res, err));
             Chart pc;
             SCHECK(loadChartFile(res.written, "Normal", pc, err) &&
                    pc.playerNotes + pc.opponentNotes == big.playerNotes + big.opponentNotes + p2.playerNotes + p2.opponentNotes &&
-                   !pc.compressedSpam);
+                   pc.compressedSpam);
         }
         // (The game's other old formats are read, never written.)
         for (const char* ext : {".ghb", ".ghn"}) {
             const std::string out = str(base / (std::string("mixed-old") + ext));
             SCHECK(!mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-2.ghn")}, out, MergeMode::Overlay, res, err) && !fs::exists(out));
         }
-        SCHECK(mergeChartParts({str(base / "song-1.json"), str(base / "fmt-3.thr")}, str(base / "mixed2.ghx"), MergeMode::Overlay, res, err));
-        SCHECK(plays(str(base / "mixed2.ghx")) == both);
+        SCHECK(!mergeChartParts({str(base / "song-1.json"), str(base / "fmt-3.thr")}, str(base / "mixed2.ghx"), MergeMode::Overlay, res, err) && !fs::exists(base / "mixed2.ghx"));
+        SCHECK(mergeChartParts({str(base / "song-1.json"), str(base / "fmt-3.thr")}, str(base / "mixed2.ghc"), MergeMode::Overlay, res, err));
+        SCHECK(plays(str(base / "mixed2.ghc")) == both);
         Chart mc;
-        SCHECK(loadChartFile(str(base / "mixed2.ghx"), "Normal", mc, err) && mc.events.size() == 1);
-        // A .ghx part, merged with a JSON.
+        SCHECK(loadChartFile(str(base / "mixed2.ghc"), "Normal", mc, err) && mc.events.size() == 1);
+#ifdef GH_ENABLE_GHX
+        // Encode the original explicit JSON before merging: the resident
+        // GHX reader retains duplicates as separate records, not counters.
+        SCHECK(convertChartFile(str(base/"song-1.json"),str(base/"explicit1.ghx"))==0);
+        SCHECK(convertChartFile(str(base/"song-2.json"),str(base/"explicit2.ghx"))==0);
+        auto exact=plays(str(base/"explicit1.ghx"));
+        for(const auto& n:plays(str(base/"explicit2.ghx")))exact.push_back(n);
+        std::sort(exact.begin(),exact.end());
+        SCHECK(exact.size()==8);
+        SCHECK(mergeChartParts({str(base/"explicit1.ghx"),str(base/"explicit2.ghx")},str(base/"mixed2.ghx"),MergeMode::Overlay,res,err));
+        SCHECK(res.notes==8&&plays(str(base/"mixed2.ghx"))==exact);
         SCHECK(mergeChartParts({str(base / "mixed2.ghx"), str(base / "song-1.json")}, str(base / "mixed3.json"), MergeMode::Overlay, res, err) &&
                res.notes == 11);
-        // Notes waiting on disk, into a .ghx.
+        g_mergeSpillAbove=1;
+        SCHECK(mergeChartParts({str(base/"explicit1.ghx"),str(base/"explicit2.ghx")},str(base/"spilled.ghx"),MergeMode::Overlay,res,err));
+        SCHECK(res.notes==8&&plays(str(base/"spilled.ghx"))==exact);
+        g_mergeSpillAbove=size_t(1)<<20;
+#endif
         g_mergeSpillAbove = 1;
-        SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-3.thr")}, str(base / "spilled.ghx"), MergeMode::Overlay, res, err));
-        SCHECK(res.notes == 8 && plays(str(base / "spilled.ghx")) == both);
+        SCHECK(mergeChartParts({str(base / "fmt-1.ghc"), str(base / "fmt-3.thr")}, str(base / "spilled.ghc"), MergeMode::Overlay, res, err));
+        SCHECK(res.notes == 8 && plays(str(base / "spilled.ghc")) == both);
         g_mergeSpillAbove = size_t(1) << 20;
         // A format the game does not write is refused before anything is read.
         SCHECK(!mergeChartParts({str(base / "fmt-1.ghc")}, str(base / "x.txt"), MergeMode::Overlay, res, err) &&
@@ -3342,7 +3359,11 @@ void testJsonMerge() {
             "\"events\":[]}}");
         Chart src;
         SCHECK(loadChartFile(str(base / "off.json"), "Normal", src, err));
+#ifdef GH_ENABLE_GHX
         for (const char* ext : {".json", ".ghx", "-streamed.ghx"}) {
+#else
+        for (const char* ext : {".json"}) {
+#endif
             const std::string out = str(base / (std::string("off-out") + ext));
             // A title: the chart read whole and written again (the second
             // .ghx: from the first one, as it is, title and all).
