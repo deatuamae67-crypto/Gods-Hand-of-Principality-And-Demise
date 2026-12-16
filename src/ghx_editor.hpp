@@ -1,6 +1,7 @@
 #pragma once
 #include "ghx_pages.hpp"
 #include "ghx/writer.hpp"
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -31,6 +32,15 @@ struct GhxEditReport {
     uint64_t original=0,removed=0,added=0,replaced=0,written=0;
     uint64_t reusedBlocks=0,reusedRecords=0;
     unsigned revision=0; // 0 for JSON; reuse counters refer to baseline pass
+};
+// Shared by the GUI thread and the single saving worker. The byte reserve
+// is configured before starting and never changed while the worker runs.
+enum class GhxSavePhase { preparing, writing, verifying, training, publishing, complete };
+struct GhxSaveControl {
+    std::atomic<bool> cancel{false};
+    std::atomic<GhxSavePhase> phase{GhxSavePhase::preparing};
+    std::atomic<uint64_t> done{0}, total{0};
+    uintmax_t minFreeBytes=1u<<20;
 };
 // Thread-confined transactional editor. Source must stay immutable.
 // Original addresses remain stable; inserted addresses use {SIZE_MAX,id}.
@@ -94,10 +104,10 @@ public:
     // Fresh destination only. Stream, verify, then publish by no-overwrite link.
     // Optional reuse preserves compressed bytes of unmodified source blocks,
     // rather than applying the requested compression profile to those blocks.
-    GhxEditReport save(const std::filesystem::path&,ghx::WriterOptions={},bool reuseUnchanged=false,bool trainModels=false,bool forceModels=false);
-    GhxEditReport exportJson(const std::filesystem::path&);
+    GhxEditReport save(const std::filesystem::path&,ghx::WriterOptions={},bool reuseUnchanged=false,bool trainModels=false,bool forceModels=false,GhxSaveControl* control=nullptr);
+    GhxEditReport exportJson(const std::filesystem::path&,GhxSaveControl* control=nullptr);
 private:
-    GhxEditReport exportPagedJson(const std::filesystem::path&);
+    GhxEditReport exportPagedJson(const std::filesystem::path&,GhxSaveControl*);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

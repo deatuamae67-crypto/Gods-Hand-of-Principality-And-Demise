@@ -60,6 +60,33 @@ int main(int argc,char** argv){
         check(argc==2,"expected fixture directory");fs::path dir=argv[1],src=dir/"indexed.ghx",dest=dir/"edited.ghx";
         fs::remove(dest);std::string before,after;
         check(sha256File(src.string(),before),"source hash");
+        // Preflight and cancellation must leave the source/journal intact and
+        // never publish even a partially written destination.
+        {
+            GhxEditor editor(src);
+            const auto rejected=dir/"save-control-rejected.ghx";
+            const auto rejectedJson=dir/"save-control-rejected.json";
+            fs::remove(rejected);fs::remove(rejectedJson);
+            GhxSaveControl stop;stop.cancel=true;
+            rejects([&]{editor.save(rejected,{},false,false,false,&stop);});
+            rejects([&]{editor.exportJson(rejectedJson,&stop);});
+            GhxSaveControl space;space.minFreeBytes=uintmax_t(-1);
+            rejects([&]{editor.save(rejected,{},false,false,false,&space);});
+            rejects([&]{editor.exportJson(rejectedJson,&space);});
+            check(!fs::exists(rejected)&&!fs::exists(rejectedJson),"failed save published");
+            GhxSaveControl ok;
+            auto saved=editor.save(rejected,{},false,false,false,&ok);
+            check(saved.written==editor.count()&&ok.phase.load()==GhxSavePhase::complete&&
+                  ok.done.load()==saved.written,"save progress completion");
+            fs::remove(rejected);
+            GhxSaveControl json;
+            auto exported=editor.exportJson(rejectedJson,&json);
+            check(exported.written==editor.count()&&json.phase.load()==GhxSavePhase::complete&&
+                  json.done.load()==exported.written,"JSON progress completion");
+            fs::remove(rejectedJson);
+            std::string sourceAfter;
+            check(sha256File(src.string(),sourceAfter)&&sourceAfter==before,"source changed by save control");
+        }
         // Cache keys include every raw byte, including section ordinals.
         // Equal compressed windows must still emit separate physical blocks.
         for(bool indexed:{false,true})for(bool adaptive:{false,true})for(unsigned layout:{0u,1u,2u,3u,4u}){
