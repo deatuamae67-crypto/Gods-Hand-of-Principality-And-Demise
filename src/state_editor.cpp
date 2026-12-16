@@ -42,6 +42,9 @@
 #include "state_play.hpp"
 #include "state_ghx_editor.hpp"
 #include "ghx_chart.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 #ifndef GH_VERSION
 #define GH_VERSION "dev"  // set by CMake from project(VERSION)
@@ -1642,6 +1645,29 @@ private:
         return writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
     }
 
+#ifdef GH_ENABLE_GHX
+    void exportGhxCopy() {
+        // The ordinary editor merges/edits stack counts. Only an ungrouped
+        // chart is eligible; do not expand stacks to manufacture occurrences.
+        if(autoCharted_||compressedSpam_||notes_.empty()||
+           std::any_of(notes_.begin(),notes_.end(),[](const EdNote& n){return n.stack!=1;})){
+            flash("GHX export requires individual unit notes; grouped/AutoChart data refused");
+            return;
+        }
+        // The ordinary UI constructs its JSON in memory, unlike the
+        // streaming converter. Keep very large charts on the streaming path.
+        if(notes_.size()>1000000){flash("Use the streaming GHX converter for more than 1 million notes");return;}
+        try {
+            auto dest=toPath(savePath());dest.replace_extension(".ghx");
+            auto stem=pathStr(dest.stem());dest=dest.parent_path()/toPath(stem+"-ghx-export.ghx");
+            if(dest.has_parent_path())std::filesystem::create_directories(dest.parent_path());
+            const auto count=exportGeneratedGhx(dest,notes_.size(),[&](const fs::path& temporary){
+                if(!writeText(temporary,buildJson(true)))throw std::runtime_error("cannot stage editor JSON");
+            });
+            flash("Exported "+std::to_string(count)+" individual records: "+pathStr(dest.filename()));
+        }catch(const std::exception& ex){flash(std::string("GHX export: ")+ex.what());}
+    }
+#endif
     bool save(bool playtest) {
         App& a = app();
         const std::string path = savePath();  // the JSON's place (the .ghc goes beside it)
@@ -2480,6 +2506,9 @@ private:
                 if (ui_.button(half(0), "Save (F2)")) save(false);
                 if (ui_.button(half(1), "Save and play") && save(true)) return true;
                 y += 30 + gap;
+#ifdef GH_ENABLE_GHX
+                if (ui_.button(row(), "Export GHX copy (unit notes only)")) exportGhxCopy();
+#endif
                 if (ui_.button(half(0), "Reload audio")) reloadAudio();
                 if (ui_.button(half(1), reloadArmed_ ? "Reload: unsaved, again" : "Reload chart")) reloadChart();
                 y += 30 + gap;

@@ -2,6 +2,9 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "count_charts.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1630,6 +1633,24 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         }
         return true;
     };
+    if (endsWithI(out, ".ghx")) {
+#ifdef GH_ENABLE_GHX
+        // Bypass Chart/StreamedNotes: those paths may aggregate or expand
+        // occurrences. This converter accepts only a physical Psych JSON file.
+        if (!endsWithI(in, ".json") || !title.empty() || offsetMs != 0 || bpm != 0) {
+            err = "GHX export requires explicit Psych JSON without transformation";
+            return false;
+        }
+        try {
+            const auto path=[](const std::string& p){return std::filesystem::path(std::u8string(p.begin(),p.end()));};
+            const auto n=exportExplicitGhx(path(in),path(out));
+            return done(Count(n),"(verified individual GHX records)");
+        } catch(const std::exception& ex){err=ex.what();return false;}
+#else
+        err="GHX support is disabled in this build";
+        return false;
+#endif
+    }
     if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
         err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
         return false;

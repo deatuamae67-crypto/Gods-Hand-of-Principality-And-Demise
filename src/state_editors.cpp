@@ -577,6 +577,9 @@ private:
         {".ghb", "God's Hand's bigit chart: the smallest file."},
         {".ghn", "God's Hand's count chart: notes of any number."},
         {".json", "Psych's JSON: every engine reads it."},
+#ifdef GH_ENABLE_GHX
+        {".ghx", "Verified explicit Psych JSON to GHX (new destination only)."},
+#endif
     };
     // Every format the game reads a chart from, in the order a tie is read.
     static constexpr const char* kSources[] = {".ghc", ".ghb", ".ghn", ".json", ".thr", ".bin", ".raid"};
@@ -620,7 +623,7 @@ private:
                 std::error_code ec;
                 fs::file_time_type newest{};
                 for (const char* s : kSources) {
-                    if (s == to) continue;
+                    if (s == to || (to==".ghx" && std::string_view(s)!=".json")) continue;
                     const fs::path f = toPath(base + s);
                     if (!fs::is_regular_file(f, ec)) continue;
                     const fs::file_time_type at = fs::last_write_time(f, ec);

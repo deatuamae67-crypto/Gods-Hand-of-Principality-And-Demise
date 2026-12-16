@@ -3,6 +3,7 @@
 #include "ghx/writer.hpp"
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 namespace gh {
@@ -42,6 +43,14 @@ struct GhxSaveControl {
     std::atomic<uint64_t> done{0}, total{0};
     uintmax_t minFreeBytes=1u<<20;
 };
+// Export exact Psych JSON records to a fresh, independently verified GHX.
+// The generated-JSON variant is for UI exporters that have already checked
+// that the chart has one physical record per note, without expanding counts.
+uint64_t exportExplicitGhx(const std::filesystem::path& source,const std::filesystem::path& destination,
+                           std::optional<uint64_t> expected={});
+using GhxJsonGenerator=std::function<void(const std::filesystem::path&)>;
+uint64_t exportGeneratedGhx(const std::filesystem::path& destination,uint64_t expected,
+                            const GhxJsonGenerator& generate);
 // Thread-confined transactional editor. Source must stay immutable.
 // Original addresses remain stable; inserted addresses use {SIZE_MAX,id}.
 // IDs are monotonic within the editor session, never reused after deletion,

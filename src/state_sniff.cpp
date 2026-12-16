@@ -50,6 +50,9 @@
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 namespace gh {
 
@@ -66,7 +69,12 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 // OFF, PLAYER, OPPONENT, SNIFF KEYS
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
-const char* kFormatNames[3] = {"JSON", ".ghc", ".ghn"};
+const char* kFormatNames[] = {"JSON", ".ghc", ".ghn",
+#ifdef GH_ENABLE_GHX
+    ".ghx",
+#endif
+};
+constexpr int kSaveFormats=sizeof(kFormatNames)/sizeof(kFormatNames[0]);
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -206,7 +214,7 @@ public:
             again = k.sources;
             tempo_ = k.tempo;
             layout_ = k.layout;
-            format_ = k.format;
+            format_ = std::clamp(k.format,0,kSaveFormats-1);
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -279,7 +287,7 @@ public:
         if (in.pressed(KEY_E)) edit();
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % 3;
+        if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -991,16 +999,44 @@ private:
         // Its audio goes with it, by the name the song list finds it by.
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
-        const char* exts[3] = {".json", kBinaryChartExt, kCountChartExt};
-        const std::string path = stem + exts[format_];
-        // The same chart saved before in another format would be read first: it is kept as .bak.
-        for (int k = 0; k < 3; ++k) {
-            if (k == format_) continue;
-            const fs::path o = pathOf(stem + exts[k]);
-            if (fs::exists(o, ec)) fs::rename(o, pathOf(stem + exts[k] + ".bak"), ec);
+        const char* exts[] = {".json", kBinaryChartExt, kCountChartExt,
+#ifdef GH_ENABLE_GHX
+            ".ghx",
+#endif
+        };
+        std::string path = stem + exts[format_];
+        bool ok=false;
+#ifdef GH_ENABLE_GHX
+        if(format_==3){
+            // Distinct difficulty: never rename/delete an existing chart
+            // when a GHX export fails or succeeds. Refuse grouped notes.
+            path=stem+"-ghx-export.ghx";
+            if(chart_.autoCharted||chart_.compressedSpam||chart_.notes.empty()||
+               std::any_of(chart_.notes.begin(),chart_.notes.end(),[](const Note& n){
+                   return n.count32()!=1||(n.flags&kFlagBigCount);
+               })){
+                err="GHX export requires explicit unit notes; grouped data refused";
+            }else if(chart_.notes.size()>1000000){
+                err="Use the streaming GHX converter for more than 1 million notes";
+            }else try{
+                exportGeneratedGhx(pathOf(path),chart_.notes.size(),[&](const fs::path& temporary){
+                    std::string error;
+                    if(!writeSniffJson(textOf(temporary),chart_,error))throw std::runtime_error(error);
+                });
+                ok=true;
+            }catch(const std::exception& ex){err=ex.what();}
+        }else
+#endif
+        {
+            // Preserve the established behavior for the three legacy formats.
+            for (int k = 0; k < 3; ++k) {
+                if (k == format_) continue;
+                const fs::path o = pathOf(stem + exts[k]);
+                if (fs::exists(o, ec)) fs::rename(o, pathOf(stem + exts[k] + ".bak"), ec);
+            }
+            ok = format_ == 0 ? writeSniffJson(path, chart_, err) : format_ == 1 ? writeChartAsGhc(path, chart_, err)
+                                                                                  : writeGhn(path, chart_, err);
         }
-        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : format_ == 1 ? writeChartAsGhc(path, chart_, err)
-                                                                                       : writeGhn(path, chart_, err);
         if (!ok) {
             status_ = std::string(i18n::tr("Not saved: ")) + err;
             return false;
@@ -1488,7 +1524,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % 3; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % kSaveFormats; });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;

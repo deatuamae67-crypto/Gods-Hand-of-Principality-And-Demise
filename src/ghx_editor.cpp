@@ -151,6 +151,34 @@ void validateNote(const std::string& note) {
     ghx::note_matches_interval(note,"0","0"); // validate exact temporal arithmetic
 }
 }
+
+uint64_t exportExplicitGhx(const fs::path& source,const fs::path& destination,std::optional<uint64_t> expected){
+    require(!fs::exists(fs::symlink_status(destination)),"GHX destination already exists");
+    require(fs::is_regular_file(source),"GHX source must be a regular JSON file");
+    require(!expected||*expected>0,"GHX export requires at least one note");
+    saveSpace(destination,nullptr);
+    auto before=fileHash(source);
+    auto admission=ghxDesktopAdmission();
+    ghx::WriterOptions options;
+    options.indexed=true;options.page_rows=32;options.compact_blocks=true;
+    options.max_notes=admission.maxNotes;options.workers=admission.workers;
+    Temp staging(destination.has_parent_path()?destination.parent_path():fs::path("."));
+    const auto candidate=staging.dir/"verified.ghx";
+    auto count=ghx::pack_json(source,candidate,options,admission.indexBytes,admission.cacheBytes);
+    require(count>0&&(!expected||count==*expected),"GHX source occurrence count mismatch");
+    require(fileHash(source)==before,"GHX source changed during export");
+    fs::create_hard_link(candidate,destination);
+    return count;
+}
+uint64_t exportGeneratedGhx(const fs::path& destination,uint64_t expected,const GhxJsonGenerator& generate){
+    require(expected>0&&expected<=ghxDesktopAdmission().maxNotes,"GHX occurrence count outside admission budget");
+    require(!fs::exists(fs::symlink_status(destination)),"GHX destination already exists");
+    saveSpace(destination,nullptr);
+    Temp staging(destination.has_parent_path()?destination.parent_path():fs::path("."));
+    const auto source=staging.dir/"explicit.json";
+    generate(source);
+    return exportExplicitGhx(source,destination,expected);
+}
 struct GhxEditor::Impl {
     fs::path path;
     GhxEditOptions opts;
