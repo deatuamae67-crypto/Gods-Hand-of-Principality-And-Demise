@@ -33,7 +33,11 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Run tests (charts, gameplay rules, composer and audio rendering)
-        run: ./build/gh_tests --audio
+        run: |
+          status=0
+          ./build/gh_tests --audio --no-scan-tests || status=1
+          ctest --test-dir build -R '^scan_' --output-on-failure || status=1
+          exit "$status"
 
   build:
     name: Build ${{ matrix.name }}

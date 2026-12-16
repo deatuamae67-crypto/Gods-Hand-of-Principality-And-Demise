@@ -1717,6 +1717,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return false;
     }
     const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
+    if (toGhx && isAutoChartFile(in)) {err="strict GHX refuses AutoChart sources";return false;}
     if (isAutoChartFile(in) && !toGhx) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
         return false;
@@ -1756,7 +1757,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             // .ghac), a .thr or an FL Studio project (a pattern, or
             // song.flp#playlist): read, then its notes as the game's.
             Chart c;
-            if (!load(c) || !chartAsStreamed(c, skeleton, sn, err, true)) return false;
+            if (!load(c)) return false;
+            if(toGhx && (c.autoCharted || c.compressedSpam || std::any_of(c.notes.begin(),c.notes.end(),[](const Note& n){return n.count32()!=1||(n.flags&kFlagBigCount);}))) {
+                err="strict GHX requires individual unit records; grouped or generated counts refused";return false;
+            }
+            if(!chartAsStreamed(c, skeleton, sn, err, true))return false;
         }
         GhxWriteStats st;
         if (toGhc) {  // asked for: each stack one note counting all of its notes

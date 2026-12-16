@@ -320,7 +320,37 @@ if(GH_BUILD_TESTS)
   endif()
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
-  add_test(NAME core COMMAND gh_tests)
+  # Keep the existing default gh_tests invocation, but isolate scanner tests
+  # in CTest so a crash cannot hide the failures in later suites.
+  add_test(NAME core COMMAND gh_tests --no-scan-tests)
+  foreach(scan_case IN ITEMS
+      testBinaryChartsInMods
+      testOldChartsPastGhx
+      testFlStudio
+      testSniffScreen
+      testFlpSong
+      testFlpWholeSong
+      testFlpCount
+      testLzmaAndThreadripper
+      testLanguages
+      testPulseForgeStyle
+      testMaxNotesCharts
+      testCompressedJson
+      testPulseForgeCharts
+      testSongIcons
+      testIutkCharts
+      testRaidCharts
+      testGhnCharts
+      testJsonMerge
+      testThrCharts
+      testAutoChartFiles
+      testAudioSeconds
+      testModLayouts
+      testModsList
+  )
+    add_test(NAME scan_${scan_case} COMMAND gh_tests --scan-test ${scan_case})
+    set_tests_properties(scan_${scan_case} PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+  endforeach()
   if(GH_ENABLE_GHX)
     add_executable(ghx_integration_test tests/ghx_integration_test.cpp)
     target_link_libraries(ghx_integration_test PRIVATE gh_core)

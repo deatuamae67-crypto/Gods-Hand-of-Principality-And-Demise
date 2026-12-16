@@ -1037,7 +1037,12 @@ void testFlpWholeSong() {
         const std::string out = str(base / (std::string("song") + ext));
         SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", out) != 0 && !fs::exists(out));
     }
-    for (const char* ext : {".ghx", ".ghc", ".bin"}) {  // .ghc again (issue #120): any number of notes
+    // This playlist has nine physical cells and eleven counted notes.
+    // GHX must not expand the two implied occurrences. Keep the legacy
+    // formats' count-preserving round trips and test explicit GHX refusal.
+    SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", str(base / "song.ghx")) != 0 &&
+           !fs::exists(base / "song.ghx"));
+    for (const char* ext : {".ghc", ".bin"}) {
         const std::string out = str(base / (std::string("song") + ext));
         SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", out) == 0);
         Chart back;
@@ -1050,7 +1055,9 @@ void testFlpWholeSong() {
     }
     // --offset moves the whole chart (its audio starts earlier), --title names it.
     {
-        const std::string out = str(base / "moved.ghx");
+        const auto rejected = base / "moved.ghx";
+        SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", str(rejected), "Moved", 1000) != 0 && !fs::exists(rejected));
+        const std::string out = str(base / "moved.ghc");
         SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", out, "Moved", 1000) == 0);
         Chart moved;
         SCHECK(loadChartFile(out, "Normal", moved, err) && moved.title == "Moved" && moved.notes.size() == c.notes.size() &&
@@ -1058,21 +1065,21 @@ void testFlpWholeSong() {
         bool shifted = moved.notes.size() == c.notes.size();
         for (size_t i = 0; shifted && i < c.notes.size(); ++i) shifted = std::fabs(moved.notes[i].time - c.notes[i].time - 1000) < 1e-6;
         SCHECK(shifted);
-        // (A .ghx is a Psych chart: a section of its own before the moved ones.)
+        // A Psych-based chart needs a section before the moved notes.
         SCHECK(std::any_of(moved.sections.begin(), moved.sections.end(), [](const SectionInfo& x) { return std::fabs(x.timeMs - 1000) < 1e-6; }));
         // The beats moved with the notes (issue #52): each note on the beat it
         // had, a whole number of beats later, though 1000 ms is not one.
         SCHECK(std::fmod(1000 * c.tempo[0].bpm / 60000.0, 1.0) > 0.01);
-        bool onBeats = true;
-        const double lead = moved.beatAt(moved.notes[0].time) - c.beatAt(c.notes[0].time);
+        bool onBeats = moved.notes.size() == c.notes.size() && !moved.notes.empty() && !c.notes.empty();
+        const double lead = onBeats ? moved.beatAt(moved.notes[0].time) - c.beatAt(c.notes[0].time) : 0.0;
         for (size_t i = 0; onBeats && i < c.notes.size(); ++i) {
             const double d = moved.beatAt(moved.notes[i].time) - c.beatAt(c.notes[i].time);
             onBeats = std::fabs(d - lead) < 1e-6 && std::fabs(d - std::round(d)) < 1e-6;
         }
         SCHECK(onBeats && lead >= 1);
-        // A JSON and a .ghx made from that .ghx keep that tempo too (their
+        // A JSON and a GHC made from that GHC keep that tempo too (their
         // sections carry it): a section of their own before the moved ones.
-        for (const char* ext : {".json", "-again.ghx"}) {
+        for (const char* ext : {".json", "-again.ghc"}) {
             const std::string again = str(base / (std::string("moved") + ext));
             Chart back;
             SCHECK(convertChartFile(out, again) == 0 && loadChartFile(again, "Normal", back, err) && back.tempo.size() == moved.tempo.size());
@@ -1082,12 +1089,12 @@ void testFlpWholeSong() {
             for (size_t i = 0; same && i < back.notes.size(); ++i) same = std::fabs(back.beatAt(back.notes[i].time) - moved.beatAt(moved.notes[i].time)) < 1e-6;
             SCHECK(same);
         }
-        const std::string ghc = str(base / "earlier.ghx");  // and from a .ghx, moved earlier
-        SCHECK(convertChartFile(str(base / "song.ghx"), ghc, "", -500) == 0);
+        const std::string ghc = str(base / "earlier.ghc");  // and from a .ghx, moved earlier
+        SCHECK(convertChartFile(str(base / "song.ghc"), ghc, "", -500) == 0);
         Chart earlier;
         SCHECK(loadChartFile(ghc, "Normal", earlier, err) && !earlier.notes.empty() && std::fabs(earlier.notes.back().time - (c.notes.back().time - 500)) < 1e-3);
         // --bpm: the song's tempo, as SNIFF asks for it, over the project's.
-        const std::string fast = str(base / "fast.ghx");
+        const std::string fast = str(base / "fast.ghc");
         SCHECK(convertChartFile(str(base / "song.flp") + "#playlist", fast, "", 0, c.tempo[0].bpm * 2) == 0);
         Chart twice;
         SCHECK(loadChartFile(fast, "Normal", twice, err) && twice.notes.size() == c.notes.size() && !twice.tempo.empty() &&
@@ -1095,7 +1102,7 @@ void testFlpWholeSong() {
         bool halved = twice.notes.size() == c.notes.size();
         for (size_t i = 0; halved && i < c.notes.size(); ++i) halved = std::fabs(twice.notes[i].time - c.notes[i].time / 2) < 1e-6;
         SCHECK(halved);
-        SCHECK(convertChartFile(str(base / "song.ghx"), str(base / "x.ghx"), "", 0, 200) != 0);  // a tempo for FL Studio songs only
+        SCHECK(convertChartFile(str(base / "song.ghc"), str(base / "x.ghc"), "", 0, 200) != 0);  // a tempo for FL Studio songs only
     }
     // FL Studio's steps per beat: at 16, a beat is 4 PPQs, so the same ticks
     // come 4 times sooner (issue #36's song: 6:40 of notes, not 26:40).
@@ -3677,28 +3684,41 @@ void testSniffScreen() {
     fs::remove_all(base);
 }
 
+namespace {
+struct ScanCase { const char* name; void (*run)(); };
+const ScanCase scanCases[] = {
+    {"testBinaryChartsInMods", &testBinaryChartsInMods},
+    {"testOldChartsPastGhx", &testOldChartsPastGhx},
+    {"testFlStudio", &testFlStudio},
+    {"testSniffScreen", &testSniffScreen},
+    {"testFlpSong", &testFlpSong},
+    {"testFlpWholeSong", &testFlpWholeSong},
+    {"testFlpCount", &testFlpCount},
+    {"testLzmaAndThreadripper", &testLzmaAndThreadripper},
+    {"testLanguages", &testLanguages},
+    {"testPulseForgeStyle", &testPulseForgeStyle},
+    {"testMaxNotesCharts", &testMaxNotesCharts},
+    {"testCompressedJson", &testCompressedJson},
+    {"testPulseForgeCharts", &testPulseForgeCharts},
+    {"testSongIcons", &testSongIcons},
+    {"testIutkCharts", &testIutkCharts},
+    {"testRaidCharts", &testRaidCharts},
+    {"testGhnCharts", &testGhnCharts},
+    {"testJsonMerge", &testJsonMerge},
+    {"testThrCharts", &testThrCharts},
+    {"testAutoChartFiles", &testAutoChartFiles},
+    {"testAudioSeconds", &testAudioSeconds},
+    {"testModLayouts", &testModLayouts},
+    {"testModsList", &testModsList},
+};
+}
+bool runScanTest(const char* name) {
+    for(const auto& item:scanCases)if(std::string_view(name)==item.name){
+        std::printf("Running scan test: %s\n",item.name);
+        item.run();return true;
+    }
+    return false;
+}
 void runScanTests() {
-    testBinaryChartsInMods();
-    testOldChartsPastGhx();
-    testFlStudio();
-    testSniffScreen();
-    testFlpSong();
-    testFlpWholeSong();
-    testFlpCount();
-    testLzmaAndThreadripper();
-    testLanguages();
-    testPulseForgeStyle();
-    testMaxNotesCharts();
-    testCompressedJson();
-    testPulseForgeCharts();
-    testSongIcons();
-    testIutkCharts();
-    testRaidCharts();
-    testGhnCharts();
-    testJsonMerge();
-    testThrCharts();
-    testAutoChartFiles();
-    testAudioSeconds();
-    testModLayouts();
-    testModsList();
+    for(const auto& item:scanCases){std::printf("Running scan test: %s\n",item.name);item.run();}
 }
