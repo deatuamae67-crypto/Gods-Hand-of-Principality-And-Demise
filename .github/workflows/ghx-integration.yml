@@ -201,6 +201,7 @@ jobs:
           - { os: macos-15-intel, family: macos }
           - { os: windows-11-arm, family: windows }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux ARM64 dependencies
@@ -211,11 +212,43 @@ jobs:
         run: cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release
       - name: Install macOS dependencies
         if: matrix.family == 'macos'
-        run: brew install cmake ninja zlib bzip2 xz openssl@3 rapidjson
+        timeout-minutes: 15
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+        run: |
+          set -euo pipefail
+          missing=()
+          for formula in cmake ninja zlib bzip2 xz openssl@3 rapidjson; do
+            case "$formula" in
+              cmake|ninja)
+                if command -v "$formula" >/dev/null 2>&1; then
+                  "$formula" --version
+                  continue
+                fi ;;
+            esac
+            if brew list --versions "$formula" >/dev/null 2>&1; then
+              brew list --versions "$formula"
+            else
+              missing+=("$formula")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Installing missing formula: %s\n' "${missing[@]}"
+            brew install "${missing[@]}"
+          fi
+          cmake --version
+          ninja --version
       - name: Configure native macOS
         if: matrix.family == 'macos'
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          GIT_TERMINAL_PROMPT: '0'
         run: |
-          cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$(brew --prefix zlib);$(brew --prefix bzip2);$(brew --prefix xz);$(brew --prefix openssl@3);$(brew --prefix rapidjson)"
+          set -euo pipefail
+          cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_QUIET=OFF "-DCMAKE_PREFIX_PATH=$(brew --prefix zlib);$(brew --prefix bzip2);$(brew --prefix xz);$(brew --prefix openssl@3);$(brew --prefix rapidjson)"
       - name: Install Windows ARM64 dependencies
         if: matrix.family == 'windows'
         shell: pwsh
