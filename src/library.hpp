@@ -58,7 +58,7 @@ public:
     // chartFile: this chart instead of the song's own (the chart editor's
     // preview: its notes and events as they are, so events.json is not read).
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
-                     const std::string& chartFile = std::string(), bool pagedGhx = false);
+                     const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr);
     PcmPtr preview(const SongEntry& e);  // instrumental only, for menus
     // The song's audio read again from its files, the chart left alone (the
     // chart editor's Reload audio).

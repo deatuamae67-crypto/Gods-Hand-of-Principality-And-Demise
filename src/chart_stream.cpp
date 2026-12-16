@@ -1599,31 +1599,6 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
         out.difficulty = difficulty;
         return true;
     }
-    if (isGhxChart(path)) {  // the game's own chart (.ghx, issue #114)
-        std::string skeleton;
-        StreamedNotes sn;
-        bool autoChart = false;
-        // Its notes as read before (issue #120): a .ghx of spam - a great
-        // many records that stack into few notes - loads as fast as a .ghc.
-        const std::string dir = chartCacheDir();
-        uint64_t srcSize = 0;
-        int64_t srcTime = 0;
-        const bool cacheable = !dir.empty() && sourceStamp(path, srcSize, srcTime);
-        const std::string cached = cacheable ? cacheFileFor(dir, path) : std::string();
-        uint32_t flags = 0;
-        if (cacheable && readCache(cached, srcSize, srcTime, skeleton, sn, &flags)) {
-            autoChart = (flags & kCacheAutoChart) != 0;
-        } else {
-            const auto t0 = std::chrono::steady_clock::now();
-            if (!readGhxChart(path, skeleton, sn, err, &autoChart)) return false;
-            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            if (cacheable && ghxWorthCaching(sn, skeleton, secs))
-                writeCache(dir, cached, srcSize, srcTime, skeleton, sn, autoChart ? kCacheAutoChart : 0);
-        }
-        if (!parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys)) return false;
-        out.autoCharted = autoChart;
-        return true;
-    }
     if (isBinaryChart(path)) {  // God's Hand's old binary chart (.ghc)
         std::string skeleton;
         StreamedNotes sn;
@@ -1716,10 +1691,8 @@ ChartPeek peekChart(const std::string& path) {
     if (isCountChart(path)) return pk;  // counts only: no song fields
     constexpr size_t kWin = 96 * 1024;
     std::string head, tail;
-    const bool ghx = isGhxChart(path);
-    if (ghx || isBinaryChart(path) || isBigitChart(path)) {  // its JSON part holds the song's fields
-        if (!(ghx ? readGhxChartJson(path, head) : isBinaryChart(path) ? readBinarySkeleton(path, head)
-                                                                         : readBigitSkeleton(path, head)))
+    if (isBinaryChart(path) || isBigitChart(path)) {  // its JSON part holds the song's fields
+        if (!(isBinaryChart(path) ? readBinarySkeleton(path, head) : readBigitSkeleton(path, head)))
             return pk;
         if (head.size() > 2 * kWin) {
             tail = head.substr(head.size() - kWin);
