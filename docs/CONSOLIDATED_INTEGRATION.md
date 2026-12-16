@@ -35,3 +35,7 @@ For each path, compare the pinned baseline, PR #3, and PR #5 before adapting or 
 - [ ] Native GHXS v10 playback and raw individual THR/FNC1 import remain unfinished.
 - [ ] Record parent ancestry when the respective input is completely reconciled.
 - [ ] Full CI before merge to fork main. Original repository must remain unchanged.
+
+## Temporary Apple CI policy (2026-12-16)
+
+At the fork maintainer's request, automatic CI no longer schedules macOS Intel/ARM64 or iOS jobs. The existing Apple build, simulator and native GHX tests are preserved and can be requested with the `apple` boolean in manual workflow dispatch. Linux, Windows (including legacy build targets) and Android remain in their normal CI paths. Apple platforms are not certified by a non-Apple green run; no source compatibility code has been removed. Re-enable the default matrices when Apple runners are reliable again.

@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      apple:
+        description: "Also run macOS and iOS jobs (optional while Apple runners are unreliable)."
+        type: boolean
+        default: false
+        required: false
       release:
         description: "Publish an official release with this tag (e.g. v1.0.0). Empty: only build."
         required: false
@@ -44,22 +49,9 @@ jobs:
     needs: tests
     strategy:
       fail-fast: false
+      # Apple runners are opt-in during the temporary CI infrastructure issue.
       matrix:
-        include:
-          - { os: windows-latest, name: windows-x64 }
-          # Windows Vista on (32-bit, so 32-bit Windows too) and graphics cards
-          # with OpenGL 2.1 only, cross-compiled with MinGW-w64 (issue #36).
-          - { os: ubuntu-22.04, name: windows-vista-x86, legacy: vista, mingw: i686 }
-          # Windows 7 apart from Vista (issue #100): 64-bit and OpenGL 3.3, with
-          # only what Windows 7 has (windows-x64 asks for Windows 10).
-          - { os: ubuntu-22.04, name: windows-7-x64, legacy: win7, mingw: x86-64 }
-          - { os: ubuntu-22.04, name: linux-x64 }
-          # Other systems (issue #36): ARM Linux (Raspberry Pi 4/5, ARM
-          # laptops), Windows on ARM, and Intel Macs (built on Apple Silicon).
-          - { os: ubuntu-24.04-arm, name: linux-arm64 }
-          - { os: windows-11-arm, name: windows-arm64, cmake: "-A ARM64" }
-          - { os: macos-15, name: macos-arm64 }
-          - { os: macos-15, name: macos-x64, cmake: "-DCMAKE_OSX_ARCHITECTURES=x86_64" }
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.apple) && '[{"os":"windows-latest","name":"windows-x64"},{"os":"ubuntu-22.04","name":"windows-vista-x86","legacy":"vista","mingw":"i686"},{"os":"ubuntu-22.04","name":"windows-7-x64","legacy":"win7","mingw":"x86-64"},{"os":"ubuntu-22.04","name":"linux-x64"},{"os":"ubuntu-24.04-arm","name":"linux-arm64"},{"os":"windows-11-arm","name":"windows-arm64","cmake":"-A ARM64"},{"os":"macos-15","name":"macos-arm64"},{"os":"macos-15","name":"macos-x64","cmake":"-DCMAKE_OSX_ARCHITECTURES=x86_64"}]' || '[{"os":"windows-latest","name":"windows-x64"},{"os":"ubuntu-22.04","name":"windows-vista-x86","legacy":"vista","mingw":"i686"},{"os":"ubuntu-22.04","name":"windows-7-x64","legacy":"win7","mingw":"x86-64"},{"os":"ubuntu-22.04","name":"linux-x64"},{"os":"ubuntu-24.04-arm","name":"linux-arm64"},{"os":"windows-11-arm","name":"windows-arm64","cmake":"-A ARM64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -217,6 +209,7 @@ jobs:
   ios:
     name: Build ios
     needs: tests
+    if: github.event_name == 'workflow_dispatch' && inputs.apple
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -297,6 +290,7 @@ jobs:
   release:
     name: Publish downloads
     needs: [tests, build, android, android-test, ios]
+    # Apple artifacts are only built when the manual Apple option is enabled.
     # Publish whatever platforms built, so one unavailable runner does not hold
     # back the other downloads. A run cancelled by a newer push publishes
     # nothing: the newer run does.

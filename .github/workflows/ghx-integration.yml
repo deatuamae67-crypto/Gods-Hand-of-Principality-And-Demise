@@ -13,6 +13,12 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/ghx-integration.yml'
   workflow_dispatch:
+    inputs:
+      apple:
+        description: "Also run macOS and iOS jobs (optional while Apple runners are unreliable)."
+        type: boolean
+        default: false
+        required: false
 permissions:
   contents: read
 jobs:
@@ -194,12 +200,9 @@ jobs:
     name: GHX enabled - ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # Apple runners are opt-in during the temporary CI infrastructure issue.
       matrix:
-        include:
-          - { os: ubuntu-24.04-arm, family: linux }
-          - { os: macos-15, family: macos }
-          - { os: macos-15-intel, family: macos }
-          - { os: windows-11-arm, family: windows }
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.apple) && '[{"os":"ubuntu-24.04-arm","family":"linux"},{"os":"windows-11-arm","family":"windows"},{"os":"macos-15","family":"macos"},{"os":"macos-15-intel","family":"macos"}]' || '[{"os":"ubuntu-24.04-arm","family":"linux"},{"os":"windows-11-arm","family":"windows"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
