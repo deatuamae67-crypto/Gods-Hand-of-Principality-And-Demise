@@ -252,6 +252,7 @@ if(GH_ENABLE_GHX)
     add_executable(ghx-embedded-ordinal-research-test
       tests/ghx_embedded_ordinal_research_test.cpp
       third_party/ghx/src/ghxo_research.cpp
+      third_party/ghx/src/compact_global_ordinal.cpp
       third_party/ghx/src/compact_entropy_index_research.cpp
       third_party/ghx/src/binary_entropy_research.cpp
       third_party/ghx/src/multisymbol_entropy_research.cpp
