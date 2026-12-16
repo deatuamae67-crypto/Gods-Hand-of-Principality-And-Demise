@@ -60,6 +60,55 @@ int main(int argc,char** argv){
         check(argc==2,"expected fixture directory");fs::path dir=argv[1],src=dir/"indexed.ghx",dest=dir/"edited.ghx";
         fs::remove(dest);std::string before,after;
         check(sha256File(src.string(),before),"source hash");
+        // Preflight and cancellation must leave the source/journal intact and
+        // never publish even a partially written destination.
+        {
+            GhxEditor editor(src);
+            const auto rejected=dir/"save-control-rejected.ghx";
+            const auto rejectedJson=dir/"save-control-rejected.json";
+            fs::remove(rejected);fs::remove(rejectedJson);
+            GhxSaveControl stop;stop.cancel=true;
+            rejects([&]{editor.save(rejected,{},false,false,false,&stop);});
+            rejects([&]{editor.exportJson(rejectedJson,&stop);});
+            GhxSaveControl space;space.minFreeBytes=uintmax_t(-1);
+            rejects([&]{editor.save(rejected,{},false,false,false,&space);});
+            rejects([&]{editor.exportJson(rejectedJson,&space);});
+            check(!fs::exists(rejected)&&!fs::exists(rejectedJson),"failed save published");
+            GhxSaveControl ok;
+            auto saved=editor.save(rejected,{},false,false,false,&ok);
+            check(saved.written==editor.count()&&ok.phase.load()==GhxSavePhase::complete&&
+                  ok.done.load()==saved.written,"save progress completion");
+            fs::remove(rejected);
+            GhxSaveControl json;
+            auto exported=editor.exportJson(rejectedJson,&json);
+            check(exported.written==editor.count()&&json.phase.load()==GhxSavePhase::complete&&
+                  json.done.load()==exported.written,"JSON progress completion");
+            fs::remove(rejectedJson);
+            std::string sourceAfter;
+            check(sha256File(src.string(),sourceAfter)&&sourceAfter==before,"source changed by save control");
+        }
+        // Explicit export is a new transaction, never a grouped chart conversion.
+        {
+            const auto json=dir/"explicit-export-source.json",archive=dir/"explicit-export.ghx";
+            fs::remove(json);fs::remove(archive);
+            auto write=[&](const fs::path& p){std::ofstream o(p,std::ios::binary);
+                o<<R"({"song":{"notes":[{"sectionNotes":[[1.20,0,0],[1.20,0,0],[2,1,0]]}]}})";};
+            write(json);
+            rejects([&]{exportExplicitGhx(json,archive,2);});
+            check(!fs::exists(archive),"mismatched export count published");
+            check(exportExplicitGhx(json,archive,3)==3,"explicit export count");
+            ghx::Reader rd(archive);uint64_t seen=0;
+            check(rd.visit_all([&](const ghx::NoteRecord& n){
+                check(n.json==(seen<2?"[1.20,0,0]":"[2,1,0]"),"explicit export exact decimal/occurrence");
+                ++seen;
+            })==3&&seen==3,"explicit export verified count");
+            rejects([&]{exportExplicitGhx(json,archive);});
+            const auto generated=dir/"generated-export.ghx";fs::remove(generated);
+            rejects([&]{exportGeneratedGhx(generated,4,write);});
+            check(!fs::exists(generated),"generated mismatch published");
+            check(exportGeneratedGhx(generated,3,write)==3,"generated export count");
+            fs::remove(json);fs::remove(generated);
+        }
         // Cache keys include every raw byte, including section ordinals.
         // Equal compressed windows must still emit separate physical blocks.
         for(bool indexed:{false,true})for(bool adaptive:{false,true})for(unsigned layout:{0u,1u,2u,3u,4u}){

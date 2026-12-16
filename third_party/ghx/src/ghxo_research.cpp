@@ -225,34 +225,51 @@ void GhxoReader::load_page(U i){
     S wire=bytes(prefix_+a,std::size_t(b-a));page_=decode_locator_page(wire,count,false);page_id_=i;
 }
 GhxoReader::Pair GhxoReader::locator(U bucket){
-    need(bucket<entries_,"GHO2 locator ordinal");load_page(bucket/256);return page_.at(std::size_t(bucket%256));
+    need(bucket<entries_,"GHXO locator ordinal");
+    if(compact_index_)return compact_index_->locator(bucket);
+    load_page(bucket/256);return page_.at(std::size_t(bucket%256));
 }
 GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authentication_budget)
     :GhxoReader(path,budget,authentication_budget,nullptr){}
 GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authentication_budget,const PrefixProof* proof,const FrameProof* frame_proof):path_(path){
     physical_=std::filesystem::file_size(path_);mtime_=std::filesystem::last_write_time(path_);
-    need(physical_>=60+136+24&&physical_<=U(std::numeric_limits<std::streamoff>::max()),"GHXO physical extent");
+    need(physical_>=60+105+24&&physical_<=U(std::numeric_limits<std::streamoff>::max()),"GHXO physical extent");
     // Parse the fixed trailer before constructing the bounded ordinary reader.
     std::ifstream trailer(path_,std::ios::binary);trailer.seekg(static_cast<std::streamoff>(physical_-24));
     S tail(24,'\0');need(bool(trailer.read(tail.data(),24))&&V(tail).substr(0,4)=="GHXO","GHXO trailer");
     version_=unsigned(le(tail,4,4));prefix_=le(tail,8,8);index_=le(tail,16,8);
-    need((version_>=1&&version_<=5)&&prefix_>=60&&index_>=136&&add(add(prefix_,index_),24)==physical_,"GHXO trailer extent");
+    need((version_>=1&&version_<=6)&&prefix_>=60&&index_>=(version_==6?105:136)&&add(add(prefix_,index_),24)==physical_,"GHXO trailer extent");
     reader_.reset(new Reader(path_,false,prefix_));
     need(bytes(physical_-24,24)==tail,"GHXO trailer changed");
     if(version_>=2)need(reader_->revision()==4&&!reader_->indexed(),"GHXO indexed layout");
-    auto header=bytes(prefix_,96);
-    need(V(header).substr(0,4)=="GHO2","GHO2 header");stride_=unsigned(le(header,4,4));
-    need(stride_ok(stride_)&&le(header,8,8)==notes()&&notes()<=budget&&le(header,16,8)==reader_->blocks()&&le(header,24,8)==prefix_,"GHO2 source counters");
-    entries_=ceildiv(notes(),stride_);pages_=ceildiv(entries_,256);
-    U table=mul(add(pages_,1),8);need(index_>=128&&table<=index_-128,"GHO2 directory extent");
-    directory_=prefix_+index_-32-table;
-    need(page_offset(0)==96&&page_offset(pages_)==directory_-prefix_,"GHO2 directory boundaries");
+    S header;
+    need(notes()<=budget,"GHXO note budget");
+    if(version_==6){
+        // The compact index is not trusted until all explicit records have
+        // been decoded and its binding and every locator independently checked.
+        need(!proof&&!frame_proof,"GHXO v6 requires full admission");
+        compact_index_=std::make_unique<CompactGlobalOrdinal>(reader_->file_,prefix_,index_);
+        stride_=unsigned(compact_index_->stride());
+        need(stride_ok(stride_),"GHXO v6 stride");
+        entries_=ceildiv(notes(),stride_);
+        need(compact_index_->entries()==entries_,"GHXO v6 locator count");
+    }else{
+        header=bytes(prefix_,96);
+        need(V(header).substr(0,4)=="GHO2","GHO2 header");stride_=unsigned(le(header,4,4));
+        need(stride_ok(stride_)&&le(header,8,8)==notes()&&le(header,16,8)==reader_->blocks()&&le(header,24,8)==prefix_,"GHO2 source counters");
+        entries_=ceildiv(notes(),stride_);pages_=ceildiv(entries_,256);
+        U table=mul(add(pages_,1),8);need(index_>=128&&table<=index_-128,"GHO2 directory extent");
+        directory_=prefix_+index_-32-table;
+        need(page_offset(0)==96&&page_offset(pages_)==directory_-prefix_,"GHO2 directory boundaries");
+    }
     auto hash_range=[&](U pos,U count){
         Hash h;while(count){auto n=std::size_t(std::min<U>(count,1u<<20));h.update(bytes(pos,n));pos+=n;count-=n;}return h.finish();
     };
     const auto actual_prefix_hash=hash_range(0,prefix_);
-    need(actual_prefix_hash==header.substr(32,32),"GHXO prefix digest");
-    need(hash_range(prefix_+96,index_-128)==bytes(prefix_+index_-32,32),"GHO2 index digest");
+    if(version_!=6){
+        need(actual_prefix_hash==header.substr(32,32),"GHXO prefix digest");
+        need(hash_range(prefix_+96,index_-128)==bytes(prefix_+index_-32,32),"GHO2 index digest");
+    }
     need(!(proof&&frame_proof),"GHXO ambiguous verification proof");
     if(version_==2){Hash metadata;metadata.update(reader_->chart_json());metadata_hash_=hex(metadata.finish());}
     if(frame_proof){
@@ -314,7 +331,7 @@ GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authenticati
         if(version_>=3){
             need((frame.codec==54&&V(frame.packed).substr(0,4)=="GHE4")||
                  (version_>=4&&frame.codec==55&&V(frame.packed).substr(0,4)=="GHE5")||
-                 (version_==5&&frame.codec==56&&V(frame.packed).substr(0,4)=="GHE6"),"GHXO explicit profile mismatch");
+                 (version_>=5&&frame.codec==56&&V(frame.packed).substr(0,4)=="GHE6"),"GHXO explicit profile mismatch");
             ExplicitIdView v(frame.packed,frame.raw_size);
             need(v.rows()==frame.count,"GHXO explicit ID count");
             v.verify(frame.checksum,[&](const ExplicitIdView::Record& r){visit({r.section,r.note});});
@@ -359,12 +376,28 @@ GhxoReader::GhxoReader(const std::filesystem::path& path,U budget,U authenticati
             if(version_==2)frames.update(V(reinterpret_cast<const char*>(d.data()),d.size()));
             if(authenticate_)verified_.push_back({first,found,d});
         }
-        while(bucket<entries_&&bucket*U(stride_)<end){
+        while(version_!=6&&bucket<entries_&&bucket*U(stride_)<end){
             need(bucket*U(stride_)>=first&&locator(bucket)==Pair(block,first),"GHO2 locator mismatch");++bucket;
         }
         first=end;
     }
-    auto hash=records.finish();need(first==notes()&&bucket==entries_&&hash==header.substr(64,32),"GHXO record digest");
+    auto hash=records.finish();need(first==notes(),"GHXO record count");
+    if(version_==6){
+        U next_bucket=0,start=0,end=0,next_block=0,current_block=0;
+        compact_index_->verify({notes(),U(reader_->blocks()),prefix_,actual_prefix_hash,hash},
+            [&](Pair& want){
+                if(next_bucket==entries_)return false;
+                const U ordinal=next_bucket*U(stride_);
+                while(ordinal>=end){
+                    need(next_block<reader_->blocks(),"GHO3 source locator overflow");
+                    start=end;
+                    auto f=reader_->read_frame(std::size_t(next_block),notes()-start,false);
+                    need(f.count&&f.count<=notes()-start,"GHO3 source count");
+                    end=start+f.count;current_block=next_block++;
+                }
+                want={current_block,start};++next_bucket;return true;
+            });
+    }else need(bucket==entries_&&hash==header.substr(64,32),"GHXO record digest");
     if(version_==2)frames_hash_=hex(frames.finish());
     record_hash_=hex(hash);stable();page_.clear();page_id_=~U(0);
     need(!authenticate_||verified_.size()==reader_->blocks(),"GHXO verified frame count");
@@ -404,6 +437,7 @@ GhxoReader::CompactGlobalAudit GhxoReader::verify_compact_global_index(const std
     };
     const U total=var(),blocks=var(),prefix=var(),data=var();
     const auto bindings=read(pos,64);pos+=64;
+    need(checked.version_<=5,"GHO3 sidecar requires a GHO2 source");
     const auto old=checked.bytes(checked.prefix_,96);
     need((256u<<(2*code))==checked.stride_&&total==checked.notes()&&blocks==checked.reader_->blocks()&&
          prefix==checked.prefix_&&bindings==old.substr(32,64),"GHO3 source binding");
@@ -437,7 +471,7 @@ GhxoReader::CompactGlobalAudit GhxoReader::verify_compact_global_index(const std
 GhxoReader::CompactGlobalAudit GhxoReader::write_compact_global_index(const std::filesystem::path& source,
         const std::filesystem::path& destination,U budget){
     absent(destination);Stage stage(destination);const auto candidate=stage.dir/"gho3";
-    GhxoReader checked(source,budget,0);const auto old=checked.bytes(checked.prefix_,96);
+    GhxoReader checked(source,budget,0);need(checked.version_<=5,"GHO3 sidecar requires a GHO2 source");const auto old=checked.bytes(checked.prefix_,96);
     const auto page_path=stage.dir/"pages",offset_path=stage.dir/"offsets";
     std::ofstream data(page_path,std::ios::binary),offsets(offset_path,std::ios::binary);
     need(bool(data)&&bool(offsets),"GHO3 spool open");
@@ -1328,7 +1362,7 @@ const GhxoReader::PhysicalAudit& GhxoReader::physical_audit() const{
 }
 const GhxoReader::PhysicalAudit& GhxoReader::verify_individual_notes(U expected_notes,V expected_record_sha256) const{
     const auto& a=physical_audit();
-    need(version_>=3&&version_<=5&&expected_notes==notes()&&expected_notes==a.explicit_ids&&
+    need(version_>=3&&version_<=6&&expected_notes==notes()&&expected_notes==a.explicit_ids&&
          expected_record_sha256.size()==64&&expected_record_sha256==record_hash_,"strict source identity");
     U counted=0,bits=0,blocks=0,notes_by_codec=0;
     for(unsigned w=1;w<a.width_counts.size();++w){
@@ -1337,7 +1371,7 @@ const GhxoReader::PhysicalAudit& GhxoReader::verify_individual_notes(U expected_
     for(unsigned tag=0;tag<a.codecs.size();++tag){
         const auto& c=a.codecs[tag];
         if(!c.blocks)continue;
-        need(tag>=54&&tag<=unsigned(51+version_),"strict note grammar");
+        need(tag>=54&&tag<=51+std::min(version_,5u),"strict note grammar");
         blocks=add(blocks,c.blocks);notes_by_codec=add(notes_by_codec,c.notes);
     }
     need(counted==expected_notes&&notes_by_codec==expected_notes&&bits==a.logical_id_bits&&
@@ -1380,7 +1414,7 @@ std::pair<std::uint32_t,S> GhxoReader::record_at(U i){
         if(version_>=3){
             need((frame.codec==54&&V(frame.packed).substr(0,4)=="GHE4")||
                  (version_>=4&&frame.codec==55&&V(frame.packed).substr(0,4)=="GHE5")||
-                 (version_==5&&frame.codec==56&&V(frame.packed).substr(0,4)=="GHE6"),"GHXO cold explicit profile");
+                 (version_>=5&&frame.codec==56&&V(frame.packed).substr(0,4)=="GHE6"),"GHXO cold explicit profile");
             auto view=std::make_unique<ExplicitIdView>(std::move(frame.packed),frame.raw_size);
             need(view->rows()==loc.count,"GHXO cold explicit count");
             // Retain full verification on every cold explicit block until

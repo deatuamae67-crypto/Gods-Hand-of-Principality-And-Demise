@@ -1,0 +1,37 @@
+# Consolidated integration: upstream 2.8.0 and strict GHX
+
+Single working branch for PRs #3, #4 and #5. This is a staged reconciliation, not a finished merge. Do not release or merge to main before validation and reconciliation.
+
+## Immutable inputs
+
+- Fork baseline: 00d885a55d9558d64ae3aaadc3593bbe249a110c
+- PR #3 (strict GHX, desktop portability, GHXO v6): 412d034b356201b6909b56c8423b413af40cfcc0
+- PR #4 (original God's Hand upstream 2.8.0): dc109b5f999dc3353d086c4db71682d5464bc9c0
+- PR #5 (upstream port, strict adapters and tests): 2408f9e510b114250c4846443003cdfad564c19d
+
+Keep both source branches and their commit histories. Neither PR #3 nor upstream ancestry is marked merged until their remaining changes are reconciled. The current tree starts from PR #5, imports the 16 non-overlapping PR #3 paths, and combines CMake changes. Encoder portability fix already matches.
+
+## Overlapping PR #3 changes requiring review
+
+For each path, compare the pinned baseline, PR #3, and PR #5 before adapting or explicitly documenting an equivalent implementation. The current staged tree retains the PR #5 version of these paths.
+
+- [ ] `src/count_charts.cpp` (PR3 blob `c2741b836beff4bc064040daf0c378418f09d516`, PR5 blob `4128e3a57685e7b1b3166c6d590ed354ea840924`)
+- [ ] `src/discord_rpc.cpp` (PR3 blob `a1f952819f8ea1bcf580b5756aa75ea5d3bb4bdd`, PR5 blob `f00114bbf0fef7589184235b7ff2b427f617d441`)
+- [ ] `src/discord_rpc.hpp` (PR3 blob `401da68d5e6fdb2231c7e844c432974f77cc8e7a`, PR5 blob `433417a367bb6f27c6e3768404a02601ffa83ac9`)
+- [ ] `src/sha256.cpp` (PR3 blob `4657c9faf3a96f39aca31a2c95a98d9429a0edce`, PR5 blob `18f9cd0c9459614c6fdb0efca976f991c080600e`)
+- [ ] `src/sha256.hpp` (PR3 blob `bb090cfe88445e358da19aad0d8c17bf123a386b`, PR5 blob `500a29ec30fe5df0e972160997e32b5bfc0f4f72`)
+- [ ] `src/state_editors.cpp` (PR3 blob `8c2edc14e725275637d1901b81a6accaa835f5ee`, PR5 blob `8708c20555d8524eacd278971eee0c592434f097`)
+- [ ] `src/state_sniff.cpp` (PR3 blob `73c41c76b5679ce9379f404becbfeaaf49780c75`, PR5 blob `7bcd810238d645ef812e62b416f6a4eb5c14a822`)
+- [ ] `tests/tests.cpp` (PR3 blob `c977372bb1b33da2dd95d785d2b3a46a6ee42cfe`, PR5 blob `2b69552a538fea73315e63551cdf79ce989db91f`)
+- [ ] `tests/update_tests.cpp` (PR3 blob `e2def2de17454796f16b2d0de7fb0f3497001218`, PR5 blob `0eb5d13375bc7e410b1bca7fa0f0572037a54381`)
+- [ ] `third_party/ghx/src/reader.cpp` (PR3 blob `35aaab7a71a8862845c44dfe4f7c742fe5302a43`, PR5 blob `5e8a3134301f8b0070a655cf453f01f32bd4684f`)
+
+## Outstanding work inherited from PR #5 / #4
+
+- [ ] Reconcile the remaining original 2.8.0 changes (especially editor, GHX codec/reader and portable shims), checking against the actual upstream tree.
+- [ ] Reconcile GHX export entry points and tests with PR #3 transaction and progress controls.
+- [ ] Validate all scanner and engine tests; latest PR #5 fixes are not yet proven.
+- [ ] Validate native GHX-enabled Linux, Windows and macOS builds and GHXO v6 cross-reader gate.
+- [ ] Native GHXS v10 playback and raw individual THR/FNC1 import remain unfinished.
+- [ ] Record parent ancestry when the respective input is completely reconciled.
+- [ ] Full CI before merge to fork main. Original repository must remain unchanged.

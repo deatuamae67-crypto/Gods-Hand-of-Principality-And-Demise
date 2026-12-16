@@ -3,9 +3,10 @@
 #include "ghx/compact_entropy_index_research.hpp"
 #include "ghx/indexed_entropy_research.hpp"
 #include "ghx/explicit_id_research.hpp"
+#include "ghx/compact_global_ordinal.hpp"
 #include <utility>
 namespace ghx::research {
-// Research-only GHXO v1–v5 reader. Immutable local file required.
+// Research-only GHXO v1–v6 reader. Immutable local file required.
 // Full verification on construction; one bounded index page and note block cached.
 class GhxoReader {
     using U=std::uint64_t;
@@ -26,6 +27,7 @@ private:
     PhysicalAudit audit_;
     std::filesystem::path path_;
     std::unique_ptr<Reader> reader_;
+    std::unique_ptr<CompactGlobalOrdinal> compact_index_;
     unsigned version_=0,stride_=0;
     U physical_=0,prefix_=0,index_=0,entries_=0,pages_=0,directory_=0;
     std::filesystem::file_time_type mtime_;

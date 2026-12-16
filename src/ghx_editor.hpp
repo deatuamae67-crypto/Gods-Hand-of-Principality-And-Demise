@@ -1,7 +1,9 @@
 #pragma once
 #include "ghx_pages.hpp"
 #include "ghx/writer.hpp"
+#include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 namespace gh {
@@ -32,6 +34,23 @@ struct GhxEditReport {
     uint64_t reusedBlocks=0,reusedRecords=0;
     unsigned revision=0; // 0 for JSON; reuse counters refer to baseline pass
 };
+// Shared by the GUI thread and the single saving worker. The byte reserve
+// is configured before starting and never changed while the worker runs.
+enum class GhxSavePhase { preparing, writing, verifying, training, publishing, complete };
+struct GhxSaveControl {
+    std::atomic<bool> cancel{false};
+    std::atomic<GhxSavePhase> phase{GhxSavePhase::preparing};
+    std::atomic<uint64_t> done{0}, total{0};
+    uintmax_t minFreeBytes=1u<<20;
+};
+// Export exact Psych JSON records to a fresh, independently verified GHX.
+// The generated-JSON variant is for UI exporters that have already checked
+// that the chart has one physical record per note, without expanding counts.
+uint64_t exportExplicitGhx(const std::filesystem::path& source,const std::filesystem::path& destination,
+                           std::optional<uint64_t> expected={});
+using GhxJsonGenerator=std::function<void(const std::filesystem::path&)>;
+uint64_t exportGeneratedGhx(const std::filesystem::path& destination,uint64_t expected,
+                            const GhxJsonGenerator& generate);
 // Thread-confined transactional editor. Source must stay immutable.
 // Original addresses remain stable; inserted addresses use {SIZE_MAX,id}.
 // IDs are monotonic within the editor session, never reused after deletion,
@@ -94,10 +113,10 @@ public:
     // Fresh destination only. Stream, verify, then publish by no-overwrite link.
     // Optional reuse preserves compressed bytes of unmodified source blocks,
     // rather than applying the requested compression profile to those blocks.
-    GhxEditReport save(const std::filesystem::path&,ghx::WriterOptions={},bool reuseUnchanged=false,bool trainModels=false,bool forceModels=false);
-    GhxEditReport exportJson(const std::filesystem::path&);
+    GhxEditReport save(const std::filesystem::path&,ghx::WriterOptions={},bool reuseUnchanged=false,bool trainModels=false,bool forceModels=false,GhxSaveControl* control=nullptr);
+    GhxEditReport exportJson(const std::filesystem::path&,GhxSaveControl* control=nullptr);
 private:
-    GhxEditReport exportPagedJson(const std::filesystem::path&);
+    GhxEditReport exportPagedJson(const std::filesystem::path&,GhxSaveControl*);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

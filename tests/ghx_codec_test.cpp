@@ -26,7 +26,7 @@ int main(){
         }
         check(bounds.finish()==temporal_bounds(framed),"incremental bounds differ");
         compare_temporal_bounds(bounds.finish(),{"-12.5","1.000000000000000000000001","1.000000000000000000000003"});
-        for(const auto& n:std::vector<std::string>{"[0,0]","[0,0.0,0]","[0,0e0,0]","[true,0,0]","[0,0,null]","[01,0,0]","[0,0,0,]","[0,0,0] trailing","[0,0,0,{\"x\":1,\"x\":2}]","[0,0,0,\"\\uD800\"]",std::string("[0,0,0]\0x",10)}){
+        for(const auto& n:std::vector<std::string>{"[0,0]","[0,0.0,0]","[0,0e0,0]","[true,0,0]","[0,0,null]","[01,0,0]","[0,0,0,]","[0,0,0.]","[0,0,1e+]","[0,0,-]","[+1,0,0]","[0,-01,0]","[0,0,0] trailing","[0,0,0,{\"x\":1,\"x\":2}]","[0,0,0,\"\\uD800\"]",std::string("[0,0,0]\0x",10)}){
             bool rejected=false;try{validate_note_json(n);}catch(const std::runtime_error&){rejected=true;}
             check(rejected,"invalid note accepted by fast path");
         }
@@ -53,6 +53,9 @@ int main(){
             if(i<2)note="[0,3,0,\"same\"]";
             if(i==2)note="[-0.000,2,1E-20]";
             if(i==3)note="[1.234567890123456789,3,100000000000000000000000]";
+            if(i==4)note="[-0.000000000001,4,0.000000000001]";
+            if(i==5)note="[-999999999999999999,5,1000000000000000000]";
+            if(i==6)note="[0.0010,6,12.3400]";
             le(raw,i/250);le(raw,static_cast<uint32_t>(note.size()));raw+=note;
         }
         for(unsigned codec=0;codec<27;++codec){
