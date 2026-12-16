@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // Loading chart files of any size. Small charts go through the JSON DOM.
@@ -9,6 +9,7 @@
 // the same lane within 1 ms are merged while streaming, as finalize() would,
 // so memory stays proportional to the playable notes.
 #include <algorithm>
+#include <atomic>
 #if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
 #include <emmintrin.h>
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -17,6 +18,7 @@
 #elif defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #endif
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -41,6 +43,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "ghx_chart.hpp"
 
 namespace gh {
 
@@ -182,6 +185,83 @@ private:
 
 const double kPow10[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
                          1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+
+// JSON string escapes: \n \t \r \b \f as their control characters, any
+// other one (\" \\ \/) as the character itself; \uXXXX through putUtf8.
+char jsonEscaped(char e) {
+    switch (e) {
+        case 'n': return '\n';
+        case 't': return '\t';
+        case 'r': return '\r';
+        case 'b': return '\b';
+        case 'f': return '\f';
+        default: return e;
+    }
+}
+int hexDigit(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+// A code point as UTF-8 (a lone surrogate: U+FFFD).
+void putUtf8(std::string& s, uint32_t cp) {
+    if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;
+    if (cp < 0x80) {
+        s += char(cp);
+    } else if (cp < 0x800) {
+        s += char(0xC0 | (cp >> 6));
+        s += char(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        s += char(0xE0 | (cp >> 12));
+        s += char(0x80 | ((cp >> 6) & 0x3F));
+        s += char(0x80 | (cp & 0x3F));
+    } else {
+        s += char(0xF0 | (cp >> 18));
+        s += char(0x80 | ((cp >> 12) & 0x3F));
+        s += char(0x80 | ((cp >> 6) & 0x3F));
+        s += char(0x80 | (cp & 0x3F));
+    }
+}
+
+// A number of a note array, as fastNumber reads one (the same digits, the
+// same rounding): the JSON reader's plain notes and the .ghx reader's.
+bool noteNumAt(const char*& p, const char* e, double& v) {
+    bool neg = false;
+    if (p < e && *p == '-') { neg = true; ++p; }
+    uint64_t mant = 0;
+    int digits = 0, exp10 = 0;
+    bool any = false;
+    while (p < e && *p >= '0' && *p <= '9') {
+        if (digits < 19) { mant = mant * 10 + uint64_t(*p - '0'); ++digits; } else ++exp10;
+        any = true;
+        ++p;
+    }
+    if (p < e && *p == '.') {
+        ++p;
+        while (p < e && *p >= '0' && *p <= '9') {
+            if (digits < 19) { mant = mant * 10 + uint64_t(*p - '0'); ++digits; --exp10; }
+            any = true;
+            ++p;
+        }
+    }
+    if (!any) return false;
+    if (p < e && (*p == 'e' || *p == 'E')) {
+        ++p;
+        bool eneg = false;
+        if (p < e && (*p == '-' || *p == '+')) { eneg = *p == '-'; ++p; }
+        int x = 0;
+        bool anyE = false;
+        while (p < e && *p >= '0' && *p <= '9') { x = std::min(x * 10 + (*p - '0'), 1000); ++p; anyE = true; }
+        if (!anyE) return false;
+        exp10 += eneg ? -x : x;
+    }
+    double d = double(mant);
+    if (exp10 > 0) d *= exp10 <= 22 ? kPow10[exp10] : std::pow(10.0, exp10);
+    else if (exp10 < 0) d /= -exp10 <= 22 ? kPow10[-exp10] : std::pow(10.0, -exp10);
+    v = neg ? -d : d;
+    return true;
+}
 
 // ---- finding JSON's structural bytes, 16 at a time (SSE2 / NEON) ----
 
@@ -356,6 +436,17 @@ private:
     }
 
     // Copies a string token (with its quotes) to out; also returns its text.
+    bool hex4(std::string& out, uint32_t& cp) {
+        for (int i = 0; i < 4; ++i) {
+            const int c = r_.get();
+            const int v = hexDigit(c);
+            if (v < 0) return false;
+            out += char(c);
+            cp = cp << 4 | uint32_t(v);
+        }
+        return true;
+    }
+
     bool string(std::string& out, std::string* text) {
         if (r_.get() != '"') return fail("expected a string");
         out += '"';
@@ -368,7 +459,21 @@ private:
                 const int e = r_.get();
                 if (e == -1) return fail("unterminated string");
                 out += char(e);
-                if (text) text->push_back(e == 'n' ? '\n' : e == 't' ? '\t' : char(e));
+                if (e == 'u') {  // \uXXXX (a surrogate pair: two of them), as UTF-8
+                    uint32_t cp = 0;
+                    if (!hex4(out, cp)) return fail("bad \\u escape");
+                    if (cp >= 0xD800 && cp < 0xDC00 && r_.peek() == '\\') {
+                        out += char(r_.get());
+                        if (r_.get() != 'u') return fail("bad \\u escape");
+                        out += 'u';
+                        uint32_t lo = 0;
+                        if (!hex4(out, lo)) return fail("bad \\u escape");
+                        cp = lo >= 0xDC00 && lo < 0xE000 ? 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00) : 0xFFFD;
+                    }
+                    if (text) putUtf8(*text, cp);
+                    continue;
+                }
+                if (text) text->push_back(jsonEscaped(char(e)));
                 continue;
             }
             if (text) text->push_back(char(c));
@@ -445,43 +550,6 @@ private:
 
     static bool isWs(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
 
-    static bool numAt(const char*& p, const char* e, double& v) {
-        bool neg = false;
-        if (p < e && *p == '-') { neg = true; ++p; }
-        uint64_t mant = 0;
-        int digits = 0, exp10 = 0;
-        bool any = false;
-        while (p < e && *p >= '0' && *p <= '9') {
-            if (digits < 19) { mant = mant * 10 + uint64_t(*p - '0'); ++digits; } else ++exp10;
-            any = true;
-            ++p;
-        }
-        if (p < e && *p == '.') {
-            ++p;
-            while (p < e && *p >= '0' && *p <= '9') {
-                if (digits < 19) { mant = mant * 10 + uint64_t(*p - '0'); ++digits; --exp10; }
-                any = true;
-                ++p;
-            }
-        }
-        if (!any) return false;
-        if (p < e && (*p == 'e' || *p == 'E')) {
-            ++p;
-            bool eneg = false;
-            if (p < e && (*p == '-' || *p == '+')) { eneg = *p == '-'; ++p; }
-            int x = 0;
-            bool anyE = false;
-            while (p < e && *p >= '0' && *p <= '9') { x = std::min(x * 10 + (*p - '0'), 1000); ++p; anyE = true; }
-            if (!anyE) return false;
-            exp10 += eneg ? -x : x;
-        }
-        double d = double(mant);
-        if (exp10 > 0) d *= exp10 <= 22 ? kPow10[exp10] : std::pow(10.0, exp10);
-        else if (exp10 < 0) d /= -exp10 <= 22 ? kPow10[-exp10] : std::pow(10.0, -exp10);
-        v = neg ? -d : d;
-        return true;
-    }
-
     // Plain [t, d] / [t, d, l] notes straight from the buffer. Returns false
     // (consuming nothing) for anything else.
     bool fastNote(std::vector<double>& lastT) {
@@ -494,7 +562,7 @@ private:
         int n = 0;
         for (;;) {
             while (p < e && isWs(*p)) ++p;
-            if (n == 3 || !numAt(p, e, v[n])) return false;
+            if (n == 3 || !noteNumAt(p, e, v[n])) return false;
             ++n;
             while (p < e && isWs(*p)) ++p;
             if (p >= e) return false;
@@ -1012,13 +1080,14 @@ std::string StreamedNotesBuilder::beginArray() {
 
 // The reader's addStreamed, step for step (a note the reader would not take
 // as a note, with a noteData outside 0..2047, is left out).
-void StreamedNotesBuilder::add(double time, int noteData, double length, const std::string& type) {
+void StreamedNotesBuilder::add(double time, int noteData, double length, const std::string& type, bool alt) {
     if (!std::isfinite(time) || noteData < 0 || noteData >= kNoteDataValues || out_.rangeStart.empty()) return;
     StreamedNote n;
     n.time = time;
     n.length = std::isfinite(length) && length > 0 ? float(length) : 0.0f;
     const int data = noteData;
     if (!type.empty()) n.setTypeIdx(out_.typeIndex(type));
+    if (alt) n.type |= StreamedNote::kAltBit;
     n.setNoteData(data);
     out_.maxData = std::max(out_.maxData, data);
     ++out_.dataCount[size_t(data)];
@@ -1067,6 +1136,167 @@ void StreamedNotesBuilder::addCount(double time, int noteData, double length, co
 
 void StreamedNotesBuilder::finish() { out_.rangeStart.push_back(uint32_t(out_.notes.size())); }
 
+namespace {
+bool isJsonWs(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
+// Past one JSON value (any nesting; strings may hold brackets). False: cut short.
+bool skipJsonValue(const char*& p, const char* e) {
+    int depth = 0;
+    do {
+        if (p >= e) return false;
+        const char c = *p;
+        if (c == '"') {
+            for (++p; p < e && *p != '"'; ++p)
+                if (*p == '\\') ++p;
+            if (p >= e) return false;
+            ++p;
+        } else if (c == '[' || c == '{') {
+            ++depth;
+            ++p;
+        } else if (c == ']' || c == '}') {
+            if (--depth < 0) return false;
+            ++p;
+        } else {
+            ++p;
+            if (depth == 0)
+                while (p < e && !isJsonWs(*p) && *p != ',' && *p != ']' && *p != '}') ++p;
+        }
+        if (depth > 0)
+            while (p < e && (isJsonWs(*p) || *p == ',' || *p == ':')) ++p;
+    } while (depth > 0);
+    return true;
+}
+}  // namespace
+
+bool readNoteNumber(const char*& p, const char* e, double& v) { return noteNumAt(p, e, v); }
+
+namespace {
+// One element of a sectionNotes array, judged as reading a chart's JSON
+// judges it (noteElement's rules, on text in memory).
+enum class Element { NotJson, Nothing, Kept, Note };
+struct ElementNote {
+    double nums[3] = {0, -1, 0};
+    std::string type;
+    bool alt = false;
+    std::string_view text;  // the element without the spaces around it (what is kept)
+};
+Element parseElement(std::string_view json, ElementNote& out) {
+    const char* p = json.data();
+    const char* e = p + json.size();
+    while (p < e && isJsonWs(*p)) ++p;
+    while (e > p && isJsonWs(e[-1])) --e;
+    if (p >= e) return Element::NotJson;
+    out.text = std::string_view(p, size_t(e - p));
+    if (*p != '[') return Element::Kept;
+    const char* q = p + 1;
+    while (q < e && isJsonWs(*q)) ++q;
+    if (q < e && *q == ']') return Element::Nothing;  // [] is no note and nothing to keep
+    double* nums = out.nums;
+    int count = 0;
+    bool plain = true, alt = false;
+    std::string type;
+    for (;;) {
+        while (q < e && isJsonWs(*q)) ++q;
+        if (q >= e) return Element::NotJson;
+        const char c = *q;
+        if (c == '"') {
+            std::string text;
+            for (++q;; ++q) {
+                if (q >= e) return Element::NotJson;
+                if (*q == '"') { ++q; break; }
+                if (*q != '\\') { text += *q; continue; }
+                if (++q >= e) return Element::NotJson;
+                if (*q != 'u') { text += jsonEscaped(*q); continue; }
+                auto hex4 = [&](uint32_t& cp) {
+                    if (e - q < 5) return false;
+                    for (int i = 1; i <= 4; ++i) {
+                        const int v = hexDigit(q[i]);
+                        if (v < 0) return false;
+                        cp = cp << 4 | uint32_t(v);
+                    }
+                    q += 4;
+                    return true;
+                };
+                uint32_t cp = 0;
+                if (!hex4(cp)) return Element::NotJson;
+                if (cp >= 0xD800 && cp < 0xDC00 && e - q > 2 && q[1] == '\\' && q[2] == 'u') {
+                    q += 2;
+                    uint32_t lo = 0;
+                    if (!hex4(lo)) return Element::NotJson;
+                    cp = lo >= 0xDC00 && lo < 0xE000 ? 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00) : 0xFFFD;
+                }
+                putUtf8(text, cp);
+            }
+            if (count == 3) type = std::move(text);
+            else if (count < 3) plain = false;
+        } else if (c == '[' || c == '{') {
+            if (!skipJsonValue(q, e)) return Element::NotJson;
+            plain = false;
+        } else if (c == 't' || c == 'f' || c == 'n') {
+            const char* w = q;
+            while (q < e && ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z'))) ++q;
+            const std::string_view word(w, size_t(q - w));
+            if (count == 3 && word == "true") alt = true;
+            if (count < 3 && count != 2) plain = false;
+        } else {
+            double v = 0;
+            if (!noteNumAt(q, e, v)) return Element::NotJson;
+            if (count < 3) nums[count] = v;
+        }
+        ++count;
+        while (q < e && isJsonWs(*q)) ++q;
+        if (q >= e) return Element::NotJson;
+        const char sep = *q++;
+        if (sep == ']') break;
+        if (sep != ',') return Element::NotJson;
+        while (q < e && isJsonWs(*q)) ++q;
+        if (q < e && *q == ']') { ++q; break; }  // trailing comma
+    }
+    while (q < e && isJsonWs(*q)) ++q;
+    if (q != e) return Element::NotJson;
+    if (!plain || count < 2 || !std::isfinite(nums[0]) || !(nums[1] >= 0) || nums[1] >= kNoteDataValues) return Element::Kept;
+    out.type = std::move(type);
+    out.alt = alt;
+    return Element::Note;
+}
+}  // namespace
+
+bool StreamedNotesBuilder::addElement(std::string_view json, std::string& kept) {
+    ElementNote n;
+    switch (parseElement(json, n)) {
+        case Element::NotJson: return false;
+        case Element::Nothing: return true;
+        case Element::Kept:
+            if (!kept.empty()) kept += ',';
+            kept.append(n.text);
+            return true;
+        case Element::Note: break;
+    }
+    add(n.nums[0], int(n.nums[1]), n.nums[2], n.type, n.alt);
+    return true;
+}
+
+bool StreamedNotesBuilder::addElements(std::string_view json, uint64_t copies, std::string& kept) {
+    if (copies == 0) return true;
+    ElementNote n;
+    switch (parseElement(json, n)) {
+        case Element::NotJson: return false;
+        case Element::Nothing: return true;
+        case Element::Kept:
+            // (Anything but a note is kept in the chart's JSON, each copy:
+            // never more of them than a chart's JSON could hold.)
+            if (copies > (256u << 20) / (n.text.size() + 1) || kept.size() + copies * (n.text.size() + 1) > (256u << 20)) return false;
+            for (uint64_t i = 0; i < copies; ++i) {
+                if (!kept.empty()) kept += ',';
+                kept.append(n.text);
+            }
+            return true;
+        case Element::Note: break;
+    }
+    addCount(n.nums[0], int(n.nums[1]), n.nums[2], n.type, Count(copies), n.alt);
+    return true;
+}
+
+
 const Count* StreamedNotes::bigAt(size_t i) const {
     const auto it = std::lower_bound(big.begin(), big.end(), uint64_t(i),
                                      [](const std::pair<uint64_t, uint32_t>& b, uint64_t k) { return b.first < k; });
@@ -1082,7 +1312,7 @@ Count StreamedNotes::countAt(size_t i) const {
 
 const char* const kCompressedSpamRefused =
     "this chart has compressed spam (notes worth more than one note: iutk's .bin, .raid, or a count file of God's Hand "
-    "before 2.5.0); God's Hand's formats and .thr keep notes listed one by one, never a note worth more: keep it as iutk .bin";
+    "before 2.5.0); .thr keeps notes listed one by one, never a note worth more: keep it as iutk .bin";
 
 uint16_t StreamedNotes::typeIndex(const std::string& name) {
     for (size_t i = 0; i < types.size(); ++i)
@@ -1137,11 +1367,15 @@ namespace fs = std::filesystem;
 std::mutex g_cacheMtx;
 std::string g_cacheDir;
 constexpr uint32_t kCacheMagic = 0x43434847u;  // "GHCC"
-constexpr uint32_t kCacheVersion = 3;  // 3: noteData up to 2047 (1024 keys), 2048 counts
+constexpr uint32_t kCacheVersion = 5;  // 3: noteData up to 2047 (1024 keys), 2048 counts; 4: \\u in note types;
+                                       // 5: the notes counting more than a stack byte (a .ghx past a billion, issue #124)
 constexpr uint64_t kCacheLimit = 4ull << 30;
 
+// Flags of a cached chart (CacheHeader::flags): a .ghx made by AutoChart.
+constexpr uint32_t kCacheAutoChart = 1;
+
 struct CacheHeader {
-    uint32_t magic = kCacheMagic, version = kCacheVersion, noteSize = uint32_t(sizeof(StreamedNote)), reserved = 0;
+    uint32_t magic = kCacheMagic, version = kCacheVersion, noteSize = uint32_t(sizeof(StreamedNote)), flags = 0;
     uint64_t sourceSize = 0;
     int64_t sourceTime = 0;
 };
@@ -1182,7 +1416,8 @@ bool getAll(FILE* f, T* p, uint64_t n, uint64_t& left) {
     return n == 0 || std::fread(p, sizeof(T), size_t(n), f) == size_t(n);
 }
 
-bool readCache(const std::string& file, uint64_t size, int64_t time, std::string& skeleton, StreamedNotes& sn) {
+bool readCache(const std::string& file, uint64_t size, int64_t time, std::string& skeleton, StreamedNotes& sn,
+               uint32_t* flags = nullptr) {
     std::error_code ec;
     uint64_t left = fs::file_size(u8(file), ec);
     if (ec) return false;
@@ -1217,11 +1452,31 @@ bool readCache(const std::string& file, uint64_t size, int64_t time, std::string
     if (ok) ok = getAll(f, &maxData, 1, left) && getAll(f, sn.dataCount.data(), sn.dataCount.size(), left) &&
                  getAll(f, &sn.rawCount, 1, left);
     sn.maxData = maxData;
+    // The notes counting more than a stack byte: (note, count) pairs, then
+    // the counts (each different one once), as varints.
+    if (ok && (ok = getAll(f, &n, 1, left) && n <= left / 12)) {
+        sn.big.resize(size_t(n));
+        for (auto& [note, value] : sn.big)
+            if (!(ok = getAll(f, &note, 1, left) && getAll(f, &value, 1, left))) break;
+    }
+    if (ok && (ok = getAll(f, &n, 1, left) && n <= left)) {
+        std::string bytes(size_t(n), '\0');
+        ok = getAll(f, bytes.data(), n, left);
+        const auto* p = reinterpret_cast<const unsigned char*>(bytes.data());
+        const auto* e = p + bytes.size();
+        while (ok && p < e) {
+            Count c;
+            ok = Count::readVarint(p, e, c) == Count::Read::Ok;
+            if (ok) sn.bigValues.intern(c);
+        }
+        for (const auto& b : sn.big) ok = ok && b.first < sn.notes.size() && b.second < sn.bigValues.size();
+    }
     std::fclose(f);
     if (!ok) {
         skeleton.clear();
         sn = StreamedNotes();
     }
+    if (ok && flags) *flags = h.flags;
     return ok;
 }
 
@@ -1246,7 +1501,7 @@ void trimCache(const std::string& dir, const fs::path& keep) {
 }
 
 void writeCache(const std::string& dir, const std::string& file, uint64_t size, int64_t time, const std::string& skeleton,
-                const StreamedNotes& sn) {
+                const StreamedNotes& sn, uint32_t flags = 0) {
     std::error_code ec;
     fs::create_directories(u8(dir), ec);
     // A name of its own while it is written: another load never reads half a file.
@@ -1256,6 +1511,7 @@ void writeCache(const std::string& dir, const std::string& file, uint64_t size, 
     CacheHeader h;
     h.sourceSize = size;
     h.sourceTime = time;
+    h.flags = flags;
     const uint64_t counts[4] = {skeleton.size(), sn.notes.size(), sn.rangeStart.size(), sn.types.size()};
     bool ok = putAll(f, &h, 1) && putAll(f, &counts[0], 1) && putAll(f, skeleton.data(), counts[0]) && putAll(f, &counts[1], 1) &&
               putAll(f, sn.notes.data(), counts[1]) && putAll(f, &counts[2], 1) && putAll(f, sn.rangeStart.data(), counts[2]) &&
@@ -1266,6 +1522,13 @@ void writeCache(const std::string& dir, const std::string& file, uint64_t size, 
     }
     const int32_t maxData = sn.maxData;
     ok = ok && putAll(f, &maxData, 1) && putAll(f, sn.dataCount.data(), sn.dataCount.size()) && putAll(f, &sn.rawCount, 1);
+    const uint64_t bigs = sn.big.size();
+    ok = ok && putAll(f, &bigs, 1);
+    for (const auto& [note, value] : sn.big) ok = ok && putAll(f, &note, 1) && putAll(f, &value, 1);
+    std::string values;
+    for (const Count& c : sn.bigValues.values()) c.appendVarint(values);
+    const uint64_t valueBytes = values.size();
+    ok = ok && putAll(f, &valueBytes, 1) && putAll(f, values.data(), valueBytes);
     ok = (std::fclose(f) == 0) && ok;
     if (ok) fs::rename(u8(tmp), u8(file), ec);
     if (!ok || ec) {
@@ -1275,7 +1538,23 @@ void writeCache(const std::string& dir, const std::string& file, uint64_t size, 
     trimCache(dir, u8(file));
 }
 
+// A .ghx worth keeping in the cache (issue #120): one whose records stack
+// into far fewer notes (spam; past a billion, each run one note counting all
+// of it, issue #124), read again from the cache many times faster than from
+// the .ghx - not one of notes listed apart, whose cache would be far bigger
+// than the time it saves.
+std::atomic<double> g_ghxCacheSeconds{0.1};
+
+bool ghxWorthCaching(const StreamedNotes& sn, const std::string& skeleton, double seconds) {
+    if (sn.compressedSpam || seconds < g_ghxCacheSeconds.load()) return false;
+    double bytes = double(sn.notes.size()) * double(sizeof(StreamedNote)) + double(skeleton.size()) + double(sn.big.size()) * 12;
+    for (const Count& c : sn.bigValues.values()) bytes += double(c.words()) * 8;
+    return bytes <= std::min(1024.0 * 1024 * 1024, seconds * 64.0 * 1024 * 1024);
+}
+
 }  // namespace
+
+void setGhxCacheThreshold(double seconds) { g_ghxCacheSeconds = seconds; }
 
 void setChartCacheDir(const std::string& dir) {
     std::lock_guard<std::mutex> lk(g_cacheMtx);
@@ -1287,6 +1566,22 @@ std::string chartCacheDir() {
     std::lock_guard<std::mutex> lk(g_cacheMtx);
     return g_cacheDir;
 }
+
+namespace {
+
+// An old chart of the game's (.ghc, .ghb, .ghn, .ghac) plays as it is, its
+// counts and holds as 2.7.0 played them (issue #118). Counting more notes
+// than any .ghx can list - 2^64 or more - each of its notes stands for more
+// than itself: compressed spam (WR mode and Note multipliers OFF count each
+// once, as GHX would have it). Anything less plays as the .ghx listing every
+// one of its notes would (past a billion too, issue #124): every note counted.
+bool pastGhx(Chart& c) {
+    const Count total = c.playerNotes + c.opponentNotes;
+    if (!total.fits64() && total > Count(uint64_t(c.notes.size()))) c.compressedSpam = true;
+    return true;
+}
+
+}  // namespace
 
 bool loadChartFile(const std::string& path, const std::string& difficulty, Chart& out, std::string& err,
                    std::string_view vsliceMetadata, size_t streamThreshold, bool extraKeys) {
@@ -1304,17 +1599,42 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
         out.difficulty = difficulty;
         return true;
     }
-    if (isBinaryChart(path)) {  // God's Hand's own binary chart (.ghc)
+    if (isGhxChart(path)) {  // the game's own chart (.ghx, issue #114)
+        std::string skeleton;
+        StreamedNotes sn;
+        bool autoChart = false;
+        // Its notes as read before (issue #120): a .ghx of spam - a great
+        // many records that stack into few notes - loads as fast as a .ghc.
+        const std::string dir = chartCacheDir();
+        uint64_t srcSize = 0;
+        int64_t srcTime = 0;
+        const bool cacheable = !dir.empty() && sourceStamp(path, srcSize, srcTime);
+        const std::string cached = cacheable ? cacheFileFor(dir, path) : std::string();
+        uint32_t flags = 0;
+        if (cacheable && readCache(cached, srcSize, srcTime, skeleton, sn, &flags)) {
+            autoChart = (flags & kCacheAutoChart) != 0;
+        } else {
+            const auto t0 = std::chrono::steady_clock::now();
+            if (!readGhxChart(path, skeleton, sn, err, &autoChart)) return false;
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (cacheable && ghxWorthCaching(sn, skeleton, secs))
+                writeCache(dir, cached, srcSize, srcTime, skeleton, sn, autoChart ? kCacheAutoChart : 0);
+        }
+        if (!parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys)) return false;
+        out.autoCharted = autoChart;
+        return true;
+    }
+    if (isBinaryChart(path)) {  // God's Hand's old binary chart (.ghc)
         std::string skeleton;
         StreamedNotes sn;
         if (!readBinaryChart(path, skeleton, sn, err)) return false;
-        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys) && pastGhx(out);
     }
-    if (isBigitChart(path)) {  // its bigit chart (.ghb): the notes as one big number
+    if (isBigitChart(path)) {  // its old bigit chart (.ghb): the notes as one big number
         std::string skeleton;
         StreamedNotes sn;
         if (!readBigitChart(path, skeleton, sn, err)) return false;
-        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys) && pastGhx(out);
     }
     if (isCountChart(path)) {  // a chart of counts: the iutk engine's, R-Slice's, God's Hand's
         if (!loadCountChart(path, out, err)) return false;
@@ -1327,7 +1647,7 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
             out.sideKeys[0] = out.sideKeys[1] = 0;
             out.finalize(out.tempo.empty() ? 120 : out.tempo.front().bpm);
         }
-        return true;
+        return countChartKind(path) != CountChartKind::Ghn || pastGhx(out);  // an old .ghn or .ghac
     }
     const uint64_t size = fileSize(path);
     if (size == 0 && !fileExistsAt(path)) { err = "cannot read " + path; return false; }
@@ -1396,8 +1716,11 @@ ChartPeek peekChart(const std::string& path) {
     if (isCountChart(path)) return pk;  // counts only: no song fields
     constexpr size_t kWin = 96 * 1024;
     std::string head, tail;
-    if (isBinaryChart(path) || isBigitChart(path)) {  // its JSON part holds the song's fields
-        if (!(isBinaryChart(path) ? readBinarySkeleton(path, head) : readBigitSkeleton(path, head))) return pk;
+    const bool ghx = isGhxChart(path);
+    if (ghx || isBinaryChart(path) || isBigitChart(path)) {  // its JSON part holds the song's fields
+        if (!(ghx ? readGhxChartJson(path, head) : isBinaryChart(path) ? readBinarySkeleton(path, head)
+                                                                         : readBigitSkeleton(path, head)))
+            return pk;
         if (head.size() > 2 * kWin) {
             tail = head.substr(head.size() - kWin);
             head.resize(kWin);
