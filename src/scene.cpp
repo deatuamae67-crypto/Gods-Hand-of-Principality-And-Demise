@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 #include "common.hpp"
 
@@ -863,13 +865,80 @@ Cam Scene::camFromName(std::string_view n) {
     return Cam::Game;
 }
 
+namespace {
+// A script camera's index by its own name or the name a script keeps it
+// under (setVar), or -1.
+int scriptCamIndex(const Scene& sc, std::string_view name) {
+    std::string_view own = name;
+    if (auto it = sc.camVars.find(name); it != sc.camVars.end()) own = it->second;
+    if (own.rfind("__flxcam", 0) != 0) return -1;
+    const std::string_view num = own.substr(8);
+    if (num.empty() || num.size() > 4 || num.find_first_not_of("0123456789") != std::string_view::npos) return -1;
+    const size_t i = size_t(std::atoi(std::string(num).c_str()));
+    return i < sc.scriptCams.size() ? int(i) : -1;
+}
+}  // namespace
+
 Camera* Scene::camera(std::string_view name) {
     const std::string l = toLower(name);
     if (l == "camgame" || l == "game" || l == "flxg.camera" || l == "camera") return &camGame;
     if (l == "camhud" || l == "hud") return &camHud;
     if (l == "camother" || l == "other") return &camOther;
+    if (const int i = scriptCamIndex(*this, name); i >= 0) return &scriptCams[size_t(i)].cam;
     return nullptr;
 }
+
+Cam Scene::camByName(std::string_view name) const {
+    const std::string l = toLower(name);
+    if (l == "camhud" || l == "hud") return Cam::Hud;
+    if (l == "camother" || l == "other") return Cam::Other;
+    if (l == "camgame" || l == "game") return Cam::Game;
+    if (const int i = scriptCamIndex(*this, name); i >= 0) return Cam(kScriptCam0 + i);
+    return Cam::Game;
+}
+
+Camera& Scene::cam(Cam c) {
+    return const_cast<Camera&>(std::as_const(*this).cam(c));
+}
+
+const Camera& Scene::cam(Cam c) const {
+    switch (c) {
+        case Cam::Game: return camGame;
+        case Cam::Hud: return camHud;
+        case Cam::Other: return camOther;
+    }
+    const size_t i = size_t(c) - size_t(kScriptCam0);
+    return i < scriptCams.size() ? scriptCams[i].cam : camOther;
+}
+
+std::string Scene::camName(Cam c) const {
+    switch (c) {
+        case Cam::Game: return "camGame";
+        case Cam::Hud: return "camHUD";
+        case Cam::Other: return "camOther";
+    }
+    const size_t i = size_t(c) - size_t(kScriptCam0);
+    return i < scriptCams.size() ? scriptCams[i].name : "camOther";
+}
+
+Cam Scene::newCamera(float x, float y, float zoom) {
+    if (scriptCams.size() >= kMaxScriptCams) return Cam::Other;  // more than any song makes: the top one
+    ScriptCamera c;
+    c.name = "__flxcam" + std::to_string(scriptCams.size());
+    c.cam.x = x;
+    c.cam.y = y;
+    c.cam.zoom = zoom > 0 ? zoom : 1;  // FlxCamera's zoom 0 is its default zoom, 1
+    scriptCams.push_back(std::move(c));
+    return Cam(kScriptCam0 + int(scriptCams.size()) - 1);
+}
+
+void Scene::listCamera(Cam c, int pos) {
+    unlistCamera(c);  // a camera added again moves (Flixel moves its display object)
+    const size_t at = pos < 0 ? camList.size() : std::min(size_t(pos), camList.size());
+    camList.insert(camList.begin() + std::ptrdiff_t(at), c);
+}
+
+void Scene::unlistCamera(Cam c) { camList.erase(std::remove(camList.begin(), camList.end(), c), camList.end()); }
 
 Character* Scene::character(std::string_view n) const {
     const std::string l = toLower(n);
@@ -1307,6 +1376,7 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     camGame.update(dt, frameSeed * 7919u);
     camHud.update(dt, frameSeed * 104729u);
     camOther.update(dt, frameSeed * 1299709u);
+    for (size_t i = 0; i < scriptCams.size(); ++i) scriptCams[i].cam.update(dt, frameSeed * unsigned(15485863u + 2u * i));
     // Built-in effects keep their own clock.
     auto tick = [&](const ShaderPtr& sh) {
         if (!sh || sh->timeRate == 0) return;
@@ -1314,8 +1384,9 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
         if (t.empty()) t.push_back(0);
         t[0] += float(dt) * sh->timeRate;
     };
-    for (Camera* c : {&camGame, &camHud, &camOther})
-        for (const ShaderPtr& sh : c->filters) tick(sh);
+    forEachCamera([&](Camera& c) {
+        for (const ShaderPtr& sh : c.filters) tick(sh);
+    });
     for (auto& kv : objects) {
         tick(kv.second->shader);
         for (ShaderPtr& sh : kv.second->moreShaders) tick(sh);
@@ -1327,6 +1398,8 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     const float rate = float(2.4 * cameraSpeed);
     camGame.scrollX = approach(camGame.scrollX, tx, rate, float(dt));
     camGame.scrollY = approach(camGame.scrollY, ty, rate, float(dt));
+    for (ScriptCamera& c : scriptCams)
+        if (c.cam.followsGame) c.cam.scrollX = camGame.scrollX, c.cam.scrollY = camGame.scrollY;
     if (camZooming) {
         // The zoom drifts back to its default, except while a tween (a zoom
         // event, a script) is moving it: the tween wins.

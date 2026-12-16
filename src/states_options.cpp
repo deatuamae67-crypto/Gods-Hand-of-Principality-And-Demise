@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // Options menu and audio offset calibration.
@@ -7,10 +7,13 @@
 #include <functional>
 
 #include "app.hpp"
+#include "autochart.hpp"
+#include "characters.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
+#include "note_colors.hpp"
 #include "note_splash.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
@@ -26,8 +29,8 @@ using gfx::FontId;
 using gfx::fade;
 
 namespace {
-const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
-const Color kIvory{242, 244, 255, 255};  // text: a cool white
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 
 struct Row {
     enum Kind { Header, Bool, Number, Choice, Action, Key } kind;
@@ -123,10 +126,10 @@ public:
              {"Every step", "Once"}},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
-             "the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
+             "the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
              "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
              "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
-             {0, 1, 2, 3}, {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"}},
+             {0, 1, 2, 3}, {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -152,7 +155,18 @@ public:
             {Row::Bool, "FPS: CPU, GPU and RAM", "How much of the processor the game uses, how busy the graphics card is and its memory, and the system's memory in use.", &s.fpsUsage},
             {Row::Bool, "FPS: hardware", "The processor, graphics card, OpenGL version and system the game runs on.", &s.fpsHardware},
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
+            {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
+             "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
+            {Row::Action, "Characters...", "Who stands on the stage in songs without characters of their own (the game's songs): "
+             "yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every "
+             "character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change."},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
+            {Row::Choice, "Colorblind filter", "For colour blindness: the whole screen's colours shifted so those you mix up "
+             "can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for "
+             "Tritanopia (blue-blind). Videos Render Mode records keep their own colours.", nullptr, nullptr, 0, 0, 0,
+             &s.colorblind, {0, 1, 2, 3}, {"Off", "Protanopia", "Deuteranopia", "Tritanopia"}},
+            {Row::Bool, "  Simulate it", "With a Colorblind filter: the screen as a player with that colour blindness sees "
+             "it, instead of corrected - to check a mod's colours.", &s.colorblindSimulate},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
              "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
@@ -189,19 +203,30 @@ public:
              nullptr, nullptr, 0, 0, 0, &langIndex_, langChoices(), langNames()},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
-            {Row::Bool, "  Rendered notes", "With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.",
-             &s.renderedNotes},
+            {Row::Choice, "  Rendered notes", "The notes coming on screen, every note of a stack times the note multiplier, as H-Slice "
+             "and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over "
+             "the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the "
+             "most of each (H-Slice's).",
+             nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
+            {Row::Bool, "Three digit delimiter", "A comma every three digits of a number (1,839,929): note counts, combo numbers, the "
+             "showcase, the chart editor, what scripts write. OFF: the digits alone (1839929).", &s.digitGroups},
+            {Row::Bool, "  On the score", "With the delimiter: the score too. OFF: the score's digits alone.", &s.digitGroupsScore},
+            {Row::Choice, "  Combo commas", "The comma between the combo numbers: drawn like the numbers (as H-Slice+JS) or a plain one.",
+             nullptr, nullptr, 0, 0, 0, &s.comboComma, {0, 1}, {"Like the numbers", "Plain"}},
+            {Row::Choice, "Count style", "Counts above a trillion: their name (1.56 quadrillion, 5.34 octillion, and on as far as "
+             "the count goes), the power of ten (1.56e15), or every digit.", nullptr, nullptr, 0, 0, 0, &s.countStyle, {2, 1, 0},
+             {"Names", "Scientific", "Full"}},
+            {Row::Bool, "  From a thousand", "With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, "
+             "7.45 billion) instead of from a trillion.", &s.countFromThousand},
             {Row::Bool, "Psych Engine interface", "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.",
              &s.psychUi},
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
-             "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).", &s.psychMenus},
-            {Row::Choice, "Menu style", "The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, "
-             "with PulseForge's menu music) or God's Hand's own.", nullptr, nullptr, 0, 0, 0, &s.menuStyle, {0, 1},
-             {"PulseForge", "God's Hand"}},
+             "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge "
+             "Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.", &s.psychMenus},
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
-             "page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.",
+             "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
              &s.pulseForgeDownload},
             {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
             {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
@@ -222,18 +247,22 @@ public:
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
              "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
-            {Row::Bool, "Watermark", "\"God's Hand Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
+            {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
+             "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
+             "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
+             &s.showcaseBoxes, {0, 1}, {"Smooth", "Instant"}},
+            {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
             {Row::Bool, "AutoChart", "AUTOCHART on the main menu: songs played with a chart the game makes from their audio. "
-             "Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu.", &s.autoChart},
+             "Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.", &s.autoChart},
             {Row::Bool, "  AutoChart training", "AutoChart places notes where the charts of your mods put them for sounds like "
              "those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the "
              "loudest sounds.", &s.autoChartTrained},
             {Row::Bool, "SNIFF", "SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as "
              "SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own "
-             "keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, "
-             ".ghc or .ghn. OFF: it is not on the menu.",
+             "keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON "
+             "or .ghx. OFF: it is not on the menu.",
              &s.sniffMenu},
             {Row::Bool, "JSON merging", "JSON MERGING on the main menu: a chart split into parts (as players do to get past JS "
              "Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu.",
@@ -248,24 +277,29 @@ public:
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
              &s.visualizer},
-            {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note you hit, as in Psych.", &s.scoreZoom},
+            {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note hit, as in Psych, BOTPLAY's too.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
                                           "and Psych Engine show it).",
              &s.discord},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
-                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid "
-                                   "and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR "
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and "
+                                   ".raid can hold) counts once - and More spammable inputs is off. WR "
                                    "shows by the watermark.",
              &s.wrMode},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
+            {Row::Choice, "  Combo stack method", "With Combo stacking. BPM Based: hits less than 30 ms apart share one "
+             "rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's "
+             "- on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).",
+             nullptr, nullptr, 0, 0, 0, &s.comboStackMethod, {0, 1}, {"BPM Based", "No Limit"}},
             {Row::Number, "Note splash opacity", "How see-through the bursts on your best hits are.", nullptr, &s.splashAlpha, 0, 1, 0.1f},
             {Row::Choice, "  Note splash skin", "Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) "
              "pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.",
              nullptr, nullptr, 0, 0, 0, &splashSkinIdx_, splashSkinChoices(), splashSkins_},
-            {Row::Action, "Note skin...", "The Psych interface's note skin, with its notes on show: Default and the noteSkins/ "
-             "pictures of your Psych copy and of every installed mod."},
+            {Row::Action, "Note skin...", "The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, "
+             "Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the "
+             "Psych interface."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
@@ -336,6 +370,17 @@ public:
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
+            if (r.label == "Characters...") {
+                r.action = [] { app().change(makeCharacters()); };
+                r.value = [&s] {
+                    auto name = [](const std::string& v, const char* none) {
+                        if (v.empty()) return std::string(i18n::tr(none));
+                        if (v[0] == '@') return std::string(charDisplayName(charFromName(v.substr(1))));
+                        return v;
+                    };
+                    return name(s.playerChar, "Auto") + " / " + name(s.opponentChar, "The song's own");
+                };
+            }
             if (r.label == "Note skin...") {
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
@@ -351,6 +396,12 @@ public:
         int lane = 0;
         for (Row& r : rows_)
             if (r.kind == Row::Key) r.lane = lane++;
+        if (!kAutoChartOpen) {  // AutoChart is closed for now (issue #114): its options with it
+            std::vector<Row> kept;
+            for (Row& r : rows_)
+                if (r.label != "AutoChart" && r.label != "  AutoChart training") kept.push_back(std::move(r));
+            rows_ = std::move(kept);
+        }
         if (platform::kAndroid) {
             // No window to resize, the lanes are the screen itself, and Render
             // Mode uses the phone's own H.264 encoder: no encoder to pick. The
@@ -521,92 +572,8 @@ public:
     }
 
     void draw() override {
-        if (pm::on()) {
-            drawPsych();
-            return;
-        }
-        if (pf::on()) {
-            drawForge();
-            return;
-        }
-        App& a = app();
-        gfx::beginCanvas();
-        drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-        gfx::text(FontId::Title, "OPTIONS", 60, 22, 48, kGold, Align::Left, 2.0f);
-        for (int i = 0; i < int(rows_.size()); ++i) {
-            const float y = 330 + (float(i) - anim_) * 48;
-            if (y < 80 || y > 640) continue;
-            const Row& r = rows_[size_t(i)];
-            const bool on = i == sel_;
-            const float alpha = saturate(1.0f - std::fabs(float(i) - anim_) * 0.1f);
-            if (r.kind == Row::Header) {
-                gfx::text(FontId::Title, r.label, 140, y + 2, 28, fade(kGold, alpha), Align::Left, 1.5f);
-                DrawRectangleRec({140, y + 38, 1000, 2}, fade(kGold, 0.4f * alpha));
-                continue;
-            }
-            if (on) DrawRectangleRounded({150, y - 4, 980, 44}, 0.3f, 8, Color{255, 214, 120, 40});
-            gfx::text(FontId::Ui, r.label, 180, y, 34, fade(on ? WHITE : kIvory, alpha), Align::Left, 1.5f);
-            std::string val;
-            switch (r.kind) {
-                case Row::Bool: val = (r.label == "Fullscreen" ? a.settings.fullscreen : *r.b) ? "ON" : "OFF"; break;
-                case Row::Number: val = r.fmt(*r.f); break;
-                case Row::Choice:
-                    if (!r.names.empty()) {
-                        for (size_t k = 0; k < r.choices.size() && k < r.names.size(); ++k)
-                            if (r.choices[k] == *r.i) val = r.names[k];
-                    } else {
-                        val = *r.i == 0 ? std::string("Unlimited") : std::string(TextFormat("%d FPS", *r.i));
-                    }
-                    break;
-                case Row::Action: val = r.value ? r.value() + "  >" : ">"; break;
-                case Row::Key: {
-                    for (int k = 0; k < 2; ++k) {
-                        const bool hl = on && k == slot_;
-                        std::string name = (hl && waiting_) ? "press a key..." : keyName(a.settings.keys4[r.lane][k]);
-                        const float x = 820.0f + k * 170.0f;
-                        DrawRectangleRounded({x - 75, y - 2, 150, 40}, 0.3f, 8, hl ? Color{255, 214, 120, 90} : Color{0, 0, 0, 90});
-                        gfx::text(FontId::Ui, name, x, y + 2, 30, fade(hl ? WHITE : kIvory, alpha), Align::Center);
-                    }
-                    gfx::drawNote(r.lane, {700, y + 18}, 40, alpha);
-                    continue;
-                }
-                default: break;
-            }
-            gfx::text(FontId::Ui, (on && r.kind != Row::Action ? "<  " : "") + val + (on && r.kind != Row::Action ? "  >" : ""),
-                      1100, y, 34, fade(on ? kGold : kIvory, alpha), Align::Right, 1.5f);
-        }
-        const Row& r = rows_[size_t(sel_)];
-        // The description: a long one goes on to more lines, upwards, at the same
-        // size - in the player's language before it is cut into lines.
-        std::vector<std::string> helpLines;
-        {
-            const std::string help = i18n::trText(r.help);
-            std::string cur;
-            for (size_t p = 0; p <= help.size();) {
-                size_t q = help.find(' ', p);
-                if (q == std::string::npos) q = help.size();
-                const std::string word = help.substr(p, q - p);
-                const std::string tryLine = cur.empty() ? word : cur + " " + word;
-                if (!cur.empty() && gfx::measure(FontId::Ui, tryLine, 24).x > gfx::W - 60) {
-                    helpLines.push_back(cur);
-                    cur = word;
-                } else {
-                    cur = tryLine;
-                }
-                p = q + 1;
-            }
-            if (!cur.empty()) helpLines.push_back(cur);
-        }
-        const float helpLh = 28, helpTop = gfx::H - 84 - helpLh * float(std::max<size_t>(1, helpLines.size()) - 1);
-        DrawRectangleRec({0, helpTop, gfx::W, 44 + helpLh * float(std::max<size_t>(1, helpLines.size()) - 1)}, Color{0, 0, 0, 120});
-        for (size_t k = 0; k < helpLines.size(); ++k)
-            gfx::text(FontId::Ui, helpLines[k], gfx::W / 2, helpTop + 8 + helpLh * float(k), 24, kIvory, Align::Center);
-        if (!a.touchMode) {
-            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, "UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back", gfx::W / 2, gfx::H - 33,
-                      22, Color{220, 214, 235, 255}, Align::Center);
-        }
-        gfx::endCanvas();
+        if (pm::on()) drawPsych();
+        else drawForge();  // the engine's own look (issue #114)
     }
 
 private:
@@ -978,7 +945,7 @@ public:
             i18n::Untranslated already;
             pf::text(count, 640, 157, 2.0f, top ? fp.title : fp.text, Align::Center);
         } else {
-            DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{255, 214, 120, 60} : Color{0, 0, 0, 110});
+            DrawRectangleRounded({440, 110, 400, 56}, 0.4f, 8, top ? Color{100, 71, 220, 120} : Color{0, 0, 0, 110});
             gfx::text(FontId::Title, count, 640, 116, 38, top ? kGold : kIvory, Align::Center, 2.0f);
         }
         const auto lanes = s.laneKeys(keys_);
@@ -992,7 +959,7 @@ public:
                 DrawRectangleRec(hl, fade(fp.selected, 0.85f));
                 DrawRectangleLinesEx(hl, 1, fp.accent);
             } else if (on) {
-                DrawRectangleRounded(hl, 0.2f, 8, Color{255, 214, 120, 50});
+                DrawRectangleRounded(hl, 0.2f, 8, Color{100, 71, 220, 110});
             }
             gfx::drawNote(gfx::laneDir(keys_, l), {c.x, c.y}, size, on ? 1.0f : 0.75f);
             const int code = l < int(lanes.size()) && !lanes[size_t(l)].empty() ? lanes[size_t(l)][0] : 0;
@@ -1406,9 +1373,12 @@ public:
         gfx::beginCanvas();
         const bool forge = pf::on();
         const pf::Palette fp = pf::palette();
-        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
+        const Color ivory = forge ? fp.text : kIvory;
         const char* keys = "UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back";
-        const std::string choose = TextFormat(i18n::trf("%d to choose from"), rows());
+        // Default: the Psych copy's notes, or the game's own without the interface.
+        const std::string choose =
+            std::string(TextFormat(i18n::trf("%d to choose from"), rows())) + "  //  " +
+            std::string(i18n::tr(ui.active() ? "Default: the Psych copy's notes" : "Default: the game's own notes"));
         if (forge) {
             pf::frame("NOTE SKIN", pf::Surface::Generic, keys, a.now);
             i18n::Untranslated already;
@@ -1438,7 +1408,7 @@ public:
                 pf::text(pf::fit((on ? "> " : "  ") + name, 1.6f, b.width - 24), b.x + 16, b.y + 15, 1.6f, fade(on ? fp.title : fp.text, alpha));
                 continue;
             }
-            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{255, 214, 120, 46});
+            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{100, 71, 220, 110});
             gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
         }
 
@@ -1450,13 +1420,30 @@ public:
             DrawRectangleRounded(p, 0.06f, 8, Color{8, 14, 34, 170});
             DrawRectangleRoundedLinesEx(p, 0.06f, 8, 2, fade(kGold, 0.5f));
         }
+        // With the Psych Engine interface its note skin is drawn; without it
+        // the chosen skin is drawn as a song draws it then (another skin, in
+        // the note colours), and Default is the game's own notes.
         const bool skinOn = ui.active();
+        const int sk = skinOn ? -1 : ownSkin_;
+        const bool paint = sk >= 0 && ui.skinTemplate(sk);
+        auto beginDir = [&](int dir) {
+            if (skinOn) {
+                ui.beginDir(dir);
+            } else if (paint) {
+                const uint32_t c[3] = {ui.paletteColor(dir, 0), ui.paletteColor(dir, 1), ui.paletteColor(dir, 2)};
+                ui.beginColours(c);
+            }
+        };
+        auto endDir = [&] {
+            if (skinOn) ui.endDir();
+            else if (paint) ui.endColours();
+        };
         const float size = 104, gap = 120;
-        const float strumY = p.y + 80, fadeY = p.y + p.height - 20;
+        const float strumY = p.y + 80, fadeY = p.y + p.height - (skinOn || !a.settings.psychUi ? 20.0f : 60.0f);
         const float speed = 0.45f;  // pixels per millisecond (Psych's scroll speed 1)
         const double ms = (a.now - start_) * 1000.0;
         const double loop = kLoopMs;
-        const float alphaAll = skinOn ? 1.0f : 0.45f;
+        const float alphaAll = 1.0f;
         const Vector2 o = gfx::canvasOrigin();
         const float cs = gfx::canvasScale();
         BeginScissorMode(int(o.x + p.x * cs), int(o.y + p.y * cs), int(p.width * cs), int(p.height * cs));
@@ -1475,9 +1462,9 @@ public:
                 }
             }
             const int state = conf > 0.01f ? 2 : 0;
-            if (state) ui.beginDir(dir);  // idle receptors stay grey
-            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since);
-            if (state) ui.endDir();
+            if (state) beginDir(dir);  // idle receptors stay grey
+            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, notecolor::kOwn, sk);
+            if (state) endDir();
             if (!drawn) {
                 if (conf > 0.01f) {
                     gfx::glow(c, size * 0.95f * conf, fade(gfx::dirColor(dir), 0.6f * alphaAll));
@@ -1487,7 +1474,7 @@ public:
                 }
             }
             // The notes coming up, and their holds, under the pattern's loop.
-            ui.beginDir(dir);
+            beginDir(dir);
             const double cycle = std::floor(ms / loop);
             for (int k = 0; k < 3; ++k)
                 for (const PreviewNote& n : kPattern) {
@@ -1497,46 +1484,34 @@ public:
                         const float y0 = strumY + float(std::max(0.0, t - ms)) * speed;
                         const float y1 = strumY + float(t + n.len - ms) * speed;
                         const float al = alphaAll * saturate((fadeY - y0) / 80.0f);
-                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al))
+                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, notecolor::kOwn, true, sk))
                             gfx::drawSustain(dir, c.x, y0, y1, size * 0.3f, al * 0.85f + 0.15f, true);
                     }
                     if (t < ms) continue;
                     const float y = strumY + float(t - ms) * speed;
                     const float al = alphaAll * saturate((fadeY - y) / 80.0f);
                     if (al <= 0.01f) continue;
-                    if (!ui.note(dir, {c.x, y}, size, al, 0)) gfx::drawNote(dir, {c.x, y}, size, al);
+                    if (!ui.note(dir, {c.x, y}, size, al, 0, notecolor::kOwn, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
                 }
-            ui.endDir();
+            endDir();
         }
         EndScissorMode();
-        // What the preview shows.
-        std::string about, why;
-        if (!a.settings.psychUi) {
-            about = "The Psych Engine interface is OFF";
-            why = std::string("Note skins are part of it: songs show the game's own notes. ") +
-                  (a.touchMode ? "PSYCH UI turns it on." : "P turns it on.");
-        } else if (!skinOn) {
-            about = "No Psych Engine interface to show";
-            why = a.psychReport.empty() ? std::string("No Psych Engine or JS Engine copy among your mods.") : a.psychReport;
-        }
-        if (!about.empty()) {
-            const Rectangle box{p.x + 30, p.y + p.height * 0.5f - 70, p.width - 60, 140};
+        // What draws the notes: with the Psych Engine interface its skin; the
+        // game's own Default without it. The Psych interface on but no copy
+        // found says why, under the preview.
+        if (a.settings.psychUi && !skinOn) {
+            const std::string why = a.psychReport.empty() ? std::string(i18n::tr("No Psych Engine or JS Engine copy among your mods."))
+                                                          : a.psychReport;
+            const Rectangle box{p.x + 20, p.y + p.height - 54, p.width - 40, 40};
             if (forge) {
                 DrawRectangleRec(box, fp.header);
                 DrawRectangleLinesEx(box, 1, fp.accent);
-                pf::text(about, box.x + box.width * 0.5f, box.y + 22, 1.6f, gold, Align::Center);
-                const std::vector<std::string> lines = pf::wrap(why, 1.15f, box.width - 40);
                 i18n::Untranslated already;
-                for (size_t k = 0; k < lines.size() && k < 5; ++k)
-                    pf::text(lines[k], box.x + box.width * 0.5f, box.y + 62 + 16.0f * float(k), 1.15f, ivory, Align::Center);
+                pf::text(pf::fit(why, 1.15f, box.width - 24), box.x + box.width * 0.5f, box.y + 14, 1.15f, ivory, Align::Center);
             } else {
-                DrawRectangleRounded(box, 0.2f, 8, Color{0, 0, 0, 200});
-                gfx::text(FontId::Ui, about, box.x + box.width * 0.5f, box.y + 18, 30, kGold, Align::Center, 1.5f);
-                float y = box.y + 62;
-                for (const std::string& line : wrapWidth(FontId::Ui, why, 22, box.width - 40)) {
-                    gfx::text(FontId::Ui, line, box.x + box.width * 0.5f, y, 22, kIvory, Align::Center);
-                    y += 26;
-                }
+                DrawRectangleRounded(box, 0.3f, 8, Color{0, 0, 0, 200});
+                const std::vector<std::string> lines = wrapWidth(FontId::Ui, why, 20, box.width - 24);
+                if (!lines.empty()) gfx::text(FontId::Ui, lines[0], box.x + box.width * 0.5f, box.y + 9, 20, kIvory, Align::Center);
             }
         }
 
@@ -1562,6 +1537,7 @@ private:
     };
 
     std::vector<std::string> skins_;  // row k + 1; row 0 is Default
+    int ownSkin_ = -1;                // PsychUi::extraSkin of the chosen one without the Psych interface
     int sel_ = 0;
     float anim_ = 0;
     double start_ = 0;
@@ -1570,12 +1546,15 @@ private:
 
     int rows() const { return int(skins_.size()) + 1; }
     // Default and the skins of the Psych copy in use and of every installed mod.
+    // Default, the Psych copy's, every installed mod's and the game's own
+    // (issue #104), by the names their list.txt gives.
     void listSkins() {
         const App& a = app();
-        skins_ = psychNoteSkins(a.psychFolderInUse, a.library.allAssetRoots());
+        skins_ = psychNoteSkins(a.psychFolderInUse, a.skinRoots());
         sel_ = 0;
         for (size_t k = 0; k < skins_.size(); ++k)
-            if (skins_[k] == a.settings.noteSkin) sel_ = int(k) + 1;
+            if (noteSkinKey(skins_[k]) == noteSkinKey(a.settings.noteSkin)) sel_ = int(k) + 1;
+        loadOwnSkin();
     }
     void apply() {
         pending_ = false;
@@ -1583,7 +1562,17 @@ private:
         PsychUi& ui = psychUi();
         if (ui.active()) ui.changeNoteSkin(a.settings.noteSkin);
         else ui.setNoteSkin(a.settings.noteSkin);
+        loadOwnSkin();
         a.saveSettings();  // kept even if the game is closed on this screen
+    }
+    // Without the Psych interface: the chosen skin as another skin, as songs
+    // draw it then.
+    void loadOwnSkin() {
+        const App& a = app();
+        ownSkin_ = -1;
+        if (psychUi().active() || a.settings.noteSkin.empty()) return;
+        const std::string png = psychNoteSkinFile(a.psychFolderInUse, a.skinRoots(), a.settings.noteSkin);
+        if (!png.empty()) ownSkin_ = psychUi().extraSkin(png);
     }
     // Touchscreens: the arrows and OK/BACK buttons cover the bottom corners.
     float listTop() const { return pf::on() ? 128.0f : 120.0f; }

@@ -1,4 +1,4 @@
-# God's Hand of Principality and Demise: Deutsch. A line: the English text, a tab, its translation.
+# Pulseforge Rewrite: Deutsch. A line: the English text, a tab, its translation.
 # Texts with no line here stay in English. \n is a new line.
 Notes fall from the top towards receptors at the bottom.	Die Noten fallen von oben zu den Empfängern unten.
 Centre your lanes and dim the opponent's.	Deine Bahnen in der Mitte, die des Gegners abgedunkelt.
@@ -90,11 +90,11 @@ Notes hit so far, under the score: your side only, or both sides added up.	Bishe
 Your side	Deine Seite
 Both sides	Beide Seiten
   Rendered notes	  Noten auf dem Bildschirm
-With the note counter: how many notes are on screen right now, as JS Engine and H-Slice show.	Mit dem Notenzähler: wie viele Noten gerade auf dem Bildschirm sind, wie JS Engine und H-Slice es zeigen.
+The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's).	Die Noten, die auf den Bildschirm kommen, jede Note eines Stapels mal den Notenmultiplikator, wie H-Slice und JS Engine sie zählen. Notenzähler: jetzt/höchstens, im Notenzähler. Bildschirm/Max: dasselbe in einer eigenen Zeile über der Lebensleiste (wie JS Engine). Bildschirm/Übersprungen: dort, mit den getroffenen Noten, die nicht gezeichnet wurden (die eines Spam-Charts), und jeweils dem Maximum (wie H-Slice).
 Psych Engine interface	Psych-Engine-Oberfläche
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Psychs Noten, Bewertungen, Lebens- und Zeitleisten, Schriften, Pausenmenü und Sounds, aus deiner eigenen Kopie.
   Psych menus	  Psych-Menüs
-With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none).	Mit der Psych-Engine-Oberfläche: Titel, Hauptmenü, Freeplay, Story Mode, Optionen und Credits ebenfalls wie in Psych aufgebaut, mit den Bildern deiner Kopie (vom Spiel gezeichnet, wo sie keine hat).
+With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.	Mit der Psych-Engine-Oberfläche: Titel, Hauptmenü, Freeplay, Story Mode, Optionen und Credits ebenfalls wie in Psych aufgebaut, mit den Bildern deiner Kopie (vom Spiel gezeichnet, wo sie keine hat). AUS: das eigene Aussehen von Pulseforge Rewrite, die indigoblauen Felder, Schienen und 8x8-Buchstaben von PulseForge, mit seiner Menümusik.
 Hit popups	Treffer-Popups
 Rating pictures and combo numbers that pop up on each hit.	Die Bewertungsbilder und Combozahlen, die bei jedem Treffer erscheinen.
 Time bar	Zeitleiste
@@ -107,10 +107,10 @@ The health bar and the icons.	Die Lebensleiste und die Symbole.
 Hide HUD	HUD ausblenden
 Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.	Blendet die Lebensleiste, die Symbole, die Punktezeile und die Bewertungen aus, wie Psychs Hide HUD.
 Watermark	Wasserzeichen
-"God's Hand Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own.	"God's Hand Engine v.(Version) (System) Edition" unten links in Songs, wie JS Engine seines zeigt.
+"Pulseforge Rewrite Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own.	"Pulseforge Rewrite Engine v.(Version) (System) Edition" unten links in Songs, wie JS Engine seines zeigt.
 Menu background blur	Unschärfe des Menühintergrunds
 Blurs the background of the main menu, Freeplay and the other menus.	Macht den Hintergrund des Hauptmenüs, von Freeplay und den anderen Menüs unscharf.
-AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in God's Hand. OFF: it is not on the menu.	AUTOCHART im Hauptmenü: Songs, gespielt mit einem Chart, das das Spiel aus ihrem Audio macht. Seine Charts tragen ein Schand-Wasserzeichen und laufen nur in God's Hand. AUS: es ist nicht im Menü.
+AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.	AUTOCHART im Hauptmenü: Songs, gespielt mit einem Chart, das das Spiel aus ihrem Audio macht. Seine Charts tragen ein Schand-Wasserzeichen und laufen nur in Pulseforge Rewrite. AUS: es ist nicht im Menü.
   AutoChart training	  AutoChart-Training
 AutoChart places notes where the charts of your mods put them for sounds like those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the loudest sounds.	AutoChart setzt Noten dorthin, wo die Charts deiner Mods sie für ähnliche Klänge setzen (trainiere es im AUTOCHART-Bildschirm: TRAIN). AUS, oder vor dem Training: es folgt dem Beat und den lautesten Klängen.
 JSON merging	JSON-Zusammenführung
@@ -120,19 +120,19 @@ At start, the game looks on GitHub for a newer version: it downloads it, checks 
 Audio visualizer	Audio-Visualisierer
 Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health.	Balken oben rechts in Songs, die sich mit der Musik bewegen. Ihre Farbe folgt dem Chart: wer dran ist, wie dicht die Noten sind, deine Treffer und Fehler, und dein Leben.
 Score text zoom on hit	Punktezoom beim Treffen
-The score line grows a little on each note you hit, as in Psych.	Die Punktezeile wächst bei jeder getroffenen Note ein wenig, wie in Psych.
+The score line grows a little on each note hit, as in Psych, BOTPLAY's too.	Die Punktezeile wächst bei jeder getroffenen Note ein wenig, wie in Psych, auch bei BOTPLAY.
 Botplay text	Botplay-Text
 BOTPLAY (or REPLAY) on screen while the game plays by itself.	BOTPLAY (oder REPLAY) auf dem Bildschirm, während das Spiel von selbst spielt.
 Discord status	Discord-Status
 What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it).	Was du spielst, in deinem Discord-Profil, während Discord auf diesem Computer läuft (wie PulseForge und Psych Engine es zeigen).
 WR mode	WR-Modus
-For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin, .raid and older .ghn, .ghc and .ghb can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Für Weltrekordläufe: jedes Chart wird gespielt, als hätte es keine Notenmultiplikatoren und keinen komprimierten Spam - Change-Note-Multiplier-Events tun nichts, und eine Note, die mehr als eine wert ist (wie in iutks .bin, .raid und älteren .ghn, .ghc und .ghb), zählt einmal - und Spammbarere Eingaben sind aus. WR steht beim Wasserzeichen.
+For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and .raid can hold) counts once - and More spammable inputs is off. WR shows by the watermark.	Für Weltrekordläufe: jedes Chart wird gespielt, als hätte es keine Notenmultiplikatoren und keinen komprimierten Spam - Change-Note-Multiplier-Events tun nichts, und eine Note, die mehr als eine wert ist (wie in iutks .bin und .raid), zählt einmal - und Spammbarere Eingaben sind aus. WR steht beim Wasserzeichen.
 Combo stacking	Combo stapeln
 Ratings and combo numbers pile up. OFF: only the latest one, easier to read.	Bewertungen und Combozahlen stapeln sich. AUS: nur die neueste, leichter zu lesen.
 Note splash opacity	Deckkraft der Note Splashes
 How see-through the bursts on your best hits are.	Wie durchsichtig die Blitze bei deinen besten Treffern sind.
 Note skin...	Noten-Skin...
-The Psych interface's note skin, with its notes on show: Default and the noteSkins/ pictures of your Psych copy and of every installed mod.	Der Noten-Skin der Psych-Oberfläche, mit seinen Noten zu sehen: Default und die noteSkins/-Bilder deiner Psych-Kopie und jeder installierten Mod.
+The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the Psych interface.	Der Noten-Skin, mit seinen Noten zu sehen: Default, die eigenen des Spiels (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) und die noteSkins/-Bilder deiner Psych-Kopie und jeder installierten Mod. Mit oder ohne die Psych-Oberfläche.
 Note colors...	Notenfarben...
 Note color preset	Notenfarben-Vorlage
 How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.	Wie Noten in Songs gefärbt werden; Empfänger und Splashes leuchten in der Farbe der getroffenen Note. Normal: die Farben jeder Richtung (Notenfarben...). Nach Figur: die Lebensleistenfarbe der singenden Figur. Nach Quantisierung: die Taktunterteilung, auf die eine Note fällt (1/4 rot, 1/8 blau, 1/12 lila, 1/16 gelb...). Graustufen: grau. Regenbogen: ein Farbton, der sich mit dem Song dreht (Regenbogen-Tempo). Psych-Skins mit festen Farben behalten sie.
@@ -219,11 +219,8 @@ PSYCH UI: ON	PSYCH-OBERFLÄCHE: AN
 PSYCH UI: OFF	PSYCH-OBERFLÄCHE: AUS
 NOTE SKIN	NOTEN-SKIN
 %d to choose from	%d zur Auswahl
-The Psych Engine interface is OFF	Die Psych-Engine-Oberfläche ist AUS
-Note skins are part of it: songs show the game's own notes. 	Noten-Skins gehören dazu: Songs zeigen die eigenen Noten des Spiels. 
-PSYCH UI turns it on.	PSYCH UI schaltet sie ein.
-P turns it on.	P schaltet sie ein.
-No Psych Engine interface to show	Keine Psych-Engine-Oberfläche zum Zeigen
+Default: the Psych copy's notes	Default: die Noten der Psych-Kopie
+Default: the game's own notes	Default: die eigenen Noten des Spiels
 No Psych Engine or JS Engine copy among your mods.	Keine Psych-Engine- oder JS-Engine-Kopie unter deinen Mods.
 UP/DOWN or click: skin   P Psych interface ON/OFF   ENTER/ESC save and back	HOCH/RUNTER oder Klick: Skin   P Psych-Oberfläche AN/AUS   ENTER/ESC speichern und zurück
 TAP TO BEGIN	TIPPEN ZUM STARTEN
@@ -308,7 +305,7 @@ DJ Hand - the hand on the decks	DJ Hand - die Hand an den Plattentellern
 D-Mize - king of the underground	D-Mize - König des Untergrunds
 Thank you for playing.	Danke fürs Spielen.
 ESC back	ESC zurück
-A project by deatuamae67-crypto: God's Hand of Principality and Demise, a rhythm duel	Ein Projekt von deatuamae67-crypto: God's Hand of Principality and Demise, ein Rhythmusduell
+A project by deatuamae67-crypto: Pulseforge Rewrite, a rhythm duel	Ein Projekt von deatuamae67-crypto: Pulseforge Rewrite, ein Rhythmusduell
 The engine, the music, the art and the charts, written from scratch in C++20: every song synthesized, every character drawn in code	Die Engine, die Musik, die Grafik und die Charts, von Grund auf in C++20 geschrieben: jeder Song synthetisiert, jede Figur in Code gezeichnet
 Libraries	Bibliotheken
 raylib 5.5 by Ramon Santamaria (zlib license): windows, drawing, sound and input	raylib 5.5 von Ramon Santamaria (zlib-Lizenz): Fenster, Zeichnen, Ton und Eingabe
@@ -318,14 +315,14 @@ pl_mpeg by Dominic Szablewski (MIT license): the videos	pl_mpeg von Dominic Szab
 Zstandard by Meta (BSD license): the threadripper engine's .thr charts	Zstandard von Meta (BSD-Lizenz): die .thr-Charts der Engine threadripper
 Fonts	Schriften
 Owners	Eigentümer
-One of God's Hand's owners	Einer der Eigentümer von God's Hand
+One of Pulseforge Rewrite's owners	Einer der Eigentümer von Pulseforge Rewrite
 Contributors	Mitwirkende
 Ideas (the Psych look everywhere, the chart editor's preview, shader layers...), testing, and the Violets Tweak that brought the game to older systems	Ideen (der Psych-Look überall, die Vorschau des Chart-Editors, Shader-Ebenen...), Tests und der Violets Tweak, der das Spiel auf ältere Systeme brachte
 ideas, testing and the Violets Tweak (older systems)	Ideen, Tests und der Violets Tweak (ältere Systeme)
-Contributor to God's Hand	Mitwirkender an God's Hand
-Contributor to God's Hand; R-Slice and Universal FNF Sprite Studio are among the engines it learned from	Mitwirkender an God's Hand; R-Slice und Universal FNF Sprite Studio gehören zu den Engines, von denen es gelernt hat
+Contributor to Pulseforge Rewrite	Mitwirkender an Pulseforge Rewrite
+Contributor to Pulseforge Rewrite; R-Slice and Universal FNF Sprite Studio are among the engines it learned from	Mitwirkender an Pulseforge Rewrite; R-Slice und Universal FNF Sprite Studio gehören zu den Engines, von denen es gelernt hat
 Engine inspired by	Engine inspiriert von
-Psych Engine: the interface, the scripts and the menus God's Hand follows	Psych Engine: die Oberfläche, die Skripte und die Menüs, denen God's Hand folgt
+Psych Engine: the interface, the scripts and the menus Pulseforge Rewrite follows	Psych Engine: die Oberfläche, die Skripte und die Menüs, denen Pulseforge Rewrite folgt
 JS Engine, SNIFF (MIDI to chart), Mods for JS Engine, and his engine forks (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)	JS Engine, SNIFF (MIDI zu Chart), Mods for JS Engine und seine Engine-Forks (ZS Engine, Psych EK Spam, SB Engine, DenpaEx PR, JS Engine Rewrite)
 SNIFF and H-Slice	SNIFF und H-Slice
 Rust Funkin HP, the H-Slice archive, FNF Tools, JS Engine without chart editor lag, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts and HTML Engine	Rust Funkin HP, das H-Slice-Archiv, FNF Tools, JS Engine ohne Lag im Chart-Editor, Java Funkin, Rust Editor, midi-to-chart-rust, AndreCharts und HTML Engine
@@ -333,7 +330,7 @@ R-Slice (RAID Engine) and its .raid charts, and Universal FNF Sprite Studio	R-Sl
 iutk engine and its stacked-note charts	iutk engine und seine Charts mit gestapelten Noten
 strand: big charts on little memory; threadripper: notes in flat arrays, .thr charts, split charts	strand: große Charts mit wenig Speicher; threadripper: Noten in flachen Arrays, .thr-Charts, geteilte Charts
 fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts	fnf-sdl-showcase, ein JS-Engine-Fork und Psych-Lua-Skripte
-The engine whose best parts and mod packs God's Hand took in	Die Engine, deren beste Teile und Mod-Pakete God's Hand übernommen hat
+The engine whose best parts, mod packs, look and name Pulseforge Rewrite took in	Die Engine, deren beste Teile, Mod-Pakete, Aussehen und Namen Pulseforge Rewrite übernommen hat
 Its loading and memory tricks (Psych 0.7.3 based)	Ihre Lade- und Speichertricks (auf Psych 0.7.3 basierend)
 Friday Night Funkin', where it all comes from	Friday Night Funkin', woher alles kommt
 The Haxe Foundation and HaxeFlixel: what Psych and the others are made with	Die Haxe Foundation und HaxeFlixel: womit Psych und die anderen gemacht sind
@@ -371,6 +368,10 @@ Score: 	Punkte:
  | Rating: 	 | Bewertung: 
 Notes 	Noten 
    |   Rendered 	   |   Auf dem Bildschirm 
+Rendered Notes: 	Noten auf dem Bildschirm: 
+Rendered/Skipped: 	Auf dem Bildschirm/Übersprungen: 
+Rendered/Max	Bildschirm/Max
+Rendered/Skipped	Bildschirm/Übersprungen
    |   PRACTICE MODE	   |   ÜBUNGSMODUS
    |   Misses 	   |   Fehler 
 PRACTICE MODE	ÜBUNGSMODUS
@@ -628,13 +629,13 @@ Animations, offsets, image, icon and colours of a character	Animationen, Offsets
 Zoom, where the characters stand and what the camera sees	Zoom, wo die Charaktere stehen und was die Kamera sieht
 New events for charts: a description and a Lua script	Neue Events für Charts: eine Beschreibung und ein Lua-Skript
 The mod's Lua and HScript scripts and its shaders	Die Lua- und HScript-Skripte des Mods und seine Shader
-The mod's charts to binary .ghc files: much smaller, loaded faster	Die Charts des Mods als binäre .ghc-Dateien: viel kleiner, schneller geladen
+The mod's charts to the game's .ghx: much smaller, loaded faster	Die Charts des Mods als .ghx des Spiels: viel kleiner, schneller geladen
 The editors save into 	Die Editoren speichern in 
 UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back	HOCH/RUNTER wählen   LINKS/RECHTS Mod   ENTER öffnen   ESC zurück
 No song in this mod to chart: choose one in Freeplay and press 7 there	Kein Song in diesem Mod zum Charten: wähle einen in Freeplay und drücke dort 7
 mods/ (no mod)	mods/ (kein Mod)
 Chart converter   mod: 	Chart-Konverter   Mod: 
-Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.	Liest .json, .ghc, .ghb, .ghn, .thr, .bin und .raid: die neueste Datei des Charts.
+Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.	Liest .json, .ghx, .thr, .bin, .raid, .ghc, .ghn und .ghb: die neueste Datei des Charts.
 No charts in this mod.	Keine Charts in diesem Mod.
 Converting...   ESC stop	Konvertiere...   ESC stoppen
 UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   ESC zurück
@@ -649,7 +650,7 @@ LISTEN	ANHÖREN
 TRAIN	TRAINIEREN
 Not saved: 	Nicht gespeichert: 
 Saved 	Gespeichert: 
-: it plays only in God's Hand, with the shame watermark.	: läuft nur in God's Hand, mit dem Schand-Wasserzeichen.
+: it plays only in Pulseforge Rewrite, with the shame watermark.	: läuft nur in Pulseforge Rewrite, mit dem Schand-Wasserzeichen.
 Choose audio files	Audiodateien wählen
 Choose audio files (stems of the song)	Audiodateien wählen (die Spuren des Songs)
 Choose an FL Studio project	Ein FL-Studio-Projekt wählen
@@ -668,7 +669,7 @@ REMOVE	ENTFERNEN
 THE CHART	DER CHART
 GENERATE (G)	ERZEUGEN (G)
 PLAY CHART (ENTER)	CHART SPIELEN (ENTER)
-SAVE .ghac (S)	SPEICHERN .ghac (S)
+SAVE .ghx (S)	SPEICHERN .ghx (S)
 TRAIN (T)	TRAINIEREN (T)
 No chart	Kein Chart
 Not saved	Nicht gespeichert
@@ -683,10 +684,12 @@ ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modif
 ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
 ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
-Saved as iutk .bin (this chart has compressed spam, which God's Hand's formats and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den die Formate von God's Hand und JSON nicht aufnehmen): 
+Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den .ghx und JSON nicht aufnehmen): 
 A JSON writes each of its 	Ein JSON schreibt jede seiner 
- notes out as text: Save as .ghc or .ghn (Song tab), which hold any number	 Noten als Text: als .ghc oder .ghn speichern (Reiter Song), die jede Anzahl aufnehmen
+ notes out as text: Save as .ghx (Song tab), which lists any number of them	 Noten als Text: als .ghx speichern (Reiter Song), das beliebig viele auflistet
 Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format
+Past a billion notes: it saves as .ghc, as it was found (Save as .ghx lists every note: gigabytes)	Über eine Milliarde Noten: wird als .ghc gespeichert, wie es gefunden wurde (als .ghx speichern listet jede Note: Gigabytes)
+Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)	Über eine Milliarde Noten: wird als .ghx gespeichert, jede gelistet (als .ghc ab 2^64)
 The notes were saved, but not the events: events.json could not be written: 	Die Noten wurden gespeichert, die Events nicht: events.json konnte nicht geschrieben werden: 
 Strum light up style	Aufleuchten der Strums
 How receptors light up when the opponent or the bot hits a note, as JS Engine's Strum Light Up Style. BPM-Based: for a step and a quarter of the song's tempo, as Psych (a fast song shows only the start of the animation). Full-Anim: the whole hit animation plays, however fast the song.	Wie die Empfänger aufleuchten, wenn der Gegner oder der Bot eine Note trifft, wie JS Engines Strum Light Up Style. Nach BPM: für eineinviertel Schritte des Songtempos, wie in Psych (ein schneller Song zeigt nur den Anfang der Animation). Ganze Animation: die ganze Treffer-Animation läuft, egal wie schnell der Song ist.
@@ -744,7 +747,7 @@ Saved, but the song list does not list it here: open it from the song list's cha
 EDIT	BEARBEITEN
 BACK	ZURÜCK
 Its chart from FL Studio projects and MIDI files, as SNIFF makes it	Sein Chart aus FL-Studio-Projekten und MIDI-Dateien, wie SNIFF es macht
-SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON, .ghc or .ghn. OFF: it is not on the menu.	SNIFF im Hauptmenü: die FL-Studio-Projekte und MIDI-Dateien eines Songs zu seinem Chart gemacht, wie SNIFF es tut, auf einem Bildschirm wie FL Studio aufgebaut - jeder Kanal dem Spieler, dem Gegner, SNIFFs eigenen Tasten (C3-D#3 und C4-D#4, mit den Kamera- und Alt-Markierungen) oder aus - neben den Charts des Songs als Psych-JSON, .ghc oder .ghn gespeichert. AUS: es ist nicht im Menü.
+SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON or .ghx. OFF: it is not on the menu.	SNIFF im Hauptmenü: die FL-Studio-Projekte und MIDI-Dateien eines Songs zu seinem Chart gemacht, wie SNIFF es tut, auf einem Bildschirm wie FL Studio aufgebaut - jeder Kanal dem Spieler, dem Gegner, SNIFFs eigenen Tasten (C3-D#3 und C4-D#4, mit den Kamera- und Alt-Markierungen) oder aus - neben den Charts des Songs als Psych-JSON oder .ghx gespeichert. AUS: es ist nicht im Menü.
 ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
 ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER open	ENTER öffnen
@@ -765,11 +768,11 @@ SNAP +	RASTER +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Tests auf Android und Ideen aus JS Engine: Strum-Leuchtstile, Regenbogen-Geschwindigkeit, Touch-Tasten, Showcase und Notenfarben-Vorlagen, und viele Korrekturen
 testing and ideas (Android)	Tests und Ideen (Android)
 Writes each chart as 	Schreibt jeden Chart als 
-God's Hand's binary chart: loads fastest.	God's Hands binärer Chart: lädt am schnellsten.
-God's Hand's bigit chart: the smallest file.	God's Hands Bigit-Chart: die kleinste Datei.
-God's Hand's count chart: notes of any number.	God's Hands Zähl-Chart: Noten in jeder Anzahl.
+The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc).	Das eigene Chart des Spiels: jede Note ein Eintrag, beliebig viele (mehr als die Festplatte aufgelistet fasst: als .ghc gespeichert).
+The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele, klein bei jeder Anzahl (Issue #122).
 Psych's JSON: every engine reads it.	Psychs JSON: jede Engine liest es.
-God's Hand's binary chart: loads fastest, no JSON made.	God's Hands binärer Chart: lädt am schnellsten, ohne JSON dazwischen.
+The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc).	Das eigene Chart des Spiels: ohne JSON, jede Note aufgelistet (mehr als die Festplatte fasst: als .ghc gespeichert).
+The game's old chart: each stack one note with its count, any number of them (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele (Issue #122).
 The threadripper engine's chart.	Der Chart der threadripper-Engine.
 The iutk engine's chart (FNC1).	Der Chart der iutk-Engine (FNC1).
 READ FROM	GELESEN AUS
@@ -778,7 +781,7 @@ CONVERT ALL	ALLE KONVERTIEREN
 FORMAT	FORMAT
 FORMAT: 	FORMAT: 
 converting...	konvertiere...
-Parts in any format the game reads, mixed: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.	Teile in jedem Format, das das Spiel liest, gemischt: .json, .ghc, .ghb, .ghn, .thr, .bin, .raid.
+Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.	Teile in jedem Format, das das Spiel liest, gemischt: .json, .ghx, .thr, .bin, .raid.
 More spammable inputs	Spammbarere Eingaben
 As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Im WR-Modus aus.
 Icon bounce	Icon-Hüpfen
@@ -789,10 +792,14 @@ Health drain: each note the opponent hits takes some of your health (the level t
 Showcase mode	Showcase-Modus
 The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the watermark: fades and HUD zooms leave it be. Scores are not saved.	Der Song spielt sich selbst, für Videos, wie der Showcase Mode von JS Engine: AMZ zeigt nur die Noten; JS (V1) die Treffer und Noten pro Sekunde beider Seiten an der Stelle von BOTPLAY, ohne zu blinken; JS (V2) die Treffer und Noten pro Sekunde jeder Seite unter ihren Empfängern, in der Farbe ihres Teils der Lebensleiste, und die beider Seiten zusammen in der Mitte; JS (V2 Weißer Text) dasselbe, alles in Weiß; HaxePixels Version eine Reihe von Kästen oben (die Noten pro Sekunde der linken Seite, ihre Treffer, alle Treffer, die Treffer der rechten Seite, ihre Noten pro Sekunde), über dem ganzen Bild wie das Wasserzeichen: Überblendungen und HUD-Zooms lassen sie in Ruhe. Punktzahlen werden nicht gespeichert.
   Showcase green screen	  Showcase-Greenscreen
+  HaxePixel's boxes	  HaxePixels Kästen
+In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	In HaxePixels Version: jeder Kasten so breit wie seine Zahl, der mittlere (alle Treffer) in der Bildschirmmitte festgehalten und die anderen daneben, wie in HaxePixels Videos (der Audio-Visualizer geht in die untere rechte Ecke) - sanft wachsend und schrumpfend oder auf einmal.
+Smooth	Sanft
+Instant	Sofort
 In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	Im Showcase-Modus: ein Greenscreen anstelle der Bühne und der Figuren, mit den getroffenen Noten, den Noten pro Sekunde und der Videobeschleunigung links (nicht mit AMZ: nur die Noten), wie der Showcase von JS Engine mit ausgeschaltetem Characters and BG - um die Noten über ein Video zu keyen.
 HaxePixel's Version	HaxePixels Version
   Splash style	  Stil der Note Splashes
-How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), God's Hand's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Wie die Splashes aussehen. Auto: die von Psych Engine mit der Psych-Oberfläche (die von 0.6.3, wenn die Mod des Songs nur das alte Bild hat), sonst die Lichtblitze von God's Hand. Psych 0.6.3 und Psych 0.7.3+: Bilder, Bildraten, Positionen und Farben dieser Versionen, aus der Mod des Songs, den anderen Mods oder deiner Psych-Kopie; auch die Splashes, die Skripte Notentypen geben (der elektrische der Hurt Note).
+How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Wie die Splashes aussehen. Auto: die von Psych Engine mit der Psych-Oberfläche (die von 0.6.3, wenn die Mod des Songs nur das alte Bild hat), sonst die Lichtblitze von Pulseforge Rewrite. Psych 0.6.3 und Psych 0.7.3+: Bilder, Bildraten, Positionen und Farben dieser Versionen, aus der Mod des Songs, den anderen Mods oder deiner Psych-Kopie; auch die Splashes, die Skripte Notentypen geben (der elektrische der Hurt Note).
   Note splash skin	  Skin der Note Splashes
 Psych 0.7.3's Note Splashes skin: Psych's own, or the noteSplashes-(name) pictures of your Psych copy and the mods (Vanilla, Diamond, Electric, Sparkles...). A chart's own splashSkin goes first.	Der Note-Splashes-Skin von Psych 0.7.3: der von Psych selbst oder die noteSplashes-(Name)-Bilder deiner Psych-Kopie und der Mods (Vanilla, Diamond, Electric, Sparkles...). Der eigene splashSkin eines Charts hat Vorrang.
 Double note ghosts	Doppelnoten-Geister
@@ -807,10 +814,8 @@ How many CrossFade copies of your singer can show at once (JS Engine's BF CrossF
 How many CrossFade copies of the opponent, and of GF, can show at once.	Wie viele CrossFade-Kopien des Gegners und von GF gleichzeitig zu sehen sein können.
 Static	Statisch
 Eccentric	Exzentrisch
-Menu style	Menüstil
-The menus when they are not Psych's: PulseForge's (its indigo panels, rails and 8x8 letters, with PulseForge's menu music) or God's Hand's own.	Die Menüs, wenn es nicht die von Psych sind: die von PulseForge (seine indigofarbenen Felder, Schienen und 8x8-Buchstaben, mit der Menümusik von PulseForge) oder die von God's Hand.
   Download PulseForge music	  PulseForge-Musik herunterladen
-With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: God's Hand's own music plays instead.	Ohne PulseForge-Kopie: Die Menütitel von PulseForge werden einmal von seiner GitHub-Seite in den Datenordner des Spiels geladen (etwa 46 MB). AUS: Stattdessen spielt die Musik von God's Hand.
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.	Ohne PulseForge-Kopie: Die Menütitel von PulseForge werden einmal von seiner GitHub-Seite in den Datenordner des Spiels geladen (etwa 46 MB). AUS: Stattdessen spielt die Musik von Pulseforge Rewrite.
 Player strums	Strums des Spielers
 Light up your receptors when you hit a note, as JS Engine's Light Player Strums.	Lässt deine Empfänger leuchten, wenn du eine Note triffst, wie Light Player Strums von JS Engine.
 Botplay strums	Botplay-Strums
@@ -878,3 +883,75 @@ the playlist's clips are of a size this version does not know	die Clips der Play
 stopped	gestoppt
 twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FLPBM Counter in Rust (ZÄHLEN in SNIFF)
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: ZÄHLEN in SNIFF zählt die Noten eines FL-Studio-Projekts so, wie FL Studio seine Playlist spielt, wie er es tut
+ More notes than the .ghx could list here: saved as .ghc, every note counted.	 Mehr Noten, als die .ghx hier auflisten konnte: als .ghc gespeichert, jede Note mitgezählt.
+ Past a billion notes: every one listed in the .ghx.	 Über eine Milliarde Noten: jede in der .ghx aufgelistet.
+No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Noch kein Chart (AutoChart ist vorerst geschlossen): drücke 7, um es im Chart-Editor zu erstellen
+Characters and BG	Figuren und Hintergrund
+OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	AUS: Songs zeichnen keine Bühne, keine Figuren und kein Hintergrundvideo - die Noten und das HUD auf Schwarz, wie Characters and BG von JS Engine (leichter für langsame Rechner; Skripte laufen weiter).
+render time	Renderzeit
+ (%s left)	 (noch %s)
+RENDER TIME	RENDERZEIT
+%s of video, %.2fx real time	%s Video, %.2fx Echtzeit
+Colorblind filter	Farbenblind-Filter
+For colour blindness: the whole screen's colours shifted so those you mix up can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for Tritanopia (blue-blind). Videos Render Mode records keep their own colours.	Für Farbenblindheit: die Farben des ganzen Bildschirms so verschoben, dass verwechselte Farben unterscheidbar werden - Rot und Grün bei Protanopie (rotblind) und Deuteranopie (grünblind), Blau und Gelb bei Tritanopie (blaublind). Videos, die der Aufnahmemodus aufnimmt, behalten ihre eigenen Farben.
+Protanopia	Protanopie
+Deuteranopia	Deuteranopie
+Tritanopia	Tritanopie
+  Simulate it	  Simulieren
+With a Colorblind filter: the screen as a player with that colour blindness sees it, instead of corrected - to check a mod's colours.	Mit einem Farbenblind-Filter: der Bildschirm so, wie ein Spieler mit dieser Farbenblindheit ihn sieht, statt korrigiert - um die Farben eines Mods zu prüfen.
+  Combo stack method	  Combo-Stapelmethode
+With Combo stacking. BPM Based: hits less than 30 ms apart share one rating and combo popup, each lasting its beats, so spam stays light. No Limit: every hit its own, as Psych's - on spam, a pile of them (120 new ones a second at most, which looks the same, drawn together in one go).	Mit Combo stapeln. BPM Based: Treffer, die weniger als 30 ms auseinander liegen, teilen sich ein Bewertungs- und Combo-Popup, jedes so viele Schläge lang wie seine, damit Spam leicht bleibt. No Limit: jeder Treffer sein eigenes, wie bei Psych - bei Spam ein Haufen davon (höchstens 120 neue pro Sekunde, was gleich aussieht, alle auf einmal gezeichnet).
+BPM Based	BPM Based
+No Limit	No Limit
+# The Mods menu (issue #104)
+MODS	MODS
+UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	AUF/AB Mod   RECHTS/LINKS Knöpfe   ENTER an/aus   ESC speichern und zurück
+NO MODS INSTALLED	KEINE MODS INSTALLIERT
+Put mods in the mods folder (or a .zip),	Lege Mods in den Ordner mods (oder ein .zip),
+then RELOAD.	dann NEU LADEN.
+RELOAD	NEU LADEN
+No mods  //  %s	Keine Mods  //  %s
+TOP	NACH OBEN
+SETTINGS	EINSTELLUNGEN
+ON/OFF	AN/AUS
+ENABLE ALL	ALLE AN
+DISABLE ALL	ALLE AUS
+%d mods, %d on  //  %s	%d Mods, %d an  //  %s
+changed: the songs reload when you leave	geändert: die Songs laden beim Verlassen neu
+the order they load in	die Reihenfolge, in der sie laden
+No description provided.	Keine Beschreibung.
+* Moving or Toggling On/Off this Mod will reload the game's interface.	* Diesen Mod zu verschieben oder an- und auszuschalten lädt die Oberfläche des Spiels neu.
+No Mods found.	Keine Mods gefunden.
+PRESS BACK TO EXIT OR INSTALL A MOD	DRÜCKE ZURÜCK ZUM VERLASSEN ODER INSTALLIERE EINEN MOD
+Press BACKSPACE To Leave	Drücke BACKSPACE zum Verlassen
+Press B To Leave	Drücke B zum Verlassen
+Press a key (ESC: leave it, BACKSPACE: none)	Drücke eine Taste (ESC: so lassen, BACKSPACE: keine)
+This mod's settings.json has no settings the game can read.	Die settings.json dieses Mods hat keine Einstellungen, die das Spiel lesen kann.
+Reloading the songs...	Songs werden neu geladen...
+In the Mods menu	Im Mods-Menü
+Characters...	Figuren...
+Who stands on the stage in songs without characters of their own (the game's songs): yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change.	Wer in Songs ohne eigene Figuren (den Songs des Spiels) auf der Bühne steht: deine und die des Gegners, mit Vorschau. Auto ist BF aus deiner Psych-Kopie (sonst Hype); dazu die Figuren des Spiels und jede Figur der Psych-Kopie und der Mods. F2 schreibt dort die Figuren des Spiels als Psych-Figuren zum Ändern aus.
+CHARACTERS	FIGUREN
+LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   ENTER/ESC back	LINKS/RECHTS deine oder die des Gegners   AUF/AB, ein Buchstabe oder Klick: Figur   F2 Figuren ausschreiben   ENTER/ESC zurück
+YOURS (RIGHT)	DEINE (RECHTS)
+OPPONENT (LEFT)	GEGNER (LINKS)
+YOURS	DEINE
+WRITE OUT	AUSSCHREIBEN
+The song's own	Die des Songs
+Yours:	Deine:
+Opponent:	Gegner:
+Psych copy	Psych-Kopie
+not found	nicht gefunden
+drawn by the game	vom Spiel gezeichnet
+Principal P's song; each song its own	Principal P in diesem Song; jeder Song seine eigene
+Not loaded:	Nicht geladen:
+Not written:	Nicht geschrieben:
+Done	Fertig
+Drawing %s	Zeichne: %s
+F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.	Nochmal F2 zum Überschreiben: was in mods/Pulseforge Cast geändert wurde, wird ersetzt.
+Written to mods/Pulseforge Cast: the songs draw the figures from those files now.	Nach mods/Pulseforge Cast geschrieben: die Songs zeichnen die Figuren jetzt aus diesen Dateien.
+Saving the .ghx: every note listed...	Speichere die .ghx: jede Note aufgelistet...
+Stopping...	Halte an...
+ESC stop saving	ESC Speichern abbrechen
+Saving stopped: nothing was saved.	Speichern abgebrochen: nichts wurde gespeichert.
+ notes	 Noten

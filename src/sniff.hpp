@@ -112,7 +112,7 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
 
 // A chart as Psych Engine's JSON - what SNIFF writes, which every FNF engine
 // reads: sections of its own lengths and tempos, each note as many times as
-// it counts (2^31 notes at most: past that, God's Hand's .ghc and .ghn hold any number).
+// it counts (2^31 notes at most: past that, the game's .ghx lists any number).
 bool writeSniffJson(const std::string& path, const Chart& c, std::string& err);
 
 }  // namespace gh

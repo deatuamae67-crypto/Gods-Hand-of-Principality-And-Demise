@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "count_charts.hpp"
@@ -20,6 +20,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "ghx_chart.hpp"
 #include "json.hpp"
 #include "json_merge.hpp"
 #include "keys.hpp"
@@ -383,6 +384,25 @@ void metaChart(const json::Document& d, const json::Value& r, Chart& out) {
         }
 }
 
+// A .ghn's song keys (metaOf): the audio offset, the note skins and the
+// song's other keys, each as the JSON text it was. (R-Slice's .raid meta has
+// keys of its own, so only .ghn reads these.)
+void metaSong(const json::Document& d, const json::Value& r, Chart& out) {
+    const double off = json::Document::num(d.get(r, "offset"), 0.0);
+    out.songOffsetMs = std::isfinite(off) ? std::clamp(off, -600000.0, 600000.0) : 0.0;
+    out.arrowSkin = std::string(d.strOr(d.get(r, "arrowSkin"), ""));
+    out.splashSkin = std::string(d.strOr(d.get(r, "splashSkin"), ""));
+    out.disableNoteRGB = json::Document::boolean(d.get(r, "disableNoteRGB"), false);
+    out.songExtras.clear();
+    if (const json::Value* x = d.get(r, "songExtras"))
+        for (size_t i = 0; i < d.size(*x); ++i) {
+            const json::Value& kv = d.at(*x, i);
+            if (d.size(kv) < 2) continue;
+            std::string k(d.str(d.at(kv, 0))), v(d.str(d.at(kv, 1)));
+            if (!k.empty() && !v.empty()) out.songExtras.emplace_back(std::move(k), std::move(v));
+        }
+}
+
 // --------------------------------------------------------------- RAID ----
 //
 // R-Slice's .raid, read from what its files hold (raid.hpp tells the
@@ -737,6 +757,19 @@ std::string metaOf(const Chart& c) {
         j += std::string(i ? "," : "") + "[" + num(e.timeMs) + "," + esc(e.name) + "," + esc(e.v1) + "," + esc(e.v2) + "]";
     }
     j += std::string("],\"autochart\":") + (c.autoCharted ? "true" : "false");
+    // The song's audio offset, note skins and other keys (Psych 1.0's game
+    // over, JS Engine's credits, God's Hand's script times...): each key's
+    // JSON as text, so no value can spoil the rest of this.
+    if (c.songOffsetMs != 0) j += ",\"offset\":" + num(c.songOffsetMs);
+    if (!c.arrowSkin.empty()) j += ",\"arrowSkin\":" + esc(c.arrowSkin);
+    if (!c.splashSkin.empty()) j += ",\"splashSkin\":" + esc(c.splashSkin);
+    if (c.disableNoteRGB) j += ",\"disableNoteRGB\":true";
+    if (!c.songExtras.empty()) {
+        j += ",\"songExtras\":[";
+        for (size_t i = 0; i < c.songExtras.size(); ++i)
+            j += std::string(i ? "," : "") + "[" + esc(c.songExtras[i].first) + "," + esc(c.songExtras[i].second) + "]";
+        j += "]";
+    }
     j += ",\"playerNotes\":\"" + c.playerNotes.str() + "\",\"opponentNotes\":\"" + c.opponentNotes.str() + "\",\"rawNotes\":\"" +
          (c.rawNoteCount.isZero() ? (c.playerNotes + c.opponentNotes).str() : c.rawNoteCount.str()) + "\"}";
     return j;
@@ -878,12 +911,25 @@ struct Entry {
 // chart: every copy as a note when they are few; else those falling in the
 // same millisecond of a lane become one note counting for all of them.
 bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e, size_t& foldedAt, std::string& err) {
-    auto addNote = [&](const Note& n, double timeMs, const Count& count) {
+    // A count's place in the chart (in the note, or its index in bigCounts),
+    // found once for the copies that share it: a max-notes chart's 356,004
+    // cells are copies of four notes, each counting 8 KB (issue #123).
+    struct Place {
+        bool big = false;
+        uint32_t v = 1;
+    };
+    auto placeOf = [&](const Count& c) {
+        Place p;
+        if (c.fits64() && c.w[0] <= kMaxStack) p.v = uint32_t(c.w[0] ? c.w[0] : 1);
+        else p = {true, out.bigCounts.intern(c)};
+        return p;
+    };
+    auto addNote = [&](const Note& n, double timeMs, const Place& p) {
         Note x = n;
         x.time = timeMs;
-        x.flags = uint8_t(x.flags & ~kFlagBigCount);
+        x.flags = uint8_t(p.big ? (x.flags | kFlagBigCount) : (x.flags & ~kFlagBigCount));
+        x.setCount32(p.v);
         out.notes.push_back(x);
-        out.setCount(out.notes.back(), count);
     };
     auto countOf = [&](const Note& n) {
         if (!(n.flags & kFlagBigCount)) return Count(n.count32());
@@ -898,9 +944,10 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         const Count k = countOf(n);
         if (few || e.shift == 0) {
             if (e.shift == 0) {
-                addNote(n, double(t0) / 1e6, k.times(e.copies));
+                addNote(n, double(t0) / 1e6, placeOf(k.times(e.copies)));
             } else {
-                for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, k);
+                const Place p = placeOf(k);
+                for (uint64_t j = 0; j < e.copies; ++j) addNote(n, double(t0 + int64_t(j) * e.shift) / 1e6, p);
                 foldIfLarge(out, foldedAt);
             }
             continue;
@@ -918,12 +965,18 @@ bool addCopies(Chart& out, const Decoded& src, int64_t srcFirst, const Entry& e,
         }
         // In the order of time: j counted from the earliest copy.
         const int64_t base = e.shift > 0 ? t0 : last;
+        uint64_t lastTimes = 0;  // the copies a millisecond holds: mostly the same each time
+        Place lastPlace;
         for (int64_t b = b0; b <= b1; ++b) {
             const int64_t from = b * kNsPerMs - base, to = (b + 1) * kNsPerMs - base;  // relative to the earliest copy
             const int64_t j0 = std::max<int64_t>(0, from <= 0 ? 0 : (from + step - 1) / step);
             const int64_t j1 = std::min<int64_t>(int64_t(e.copies), to <= 0 ? 0 : (to + step - 1) / step);
             if (j1 <= j0) continue;
-            addNote(n, double(base + j0 * step) / 1e6, k.times(uint64_t(j1 - j0)));
+            if (uint64_t(j1 - j0) != lastTimes) {
+                lastTimes = uint64_t(j1 - j0);
+                lastPlace = placeOf(k.times(lastTimes));
+            }
+            addNote(n, double(base + j0 * step) / 1e6, lastPlace);
         }
         foldIfLarge(out, foldedAt);
     }
@@ -956,6 +1009,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
     const json::Value& r = d.root();
     out = Chart();
     metaChart(d, r, out);
+    metaSong(d, r, out);
     out.autoCharted = std::memcmp(h, "GHAC", 4) == 0 || json::Document::boolean(d.get(r, "autochart"), false);
     if (const json::Value* sk = d.get(r, "sideKeys"); sk && d.size(*sk) == 2)
         for (int s = 0; s < 2; ++s) out.sideKeys[s] = std::clamp(int(json::Document::num(&d.at(*sk, size_t(s)), 0)), 0, kMaxKeys);
@@ -1277,7 +1331,7 @@ bool loadCountChart(const std::string& path, Chart& out, std::string& err) {
 
 bool writeFnc1(const std::string& path, const Chart& chart, std::string& err) {
     if (chart.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
     // Cells by time, then lane (as the converter sorts them).
@@ -1328,11 +1382,12 @@ bool writeFnc1(const std::string& path, const Chart& chart, std::string& err) {
 // 255, the counts of any size beside: .ghc 4, .ghb 2).
 namespace {
 // A chart as the JSON part and the listed notes a .ghc or .ghb keeps.
-bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::string& err, uint64_t* notesOut) {
+bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::string& err, uint64_t* notesOut,
+                     bool keepAutoChart = false) {
     using ghnfmt::esc;
     using ghnfmt::num;
-    if (c.autoCharted) {
-        err = "an AutoChart chart plays only in God's Hand: it stays .ghac";
+    if (c.autoCharted && !keepAutoChart) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghac";
         return false;
     }
     sn = StreamedNotes{};
@@ -1342,6 +1397,15 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     j = "{\"song\":{\"song\":" + esc(c.title) + ",\"bpm\":" + num(bpm0) + ",\"speed\":" + num(c.speed) +
                     ",\"player1\":" + esc(c.player.empty() ? "bf" : c.player) + ",\"player2\":" + esc(c.opponent.empty() ? "dad" : c.opponent) +
                     ",\"gfVersion\":" + esc(c.gf) + ",\"stage\":" + esc(c.stage) + ",\"needsVoices\":true";
+    if (c.autoCharted) j += ",\"autochart\":true";  // a .ghx made by AutoChart (keepAutoChart)
+    // Holds shorter than a step stay holds when the chart has them (2.7.0's
+    // count charts, made from SNIFF's FL Studio notes: issue #124); without
+    // the mark every reader makes them taps, as Psych does.
+    for (const Note& n : c.notes)
+        if (n.length > 0 && n.length < c.stepMs(n.time) * 0.999) {
+            j += ",\"shortHolds\":true";
+            break;
+        }
     // One keyCount: the opponent's beside the player's (Leather) when the
     // sides differ, else the one both use (JSON keeps the first of two).
     // By the keys each side plays: a side without its own count plays the
@@ -1358,7 +1422,8 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
     if (c.songOffsetMs != 0) j += ",\"offset\":" + num(c.songOffsetMs);
     for (const auto& [k, v] : c.songExtras) {
         static const char* const kWritten[] = {"song",     "bpm",   "speed", "needsVoices", "player1", "player2", "player3", "gfVersion",
-                                               "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset"};
+                                               "stage",    "keyCount", "playerKeyCount", "mania", "notes", "events", "format", "offset",
+                                               "autochart", "shortHolds"};
         bool own = false;
         for (const char* w : kWritten) own = own || k == w;
         if (!own) j += "," + esc(k) + ":" + v;
@@ -1446,8 +1511,8 @@ bool chartToStreamed(const Chart& c, std::string& j, StreamedNotes& sn, std::str
 }
 }  // namespace
 
-bool chartAsStreamed(const Chart& c, std::string& json, StreamedNotes& sn, std::string& err) {
-    return chartToStreamed(c, json, sn, err, nullptr);
+bool chartAsStreamed(const Chart& c, std::string& json, StreamedNotes& sn, std::string& err, bool keepAutoChart) {
+    return chartToStreamed(c, json, sn, err, nullptr, keepAutoChart);
 }
 
 bool writeChartAsGhc(const std::string& path, const Chart& c, std::string& err, uint64_t* notesOut) {
@@ -1532,21 +1597,24 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
         return 1;
     }
     bool ok;
-    if (endsWithI(out, kCountChartExt)) ok = writeGhn(out, c, err);
-    else if (endsWithI(out, kBinaryChartExt)) ok = writeChartAsGhc(out, c, err);
-    else if (endsWithI(out, kBigitChartExt)) ok = writeChartAsGhb(out, c, err);
-    else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
-    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);      // 64-bit counts at most
+    std::string saved = out;
+    if (endsWithI(out, kGhxExt)) ok = writeChartAsOwn(out, c, saved, err);  // a billion notes at most, each a record (past that, .ghc)
+    else if (endsWithI(out, kBinaryChartExt)) {                              // any number: each cell one note counting all of its
+        std::string j;
+        StreamedNotes sn;
+        ok = chartAsStreamed(c, j, sn, err) && writeBinaryChart(out, j, sn, 3, err, streamedTotal(sn) > Count(kGhxMaxNotes));
+    } else if (endsWithI(out, kThrExt)) ok = writeThrChart(out, c, err);  // 2^53 notes at most, each a record
+    else if (endsWithI(out, ".bin")) ok = writeFnc1(out, c, err);        // 64-bit counts at most
     else {
-        err = "a max-notes chart is saved as .ghn, .ghc or .ghb (any number of notes), .thr or .bin";
+        err = "a max-notes chart is saved as .ghx (a billion notes at most), .ghc, .thr or .bin";
         ok = false;
     }
     if (!ok) {
         std::fprintf(stderr, "%s: %s\n", out.c_str(), err.c_str());
         return 1;
     }
-    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", out.c_str(), c.playerNotes.shown().c_str(), Count(c.notes.size()).grouped().c_str(),
-                Count(fileSize(out)).grouped().c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    std::printf("%s: %s notes in %s, %s bytes, %.2f s\n", saved.c_str(), c.playerNotes.shown().c_str(), Count(c.notes.size()).grouped().c_str(),
+                Count(fileSize(saved)).grouped().c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return 0;
 }
 
@@ -1618,23 +1686,41 @@ WrRefusal wrModeRefusal(const Chart& c) {
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
 }
 
+namespace {
+
+// A count for a line of text: every digit up to 30 of them, past that its
+// first three and the power of ten (2^65,536 - 1 has 19,729 digits).
+std::string countText(const Count& c) {
+    if (c.bits() <= 99) return c.grouped();
+    const std::string d = c.str();
+    return "about " + d.substr(0, 1) + "." + d.substr(1, 2) + "e" + std::to_string(d.size() - 1);
+}
+
+}  // namespace
+
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
+    std::string written = out;  // a .ghx asked for past a billion notes is a .ghc (issue #120)
     auto done = [&](const Count& notes, std::string detail) {
         if (info) {
             info->notes = notes;
-            info->outBytes = fileSize(out);
+            info->outBytes = fileSize(written);
             info->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             info->detail = std::move(detail);
+            info->written = written;
         }
         return true;
     };
-    if (isAutoChartFile(in) && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
+    if (endsWithI(out, kBigitChartExt) || endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
+        err = "the game's old .ghb, .ghn and .ghac are no longer written: write .ghx (or .ghc, which holds any number of notes)";
         return false;
     }
-    const bool toBigit = endsWithI(out, kBigitChartExt);
+    const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
+    if (isAutoChartFile(in) && !toGhx) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+        return false;
+    }
     std::string flpFile;
     int flpPattern = -1;
     const bool fromFlp = flpChartPath(in, flpFile, flpPattern);
@@ -1650,34 +1736,46 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
-    if ((endsWithI(out, kBinaryChartExt) || toBigit) && (isCountChart(in) || isThrChart(in) || fromFlp || edit)) {
-        // A count chart (.ghn, the iutk engine's .bin, .raid), a .thr or an FL
-        // Studio project (a pattern, or song.flp#playlist): read, then its notes listed.
-        Chart c;
-        if (!load(c)) return false;
-        if (!(toBigit ? writeChartAsGhb(out, c, err) : writeChartAsGhc(out, c, err))) return false;
-        return done(c.playerNotes + c.opponentNotes, "");
-    }
-    if (endsWithI(out, kBinaryChartExt) || toBigit) {  // a JSON (or .ghc, .ghb): its notes as they are, never all in a Chart
-        ConvertStats st;
-        if (!(toBigit ? convertChartToBigit(in, out, err, &st) : convertChartToBinary(in, out, err, &st))) return false;
-        return done(Count(st.notes), "");
+    if (toGhx || toGhc) {  // the game's own: .ghx (issue #114), or .ghc for any number of notes (issue #120)
+        std::string skeleton;
+        StreamedNotes sn;
+        if (!fromFlp && !edit && !isCountChart(in) && !isThrChart(in) && !isAutoChartFile(in)) {
+            // A JSON or a .ghx (or an old .ghc, .ghb): its notes as they are, never all in a Chart.
+            const bool read = isGhxChart(in)      ? readGhxChart(in, skeleton, sn, err)
+                              : isBinaryChart(in) ? readBinaryChart(in, skeleton, sn, err)
+                              : isBigitChart(in)  ? readBigitChart(in, skeleton, sn, err)
+                                                  : streamChartSkeleton(in, skeleton, sn, err);
+            if (!read) return false;
+        } else {
+            // A count chart (the iutk engine's .bin, .raid, an old .ghn or
+            // .ghac), a .thr or an FL Studio project (a pattern, or
+            // song.flp#playlist): read, then its notes as the game's.
+            Chart c;
+            if (!load(c) || !chartAsStreamed(c, skeleton, sn, err, true)) return false;
+        }
+        GhxWriteStats st;
+        if (toGhc) {  // asked for: each stack one note counting all of its notes
+            st.total = streamedTotal(sn);
+            if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
+            return done(st.total, "(.ghc)");
+        }
+        // Every note listed, past a billion too (issue #124); only what the
+        // disk cannot hold listed (or 2^64 notes and more) is the .ghc beside
+        // it, and the detail says so.
+        if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
+        if (st.asGhc)
+            return done(st.total, "(it counts " + countText(st.total) + " notes" + (st.whyGhc.empty() ? std::string() : ": " + st.whyGhc) +
+                                      " - saved as .ghc, every note counted)");
+        return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
+                                  (st.listed ? ", every note listed (revision 3)" : std::string()) +
+                                  (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
+                                  ")");
     }
     Chart c;
     if (!load(c)) return false;
-    if (!c.autoCharted && endsWithI(out, kAutoChartExt)) {
-        err = ".ghac is AutoChart's own format; save a charted song as .ghn";
+    if (c.autoCharted) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
         return false;
-    }
-    if (c.autoCharted && !endsWithI(out, kAutoChartExt)) {
-        err = "an AutoChart chart plays only in God's Hand; it can only be saved as .ghac";
-        return false;
-    }
-    if (endsWithI(out, kCountChartExt) || endsWithI(out, kAutoChartExt)) {
-        GhnStats st;
-        if (!writeGhn(out, c, err, &st)) return false;
-        return done(st.total, "in " + Count(st.notes).grouped() + " (" + std::to_string(st.blocks) + " blocks, " + std::to_string(st.repeats) +
-                                  " repeated)");
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
         if (!writeThrChart(out, c, err)) return false;
@@ -1691,7 +1789,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghn, .ghc, .ghb, .thr, .bin or .json";
+    err = "write .ghx, .ghc, .thr, .bin or .json";
     return false;
 }
 
@@ -1702,7 +1800,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
         std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
         return 1;
     }
-    std::printf("%s -> %s: %s notes%s%s, %s bytes, %.2f s\n", in.c_str(), out.c_str(), info.notes.shown().c_str(),
+    std::printf("%s -> %s: %s notes%s%s, %s bytes, %.2f s\n", in.c_str(), info.written.c_str(), info.notes.shown().c_str(),
                 info.detail.empty() ? "" : " ", info.detail.c_str(), Count(info.outBytes).grouped().c_str(), info.seconds);
     return 0;
 }

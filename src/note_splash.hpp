@@ -123,6 +123,19 @@ bool colouredHeads(const NoteHeads& m);
 // not show colours of their own.
 bool noteSkinIsTemplate(const NoteHeads& m, std::string_view path);
 
+// Psych's Note Skins (Options > Note skin, issue #104): the pictures
+// images/noteSkins/NOTE_assets-<key>.png of some folders, named as their
+// list.txt names them ("Future" for NOTE_assets-future.png).
+// The key Psych makes of a name: trimmed, in lower case, spaces as _.
+std::string noteSkinKey(std::string_view name);
+// The skins in images/noteSkins/ (or noteskins/) of these folders, one of
+// each key: the names list.txt gives, in its order, folder after folder;
+// then the pictures no list names, by their own names, sorted.
+std::vector<std::string> listNoteSkins(const std::vector<std::string>& roots);
+// Skin `name`'s picture in the first of these folders that has it ("" when
+// none): the one its key names, or the one named as it is, in any case.
+std::string findNoteSkin(const std::vector<std::string>& roots, std::string_view name);
+
 // Random numbers for the splashes' variants and frame rates (xorshift32):
 // the same song played again, or rendered, picks the same ones.
 inline uint32_t splashRandom(uint32_t& s) {

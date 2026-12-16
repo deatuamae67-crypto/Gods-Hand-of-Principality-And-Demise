@@ -1,15 +1,24 @@
 # Mods
 
-God's Hand plays Friday Night Funkin' mods made for Psych Engine (0.4 to 0.7.3 and 1.0), JS Engine, Kade and the base game, V-Slice songs and PulseForge charts. See also: [Charts](Charts.md), [Lua API](Lua-API.md), [Editors](Editors.md).
+Pulseforge Rewrite plays Friday Night Funkin' mods made for Psych Engine (0.4 to 0.7.3 and 1.0), JS Engine, Kade and the base game, V-Slice songs and PulseForge charts. See also: [Charts](Charts.md), [Lua API](Lua-API.md), [Editors](Editors.md).
 
 ## Installing
 
-- **Computers**: put the mod in the `mods/` folder next to the game, as a folder or a `.zip`. A `.zip` is unpacked into a folder of its own when the game starts; the archive moves to `mods/.installed/`.
+- **Computers**: put the mod in the `mods/` folder next to the game, as a folder or a `.zip`. A `.zip` is unpacked into a folder of its own when the game starts; the archive moves to `mods/.installed/`. A zip that unpacks to more than the disk has free is left as it is, nothing written, and the game says how much it needs (a chart of repeated blocks deflates to a hundredth: "charts made in sniff - every note" is 149 MB zipped and 11 GB unpacked).
 - **Android**: the game's files are in `Android/data/com.godshand.game/files/`, with `mods/` inside. Freeplay → **IMPORT ZIP** installs a `.zip` picked with the system's file picker.
-- **Mod packs**: Freeplay `M` downloads and installs packs from the game's `mods` release (46 packs, 803 songs from JS Engine mods among them, and "charts made in sniff": the charts made with the game for issue #36). Not all of these mods are by the game's author: they belong to their creators.
+- **Mod packs**: Freeplay `M` downloads and installs packs from the game's `mods` release (47 packs, 803 songs from JS Engine mods among them, "charts made in sniff": the charts made with the game for issue #36, and "charts made in sniff - every note": AMFOTERNOST's 3.56 trillion notes as an 11 GB `.ghx`, issue #124). Not all of these mods are by the game's author: they belong to their creators.
 - **Changes in the packs**: with Options → INTERFACE → **Auto-update** on, the game compares the packs you installed with the `mods` release when it starts (each zip's checksum, and when one differs, its list of files, read from the end of the zip without downloading it). **MOD PACKS** on the main menu then shows the packs that **CHANGED**, with the songs and files added, changed and removed: **INSTALL CHANGES** downloads and installs them, **REMOVE CHANGES** puts back the files they replaced, and **REMOVE PACK** takes the pack off (`ENTER` twice). Files you put in a pack's folder yourself stay.
 
 Freeplay lists every song the game finds; the mod's name comes from its `pack.json` or `mod.json` (`"name"`), else its folder.
+
+## The Mods menu
+
+**MODS** on the main menu is Psych Engine 1.0's Mods menu, as JS Engine and H-Slice have it, in the engine's look or in Psych's (Options → INTERFACE → Psych menus):
+
+- The mods of `mods/` **in the order they load**, each with its picture, name and description from its `pack.json` (`name`, `description`, `color`: `[r, g, b]`, the background's tint while it is chosen, `restart`, and `iconFramerate` for a `pack.png` of 150 × 150 frames; `pack-pixel.png` is drawn without smoothing). Psych's folders of `mods/` itself (`songs`, `data`, `images`, `characters`...) are not mods and are not listed.
+- `UP`/`DOWN` (`SHIFT`: four at a time, `HOME`/`END`) choose a mod, `ENTER` turns it on or off, `RIGHT` goes to the buttons: **TOP**, **UP** and **DOWN** move it in the order (past the bottom is the top, as in Psych), **SETTINGS** opens its settings and **ON/OFF** turns it on or off; under the list, **RELOAD** (the songs found again and new `.zip` mods unpacked) and **ENABLE ALL** / **DISABLE ALL**. The mouse picks a mod, drags it to another place (over the list's top or bottom it scrolls on) and clicks the buttons; the wheel scrolls.
+- The order and the switches are kept in `mods/modsList.txt` as Psych keeps them (`folder|1` or `folder|0` a line). Freeplay lists the songs in that order, a mod turned off is left out, and mods not in the list yet come after those in it, by name. `ESC` (`BACKSPACE` in Psych's look) saves and leaves; with changes, the songs are found again (Psych restarts the game for it). A mod with `"restart": true` reloads the game's interface when it is moved or turned on or off.
+- **SETTINGS** is Psych's Mod Settings: the options of the mod's `data/settings.json` (`bool`, `int`, `float`, `percent`, `string` with its `options`, `keybind`; `min`, `max`, `step`, `decimals` and `format` with `%v` for the value), changed with `LEFT`/`RIGHT` (`ENTER` for a switch, and for a keybind the next key pressed: `ESC` keeps it, `BACKSPACE` clears it). The values chosen are kept in `modSettings.json` beside the game's settings, never in the mod's own files, and `getModSetting` gives them to the mod's scripts.
 
 ## What a mod folder holds
 
@@ -25,8 +34,12 @@ The Psych Engine layout:
 | `sounds/`, `music/`, `fonts/`, `videos/`, `shaders/` | What scripts and stages load by name |
 | `scripts/` | Scripts that run in every song of the mod |
 | `custom_events/`, `custom_notetypes/` | Events and note types: a `.txt` description and a script |
-| `weeks/` | Psych's week files. God's Hand lists every song of the mod in Freeplay; its Story mode has the game's own songs |
-| `data/settings.json` | The mod's settings, read with `getModSetting` |
+| `weeks/` | Psych's week files. Pulseforge Rewrite lists every song of the mod in Freeplay; its Story mode has the game's own songs |
+| `data/settings.json` | The mod's settings: chosen in MODS → SETTINGS, read with `getModSetting` |
+
+### Characters for the game's own songs
+
+Any character file of a mod (`characters/` or `data/characters/`) can stand in the game's own songs: Options → "Characters..." lists them for your side and the opponent's ([Options: characters](Options.md#characters)). F2 there writes the game's own figures out as a mod, `mods/Pulseforge Cast/`: their Sparrow atlases, Psych character files and icons, which the game's songs then draw them from. Change them there, or copy them into a mod of your own.
 
 ### Characters that drain health
 
@@ -51,7 +64,7 @@ The game also finds songs in other layouts: mods inside mods; full game builds w
 
 ### Note splashes
 
-With the Psych interface, a SICK! hit makes Psych Engine's splash on its receptor instead of God's Hand's burst (Options → Splash style: Auto), from the first place Psych would find it: the song's mod, the other mods, then your Psych copy. The splashes sit between the receptors and the notes (`grpNoteSplashes`: hidden with the HUD, or by scripts, as in Psych), at Note splash opacity, and play at the place of the hit.
+With the Psych interface, a SICK! hit makes Psych Engine's splash on its receptor instead of Pulseforge Rewrite's burst (Options → Splash style: Auto), from the first place Psych would find it: the song's mod, the other mods, then your Psych copy. The splashes sit between the receptors and the notes (`grpNoteSplashes`: hidden with the HUD, or by scripts, as in Psych), at Note splash opacity, and play at the place of the hit.
 
 - **Psych 0.6.3**, chosen when the song's mod has `images/noteSplashes.png` but not the new picture (or nothing else is found): its animations `note splash purple 1` to `note splash red 2`, one of the two at random, 24 frames a second give or take 2, in the picture's own colours turned round the colour wheel to the colour of the note hit, as 0.6.3's colour swap does.
 - **Psych 0.7.3 and 1.0**, from `images/noteSplashes/noteSplashes.png`: the settings next to the picture, 0.7.3's `.txt` (the animation's name, the lowest and highest frame rates, then an offset for each animation) or 1.0's `.json` (each animation by its `noteData`, with its `fps`, `offsets` and `indices`, and the picture's `scale`, `allowRGB` and `rgb`); as many variants as the picture has; its red, green and blue replaced by the colours of the note hit (Note colors..., or the note type's). Options → Note splash skin adds the skin's name (`noteSplashes-vanilla`, `-diamond`, `-electric`, `-sparkles` and those the mods bring, listed in `images/noteSplashes/list.txt` or found by their file names); a chart's own `splashSkin` goes first.

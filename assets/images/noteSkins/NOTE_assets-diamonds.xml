@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextureAtlas imagePath="NOTE_assets-diamonds.png">
+	<!-- Pulseforge Rewrite's own note skin: tools/make_noteskins.py -->
+	<SubTexture name="arrowDOWN0000" x="810" y="468" width="160" height="160"/>
+	<SubTexture name="arrowLEFT0000" x="162" y="468" width="160" height="160"/>
+	<SubTexture name="arrowRIGHT0000" x="162" y="792" width="160" height="160"/>
+	<SubTexture name="arrowUP0000" x="486" y="630" width="160" height="160"/>
+	<SubTexture name="blue hold end0000" x="648" y="792" width="52" height="64"/>
+	<SubTexture name="blue hold piece0000" x="702" y="792" width="52" height="44"/>
+	<SubTexture name="blue0000" x="648" y="468" width="160" height="160"/>
+	<SubTexture name="down confirm0000" x="468" y="0" width="232" height="232"/>
+	<SubTexture name="down confirm0001" x="468" y="0" width="232" height="232"/>
+	<SubTexture name="down confirm0002" x="702" y="0" width="232" height="232"/>
+	<SubTexture name="down confirm0003" x="702" y="0" width="232" height="232"/>
+	<SubTexture name="down press0000" x="0" y="630" width="160" height="160"/>
+	<SubTexture name="down press0001" x="0" y="630" width="160" height="160"/>
+	<SubTexture name="down press0002" x="162" y="630" width="160" height="160"/>
+	<SubTexture name="down press0003" x="162" y="630" width="160" height="160"/>
+	<SubTexture name="green hold end0000" x="648" y="792" width="52" height="64"/>
+	<SubTexture name="green hold piece0000" x="702" y="792" width="52" height="44"/>
+	<SubTexture name="green0000" x="324" y="630" width="160" height="160"/>
+	<SubTexture name="left confirm0000" x="0" y="0" width="232" height="232"/>
+	<SubTexture name="left confirm0001" x="0" y="0" width="232" height="232"/>
+	<SubTexture name="left confirm0002" x="234" y="0" width="232" height="232"/>
+	<SubTexture name="left confirm0003" x="234" y="0" width="232" height="232"/>
+	<SubTexture name="left press0000" x="324" y="468" width="160" height="160"/>
+	<SubTexture name="left press0001" x="324" y="468" width="160" height="160"/>
+	<SubTexture name="left press0002" x="486" y="468" width="160" height="160"/>
+	<SubTexture name="left press0003" x="486" y="468" width="160" height="160"/>
+	<SubTexture name="purple hold end0000" x="648" y="792" width="52" height="64"/>
+	<SubTexture name="purple hold piece0000" x="702" y="792" width="52" height="44"/>
+	<SubTexture name="purple0000" x="0" y="468" width="160" height="160"/>
+	<SubTexture name="red hold end0000" x="648" y="792" width="52" height="64"/>
+	<SubTexture name="red hold piece0000" x="702" y="792" width="52" height="44"/>
+	<SubTexture name="red0000" x="0" y="792" width="160" height="160"/>
+	<SubTexture name="right confirm0000" x="468" y="234" width="232" height="232"/>
+	<SubTexture name="right confirm0001" x="468" y="234" width="232" height="232"/>
+	<SubTexture name="right confirm0002" x="702" y="234" width="232" height="232"/>
+	<SubTexture name="right confirm0003" x="702" y="234" width="232" height="232"/>
+	<SubTexture name="right press0000" x="324" y="792" width="160" height="160"/>
+	<SubTexture name="right press0001" x="324" y="792" width="160" height="160"/>
+	<SubTexture name="right press0002" x="486" y="792" width="160" height="160"/>
+	<SubTexture name="right press0003" x="486" y="792" width="160" height="160"/>
+	<SubTexture name="up confirm0000" x="0" y="234" width="232" height="232"/>
+	<SubTexture name="up confirm0001" x="0" y="234" width="232" height="232"/>
+	<SubTexture name="up confirm0002" x="234" y="234" width="232" height="232"/>
+	<SubTexture name="up confirm0003" x="234" y="234" width="232" height="232"/>
+	<SubTexture name="up press0000" x="648" y="630" width="160" height="160"/>
+	<SubTexture name="up press0001" x="648" y="630" width="160" height="160"/>
+	<SubTexture name="up press0002" x="810" y="630" width="160" height="160"/>
+	<SubTexture name="up press0003" x="810" y="630" width="160" height="160"/>
+</TextureAtlas>

@@ -1,6 +1,6 @@
 # HScript
 
-HScript is the part of Haxe that Psych Engine runs as scripts. God's Hand has its own HScript interpreter in C++, wired to the same scene the Lua API uses, so Lua and HScript see and change the same objects. See also: [Lua API](Lua-API.md), [Callbacks](Callbacks.md).
+HScript is the part of Haxe that Psych Engine runs as scripts. Pulseforge Rewrite has its own HScript interpreter in C++, wired to the same scene the Lua API uses, so Lua and HScript see and change the same objects. See also: [Lua API](Lua-API.md), [Callbacks](Callbacks.md).
 
 ## Where it runs
 
@@ -40,7 +40,7 @@ function onBeatHit() {
 - `import`, `using` and `package` lines are accepted and do nothing: every class below is already known.
 - `class`, `enum`, `abstract`, `typedef` and macros are not supported.
 
-A name that is not known (a class God's Hand does not have) is `null` instead of an error, so a script that uses one feature the game lacks still runs the rest.
+A name that is not known (a class Pulseforge Rewrite does not have) is `null` instead of an error, so a script that uses one feature the game lacks still runs the rest.
 
 ## What scripts can use
 
@@ -54,7 +54,7 @@ A name that is not known (a class God's Hand does not have) is `null` instead of
 | `FlxG` | `FlxG.width`, `FlxG.height`, `FlxG.camera`, `FlxG.cameras`, `FlxG.sound` (`FlxG.sound.play`, `FlxG.sound.music`), `FlxG.keys`, `FlxG.mouse`, `FlxG.random`, `FlxG.save`, `FlxG.fullscreen`, `FlxG.timeScale`... |
 | `FlxSprite`, `FlxText`, `FlxSkewedSprite`, `FlxBackdrop`, `ModchartSprite` | Sprites and texts: `new FlxSprite(x, y)`, `loadGraphic`, `frames`, `animation.addByPrefix`, `animation.play`, `makeGraphic`, `setGraphicSize`, `updateHitbox`, `screenCenter`, `velocity`, `acceleration`, `colorTransform` (its multipliers and offsets, tweened as D&B's Colored_Apple event does: `FlxTween.tween(game.dad.colorTransform, {redOffset: 255, redMultiplier: 0}, 1)`), `setColorTransform`... |
 | `FlxGroup`, `FlxTypedGroup`, `FlxSpriteGroup`, `FlxTypedSpriteGroup`, `FlxContainer`, `FlxSpriteContainer`, `FlxTypedContainer` | Groups: `add`, `remove`, `members`, `forEach`, `length` |
-| `FlxCamera` | Cameras: `zoom`, `angle`, `alpha`, `scroll`, `shake`, `flash`, `fade`, `setFilters` |
+| `FlxCamera` | Cameras: `zoom`, `angle`, `alpha`, `scroll`, `shake`, `flash`, `fade`, `setFilters`, `follow(game.camFollow)`. `new FlxCamera(x, y, width, height, zoom)` makes one of the script's own, drawn once `FlxG.cameras.add` (on top) or `FlxG.cameras.insert(camera, position)` puts it in the list; `FlxG.cameras.remove` takes it off. Keep it with `setVar(name, camera)` and Lua finds it by that name ([Lua API → Cameras](Lua-API.md#cameras)). |
 | `FlxTween`, `FlxEase`, `FlxTimer` | `FlxTween.tween(obj, {x: 100}, 1, {ease: FlxEase.sineInOut, onComplete: f})`, `FlxTween.color`, `new FlxTimer().start(1, f, loops)` |
 | `FlxColor` | Colours: `FlxColor.RED`, `FlxColor.fromRGB(r, g, b)`, `FlxColor.fromString('#FF0000')`... |
 | `FlxMath`, `FlxPoint`, `FlxBasePoint` | `FlxMath.lerp`, `FlxMath.bound`, `FlxMath.roundDecimal`...; points |
@@ -63,7 +63,8 @@ A name that is not known (a class God's Hand does not have) is `null` instead of
 | `MP4Handler`, `VideoHandler`, `FlxVideo`, `FlxVideoSprite`, `VideoSprite`, `MP4Sprite` | Videos, as the video libraries of Psych mods |
 | `Paths` | `Paths.image`, `Paths.sound`, `Paths.music`, `Paths.font`, `Paths.getSparrowAtlas`, `Paths.getPackerAtlas`, `Paths.txt`, `Paths.json`... |
 | `Conductor`, `ClientPrefs` | `Conductor.songPosition`, `Conductor.bpm`, `Conductor.crochet`...; the player's options (`ClientPrefs.data.downScroll`...) |
-| `CoolUtil`, `Application`, `Lib` | Psych and OpenFL helpers scripts use |
+| `CoolUtil`, `Application`, `Lib` | Psych and OpenFL helpers scripts use; JS Engine's `CoolUtil.formatCompactNumber(n)` ("1.34 thousand", "1.56 quadrillion") |
+| `PlayState.formatNumber(n)`, `FlxStringUtil` | JS Engine's count text, written as the options say (Three digit delimiter, Count style: "1,839,929", "1.56 quadrillion"); flixel's `FlxStringUtil.formatMoney(n, showDecimal, englishStyle)` ("1,234.50") and `FlxStringUtil.formatTime(seconds, showMs)` ("1:07"). From Lua: `callMethodFromClass('PlayState', 'formatNumber', {n})` |
 | `Math`, `Std`, `StringTools`, `Reflect`, `Type`, `Sys`, `Date` | The Haxe standard library: `Std.int`, `Std.parseFloat`, `Std.string`, `Std.random`, `Std.isOfType`, `StringTools.replace`, `Reflect.field`, `Reflect.setProperty`, `Type.getClassName`, `Sys.time`, `Date.now()`... |
 | `Map`, `StringMap`, `IntMap`, `ObjectMap`, `Array` | Collections |
 | `Function_Continue`, `Function_Stop`, `Function_StopLua`, `Function_StopHScript`, `Function_StopAll` | What callbacks return |

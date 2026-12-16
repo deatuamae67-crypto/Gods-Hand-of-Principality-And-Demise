@@ -13,7 +13,7 @@
 
 namespace gh::pf {
 
-bool on() { return !pm::on() && app().settings.menuStyle == 0; }
+bool on() { return !pm::on(); }  // the engine's own look (issue #114), unless the menus are Psych's
 
 Palette palette(Color accent) {
     // PulseForge's own theme ("PulseForge"): its menus' colours, the accent
@@ -119,7 +119,7 @@ void surface(Surface s, double now, Color accent) {
     DrawRectangleRec({20, 132, 108, 532}, Color{24, 13, 53, 220});
     DrawRectangleLinesEx({20, 132, 108, 532}, 1, p.accent);
     DrawRectangleRec({31, 151, 86, 5}, p.accent);
-    text("GH//CORE", 31, 177, 1.0f, p.title);
+    text("PR//CORE", 31, 177, 1.0f, p.title);
     text(surfaceLabel(s), 31, 207, 0.78f, p.muted);
     for (int i = 0; i < 12; ++i) {
         const float wave = 0.5f + 0.5f * float(std::sin(now * 3.0 + double(i) * 0.72));
@@ -139,7 +139,7 @@ void surface(Surface s, double now, Color accent) {
 
 void title(std::string_view t, Color accent) {
     const Palette p = palette(accent);
-    const std::string shown = "GOD'S HAND  //  " + upper(i18n::trText(t));
+    const std::string shown = "PULSEFORGE REWRITE  //  " + upper(i18n::trText(t));
     i18n::Untranslated already;
     text(shown, 44, 30, 2.1f, p.title);
 }

@@ -338,6 +338,100 @@ bool noteSkinIsTemplate(const NoteHeads& m, std::string_view path) {
     return l.find("noteskins/") != std::string::npos && !colouredHeads(m);
 }
 
+// ------------------------------------------------- Note skins (#104) --
+
+std::string noteSkinKey(std::string_view name) {
+    std::string k = toLower(trim(name));
+    std::replace(k.begin(), k.end(), ' ', '_');
+    return k;
+}
+
+namespace {
+constexpr std::string_view kSkinPrefix = "NOTE_assets-";
+
+// A folder's NOTE_assets-<name>.png pictures: <name> in lower case -> the
+// picture's path and <name> as it is.
+struct SkinDir {
+    std::vector<std::pair<std::string, std::pair<std::string, std::string>>> pics;  // sorted by the first
+    std::string list;                                                              // its list.txt
+    const std::pair<std::string, std::string>* find(const std::string& lower) const {
+        auto it = std::lower_bound(pics.begin(), pics.end(), lower, [](const auto& p, const std::string& v) { return p.first < v; });
+        return it != pics.end() && it->first == lower ? &it->second : nullptr;
+    }
+};
+
+// The noteSkins/ (and noteskins/) folders of these roots; one folder is not
+// read twice (both spellings are the same folder where case does not count).
+std::vector<SkinDir> skinDirs(const std::vector<std::string>& roots) {
+    namespace fs = std::filesystem;
+    std::vector<SkinDir> out;
+    std::vector<fs::path> seen;
+    for (std::string root : roots) {
+        if (root.empty()) continue;
+        if (root.back() != '/' && root.back() != '\\') root += '/';
+        for (const char* sub : {"images/noteSkins", "images/noteskins"}) {
+            const std::string dir = root + sub;
+            const fs::path p(std::u8string(dir.begin(), dir.end()));
+            std::error_code ec;
+            if (!fs::is_directory(p, ec)) continue;
+            const fs::path canon = fs::weakly_canonical(p, ec);
+            if (std::find(seen.begin(), seen.end(), canon) != seen.end()) continue;
+            seen.push_back(canon);
+            SkinDir d;
+            for (const auto& e : fs::directory_iterator(p, ec)) {
+                const auto u = e.path().filename().u8string();
+                const std::string n(u.begin(), u.end());
+                if (n.size() <= kSkinPrefix.size() + 4 || n.compare(0, kSkinPrefix.size(), kSkinPrefix) != 0 || !endsWithI(n, ".png"))
+                    continue;
+                const std::string name = n.substr(kSkinPrefix.size(), n.size() - kSkinPrefix.size() - 4);
+                const auto full = e.path().u8string();
+                d.pics.push_back({toLower(name), {std::string(full.begin(), full.end()), name}});
+            }
+            std::sort(d.pics.begin(), d.pics.end());
+            scene::readFile(dir + "/list.txt", d.list);
+            out.push_back(std::move(d));
+        }
+    }
+    return out;
+}
+}  // namespace
+
+std::vector<std::string> listNoteSkins(const std::vector<std::string>& roots) {
+    std::vector<std::string> out, keys, loose;
+    auto add = [&](std::vector<std::string>& to, const std::string& name, const std::string& key) {
+        if (std::find(keys.begin(), keys.end(), key) != keys.end()) return;
+        keys.push_back(key);
+        to.push_back(name);
+    };
+    const std::vector<SkinDir> dirs = skinDirs(roots);
+    for (const SkinDir& d : dirs) {
+        std::string_view text = d.list;
+        if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);  // a BOM
+        while (!text.empty()) {
+            const size_t nl = text.find('\n');
+            const std::string name = trim(text.substr(0, nl));
+            text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+            if (name.empty()) continue;
+            if (d.find(noteSkinKey(name)) || d.find(toLower(name))) add(out, name, noteSkinKey(name));
+        }
+    }
+    for (const SkinDir& d : dirs)
+        for (const auto& p : d.pics) add(loose, p.second.second, noteSkinKey(p.second.second));
+    std::sort(loose.begin(), loose.end(), [](const std::string& a, const std::string& b) { return toLower(a) < toLower(b); });
+    out.insert(out.end(), loose.begin(), loose.end());
+    return out;
+}
+
+std::string findNoteSkin(const std::vector<std::string>& roots, std::string_view name) {
+    if (trim(name).empty()) return {};
+    const std::string key = noteSkinKey(name), lower = toLower(name);
+    for (const SkinDir& d : skinDirs(roots)) {
+        if (const auto* p = d.find(key)) return p->first;
+        if (const auto* p = d.find(lower)) return p->first;
+    }
+    return {};
+}
+
 int splashFrameAt(const SplashAnim& a, double fps, double seconds) {
     if (a.frames.empty()) return -1;
     if (!(fps > 0)) fps = 24;

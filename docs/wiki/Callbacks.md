@@ -29,8 +29,8 @@ Most callbacks return nothing. Those marked **stoppable** below can return `Func
 | `onCountdownStarted()` | The countdown has started. |
 | `onCountdownTick(counter)` | Each beat of the countdown: 0 (three), 1 (two), 2 (one), 3 (go). |
 | `onSongStart()` | The music starts. |
-| `onStepHit()` | A new step (a quarter of a beat); `curStep` is up to date. God's Hand also passes the step as an argument. |
-| `onBeatHit()` | A new beat; `curBeat` is up to date. God's Hand also passes the beat. |
+| `onStepHit()` | A new step (a quarter of a beat); `curStep` is up to date. Pulseforge Rewrite also passes the step as an argument. |
+| `onBeatHit()` | A new beat; `curBeat` is up to date. Pulseforge Rewrite also passes the beat. |
 | `onSectionHit()` | A new section; `curSection`, `mustHitSection`, `gfSection` and `altAnim` are up to date. |
 | `onMoveCamera(focus)` | A section moves the camera to `'boyfriend'`, `'dad'` or `'gf'`. |
 | `onEndSong()` | **Stoppable**: the song is over. Return `Function_Stop` to stay (an ending cutscene) and call `endSong()` later. |

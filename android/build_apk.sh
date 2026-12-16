@@ -35,10 +35,11 @@ strip="$(ls "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-strip | head -n1)"
 version="$(sed -n 's/^project(GodsHand VERSION \([0-9.]*\).*/\1/p' "$root/CMakeLists.txt")"
 IFS=. read -r vmaj vmin vpat <<<"$version"
 code=$((vmaj * 10000 + vmin * 100 + vpat))
-echo "God's Hand $version (versionCode $code) for: $abis"
+echo "Pulseforge Rewrite $version (versionCode $code) for: $abis"
 
 rm -rf "$work"
-mkdir -p "$work/lib" "$work/classes" "$work/dex" "$work/assets/assets/fonts" "$work/assets/assets/lang" "$work/assets/assets/credits" "$work/assets/songs"
+mkdir -p "$work/lib" "$work/classes" "$work/dex" "$work/assets/assets/fonts" "$work/assets/assets/lang" "$work/assets/assets/credits" \
+  "$work/assets/assets/images/noteSkins" "$work/assets/songs"
 
 # ---- native code
 for abi in $abis; do
@@ -61,6 +62,7 @@ javac --release 8 -Xlint:-options -cp "$jar" -d "$work/classes" $(find "$here/ja
 cp "$root"/assets/fonts/*.ttf "$root"/assets/fonts/*.txt "$work/assets/assets/fonts/"
 cp "$root"/assets/lang/*.txt "$work/assets/assets/lang/"  # the other languages (Options > Language)
 cp "$root"/assets/credits/*.png "$work/assets/assets/credits/"  # the people's pictures in the credits
+cp "$root"/assets/images/noteSkins/* "$work/assets/assets/images/noteSkins/"  # the game's own note skins (Options > Note skin)
 # The license and the third-party license texts travel with the game.
 mkdir -p "$work/assets/licenses"
 cp "$root/LICENSE" "$work/assets/"

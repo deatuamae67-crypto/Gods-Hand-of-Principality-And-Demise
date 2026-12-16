@@ -13,6 +13,7 @@
 #include <numeric>
 #include <unordered_set>
 
+#include "chart.hpp"
 #include "json.hpp"
 
 namespace gh {
@@ -160,6 +161,48 @@ std::vector<int> pickLanes(const Notes& notes, const std::vector<size_t>& side, 
 }  // namespace
 
 void sortNotes(Notes& notes) { std::stable_sort(notes.begin(), notes.end(), before); }
+
+std::vector<EdSection> sectionsOf(const Chart& c, double endMs) {
+    std::vector<EdSection> out;
+    constexpr size_t kMax = 200000;
+    if (c.sections.empty()) {
+        for (double t = 0; t < endMs && out.size() < kMax;) {
+            EdSection s;
+            s.bpm = c.bpmAt(t + 0.01);
+            s.mustHit = c.focusAt(t + 1) == 1;
+            out.push_back(s);
+            t += 4 * 60000.0 / s.bpm;
+        }
+        return out;
+    }
+    const double first = c.sections.front().timeMs;
+    for (double t = 0; t < first - 0.5 && out.size() < kMax;) {
+        EdSection s;
+        s.bpm = c.bpmAt(t + 0.01);
+        s.mustHit = c.focusAt(t + 1) == 1;
+        const double beatMs = 60000.0 / s.bpm;
+        double end = std::min(first, t + 4 * beatMs);
+        for (const TempoPoint& tp : c.tempo)
+            if (tp.timeMs > t + 0.5 && tp.timeMs < end - 0.5) {
+                end = tp.timeMs;
+                break;
+            }
+        s.beats = (end - t) / beatMs;
+        out.push_back(s);
+        t = end;
+    }
+    for (const SectionInfo& si : c.sections) {
+        EdSection s;
+        s.mustHit = si.mustHit;
+        s.gf = si.gf;
+        s.altAnim = si.alt;
+        s.beats = si.beats > 0 ? si.beats : 4;
+        s.bpm = si.bpm > 0 ? si.bpm : c.bpmAt(si.timeMs + 0.01);
+        s.extras = si.extras;  // its other keys (JS Engine's crossFade...), written back as they came
+        out.push_back(s);
+    }
+    return out;
+}
 
 int Grid::at(double ms) const {
     const int n = count();
@@ -1234,6 +1277,24 @@ VSliceOut vslice(const VSliceSong& s, const Notes& notes, const std::vector<std:
     c.key("generatedBy"), c.str(s.generatedBy), c.s += "\n}\n";
     out.chart = std::move(c.s);
     return out;
+}
+
+long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, double cellA, double cellB) {
+    const bool exact = cellB > cellA;
+    const double a = exact ? cellA : cells ? tm - boxMs : tm - boxMs * 0.5;
+    const double b = exact ? cellB : cells ? tm : tm + boxMs * 0.5;
+    auto it = std::lower_bound(notes.begin(), notes.end(), a, [](const EdNote& n, double v) { return n.t < v; });
+    long best = -1;
+    double bestD = 1e300;
+    for (; it != notes.end() && it->t <= b; ++it) {
+        if (it->col != col || (exact && it->t >= b) || (!exact && cells && it->t <= a)) continue;
+        const double d = cells && !exact ? tm - it->t : std::fabs(it->t - tm);
+        if (d <= bestD) {
+            bestD = d;
+            best = long(it - notes.begin());
+        }
+    }
+    return best;
 }
 
 }  // namespace edtools

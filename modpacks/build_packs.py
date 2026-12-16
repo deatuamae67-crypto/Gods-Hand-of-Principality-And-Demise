@@ -6,8 +6,9 @@ song added or removed, an asset changed: the game's MOD PACKS screen shows
 players what changed, to install or remove). A pack whose line goes from
 packs.txt is taken off the release.
 
-Needs git, git-lfs and an authenticated gh. Run with --local <dir> to only
-pack a folder that is already on disk (used for testing).
+Needs git, git-lfs and an authenticated gh. Run with --local <dir> [<out>] to
+only pack a folder that is already on disk (used for testing; a folder of
+modpacks/ with its make.txt done).
 
 Three kinds of packs:
   <folder>                          mods/<folder> of the "source" repository (Git LFS)
@@ -16,8 +17,16 @@ Three kinds of packs:
                                     copied to the release as they are (quote a folder
                                     name with spaces: drive "My Mod" ...)
   local <folder>                    modpacks/<folder> of this repository: charts made with
-                                    the game itself (local "charts made in sniff")"""
-import os, re, shlex, shutil, subprocess, sys, zipfile
+                                    the game itself (local "charts made in sniff")
+
+A local pack's folder can have a make.txt (not put in the zip) for what the
+repository cannot hold, made when the pack is built, one step a line:
+  copy "<from>" <to>                a file or folder of modpacks/ (another pack's songs)
+  convert "<chart>" <to>            a chart of modpacks/ converted by the game, built here
+                                    for it (or GH_GAME=<the game>): a .ghx of gigabytes
+<to> is the path in the pack. The pack is built again when its folder or what
+the steps take changes."""
+import os, re, shlex, shutil, subprocess, sys, zipfile, zlib
 
 LIMIT = int(os.environ.get('GH_PACK_LIMIT', 1_900_000_000))  # GitHub allows 2 GiB per release file
 STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.zip', '.7z', '.flp', '.wav', '.ttf', '.otf'}
@@ -70,6 +79,17 @@ def fetch_drive(file_id, out):
             raise SystemExit('not a zip (is the Drive file shared with "anyone with the link"?): ' + file_id)
 
 
+def deflated_size(path):
+    """What zipfile's deflate (level 6) makes of this file, measured: a chart can
+    deflate to far less than the quarter the split guesses (an 11 GB .ghx of
+    repeated blocks becomes 149 MB)."""
+    co, n = zlib.compressobj(6, zlib.DEFLATED, -15), 0
+    with open(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1 << 22), b''):
+            n += len(co.compress(chunk))
+    return n + len(co.flush())
+
+
 def pack(folder_path, folder_name, out_dir):
     """Zips folder_path as <folder_name>/..., split into parts under LIMIT."""
     files = []
@@ -99,6 +119,8 @@ def pack(folder_path, folder_name, out_dir):
         ext = os.path.splitext(p)[1].lower()
         stored = ext in STORED
         estimate = size if stored else size // 4
+        if count and fh.tell() + estimate > LIMIT and not stored:
+            estimate = deflated_size(p)  # only a file that would start a part is measured
         if count and fh.tell() + estimate > LIMIT:
             zf.close(); fh.close()
             open_part()
@@ -126,11 +148,82 @@ NOTES = (
     "they are not covered by the game's license.")
 
 
+RECIPE = 'make.txt'
+
+
+def read_recipe(folder):
+    """The steps of a local pack's make.txt: [kind, from, to] (see the top of this file)."""
+    path = os.path.join(HERE, folder, RECIPE)
+    steps = []
+    if os.path.isfile(path):
+        for line in open(path, encoding='utf-8'):
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            step = shlex.split(line)
+            if len(step) != 3 or step[0] not in ('copy', 'convert') or '..' in step[1].split('/') + step[2].split('/'):
+                raise SystemExit('%s: not copy "<from>" <to> or convert "<chart>" <to>: %s' % (path, line))
+            if not os.path.exists(os.path.join(HERE, step[1])):
+                raise SystemExit('%s: no modpacks/%s' % (path, step[1]))
+            steps.append(step)
+    return steps
+
+
+def link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+    return dst
+
+
+GAME = None
+
+
+def game():
+    """The game, for its chart converter: GH_GAME, or built here once (a Linux runner)."""
+    global GAME
+    if GAME is None:
+        GAME = os.environ.get('GH_GAME', '')
+        if not GAME:
+            root = os.path.dirname(HERE)
+            build = os.path.abspath(os.path.join('modpack-work', 'game'))
+            run(os.path.join(root, 'tools', 'ci_apt_install.sh'), 'libx11-dev', 'libxrandr-dev', 'libxinerama-dev',
+                'libxcursor-dev', 'libxi-dev', 'libgl1-mesa-dev', 'libasound2-dev')
+            run('cmake', '-S', root, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DGH_BUILD_TESTS=OFF')
+            run('cmake', '--build', build, '--target', 'godshand', '--parallel')
+            GAME = os.path.join(build, 'godshand')
+    return GAME
+
+
+def stage(folder, steps, work):
+    """The pack as it is zipped: its folder (but make.txt) and what the steps make."""
+    top = os.path.join(HERE, folder)
+    out = os.path.join(work, 'stage', folder)
+    shutil.rmtree(os.path.join(work, 'stage'), ignore_errors=True)
+    shutil.copytree(top, out, ignore=lambda d, names: [RECIPE] if os.path.samefile(d, top) else [], copy_function=link_or_copy)
+    for kind, src, to in steps:
+        src, dst = os.path.join(HERE, src), os.path.join(out, to)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if kind == 'convert':
+            run(game(), '--convert', src, dst)
+        elif os.path.isdir(src):
+            shutil.copytree(src, dst, copy_function=link_or_copy, dirs_exist_ok=True)
+        else:
+            link_or_copy(src, dst)
+    return out
+
+
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == '--local':
-        out = sys.argv[3] if len(sys.argv) > 3 else '.'
-        for p in pack(sys.argv[2], os.path.basename(sys.argv[2].rstrip('/')), out):
+        out = os.path.abspath(sys.argv[3] if len(sys.argv) > 3 else '.')
+        path = os.path.abspath(sys.argv[2].rstrip('/'))
+        name = os.path.basename(path)
+        steps = read_recipe(name) if os.path.dirname(path) == HERE else []  # a folder of modpacks/: its make.txt too
+        for p in pack(stage(name, steps, out) if steps else path, name, out):
             print(p, os.path.getsize(p))
+        if steps:
+            shutil.rmtree(os.path.join(out, 'stage'), ignore_errors=True)
         return
     source, commit, folders, drive, local = read_list()
     work = os.path.abspath('modpack-work')
@@ -167,8 +260,10 @@ def main():
         if f in drive:
             current[f] = 'drive:' + ' '.join('%s=%s' % z for z in drive[f])
         elif f in local:
-            tree = (run('git', 'rev-parse', 'HEAD:modpacks/' + f, capture=True, check=False, cwd=HERE) or '').strip()
-            current[f] = 'local:' + tree if tree else ''
+            # The folder's git tree, and those of what its make.txt takes.
+            trees = [(run('git', 'rev-parse', '--verify', '--quiet', 'HEAD:modpacks/' + p, capture=True, check=False, cwd=HERE) or '').strip()
+                     for p in [f] + [step[1] for step in read_recipe(f)]]
+            current[f] = 'local:' + ' '.join(trees) if all(trees) else ''
         else:
             tree = (run('git', 'rev-parse', '%s:mods/%s' % (commit, f), capture=True, check=False, cwd=repo) or '').strip()
             current[f] = 'git:' + tree if tree else ''
@@ -226,9 +321,13 @@ def main():
         write_manifest()
         drop_unused(old)
     for folder in [f for f in todo if f in local]:
+        steps = read_recipe(folder)
         # Its media are in Git LFS (.gitattributes): the checkout has their pointers.
-        run('git', 'lfs', 'pull', '--include', 'modpacks/' + folder + '/**', cwd=os.path.dirname(HERE))
-        parts = pack(os.path.join(HERE, folder), folder, work)
+        for p in [folder] + [step[1] for step in steps]:
+            run('git', 'lfs', 'pull', '--include', 'modpacks/' + p + ('' if os.path.isfile(os.path.join(HERE, p)) else '/**'),
+                cwd=os.path.dirname(HERE))
+        parts = pack(stage(folder, steps, work) if steps else os.path.join(HERE, folder), folder, work)
+        shutil.rmtree(os.path.join(work, 'stage'), ignore_errors=True)
         for p in parts:
             run('gh', 'release', 'upload', TAG, p, '--clobber')
             have.add(os.path.basename(p))

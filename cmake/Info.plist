@@ -8,7 +8,7 @@
     <key>CFBundleIdentifier</key>
     <string>com.godshand.game</string>
     <key>CFBundleName</key>
-    <string>God's Hand</string>
+    <string>Pulseforge Rewrite</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.games</string>
     <key>GCSupportsGameMode</key>

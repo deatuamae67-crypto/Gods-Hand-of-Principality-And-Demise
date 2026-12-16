@@ -464,7 +464,7 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
 bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
     const Count listed = c.playerNotes + c.opponentNotes;
     if (listed > Count(uint64_t(1) << 31)) {
-        err = listed.shown() + " notes: more than a JSON is written with (save it as .ghc or .ghn, which hold any number)";
+        err = listed.shown() + " notes: more than a JSON is written with (save it as .ghx, which lists any number of them)";
         return false;
     }
     // Sections: the chart's own, else four beats each over its length.

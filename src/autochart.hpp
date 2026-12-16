@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // AutoChart: a playable FNF-style chart from a song's sounds.
@@ -19,7 +19,7 @@
 // loud gets.
 //
 // Every chart AutoChart makes is marked (Chart::autoCharted): it plays with
-// the shame watermark and saves only as .ghac, which no other engine reads.
+// the shame watermark and saves only as .ghx, with its mark ("autochart": true).
 #pragma once
 
 #include <array>
@@ -33,6 +33,14 @@
 #include "flp_import.hpp"
 
 namespace gh {
+
+// Issue #114: AutoChart is closed for now, while its owner rethinks it: the
+// AUTOCHART screen and its options, its command-line switches and playing a
+// song that has no chart (made by AutoChart as it starts) are out of reach.
+// Charts it saved before still play, and songs with audio alone are still
+// listed for the chart editor and SNIFF to chart. true opens it all again.
+inline constexpr bool kAutoChartOpen = false;
+
 
 struct AutoChartInfo {
     double bpm = 0, firstBeatMs = 0;
