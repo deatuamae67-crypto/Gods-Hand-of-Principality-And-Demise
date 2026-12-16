@@ -92,7 +92,20 @@ class StreamedNotesBuilder {
 public:
     explicit StreamedNotesBuilder(StreamedNotes& out);
     std::string beginArray();
-    void add(double time, int noteData, double length, const std::string& type = {});
+    // alt: a legacy `true` in slot 3 (the note's own alt animation).
+    void add(double time, int noteData, double length, const std::string& type = {}, bool alt = false);
+    // One element of the array as JSON text (a .ghx record), judged as reading
+    // a chart's JSON judges it: a plain note ([time, noteData, length?, type
+    // or true?]) is added as add() does; anything else (a legacy event, an
+    // odd shape) is appended to `kept`, comma-separated, for the skeleton
+    // after the array's marker. False: not one JSON value.
+    bool addElement(std::string_view json, std::string& kept);
+    // The same element `copies` times in a row (a run of one record of a
+    // .ghx listing more notes than a billion, issue #124): a note is added
+    // as one note counting all of them (addCount), anything else is kept
+    // that many times. False: not one JSON value, or more kept than a
+    // chart's JSON could hold.
+    bool addElements(std::string_view json, uint64_t copies, std::string& kept);
     // A note that stands for `count` notes of the file (a count chart's
     // cell), kept on its own: not stacked with the notes around it. `alt`:
     // its own alt animation (the note's, not its section's).
@@ -105,12 +118,19 @@ private:
     size_t arrays_ = 0;
 };
 
+// A number of a note array as reading a chart's JSON reads it (the same
+// digits and rounding): `p` moves past it. False: not a number there.
+bool readNoteNumber(const char*& p, const char* e, double& v);
+
 // Big charts read once are kept in this folder (their notes, compact), and
 // the next load reads them back instead of the JSON: a fraction of a second
 // for any size. Empty (the default): no cache. The folder is created when
 // needed and kept under 4 GB, the oldest files going first.
 void setChartCacheDir(const std::string& dir);
 std::string chartCacheDir();
+// How long reading a .ghx of spam takes before its notes are kept in that
+// cache too (issue #120): a tenth of a second (the tests use 0).
+void setGhxCacheThreshold(double seconds);
 
 // Loads any chart file: small ones are parsed whole, big ones are streamed.
 bool loadChartFile(const std::string& path, const std::string& difficulty, Chart& out, std::string& err,

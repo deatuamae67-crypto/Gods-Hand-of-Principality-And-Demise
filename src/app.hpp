@@ -68,7 +68,7 @@ struct Modifiers {
 };
 
 // The window's name (a song can rename it while it plays).
-inline constexpr const char* kWindowTitle = "God's Hand of Principality and Demise";
+inline constexpr const char* kWindowTitle = "Pulseforge Rewrite";
 
 struct PlayRequest {
     std::string songId, diff;
@@ -81,6 +81,9 @@ struct PlayRequest {
     // (chartFile) and its clock; no sound, no input, no other screen.
     bool preview = false;
     std::string chartFile;
+    // A chart made here, played as it is - AutoChart's and the SNIFF
+    // screen's PLAY CHART, the chart editor's preview: no file written or read.
+    std::shared_ptr<const Chart> chart;
     double previewFromMs = 0;
     std::vector<std::string> storyQueue;  // songs still to play after this one
     long long storyScore = 0;
@@ -102,6 +105,7 @@ struct ResultData {
     std::vector<Session::HitError> errors;
     double lengthMs = 1;
     bool newBest = false, botplay = false, practice = false, replay = false;
+    double renderSeconds = -1, renderVideoSeconds = 0;  // Render Mode: how long recording it took (-1: not recorded)
     std::string replayPath;  // replay saved for this run ("" if none)
     double rate = 1.0;
     unsigned color = 0xFFFFFF;
@@ -128,7 +132,7 @@ public:
     bool listSongs = false;
     bool checkCharts = false;  // --check-charts with --list-songs
     std::string checkScriptsDir;  // --check-scripts <folder>
-    std::string convertIn, convertOut;  // --convert <chart> <out.ghn|.ghc|.ghb|.bin|.thr>
+    std::string convertIn, convertOut;  // --convert <chart> <out.ghx|.json|.bin|.thr>
     std::string langArg;                // --lang <code>: the language to speak (kept in the settings)
     double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
@@ -137,8 +141,8 @@ public:
     // notes an FL Studio project plays (issue #97), without the window.
     std::string countFlp;
     bool countWithMuted = false, countSha = false, countPatterns = true;
-    std::string maxNotesOut;             // --max-notes <out.ghn|.ghc|.ghb> <from ms> <to ms> [bpm] [title]
-    std::string maxNotesTotal;           // --notes <total>: its notes (2^65,536 - 1 unless given; digits or 2^N-1, 10^100...)
+    std::string maxNotesOut;             // --max-notes <out.ghx|.bin|.thr> <from ms> <to ms> [bpm] [title]
+    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000 for a .ghx, else 2^65,536 - 1)
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
     // JSON merging without the window.
@@ -146,6 +150,7 @@ public:
     std::vector<std::string> mergeParts;
     bool trainCli = false;  // --train-autochart: AutoChart learns from every charted song (no window)
     std::string makeIconDir;      // --make-icon <folder>: the icon's pictures (tools/make_icons.py)
+    std::string exportCastDir;    // --export-cast <folder>: the game's figures as Psych characters (issue #115)
     bool updateCli = false;       // --update: look for a newer release, download and stage it, no window
     std::string updateApi;        // --update-from <url>: the API's address instead of GitHub's (tests)
     bool autoChartCli = false;    // --autochart: the --autoplay song played with an AutoChart
@@ -179,6 +184,7 @@ public:
         bool botplay = true;
         bool wallClock = false; // automation only; bypass unpaced CI audio sink
         std::string editorSong, editorExport;  // --editor <song> [diff], --editor-export <file>
+        bool editorSave = false;  // --editor-save: the chart editor saves the chart (as its Song tab says) and quits
         bool mergeGo = false;  // --state json-merge --merge-go: merges the parts in merge/ once they are read
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
         std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)
@@ -227,6 +233,7 @@ public:
     void applyLanguage();
     float effectiveVolume() const { return settings.muted ? 0.0f : settings.masterVol; }
     void saveSettings();
+    void applyCountFormat();  // the options' Count style and Three digit delimiter into countFormat()
     void toggleFullscreen();
     // Loads (or drops) the "Psych Engine" interface from settings: textures,
     // sounds and menu music. `psychReport` says what was found.
@@ -236,6 +243,12 @@ public:
     void applyNotePalette();
     std::string psychReport;
     std::string psychFolderInUse;  // the folder chosen, or the one found automatically
+    // Where note skins are looked for besides the Psych copy: every installed
+    // mod's folders, then the game's own (assets/images/noteSkins, issue #104).
+    std::vector<std::string> skinRoots() const;
+    // Where characters are looked for (Options > Characters..., the game's
+    // own songs): the Psych copy in use, then every installed mod in order.
+    std::vector<std::string> characterRoots() const;
     // During a song: the Psych interface takes what the song's own mod has
     // first (fonts, health bar, notes, ratings, sounds); {} goes back.
     void psychUiForSong(const std::vector<std::string>& modRoots);
@@ -249,6 +262,10 @@ public:
     bool startRender(const std::string& title, const std::string& diff);  // false (and a notice) if it cannot
     void stopRender();
     std::string renderLabel;  // where the song is ("1:23 / 3:05"), shown while recording
+    double renderSongAt = 0, renderSongLen = 0;  // the same in seconds: how much is left to record
+    // The last recording: how long it took (real seconds) and how long the
+    // video is, for the results screen.
+    double lastRenderReal = 0, lastRenderVideo = 0;
     // A line of text at the bottom of the screen for a few seconds (any screen).
     void notify(const std::string& text, double seconds = 6.0);
     // Auto-update (updater.hpp): a newer release, downloaded and staged at start.
@@ -298,6 +315,10 @@ private:
     int renderSubframes() const;
     bool blurTargets(int w, int h);
     RenderTexture2D mbFrame_{}, mbAccum_{};
+    // Options > Colorblind filter: the window's picture, drawn here and shown
+    // through the filter (made again when the window's size changes).
+    bool colorblindTarget(int w, int h);
+    RenderTexture2D cbFrame_{};
     bool mbPrimed_ = false;
     int subframe_ = 0;
     bool packNoticePending_ = false;  // the check at start: what it finds is said once
@@ -358,11 +379,13 @@ std::unique_ptr<State> makeCredits();
 std::unique_ptr<State> makeCalibration();
 std::unique_ptr<State> makeNoteColors();  // Options: Psych's Note Colors
 std::unique_ptr<State> makeNoteSkins();   // Options: Psych's Note Skins, with the notes on show
+std::unique_ptr<State> makeCharacters();  // Options: who stands on the game's own stage (issues #107, #115)
 std::unique_ptr<State> makeKeyBindings();  // Options: the keys of 1 to 18 key charts
 std::unique_ptr<State> makePlay(const PlayRequest& req);
 std::unique_ptr<State> makeResults(const ResultData& r);
 std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::string& diff);
 std::unique_ptr<State> makeModPacks();
+std::unique_ptr<State> makeMods();  // Main menu: MODS, Psych 1.0's Mods menu (issue #104)
 std::unique_ptr<State> makeJsonMerge();  // Main menu: JSON MERGING (Options turns it on)
 // AUTOCHART: the song list, then this screen for the song picked (issue #36).
 std::unique_ptr<State> makeAutoChartStudio(const std::string& songId, int difficulty);
