@@ -3376,13 +3376,20 @@ void testJsonMerge() {
         for (const char* ext : {".json"}) {
 #endif
             const std::string out = str(base / (std::string("off-out") + ext));
-            // A title: the chart read whole and written again (the second
-            // .ghx: from the first one, as it is, title and all).
-            SCHECK(endsWithI(out, "-streamed.ghx") ? convertChart(str(base / "off-out.ghx"), out, err, &ci)
-                                                   : convertChart(str(base / "off.json"), out, err, &ci, "Offset"));
+            // Legacy JSON supports title edits. Strict GHX imports an
+            // explicit source without projecting its numeric fields through
+            // the gameplay chart. The second GHX uses the first as-is.
+            const bool ghx=endsWithI(out,".ghx");
+            const bool streamed=endsWithI(out,"-streamed.ghx");
+            if(ghx&&!streamed){
+                const auto rejected=str(base/"off-renamed.ghx");
+                SCHECK(!convertChart(str(base/"off.json"),rejected,err,&ci,"Offset")&&!fs::exists(rejected));
+            }
+            SCHECK(streamed ? convertChart(str(base/"off-out.ghx"),out,err,&ci)
+                            : convertChart(str(base/"off.json"),out,err,&ci,ghx?"":"Offset"));
             Chart oc;
             SCHECK(loadChartFile(out, "Normal", oc, err) && std::fabs(oc.songOffsetMs - 750) < 1e-9 && oc.arrowSkin == "skins/x" &&
-                   oc.extra("ghScriptTimes") && oc.title == "Offset" && oc.notes.size() == 1 && std::fabs(oc.notes[0].time - 1000) < 1e-6);
+                   oc.extra("ghScriptTimes") && oc.title == (ghx?src.title:"Offset") && oc.notes.size() == 1 && std::fabs(oc.notes[0].time - 1000) < 1e-6);
             // Each key's JSON as it was: the script times read back the same.
             SCHECK(oc.extra("ghScriptTimes") && src.extra("ghScriptTimes") && *oc.extra("ghScriptTimes") == *src.extra("ghScriptTimes"));
         }
