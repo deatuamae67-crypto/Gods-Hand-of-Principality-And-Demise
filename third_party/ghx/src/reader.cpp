@@ -742,7 +742,7 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
         // codecs, so exact reuse cannot silently change model selection.
         if(revision_>=4){
             header="BLK1";header.push_back(char(codec));header.append(3,'\0');
-            for(auto n:{count,raw,stored})for(unsigned i=0;i<4;++i)header.push_back(char((n>>(8*i))&255));
+            for(std::uint64_t n:std::array<std::uint64_t,3>{count,static_cast<std::uint64_t>(raw),static_cast<std::uint64_t>(stored)})for(unsigned i=0;i<4;++i)header.push_back(char((n>>(8*i))&255));
             header+=checksum;
         }
         result->encoded_=std::move(header);result->encoded_+=packed;
