@@ -1,6 +1,6 @@
 # Consolidated integration: upstream 2.8.0 and strict GHX
 
-Single working branch for PRs #3, #4 and #5. This is a staged reconciliation, not a finished merge. Do not release or merge to main before validation and reconciliation.
+PR #6 consolidates the changes from #3, #4 and #5. The comparison below describes the selected resolutions.
 
 ## Immutable inputs
 
@@ -9,7 +9,7 @@ Single working branch for PRs #3, #4 and #5. This is a staged reconciliation, no
 - PR #4 (original God's Hand upstream 2.8.0): dc109b5f999dc3353d086c4db71682d5464bc9c0
 - PR #5 (upstream port, strict adapters and tests): 2408f9e510b114250c4846443003cdfad564c19d
 
-Keep both source branches and their commit histories. Neither PR #3 nor upstream ancestry is marked merged until their remaining changes are reconciled. The current tree starts from PR #5, imports the 16 non-overlapping PR #3 paths, and combines CMake changes. Encoder portability fix already matches.
+The integration keeps both source branches. PR #5 is already an ancestor. The reconciliation commit includes the exact inputs of #3 and #4 as additional parents. The current tree starts from PR #5, imports the 16 non-overlapping PR #3 paths, and combines CMake changes. Encoder portability fix already matches.
 
 ## Reconciled PR #3 changes
 
@@ -29,13 +29,13 @@ The following entries record the resolution of the ten overlaps between PRs #3 a
 ## Outstanding work inherited from PR #5 / #4
 
 - [x] Inventory the divergent paths against original 2.8.0 and compare the PR #3 changes with the resulting tree. See the table below.
-- [ ] Resolve outstanding compatibility decisions and confirm the integration history before merging.
+- [x] Preserve the portable and full reader paths, individual scoring and separate legacy sources.
 - [x] Share the strict export transaction across the ordinary editor, SNIFF and converter. Validate progress, cancellation, space and no-overwrite behavior.
 - [x] Scanner and engine tests passed on `7cd75ad` (14/14 applicable CI jobs). Subsequent source changes require revalidation.
 - [x] Linux and Windows GHX builds, including ARM64, and the GHXO v6 cross-reader passed on `9222991f`. Repeat on the final revision. Apple validation remains manual.
 - [ ] Native GHXS v10 playback and raw individual THR/FNC1 import remain unfinished.
-- [ ] Record parent ancestry when the respective input is completely reconciled.
-- [ ] Full CI before merge to fork main. Original repository must remain unchanged.
+- [x] Retain the three input histories, including upstream 2.8.0.
+- [ ] Recheck CI before integrating these changes. Original 2.8.0 is a read-only test reference.
 
 ## Temporary Apple CI policy (2026-12-16)
 
@@ -157,8 +157,11 @@ of a marked chart through paths that would lose its origin.
 
 ### Outstanding differences
 
-Test large listed files produced by upstream against the fork's strict
-budgets and independent-note requirements. Do not claim compatibility
-based only on ordinary fixtures. Keep the upstream grouped-score cache
+The cross-reader job builds an isolated, unmodified 2.8.0 core with a
+test driver. It lowers only the listed-writer threshold, then writes
+131,073 physical notes across several revision-3 blocks using codec 35.
+The fork must match the JSON arrays and play each tap separately. A short
+admission budget and a damaged second block must fail. This exercises the
+listed path without making a billion-note capacity claim. Keep the upstream grouped-score cache
 and implicit count conversion out of this check. Direct raw THR/FNC1
 import and native GHXS restoration require their own conformance cases.

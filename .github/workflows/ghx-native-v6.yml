@@ -6,6 +6,7 @@ on:
       - 'CMakeLists.txt'
       - 'tests/ghx_native_v6_gate.py'
       - 'tests/ghx_production_codecs.py'
+      - 'tests/ghx_upstream_*'
       - 'src/ghx_*.cpp'
       - 'src/ghx_*.hpp'
       - 'tools/ghx_paged_play_main.cpp'
@@ -35,3 +36,20 @@ jobs:
       - run: python tests/ghx_native_v6_gate.py --engine build/engine --upstream upstream-ghx
       - name: Read Absolute and compare paged tap events across ordinary codecs
         run: python tests/ghx_production_codecs.py --engine build/engine --upstream upstream-ghx
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise
+          ref: dc109b5f999dc3353d086c4db71682d5464bc9c0
+          path: upstream-engine
+          persist-credentials: false
+      - name: Verify the original 2.8.0 listed writer with the strict reader
+        run: |
+          cp tests/ghx_upstream_writer.cpp upstream-engine/tests/
+          cat >>upstream-engine/CMakeLists.txt <<'END'
+
+          add_executable(ghx-upstream-writer tests/ghx_upstream_writer.cpp)
+          target_link_libraries(ghx-upstream-writer PRIVATE gh_core)
+          END
+          cmake -S upstream-engine -B build/upstream -G Ninja -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/upstream --target ghx-upstream-writer --parallel 2
+          python tests/ghx_upstream_compat.py build/upstream/ghx-upstream-writer build/engine
