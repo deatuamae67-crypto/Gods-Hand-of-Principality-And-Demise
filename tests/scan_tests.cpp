@@ -275,6 +275,11 @@ void testModsList() {
         return o;
     };
     SCHECK(order() == "BGA");
+    // Match the Mods menu for whitespace and conflicting case-insensitive
+    // duplicates. The first entry sets both the rank and the switch.
+    put(mods / "modsList.txt", " beta | 1 \nBETA|0\n Gamma | 0 \ngamma|1\n");
+    SCHECK(ml::listText(ml::load(str(mods))) == "beta|1\nGamma|0\nAlpha|1");
+    SCHECK(order() == "BA");
     list[1].enabled = false;
     ml::moveTo(list, 2, 0);
     SCHECK(ml::save(str(mods), list) && order() == "AB");

@@ -9,10 +9,13 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <system_error>
 
+#include "autochart.hpp"
 #include "basegame.hpp"
+#include "mods_list.hpp"
 #include "chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
@@ -453,22 +456,6 @@ std::vector<std::string> assetRootsOf(const fs::path& root) {
     return out;
 }
 
-std::set<std::string> readDisabledMods(const fs::path& modsDir) {
-    std::set<std::string> off;
-    std::string text;
-    if (!readTextFile(pathStr(modsDir / "modsList.txt"), text)) return off;
-    size_t p = 0;
-    while (p < text.size()) {
-        size_t e = text.find('\n', p);
-        if (e == std::string::npos) e = text.size();
-        const std::string line = trim(std::string_view(text).substr(p, e - p));
-        p = e + 1;
-        const size_t bar = line.rfind('|');
-        if (bar != std::string::npos && trim(line.substr(bar + 1)) == "0") off.insert(toLower(line.substr(0, bar)));
-    }
-    return off;
-}
-
 void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, const std::string& audioDirS,
                     const std::string& source, const std::string& modRoot) {
     const fs::path dir = toPath(dirS);
@@ -537,7 +524,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     if (charts.empty()) {
         // No chart at all: offer AutoChart when the folder has audio.
         e.autoChart = true;
-        e.subtitle = source + " - AutoChart";
+        e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
         e.diffs = {"Easy", "Normal", "Hard"};
         e.chartPaths = {"", "", ""};
     } else if (!vsliceChart.empty() && !meta.empty()) {
@@ -726,7 +713,7 @@ void scanSongsDir(const std::string& songsDirS, SongScan& out) {
         if (!isAudioExt(toLower(n))) continue;
         SongEntry e;
         e.title = prettyName(pathStr(f.stem()));
-        e.subtitle = "songs - AutoChart";
+        e.subtitle = kAutoChartOpen ? "songs - AutoChart" : "songs - no chart yet";
         e.id = "custom:songs/" + songPathName(pathStr(f.stem()));
         e.color = colorFor(e.id);
         e.inst = pathStr(f);
@@ -769,7 +756,27 @@ bool keepSongAudio(const std::string& audioS, const std::string& dirS) {
 
 void scanModsDir(const std::string& modsDirS, SongScan& out) {
     const fs::path modsDir = toPath(modsDirS);
-    const std::set<std::string> disabled = readDisabledMods(modsDir);
+    // Psych's load order, which the Mods menu sets: modsList.txt's (its "|0"
+    // mods left out), then the folders it does not name yet, by name.
+    std::map<std::string, size_t> rank;
+    std::set<std::string> disabled;
+    std::string listText;
+    if (readTextFile(pathStr(modsDir / "modsList.txt"), listText))
+        for (const modslist::Entry& e : modslist::parseList(listText)) {
+            const std::string key = toLower(e.folder);
+            if (rank.count(key)) continue;
+            const size_t at = rank.size();
+            rank[key] = at;
+            if (!e.on) disabled.insert(key);
+        }
+    std::vector<fs::path> modDirs = listDir(modsDir, true);
+    std::stable_sort(modDirs.begin(), modDirs.end(), [&](const fs::path& a, const fs::path& b) {
+        auto at = [&](const fs::path& p) {
+            const auto it = rank.find(toLower(pathStr(p.filename())));
+            return it == rank.end() ? rank.size() : it->second;
+        };
+        return at(a) < at(b);
+    });
     struct ModScan {
         fs::path dir;
         std::string folder, display;
@@ -777,29 +784,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         std::vector<LooseDir> loose;
     };
     std::vector<ModScan> mods;
-    auto directories = listDir(modsDir, true);
-    // Keep the explicit Psych mod order, followed by unlisted directories
-    // in the established filesystem-independent alphabetical order.
-    std::map<std::string,size_t> rank;
-    std::string modList;
-    if(readTextFile(pathStr(modsDir/"modsList.txt"),modList)){
-        size_t start=0;
-        while(start<modList.size()){
-            auto end=modList.find('\n',start);
-            if(end==std::string::npos)end=modList.size();
-            auto line=trim(std::string_view(modList).substr(start,end-start));
-            const auto bar=line.rfind('|');
-            auto key=toLower(trim(line.substr(0,bar)));
-            if(!key.empty())rank.try_emplace(key,rank.size());
-            start=end+1;
-        }
-    }
-    auto order=[&](const fs::path& p){
-        auto it=rank.find(toLower(pathStr(p.filename())));
-        return it==rank.end()?rank.size():it->second;
-    };
-    std::stable_sort(directories.begin(),directories.end(),[&](const fs::path& a,const fs::path& b){return order(a)<order(b);});
-    for (const fs::path& mod : directories) {
+    for (const fs::path& mod : modDirs) {
         ModScan m;
         m.dir = mod;
         m.folder = pathStr(mod.filename());
@@ -1184,7 +1169,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 if (secs >= 0 ? secs < 30 : fileSize(inst) < 400000) continue;
                 SongEntry e;
                 e.title = prettyName(t.base);
-                e.subtitle = source + " - AutoChart";
+                e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
                 e.id = claim("custom:" + m.folder + "/" + songPathName(e.title) + "~auto");
                 e.color = colorFor(e.id);
                 e.modRoot = pathStr(ld.root.empty() ? ld.dir : ld.root) + "/";

@@ -1,4 +1,5 @@
 #include "ghx/encoder.hpp"
+#include "../third_party/ghx/src/limits.hpp"
 #include "ghx/temporal.hpp"
 #include <vector>
 #include <iostream>
@@ -71,6 +72,11 @@ static void testOrdinaryRecordCodecs(){
 }
 int main(){
     try{
+        const auto cap=std::min<std::uint64_t>(std::string().max_size(),std::numeric_limits<std::streamsize>::max());
+        check(ghx::limits::checked_read_size(cap)==cap,"process read boundary");
+        bool oversized=false;
+        try{(void)ghx::limits::checked_read_size(cap+1);}catch(const std::runtime_error&){oversized=true;}
+        check(oversized,"unrepresentable read size accepted");
         testOrdinaryRecordCodecs();
         // Test the SAX fast path and DOM fallback against exact decimal
         // bounds with signs, exponents, whitespace and nested metadata.

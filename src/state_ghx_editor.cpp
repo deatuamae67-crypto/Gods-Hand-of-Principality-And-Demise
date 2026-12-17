@@ -330,7 +330,14 @@ public:
                     if(dest.extension()!=".ghx"&&dest.extension()!=".json")throw std::runtime_error("GHX editor export requires a .ghx or .json destination");
                     save(dest);return;
                 }
-            }catch(const std::exception& e){error_=e.what();if(!a.autoRun.editorExport.empty())a.quit=true;}
+                if(a.autoRun.editorSave){save();return;} // a fresh edited copy
+            }catch(const std::exception& e){
+                error_=e.what();
+                if(a.autoRun.editorSave||!a.autoRun.editorExport.empty()){
+                    std::fprintf(stderr,"[ghx-editor] %s\n",error_.c_str());
+                    a.quit=true;
+                }
+            }
         }
         if(saving_.valid()){
             if(saving_.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
@@ -338,7 +345,7 @@ public:
                 return;
             }
             auto result=saving_.get();editor_=std::move(result.editor);status_=std::move(result.message);saveControl_.reset();
-            if(!a.autoRun.editorExport.empty()){std::printf("[ghx-editor] %s\n",status_.c_str());a.quit=true;}
+            if(a.autoRun.editorSave||!a.autoRun.editorExport.empty()){std::printf("[ghx-editor] %s\n",status_.c_str());a.quit=true;}
             return;
         }
         if(!editor_){if(in.back())a.change(makeFreeplay());return;}

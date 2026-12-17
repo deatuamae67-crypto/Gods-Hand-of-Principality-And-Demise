@@ -29,7 +29,8 @@ U le(V data,std::size_t offset,unsigned n) {
     U x=0; for(unsigned i=0;i<n;++i) x|=U(static_cast<unsigned char>(data[offset+i]))<<(8*i);
     return x;
 }
-std::string read(std::ifstream& f,std::size_t n) {
+std::string read(std::ifstream& f,U bytes) {
+    const auto n=limits::checked_read_size(bytes);
     std::string result(n,'\0');
     check(bool(f.read(result.data(),static_cast<std::streamsize>(n))),"truncated file");
     return result;
@@ -302,8 +303,8 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
     check(revision_>=3?tag==(revision_==8?"GHP8":revision_==7?"GHP7":revision_==6?"GHP6":revision_==5?"GHP5":revision_==4?"GHP4":"GHP3"):(tag=="GHXE" || tag=="GHXZ"),"invalid GHX footer");
     manifest_offset_=le(footer,4,8); U length=le(footer,12,8);
     check(manifest_offset_>=8 && manifest_offset_<=size-52 && length>0 &&
-          length<=limits::manifest_bytes()+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
-    seek(file_,manifest_offset_); manifest_=read(file_,static_cast<std::size_t>(length));
+          length<=U(limits::manifest_bytes())+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
+    seek(file_,manifest_offset_); manifest_=read(file_,length);
     hash(manifest_,V(footer).substr(20,32));
     bool root_compressed=false;
     if(revision_>=3) {
@@ -491,7 +492,7 @@ void Reader::load_section_page(U page) {
     check(pos>=section_start_ && pos<=section_directory_ &&
           stored>0 && stored<=raw && raw<=max_block && stored<=section_directory_-pos,
           "invalid section page entry");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto root=parse(data,limits::manifest_nodes());
@@ -526,7 +527,7 @@ Reader::StoredSectionPage Reader::stored_section_page(U page){
     auto pos=le(entry,0,8),stored=le(entry,8,4),raw=le(entry,12,4);
     check(pos>=section_start_ && pos<=section_directory_ && stored>0 &&
           stored<=raw && raw<=max_block && stored<=section_directory_-pos,"invalid stored section page");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     return {std::move(payload),static_cast<std::size_t>(raw)};
 }
@@ -540,7 +541,7 @@ void Reader::load_group(std::size_t group){
     U next=directory_end_-directory_;
     if(group+1<group_count_)next=le(read(file_,8),0,8);
     check(pos+stored==next,"invalid next group extent");
-    seek(file_,directory_+pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,directory_+pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     std::size_t p=0;auto var=[&](){
@@ -581,7 +582,7 @@ void Reader::load_page(std::size_t page) {
         auto next=directory_entry(page+1);ceiling=le(next,8,8);
         check(ceiling>first && ceiling<manifest_offset_,"invalid next page offset");
     }
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(24,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto count=std::min(page_rows_,paged_blocks_-page*page_rows_);
@@ -691,7 +692,7 @@ Reader::Frame Reader::read_frame(std::size_t index,U budget,bool load_payload) {
     }
     check(raw>0&&raw<=max_block&&stored>0&&stored<=max_block&&
           count>0&&count<=raw/8&&count<=budget,"invalid block sizes or budget");
-    auto packed=load_payload?read(file_,static_cast<std::size_t>(stored)):std::string{};
+    auto packed=load_payload?read(file_,stored):std::string{};
     check(codec!=27||revision_==5||revision_==7,"trained codec requires revision 5 or 7");
     return Frame{codec,count,static_cast<std::size_t>(raw),std::move(checksum),std::move(packed),std::move(header)};
 }

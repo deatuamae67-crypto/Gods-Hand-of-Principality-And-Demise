@@ -225,6 +225,10 @@ public:
             try{flash(ghxExport_.get());}
             catch(const std::exception& ex){flash(std::string("GHX export: ")+ex.what());}
             ghxProgress_.reset();
+            if(!a.autoRun.editorExport.empty()){
+                std::printf("[editor] %s\n",flash_.c_str());
+                a.quit=true;
+            }
             return;
         }
 #endif
@@ -251,10 +255,30 @@ public:
         }
         if (!error_.empty() || !loaded_) {
             if (in.back() || in.accept()) a.change(makeFreeplay());
-            if (!error_.empty() && !a.autoRun.editorExport.empty()) a.quit = true;
+            if (!error_.empty() && (!a.autoRun.editorExport.empty() || a.autoRun.editorSave)) {
+                std::fprintf(stderr, "%s\n", error_.c_str());
+                a.quit = true;
+            }
+            return;
+        }
+        if (a.autoRun.editorSave && a.autoRun.editorExport.empty()) {
+            save(false);
+            std::printf("%s\n",flash_.c_str());
+            a.quit=true;
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
+            if(hasGhxExtension(a.autoRun.editorExport)){
+#ifdef GH_ENABLE_GHX
+                exportGhxCopy(toPath(a.autoRun.editorExport));
+                if(ghxExport_.valid())return;
+                std::fprintf(stderr,"[editor] %s\n",flash_.c_str());
+#else
+                std::fprintf(stderr,"GHX support is disabled in this build\n");
+#endif
+                a.quit=true;
+                return;
+            }
             Count listed;
             for (const EdNote& n : notes_) addStackTo(n, listed);
             if (listed > Count(kMaxJsonNotes)) std::fprintf(stderr, "%s notes: more than a JSON is written with\n", listed.shown().c_str());
@@ -1792,7 +1816,7 @@ private:
 #ifdef GH_ENABLE_GHX
     std::shared_ptr<GhxProgress> ghxProgress_;
     std::future<std::string> ghxExport_;
-    void exportGhxCopy() {
+    void exportGhxCopy(fs::path dest={}) {
         if(ghxExport_.valid())return;
         // The ordinary editor merges/edits stack counts. Only an ungrouped
         // chart is eligible; do not expand stacks to manufacture occurrences.
@@ -1805,8 +1829,10 @@ private:
         // streaming converter. Keep very large charts on the streaming path.
         if(notes_.size()>1000000){flash("Use the streaming GHX converter for more than 1 million notes");return;}
         try {
-            auto dest=toPath(savePath());dest.replace_extension(".ghx");
-            auto stem=pathStr(dest.stem());dest=dest.parent_path()/toPath(stem+"-ghx-export.ghx");
+            if(dest.empty()){
+                dest=toPath(savePath());
+                dest=dest.parent_path()/toPath(pathStr(dest.stem())+"-ghx-export.ghx");
+            }
             if(dest.has_parent_path())std::filesystem::create_directories(dest.parent_path());
             if(fs::exists(fs::symlink_status(dest)))throw std::runtime_error("GHX destination already exists");
             // Snapshot editor state on the UI thread. The worker owns its input

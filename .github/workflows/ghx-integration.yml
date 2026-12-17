@@ -154,6 +154,27 @@ jobs:
           build/ghx/ghx-edit build/ghx/editor-roundtrip.ghx list 0 1000 > build/ghx/editor-roundtrip.txt
           test "$(wc -l < build/ghx/editor-roundtrip.txt)" -eq 5
 
+      - name: Ordinary editor writes a verified GHX and refuses a second export to the same file
+        run: |
+          folder=build/ghx/fixtures/songs/unit-source
+          mkdir -p "$folder"
+          cp build/ghx/fixtures/songs/ghx-fixture/Inst.wav "$folder/Inst.wav"
+          printf '%s' '{"song":{"song":"Unit Source","bpm":120,"speed":1,"notes":[{"mustHitSection":true,"lengthInSteps":16,"sectionNotes":[[100,0,0],[200,1,0],[300,2,0]]}]}}' > "$folder/unit-source.json"
+          export ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf"
+          for attempt in 1 2; do
+            xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/unit-source Normal --editor-export build/ghx/unit-copy.ghx --quit-after 18 > "build/ghx/unit-$attempt.log" 2>&1 || { cat "build/ghx/unit-$attempt.log"; exit 1; }
+            cat "build/ghx/unit-$attempt.log"
+            if [ "$attempt" = 1 ]; then
+              grep -F '[editor] Exported 3 individual records' build/ghx/unit-1.log
+              build/ghx/ghx-edit build/ghx/unit-copy.ghx list 0 1000 > build/ghx/unit.txt
+              test "$(wc -l < build/ghx/unit.txt)" -eq 3
+              sha256sum build/ghx/unit-copy.ghx > build/ghx/unit.sha256
+            else
+              grep -F 'GHX destination already exists' build/ghx/unit-2.log
+              sha256sum -c build/ghx/unit.sha256
+            fi
+          done
+
       - name: GHX timeline displays individual records
         run: |
           ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --press 2:tab,3:q,4:e,5:p,6:g,7:g,8:space --quit-after 10 > build/ghx/timeline.log 2>&1
