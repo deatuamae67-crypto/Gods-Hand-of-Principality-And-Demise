@@ -1633,7 +1633,37 @@ void testIutkCharts() {
         SCHECK(convertChartFile(str(base / "v2.bin"), str(base / "v2.ghc")) == 0);
         Chart g;
         SCHECK(loadChartFile(str(base / "v2.ghc"), "Normal", g, err) && g.notes.size() == 3 && g.playerNotes == Count(3) &&
-               g.opponentNotes == Count(1) && g.countOf(g.notes[0]) == Count(2));
+               g.opponentNotes == Count(1) && g.countOf(g.notes[0]) == Count(2) && !g.compressedSpam);
+    }
+    // Exercise the post-threshold writer directly with a small FNC1
+    // fixture. Only the second cell is counted, and it fits in a byte.
+    {
+        Chart cells;
+        cells.keys = 4;
+        for (unsigned i = 0; i < 2; ++i) {
+            Note n;
+            n.side = 1;
+            n.lane = 0;
+            n.time = i * 250;
+            cells.setCount(n, Count(i ? 255u : 1u));
+            cells.notes.push_back(n);
+        }
+        cells.finalize(120);
+        const auto bin = str(base / "byte-counts.bin"), ghc = str(base / "byte-counts.ghc");
+        Chart input, replay;
+        std::string json;
+        StreamedNotes sn, stored;
+        SCHECK(writeFnc1(bin, cells, err) && loadChartFile(bin, "Normal", input, err));
+        SCHECK(input.compressedSpam && chartAsStreamed(input, json, sn, err) && sn.big.empty());
+        SCHECK(!writeBinaryChart(ghc, json, sn, 3, err) && !fs::exists(ghc));
+        SCHECK(writeBinaryChart(ghc, json, sn, 3, err, true) && sn.big.empty());
+        SCHECK(readBinaryChart(ghc, json, stored, err) && stored.compressedSpam &&
+               stored.big.size() == 1 && stored.big[0].first == 1 && stored.notes.size() == 2 &&
+               stored.countAt(0) == Count(1) && stored.countAt(1) == Count(255));
+        SCHECK(loadChartFile(ghc, "Normal", replay, err) && replay.playerNotes == Count(256) &&
+               replay.compressedSpam && wrModeRefusal(replay) == WrRefusal::kCompressedSpam);
+        replay.countEachOnce();
+        SCHECK(replay.playerNotes == Count(2));
     }
     // Version 3 (what iutk's converter writes), through the game's writer:
     // 64-bit counts, a stack of ten billion notes among them.

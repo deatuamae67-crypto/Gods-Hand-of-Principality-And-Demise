@@ -10,7 +10,8 @@ Needs git, git-lfs and an authenticated gh. Run with --local <dir> [<out>] to
 only pack a folder that is already on disk (used for testing; a folder of
 modpacks/ with its make.txt done).
 
-Three kinds of packs:
+Four kinds of packs:
+  preserve <folder>                 keep prior assets, never build from a counted source
   <folder>                          mods/<folder> of the "source" repository (Git LFS)
   drive <folder> <zip>=<id> ...     zips already built (by this script's --local mode) and
                                     shared on Google Drive with a public link; they are
@@ -49,6 +50,7 @@ def slug(name):
 
 def read_list():
     source, commit, folders, drive, local = None, None, [], {}, set()
+    preserved = set()
     for line in open(os.path.join(HERE, 'packs.txt'), encoding='utf-8'):
         line = line.strip()
         if not line or line.startswith('#'):
@@ -59,6 +61,10 @@ def read_list():
             _, folder, *zips = shlex.split(line)  # a folder name with spaces is quoted
             drive[folder] = [tuple(z.split('=', 1)) for z in zips]
             folders.append(folder)
+        elif line.startswith('preserve '):
+            _, folder = shlex.split(line)
+            preserved.add(folder)
+            folders.append(folder)
         elif line.startswith('local '):
             _, folder = shlex.split(line)
             if not os.path.isdir(os.path.join(HERE, folder)):
@@ -67,7 +73,9 @@ def read_list():
             folders.append(folder)
         else:
             folders.append(line)
-    return source, commit, folders, drive, local
+    if any(folders.count(f) != 1 for f in preserved):
+        raise SystemExit('preserved packs must not also be scheduled')
+    return source, commit, folders, drive, local, preserved
 
 
 def fetch_drive(file_id, out):
@@ -219,13 +227,16 @@ def main():
         out = os.path.abspath(sys.argv[3] if len(sys.argv) > 3 else '.')
         path = os.path.abspath(sys.argv[2].rstrip('/'))
         name = os.path.basename(path)
+        if os.path.dirname(path) == HERE and name in read_list()[-1]:
+            raise SystemExit('pack needs an explicit record source: ' + name)
         steps = read_recipe(name) if os.path.dirname(path) == HERE else []  # a folder of modpacks/: its make.txt too
         for p in pack(stage(name, steps, out) if steps else path, name, out):
             print(p, os.path.getsize(p))
         if steps:
             shutil.rmtree(os.path.join(out, 'stage'), ignore_errors=True)
         return
-    source, commit, folders, drive, local = read_list()
+    source, commit, folders, drive, local, preserved = read_list()
+    scheduled = [f for f in folders if f not in preserved]
     work = os.path.abspath('modpack-work')
     os.makedirs(work, exist_ok=True)
     if run('gh', 'release', 'view', TAG, check=False) != 0:
@@ -252,11 +263,11 @@ def main():
     # content is needed for it), its Drive files, or this repository's folder's tree.
     repo = os.path.join(work, 'src')
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1')
-    if any(f not in drive and f not in local for f in folders) and not os.path.isdir(repo):
+    if any(f not in drive and f not in local for f in scheduled) and not os.path.isdir(repo):
         run('git', 'clone', '--filter=blob:none', '--no-checkout', 'https://github.com/%s.git' % source, repo, env=env)
         run('git', 'sparse-checkout', 'init', '--no-cone', cwd=repo, env=env)
     current = {}
-    for f in folders:
+    for f in scheduled:
         if f in drive:
             current[f] = 'drive:' + ' '.join('%s=%s' % z for z in drive[f])
         elif f in local:
@@ -271,10 +282,10 @@ def main():
     def published(f):
         return f in manifest and all(n in have for n in manifest[f])
 
-    for f in folders:
+    for f in scheduled:
         if published(f) and f not in state and current[f]:
             state[f] = current[f]  # built before the state was kept: as it is now
-    todo = [f for f in folders if not published(f) or (current[f] and state.get(f) != current[f])]
+    todo = [f for f in scheduled if not published(f) or (current[f] and state.get(f) != current[f])]
     gone = [f for f in manifest if f not in folders]
     print('packs to build:', todo or 'none', flush=True)
     print('packs to take off the release:', gone or 'none', flush=True)
