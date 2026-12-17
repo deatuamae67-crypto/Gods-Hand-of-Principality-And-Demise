@@ -3879,7 +3879,7 @@ private:
         s.gf = gf_;
         s.stage = stage_;
         s.difficulty = toLower(diff_.empty() ? std::string("normal") : diff_);
-        s.generatedBy = "God's Hand Engine " GH_VERSION;
+        s.generatedBy = "Pulseforge Rewrite " GH_VERSION;
         s.speed = speed_;
         s.keys = keys_;
         const edtools::VSliceOut o = edtools::vslice(s, notes_, typeNames_, sections_, grid(), events_);

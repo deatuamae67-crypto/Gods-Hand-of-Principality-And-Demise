@@ -1,4 +1,5 @@
 #include "ghx_chart.hpp"
+#include "count_charts.hpp"
 #include "session.hpp"
 #include "song_scan.hpp"
 #include <filesystem>
@@ -55,7 +56,23 @@ int main(int argc,char** argv) {
         for(const auto& song:scan.songs)for(const auto& chart:song.chartPaths)
             if(hasGhxExtension(chart))found=true;
         check(found,"GHX-only song not found by library scanner");
-        std::cout<<"GHX library discovery passed\n";
+        const auto loose=root.parent_path()/"loose-autochart";
+        SongScan saved;scanSongsDir(loose.string(),saved);
+        check(saved.songs.size()==1,"loose audio song missing");
+        const auto& entry=saved.songs.front();
+        check(entry.diffs.size()==4 && entry.chartPaths.size()==4 && entry.diffs.back()=="AutoChart Hard",
+              "unmarked or paged AutoChart advertised, or saved GHX missing");
+        const auto& input=entry.chartPaths.back();
+        Chart marked;std::string why;
+        check(loadChartFile(input,"AutoChart Hard",marked,why) && marked.autoCharted &&
+              marked.preserveIndividualNotes && marked.notes.size()==5,"saved AutoChart flag or notes lost");
+        for(const auto* name:{"converted.ghc","converted.ghx"}){
+            const auto target=loose/name;
+            why.clear();
+            check(!convertChart(input,target.string(),why) && why.find("AutoChart")!=std::string::npos &&
+                  !std::filesystem::exists(target),"conversion lost AutoChart provenance");
+        }
+        std::cout<<"GHX library discovery and AutoChart provenance passed\n";
         return 0;
     } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

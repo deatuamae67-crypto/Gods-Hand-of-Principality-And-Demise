@@ -64,6 +64,16 @@ bool isGhxChart(const std::string& path) {
 #endif
     }catch(...){return false;}
 }
+bool isResidentGhxAutoChart(const std::string& path) {
+    if(!hasGhxExtension(path))return false;
+    try {
+        ghx::Reader reader(utf8path(path));
+        if(reader.base_revision()>=6 || reader.declared_notes()>residentBudget)return false;
+        json::Document doc;
+        if(!doc.parse(reader.manifest_json()))return false;
+        return json::Document::boolean(doc.get(songOf(doc),"autochart"),false);
+    } catch(...) {return false;}
+}
 ChartPeek peekGhxChart(const std::string& path) {
     ChartPeek pk;
     try {
@@ -147,10 +157,7 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
         },residentBudget);
         advance(doc.size(*sections));builder.finish();
         require(sn.notes.size()==count && sn.rawCount==count,"GHX record count changed during import");
-        if(autoChart){
-            const auto* flag=doc.get(song,"autochart");
-            *autoChart=flag&&flag->type==json::Type::Bool&&flag->b;
-        }
+        if(autoChart)*autoChart=json::Document::boolean(doc.get(song,"autochart"),false);
         return true;
     } catch(const std::exception& e){err=std::string("GHX: ")+e.what();return false;}
 }
@@ -176,6 +183,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
 bool readGhxChart(const std::string&,std::string&,StreamedNotes&,std::string& err,bool*){err="GHX support is disabled in this build";return false;}
 bool readGhxChartJson(const std::string&,std::string&){return false;}
 bool isGhxChart(const std::string&){return false;}
+bool isResidentGhxAutoChart(const std::string&){return false;}
 ChartPeek peekGhxChart(const std::string&){return {};}
 bool loadGhxChart(const std::string&,const std::string&,Chart&,std::string& err,bool) {
     err="GHX support is disabled in this build (GH_ENABLE_GHX)";return false;

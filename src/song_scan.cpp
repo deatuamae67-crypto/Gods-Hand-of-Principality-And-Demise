@@ -683,17 +683,25 @@ double audioSeconds(const std::string& path) {
 // ------------------------------------------------------------- songs/ ----
 
 // A song of loose audio (its AutoChart made from the sound): the charts
-// AutoChart saved for it beside the audio ("<song>-autochart-<difficulty>.ghac")
-// join its difficulties.
+// AutoChart saved for it beside the audio join its difficulties. Prefer
+// an existing GHAC of the same stem, without migrating or replacing it.
 void addSavedAutoCharts(SongEntry& e) {
     if (e.dataDir.empty() || e.songKey.empty()) return;
     const std::string prefix = toLower(e.songKey) + "-autochart-";
     std::vector<std::pair<std::string, std::string>> found;
-    for (const fs::path& f : listDir(toPath(e.dataDir), false)) {
-        const std::string n = toLower(pathStr(f.filename()));
-        if (n.rfind(prefix, 0) != 0 || !endsWithI(n, kAutoChartExt) || !isCountChart(pathStr(f))) continue;
-        const std::string stem = pathStr(f.stem());
-        found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
+    const auto files = listDir(toPath(e.dataDir), false);
+    std::set<std::string> seen;
+    for (bool ghx : {false, true}) {
+        for (const fs::path& f : files) {
+            const std::string n = toLower(pathStr(f.filename()));
+            if (n.rfind(prefix, 0) != 0 || !endsWithI(n, ghx ? kGhxExt : kAutoChartExt)) continue;
+            const std::string stem = pathStr(f.stem()), key = toLower(stem);
+            if (stem.size() <= prefix.size() || seen.count(key)) continue;
+            // A GHX filename alone cannot establish that it came from AutoChart.
+            if (ghx ? !isResidentGhxAutoChart(pathStr(f)) : !isCountChart(pathStr(f))) continue;
+            seen.insert(key);
+            found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
+        }
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         const int oa = diffOrder(a.first.substr(10)), ob = diffOrder(b.first.substr(10));

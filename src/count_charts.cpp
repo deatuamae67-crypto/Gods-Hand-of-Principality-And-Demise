@@ -1717,9 +1717,8 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return false;
     }
     const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
-    if (toGhx && isAutoChartFile(in)) {err="strict GHX refuses AutoChart sources";return false;}
-    if (isAutoChartFile(in) && !toGhx) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+    if (isAutoChartFile(in) || isResidentGhxAutoChart(in)) {
+        err = "AutoChart provenance must be preserved. Keep the original chart.";
         return false;
     }
     std::string flpFile;
@@ -1783,7 +1782,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     Chart c;
     if (!load(c)) return false;
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+        err = "AutoChart provenance must be preserved. Keep the original chart.";
         return false;
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)

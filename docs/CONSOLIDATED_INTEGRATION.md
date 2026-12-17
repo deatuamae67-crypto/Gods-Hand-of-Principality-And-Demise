@@ -28,7 +28,8 @@ The following entries record the resolution of the ten overlaps between PRs #3 a
 
 ## Outstanding work inherited from PR #5 / #4
 
-- [ ] Complete the final comparison of all divergent paths against original 2.8.0 after the editor and portable reader changes.
+- [x] Inventory the divergent paths against original 2.8.0 and compare the PR #3 changes with the resulting tree. See the table below.
+- [ ] Resolve outstanding compatibility decisions and confirm the integration history before merging.
 - [x] Share the strict export transaction across the ordinary editor, SNIFF and converter. Validate progress, cancellation, space and no-overwrite behavior.
 - [x] Scanner and engine tests passed on `7cd75ad` (14/14 applicable CI jobs). Subsequent source changes require revalidation.
 - [x] Linux and Windows GHX builds, including ARM64, and the GHXO v6 cross-reader passed on `9222991f`. Repeat on the final revision. Apple validation remains manual.
@@ -121,3 +122,43 @@ The core workflow exercises Unicode, decimal and codec checks and plays
 plain and indexed fixtures with duplicate notes. It also checks refusal of
 unsupported or damaged inputs and writing in the portable build. Native
 GHXS restoration and direct THR/FNC1 imports remain open.
+
+## Comparison with original 2.8.0 after the portable reader
+
+Across the 191 paths changed upstream from `89fb122d` to `dc109b5f`,
+149 match the resulting file or deletion. The following 42 differ. The
+comparison covers path and blob identity, added and removed lines, and
+targeted tests. A different blob can include a deliberate fork feature,
+a different implementation or a remaining gap.
+
+| Paths | Count | Result in the fork |
+| --- | ---: | --- |
+| Build workflow, CMake, README | 3 | Portable reader by default, full build on request, manual Apple runs and fork-specific export instructions. |
+| App, common, Discord and SHA-256 | 5 | Preserve fork state, activity shutdown and zero-length hashing guards. |
+| Chart, stream, library, Psych, session and play state | 11 | Preserve physical occurrences and paged playback. The grouped chart cache is bypassed for GHX. Check the AutoChart marker in both loaders. |
+| Count charts, JSON merging, scanning, SNIFF and editor screens | 8 | Keep legacy counts separate. No silent GHX migration or fallback to counted formats. Use cancelable export to fresh destinations. |
+| GHX chart adapter and header | 2 | Keep the strict reader/writer adapter. Upstream's grouped gameplay for listed charts is outside this path. |
+| Scanner, update, core and GHX tests | 4 | Test fork export and discovery semantics separately. Upstream count expansion and cache tests do not establish individual occurrence identity. |
+| Vendored GHX sources, headers and provenance | 9 | Retain extra encoders in the full build, bounded numeric parsing and the portable decoder. Do not rely on a trusted directory shortcut. |
+
+The comparison with PR #3 covers 28 changed paths. Seven still match
+exactly. The other 21 include changes to the async exporter, tests, reader,
+workflow matrices, documentation and newer codec support. No ancestry
+claim follows from the path counts. The earlier branches remain intact.
+
+### AutoChart compatibility
+
+A marked resident `.ghx` next to loose audio can provide a saved
+difficulty. A matching filename alone is insufficient. Prefer an existing
+GHAC with the same stem, avoid writing on scan, and omit files that need
+a paged loader from the loose-audio list. Preserve the AutoChart marker
+in the paged session as well as in resident playback. Refuse conversion
+of a marked chart through paths that would lose its origin.
+
+### Outstanding differences
+
+Test large listed files produced by upstream against the fork's strict
+budgets and independent-note requirements. Do not claim compatibility
+based only on ordinary fixtures. Keep the upstream grouped-score cache
+and implicit count conversion out of this check. Direct raw THR/FNC1
+import and native GHXS restoration require their own conformance cases.

@@ -416,6 +416,10 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
     // them ("shortHolds": the game's own charts made from 2.7.0's count
     // charts, whose SNIFF holds can be that short - issue #124).
     const bool shortHolds = json::Document::boolean(doc.get(s, "shortHolds"), false);
+    // Both GHX loaders parse this skeleton, including the paged path where
+    // individual note vectors are never resident in the metadata chart.
+    if (out.preserveIndividualNotes)
+        out.autoCharted = json::Document::boolean(doc.get(s, "autochart"), false);
 
     const json::Value* sections = doc.get(s, "notes");
     // A lone section ({"mustHitSection", "sectionNotes"}: a fragment recovered

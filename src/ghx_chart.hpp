@@ -21,6 +21,8 @@ std::string ghxProgressText(const GhxProgress&);
 void setGhxProgress(GhxProgress*);
 bool hasGhxExtension(const std::string&);
 bool isGhxChart(const std::string&);
+// The loose-audio loader uses resident playback even in full builds.
+bool isResidentGhxAutoChart(const std::string&);
 ChartPeek peekGhxChart(const std::string&);
 bool loadGhxChart(const std::string&,const std::string&,Chart&,std::string&,bool extraKeys=true);
 // Resident stream adapter; preserves every admitted physical occurrence.
