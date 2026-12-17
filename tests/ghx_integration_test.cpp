@@ -41,6 +41,15 @@ int main(int argc,char** argv) {
             check(c.title=="unchanged","failed load mutated chart");
         }
         auto root=std::filesystem::path(argv[1]).parent_path()/"songs";
+#ifdef GH_GHX_PORTABLE_READER
+        check(!isGhxChart((root/"ghx-sections"/"ghx-sections.ghx").string()),
+              "portable scanner advertised a chart that requires paging");
+        const auto dest=root.parent_path()/"unsupported-write.ghx";
+        check(!std::filesystem::exists(dest),"test destination already exists");
+        std::string error;
+        check(!writeExplicitJsonGhx(argv[1],dest.string(),error)&&!std::filesystem::exists(dest)&&
+              error.find("disabled")!=std::string::npos,"portable reader unexpectedly enabled writing");
+#endif
         SongScan scan;scanSongsDir(root.string(),scan);
         bool found=false;
         for(const auto& song:scan.songs)for(const auto& chart:song.chartPaths)

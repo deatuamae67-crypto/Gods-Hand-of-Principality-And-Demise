@@ -8,8 +8,10 @@
 #include <future>
 #include "limits.hpp"
 #include "worker_pool.hpp"
+#ifndef GH_GHX_PORTABLE_READER
 #include <rapidjson/reader.h>
 #include <rapidjson/memorystream.h>
+#endif
 #include <openssl/sha.h>
 #include <array>
 #include <charconv>
@@ -57,6 +59,7 @@ struct Node {
         auto it=object.find(key); check(it!=object.end(),"missing JSON key"); return it->second;
     }
 };
+#ifndef GH_GHX_PORTABLE_READER
 struct Handler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Handler> {
     struct Frame { Node node; std::string key; bool has_key=false; };
     std::vector<Frame> stack;
@@ -106,12 +109,82 @@ struct Handler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Handler> {
     bool EndObject(rapidjson::SizeType) { return end(Node::Object); }
     bool EndArray(rapidjson::SizeType) { return end(Node::Array); }
 };
+#endif
 class LexicalParser {
     V data;std::size_t pos=0,nodes=0,budget;
     char peek() const {return pos<data.size()?data[pos]:'\0';}
     static bool digit(char ch){return ch>='0' && ch<='9';}
     void space(){while(peek()==' ' || peek()=='\t' || peek()=='\r' || peek()=='\n')++pos;}
     void expect(char ch){space();check(peek()==ch,"invalid JSON punctuation");++pos;}
+#ifdef GH_GHX_PORTABLE_READER
+    // Upstream 2.8.0 strict UTF-8 and surrogate handling for builds without RapidJSON.
+    unsigned hex4(){
+        check(data.size()-pos>=4,"truncated JSON escape");
+        unsigned v=0;
+        for(int i=0;i<4;++i){
+            const char ch=data[pos++];v<<=4;
+            if(ch>='0' && ch<='9')v|=unsigned(ch-'0');
+            else if(ch>='a' && ch<='f')v|=unsigned(ch-'a'+10);
+            else if(ch>='A' && ch<='F')v|=unsigned(ch-'A'+10);
+            else throw std::runtime_error("invalid JSON escape");
+        }
+        return v;
+    }
+    static void utf8(std::string& out,unsigned cp){
+        if(cp<0x80)out.push_back(char(cp));
+        else if(cp<0x800){out.push_back(char(0xC0|cp>>6));out.push_back(char(0x80|(cp&0x3F)));}
+        else if(cp<0x10000){out.push_back(char(0xE0|cp>>12));out.push_back(char(0x80|(cp>>6&0x3F)));out.push_back(char(0x80|(cp&0x3F)));}
+        else{out.push_back(char(0xF0|cp>>18));out.push_back(char(0x80|(cp>>12&0x3F)));out.push_back(char(0x80|(cp>>6&0x3F)));out.push_back(char(0x80|(cp&0x3F)));}
+    }
+    std::string string(){
+        space();expect('"');
+        std::string out;
+        while(true){
+            check(pos<data.size(),"unterminated JSON string");
+            const auto ch=static_cast<unsigned char>(data[pos]);
+            if(ch=='"'){++pos;return out;}
+            check(ch>=32,"invalid JSON string control");
+            if(ch=='\\'){
+                ++pos;check(pos<data.size(),"truncated JSON escape");
+                switch(data[pos++]){
+                case '"':out.push_back('"');break;
+                case '\\':out.push_back('\\');break;
+                case '/':out.push_back('/');break;
+                case 'b':out.push_back('\b');break;
+                case 'f':out.push_back('\f');break;
+                case 'n':out.push_back('\n');break;
+                case 'r':out.push_back('\r');break;
+                case 't':out.push_back('\t');break;
+                case 'u':{
+                    unsigned cp=hex4();
+                    if(cp>=0xD800 && cp<=0xDBFF){
+                        check(data.size()-pos>=2 && data[pos]=='\\' && data[pos+1]=='u',"invalid JSON surrogate");
+                        pos+=2;const unsigned low=hex4();
+                        check(low>=0xDC00 && low<=0xDFFF,"invalid JSON surrogate");
+                        cp=0x10000+((cp-0xD800)<<10)+(low-0xDC00);
+                    }else check(cp<0xDC00 || cp>0xDFFF,"invalid JSON surrogate");
+                    utf8(out,cp);break;
+                }
+                default:throw std::runtime_error("invalid JSON escape");
+                }
+                continue;
+            }
+            if(ch<0x80){out.push_back(char(ch));++pos;continue;}
+            // Strict UTF-8 (RFC 3629): no overlongs, surrogates or code points past U+10FFFF.
+            unsigned n=0,lo=0x80,hi=0xBF;
+            if(ch>=0xC2 && ch<=0xDF)n=1;
+            else if(ch>=0xE0 && ch<=0xEF){n=2;if(ch==0xE0)lo=0xA0;if(ch==0xED)hi=0x9F;}
+            else if(ch>=0xF0 && ch<=0xF4){n=3;if(ch==0xF0)lo=0x90;if(ch==0xF4)hi=0x8F;}
+            else throw std::runtime_error("invalid JSON string encoding");
+            check(data.size()-pos>n,"invalid JSON string encoding");
+            for(unsigned i=1;i<=n;++i){
+                const auto c=static_cast<unsigned char>(data[pos+i]);
+                check(c>=(i==1?lo:0x80) && c<=(i==1?hi:0xBF),"invalid JSON string encoding");
+            }
+            out.append(data.substr(pos,n+1));pos+=n+1;
+        }
+    }
+#else
     std::string string(){
         space();auto start=pos;expect('"');
         while(true){
@@ -129,6 +202,7 @@ class LexicalParser {
               "invalid JSON string encoding");
         return std::move(h.root.text);
     }
+#endif
     void literal(V token){
         check(data.substr(pos,token.size())==token,"invalid JSON literal");pos+=token.size();
     }
@@ -179,6 +253,9 @@ public:
 };
 Node parse(V data,std::size_t node_budget=4000000) {
     check(data.find('\0')==V::npos,"embedded NUL in JSON");
+#ifdef GH_GHX_PORTABLE_READER
+    return LexicalParser(data,node_budget).parse();
+#else
     rapidjson::MemoryStream stream(data.data(),data.size());
     rapidjson::Reader reader; Handler h;h.max_nodes=node_budget;
     constexpr unsigned flags=rapidjson::kParseNumbersAsStringsFlag |
@@ -186,6 +263,7 @@ Node parse(V data,std::size_t node_budget=4000000) {
     check(bool(reader.Parse<flags>(stream,h)) && stream.Tell()==data.size() &&
           h.got_root && h.stack.empty(),"invalid or unsupported JSON");
     return std::move(h.root);
+#endif
 }
 U unsigned_number(const Node& n) {
     check(n.type==Node::Number && !n.text.empty() && n.text.front()!='-', "expected unsigned integer");
@@ -193,6 +271,11 @@ U unsigned_number(const Node& n) {
     check(r.ec==std::errc{} && r.ptr==n.text.data()+n.text.size(),"integer exceeds native uint64 range");
     return x;
 }
+#ifdef GH_GHX_PORTABLE_READER
+struct NoteScratch {};
+bool simple_note(V,NoteScratch&){return false;} // lexical validation after the shared numeric fast path
+#else
+using NoteScratch=rapidjson::Reader;
 // Fast SAX path for ordinary arrays of three numeric fields and one
 // optional scalar type. All other shapes go through the full existing DOM
 // validator, retaining nested-object duplicate-key and depth checks.
@@ -228,6 +311,7 @@ bool simple_note(V data,rapidjson::Reader& reader){
         rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag;
     return bool(reader.Parse<flags>(stream,h))&&stream.Tell()==data.size()&&h.ended;
 }
+#endif
 // Adapt the original engine's allocation-free plain-note check.
 // Restrict this shortcut to exactly three numeric fields; the existing
 // SAX/DOM paths remain authoritative for strings and nested extras.
@@ -262,7 +346,7 @@ bool numeric_note(V d){
     }
     ws();return p==d.size();
 }
-void note_shape(V data,rapidjson::Reader& scratch) {
+void note_shape(V data,NoteScratch& scratch) {
     if(numeric_note(data)||simple_note(data,scratch))return;
     auto n=parse(data);
     check(n.type==Node::Array && n.array.size()>=3 &&
@@ -271,7 +355,7 @@ void note_shape(V data,rapidjson::Reader& scratch) {
           n.array[2].type==Node::Number,"invalid note fields");
 }
 }
-void validate_note_json(V data) { rapidjson::Reader scratch;note_shape(data,scratch); }
+void validate_note_json(V data) { NoteScratch scratch;note_shape(data,scratch); }
 void validate_json_value(V data) { (void)parse(data); }
 namespace {
 void event_shape(const Node& n) {
@@ -721,7 +805,7 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
         decoded_packed_=packed;decoded_window_=owned;
     }
     std::size_t pos=0; U found=0,previous=0;
-    rapidjson::Reader noteReader;
+    NoteScratch noteReader;
     std::unique_ptr<TemporalBoundsAccumulator> bounds;
     if(revision_>=3&&indexed())bounds=std::make_unique<TemporalBoundsAccumulator>();
     while(pos<data.size()) {
@@ -823,7 +907,7 @@ U Reader::visit_all_addressed_parallel(const AddressedVisitor& visitor,U budget,
             auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):decode_block(frame.codec,frame.packed,frame.raw_size);
             hash(bytes,frame.checksum);
             V raw(bytes);std::size_t pos=0;U count=0,previous=0;
-            rapidjson::Reader noteReader;
+            NoteScratch noteReader;
             std::unique_ptr<TemporalBoundsAccumulator> bounds;
             if(has_bounds)bounds=std::make_unique<TemporalBoundsAccumulator>();
             while(pos<raw.size()){

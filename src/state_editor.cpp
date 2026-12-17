@@ -592,6 +592,13 @@ private:
 
     void load(const Prepared& p) {
         const Chart& c = p.chart;
+#ifdef GH_GHX_PORTABLE_READER
+        // The ordinary editor may group events and cannot write strict GHX.
+        if(c.preserveIndividualNotes){
+            error_="This build supports GHX playback only. Use the full GHX editor to edit this chart.";
+            return;
+        }
+#endif
         inst_ = p.inst;
         voiceP_ = p.voiceP;
         voiceO_ = p.voiceO;

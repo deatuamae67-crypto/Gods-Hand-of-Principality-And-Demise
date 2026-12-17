@@ -1,4 +1,8 @@
+#ifdef GH_GHX_PORTABLE_READER
+#include "ghx/codec.hpp"
+#else
 #include "ghx/encoder.hpp"
+#endif
 #include "../third_party/ghx/src/limits.hpp"
 #include "ghx/temporal.hpp"
 #include <vector>
@@ -115,6 +119,20 @@ int main(){
         exact({"[-0,0,-0]","[0,0,0]","[-1,0,1]"},{"-1","0","0"});
         exact({"[100,0,1]","[101.000000000000000000001,0,1e-21]"},
               {"100","101.000000000000000000001","101.000000000000000000002"});
+        // Both parsers must validate strings and duplicate keys as strictly
+        // as the full archive reader, including escaped surrogate pairs.
+        validate_note_json(R"([1,0,0,"\uD83C\uDFB5"])");
+        validate_note_json("[1,0,0,\"S\xc3\xa3o\"]");
+        for(const auto& bad:std::vector<std::string>{
+                R"([1,0,0,"\uD800"])",R"([1,0,0,"\uDC01"])",R"([1,0,0,"\uD800\u0000"])",
+                R"([1,0,0,{"a":1,"\u0061":2}])","[1,0,0,\"\xc0\x80\"]","[1,0,0,\"\xf4\x90\x80\x80\"]"}){
+            bool rejected=false;
+            try{validate_note_json(bad);}catch(const std::runtime_error&){rejected=true;}
+            check(rejected,"invalid UTF-8, surrogate or duplicate key accepted");
+        }
+#ifdef GH_GHX_PORTABLE_READER
+        std::cout<<"Portable GHX record and exact time checks passed\n";
+#else
         std::string raw;
         for(unsigned i=0;i<500;++i){
             auto note="["+std::to_string(i*125)+","+std::to_string(i%8)+",0,\"Normal\",{\"tag\":\"a,b\"}]";
@@ -184,6 +202,7 @@ int main(){
         check(now.payload.size()<=old.payload.size(),"absolute regressed against codec 22 profile");
         check(decode_block(now.codec,now.payload,raw.size())==raw,"absolute roundtrip");
         std::cout<<"absolute codec "<<now.codec<<" bytes "<<now.payload.size()<<" vs previous "<<old.payload.size()<<"\n";
+#endif
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

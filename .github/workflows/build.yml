@@ -37,6 +37,12 @@ jobs:
         run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
+      - name: Test portable GHX reading in the default build
+        run: |
+          ./build/ghx_portable_test
+          python3 tests/ghx_fixtures.py build/portable-fixtures
+          f=build/portable-fixtures
+          ./build/ghx_integration_test "$f/plain.ghx" "$f/indexed.ghx" "$f/corrupt.ghx" "$f/unsupported.ghx"
       - name: Run tests (charts, gameplay rules, composer and audio rendering)
         run: |
           status=0

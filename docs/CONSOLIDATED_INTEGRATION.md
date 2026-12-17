@@ -28,7 +28,7 @@ The following entries record the resolution of the ten overlaps between PRs #3 a
 
 ## Outstanding work inherited from PR #5 / #4
 
-- [ ] Reconcile the remaining original 2.8.0 changes (especially editor, GHX codec/reader and portable shims), checking against the actual upstream tree.
+- [ ] Complete the final comparison of all divergent paths against original 2.8.0 after the editor and portable reader changes.
 - [x] Share the strict export transaction across the ordinary editor, SNIFF and converter. Validate progress, cancellation, space and no-overwrite behavior.
 - [x] Scanner and engine tests passed on `7cd75ad` (14/14 applicable CI jobs). Subsequent source changes require revalidation.
 - [x] Linux and Windows GHX builds, including ARM64, and the GHXO v6 cross-reader passed on `9222991f`. Repeat on the final revision. Apple validation remains manual.
@@ -108,6 +108,16 @@ builds without GHX do not provide this writer.
   that the native reader opens the first output and that the second attempt
   refuses the existing path without changing its SHA-256 digest.
 
-The separate question of portable reading in builds without the full
-desktop writer remains open. Native GHXS restoration and direct THR/FNC1
-imports also remain separate from this reconciliation.
+## Read-only GHX in ordinary builds
+
+The default build links the resident reader with the upstream compatibility
+headers, miniz, zstd and engine digest code. It reads supported ordinary
+files with up to 10 million records. The scanner excludes charts that
+require paging. The portable editor refuses editing individual-note charts
+to avoid losing duplicates. Full builds keep their original native libraries,
+paging, writer, and export controls. Both options can also be disabled.
+
+The core workflow exercises Unicode, decimal and codec checks and plays
+plain and indexed fixtures with duplicate notes. It also checks refusal of
+unsupported or damaged inputs and writing in the portable build. Native
+GHXS restoration and direct THR/FNC1 imports remain open.

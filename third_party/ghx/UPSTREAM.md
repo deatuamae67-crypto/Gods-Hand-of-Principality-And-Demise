@@ -47,3 +47,12 @@ numbers, repeated notes and exact decimal spellings. The cross-reader job
 packs the original 20,000-note Absolute regression and compares the game
 event streams for 4,097 taps with codecs 0, 35 and 40. The unordered
 Absolute input exercises storage and export only.
+
+## Portable playback in the fork
+
+The compatibility headers and implementations under `shim/` come from
+the original engine at `dc109b5f999dc3353d086c4db71682d5464bc9c0`.
+Use the upstream lexical string handling in the portable configuration and
+retain the fork's bounded numeric parsing and verification. Only the decoder
+is linked in this configuration. The full desktop configuration keeps its
+existing RapidJSON path, native compression libraries and writer.
