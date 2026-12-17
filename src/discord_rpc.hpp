@@ -35,7 +35,7 @@ struct Activity {
 
 // Starts (or restarts with another id) the presence; an empty id stops it.
 void start(const std::string& appId);
-void set(const Activity& a);  // the latest wins
+void set(const Activity& a);  // the latest wins; nothing is sent before the first
 void stop();                  // the game is closing: Discord shows nothing
 bool connected();             // Discord answered (for the Options' description)
 

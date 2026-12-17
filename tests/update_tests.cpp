@@ -86,6 +86,23 @@ void testSha256() {
         step = step * 3 % 997 + 1;
     }
     UCHECK(h.finishHex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    // Compare runtime dispatch against the independent portable path at
+    // padding, block and unaligned-input boundaries.
+    const std::string pattern = [] {
+        std::string s(4098, '\0');
+        for (size_t i = 0; i < s.size(); ++i) s[i] = char((i * 73 + 19) & 255);
+        return s;
+    }();
+    for (size_t n : {0u, 1u, 55u, 56u, 63u, 64u, 65u, 119u, 120u, 127u, 128u, 4096u}) {
+        std::array<uint8_t, 32> portable{};
+        sha256Portable(pattern.data() + 1, n, portable.data());
+        Sha256 dispatched;
+        const size_t first = n / 3;
+        dispatched.update(pattern.data() + 1, first);
+        dispatched.update(nullptr, 0);
+        dispatched.update(pattern.data() + 1 + first, n - first);
+        UCHECK(dispatched.finish() == portable);
+    }
     const fs::path f = fs::temp_directory_path() / "gh_sha_test.bin";
     put(f, "abc");
     std::string fileHex;
@@ -180,7 +197,7 @@ void testStageAndApply() {
     UCHECK(get(game / "mods" / "mine" / "song.json") == "the player's mod" && get(game / "settings.cfg") == "volume=1");
     UCHECK(!fs::exists(game / "lib") && !fs::exists(game / "include") && !fs::exists(root / "evil.txt"));
     UCHECK(!fs::exists(game / "update" / "ready.txt") && !fs::exists(game / "update" / "staging"));
-    UCHECK(update::takeAppliedNote(base) == "Updated to God's Hand v9.9.9." && update::takeAppliedNote(base).empty());
+    UCHECK(update::takeAppliedNote(base) == "Updated to Pulseforge Rewrite v9.9.9." && update::takeAppliedNote(base).empty());
     UCHECK(update::pendingVersion(base).empty() && !update::applyPending(base).done);  // once only
     // The replaced files went to .old; they go once nothing uses them.
     update::removeOldFiles(base);
@@ -348,6 +365,29 @@ void testModFailures() {
     fs::remove_all(root / "mods" / "Pack" / "images" / "a.png", ec);
     UCHECK(modsync::undoChanges(mods, "Pack", msg) && get(root / "mods" / "Pack" / "images" / "a.png") == "a v2");
     UCHECK(!modsync::undoInfo(mods, "Pack").exists && modsync::loadRecord(mods, "Pack", rec) && rec.zips[0].sha256 == "bbbb");
+    fs::remove_all(root, ec);
+}
+
+// A zip that unpacks to more than the disk has free (an 11 GB chart deflates
+// to 149 MB) installs nothing, says how much it needs, and installs once there is room.
+void testModNoRoom() {
+    const fs::path root = fs::temp_directory_path() / "gh_modroom_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const std::string mods = str(root / "mods") + "/";
+    fs::create_directories(root / "mods");
+    const fs::path z = root / "dl" / "GodsHand-mod-big.zip";
+    makeZip(z, {{"Big/data/s/s-GHX.ghx", std::string(200000, 'n')}, {"Big/README.txt", "readme"}});
+    modsync::InstallResult res;
+    modsync::setFreeSpaceForTests((64ull << 20) + 100000);  // short of the 200 KB and the margin
+    UCHECK(!modsync::installZips(mods, {str(z)}, modsync::InstallOptions{}, res));
+    UCHECK(res.message.find("Big: unpacked, it takes 200.0 KB and the disk has 67.2 MB free: nothing was installed") == 0);
+    modsync::Record rec;
+    UCHECK(!fs::exists(root / "mods" / "Big") && !modsync::loadRecord(mods, "Big", rec) && !modsync::undoInfo(mods, "Big").exists);
+    modsync::setFreeSpaceForTests((64ull << 20) + 300000);
+    UCHECK(modsync::installZips(mods, {str(z)}, modsync::InstallOptions{}, res) && res.written == 2);
+    UCHECK(fs::file_size(root / "mods" / "Big" / "data" / "s" / "s-GHX.ghx", ec) == 200000);
+    modsync::setFreeSpaceForTests(0);
     fs::remove_all(root, ec);
 }
 
@@ -685,6 +725,7 @@ void runUpdateTests() {
     testZipDirectory();
     testModChanges();
     testModFailures();
+    testModNoRoom();
     testModFailureOwner();
     testUndoChecks();
     testPackCompare();

@@ -8,6 +8,7 @@ namespace ghx {
 // Internal optional cache of exact page-compression candidates. An empty
 // result denotes that the ordinary encoder retained raw bytes.
 using PageCompressionCache=std::function<std::string(unsigned,std::uint64_t,std::string_view,const std::function<std::string()>&)>;
+enum class PackPhase { writing, verifying, publishing };
 struct WriterOptions {
     CompressionProfile profile=CompressionProfile::balanced;
     std::size_t block_size=1u<<20;
@@ -27,6 +28,9 @@ struct WriterOptions {
     std::function<std::vector<std::string>(std::string_view,std::uint64_t)> checkpoint_recover;
     std::function<void(std::string_view,std::uint64_t,const std::vector<std::string>&)> checkpoint_commit;
     PageCompressionCache page_compression_cache;
+    // Called on the importing thread. Throw to abort before publication.
+    // During the initial scan the final number of records is still unknown.
+    std::function<void(PackPhase, std::uint64_t, std::uint64_t)> pack_progress;
 };
 // Writes to a fresh binary stream. Caller owns publication/rollback and must
 // discard output on failure. finish() takes a Psych JSON skeleton (empty

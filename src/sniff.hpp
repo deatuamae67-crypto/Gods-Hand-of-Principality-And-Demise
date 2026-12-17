@@ -29,6 +29,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -112,7 +113,9 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
 
 // A chart as Psych Engine's JSON - what SNIFF writes, which every FNF engine
 // reads: sections of its own lengths and tempos, each note as many times as
-// it counts (2^31 notes at most: past that, God's Hand's .ghc and .ghn hold any number).
-bool writeSniffJson(const std::string& path, const Chart& c, std::string& err);
+// it counts (2^31 notes at most: past that, the game's .ghx lists any number).
+// An optional staging callback may throw to abandon a private export.
+bool writeSniffJson(const std::string& path, const Chart& c, std::string& err,
+                    const std::function<void(uint64_t)>& progress = {});
 
 }  // namespace gh

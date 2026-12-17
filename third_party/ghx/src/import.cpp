@@ -329,6 +329,8 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
         if(preserve_trained)options.models=std::make_shared<const ModelBank>(baseline->model_bank());
     }
     check(!std::filesystem::exists(destination),"destination already exists");
+    const auto& progress=options.pack_progress;
+    if(progress)progress(PackPhase::writing,0,0);
     Temp temp(destination);auto candidate=temp.dir/"chart.ghx";
     U total,sectionCount=0;RecordDigest source_records,source_sections;S expectedSkeleton;
     if(completed_candidate){
@@ -356,9 +358,11 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
             check(reused_count==baseline->declared_notes(),"reused baseline count mismatch");
         }
         if(replay_prefix)replay_prefix(writer);
+        U written=0;
         const NoteVisitor notes=[&](const NoteRecord& n){
             if(!reuse&&!replay_prefix)writer.append(n.section,n.json);
             source_records.add(n.section,n.json);
+            if(progress&&!(++written&1023))progress(PackPhase::writing,written,0);
         };
         SectionVisitor sections;
         if(options.section_rows)sections=[&](std::uint32_t id,V sec){
@@ -378,6 +382,7 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
             Parser parser(in,notes,options.max_notes,sections);
             expectedSkeleton=parser.parse();validate_json_value(expectedSkeleton);parsed=parser.count();
         }
+        if(progress)progress(PackPhase::writing,parsed,parsed);
         total=writer.finish(expectedSkeleton);check(total==parsed&&(!reuse||total==reused_count),"writer count mismatch");
         out.close();check(bool(out),"could not close GHX");
     }
@@ -394,6 +399,7 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
     }
     const auto prefix="{\"chart\":"+expectedSkeleton+(options.page_rows?",\"notes\":":",\"blocks\":[");
     auto verify=[&](const std::filesystem::path& file){
+        if(progress)progress(PackPhase::verifying,0,total);
         RecordDigest decoded,decodedSections;U seenSections=0;
         SectionPageVisitor sections;
         if(options.section_rows)sections=[&](U page,V data){
@@ -402,7 +408,11 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
                 decodedSections.add(id,sec);++seenSections;
             });
         };
-        auto visit=[&](const NoteRecord& n){decoded.add(n.section,n.json);};
+        U verified=0;
+        auto visit=[&](const NoteRecord& n){
+            decoded.add(n.section,n.json);
+            if(progress&&!(++verified&1023))progress(PackPhase::verifying,verified,total);
+        };
         if(options.indexed){
             StreamingOptions o;o.max_notes=options.max_notes;o.index_bytes=verify_index_bytes;o.cache_bytes=verify_cache_bytes;o.workers=options.workers;
             TemporalReader reader(file,o,visit,{}, {},sections);
@@ -415,6 +425,7 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
         }
         check(decoded.finish()==expected,"ordered source record digest mismatch");
         check(seenSections==sectionCount&&decodedSections.finish()==expectedSections,"ordered section metadata digest mismatch");
+        if(progress)progress(PackPhase::verifying,total,total);
     };
     if(save_candidate&&!completed_candidate)save_candidate(candidate);
     if(completed_candidate){
@@ -439,6 +450,7 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
     // Atomic no-overwrite publication on the same filesystem. Hard links must
     // be supported by the destination filesystem; no unsafe overwrite fallback.
     if(before_publish)before_publish();
+    if(progress)progress(PackPhase::publishing,total,total);
     std::filesystem::create_hard_link(candidate,destination);
     return total;
 }

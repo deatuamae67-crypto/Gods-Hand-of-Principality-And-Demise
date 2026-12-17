@@ -7,4 +7,5 @@ shot_*.png
 .vscode/
 .idea/
 .DS_Store
-third_party/
+third_party/*
+!third_party/ghx/

@@ -25,3 +25,34 @@ Codec/encoder implementation and helper headers synchronized to standalone 16371
 Revision 8 grouped directory reading ported from standalone 1637184a80e2feee028666b51d3b86d7d9625417. Wire revision 8 is distinguished from base layout 4–7; full group-table SHA-256, every group payload and canonical page extent are checked at admission. Existing verified snapshots, addressed records and section-page validation remain. Native grouped output is not implemented in this change. Independent fixtures cover all base layouts and group widths, cross-group queries and corrupted last groups.
 
 Security changes from standalone 3c6be034309e3eae16f16772c439699f59ff2d0b: validate the entire trained model bank on every direct trained decode; apply the upstream RapidJSON 1.1.0 stack-pointer compatibility fix to build-local headers. Dedicated Clang ASan/UBSan/libFuzzer workflow covers codec, model bank, archive and JSON input with bounded corpora. Fork-specific archive and JSON harnesses use the actual reader APIs, not unsupported standalone hierarchy/edit-plan interfaces. Fuzz results from the standalone repository do not certify the fork.
+
+## Selective engine upstream port (2026-12-16)
+
+Compared with engine upstream `dc109b5f999dc3353d086c4db71682d5464bc9c0` (integration commit `a4801a20`, Discord fix `ef5d4829`). Port the in-place column decoder and conservative allocation-free numeric-note validation while retaining the fork's SAX/DOM, event validation, GHXO research, temporal paging, writer and security checks. The engine's own SHA-256 implementation now has upstream runtime hardware dispatch with portable fallback; GHX's OpenSSL verification path is unchanged. The Discord startup regression test now waits for READY before publishing a status.
+
+Do not import count-chart expansion, grouped gameplay scoring or automatic legacy conversion into individual-note verification. A file produced from a multiplier is not proof of independently saved original occurrences. The original engine's integrated save/converter UI and build shims require separate compatibility work; this port does not replace the fork's editor or enable GHXS v10. Test gates must pass before merging.
+
+## Ordinary GHX codec compatibility
+
+The game uses the codec dispatcher from God's Hand 2.8.0 at
+`dc109b5f999dc3353d086c4db71682d5464bc9c0`. It includes the record dictionary
+(35) and binary record entropy (40). The existing binary decoder is shared
+by the game and research targets. The optional selector can still try the
+experimental tag 41. Ordinary GHX rejects 41. Neither of the two restored
+decoders changes the strict GHXO frame allowlist, authoring policy, or how
+many notes are credited.
+
+The ordinary codec test uses fixed Python vectors with distinct section
+numbers, repeated notes and exact decimal spellings. The cross-reader job
+packs the original 20,000-note Absolute regression and compares the game
+event streams for 4,097 taps with codecs 0, 35 and 40. The unordered
+Absolute input exercises storage and export only.
+
+## Portable playback in the fork
+
+The compatibility headers and implementations under `shim/` come from
+the original engine at `dc109b5f999dc3353d086c4db71682d5464bc9c0`.
+Use the upstream lexical string handling in the portable configuration and
+retain the fork's bounded numeric parsing and verification. Only the decoder
+is linked in this configuration. The full desktop configuration keeps its
+existing RapidJSON path, native compression libraries and writer.

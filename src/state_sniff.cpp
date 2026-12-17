@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through
 // issues.
 
@@ -14,7 +14,7 @@
 // the chart is saved as, the BPM (SNIFF asks for it) and the scroll speed.
 // The chart follows every change; PLAY CHART plays it, SAVE writes it beside
 // the song's charts as the difficulty "Sniff <difficulty>" - Psych's JSON
-// (what SNIFF makes), .ghc or .ghn - and EDIT opens it in the chart editor.
+// (what SNIFF makes) or .ghx - and EDIT opens it in the chart editor.
 // No watermark: it is the song's chart as SNIFF would make it. COUNT (C)
 // counts the chosen FL Studio file's notes as FL Studio plays its playlist
 // (flp_count.hpp, issue #97), on its own thread, and shows the report.
@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -35,6 +36,7 @@
 
 #include "app.hpp"
 #include "audio.hpp"
+#include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
@@ -44,12 +46,16 @@
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "json_merge.hpp"
 #include "platform.hpp"
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 namespace gh {
 
@@ -59,14 +65,27 @@ namespace fs = std::filesystem;
 using namespace edui;
 using gfx::fade;
 
-const Color kGold{255, 222, 64, 255};
-const Color kIvory{242, 244, 255, 255};
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 const Color kBad{255, 130, 130, 255};
 const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250, 5, 255}, {249, 57, 63, 255}};
 // OFF, PLAYER, OPPONENT, SNIFF KEYS
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
-const char* kFormatNames[3] = {"JSON", ".ghc", ".ghn"};
+// SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
+// note listed, past a billion too: issue #124) or its old .ghc (each stack
+// one note with its count, issue #122).
+// Keep stable JSON/GHX/GHC indices, including remembered format selection.
+constexpr int kSaveFormats = 3;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
+int nextSaveFormat(int current){
+    int next=(current+1)%kSaveFormats;
+#ifndef GH_ENABLE_GHX
+    if(next==1)next=2;
+#endif
+    return next;
+}
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -170,6 +189,10 @@ public:
     ~SniffStudio() override {
         stop_ = true;
         countStop_ = true;
+        if (saver_.joinable()) {
+            saveProgress_->cancel = true;
+            saver_.join();
+        }
         if (loader_.joinable()) loader_.join();
         if (generator_.joinable()) generator_.join();
         if (counter_.joinable()) counter_.join();
@@ -206,7 +229,10 @@ public:
             again = k.sources;
             tempo_ = k.tempo;
             layout_ = k.layout;
-            format_ = k.format;
+            format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
+#ifndef GH_ENABLE_GHX
+            if(format_==1)format_=0;
+#endif
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -232,9 +258,21 @@ public:
         App& a = app();
         Input& in = a.input;
         feedUi();
-        runActions();
-        pollPick();
+        if(!saver_.joinable())runActions();
+        if(!saver_.joinable())pollPick();
         if (loader_.joinable() && !loading_.load()) loader_.join();
+        if (saver_.joinable()) {  // a long save: the screen waits for it (ESC stops it)
+            if (!saveDone_.load()) {
+                if (in.back()) saveProgress_->cancel = true;
+                return;
+            }
+            saver_.join();
+            const SaveOutcome o = std::move(saveOutcome_);
+            const bool edit = editAfterSave_;
+            editAfterSave_ = false;
+            if (afterSave(o.ok, o.path, o.saved, o.err, o.st) && edit) this->edit();
+            return;
+        }
         if (generator_.joinable() && !generating_.load()) takeResult();
         if (counter_.joinable() && !counting_.load()) counter_.join();
         if (dirty_ && !loading_.load()) {
@@ -248,6 +286,7 @@ public:
         if (a.autoRun.studioSave && !studioSaved_ && !chart_.notes.empty() && !generating_.load() && !dirty_) {
             studioSaved_ = true;
             save();
+            if(saver_.joinable())return;
         }
         if (countShown_) {  // the count's report: it takes the keys until closed
             countKeys();
@@ -276,10 +315,12 @@ public:
         if (in.pressed(KEY_G)) dirty_ = true;
         if (in.enter()) playChart();
         if (in.pressed(KEY_S)) save();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_E)) edit();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % 3;
+        if (in.pressed(KEY_O)) format_ = nextSaveFormat(format_);
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -308,7 +349,9 @@ public:
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{24, 22, 30, 255});
         std::lock_guard<std::mutex> lk(mtx_);
         const bool click = ui_.click;
-        if (countShown_) ui_.click = false;  // the screen under the report takes no clicks
+        const bool saving = saver_.joinable();
+        if (countShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
+        if(saving){ui_.rclick=false;ui_.wheel=0;}
         drawTop();
         drawRack();
         drawPlaylist();
@@ -319,7 +362,10 @@ public:
             DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.6f));
             gfx::text(FontId::Title, "Reading the song's sounds and FL Studio files...", gfx::W / 2, gfx::H / 2 - 20, 28, kIvory, Align::Center, 2.0f);
         }
-        if (countShown_) {
+        if (saving) {
+            drawSaving();
+            hints("ESC stop saving");
+        } else if (countShown_) {
             drawCount();
             hints("UP/DOWN scroll   C, ENTER or ESC close");
         } else {
@@ -331,6 +377,10 @@ public:
 
     TouchLayout touchLayout() const override {
         TouchLayout t;
+        if (saver_.joinable()) {  // a long save: it can be stopped
+            t.keys = {{"STOP", KEY_ESCAPE}};
+            return t;
+        }
         if (countShown_) {  // the arrows scroll the report
             t.keys = {{"CLOSE", KEY_C}};
             return t;
@@ -369,7 +419,7 @@ private:
     void runActions() {
         std::vector<std::function<void()>> act;
         act.swap(actions_);
-        for (auto& f : act) f();
+        for (auto& f : act) {if(saver_.joinable())break;f();}
     }
     void later(std::function<void()> f) { actions_.push_back(std::move(f)); }
 
@@ -921,27 +971,19 @@ private:
         k.speed = speed_;
     }
 
-    // The chart as a .ghn in the cache, played over the song.
+    // The chart, played over the song as it is (no file).
     void playChart() {
         if (generating_.load() || dirty_ || chart_.notes.empty() || !entry_) {
             if (!generating_.load() && !dirty_) status_ = "Nothing to play yet: give a channel with notes a role.";
             return;
         }
         App& a = app();
-        std::error_code ec;
-        fs::create_directories(pathOf(a.userDir + "cache"), ec);
-        const std::string path = a.userDir + "cache/sniff-play" + kCountChartExt;
-        std::string err;
-        if (!writeGhn(path, chart_, err)) {
-            status_ = std::string(i18n::tr("Cannot play it: ")) + err;
-            return;
-        }
         remember();
         a.mixer.stop();
         PlayRequest r;
         r.songId = songId_;
         r.diff = entry_->diffs.empty() ? "Normal" : entry_->diffs.front();
-        r.chartFile = path;
+        r.chart = std::make_shared<const Chart>(chart_);
         sfxPlay(Sfx::Confirm);
         a.change(makePlay(r));
     }
@@ -972,6 +1014,7 @@ private:
     // Beside the song's charts as <song>-sniff-<difficulty>: the song list's
     // "Sniff <difficulty>".
     bool save() {
+        if(saver_.joinable())return false;
         if (generating_.load() || dirty_) {
             status_ = "Wait for the chart to be made.";
             return false;
@@ -991,27 +1034,84 @@ private:
         // Its audio goes with it, by the name the song list finds it by.
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
-        const char* exts[3] = {".json", kBinaryChartExt, kCountChartExt};
-        const std::string path = stem + exts[format_];
-        // The same chart saved before in another format would be read first: it is kept as .bak.
-        for (int k = 0; k < 3; ++k) {
-            if (k == format_) continue;
-            const fs::path o = pathOf(stem + exts[k]);
-            if (fs::exists(o, ec)) fs::rename(o, pathOf(stem + exts[k] + ".bak"), ec);
+        const std::string path = stem + kSaveExts[format_];
+        // GHX exports are separate copies; do not rename other formats or
+        // overwrite an existing destination, even when export is rejected.
+        if(format_==1){
+#ifdef GH_ENABLE_GHX
+            const std::string destination=stem+"-ghx-export.ghx";
+            if(chart_.autoCharted||chart_.compressedSpam||
+               std::any_of(chart_.notes.begin(),chart_.notes.end(),[](const Note& n){
+                   return n.count32()!=1||(n.flags&kFlagBigCount);
+               })){
+                err="GHX export requires explicit unit notes; grouped/AutoChart data refused";
+            }else if(chart_.notes.size()>1000000){
+                err="Use the streaming GHX converter for more than 1 million notes";
+            }else try{
+                saveProgress_=std::make_unique<GhxProgress>();
+                saveProgress_->total=chart_.notes.size();
+                saveOutcome_={};
+                saveOutcome_.path=saveOutcome_.saved=destination;
+                saveDone_=false;
+                // The worker gets a stable copy. Only the UI thread refreshes
+                // the song list or opens the editor after a successful join.
+                saver_=std::thread([this,snapshot=chart_,destination]{
+                    try{
+                        exportGeneratedGhx(pathOf(destination),snapshot.notes.size(),[&](const fs::path& temporary){
+                            std::string error;
+                            if(!writeSniffJson(textOf(temporary),snapshot,error,[&](uint64_t n){
+                                if(saveProgress_->cancel.load())throw std::runtime_error(kGhxStopped);
+                                saveProgress_->written=n;
+                            }))throw std::runtime_error(error);
+                        },saveProgress_.get(),&saveOutcome_.st);
+                        saveOutcome_.ok=true;
+                    }catch(const std::exception& ex){saveOutcome_.err=ex.what();}
+                    catch(...){saveOutcome_.err="Unexpected GHX export failure";}
+                    saveDone_=true;
+                });
+                return false; // edit() records its pending action while a save runs.
+            }catch(const std::exception& ex){err=ex.what();}
+            return afterSave(false,destination,destination,err,{});
+#else
+            status_="GHX support is disabled in this build";return false;
+#endif
         }
-        const bool ok = format_ == 0 ? writeSniffJson(path, chart_, err) : format_ == 1 ? writeChartAsGhc(path, chart_, err)
-                                                                                       : writeGhn(path, chart_, err);
+        // The same chart saved before in the other format (or in one of the
+        // game's old ones) would be read first: it is kept as .bak.
+        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
+            if (std::string_view(o) == kSaveExts[format_]) continue;
+            const fs::path f = pathOf(stem + o);
+            if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
+        }
+        GhxWriteStats st;
+        const std::string saved=path;
+        const bool ok=format_==0?writeSniffJson(path,chart_,err):writeChartAsOwnGhc(path,chart_,err,&st);
+        return afterSave(ok, path, saved, err, st);
+    }
+    // The rest of a save, its file written (or not).
+    bool afterSave(bool ok, const std::string& path, const std::string& saved, const std::string& err, const GhxWriteStats& st) {
+        std::error_code ec;
         if (!ok) {
-            status_ = std::string(i18n::tr("Not saved: ")) + err;
+            status_ = err == kGhxStopped ? std::string(i18n::tr("Saving stopped: nothing was saved."))
+                                         : std::string(i18n::tr("Not saved: ")) + err;
             return false;
         }
+        // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
+        if (st.asGhc && endsWithI(path, kGhxExt) && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         savedSong_.clear();
         savedLabel_.clear();
+        // A .ghc of a billion notes or fewer is listed as the .ghx the song
+        // list makes of it (issue #114).
+        const std::string madeGhx =
+            endsWithI(saved, kBinaryChartExt) ? saved.substr(0, saved.size() - std::strlen(kBinaryChartExt)) + kGhxExt : std::string();
+        auto isSaved = [&](const std::string& p) {
+            return fs::equivalent(pathOf(p), pathOf(saved), ec) || (!madeGhx.empty() && fs::equivalent(pathOf(p), pathOf(madeGhx), ec));
+        };
         for (const SongEntry& e : a.library.songs())
             for (size_t i = 0; i < e.chartPaths.size() && i < e.diffs.size(); ++i)
-                if (!e.chartPaths[i].empty() && fs::equivalent(pathOf(e.chartPaths[i]), pathOf(path), ec)) {
+                if (!e.chartPaths[i].empty() && isSaved(e.chartPaths[i])) {
                     savedSong_ = e.id;
                     savedLabel_ = e.diffs[i];
                 }
@@ -1023,15 +1123,20 @@ private:
             entry_ = a.library.find(songId_);
         }
         savedFresh_ = true;
-        const std::string file = textOf(pathOf(path).filename());
+        const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
+        if (st.asGhc && format_ == 1) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
+        else if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }
     // In the chart editor (saved first).
     void edit() {
-        if (!savedFresh_ && !save()) return;
+        if (!savedFresh_ && !save()) {
+            editAfterSave_ = saver_.joinable();  // a long save: the editor opens once it is written
+            return;
+        }
         if (savedSong_.empty() || savedLabel_.empty()) {
             status_ = "Saved, but the song list does not list it here: open it from the song list's chart editor (7).";
             return;
@@ -1136,6 +1241,19 @@ private:
             }
         }
     }
+    // The bar follows the current phase of a separate GHX export.
+    void drawSaving() {
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.7f));
+        const GhxProgress& p = *saveProgress_;
+        const double f = p.fraction();
+        gfx::text(FontId::Title, "Saving the .ghx: every note listed...", gfx::W / 2, gfx::H / 2 - 70, 30, kIvory, Align::Center, 2.0f);
+        const Rectangle bar{gfx::W / 2 - 300, gfx::H / 2 - 16, 600, 26};
+        DrawRectangleRec(bar, Color{48, 44, 60, 255});
+        DrawRectangleRec({bar.x, bar.y, float(bar.width * f), bar.height}, kGold);
+        DrawRectangleLinesEx(bar, 2, kIvory);
+        gfx::text(FontId::Ui,ghxProgressText(p),gfx::W/2,gfx::H/2+30,22,kIvory,Align::Center);
+    }
+
     void drawCount() {
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.72f));
         const Rectangle p{50, 30, gfx::W - 100, gfx::H - 86};
@@ -1488,7 +1606,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % 3; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = nextSaveFormat(format_); });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;
@@ -1528,6 +1646,17 @@ private:
     Ui ui_;
     std::vector<std::function<void()>> actions_;
     std::mutex mtx_;
+    // A save past a billion notes, written on a thread of its own (issue #124).
+    struct SaveOutcome {
+        bool ok = false;
+        std::string path, saved, err;
+        GhxWriteStats st;
+    };
+    std::thread saver_;
+    std::unique_ptr<GhxProgress> saveProgress_;
+    std::atomic<bool> saveDone_{false};
+    SaveOutcome saveOutcome_;
+    bool editAfterSave_ = false;
     std::thread loader_, generator_;
     std::atomic<bool> loading_{false}, generating_{false}, stop_{false};
     std::atomic<double> progress_{0};

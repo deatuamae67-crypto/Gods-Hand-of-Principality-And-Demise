@@ -1,5 +1,8 @@
 #include "ghx/binary_entropy_research.hpp"
+#include "ghx/codec.hpp"
+#ifndef GH_GHX_PORTABLE_READER
 #include "ghx/encoder.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -29,6 +32,7 @@ F train(const IDs& ids,unsigned p,unsigned ctx){
     auto q=[&](const F& c){auto n=c[0]+c[1];return n?std::max<U>(1,std::min<U>(scale-1,(c[0]*scale+n/2)/n)):scale/2;};
     auto a=q(counts[0]);return {a,ctx?q(counts[1]):a};
 }
+#ifndef GH_GHX_PORTABLE_READER
 S encode_ids(const IDs& ids,unsigned p,unsigned ctx,const F& f){
     U scale=U(1)<<p,x=L;S tail;
     for(std::size_t i=ids.size();i>0;){
@@ -40,18 +44,21 @@ S encode_ids(const IDs& ids,unsigned p,unsigned ctx,const F& f){
     }
     S out;put(out,x,4);out.append(tail.rbegin(),tail.rend());return out;
 }
+#endif
 S decode_outer(unsigned codec,V bytes,std::size_t n){
     need(codec==0||codec==1||codec==2||codec==21,"invalid entropy byte codec");
     need(n>0&&n<=max_block&&!bytes.empty(),"invalid entropy byte extent");
     if(codec==21){S framed(1,'\0');framed.append(bytes);return decode_block(21,framed,n);}
     return decode_block(codec,bytes,n);
 }
+#ifndef GH_GHX_PORTABLE_READER
 S encode_outer(unsigned codec,V bytes){
     if(codec==0)return S(bytes);
     auto result=encode_block_as(codec,bytes);
     if(codec==21){need(!result.empty()&&result.front()=='\0',"invalid raw LZMA frame");result.erase(0,1);}
     return result;
 }
+#endif
 }
 
 S decode_binary_entropy(V wire,std::size_t expected){
@@ -83,6 +90,7 @@ S decode_binary_entropy(V wire,std::size_t expected){
     return out;
 }
 
+#ifndef GH_GHX_PORTABLE_READER
 std::vector<S> binary_entropy_stored_candidates(V raw){
     need(!raw.empty()&&raw.size()<=max_block,"entropy input extent");
     Cursor c{raw};std::array<S,2> keys;unsigned distinct=0;IDs ids;
@@ -122,4 +130,5 @@ S encode_binary_entropy(V raw){
     }
     return best;
 }
+#endif
 }

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cfloat>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -32,6 +33,7 @@
 #include "json.hpp"
 #include "keys.hpp"
 #include "note_colors.hpp"
+#include "colorblind.hpp"
 #include "session.hpp"
 #include "spectrum.hpp"
 #include "miniz.h"
@@ -41,6 +43,7 @@ using namespace gh;
 int g_fail = 0, g_pass = 0;
 void runPsychTests();
 void runScanTests();
+bool runScanTest(const char* name);
 void runUpdateTests();
 #ifdef GH_AUDIO_TESTS
 void runAudioTests();
@@ -50,6 +53,7 @@ void runExtraTests(bool audio);
 void runRasterTests(bool timings);
 void runPacerTests();
 void runEditorTests();
+void runGhxTests();
 int runPsychCorpus(const char* dir);
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -223,6 +227,139 @@ static void testPsychV1AndExtraKeys() {
     CHECK(s.opponentHits == expect);
     CHECK(s.totalPlayerNotes == 65535 && s.totalOpponentNotes == 65535);
     CHECK(fmtThousands(expect) == "6,553,500,000");
+}
+
+// H-Slice's and JS Engine's Rendered/Skipped (issue #104): the notes coming
+// on screen count every note of a stack (big counts too) times the note
+// multiplier, a lane of any length adds up in a few steps the same as note by
+// note, a note played past one still waiting is left out, and a note hit
+// before it was ever drawn is skipped.
+static void testRenderedNotes() {
+    Chart c;
+    c.keys = 4;
+    Note n;
+    n.side = 1;
+    for (int i = 0; i < 3000; ++i) {  // past the running counts' steps (256 notes)
+        n.time = 1000 + 5.0 * i;
+        n.lane = 0;
+        n.stack = i == 1500 ? 7 : 1;
+        c.notes.push_back(n);
+    }
+    n.stack = 1;
+    n.lane = 3;
+    n.time = 20000;
+    c.notes.push_back(n);
+    const Count huge = Count::allOnes(100);
+    c.setCount(c.notes.back(), huge);
+    n.side = 0;
+    n.lane = 2;
+    for (int i = 0; i < 10; ++i) {
+        n.time = 1000 + 100.0 * i;
+        c.notes.push_back(n);
+    }
+    c.finalize(120);
+    Session s;
+    SessionConfig bot;
+    bot.botplay = true;
+    s.init(c, bot);
+    s.update(0);
+    CHECK(s.pendingUntil(1, 1e9) == huge + Count(3006));
+    CHECK(s.pendingUntil(1, 8495) == 1500);
+    CHECK(s.pendingUntil(1, 8500) == 1507);  // the stack of 7
+    CHECK(s.pendingUntil(0, 1e9) == 10);
+    s.setNoteMultiplier(1, 1000);
+    CHECK(s.pendingUntil(1, 8500) == 1507000);
+    s.setNoteMultiplier(1, 1);
+    auto brute = [&](int side, double to) {
+        Count b;
+        for (int l = 0; l < 4; ++l)
+            for (const LaneNote& x : s.lane(side, l))
+                if (x.state == kPending && x.t <= to) b += s.countOf(x);
+        return b;
+    };
+    bool same = true;
+    for (double t = 0; t < 21000; t += 377) {
+        s.update(t);
+        for (double ahead : {0.0, 3.0, 1500.0, 6123.0, 1e9})
+            same = same && s.pendingUntil(1, t + ahead) == brute(1, t + ahead) && s.pendingUntil(0, t + ahead) == brute(0, t + ahead);
+        if (t == 5655) {
+            // Nothing was drawn: the bot's hits and the opponent's are all skipped.
+            CHECK(s.takeSkipped() == Count(932 + 10));  // 1000..5655 ms: 932 notes
+        }
+    }
+    CHECK(same);
+    CHECK(s.pendingUntil(1, 1e9).isZero() && s.pendingUntil(0, 1e9).isZero());
+    // Many notes of big counts, a dozen different ones (issue #123: each
+    // added once, times its notes): the same sums as note by note.
+    {
+        Chart b;
+        b.keys = 4;
+        Note m;
+        m.side = 1;
+        std::vector<Count> bigs;
+        for (int k = 0; k < 12; ++k) bigs.push_back(Count(1).shiftLeft(size_t(2000 + 61 * k)) + Count(uint64_t(k)));
+        Count want;
+        for (int i = 0; i < 4000; ++i) {
+            m.time = 1000 + 2.0 * i;
+            m.lane = uint16_t(i % 4);
+            m.flags = 0;
+            m.setCount32(1);
+            b.notes.push_back(m);
+            if (i % 5) b.setCount(b.notes.back(), bigs[size_t(i % 12)]);
+            want += i % 5 ? bigs[size_t(i % 12)] : Count(1);
+        }
+        b.finalize(120);
+        CHECK(b.playerNotes == want);
+        Session t;
+        t.init(b, bot);
+        CHECK(t.totalPlayerNotes == want);
+        t.update(0);
+        CHECK(t.pendingUntil(1, 1e9) == want);
+        auto bruteB = [&](double to) {
+            Count r;
+            for (int l = 0; l < 4; ++l)
+                for (const LaneNote& x : t.lane(1, l))
+                    if (x.state == kPending && x.t <= to) r += t.countOf(x);
+            return r;
+        };
+        bool sameB = true;
+        for (double at = 0; at < 9500; at += 611) {
+            t.update(at);
+            for (double ahead : {0.0, 7.0, 1500.0, 1e9}) sameB = sameB && t.pendingUntil(1, at + ahead) == bruteB(at + ahead);
+        }
+        CHECK(sameB);
+    }
+    // Drawn once (seen), a note is not skipped; the multiplier counts in it.
+    s.init(c, bot);
+    for (LaneNote& x : s.laneMut(1, 0)) x.seen = x.t < 2000;
+    s.setNoteMultiplier(0, 3);
+    s.update(2500);
+    CHECK(s.takeSkipped() == Count(101 + 10 * 3));  // 2000..2500 unseen; the opponent's ten, three each
+    CHECK(s.takeSkipped().isZero());
+
+    // A key plays a note past a mine still waiting: the mine counts, the note does not.
+    Chart h;
+    h.keys = 4;
+    Note m;
+    m.side = 1;
+    m.lane = 1;
+    m.time = 1000;
+    m.kind = kMine;
+    h.notes.push_back(m);
+    m.kind = kNormal;
+    m.time = 1010;
+    h.notes.push_back(m);
+    m.time = 1020;
+    h.notes.push_back(m);
+    h.finalize(120);
+    s.init(h, SessionConfig{});
+    s.update(990);
+    s.press(1, 1010);
+    s.release(1, 1011);
+    s.update(1011);
+    CHECK(s.lane(1, 1)[0].state == kPending && s.lane(1, 1)[1].state == kHit);
+    CHECK(s.pendingUntil(1, 1e9) == 2);
+    CHECK(s.takeSkipped() == 1);
 }
 
 // Psych Extra Keys up to 18 keys (mania 17), Denpa's "options" mania and
@@ -669,7 +806,12 @@ static void testDiscord() {
         close(c);
     });
     setenv("XDG_RUNTIME_DIR", dir, 1);
+    // Discord answering before the game has said what it is doing: nothing is
+    // sent until it has (a CI run saw an empty status go first, from a worker
+    // that woke between start() and set(), and Discord kept it four seconds).
     start("123456789");
+    for (int i = 0; i < 500 && !connected(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(connected());
     set(a);
     for (int i = 0; i < 500 && frames < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     // A change soon after a send waits for Discord's four seconds asleep, not
@@ -727,6 +869,47 @@ static void testNoteColors() {
     CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
 }
 
+// Issue #104: Options > Colorblind filter - Machado's simulation and the
+// daltonization made from it, on linear RGB.
+static void testColorblind() {
+    namespace cb = colorblind;
+    using Rgb = std::array<float, 3>;
+    auto apply = [](const cb::Matrix& m, Rgb c) {
+        Rgb o{};
+        for (int r = 0; r < 3; ++r) o[r] = std::clamp(m[r * 3] * c[0] + m[r * 3 + 1] * c[1] + m[r * 3 + 2] * c[2], 0.0f, 1.0f);
+        return o;
+    };
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    // Off, or a kind there is not: the colours as they are, either way.
+    CHECK(cb::correction(cb::kOff) == cb::kIdentity && cb::simulation(cb::kOff) == cb::kIdentity);
+    CHECK(cb::screenMatrix(cb::kOff, true) == cb::kIdentity && cb::correction(4) == cb::kIdentity && cb::simulation(-1) == cb::kIdentity);
+    for (int k = cb::kProtanopia; k < cb::kKindCount; ++k) {
+        const Rgb gs = apply(cb::simulation(k), {0.5f, 0.5f, 0.5f}), gc = apply(cb::correction(k), {0.5f, 0.5f, 0.5f});
+        CHECK(near(gs[0], 0.5f) && near(gs[1], 0.5f) && near(gs[2], 0.5f));  // greys stay grey
+        CHECK(near(gc[0], 0.5f) && near(gc[1], 0.5f) && near(gc[2], 0.5f));
+        CHECK(cb::screenMatrix(k, true) == cb::simulation(k) && cb::screenMatrix(k, false) == cb::correction(k));
+    }
+    // c + E(c - Sc): red-blind and green-blind keep red as it is and move
+    // what they miss into green and blue; blue-blind keeps blue.
+    const cb::Matrix p = cb::correction(cb::kProtanopia), d = cb::correction(cb::kDeuteranopia), t = cb::correction(cb::kTritanopia);
+    CHECK(near(p[0], 1) && near(p[1], 0) && near(p[2], 0) && near(p[3], 0.478897f) && near(p[4], 0.476911f) && near(p[8], 1.09141f));
+    CHECK(near(d[0], 1) && near(d[3], 0.16279f) && near(d[4], 0.725047f) && near(d[6], 0.454695f) && near(d[7], -0.645392f));
+    CHECK(near(t[0], 0.741159f) && near(t[1], -0.407208f) && near(t[2], 0.666049f) && near(t[6], 0) && near(t[8], 1));
+    // What it is for: red and green, which a green-blind player sees as one
+    // yellow, get apart on the blue-yellow axis they do see...
+    auto blueShare = [](Rgb c) { return c[2] / (c[0] + c[1] + c[2]); };
+    const cb::Matrix sd = cb::simulation(cb::kDeuteranopia);
+    const float before = std::fabs(blueShare(apply(sd, {1, 0, 0})) - blueShare(apply(sd, {0, 1, 0})));
+    const float after = std::fabs(blueShare(apply(sd, apply(d, {1, 0, 0}))) - blueShare(apply(sd, apply(d, {0, 1, 0}))));
+    CHECK(before < 0.05f && after > 0.3f);
+    // ...and blue and green, alike to a blue-blind player, on red-green.
+    auto redShare = [](Rgb c) { return c[0] / (c[0] + c[1] + c[2]); };
+    const cb::Matrix st = cb::simulation(cb::kTritanopia);
+    const float tb = std::fabs(redShare(apply(st, {0, 0, 1})) - redShare(apply(st, {0, 1, 0})));
+    const float ta = std::fabs(redShare(apply(st, apply(t, {0, 0, 1}))) - redShare(apply(st, apply(t, {0, 1, 0}))));
+    CHECK(tb < 0.01f && ta > 0.3f);
+}
+
 // Note counts of any size (issue #36): exact, with no top, never wrapping around.
 static void testCounts() {
     Count a(UINT64_MAX);
@@ -769,6 +952,70 @@ static void testCounts() {
           (Count(1).shiftLeft(1000000) - Count(1)) == Count::allOnes(1000000));
     CHECK(mx.shown() == "2.00353e19728" && Count(1234567).shown() == "1,234,567" && Count().shown() == "0");
     CHECK(top.shown() == top.grouped() && p256.shown().find('e') == std::string::npos);  // 78 digits: every one
+    // Counts written for people (issue #104): Conway and Wechsler's -illion names...
+    CHECK(illionName(0) == "thousand" && illionName(1) == "million" && illionName(3) == "trillion" && illionName(4) == "quadrillion" &&
+          illionName(9) == "nonillion" && illionName(10) == "decillion" && illionName(11) == "undecillion" &&
+          illionName(13) == "tredecillion" && illionName(15) == "quinquadecillion" && illionName(16) == "sedecillion" &&
+          illionName(17) == "septendecillion" && illionName(19) == "novendecillion" && illionName(20) == "vigintillion" &&
+          illionName(21) == "unvigintillion" && illionName(23) == "tresvigintillion" && illionName(26) == "sesvigintillion" &&
+          illionName(27) == "septemvigintillion" && illionName(30) == "trigintillion" && illionName(88) == "octooctogintillion" &&
+          illionName(100) == "centillion" && illionName(103) == "trescentillion" && illionName(106) == "sexcentillion" &&
+          illionName(999) == "novenonagintanongentillion" && illionName(1000) == "millinillion" &&
+          illionName(1001) == "millimillion" && illionName(1010) == "millidecillion" && illionName(1000000) == "millinillinillion" &&
+          illionName(2000) == "billinillion");
+    {  // ...the styles and the delimiter (the game's setting put back after)
+        CountFormat& cf = countFormat();
+        const CountFormat saved = cf;
+        cf = CountFormat{};
+        const Count trillion = Count(1000000000000ull), q = Count(1560000000000000ull);
+        CHECK(fmtCount(Count(879871)) == "879,871" && fmtCount(Count(0)) == "0" && fmtCount(Count(999)) == "999");
+        CHECK(fmtCount(Count(999999999999ull)) == "999,999,999,999" && fmtCount(trillion) == "1 trillion" &&
+              fmtCount(q) == "1.56 quadrillion" && fmtCount(Count(5340000000000000000ull).times(1000000000)) == "5.34 octillion");
+        CHECK(fmtCount(Count(1999999999999999ull)) == "1.99 quadrillion");  // cut, never rounded up to 2
+        CHECK(fmtCount(mx) == "2 sextilliquinquaseptuagintaquingentillion");  // 10^19,728
+        CHECK(fmtCount(Count(1).shiftLeft(10)) == "1,024" && fmtCount(Count(12345), false) == "12345");
+        cf.fromThousand = true;
+        CHECK(fmtCount(Count(1340)) == "1.34 thousand" && fmtCount(Count(7450000000ull)) == "7.45 billion" &&
+              fmtCount(Count(999)) == "999" && fmtCount(Count(879871)) == "879.87 thousand" && fmtCount(Count(1000)) == "1 thousand");
+        cf.fromThousand = false;
+        cf.style = CountFormat::kScientific;
+        CHECK(fmtCount(q) == "1.56e15" && fmtCount(Count(5300000000000ull)) == "5.3e12" && fmtCount(Count(879871)) == "879,871" &&
+              fmtCount(mx) == "2e19728");
+        cf.style = CountFormat::kFull;
+        // Full: every digit however many (#104: never a power of ten), the same text when written again (kept).
+        const std::string mxAll = fmtCount(mx);
+        CHECK(fmtCount(q) == "1,560,000,000,000,000" && mxAll == mx.grouped() && mxAll.size() == 26305 &&
+              mxAll.rfind("2,003,529,930,406,846,464,979,072,351,560,255,750,447,825,47", 0) == 0 &&
+              fmtCount(mx) == mxAll && fmtCount(mx, false) == mx.str() && fmtCount(p256).find('e') == std::string::npos);
+        for (int k = 0; k < 40; ++k) CHECK(fmtCount(mx - Count(uint64_t(k))) == (mx - Count(uint64_t(k))).grouped());  // past what is kept
+        cf.grouped = false;
+        CHECK(fmtCount(q) == "1560000000000000" && fmtInt(-1234567) == "-1234567");
+        cf = CountFormat{};
+        ScoreCount sc;
+        sc.add(Count(1234567));
+        CHECK(fmtScore(sc) == "1,234,567" && fmtInt(-1234567) == "-1,234,567" && fmtCountLL(-1500) == "-1,500" &&
+              fmtScore(-25) == "-25" && fmtScore(LLONG_MIN) == "-9.22 quintillion");
+        cf.groupedScore = false;
+        CHECK(fmtScore(sc) == "1234567" && fmtScore(1234567LL) == "1234567" && fmtCount(Count(1234567)) == "1,234,567");
+        sc.sub(Count(2234567));
+        CHECK(fmtScore(sc) == "-1000000");
+        cf = CountFormat{};
+        // The numbers in what scripts write: counts grouped, the rest let be.
+        CHECK(groupNumbersInText("Notes: 1839929 / 2000") == "Notes: 1,839,929 / 2,000" &&
+              groupNumbersInText("pi 3.14159, 1080p, v2048, 0x1F40, #FF0000") == "pi 3.14159, 1080p, v2048, 0x1F40, #FF0000" &&
+              groupNumbersInText("x1000 combo, 12345.678") == "x1,000 combo, 12,345.678" &&
+              groupNumbersInText("1,234,567 already") == "1,234,567 already" && groupNumbersInText("-98765") == "-98,765" &&
+              groupNumbersInText("abc 123") == "abc 123" && groupNumbersInText("") == "");
+        // JS Engine's and flixel's functions for scripts.
+        CHECK(flxFormatMoney(1234567.891) == "1,234,567.89" && flxFormatMoney(1234567.891, false) == "1,234,567" &&
+              flxFormatMoney(1234567.5, true, false) == "1.234.567,50" && flxFormatMoney(-5) == "-5.00" && flxFormatMoney(0, false) == "0");
+        CHECK(flxFormatTime(67) == "1:07" && flxFormatTime(67.25, true) == "1:07.25" && flxFormatTime(-3) == "0:00");
+        CHECK(compactNumber(999.567) == "999.56" && compactNumber(1340) == "1.34 thousand" && compactNumber(1.56e15) == "1.56 quadrillion" &&
+              compactNumber(12) == "12");
+        CHECK(scriptFormatNumber(1234567.9) == "1,234,567" && scriptFormatNumber(-2500) == "-2,500" &&
+              scriptFormatNumber(1.56e15) == "1.56 quadrillion");
+        cf = saved;
+    }
     // Sums and products carry through every word, and back.
     Count big = Count(1).shiftLeft(5000);  // 2^5000
     CHECK(big.bits() == 5001 && (big - Count(1)).bits() == 5000 && (big - Count(1)) + Count(1) == big);
@@ -822,6 +1069,26 @@ static void testCounts() {
     CountTable table;
     const uint32_t i0 = table.intern(big), i1 = table.intern(mx), i2 = table.intern(Count(1).shiftLeft(5000));
     CHECK(i0 == 0 && i1 == 1 && i2 == 0 && table.size() == 2 && table[1] == mx);
+    // Counts added up many at a time (issue #123): the same as one by one,
+    // past a machine word of small ones and past the big ones kept apart.
+    {
+        std::vector<Count> bigs;
+        for (int k = 0; k < 12; ++k) bigs.push_back(Count(1).shiftLeft(size_t(3000 + 97 * k)) + Count(uint64_t(k)));
+        CountTally tally;
+        Count direct;
+        for (int i = 0; i < 5000; ++i) {
+            const Count& b = bigs[size_t((i * 7) % 12)];
+            tally.addBig(b);
+            direct += b;
+            const uint64_t small = i % 3 ? UINT64_MAX / 3 : uint64_t(i);
+            tally.add(small);
+            direct += Count(small);
+        }
+        CHECK(tally.total() == direct);
+        Count onTop(5);
+        tally.addTo(onTop);
+        CHECK(onTop == direct + Count(5));
+    }
     // A score below zero.
     ScoreCount sc;
     sc.add(5);
@@ -1224,8 +1491,17 @@ static int benchCharts(int argc, char** argv, int first) {
 }
 
 int main(int argc, char** argv) {
-    bool audio = false;
+    std::setvbuf(stdout,nullptr,_IONBF,0); // keep failure diagnostics if a test aborts
+
+    bool audio = false, skipScan = false;
     const char* wav = nullptr;
+    for(int i=1;i<argc;++i){
+        if(!std::strcmp(argv[i],"--no-scan-tests"))skipScan=true;
+        if(!std::strcmp(argv[i],"--scan-test")){
+            if(i+1>=argc||!runScanTest(argv[i+1])){std::fprintf(stderr,"Unknown or missing scan test\n");return 2;}
+            std::printf("%d passed, %d failed\n",g_pass,g_fail);return g_fail?1:0;
+        }
+    }
     for (int i = 1; i + 1 < argc; ++i)
         if (!std::strcmp(argv[i], "--cache")) setChartCacheDir(argv[i + 1]);  // gh_tests --cache dir --chart files
     for (int i = 1; i < argc; ++i) {
@@ -1267,10 +1543,12 @@ int main(int argc, char** argv) {
     testVSlice();
     testCounts();
     testNoteColors();
+    testColorblind();
+    testRenderedNotes();
     testDiscord();
     testSession();
     runPsychTests();
-    runScanTests();
+    if(!skipScan)runScanTests();
     runUpdateTests();
 #ifdef GH_AUDIO_TESTS
     runAudioTests();
@@ -1279,6 +1557,7 @@ int main(int argc, char** argv) {
     runRasterTests(false);
     runPacerTests();
     runEditorTests();
+    runGhxTests();
     testComposer(audio, wav);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

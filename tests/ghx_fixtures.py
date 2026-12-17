@@ -253,6 +253,14 @@ def main():
     shutil.copyfile(root/"indexed.ghx",song/"ghx-fixture.ghx")
     with wave.open(str(song/"Inst.wav"),"wb") as w:
         w.setnchannels(1);w.setsampwidth(1);w.setframerate(8000);w.writeframes(bytes([128])*8000)
+    # Loose audio has a resident loader. Only the marked, resident file
+    # should add a difficulty, even when all three names match the pattern.
+    loose=root/"loose-autochart";loose.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(song/"Inst.wav",loose/"Loose.wav")
+    marked=loose/"Loose-autochart-hard.ghx"
+    archive(marked,notes,True,True,chunk=1,song_extra={"autochart":True})
+    shutil.copyfile(root/"indexed.ghx",loose/"Loose-autochart-easy.ghx")
+    paged_archive(marked,loose/"Loose-autochart-normal.ghx",revision=7)
     paged_song=root/"songs"/"ghx-sections";paged_song.mkdir(parents=True,exist_ok=True)
     paged_archive(root/"rev3-source.ghx",paged_song/"ghx-sections.ghx",revision=7)
     shutil.copyfile(song/"Inst.wav",paged_song/"Inst.wav")

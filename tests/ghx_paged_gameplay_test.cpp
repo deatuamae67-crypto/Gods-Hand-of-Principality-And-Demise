@@ -82,6 +82,12 @@ int main(int argc,char** argv) {
         testLargeSectionOrdinal();
         auto dir=std::filesystem::path(argv[1]);auto path=[&](const char* n){return(dir/n).string();};
         run(path("plain.ghx"),false);run(path("indexed.ghx"),false);run(path("empty.ghx"),false);
+        for(const char* name:{"loose-autochart/Loose-autochart-hard.ghx","loose-autochart/Loose-autochart-normal.ghx"}){
+            GhxGameplaySource marked(path(name),"AutoChart",true,{},2);
+            check(marked.metadata().autoCharted && marked.metadata().preserveIndividualNotes,
+                  "paged metadata lost AutoChart provenance");
+        }
+        check(!GhxGameplaySource(path("plain.ghx")).metadata().autoCharted,"unmarked GHX tagged as AutoChart");
         run(path("rev3.ghx"),false);run(path("rev3-unindexed.ghx"),false);
         run(path("rev8-base4-g16.ghx"),false);run(path("rev8-base5-g64.ghx"),false);
         run(path("gameplay.ghx"),false,true);run(path("indexed.ghx"),true);

@@ -9,10 +9,13 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <system_error>
 
+#include "autochart.hpp"
 #include "basegame.hpp"
+#include "mods_list.hpp"
 #include "chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
@@ -453,22 +456,6 @@ std::vector<std::string> assetRootsOf(const fs::path& root) {
     return out;
 }
 
-std::set<std::string> readDisabledMods(const fs::path& modsDir) {
-    std::set<std::string> off;
-    std::string text;
-    if (!readTextFile(pathStr(modsDir / "modsList.txt"), text)) return off;
-    size_t p = 0;
-    while (p < text.size()) {
-        size_t e = text.find('\n', p);
-        if (e == std::string::npos) e = text.size();
-        const std::string line = trim(std::string_view(text).substr(p, e - p));
-        p = e + 1;
-        const size_t bar = line.rfind('|');
-        if (bar != std::string::npos && trim(line.substr(bar + 1)) == "0") off.insert(toLower(line.substr(0, bar)));
-    }
-    return off;
-}
-
 void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, const std::string& audioDirS,
                     const std::string& source, const std::string& modRoot) {
     const fs::path dir = toPath(dirS);
@@ -502,8 +489,9 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     // too: the count chart (the editor saves its stacks there whole). A
     // .thr, .bin or .raid the chart converter wrote one of those three from
     // (issue #78) gives way to it as well - not a .thr of several charts.
-    std::vector<std::string> binaryStems, bigitStems, countStems;
+    std::vector<std::string> binaryStems, bigitStems, countStems, ghxStems;
     for (const fs::path& c : charts) {
+        if (hasGhxExtension(pathStr(c.filename()))) ghxStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kBinaryChartExt)) binaryStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kBigitChartExt)) bigitStems.push_back(toLower(pathStr(c.stem())));
         if (endsWithI(pathStr(c.filename()), kCountChartExt)) countStems.push_back(toLower(pathStr(c.stem())));
@@ -513,7 +501,11 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
                                 [&](const fs::path& c) {
                                     const std::string n = pathStr(c.filename()), stem = toLower(pathStr(c.stem()));
                                     const bool ours = has(binaryStems, stem) || has(bigitStems, stem) || has(countStems, stem);
-                                    if (endsWithI(n, ".json")) return ours;
+                                    // Legacy same-stem counts remain authoritative; never manufacture
+                                    // or replace them with GHX. Prefer explicit GHX over JSON only
+                                    // when no legacy own-format file competes for the same stem.
+                                    if (hasGhxExtension(n)) return ours;
+                                    if (endsWithI(n, ".json")) return ours || has(ghxStems, stem);
                                     if (endsWithI(n, ".bin") || endsWithI(n, ".raid")) return ours;
                                     if (endsWithI(n, kThrExt)) return ours && thrPartNames(pathStr(c)).size() <= 1;
                                     if (endsWithI(n, kBigitChartExt)) return has(binaryStems, stem) || has(countStems, stem);
@@ -532,7 +524,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     if (charts.empty()) {
         // No chart at all: offer AutoChart when the folder has audio.
         e.autoChart = true;
-        e.subtitle = source + " - AutoChart";
+        e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
         e.diffs = {"Easy", "Normal", "Hard"};
         e.chartPaths = {"", "", ""};
     } else if (!vsliceChart.empty() && !meta.empty()) {
@@ -691,17 +683,25 @@ double audioSeconds(const std::string& path) {
 // ------------------------------------------------------------- songs/ ----
 
 // A song of loose audio (its AutoChart made from the sound): the charts
-// AutoChart saved for it beside the audio ("<song>-autochart-<difficulty>.ghac")
-// join its difficulties.
+// AutoChart saved for it beside the audio join its difficulties. Prefer
+// an existing GHAC of the same stem, without migrating or replacing it.
 void addSavedAutoCharts(SongEntry& e) {
     if (e.dataDir.empty() || e.songKey.empty()) return;
     const std::string prefix = toLower(e.songKey) + "-autochart-";
     std::vector<std::pair<std::string, std::string>> found;
-    for (const fs::path& f : listDir(toPath(e.dataDir), false)) {
-        const std::string n = toLower(pathStr(f.filename()));
-        if (n.rfind(prefix, 0) != 0 || !endsWithI(n, kAutoChartExt) || !isCountChart(pathStr(f))) continue;
-        const std::string stem = pathStr(f.stem());
-        found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
+    const auto files = listDir(toPath(e.dataDir), false);
+    std::set<std::string> seen;
+    for (bool ghx : {false, true}) {
+        for (const fs::path& f : files) {
+            const std::string n = toLower(pathStr(f.filename()));
+            if (n.rfind(prefix, 0) != 0 || !endsWithI(n, ghx ? kGhxExt : kAutoChartExt)) continue;
+            const std::string stem = pathStr(f.stem()), key = toLower(stem);
+            if (stem.size() <= prefix.size() || seen.count(key)) continue;
+            // A GHX filename alone cannot establish that it came from AutoChart.
+            if (ghx ? !isResidentGhxAutoChart(pathStr(f)) : !isCountChart(pathStr(f))) continue;
+            seen.insert(key);
+            found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
+        }
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         const int oa = diffOrder(a.first.substr(10)), ob = diffOrder(b.first.substr(10));
@@ -721,7 +721,7 @@ void scanSongsDir(const std::string& songsDirS, SongScan& out) {
         if (!isAudioExt(toLower(n))) continue;
         SongEntry e;
         e.title = prettyName(pathStr(f.stem()));
-        e.subtitle = "songs - AutoChart";
+        e.subtitle = kAutoChartOpen ? "songs - AutoChart" : "songs - no chart yet";
         e.id = "custom:songs/" + songPathName(pathStr(f.stem()));
         e.color = colorFor(e.id);
         e.inst = pathStr(f);
@@ -764,7 +764,27 @@ bool keepSongAudio(const std::string& audioS, const std::string& dirS) {
 
 void scanModsDir(const std::string& modsDirS, SongScan& out) {
     const fs::path modsDir = toPath(modsDirS);
-    const std::set<std::string> disabled = readDisabledMods(modsDir);
+    // Psych's load order, which the Mods menu sets: modsList.txt's (its "|0"
+    // mods left out), then the folders it does not name yet, by name.
+    std::map<std::string, size_t> rank;
+    std::set<std::string> disabled;
+    std::string listText;
+    if (readTextFile(pathStr(modsDir / "modsList.txt"), listText))
+        for (const modslist::Entry& e : modslist::parseList(listText)) {
+            const std::string key = toLower(e.folder);
+            if (rank.count(key)) continue;
+            const size_t at = rank.size();
+            rank[key] = at;
+            if (!e.on) disabled.insert(key);
+        }
+    std::vector<fs::path> modDirs = listDir(modsDir, true);
+    std::stable_sort(modDirs.begin(), modDirs.end(), [&](const fs::path& a, const fs::path& b) {
+        auto at = [&](const fs::path& p) {
+            const auto it = rank.find(toLower(pathStr(p.filename())));
+            return it == rank.end() ? rank.size() : it->second;
+        };
+        return at(a) < at(b);
+    });
     struct ModScan {
         fs::path dir;
         std::string folder, display;
@@ -772,7 +792,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         std::vector<LooseDir> loose;
     };
     std::vector<ModScan> mods;
-    for (const fs::path& mod : listDir(modsDir, true)) {
+    for (const fs::path& mod : modDirs) {
         ModScan m;
         m.dir = mod;
         m.folder = pathStr(mod.filename());
@@ -1157,7 +1177,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 if (secs >= 0 ? secs < 30 : fileSize(inst) < 400000) continue;
                 SongEntry e;
                 e.title = prettyName(t.base);
-                e.subtitle = source + " - AutoChart";
+                e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
                 e.id = claim("custom:" + m.folder + "/" + songPathName(e.title) + "~auto");
                 e.color = colorFor(e.id);
                 e.modRoot = pathStr(ld.root.empty() ? ld.dir : ld.root) + "/";

@@ -19,6 +19,7 @@
 
 #include "basegame.hpp"
 #include "builtin_events.hpp"
+#include "char_files.hpp"
 #include "chart.hpp"
 #include "common.hpp"
 #include "lua_host.hpp"
@@ -487,6 +488,47 @@ void testLua() {
         PCHECK(game.prints[3] == "8.0");
         PCHECK(game.prints[4] == "b");
         PCHECK(game.prints[5] == "false");
+    }
+
+    // Numbers as LuaJIT takes them (#104, HSB SYSTEM's fadeEvents.lua:50 and
+    // its Shaking Notes): math.random with limits that are not whole numbers,
+    // an empty range or 0, and floats where Lua wants a whole number.
+    game.prints.clear();
+    const size_t errsBefore = host.errors.size();
+    PCHECK(host.loadString("ljnum.lua", R"LUA(
+        function onCreate()
+            math.randomseed(12.75)
+            local ok, half, rev, whole, zero = true, true, true, true, true
+            for i = 1, 2000 do
+                local a = math.random(-2.5, 2.5)
+                if a < -2.5 or a > 2.5 or (a + 0.5) % 1 ~= 0 then half = false end
+                local b = math.random(5, 1)
+                if b < 2 or b > 5 then rev = false end
+                local c = math.random(3)
+                if c < 1 or c > 3 or math.type(c) ~= 'integer' then whole = false end
+                if math.random(0) ~= 1 then zero = false end
+                local f = math.random()
+                if f < 0 or f >= 1 then ok = false end
+            end
+            debugPrint(tostring(ok and half and rev and whole and zero))
+            debugPrint('a' .. math.random(2, 2) .. math.random(7.0))
+            debugPrint(string.rep('ab', 2.5) .. ('hello'):sub(2.9, 3.2) .. string.format('%d', 7.9) .. string.char(65.4))
+            local t = {} t[1.5] = 'x' t[2] = 'y'
+            debugPrint(tostring(t[1]) .. t[1.5] .. t[2.0] .. tostring(math.random(1, 2, 3) <= 2))
+            math.randomseed(42) local r1 = math.random(1, 1000000)
+            math.randomseed(42) local r2 = math.random(1, 1000000)
+            debugPrint(tostring(r1 == r2))
+        end)LUA"));
+    PCHECK(host.errors.size() == errsBefore);
+    if (host.errors.size() > errsBefore) std::printf("  %s\n", host.errors.back().c_str());
+    PCHECK(game.prints.size() >= 5);
+    if (game.prints.size() >= 5) {
+        PCHECK(game.prints[0] == "true");
+        // "a2" and a whole number from 1 to 7, never "a2.0..."
+        PCHECK(game.prints[1].size() == 3 && game.prints[1].rfind("a2", 0) == 0 && game.prints[1][2] >= '1' && game.prints[1][2] <= '7');
+        PCHECK(game.prints[2] == "ababel7A");
+        PCHECK(game.prints[3] == "nilxytrue");
+        PCHECK(game.prints[4] == "true");
     }
 
     // Sandbox: no io / os.execute / dofile, require only finds the song's own
@@ -1742,6 +1784,38 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
     }
     PCHECK(pnear(sc.objects["bg"]->y, 100) && scene::toBool(sc.vars["tweenDone"]) && pnear(sc.bf->x, 777));
 
+    // Change Scrolltype's setOnLuas (issue #104): a Lua table set on a
+    // variable HScript made, read back there by index and sent to every Lua
+    // script; tables kept by setVar and read by getVar and getProperty.
+    game.prints.clear();
+    PCHECK(host.loadString("other.lua", "function report() debugPrint('vs=' .. tostring(VertScroll)) end"));
+    PCHECK(host.loadString("scroll.lua", R"LUA(
+        function shareVar(name, value)
+            runHaxeCode('setVar("holder", null);')
+            setProperty('holder', {name, value})
+            runHaxeCode("game.setOnLuas(getVar('holder')[0], getVar('holder')[1]);")
+            setProperty('holder', nil)
+        end
+        function onCreate()
+            shareVar('VertScroll', true)
+            setVar('tbl', {1, 2, 3})
+            local t = getVar('tbl')
+            debugPrint('tbl=' .. #t .. ',' .. t[3] .. ' prop=' .. #getProperty('tbl') .. ' hx=' .. runHaxeCode("return getVar('tbl')[1];"))
+            setVar('num', 5)
+            runHaxeCode("setVar('num', getVar('num') + 1);")
+            setVar('num', getVar('num') * 10)
+            debugPrint('num=' .. runHaxeCode("return getVar('num');") .. ' holder=' .. tostring(getVar('holder')))
+        end)LUA"));
+    host.call("report");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(game.prints.size() == 3);
+    if (game.prints.size() == 3) {
+        PCHECK(game.prints[0] == "tbl=3,3 prop=3 hx=2");
+        PCHECK(game.prints[1] == "num=60 holder=nil");
+        PCHECK(game.prints[2] == "vs=true");
+    }
+
     // .hx script files with Psych callbacks; Function_Stop works like in Lua.
     PCHECK(host.loadHx("scripts/test.hx", R"HX(
         import flixel.FlxG;
@@ -1798,6 +1872,28 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
     PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears the game camera
     host.dispatchCompletions();
     PCHECK(scene::toBool(sc.vars["videoDone"]));  // no video player in tests: the callback still runs
+
+    // Issue #104: JS Engine's and flixel's number functions, from runHaxeCode
+    // and from Lua (callMethodFromClass), written as the options say; texts
+    // scripts make are drawn with the delimiter, their own text left as it is.
+    game.prints.clear();
+    PCHECK(host.loadString("numbers.lua", R"LUA(
+        function numbersTest()
+            debugPrint(runHaxeCode([[
+                return PlayState.formatNumber(1839929) + '|' + FlxStringUtil.formatMoney(1234.5) + '|' +
+                       FlxStringUtil.formatMoney(1234.5, false) + '|' + CoolUtil.formatCompactNumber(1560000000000000) + '|' +
+                       FlxStringUtil.formatTime(67.25, true);
+            ]]))
+            debugPrint(callMethodFromClass('PlayState', 'formatNumber', {2500000}))
+            makeLuaText('counter', 'Notes: 1839929', 0, 10, 10)
+            debugPrint(getTextString('counter'))
+        end)LUA"));
+    host.call("numbersTest");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(game.prints.size() >= 3 && game.prints[0] == "1,839,929|1,234.50|1,234|1.56 quadrillion|1:07.25" &&
+           game.prints[1] == "2,500,000" && game.prints[2] == "Notes: 1839929");
+    PCHECK(sc.objects.count("counter") && sc.objects["counter"]->text.fromScript);
 }
 
 void testLuaExtras() {
@@ -2094,6 +2190,94 @@ void testJsEngineEffects() {
     }
 }
 
+// Issue #104: cameras the scripts make (new FlxCamera). A character on a
+// camera of its own, put between the game camera and the HUD, stays clear of
+// the game camera's shaders; Lua finds the camera by its setVar name.
+void testScriptCameras() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    sc.bf = std::make_shared<scene::Character>();
+    sc.bf->kind = scene::Kind::Character;
+    sc.bf->name = "bf";
+    sc.dad = std::make_shared<scene::Character>();
+    sc.dad->kind = scene::Kind::Character;
+    sc.dad->name = "dad";
+    sc.order = {sc.dad, sc.bf};
+    StubGame game;
+    ScriptHost host(sc, game);
+    PCHECK(host.loadString("cams.lua", R"LUA(
+        function onCreatePost()
+            runHaxeCode([[
+                var camChar = new FlxCamera();
+                camChar.bgColor = 0x00000000;
+                FlxG.cameras.remove(game.camHUD, false);
+                FlxG.cameras.remove(game.camOther, false);
+                FlxG.cameras.add(camChar, false);
+                FlxG.cameras.add(game.camHUD, false);
+                FlxG.cameras.add(game.camOther, false);
+                setVar('camChar', camChar);
+                game.camGame.setFilters([new ShaderFilter(new FlxRuntimeShader('#pragma header\nvoid main() { gl_FragColor = vec4(1.0); }'))]);
+                var camTop = new FlxCamera(0, 0, 1280, 720, 0.5);
+                FlxG.cameras.insert(camTop, 1, false);
+                camTop.follow(game.camFollow, null, 1);
+                game.dad.cameras = [camTop];
+                debugPrint(FlxG.cameras.list.length + ',' + FlxG.cameras.list.indexOf(camChar) + ',' + FlxG.cameras.list.indexOf(game.camHUD));
+            ]])
+            setObjectCamera('boyfriend', 'camChar')
+            setProperty('camChar.zoom', 0.8)
+            doTweenZoom('z', 'camChar', 1.2, 0.5, 'linear')
+            cameraFlash('camChar', 'FFFFFF', 0.5)
+        end)LUA"));
+    host.call("onCreatePost");
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+    PCHECK(sc.scriptCams.size() == 2);
+    if (sc.scriptCams.size() != 2) return;
+    const scene::Cam camChar = scene::Cam(scene::kScriptCam0), camTop = scene::Cam(scene::kScriptCam0 + 1);
+    // Drawn bottom first: the game camera, camTop (inserted at 1), camChar, the HUD, camOther.
+    PCHECK((sc.camList == std::vector<scene::Cam>{scene::Cam::Game, camTop, camChar, scene::Cam::Hud, scene::Cam::Other}));
+    PCHECK(!game.prints.empty() && game.prints[0] == "5,2,3");  // FlxG.cameras.list in that order
+    PCHECK(sc.bf->cam == camChar && sc.dad->cam == camTop);
+    PCHECK(sc.camGame.filters.size() == 1 && sc.scriptCams[0].cam.filters.empty());
+    PCHECK(sc.camera("camChar") == &sc.scriptCams[0].cam && sc.camByName("camChar") == camChar);
+    PCHECK(pnear(sc.scriptCams[0].cam.zoom, 0.8f) && pnear(sc.scriptCams[1].cam.zoom, 0.5f) && sc.scriptCams[1].cam.followsGame);
+    PCHECK(sc.scriptCams[0].cam.flashTime > 0);
+    sc.camGame.scrollX = 120;
+    for (int i = 0; i < 6; ++i) sc.update(0.1, 100, false);
+    PCHECK(pnear(sc.scriptCams[0].cam.zoom, 1.2f) && sc.scriptCams[0].cam.flashTime <= 0.0f);
+    PCHECK(pnear(sc.scriptCams[1].cam.scrollX, sc.camGame.scrollX) && pnear(sc.scriptCams[0].cam.scrollX, 0));
+    // An unknown name is the game camera, as in Psych; a name no longer a camera's too.
+    PCHECK(sc.camByName("nope") == scene::Cam::Game && sc.camera("nope") == nullptr);
+    PCHECK(host.loadString("cams2.lua", "function onCreate() setVar('camChar', 5) end"));
+    host.call("onCreate");
+    PCHECK(sc.camByName("camChar") == scene::Cam::Game && sc.camByName("__flxcam0") == camChar);
+    // Removing the HUD takes it off the list; FlxG.cameras.list follows.
+    hx::Interp ip(sc, game, &host, host.hxShared);
+    hx::Value r;
+    std::string err;
+    PCHECK(ip.run("FlxG.cameras.remove(game.camHUD, false); FlxG.cameras.list.length;", "rm", r, err) && r.num() == 4);
+    PCHECK(std::find(sc.camList.begin(), sc.camList.end(), scene::Cam::Hud) == sc.camList.end());
+    if (!err.empty()) std::printf("  %s\n", err.c_str());
+    // Lua's own: createCamera(tag), addCamera (on top), removeCamera.
+    PCHECK(host.loadString("cams3.lua", R"LUA(
+        function onCreate()
+            createCamera('camBars', 0, 0, 1280, 720, 2)
+            addCamera('camBars')
+            makeLuaSprite('bar', '', 0, 0)
+            setObjectCamera('bar', 'camBars')
+            cameraShake('camBars', 0.01, 0.2)
+        end
+        function takeOff() removeCamera('camBars') removeCamera('camGame') end)LUA"));
+    host.call("onCreate");
+    PCHECK(sc.scriptCams.size() == 3 && sc.camList.back() == scene::Cam(scene::kScriptCam0 + 2));
+    PCHECK(sc.find("bar") && sc.find("bar")->cam == scene::Cam(scene::kScriptCam0 + 2));
+    if (sc.scriptCams.size() == 3) PCHECK(pnear(sc.scriptCams[2].cam.zoom, 2.0f) && sc.scriptCams[2].cam.shakeTime > 0);
+    host.call("takeOff");  // Psych's own cameras are not the Lua functions' to take off
+    PCHECK(sc.camList.back() != scene::Cam(scene::kScriptCam0 + 2) && sc.camList.front() == scene::Cam::Game);
+    PCHECK(host.errors.empty());
+}
+
 // Issue #79: note types', characters' and receptors' own note skins.
 void testNoteTypeSkins() {
     // Four 8x8 arrows side by side.
@@ -2156,8 +2340,158 @@ void testNoteTypeSkins() {
     PCHECK(st.set("texture", scene::Value(std::string())) && st.texture.empty());
 }
 
+// Options > Note skin (issue #104): names from list.txt, pictures found in
+// any case, and the game's own skins whole (every frame Psych asks for).
+void testNoteSkinList() {
+    namespace fs = std::filesystem;
+    auto endsWith = [](std::string a, std::string_view suffix) {  // either kind of slash
+        std::replace(a.begin(), a.end(), '\\', '/');
+        return a.size() >= suffix.size() && a.compare(a.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    PCHECK(noteSkinKey("Future") == "future" && noteSkinKey("  Some Skin ") == "some_skin" && noteSkinKey("") == "");
+    const fs::path base = fs::temp_directory_path() / "gh_note_skins";
+    fs::remove_all(base);
+    auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    const fs::path a = base / "copy" / "images" / "noteSkins", b = base / "mod" / "images" / "noteskins";
+    for (const char* n : {"future", "chip", "Loose Skin", "zed"}) put(a / (std::string("NOTE_assets-") + n + ".png"), "png");
+    put(a / "NOTE_assets.png", "png");                // the plain one: not a skin of its own
+    put(a / "list.txt", "\xEF\xBB\xBF" "Future\r\nChip\n\nMissing\n");  // a BOM, CRLF, a name with no picture
+    put(b / "NOTE_assets-future.png", "png");          // the same key again: listed once, the first folder's
+    put(b / "NOTE_assets-Bright.PNG", "png");
+    put(b / "list.txt", "Bright\nFuture\n");
+    const std::vector<std::string> roots = {(base / "copy").string(), (base / "mod").string() + "/", "", (base / "none").string()};
+    const std::vector<std::string> names = listNoteSkins(roots);
+    PCHECK((names == std::vector<std::string>{"Future", "Chip", "Bright", "Loose Skin", "zed"}));
+    PCHECK(endsWith(findNoteSkin(roots, "Future"), "copy/images/noteSkins/NOTE_assets-future.png"));
+    PCHECK(endsWith(findNoteSkin(roots, "future"), "copy/images/noteSkins/NOTE_assets-future.png"));
+    PCHECK(endsWith(findNoteSkin(roots, "Loose Skin"), "NOTE_assets-Loose Skin.png"));  // by its own name
+    PCHECK(endsWith(findNoteSkin(roots, "bright"), "NOTE_assets-Bright.PNG"));
+    PCHECK(findNoteSkin(roots, "Missing").empty() && findNoteSkin(roots, "").empty() && findNoteSkin({}, "Future").empty());
+    fs::remove_all(base);
+
+    // The game's own skins (tools/make_noteskins.py): each in list.txt's
+    // order, with every frame a song draws, inside its picture.
+    const std::vector<std::string> own = {std::string(GH_SOURCE_DIR) + "/assets/"};
+    const std::vector<std::string> skins = listNoteSkins(own);
+    PCHECK((skins == std::vector<std::string>{"Bubble", "Sharp", "Outline", "Circles", "Bars", "Diamonds", "Pixel"}));
+    const char* colours[4] = {"purple", "blue", "green", "red"};
+    const char* arrows[4] = {"arrowLEFT", "arrowDOWN", "arrowUP", "arrowRIGHT"};
+    const char* dirs[4] = {"left", "down", "up", "right"};
+    for (const std::string& s : skins) {
+        const std::string png = findNoteSkin(own, s);
+        PCHECK(endsWith(png, "NOTE_assets-" + noteSkinKey(s) + ".png"));
+        std::string pic, xml;
+        psych::Atlas at;
+        const bool read = scene::readFile(png, pic) && scene::readFile(png.substr(0, png.size() - 4) + ".xml", xml) && at.parseSparrow(xml);
+        PCHECK(read && pic.size() > 24 && pic.compare(1, 3, "PNG") == 0);
+        if (!read || pic.size() <= 24) continue;
+        auto be32 = [&](size_t o) { return (uint32_t(uint8_t(pic[o])) << 24) | (uint32_t(uint8_t(pic[o + 1])) << 16) |
+                                           (uint32_t(uint8_t(pic[o + 2])) << 8) | uint32_t(uint8_t(pic[o + 3])); };
+        const float w = float(be32(16)), h = float(be32(20));
+        auto has = [&](const std::string& name) {
+            for (const psych::AtlasFrame& f : at.frames)
+                if (f.name == name) return f.x >= 0 && f.y >= 0 && f.w > 0 && f.h > 0 && f.x + f.w <= w && f.y + f.h <= h;
+            return false;
+        };
+        bool all = at.frames.size() == 48 && at.imagePath == "NOTE_assets-" + noteSkinKey(s) + ".png";
+        for (int d = 0; d < 4; ++d) {
+            all = all && has(std::string(colours[d]) + "0000") && has(std::string(arrows[d]) + "0000") &&
+                  has(std::string(colours[d]) + " hold piece0000") && has(std::string(colours[d]) + " hold end0000");
+            for (int i = 0; i < 4; ++i) {
+                char n[40];
+                std::snprintf(n, sizeof n, "%s press%04d", dirs[d], i);
+                all = all && has(n);
+                std::snprintf(n, sizeof n, "%s confirm%04d", dirs[d], i);
+                all = all && has(n);
+            }
+        }
+        if (!all) std::printf("  note skin %s: frames missing or outside its picture\n", s.c_str());
+        PCHECK(all);
+    }
+}
+
 // The engine's own Lua (base-game stages and the events engines have built
 // in) compiles, and the event table says which events it keeps for itself.
+// Characters from files on the game's own stage (issues #107, #115): the
+// files of every root, each name once; the game's figures' file names; a
+// character stood on the spot or put where Psych's stages put BF.
+void testCharacterFiles() {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / "gh_char_files";
+    fs::remove_all(base);
+    auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    put(base / "copy" / "characters" / "bf.json", "{}");
+    put(base / "copy" / "characters" / "Pico.json", "{}");
+    put(base / "copy" / "characters" / "readme.txt", "not one");
+    put(base / "copy" / "characters" / ".json", "no name");
+    put(base / "copy" / "data" / "characters" / "spooky.json", "{}");
+    put(base / "mod" / "characters" / "BF.json", "{}");  // the same name again: the first root's
+    put(base / "mod" / "characters" / "bambi.JSON", "{}");
+    const std::string copy = (base / "copy").string(), mod = (base / "mod").string() + "/";
+    const std::vector<CharacterFile> found = listCharacterFiles({copy, mod, "", (base / "none").string(), copy});
+    std::vector<std::string> names;
+    for (const CharacterFile& c : found) names.push_back(c.name);
+    PCHECK((names == std::vector<std::string>{"bambi", "bf", "Pico", "spooky"}));
+    PCHECK(found.size() == 4 && found[1].root.rfind(copy, 0) == 0 && found[0].root == mod &&
+           found[3].path.find("data") != std::string::npos);
+    PCHECK(listCharacterFiles({}).empty());
+    fs::remove_all(base);
+
+    PCHECK(std::string(castFileName(0)) == "hype" && std::string(castFileName(1)) == "principal-p" &&
+           std::string(castFileName(2)) == "dj-hand" && std::string(castFileName(3)) == "d-mize" && !castFileName(4) &&
+           !castFileName(-1));
+    PCHECK(castIdOfFile("hype") == 0 && castIdOfFile("D-Mize") == 3 && castIdOfFile("bf") == -1 && castIdOfFile("") == -1);
+
+    // A frame whose picture (100 x 200) sits 5 in and 20 down in 120 x 240.
+    auto g = std::make_shared<scene::Graphic>();
+    g->files.push_back("fake.png");
+    g->sizes.push_back({100, 200});
+    psych::AtlasFrame f;
+    f.name = "idle0000";
+    f.w = 100;
+    f.h = 200;
+    f.fx = -5;
+    f.fy = -20;
+    f.fw = 120;
+    f.fh = 240;
+    g->frames.push_back(f);
+    auto make = [&](bool flip, float posX, float posY) {
+        auto c = std::make_shared<scene::Character>();
+        c->kind = scene::Kind::Character;
+        c->setGraphic(g);
+        scene::Anim a;
+        a.name = "idle";
+        a.frames = {0};
+        c->addAnim(std::move(a));
+        c->flipX = flip;
+        c->posX = posX;
+        c->posY = posY;
+        return c;
+    };
+    float l = 0, r = 0, b = 0;
+    for (bool flip : {false, true}) {
+        auto c = make(flip, 0, 0);
+        standCharacterAt(*c, 500, 600);  // stood on the spot: its picture's bottom there, its middle over it
+        PCHECK(drawnExtent(*c, l, r, b) && pnear(l, 450) && pnear(r, 550) && pnear(b, 600));
+        PCHECK(pnear(characterHeight(*c), 200));
+    }
+    // Where Psych's stages put BF: its file's position puts its feet near his.
+    auto c = make(false, 150, 540);
+    placeCharacterAt(*c, 500, 600);
+    PCHECK(pnear(c->x, 500 - 210 + 150) && pnear(c->y, 600 - 765 + 540));
+    PCHECK(drawnExtent(*c, l, r, b) && pnear(b, 595) && pnear((l + r) * 0.5f, 495));
+    // Made for some other place (far off either way): on the spot instead.
+    c = make(false, -200, 300);
+    placeCharacterAt(*c, 500, 600);
+    PCHECK(drawnExtent(*c, l, r, b) && pnear(b, 600) && pnear((l + r) * 0.5f, 500));
+}
+
 void testBuiltinScripts() {
     auto compiles = [](const char* name, const char* code) {
         lua_State* L = luaL_newstate();
@@ -2204,7 +2538,10 @@ void runExtraTests(bool audio) {
     testIssue49ColorEvents();
     testLuaExtras();
     testJsEngineEffects();
+    testScriptCameras();
     testNoteSplashes();
+    testNoteSkinList();
+    testCharacterFiles();
     testNoteTypeSkins();
     if (!audio) return;
     // AutoChart on the built-in songs: report the tempo it hears.

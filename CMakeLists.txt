@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.7.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-option(GH_ENABLE_GHX "Experimental native GHX chart reader (extra dependencies)" OFF)
+option(GH_ENABLE_GHX "Full GHX editor, writer and paged playback (extra dependencies)" OFF)
+option(GH_GHX_PORTABLE_READER "Enable ordinary GHX playback when the full GHX tools are off" ON)
 option(GH_GHX_BINARY_ENTROPY_RESEARCH "Build isolated binary entropy research test" OFF)
 if(GH_GHX_BINARY_ENTROPY_RESEARCH AND NOT GH_ENABLE_GHX)
   message(FATAL_ERROR "GH_GHX_BINARY_ENTROPY_RESEARCH requires GH_ENABLE_GHX")
@@ -74,7 +75,12 @@ set_source_files_properties(${GH_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(gh_lua STATIC ${GH_LUA_SOURCES})
 target_include_directories(gh_lua PUBLIC ${lua_SOURCE_DIR})
 # Names may use any UTF-8 letter, as in Psych's LuaJIT (mods have "äniName").
-target_compile_definitions(gh_lua PRIVATE LUA_UCID)
+# LUA_FLOORN2I: a float given where Lua wants a whole number (string.sub,
+# string.format's %d, math.randomseed...) is taken down to one, as LuaJIT
+# takes it, instead of stopping the script with "number has no integer
+# representation" (#104: HSB SYSTEM's fadeEvents.lua). Table keys and for
+# loops are not touched by it.
+target_compile_definitions(gh_lua PRIVATE LUA_UCID LUA_FLOORN2I=F2Ifloor)
 if(GH_IOS)
   target_compile_definitions(gh_lua PRIVATE LUA_USE_IOS)  # os.execute: iOS has no system()
 endif()
@@ -143,6 +149,10 @@ FetchContent_Declare(pl_mpeg
   SOURCE_SUBDIR do-not-add)  # single header, included by src/video.cpp
 FetchContent_MakeAvailable(pl_mpeg)
 
+# The fork's single native GHX implementation is configured below.
+# Upstream's portable shims need a separate compatibility port; never link
+# two implementations of the same ghx::Reader symbols.
+
 # ---- engine core: pure C++, no window/audio dependency ----------------------
 add_library(gh_core STATIC
   src/json.cpp
@@ -177,6 +187,8 @@ add_library(gh_core STATIC
   src/replay.cpp
   src/mod_install.cpp
   src/mod_sync.cpp
+  src/mods_list.cpp
+  src/char_files.cpp
   src/sha256.cpp
   src/updater.cpp
   src/discord_rpc.cpp
@@ -233,27 +245,25 @@ if(GH_ENABLE_GHX)
   set(RAPIDJSON_INCLUDE_DIR "${GH_RAPIDJSON_INCLUDE_DIR}")
   include(third_party/ghx/cmake/RapidJsonStack.cmake)
   set(GH_RAPIDJSON_INCLUDE_DIR "${GHX_RAPIDJSON_INCLUDE_DIR}")
-  add_library(ghx_reader STATIC third_party/ghx/src/codec.cpp third_party/ghx/src/reader.cpp third_party/ghx/src/temporal.cpp third_party/ghx/src/encoder.cpp third_party/ghx/src/writer.cpp third_party/ghx/src/import.cpp)
+  add_library(ghx_reader STATIC third_party/ghx/src/codec.cpp third_party/ghx/src/binary_entropy_research.cpp third_party/ghx/src/reader.cpp third_party/ghx/src/temporal.cpp third_party/ghx/src/encoder.cpp third_party/ghx/src/writer.cpp third_party/ghx/src/import.cpp)
   target_include_directories(ghx_reader PUBLIC third_party/ghx/include PRIVATE ${GH_RAPIDJSON_INCLUDE_DIR})
   target_link_libraries(ghx_reader PRIVATE Threads::Threads ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA OpenSSL::Crypto gh_zstd)
   if(GH_GHX_BINARY_ENTROPY_RESEARCH)
-    # Research code is linked only to this opt-in executable.
+    # Share the tag 40 implementation with the ordinary game reader.
     add_executable(ghx-binary-entropy-research-test
       tests/ghx_binary_entropy_research_test.cpp
-      third_party/ghx/src/binary_entropy_research.cpp
       third_party/ghx/src/multisymbol_entropy_research.cpp
       third_party/ghx/src/entropy_selection_research.cpp)
     target_link_libraries(ghx-binary-entropy-research-test PRIVATE ghx_reader)
     add_executable(ghx-compact-entropy-index-test
       tests/ghx_compact_entropy_index_test.cpp
-      third_party/ghx/src/compact_entropy_index_research.cpp
-      third_party/ghx/src/binary_entropy_research.cpp)
+      third_party/ghx/src/compact_entropy_index_research.cpp)
     target_link_libraries(ghx-compact-entropy-index-test PRIVATE ghx_reader)
     add_executable(ghx-embedded-ordinal-research-test
       tests/ghx_embedded_ordinal_research_test.cpp
       third_party/ghx/src/ghxo_research.cpp
+      third_party/ghx/src/compact_global_ordinal.cpp
       third_party/ghx/src/compact_entropy_index_research.cpp
-      third_party/ghx/src/binary_entropy_research.cpp
       third_party/ghx/src/multisymbol_entropy_research.cpp
       third_party/ghx/src/indexed_multisymbol_entropy_research.cpp
       third_party/ghx/src/indexed_entropy_research.cpp
@@ -293,6 +303,22 @@ if(GH_ENABLE_GHX)
   target_link_libraries(ghx-scale-generate PRIVATE gh_core)
   add_executable(ghx-pages tools/ghx_pages_main.cpp)
   target_link_libraries(ghx-pages PRIVATE gh_core)
+elseif(GH_GHX_PORTABLE_READER)
+  # The full target above owns the only reader if requested. Keep the
+  # decoder shims out of the rest of the game's include search path.
+  set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
+  add_library(ghx_portable OBJECT
+    ${GHX_DIR}/src/reader.cpp ${GHX_DIR}/src/temporal.cpp
+    ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/binary_entropy_research.cpp
+    ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
+  target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
+  target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+  target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
+  if(MSVC)
+    target_compile_options(ghx_portable PRIVATE /utf-8)
+  endif()
+  target_link_libraries(gh_core PUBLIC ghx_portable)
 endif()
 if(MSVC)
   target_compile_options(gh_core PRIVATE /W3 /utf-8)
@@ -302,14 +328,54 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp tests/editor_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
+  if(MSVC)
+    target_compile_options(gh_tests PRIVATE /utf-8)
+  endif()
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
-  add_test(NAME core COMMAND gh_tests)
-  if(GH_ENABLE_GHX)
+  # Keep the existing default gh_tests invocation, but isolate scanner tests
+  # in CTest so a crash cannot hide the failures in later suites.
+  add_test(NAME core COMMAND gh_tests --no-scan-tests)
+  foreach(scan_case IN ITEMS
+      testBinaryChartsInMods
+      testOldChartsPastGhx
+      testFlStudio
+      testSniffScreen
+      testFlpSong
+      testFlpWholeSong
+      testFlpCount
+      testLzmaAndThreadripper
+      testLanguages
+      testPulseForgeStyle
+      testMaxNotesCharts
+      testCompressedJson
+      testPulseForgeCharts
+      testSongIcons
+      testIutkCharts
+      testRaidCharts
+      testGhnCharts
+      testJsonMerge
+      testThrCharts
+      testAutoChartFiles
+      testAudioSeconds
+      testModLayouts
+      testModsList
+  )
+    add_test(NAME scan_${scan_case} COMMAND gh_tests --scan-test ${scan_case})
+    set_tests_properties(scan_${scan_case} PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+  endforeach()
+  if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_READER)
     add_executable(ghx_integration_test tests/ghx_integration_test.cpp)
     target_link_libraries(ghx_integration_test PRIVATE gh_core)
+  endif()
+  if(GH_GHX_PORTABLE_READER AND NOT GH_ENABLE_GHX)
+    add_executable(ghx_portable_test tests/ghx_codec_test.cpp)
+    target_link_libraries(ghx_portable_test PRIVATE gh_core)
+    add_test(NAME ghx_portable_reader COMMAND ghx_portable_test)
+  endif()
+  if(GH_ENABLE_GHX)
     add_executable(ghx_codec_test tests/ghx_codec_test.cpp)
     target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
     add_executable(ghx_editor_test tests/ghx_editor_test.cpp)
@@ -578,6 +644,9 @@ if(GH_BUILD_GAME)
     src/state_editor.cpp
     src/state_editors.cpp
     src/state_modpacks.cpp
+    src/state_mods.cpp
+    src/state_characters.cpp
+    src/cast_export.cpp
     src/state_json_merge.cpp
     src/state_autochart.cpp
     src/state_sniff.cpp

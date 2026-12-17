@@ -8,8 +8,10 @@
 #include <future>
 #include "limits.hpp"
 #include "worker_pool.hpp"
+#ifndef GH_GHX_PORTABLE_READER
 #include <rapidjson/reader.h>
 #include <rapidjson/memorystream.h>
+#endif
 #include <openssl/sha.h>
 #include <array>
 #include <charconv>
@@ -29,7 +31,8 @@ U le(V data,std::size_t offset,unsigned n) {
     U x=0; for(unsigned i=0;i<n;++i) x|=U(static_cast<unsigned char>(data[offset+i]))<<(8*i);
     return x;
 }
-std::string read(std::ifstream& f,std::size_t n) {
+std::string read(std::ifstream& f,U bytes) {
+    const auto n=limits::checked_read_size(bytes);
     std::string result(n,'\0');
     check(bool(f.read(result.data(),static_cast<std::streamsize>(n))),"truncated file");
     return result;
@@ -56,6 +59,7 @@ struct Node {
         auto it=object.find(key); check(it!=object.end(),"missing JSON key"); return it->second;
     }
 };
+#ifndef GH_GHX_PORTABLE_READER
 struct Handler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Handler> {
     struct Frame { Node node; std::string key; bool has_key=false; };
     std::vector<Frame> stack;
@@ -105,12 +109,82 @@ struct Handler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Handler> {
     bool EndObject(rapidjson::SizeType) { return end(Node::Object); }
     bool EndArray(rapidjson::SizeType) { return end(Node::Array); }
 };
+#endif
 class LexicalParser {
     V data;std::size_t pos=0,nodes=0,budget;
     char peek() const {return pos<data.size()?data[pos]:'\0';}
     static bool digit(char ch){return ch>='0' && ch<='9';}
     void space(){while(peek()==' ' || peek()=='\t' || peek()=='\r' || peek()=='\n')++pos;}
     void expect(char ch){space();check(peek()==ch,"invalid JSON punctuation");++pos;}
+#ifdef GH_GHX_PORTABLE_READER
+    // Upstream 2.8.0 strict UTF-8 and surrogate handling for builds without RapidJSON.
+    unsigned hex4(){
+        check(data.size()-pos>=4,"truncated JSON escape");
+        unsigned v=0;
+        for(int i=0;i<4;++i){
+            const char ch=data[pos++];v<<=4;
+            if(ch>='0' && ch<='9')v|=unsigned(ch-'0');
+            else if(ch>='a' && ch<='f')v|=unsigned(ch-'a'+10);
+            else if(ch>='A' && ch<='F')v|=unsigned(ch-'A'+10);
+            else throw std::runtime_error("invalid JSON escape");
+        }
+        return v;
+    }
+    static void utf8(std::string& out,unsigned cp){
+        if(cp<0x80)out.push_back(char(cp));
+        else if(cp<0x800){out.push_back(char(0xC0|cp>>6));out.push_back(char(0x80|(cp&0x3F)));}
+        else if(cp<0x10000){out.push_back(char(0xE0|cp>>12));out.push_back(char(0x80|(cp>>6&0x3F)));out.push_back(char(0x80|(cp&0x3F)));}
+        else{out.push_back(char(0xF0|cp>>18));out.push_back(char(0x80|(cp>>12&0x3F)));out.push_back(char(0x80|(cp>>6&0x3F)));out.push_back(char(0x80|(cp&0x3F)));}
+    }
+    std::string string(){
+        space();expect('"');
+        std::string out;
+        while(true){
+            check(pos<data.size(),"unterminated JSON string");
+            const auto ch=static_cast<unsigned char>(data[pos]);
+            if(ch=='"'){++pos;return out;}
+            check(ch>=32,"invalid JSON string control");
+            if(ch=='\\'){
+                ++pos;check(pos<data.size(),"truncated JSON escape");
+                switch(data[pos++]){
+                case '"':out.push_back('"');break;
+                case '\\':out.push_back('\\');break;
+                case '/':out.push_back('/');break;
+                case 'b':out.push_back('\b');break;
+                case 'f':out.push_back('\f');break;
+                case 'n':out.push_back('\n');break;
+                case 'r':out.push_back('\r');break;
+                case 't':out.push_back('\t');break;
+                case 'u':{
+                    unsigned cp=hex4();
+                    if(cp>=0xD800 && cp<=0xDBFF){
+                        check(data.size()-pos>=2 && data[pos]=='\\' && data[pos+1]=='u',"invalid JSON surrogate");
+                        pos+=2;const unsigned low=hex4();
+                        check(low>=0xDC00 && low<=0xDFFF,"invalid JSON surrogate");
+                        cp=0x10000+((cp-0xD800)<<10)+(low-0xDC00);
+                    }else check(cp<0xDC00 || cp>0xDFFF,"invalid JSON surrogate");
+                    utf8(out,cp);break;
+                }
+                default:throw std::runtime_error("invalid JSON escape");
+                }
+                continue;
+            }
+            if(ch<0x80){out.push_back(char(ch));++pos;continue;}
+            // Strict UTF-8 (RFC 3629): no overlongs, surrogates or code points past U+10FFFF.
+            unsigned n=0,lo=0x80,hi=0xBF;
+            if(ch>=0xC2 && ch<=0xDF)n=1;
+            else if(ch>=0xE0 && ch<=0xEF){n=2;if(ch==0xE0)lo=0xA0;if(ch==0xED)hi=0x9F;}
+            else if(ch>=0xF0 && ch<=0xF4){n=3;if(ch==0xF0)lo=0x90;if(ch==0xF4)hi=0x8F;}
+            else throw std::runtime_error("invalid JSON string encoding");
+            check(data.size()-pos>n,"invalid JSON string encoding");
+            for(unsigned i=1;i<=n;++i){
+                const auto c=static_cast<unsigned char>(data[pos+i]);
+                check(c>=(i==1?lo:0x80) && c<=(i==1?hi:0xBF),"invalid JSON string encoding");
+            }
+            out.append(data.substr(pos,n+1));pos+=n+1;
+        }
+    }
+#else
     std::string string(){
         space();auto start=pos;expect('"');
         while(true){
@@ -128,6 +202,7 @@ class LexicalParser {
               "invalid JSON string encoding");
         return std::move(h.root.text);
     }
+#endif
     void literal(V token){
         check(data.substr(pos,token.size())==token,"invalid JSON literal");pos+=token.size();
     }
@@ -176,8 +251,31 @@ public:
         throw std::runtime_error("missing root member");
     }
 };
-Node parse(V data,std::size_t node_budget=4000000) {
+// Some RapidJSON builds accept a low UTF-16 surrogate on its own.
+// Check pairs before decoding. A quoted backslash consumes its partner,
+// so the literal text "\\uDC00" remains valid JSON. The parser checks
+// the four hex digits and all other JSON syntax.
+void check_json_text(V data) {
     check(data.find('\0')==V::npos,"embedded NUL in JSON");
+    auto surrogate=[&](std::size_t p) {
+        if(data.size()-p<6 || data[p]!='\\' || data[p+1]!='u' ||
+           (data[p+2]!='D' && data[p+2]!='d'))return 0;
+        const char c=data[p+3];
+        if(c=='8'||c=='9'||c=='A'||c=='a'||c=='B'||c=='b')return 1;
+        return ((c>='C' && c<='F') || (c>='c' && c<='f'))?2:0;
+    };
+    for(std::size_t p=0;(p=data.find('\\',p))!=V::npos;){
+        const int kind=surrogate(p);
+        if(!kind){p+=2;continue;}
+        check(kind==1 && surrogate(p+6)==2,"invalid JSON surrogate pair");
+        p+=12;
+    }
+}
+Node parse(V data,std::size_t node_budget=4000000) {
+    check_json_text(data);
+#ifdef GH_GHX_PORTABLE_READER
+    return LexicalParser(data,node_budget).parse();
+#else
     rapidjson::MemoryStream stream(data.data(),data.size());
     rapidjson::Reader reader; Handler h;h.max_nodes=node_budget;
     constexpr unsigned flags=rapidjson::kParseNumbersAsStringsFlag |
@@ -185,6 +283,7 @@ Node parse(V data,std::size_t node_budget=4000000) {
     check(bool(reader.Parse<flags>(stream,h)) && stream.Tell()==data.size() &&
           h.got_root && h.stack.empty(),"invalid or unsupported JSON");
     return std::move(h.root);
+#endif
 }
 U unsigned_number(const Node& n) {
     check(n.type==Node::Number && !n.text.empty() && n.text.front()!='-', "expected unsigned integer");
@@ -192,6 +291,11 @@ U unsigned_number(const Node& n) {
     check(r.ec==std::errc{} && r.ptr==n.text.data()+n.text.size(),"integer exceeds native uint64 range");
     return x;
 }
+#ifdef GH_GHX_PORTABLE_READER
+struct NoteScratch {};
+bool simple_note(V,NoteScratch&){return false;} // lexical validation after the shared numeric fast path
+#else
+using NoteScratch=rapidjson::Reader;
 // Fast SAX path for ordinary arrays of three numeric fields and one
 // optional scalar type. All other shapes go through the full existing DOM
 // validator, retaining nested-object duplicate-key and depth checks.
@@ -220,15 +324,50 @@ struct SimpleNoteHandler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Simple
     bool Double(double){return false;}
 };
 bool simple_note(V data,rapidjson::Reader& reader){
-    check(data.find('\0')==V::npos,"embedded NUL in JSON");
+    check_json_text(data);
     rapidjson::MemoryStream stream(data.data(),data.size());
     SimpleNoteHandler h;
     constexpr unsigned flags=rapidjson::kParseNumbersAsStringsFlag |
         rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag;
     return bool(reader.Parse<flags>(stream,h))&&stream.Tell()==data.size()&&h.ended;
 }
-void note_shape(V data,rapidjson::Reader& scratch) {
-    if(simple_note(data,scratch))return;
+#endif
+// Adapt the original engine's allocation-free plain-note check.
+// Restrict this shortcut to exactly three numeric fields; the existing
+// SAX/DOM paths remain authoritative for strings and nested extras.
+bool numeric_note(V d){
+    std::size_t p=0;
+    auto ws=[&]{while(p<d.size() && (d[p]==' ' || d[p]=='\t' || d[p]=='\r' || d[p]=='\n'))++p;};
+    auto digit=[&]{return p<d.size() && d[p]>='0' && d[p]<='9';};
+    ws();
+    if(p==d.size() || d[p++]!='[')return false;
+    for(unsigned field=0;field<3;++field){
+        ws();
+        if(p<d.size() && d[p]=='-')++p;
+        if(!digit())return false;
+        const auto start=p;
+        if(d[p]=='0')++p;else while(digit())++p;
+        if(p<d.size() && d[p]=='.'){
+            if(field==1)return false;
+            ++p;if(!digit())return false;while(digit())++p;
+        }
+        // Only bypass the full parser for bounded ordinary numbers. Large
+        // significands and exponents keep the existing parser's semantics.
+        if(p-start>15)return false;
+        if(p<d.size() && (d[p]=='e'||d[p]=='E')){
+            if(field==1)return false;
+            ++p;if(p<d.size() && (d[p]=='+'||d[p]=='-'))++p;
+            const auto exponent=p;
+            if(!digit())return false;while(digit())++p;
+            if(p-exponent>2)return false;
+        }
+        ws();
+        if(p==d.size() || d[p++]!=(field==2?']':','))return false;
+    }
+    ws();return p==d.size();
+}
+void note_shape(V data,NoteScratch& scratch) {
+    if(numeric_note(data)||simple_note(data,scratch))return;
     auto n=parse(data);
     check(n.type==Node::Array && n.array.size()>=3 &&
           n.array[0].type==Node::Number && n.array[1].type==Node::Number &&
@@ -236,7 +375,7 @@ void note_shape(V data,rapidjson::Reader& scratch) {
           n.array[2].type==Node::Number,"invalid note fields");
 }
 }
-void validate_note_json(V data) { rapidjson::Reader scratch;note_shape(data,scratch); }
+void validate_note_json(V data) { NoteScratch scratch;note_shape(data,scratch); }
 void validate_json_value(V data) { (void)parse(data); }
 namespace {
 void event_shape(const Node& n) {
@@ -268,8 +407,8 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
     check(revision_>=3?tag==(revision_==8?"GHP8":revision_==7?"GHP7":revision_==6?"GHP6":revision_==5?"GHP5":revision_==4?"GHP4":"GHP3"):(tag=="GHXE" || tag=="GHXZ"),"invalid GHX footer");
     manifest_offset_=le(footer,4,8); U length=le(footer,12,8);
     check(manifest_offset_>=8 && manifest_offset_<=size-52 && length>0 &&
-          length<=limits::manifest_bytes()+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
-    seek(file_,manifest_offset_); manifest_=read(file_,static_cast<std::size_t>(length));
+          length<=U(limits::manifest_bytes())+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
+    seek(file_,manifest_offset_); manifest_=read(file_,length);
     hash(manifest_,V(footer).substr(20,32));
     bool root_compressed=false;
     if(revision_>=3) {
@@ -457,7 +596,7 @@ void Reader::load_section_page(U page) {
     check(pos>=section_start_ && pos<=section_directory_ &&
           stored>0 && stored<=raw && raw<=max_block && stored<=section_directory_-pos,
           "invalid section page entry");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto root=parse(data,limits::manifest_nodes());
@@ -492,7 +631,7 @@ Reader::StoredSectionPage Reader::stored_section_page(U page){
     auto pos=le(entry,0,8),stored=le(entry,8,4),raw=le(entry,12,4);
     check(pos>=section_start_ && pos<=section_directory_ && stored>0 &&
           stored<=raw && raw<=max_block && stored<=section_directory_-pos,"invalid stored section page");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     return {std::move(payload),static_cast<std::size_t>(raw)};
 }
@@ -506,7 +645,7 @@ void Reader::load_group(std::size_t group){
     U next=directory_end_-directory_;
     if(group+1<group_count_)next=le(read(file_,8),0,8);
     check(pos+stored==next,"invalid next group extent");
-    seek(file_,directory_+pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,directory_+pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     std::size_t p=0;auto var=[&](){
@@ -547,7 +686,7 @@ void Reader::load_page(std::size_t page) {
         auto next=directory_entry(page+1);ceiling=le(next,8,8);
         check(ceiling>first && ceiling<manifest_offset_,"invalid next page offset");
     }
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(24,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto count=std::min(page_rows_,paged_blocks_-page*page_rows_);
@@ -657,7 +796,7 @@ Reader::Frame Reader::read_frame(std::size_t index,U budget,bool load_payload) {
     }
     check(raw>0&&raw<=max_block&&stored>0&&stored<=max_block&&
           count>0&&count<=raw/8&&count<=budget,"invalid block sizes or budget");
-    auto packed=load_payload?read(file_,static_cast<std::size_t>(stored)):std::string{};
+    auto packed=load_payload?read(file_,stored):std::string{};
     check(codec!=27||revision_==5||revision_==7,"trained codec requires revision 5 or 7");
     return Frame{codec,count,static_cast<std::size_t>(raw),std::move(checksum),std::move(packed),std::move(header)};
 }
@@ -686,7 +825,7 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
         decoded_packed_=packed;decoded_window_=owned;
     }
     std::size_t pos=0; U found=0,previous=0;
-    rapidjson::Reader noteReader;
+    NoteScratch noteReader;
     std::unique_ptr<TemporalBoundsAccumulator> bounds;
     if(revision_>=3&&indexed())bounds=std::make_unique<TemporalBoundsAccumulator>();
     while(pos<data.size()) {
@@ -714,7 +853,7 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
         // codecs, so exact reuse cannot silently change model selection.
         if(revision_>=4){
             header="BLK1";header.push_back(char(codec));header.append(3,'\0');
-            for(auto n:{count,raw,stored})for(unsigned i=0;i<4;++i)header.push_back(char((n>>(8*i))&255));
+            for(std::uint64_t n:std::array<std::uint64_t,3>{count,static_cast<std::uint64_t>(raw),static_cast<std::uint64_t>(stored)})for(unsigned i=0;i<4;++i)header.push_back(char((n>>(8*i))&255));
             header+=checksum;
         }
         result->encoded_=std::move(header);result->encoded_+=packed;
@@ -788,7 +927,7 @@ U Reader::visit_all_addressed_parallel(const AddressedVisitor& visitor,U budget,
             auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):decode_block(frame.codec,frame.packed,frame.raw_size);
             hash(bytes,frame.checksum);
             V raw(bytes);std::size_t pos=0;U count=0,previous=0;
-            rapidjson::Reader noteReader;
+            NoteScratch noteReader;
             std::unique_ptr<TemporalBoundsAccumulator> bounds;
             if(has_bounds)bounds=std::make_unique<TemporalBoundsAccumulator>();
             while(pos<raw.size()){

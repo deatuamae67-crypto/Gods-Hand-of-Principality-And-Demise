@@ -3,7 +3,7 @@
 
 // iPhone and iPad (issue #36: "Add Gods Hand compatibility with iOS"): the
 // platform layer as UIKit has it. The game keeps its files in the app's
-// Documents folder, which the Files app shows ("On My iPhone > God's Hand"):
+// Documents folder, which the Files app shows ("On My iPhone > Pulseforge Rewrite"):
 // mods are copied there, or picked as zips. Downloads (the mod packs, the
 // update check) go through NSURLSession, a line of text through the system's
 // alert with its keyboard. raylib draws through SDL with OpenGL ES 2.
@@ -244,7 +244,7 @@ void rememberVolume(float) {}
 std::string displayPath(const std::string& path) {
     const std::string base = dataDir();
     std::string rest = path.rfind(base, 0) == 0 ? path.substr(base.size()) : path;
-    return "Files > On My " + fromNS(UIDevice.currentDevice.model) + " > God's Hand" + (rest.empty() ? "" : " > " + rest);
+    return "Files > On My " + fromNS(UIDevice.currentDevice.model) + " > Pulseforge Rewrite" + (rest.empty() ? "" : " > " + rest);
 }
 
 bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range) {

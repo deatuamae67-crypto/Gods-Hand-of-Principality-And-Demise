@@ -24,7 +24,7 @@ inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "
 // How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
 // the Psych interface when their pictures are found, God's Hand's otherwise.
 enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
-inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "God's Hand", "Psych 0.6.3", "Psych 0.7.3+"};
+inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"};
 
 // Showcase Mode (issues #69 and #85): the song plays itself for videos, each
 // preset with its own look - AMZ the notes alone; JS (V1) the hits and notes
@@ -95,6 +95,13 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // HaxePixel's boxes (#104): each as wide as its count, growing and
+    // shrinking smoothly (0) or at once (1).
+    int showcaseBoxes = 0;
+    // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
+    // characters and no background video - the notes and the HUD over black
+    // (Showcase's green screen keeps its green).
+    bool charsAndBg = true;
     // JS Engine's afterimages of the singers (issue #74). Double Note Ghosts
     // (VS Impostor's, in JS Engine until 2024): a singer hitting two or more
     // notes at once takes the first one's pose while a copy of it, in its
@@ -113,10 +120,10 @@ struct Settings {
     int luaErrors = 0;
     int luaWarnings = 1;
     bool psychUi = true;       // "Psych Engine interface": songs' HUD from the Psych / JS Engine copy found (the default, issue #36)
-    bool psychMenus = true;    // its "Psych menus": the menus laid out as Psych's too
-    // The menus when they are not Psych's (issue #36): 0 PulseForge's style
-    // (with its menu music from a PulseForge copy), 1 God's Hand's own.
-    int menuStyle = 0;
+    // Its "Psych menus": the menus laid out as Psych's too. Off (the default
+    // from 2.8.0, issue #114): PulseForge's look, the engine's own now (with
+    // its menu music from a PulseForge copy or its GitHub page).
+    bool psychMenus = false;
     // Note color preset (issue #50): 0 Normal (Note Colors), 1 Char-Based,
     // 2 Quant-Based, 3 Grayscale, 4 Rainbow (see note_colors.hpp).
     int notePreset = 0;
@@ -154,7 +161,7 @@ struct Settings {
     float healthBarAlpha = 1.0f;
     // Psych Engine's own options (Visuals and UI, Gameplay).
     bool hideHud = false;       // health bar, icons, score line and ratings hidden
-    bool watermark = true;      // "God's Hand (version)" in the bottom-left corner of songs
+    bool watermark = true;      // "Pulseforge Rewrite Engine v.(version) (system) Edition" in the bottom-left corner of songs
     bool menuBlur = false;      // the menus' background blurred
     bool autoChart = false;     // AUTOCHART on the main menu (issue #36: shown only when turned on)
     bool autoChartTrained = true;  // AutoChart charts with what it learned from the mods' charts (when it was trained)
@@ -164,7 +171,10 @@ struct Settings {
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
-    bool renderedNotes = true;  // the note counter also shows the notes on screen (JS Engine, H-Slice)
+    // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
+    // the note counter (now/most), 2 a line of their own over the health bar
+    // (JS Engine's), 3 there with the notes skipped (H-Slice's Rendered/Skipped).
+    int renderedNotes = 1;
     // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
     // as if it had no note multipliers or compressed spam - Change Note
     // Multiplier events do nothing, and a note of the file worth more than
@@ -213,14 +223,14 @@ struct Settings {
     float editorPreviewBox[4] = {12, 478, 228, 230};
     // The chart editor's own settings (issue #86): autosave (on, every so
     // many minutes, how many kept), the theme (0 Default, 1 Light, 2 Dark,
-    // 3 Custom) and its colours (lanes, camera side, background), the View
+    // 3 Custom, 4 Psych) and its colours (lanes, camera side, background), the View
     // options (snap lines 1, note type names 2, NPS graph 4, Lil' Buddies 8,
     // events lane locked 16, Vortex 32), the waveform (0 none, 1 the
     // instrumental, 2 the player's voices, 3 the opponent's), the wheel off
     // the snap, no unsaved-changes warning, undo steps, the metronome.
     bool editorAutosave = true;
     int editorAutosaveMin = 2, editorAutosaveMax = 10;
-    int editorTheme = 0;
+    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default)
     unsigned editorCustom[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     unsigned editorView = 15;
     int editorWave = 0;
@@ -238,6 +248,57 @@ struct Settings {
     float modScrollValue = 1.0f;
     std::string freeplaySong;  // its id
     int freeplayDiff = 1;
+
+    // --- 2.8.0 (issue #104 and after): kept in one list, forEachExtra(), for loading and saving ---
+    // Numbers: Three digit delimiter ("1,839,929") on counts, on the score
+    // (its own switch), on what scripts write; the count style past a trillion
+    // (CountFormat: 0 every digit, 1 scientific "5.3e15", 2 the -illion's name
+    // "5.3 quadrillion") and, for those two, the same from a thousand on.
+    bool digitGroups = true;
+    bool digitGroupsScore = true;
+    int countStyle = 2;
+    bool countFromThousand = false;
+    int comboComma = 0;  // the combo numbers' comma: 0 drawn like the digits (H-Slice+JS), 1 a plain one
+    // The chart editor's grid (issues #113, #114): 0 Psych's - cells, a note
+    // in the cell clicked, a click on a note deletes it - or 1 lines (notes on
+    // the snap lines, as God's Hand's editor was before 2.8.0).
+    int editorGrid = 0;
+    // Options > Colorblind filter (colorblind::Kind: 0 off, 1 protanopia, 2
+    // deuteranopia, 3 tritanopia): the screen's colours corrected for it, or
+    // (colorblindSimulate) shown as a player with it sees them.
+    int colorblind = 0;
+    bool colorblindSimulate = false;
+    // Combo stack method (with Combo stacking): 0 BPM Based - hits less than
+    // 30 ms apart share a popup, each lasting its beats - or 1 No Limit, a
+    // popup a hit as Psych's popUpScore (H-Slice+JS's No Limit method).
+    int comboStackMethod = 0;
+    // Options > Characters... (issues #107, #115): who stands on the game's
+    // own stage in songs without characters of their own. A character's file
+    // name (characters/<name>.json in the Psych copy or a mod), or one of the
+    // game's own figures as @herald, @principality, @hand or @demise.
+    // playerChar "": Auto - the Psych copy's BF with the Psych Engine
+    // interface on, else Hype; opponentChar "": each song's own.
+    std::string playerChar;
+    std::string opponentChar;
+
+    // Calls f(key, field) for each setting of the list; numbers also get
+    // their least and greatest values: f(key, field, lo, hi).
+    template <class F>
+    void forEachExtra(F&& f) {
+        f("digitGroups", digitGroups);
+        f("digitGroupsScore", digitGroupsScore);
+        f("countStyle", countStyle, 0, 2);
+        f("countFromThousand", countFromThousand);
+        f("comboComma", comboComma, 0, 1);
+        f("editorGrid", editorGrid, 0, 1);
+        f("charsAndBg", charsAndBg);
+        f("colorblind", colorblind, 0, 3);
+        f("colorblindSimulate", colorblindSimulate);
+        f("comboStackMethod", comboStackMethod, 0, 1);
+        f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("playerChar", playerChar);
+        f("opponentChar", opponentChar);
+    }
 
     Settings();
     bool load(const std::string& path);

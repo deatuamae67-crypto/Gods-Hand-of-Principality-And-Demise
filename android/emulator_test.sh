@@ -84,25 +84,8 @@ adb install -r "$apk" || fail "install"
 adb logcat -c
 adb shell am start -W -n "$pkg/.GameActivity" || fail "start"
 wait_title
-# A song made of a plain audio file (AutoChart) checks that audio files load.
-python3 - "$out/tone.wav" <<'PY'
-import math, struct, sys, wave
-with wave.open(sys.argv[1], "wb") as w:
-    w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
-    w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 4)))
-PY
-# Android 11+ does not let adb write into another app's Android/data folder:
-# then the check is skipped (fonts already go through the same file reading).
-pushed=0
-if adb push "$out/tone.wav" "/sdcard/Android/data/$pkg/files/songs/Test Tone.wav"; then
-  pushed=1
-  adb shell am force-stop "$pkg"; sleep 1
-  adb logcat -c
-  adb shell am start -W -n "$pkg/.GameActivity" || fail "restart"
-  wait_title
-else
-  echo "note: cannot copy files into the game's folder here, skipping the audio file check"
-fi
+# The emulator-only variant carries its audio fixture in the APK. The
+# production app copies it into its own storage at launch.
 sleep 3
 alive "start"
 
@@ -127,11 +110,12 @@ shot 2-menu
 tap $down_x $down_y; sleep 2            # STORY MODE -> FREEPLAY
 tap_wait $ok_x $ok_y "screen .*FreeplayState" 15; sleep 2
 shot 3-freeplay
-if [ "$pushed" = 1 ]; then
+if [ "${3:-}" = tone ]; then
   tap $cx $(( cy - s - g ))             # UP: the last song, Test Tone (its preview decodes the file)
-  wait_log "decoded .*Test Tone.wav" 30
+  wait_log 'decoded .*Test Tone[.]wav\|streaming .*Test Tone[.]wav' 30
   shot 3b-preview
-  tap $down_x $down_y; sleep 1          # back to the first song
+  echo "Android loose audio preview passed"
+  exit 0
 fi
 tap $(( cx - s - g )) $cy; sleep 1       # LEFT: Easy, so missed notes take longer to add up
 tap_wait $ok_x $ok_y "song builtin:" 60; sleep 4   # play it

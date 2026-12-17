@@ -20,6 +20,7 @@
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
+#include "mods_list.hpp"
 
 namespace gh {
 
@@ -76,6 +77,32 @@ bit = bit or {
 std::mt19937& rng() {
     static std::mt19937 r(std::random_device{}());
     return r;
+}
+
+// math.random as LuaJIT's (Psych Engine's Lua): limits that are not whole
+// numbers are used as they are (math.random(-2.5, 2.5) gives -2.5, -1.5 ...
+// 2.5) instead of stopping the script with "number has no integer
+// representation" (#104: HSB SYSTEM's fadeEvents.lua, Shaking Notes), an
+// empty range or more arguments are no error, and math.random(0) is 1. The
+// numbers come from Lua's own generator (upvalue 1), so math.randomseed
+// still repeats them. Whole results are Lua integers: "a" .. math.random(3)
+// reads "a2", not "a2.0".
+int ljMathRandom(lua_State* L) {
+    const int n = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_call(L, 0, 1);
+    double d = lua_tonumber(L, -1);  // in [0, 1)
+    lua_pop(L, 1);
+    if (n == 0) {
+        lua_pushnumber(L, d);
+        return 1;
+    }
+    const double r1 = luaL_checknumber(L, 1);
+    if (n == 1) d = std::floor(d * r1) + 1.0;
+    else d = std::floor(d * (luaL_checknumber(L, 2) - r1 + 1.0)) + r1;
+    if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 9.0e15) lua_pushinteger(L, lua_Integer(d));
+    else lua_pushnumber(L, d);
+    return 1;
 }
 
 ScriptHost::Script& S(lua_State* L) { return **static_cast<ScriptHost::Script**>(lua_getextraspace(L)); }
@@ -250,8 +277,34 @@ bool pushArrayProp(lua_State* L, const std::string& path) {
     return true;
 }
 
+hx::Value luaToHx(lua_State* L, int i, int depth = 0);
+void pushHx(lua_State* L, const hx::Value& v, int depth = 0);
+
+// The game's variables (setVar, and setVar in runHaxeCode) hold any value,
+// Lua tables too, shared with HScript; as in Psych, setProperty sets one
+// first when it exists (Change Scrolltype's setOnLuas hands its values to
+// HScript this way).
+bool plainName(const std::string& p) { return !p.empty() && p.find_first_of(".[") == std::string::npos; }
+void storeVar(lua_State* L, const std::string& k, int i) {
+    H(L).hxShared->vars[k] = luaToHx(L, i);
+    SC(L).camVars.erase(k);  // no longer a camera's name
+    const Value v = toValue(L, i);
+    if (std::holds_alternative<std::monostate>(v)) SC(L).vars.erase(k);
+    else SC(L).vars[k] = v;
+}
+bool pushTableVar(lua_State* L, const std::string& k) {
+    const hx::ValueMap& vars = H(L).hxShared->vars;
+    auto it = vars.find(k);
+    if (it == vars.end()) return false;
+    const hx::T t = it->second.t;
+    if (t != hx::T::Array && t != hx::T::Object && t != hx::T::Map) return false;
+    pushHx(L, it->second);
+    return true;
+}
+
 int l_getProperty(lua_State* L) {
     const std::string path = str(L, 1);
+    if (plainName(path) && pushTableVar(L, path)) return 1;
     Value v;
     if (getAny(L, path, v)) return ret(L, v);
     if (pushArrayProp(L, path)) return 1;
@@ -260,7 +313,12 @@ int l_getProperty(lua_State* L) {
 }
 
 int l_setProperty(lua_State* L) {
-    setAny(L, str(L, 1), toValue(L, 2));
+    const std::string path = str(L, 1);
+    if (plainName(path) && (lua_istable(L, 2) || H(L).hxShared->vars.count(path))) {
+        storeVar(L, path, 2);
+        return retBool(L, true);
+    }
+    setAny(L, path, toValue(L, 2));
     return retBool(L, true);
 }
 
@@ -564,6 +622,7 @@ int l_createInstance(lua_State* L) {
     if (cls == "FlxText") {  // new FlxText(x, y, fieldWidth, text, size)
         SpritePtr sp = newSprite(L, tag);
         sp->kind = scene::Kind::Text;
+        sp->text.fromScript = true;
         sp->x = float(argNum(0));
         sp->y = float(argNum(1));
         sp->text.fieldWidth = float(argNum(2));
@@ -648,7 +707,7 @@ int l_screenCenter(lua_State* L) {
 }
 
 int l_setObjectCamera(lua_State* L) {
-    if (Sprite* s = obj(L, str(L, 1))) s->cam = scene::Scene::camFromName(str(L, 2, "game"));
+    if (Sprite* s = obj(L, str(L, 1))) s->cam = SC(L).camByName(str(L, 2, "game"));
     return retBool(L, true);
 }
 
@@ -728,6 +787,7 @@ int l_makeLuaText(lua_State* L) {
     const std::string tag = cleanTag(str(L, 1));
     SpritePtr s = newSprite(L, tag);
     s->kind = scene::Kind::Text;
+    s->text.fromScript = true;
     s->text.text = str(L, 2);
     s->text.fieldWidth = float(num(L, 3, 0));
     s->x = float(num(L, 4));
@@ -1123,13 +1183,20 @@ int l_getTextFromFile(lua_State* L) {
 }
 int l_checkFileExists(lua_State* L) { return retBool(L, !SC(L).files.find(str(L, 1)).empty()); }
 
-int l_setVar(lua_State* L) { SC(L).vars[str(L, 1)] = toValue(L, 2); return 0; }
+int l_setVar(lua_State* L) { storeVar(L, str(L, 1), 2); return 0; }
 int l_getVar(lua_State* L) {
-    auto it = SC(L).vars.find(str(L, 1));
+    const std::string k = str(L, 1);
+    if (pushTableVar(L, k)) return 1;
+    auto it = SC(L).vars.find(k);
     if (it == SC(L).vars.end()) { lua_pushnil(L); return 1; }
     return ret(L, it->second);
 }
-int l_removeVar(lua_State* L) { return retBool(L, SC(L).vars.erase(str(L, 1)) > 0); }
+int l_removeVar(lua_State* L) {
+    const std::string k = str(L, 1);
+    const bool had = H(L).hxShared->vars.erase(k) > 0;
+    SC(L).camVars.erase(k);
+    return retBool(L, SC(L).vars.erase(k) > 0 || had);
+}
 
 int l_keyJustPressed(lua_State* L) { return retBool(L, G(L).keyState(toLower(str(L, 1)), 1)); }
 int l_keyPressed(lua_State* L) { return retBool(L, G(L).keyState(toLower(str(L, 1)), 0)); }
@@ -1334,6 +1401,31 @@ int l_callMethod(lua_State* L) {
 }
 
 int l_stubNil(lua_State* L) { (void)L; return 0; }
+
+// createCamera(tag[, x, y, width, height, zoom]): a camera of the script's
+// own, kept under `tag` (setObjectCamera(obj, tag), cameraFlash(tag, ...),
+// getProperty(tag .. '.zoom')). addCamera(tag) draws it on top of the others,
+// as FlxG.cameras.add does; removeCamera(tag) takes it off the list.
+int l_createCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (tag.empty() || sc.camVars.count(tag) || sc.scriptCams.size() >= scene::kMaxScriptCams) return 0;
+    sc.camVars[tag] = sc.camName(sc.newCamera(float(num(L, 2)), float(num(L, 3)), float(num(L, 6))));
+    return 0;
+}
+int l_addCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (!sc.camVars.count(tag)) l_createCamera(L);
+    if (sc.camVars.count(tag)) sc.listCamera(sc.camByName(tag));
+    return 0;
+}
+int l_removeCamera(lua_State* L) {
+    scene::Scene& sc = SC(L);
+    const std::string tag = str(L, 1);
+    if (sc.camVars.count(tag)) sc.unlistCamera(sc.camByName(tag));
+    return 0;
+}
 // changeDiscordPresence(details, state, ...) / changePresence: the status's two
 // lines while the song plays (Options: Discord status), as Psych shows a mod's own.
 int l_changeDiscordPresence(lua_State* L) {
@@ -1454,8 +1546,9 @@ int l_setCameraShader(lua_State* L) {
     auto inst = std::make_shared<scene::ShaderInstance>();
     inst->name = name;
     if (auto it = SC(L).cameraShaders.find(index); it != SC(L).cameraShaders.end()) {
-        for (scene::Camera* c : {&SC(L).camGame, &SC(L).camHud, &SC(L).camOther})
-            c->filters.erase(std::remove(c->filters.begin(), c->filters.end(), it->second), c->filters.end());
+        SC(L).forEachCamera([&](scene::Camera& c) {
+            c.filters.erase(std::remove(c.filters.begin(), c.filters.end(), it->second), c.filters.end());
+        });
     }
     cam->filters.push_back(inst);
     SC(L).cameraShaders[index] = inst;
@@ -1666,6 +1759,8 @@ scene::Camera* effectCamera(scene::Scene& sc, const std::string& name) {
     if (l.empty() || l == "camgame" || l == "game") return &sc.camGame;
     if (l == "camhud" || l == "hud") return &sc.camHud;
     if (l == "camother" || l == "other") return &sc.camOther;
+    if (l.rfind("cam", 0) == 0 || sc.camVars.count(trim(name)) || l.rfind("__flxcam", 0) == 0)
+        return sc.camera(trim(name));  // a script's own camera (new FlxCamera, kept with setVar)
     return nullptr;
 }
 
@@ -1983,33 +2078,31 @@ int l_addCharacterToList(lua_State* L) {
     return 0;
 }
 
-// Psych 0.7 mod settings: defaults from data/settings.json (no options menu here).
+// Psych 0.7 / 1.0 mod settings (data/settings.json): the value the player
+// chose in the Mods menu's Settings, else the file's; a keybind's keys as
+// {keyboard = ..., gamepad = ...}. A second argument names another mod.
 int l_getModSetting(lua_State* L) {
     const std::string tag = str(L, 1);
-    const std::string f = SC(L).files.find("data/settings.json");
-    std::string text;
-    if (f.empty() || !scene::readFile(f, text)) { lua_pushnil(L); return 1; }
-    json::Document d;
-    if (!d.parse(text) || d.root().type != json::Type::Array) { lua_pushnil(L); return 1; }
-    for (size_t i = 0; i < d.size(d.root()); ++i) {
-        const json::Value& e = d.at(d.root(), i);
-        if (d.strOr(d.get(e, "save"), "") != tag) continue;
-        const json::Value* v = d.get(e, "value");
-        if (!v) break;
-        if (v->type == json::Type::Number) return retNum(L, v->num);
-        if (v->type == json::Type::Bool) return retBool(L, v->b);
-        if (v->type == json::Type::String) return ret(L, Value(std::string(d.str(*v))));
-        if (v->type == json::Type::Array) {  // keybind: [key, gamepad button]
+    modslist::Value v;
+    bool found = false;
+    if (!lua_isnoneornil(L, 2)) {
+        found = modslist::lookup("", str(L, 2), tag, v);
+    } else {
+        const std::string f = SC(L).files.find("data/settings.json");
+        found = !f.empty() && modslist::lookup(f, modslist::folderOf(f), tag, v);
+    }
+    if (found) switch (v.kind) {
+        case modslist::Value::Bool: return retBool(L, v.b);
+        case modslist::Value::Number: return retNum(L, v.n);
+        case modslist::Value::Text: return ret(L, Value(v.s));
+        case modslist::Value::Keys:
             lua_newtable(L);
-            for (size_t k = 0; k < d.size(*v); ++k) {
-                const json::Value& x = d.at(*v, k);
-                if (x.type == json::Type::String) lua_pushstring(L, std::string(d.str(x)).c_str());
-                else lua_pushnumber(L, x.num);
-                lua_rawseti(L, -2, lua_Integer(k + 1));
-            }
+            lua_pushstring(L, v.s.c_str());
+            lua_setfield(L, -2, "keyboard");
+            lua_pushstring(L, v.pad.c_str());
+            lua_setfield(L, -2, "gamepad");
             return 1;
-        }
-        break;
+        case modslist::Value::None: break;
     }
     lua_pushnil(L);
     return 1;
@@ -2027,7 +2120,7 @@ int l_getSoundPitch(lua_State* L) { return retNum(L, G(L).soundQuery(str(L, 1), 
 
 // ------------------------------------------------------------------ HScript --
 
-hx::Value luaToHx(lua_State* L, int i, int depth = 0) {
+hx::Value luaToHx(lua_State* L, int i, int depth) {
     switch (lua_type(L, i)) {
         case LUA_TBOOLEAN: return hx::Value(bool(lua_toboolean(L, i)));
         case LUA_TNUMBER: return hx::Value(double(lua_tonumber(L, i)));
@@ -2057,7 +2150,7 @@ hx::Value luaToHx(lua_State* L, int i, int depth = 0) {
     }
 }
 
-void pushHx(lua_State* L, const hx::Value& v, int depth = 0) {
+void pushHx(lua_State* L, const hx::Value& v, int depth) {
     switch (v.t) {
         case hx::T::Bool: lua_pushboolean(L, v.b); return;
         case hx::T::Num: push(L, Value(v.n)); return;
@@ -2420,7 +2513,7 @@ const Fn kFunctions[] = {
     {"setPlaybackSpeed", l_stubNil}, {"addPlaybackSpeed", l_stubNil},
     {"playsAsBF", l_playsAsBF}, {"directoryFileList", l_directoryFileList},
     {"updateHitboxFromGroup", l_stubNil}, {"getPixelColor", l_stubZero}, {"changeCursor", l_stubNil},
-    {"createCamera", l_stubNil}, {"addCamera", l_stubNil}, {"removeCamera", l_stubNil},
+    {"createCamera", l_createCamera}, {"addCamera", l_addCamera}, {"removeCamera", l_removeCamera},
     {"runHaxeCode", l_runHaxeCode}, {"runHaxeFunction", l_runHaxeFunction}, {"addHaxeLibrary", l_stubTrue},
     {"changePresence", l_changeDiscordPresence}, {"changeDiscordPresence", l_changeDiscordPresence}, {"changeDiscordClientID", l_stubNil},
     {"openCustomSubstate", l_openCustomSubstate}, {"closeCustomSubstate", l_closeCustomSubstate}, {"insertToCustomSubstate", l_insertToCustomSubstate},
@@ -2762,6 +2855,9 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+    lua_getfield(L, -1, "random");
+    lua_pushcclosure(L, ljMathRandom, 1);
+    lua_setfield(L, -2, "random");
     luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
     luaL_requiref(L, LUA_COLIBNAME, luaopen_coroutine, 1);
     lua_settop(L, 0);

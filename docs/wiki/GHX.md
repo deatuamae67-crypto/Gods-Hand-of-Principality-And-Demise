@@ -1,8 +1,14 @@
-# Experimental GHX v0.15 import (fork only)
+# GHX in the fork
 
-This fork integrates the pinned GHX reader (all block codecs 0–19, both
-container revisions, plain and compressed manifests). It does not change
-the upstream engine. Enable it explicitly in a desktop build:
+Ordinary builds include resident playback using the bundled libraries.
+The scanner accepts ordinary charts with a supported base revision below
+6 and at most 10 million records. Place a `.ghx` next to the song's audio
+and normal Psych metadata. The loader reads it directly. The portable
+configuration has no GHX writer or paged editor. Disable the portable
+reader with `-DGH_GHX_PORTABLE_READER=OFF` if required.
+
+For paging, editing and verified export to a fresh file, select the full
+desktop build. It takes precedence over the portable option.
 
 ```sh
 sudo apt-get install cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libssl-dev rapidjson-dev
@@ -11,12 +17,11 @@ cmake --build build/ghx
 ```
 
 The existing zstd library is reused. On Windows, equivalent CMake-visible
-ZLIB, BZip2, LibLZMA, OpenSSL and RapidJSON packages are required. The flag is
-off by default so existing upstream builds (including Android, iOS and
-legacy Windows) do not gain mandatory dependencies. These targets have not
-yet been qualified for GHX. Put a .ghx beside the song's audio and normal
-Psych metadata. The scanner recognises GHX and the common loadChartFile
-path reads it directly with no expanded JSON file.
+ZLIB, BZip2, LibLZMA, OpenSSL and RapidJSON packages are required. The full
+build exports individual records. It rejects implicit multipliers and
+keeps the original source intact.
+
+## Resident playback
 
 Each validated raw note becomes one StreamedNote, then one gameplay Note.
 The GHX-only flag bypasses both loading-time and finalization-time merging;
@@ -28,20 +33,11 @@ instead of the regular Psych threshold. Only arrays with three fields and
 an optional string, boolean or null type are accepted; other extras, lanes
 outside the engine range, and unrepresentable finite gameplay values are
 rejected rather than silently dropping notes. A maximum of 10 million
-resident records applies. The reader processes individual compressed
-blocks, but gameplay is not yet a paged out-of-core runtime. The imported
-chart's full note vectors still reside in RAM. The temporal index is not
-used for gameplay; all records are checked by hashes, framing and counts.
-No external record-list approval is implied.
+resident records applies. Resident playback
+holds note vectors in memory. All records are checked by hashes, framing
+and counts. External record-list approval remains a separate step.
 
-This is read-only GHX integration. The editor may use its existing output
-formats; direct native GHX export, transactional editing, full-scale
-gameplay and validation of graphical/mobile/legacy builds remain future work.
-The original GHX compressor remains the authoring tool.
-
-The dedicated Experimental GHX integration workflow also builds an opt-in Windows x64 game with static vcpkg dependencies and publishes an experimental artifact only after the integration tests pass. Ordinary inherited Build workflow artifacts do not enable GHX. The dedicated workflow does not publish a release or open a pull request.
-
-## Verified temporal page source (experimental)
+## Verified temporal page source (full build)
 
 `GhxPageSource` in src/ghx_pages.hpp exposes exact raw records and stable
 physical (block, row) identifiers. Opening scans the entire archive once,
@@ -73,9 +69,7 @@ allocation overhead and transient decompressor memory are separate from
 this limit. Results own their bytes. Failed page reads leave the cursor
 unchanged. Reset starts a fresh query. Prefetch decodes at most four
 candidate blocks and does not advance the cursor. The reader is confined
-to one calling thread. This is the source layer for future out-of-core
-judgement, not a replacement for the existing resident Session. Gameplay
-still has the existing 10-million-note limit and current uint32 script IDs.
+to one calling thread. The full build has a separate paged playback path. The resident limit above applies to the in-memory loader.
 The paging tests cover exact duplicates, unsorted blocks, overlap, corrupted
 indices, cache eviction and record/byte budgets.
 

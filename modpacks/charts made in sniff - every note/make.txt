@@ -1,0 +1,2 @@
+# Publication paused until an explicit, individually authored source is available.
+# The other pack contains counted cells and cannot be converted to strict GHX.

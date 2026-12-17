@@ -86,7 +86,7 @@ void AudioVisualizer::beat() { beatPulse_ = 1.0f; }
 // that lights up with the bass; rounded, glossy bars that glow when they are
 // tall; a line of light running over their tips; the peaks as small dots;
 // a reflection under a floor of light. The colours still follow the chart.
-void AudioVisualizer::draw(Rectangle area, float alpha) const {
+void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) const {
     if (alpha <= 0.01f || area.width < 8 || area.height < 8) return;
     const int B = std::min(spec_.bars(), 64);
     const std::vector<float>& lv = spec_.levels();
@@ -170,6 +170,14 @@ void AudioVisualizer::draw(Rectangle area, float alpha) const {
     const float fa = (0.55f + 0.45f * bass) * alpha;
     DrawRectangleGradientEx({fx - fw, floorY, fw, 2}, withAlpha(floorC, 0), withAlpha(floorC, 0), withAlpha(floorC, fa), withAlpha(floorC, fa));
     DrawRectangleGradientEx({fx, floorY, fw, 2}, withAlpha(floorC, fa), withAlpha(floorC, fa), withAlpha(floorC, 0), withAlpha(floorC, 0));
+    // The song's time and length in the top right corner, where the bars are
+    // lowest (the treble), over them with a dark edge as a player shows it.
+    if (!time.empty()) {
+        const float size = std::clamp(area.height * 0.3f, 12.0f, 16.0f);
+        const Vector2 m = gfx::measure(gfx::FontId::Ui, time, size);
+        gfx::text(gfx::FontId::Ui, time, pane.x + pane.width - 7.0f - m.x, pane.y + 3.0f, size, withAlpha(mix(WHITE, base, 0.15f), 0.92f * alpha),
+                  gfx::Align::Left, 1.25f, withAlpha(Color{6, 8, 22, 255}, 0.85f * alpha));
+    }
 }
 
 }  // namespace gh

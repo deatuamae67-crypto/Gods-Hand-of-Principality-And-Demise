@@ -4,6 +4,7 @@
 #include "mod_sync.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,16 @@ std::string withSlash(std::string s) {
     if (!s.empty() && s.back() != '/' && s.back() != '\\') s += '/';
     return s;
 }
+std::string sizeText(double bytes) {  // "11.0 GB"
+    const char* units[] = {"bytes", "KB", "MB", "GB", "TB", "PB", "EB"};
+    int u = 0;
+    for (; bytes >= 1000 && u < 6; ++u) bytes /= 1000;
+    char b[48];
+    std::snprintf(b, sizeof b, u ? "%.1f %s" : "%.0f %s", bytes, units[u]);
+    return b;
+}
+// Free space where a mod unpacks (tests set what it reports).
+std::atomic<uint64_t> g_freeForTests{0};
 
 bool readAll(const fs::path& p, std::string& out) {
     std::ifstream in(p, std::ios::binary);
@@ -553,6 +564,26 @@ bool installZips(const std::string& modsDir, const std::vector<std::string>& zip
         return true;
     }
 
+    // Room for it first: a zip can unpack to far more than it is (an 11 GB
+    // chart of repeated blocks deflates to 149 MB). The files it replaces stay
+    // with the undo, so they free nothing; nothing is written when it would not fit.
+    {
+        uint64_t need = 0;
+        for (const std::string& path : toWrite) need += next.at(path).size;
+        uint64_t avail = g_freeForTests.load();
+        std::error_code es;
+        if (!avail) {
+            const fs::space_info sp = fs::space(toPath(modsDir), es);
+            avail = !es && sp.capacity ? uint64_t(sp.available) : ~uint64_t(0);
+        }
+        const uint64_t margin = 64ull << 20;  // the undo's list, the record, the rest of the system
+        if (need > avail || avail - need < margin) {
+            res.message = folder + ": unpacked, it takes " + sizeText(double(need)) + " and the disk has " + sizeText(double(avail)) +
+                          " free: nothing was installed";
+            return false;
+        }
+    }
+
     // Only the last change is kept to be removed again.
     const fs::path undo = undoDir(modsDir, folder);
     std::error_code ec;
@@ -970,5 +1001,7 @@ void rememberDigests(const std::string& modsDir, const PackStatus& st) {
     }
     saveRecord(modsDir, r);
 }
+
+void setFreeSpaceForTests(uint64_t bytes) { g_freeForTests = bytes; }
 
 }  // namespace gh::modsync

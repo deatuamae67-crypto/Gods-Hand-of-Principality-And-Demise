@@ -39,6 +39,7 @@ class GhxEditorState final:public State {
     std::future<std::unique_ptr<GhxEditor>> loading_;
     struct Saved{std::unique_ptr<GhxEditor> editor;std::string message;};
     std::future<Saved> saving_;
+    std::shared_ptr<GhxSaveControl> saveControl_;
     std::unique_ptr<GhxEditor> editor_;
     GhxPage page_;
     size_t selected_=0,pageNumber_=0;
@@ -282,7 +283,8 @@ class GhxEditorState final:public State {
             }
         }
         // Move exclusive ownership to worker; no concurrent edits.
-        saving_=std::async(std::launch::async,[e=std::move(editor_),dest,absolute=absolute_,train=train_]() mutable {
+        saveControl_=std::make_shared<GhxSaveControl>();
+        saving_=std::async(std::launch::async,[e=std::move(editor_),dest,absolute=absolute_,train=train_,control=saveControl_]() mutable {
             std::string msg;
             try {
                 ghx::WriterOptions options;options.max_notes=e->admissionLimit();options.workers=2;
@@ -290,7 +292,7 @@ class GhxEditorState final:public State {
                 options.directory_groups=e->sourceDirectoryGroups();
                 options.compact_blocks=e->sourceRevision()>=4;
                 if(absolute)options.profile=ghx::CompressionProfile::absolute;
-                auto r=dest.extension()==".json"?e->exportJson(dest):e->save(dest,options,!absolute,train);
+                auto r=dest.extension()==".json"?e->exportJson(dest,control.get()):e->save(dest,options,!absolute,train,false,control.get());
                 msg="Saved "+std::to_string(r.written)+" records: "+display(dest)+" (reused "+std::to_string(r.reusedBlocks)+" blocks)";
             }catch(const std::exception& ex){msg=std::string("Save failed: ")+ex.what();}
             return Saved{std::move(e),std::move(msg)};
@@ -299,7 +301,7 @@ class GhxEditorState final:public State {
     }
 public:
     GhxEditorState(std::string path,const SongEntry& song):source_(nativePath(path)),song_(song){}
-    ~GhxEditorState()override{if(audioOwned_)app().mixer.stop();}
+    ~GhxEditorState()override{if(saveControl_)saveControl_->cancel=true;if(audioOwned_)app().mixer.stop();}
     void enter()override{
         app().stopMenuMusic();app().mixer.stop();audioOwned_=true;
         loading_=std::async(std::launch::async,[p=source_]{GhxEditOptions o;o.reader=ghxDesktopAdmission();return std::make_unique<GhxEditor>(p,o);});
@@ -328,12 +330,22 @@ public:
                     if(dest.extension()!=".ghx"&&dest.extension()!=".json")throw std::runtime_error("GHX editor export requires a .ghx or .json destination");
                     save(dest);return;
                 }
-            }catch(const std::exception& e){error_=e.what();if(!a.autoRun.editorExport.empty())a.quit=true;}
+                if(a.autoRun.editorSave){save();return;} // a fresh edited copy
+            }catch(const std::exception& e){
+                error_=e.what();
+                if(a.autoRun.editorSave||!a.autoRun.editorExport.empty()){
+                    std::fprintf(stderr,"[ghx-editor] %s\n",error_.c_str());
+                    a.quit=true;
+                }
+            }
         }
         if(saving_.valid()){
-            if(saving_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-            auto result=saving_.get();editor_=std::move(result.editor);status_=std::move(result.message);
-            if(!a.autoRun.editorExport.empty()){std::printf("[ghx-editor] %s\n",status_.c_str());a.quit=true;}
+            if(saving_.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
+                if(in.back()&&saveControl_)saveControl_->cancel=true;
+                return;
+            }
+            auto result=saving_.get();editor_=std::move(result.editor);status_=std::move(result.message);saveControl_.reset();
+            if(a.autoRun.editorSave||!a.autoRun.editorExport.empty()){std::printf("[ghx-editor] %s\n",status_.c_str());a.quit=true;}
             return;
         }
         if(!editor_){if(in.back())a.change(makeFreeplay());return;}
@@ -584,6 +596,18 @@ public:
         if(editor_&&!eventView_&&timeline_&&playhead_>=double(begin_)&&playhead_<double(begin_+span_)){
             float x=timeLeft_+float((playhead_-double(begin_))/double(span_))*(timeRight_-timeLeft_);
             DrawLine(int(x),185,int(x),542,ORANGE);
+        }
+        if(saveControl_){
+            const auto phase=saveControl_->phase.load();
+            const auto done=saveControl_->done.load(),total=saveControl_->total.load();
+            const char* stage=phase==GhxSavePhase::writing?"Writing records":phase==GhxSavePhase::verifying?"Verifying records":phase==GhxSavePhase::training?"Training candidate":phase==GhxSavePhase::publishing?"Checking source and publishing":phase==GhxSavePhase::complete?"Complete":"Preparing";
+            text(std::string(stage)+(saveControl_->cancel.load()?" - cancellation requested":" - ESC to cancel"),32,480,22,SKYBLUE);
+            if(total){
+                const auto shown=std::min(done,total);
+                DrawRectangle(32,520,1216,18,gfx::rgb(0x293449));
+                DrawRectangle(32,520,int(1216.0*double(shown)/double(total)),18,SKYBLUE);
+                text(std::to_string(shown)+" / "+std::to_string(total)+" records",32,545,18,LIGHTGRAY);
+            }
         }
         text(clipped(status_,125),32,590,19,SKYBLUE);
         text(audioReady_?(playing_?"Audio: playing | Space stop":"Audio ready | Space play | click ruler seek"):"Audio unavailable/loading",800,66,15,LIGHTGRAY);

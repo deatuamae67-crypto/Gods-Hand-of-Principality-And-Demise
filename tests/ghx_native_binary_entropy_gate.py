@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-check experimental tag 40 on actual fork-generated GHX blocks.
-
-Only raw research payloads are passed to the isolated executable. The
-ordinary archive reader must remain unable to dispatch the experimental tag.
-"""
+"""Cross-check the optional tag 40 encoder and ordinary reader on fork blocks."""
 import argparse
 import hashlib
 import json
@@ -77,11 +73,12 @@ def main():
                     native=payload_path.read_bytes()
                     if reference.decode(native,size)!=raw or reference.decode_independent(native,size)!=raw:
                         raise RuntimeError("native encoder differs from Python inverses")
-                    call(binary,"--reject-production",payload_path,raw_path)
+                    call(binary,"--accept-production",payload_path,raw_path)
                     corruptions=(native[:-1],native+b"\0",bytes([255])+native[1:],
                                  native[:1]+(reference.MAX+1).to_bytes(4,"little")+native[5:])
                     for bad in corruptions:
                         payload_path.write_bytes(bad);call(binary,"--decode",payload_path,raw_path,ok=False)
+                        call(binary,"--accept-production",payload_path,raw_path,ok=False)
                     payload_path.write_bytes(native);raw_path.write_bytes(raw[:-1])
                     call(binary,"--decode",payload_path,raw_path,ok=False)
                     raw_path.write_bytes(raw)
@@ -89,7 +86,7 @@ def main():
                          "ordinary_payload_bytes":len(payload),"native_research_payload_bytes":len(native),
                          "python_best_payload_bytes":min(len(w) for w,_ in options),
                          "native_encode_seconds":elapsed,"python_candidates_decoded":len(options),
-                         "production_dispatch_rejected":True,"malformed_cases_rejected":len(corruptions)+1}
+                         "production_dispatch_verified":True,"malformed_cases_rejected":len(corruptions)+1}
                     report["rows"].append(row);print(json.dumps(row),flush=True)
             if seen!=n or (case in ("singleton","three_keys") and eligible) or digest(archive)!=before:
                 raise RuntimeError("fixture eligibility or source mutation")

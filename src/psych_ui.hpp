@@ -122,6 +122,9 @@ public:
     Vector2 numSize(int digit) const;
     bool ratingAt(int which, float x, float y, float scale, float alpha) const;
     bool numAt(int digit, float x, float y, float scale, float alpha) const;
+    // A comma drawn as the digits are (white, a black outline), for a digit
+    // picture `h` pixels high whose top-left corner is at (x, y).
+    void commaAt(float x, float y, float h, float alpha) const;
     bool countdown(int i, Vector2 c, float alpha) const;  // 0 ready, 1 set, 2 go
     // healthBar.png drawn at `frame` (its own size: healthBarSize(), {0, 0}
     // without it). Psych 0.7's picture is a frame drawn over the colours, 3
@@ -221,6 +224,14 @@ private:
     int locR_ = -1, locG_ = -1, locB_ = -1;
     std::vector<std::pair<std::string, Frame>> atlas_;  // NOTE_assets frames by name
     Texture2D ratings_[4]{}, nums_[10]{}, count_[3]{}, bar_{}, timeBar_{};
+    // The hit popups' pictures in one texture (ratings, digits and
+    // H-Slice+JS's comma, drawn at the digits' height): thousands of popups
+    // on a spam chart are a few draw calls, not one a picture (issue #104).
+    Texture2D popAtlas_{};
+    Rectangle ratingSrc_[4]{}, numSrc_[10]{}, commaSrc_{};
+    Vector2 commaOff_{};   // the comma picture's top left from commaAt's point, at commaRef_
+    float commaRef_ = 0;  // the height it was drawn at
+    void buildPopupAtlas(Image (&ratings)[4], Image (&nums)[10]);  // gives the pictures up
     bool barOnTop_ = true, timeOnTop_ = true;  // Psych 0.7's frames (see barInset())
     Font font_{};
     // raylib sizes a font by its line height (ascent - descent), Flash by its
@@ -258,8 +269,11 @@ int psychFolderScore(const std::string& folder);
 // Whether a mod's folders hold any piece of the interface (a font, the health
 // bar, a note skin, ratings, sounds...).
 bool hasPsychPieces(const std::vector<std::string>& roots);
-// The note skins a copy has (images/noteSkins/NOTE_assets-<name>.png), by name.
-// `modRoots`: every installed mod's folders too (their noteSkins/ count).
+// The note skins a copy has (images/noteSkins/NOTE_assets-<name>.png), by
+// name (as its list.txt names them). `modRoots`: other folders whose
+// noteSkins/ count too (every installed mod's, the game's own).
 std::vector<std::string> psychNoteSkins(const std::string& folder, const std::vector<std::string>& modRoots = {});
+// Skin `skin`'s picture among those ("" when none).
+std::string psychNoteSkinFile(const std::string& folder, const std::vector<std::string>& modRoots, const std::string& skin);
 
 }  // namespace gh

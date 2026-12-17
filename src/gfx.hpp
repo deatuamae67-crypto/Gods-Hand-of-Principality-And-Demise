@@ -33,6 +33,20 @@ void endFrameTarget();
 bool frameTargetActive();
 void beginTexture(const RenderTexture2D& rt);
 void endTexture();
+// Options > Colorblind filter: all a frame shows in the window is drawn into
+// `rt` (the window's size) first - frame targets and textures ended while it
+// is on come back to it, not to the window - and endWindowTarget puts it in
+// the window through `m`, a 3x3 matrix on linear RGB, row by row.
+// colorMatrixReady: false when there is no shader for it (no filter then).
+bool colorMatrixReady();
+void beginWindowTarget(const RenderTexture2D& rt);
+void endWindowTarget(const float m[9]);
+// Back to what is being drawn into (the frame target, else the window's
+// picture) after something outside gfx bound another framebuffer.
+void resumeTarget();
+// What the window shows so far this frame, top row first, as
+// LoadImageFromScreen (the window's size in pixels) - Colorblind filter on too.
+Image loadScreenImage();
 // into = into * (1 - a) + from * a, as if `from` were fully opaque (its
 // translucent drawing left its alpha below 1): motion blur's blend. a = 1
 // copies. Both the same size, outside any frame target.

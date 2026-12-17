@@ -1,4 +1,4 @@
-// God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // The editors' menu (main menu: 7), as Psych Engine's Master Editor Menu: the
@@ -28,12 +28,14 @@
 
 #include "app.hpp"
 #include "basegame.hpp"
+#include "char_files.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
+#include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "json.hpp"
 #include "lua_host.hpp"
@@ -57,8 +59,8 @@ std::string pathStr(const fs::path& p) {
     return std::string(s.begin(), s.end());
 }
 
-const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
-const Color kIvory{242, 244, 255, 255};  // text: a cool white
+const Color kGold{118, 241, 255, 255};  // the accent: PulseForge's cyan, the engine's look (issue #114)
+const Color kIvory{224, 216, 239, 255};  // text: PulseForge's lavender white
 constexpr float kPanelX = 872, kPanelW = gfx::W - kPanelX - 8;
 
 // The keys line at the bottom, as the menus show it.
@@ -243,76 +245,6 @@ std::string fileName(std::string s) {
 
 // ------------------------------------------------------------- characters --
 
-bool loadCharacterDef(const scene::Scene& sc, const std::string& name, psych::CharacterDef& def, std::string& path, std::string& text,
-                      std::string& err) {
-    def = psych::CharacterDef{};
-    text.clear();
-    path = sc.files.find("characters/" + name + ".json");
-    if (path.empty()) path = sc.files.find("data/characters/" + name + ".json");
-    if (!path.empty()) {
-        if (!scene::readFile(path, text)) {
-            err = "could not read " + path;
-            return false;
-        }
-        return psych::parseCharacter(text, def, err);
-    }
-    if (const char* base = basegame::characterJson(name)) {  // older engines' hard-coded characters
-        path.clear();
-        return psych::parseCharacter(base, def, err);
-    }
-    err = "characters/" + name + ".json not found";
-    return false;
-}
-
-std::string imageKeys(const psych::CharacterDef& def) {
-    std::string keys;
-    for (const std::string& im : def.images) keys += (keys.empty() ? "" : ",") + im;
-    return keys;
-}
-
-// The character as the play state builds it (Psych's Character), or nullptr
-// when its image cannot be found.
-scene::CharacterPtr buildCharacter(scene::Scene& sc, const psych::CharacterDef& def, bool isPlayer, std::string& err) {
-    const std::string keys = imageKeys(def);
-    scene::GraphicPtr g = keys.empty() ? nullptr : sc.gfx.atlas(keys);
-    if (!g) {
-        err = "image not found: " + (keys.empty() ? std::string("(none)") : keys);
-        return nullptr;
-    }
-    auto c = std::make_shared<scene::Character>();
-    c->kind = scene::Kind::Character;
-    c->def = def;
-    c->isPlayer = isPlayer;
-    c->setGraphic(g);
-    for (const psych::AnimDef& ad : def.anims) {
-        scene::Anim a;
-        a.name = ad.anim;
-        a.frames = ad.indices.empty() ? psych::framesByPrefix(g->frames, ad.prefix) : psych::framesByIndices(g->frames, ad.prefix, ad.indices);
-        if (a.frames.empty()) continue;
-        a.fps = ad.fps;
-        a.loop = ad.loop;
-        a.hasOffset = true;
-        a.offX = ad.offX;
-        a.offY = ad.offY;
-        c->addAnim(std::move(a));
-    }
-    if (def.scale != 1.0) {
-        c->setGraphicSize(std::floor(c->width * float(def.scale)), 0);
-        c->updateHitbox();
-    }
-    c->flipX = def.flipX != isPlayer;
-    c->antialiasing = def.antialiasing;
-    c->camX = def.camX;
-    c->camY = def.camY;
-    c->posX = def.posX;
-    c->posY = def.posY;
-    c->icon = def.icon;
-    c->barColor = def.barColor;
-    c->singDuration = def.singDuration;
-    if (!def.anims.empty()) c->playAnim(def.anims[0].anim, true);
-    return c;
-}
-
 // The animation names an atlas holds (frame names without their numbers).
 std::vector<std::string> atlasPrefixes(const scene::Graphic& g) {
     std::vector<std::string> out;
@@ -468,12 +400,13 @@ struct Status {
 };
 
 // ======================================================= chart converter ==
-// Issue #22, then #78: each chart of a mod - in any format the game reads:
-// Psych's JSON, God's Hand's .ghc, .ghb and .ghn, the threadripper engine's
-// .thr, the iutk engine's .bin, R-Slice's .raid - written beside it in the
-// format chosen (F). The file read is the newest of the chart's other
-// formats (the one last saved). When a chart is in several formats the game
-// loads God's Hand's own (.ghn, then .ghc, then .ghb): read the fastest.
+// Issue #22, then #78 and #114: each chart of a mod - in any format the game
+// reads: Psych's JSON, the game's .ghx, the threadripper engine's .thr, the
+// iutk engine's .bin, R-Slice's .raid, the game's old .ghc, .ghn and .ghb -
+// written beside it in the format chosen (F): .ghx, JSON or .ghc (issue
+// #122). The file read is the newest of the chart's other formats (the one
+// last saved). When a chart is in several formats the game loads its own
+// .ghx: read the fastest.
 
 class ChartConverterState : public State {
 public:
@@ -483,13 +416,14 @@ public:
     }
     ~ChartConverterState() override {
         stop_ = true;
+        progress_.cancel = true;
         if (worker_.joinable()) worker_.join();
     }
     void update(double) override {
         App& a = app();
         Input& in = a.input;
         if (running_.load()) {
-            if (in.back()) stop_ = true;  // stops after the chart being converted
+            if (in.back()) stop_ = progress_.cancel = true;  // the chart being converted too: nothing written of it
             return;
         }
         if (worker_.joinable()) {  // finished: the song list sees the new files
@@ -526,7 +460,7 @@ public:
         const Target& t = kTargets[target()];
         gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
-        gfx::text(FontId::Ui, "Reads .json, .ghc, .ghb, .ghn, .thr, .bin and .raid: the newest of the chart's files.", 60, 100, 15,
+        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
         std::lock_guard<std::mutex> lk(mtx_);
         if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
@@ -541,7 +475,10 @@ public:
             gfx::text(FontId::Ui, r.from.empty() ? "-" : extOf(r.from) + "  " + megabytes(r.fromBytes), 700, y, 19, fade(kIvory, 0.8f),
                       Align::Right);
             gfx::text(FontId::Ui, r.toBytes ? megabytes(r.toBytes) : "-", 840, y, 19, fade(kIvory, 0.8f), Align::Right);
-            gfx::text(FontId::Ui, r.note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
+            std::string note = r.note;
+            if (note == "converting..." && (progress_.phase.load()!=GhxExportPhase::preparing || progress_.total.load()))
+                note = ghxProgressText(progress_);
+            gfx::text(FontId::Ui, note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
         }
         gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
         gfx::text(FontId::Ui, t.ext, 840, 126, 15, fade(kIvory, 0.5f), Align::Right);
@@ -573,13 +510,15 @@ private:
         const char* what;
     };
     static constexpr Target kTargets[] = {
-        {".ghc", "God's Hand's binary chart: loads fastest."},
-        {".ghb", "God's Hand's bigit chart: the smallest file."},
-        {".ghn", "God's Hand's count chart: notes of any number."},
+#ifdef GH_ENABLE_GHX
+        {".ghx", "Explicit Psych JSON to verified GHX; new destination only."},
+#endif
         {".json", "Psych's JSON: every engine reads it."},
+        {".ghc", "The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122)."},
     };
-    // Every format the game reads a chart from, in the order a tie is read.
-    static constexpr const char* kSources[] = {".ghc", ".ghb", ".ghn", ".json", ".thr", ".bin", ".raid"};
+    // Every format the game reads a chart from, in the order a tie is read
+    // (the game's old .ghc, .ghn and .ghb too).
+    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid", ".ghc", ".ghn", ".ghb"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -620,7 +559,7 @@ private:
                 std::error_code ec;
                 fs::file_time_type newest{};
                 for (const char* s : kSources) {
-                    if (s == to) continue;
+                    if (s == to || (to==".ghx" && std::string_view(s)!=".json")) continue;
                     const fs::path f = toPath(base + s);
                     if (!fs::is_regular_file(f, ec)) continue;
                     const fs::file_time_type at = fs::last_write_time(f, ec);
@@ -629,7 +568,10 @@ private:
                         newest = at;
                     }
                 }
-                if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
+                if(to==".ghx" && fs::exists(toPath(r.to),ec)){
+                    r.from.clear();r.note="GHX destination exists; no overwrite";
+                }else if(r.from.empty() && to==".ghx")r.note="Explicit JSON source required";
+                else if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
                 else r.fromBytes = fileSize(r.from);
                 rows_.push_back(std::move(r));
             }
@@ -641,9 +583,14 @@ private:
         if (running_.load() || which.empty()) return;
         stop_ = false;
         running_ = true;
+        progress_.cancel = false;
         worker_ = std::thread([this, which] {
+            setGhxProgress(&progress_);  // a .ghx past a billion notes: how far it is (issue #124)
             for (size_t i : which) {
                 if (stop_.load()) break;
+                progress_.phase = GhxExportPhase::preparing;
+                progress_.written = 0;
+                progress_.total = 0;
                 std::string from, to;
                 {
                     std::lock_guard<std::mutex> lk(mtx_);
@@ -663,12 +610,14 @@ private:
                     r.note = err;
                     continue;
                 }
+                if (!info.written.empty()) r.to = info.written;  // a .ghc past a billion notes (issue #120)
                 r.toBytes = info.outBytes;
                 r.note = info.outBytes < r.fromBytes
                              ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),
                                           info.seconds)
-                             : TextFormat(i18n::trf("%s notes, %.2f s"), info.notes.grouped().c_str(), info.seconds);
+                             : TextFormat(i18n::trf("%s notes, %.2f s"), fmtCount(info.notes).c_str(), info.seconds);
             }
+            setGhxProgress(nullptr);
             running_ = false;
         });
     }
@@ -679,6 +628,7 @@ private:
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> running_{false}, stop_{false};
+    GhxProgress progress_;
 };
 
 // ========================================================= script editor ==
@@ -1123,7 +1073,7 @@ private:
                                                    "Zoom, where the characters stand and what the camera sees",
                                                    "New events for charts: a description and a Lua script",
                                                    "The mod's Lua and HScript scripts and its shaders",
-                                                   "The mod's charts to binary .ghc files: much smaller, loaded faster"};
+                                                   "The mod's charts to the game's .ghx: much smaller, loaded faster"};
     int sel_ = 0;
 
     // PulseForge's FORGE TOOLS: the editors in its list panel, the chosen

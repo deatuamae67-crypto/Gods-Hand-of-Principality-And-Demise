@@ -111,12 +111,12 @@ struct Chart {
     int keysOf(int side) const { return sideKeys[side & 1] ? sideKeys[side & 1] : keys; }
     double speed = 2.0;        // FNF scroll speed (pixels/ms = 0.45 * speed)
     // Made by AutoChart (issue #36): played with the shame watermark, and
-    // saved only as .ghac, which no other engine reads.
+    // saved only as .ghx, with its mark ("autochart": true).
     bool autoCharted = false;
     // Compressed spam (issues #51 and #36): a note of the file stood for more
     // notes than itself - iutk's counts, .raid's stacks, or the counts of a
-    // .ghn/.ghc/.ghb made before 2.5.0. WR mode does not play such a chart, and
-    // God's Hand's formats and .thr do not take it (they list every note).
+    // .ghn/.ghc/.ghb made before 2.5.0. WR mode does not play such a chart;
+    // .ghx and .thr list every note.
     // The game's own stacking of notes listed apart (one lane within 1 ms)
     // leaves it false.
     bool compressedSpam = false;

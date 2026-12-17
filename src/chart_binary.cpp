@@ -20,8 +20,7 @@
 //       notes listed one by one (issue #51): the same note again, each one a
 //       note of the chart - a stack byte up to 255 of them, the big table any
 //       number. Versions 4 and 5 held count charts' cells (notes worth more
-//       than one: compressed spam) and are read as such; God's Hand writes no
-//       compressed spam into a .ghc.
+//       than one: compressed spam). Keep that provenance on legacy exports.
 //   blocks: u32 bytes, u32 packed, each; then the packed blocks
 //
 // A block holds five columns, their lengths first (u32 each): times (the
@@ -116,7 +115,7 @@ bool unpack(const uint8_t* src, size_t n, std::string& out, size_t rawLen) {
 }
 
 // The columns of notes [0, count).
-std::string encodeBlock(const StreamedNote* n, size_t count) {
+std::string encodeBlock(const StreamedNote* n, size_t count, size_t promoted = SIZE_MAX) {
     std::string t, l, d, s, y;
     t.reserve(count * 2);
     l.reserve(count);
@@ -133,7 +132,7 @@ std::string encodeBlock(const StreamedNote* n, size_t count) {
         prevT = ns;
         putVar(l, zig(std::llround(double(std::isfinite(n[i].length) ? n[i].length : 0.0f) * 1000.0)));
         putVar(d, uint64_t(n[i].noteData()));
-        s += char(n[i].stack);
+        s += i == promoted ? char(0) : char(n[i].stack);
         putVar(y, n[i].type & (StreamedNote::kAltBit | StreamedNote::kTypeMask));
     }
     std::string raw;
@@ -201,13 +200,26 @@ bool isBinaryChart(const std::string& path) {
 }
 
 bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level,
-                      std::string& err) {
+                      std::string& err, bool pastGhx) {
     level = std::clamp(level, 1, 9);
-    if (sn.compressedSpam) {
+    if (sn.compressedSpam && !pastGhx) {
         err = kCompressedSpamRefused;
         return false;
     }
     const size_t n = sn.notes.size();
+    // A v5 count chart needs a real table entry even if each cell fits in
+    // one byte. Older readers identify counted input by the nonempty table.
+    // Move one actual count into it without changing the caller's notes.
+    size_t promoted = n;
+    if (sn.compressedSpam && sn.big.empty()) {
+        const auto it = std::find_if(sn.notes.begin(), sn.notes.end(),
+                                     [](const StreamedNote& note) { return note.stack > 1; });
+        if (it == sn.notes.end()) {
+            err = "count chart has no counted cell";
+            return false;
+        }
+        promoted = size_t(it - sn.notes.begin());
+    }
     const uint32_t blocks = uint32_t((n + kBlockNotes - 1) / kBlockNotes);
     // The blocks, packed on every core.
     std::vector<std::string> packed(blocks);
@@ -219,7 +231,8 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
             jobs.push_back(std::async(std::launch::async, [&, w] {
                 for (uint32_t b = uint32_t(w); b < blocks; b += uint32_t(workers)) {
                     const size_t from = size_t(b) * kBlockNotes, cnt = std::min<size_t>(kBlockNotes, n - from);
-                    const std::string raw = encodeBlock(sn.notes.data() + from, cnt);
+                    const std::string raw = encodeBlock(sn.notes.data() + from, cnt,
+                        promoted >= from && promoted - from < cnt ? promoted - from : SIZE_MAX);
                     rawLens[b] = uint32_t(raw.size());
                     if (!pack(raw, packed[b], level)) return false;
                 }
@@ -234,8 +247,10 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
     }
     std::string head;
     // Version 3 when no note needs the big table, so older versions of the
-    // game read it; else 6 (notes listed one by one past a stack byte).
-    const uint32_t version = sn.big.empty() ? 3u : kVersion;
+    // game read it; else 6 (notes listed one by one past a stack byte) - or
+    // 5 for compressed spam kept past a billion (issue #124: read back as
+    // such, its counts a count chart's cells, not notes listed).
+    const uint32_t version = sn.compressedSpam ? 5u : sn.big.empty() ? 3u : kVersion;
     putU32(head, kMagic);
     putU32(head, version);
     putU64(head, n);
@@ -279,6 +294,10 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
         std::string big, bigPacked;
         uint64_t last = 0;
         uint32_t prev = UINT32_MAX;
+        if (promoted < n) {
+            putVar(big, promoted);
+            Count(sn.notes[promoted].stack).appendVarint(big);
+        }
         for (const auto& [idx, vi] : sn.big) {
             putVar(big, idx - last);
             last = idx;
@@ -290,7 +309,7 @@ bool writeBinaryChart(const std::string& path, const std::string& skeleton, cons
             err = "could not pack the counts";
             return false;
         }
-        putU64(head, sn.big.size());
+        putU64(head, sn.big.size() + (promoted < n ? 1u : 0u));
         putU64(head, big.size());
         putU64(head, bigPacked.size());
         head += bigPacked;

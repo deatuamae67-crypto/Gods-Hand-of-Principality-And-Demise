@@ -232,6 +232,7 @@ std::mutex g_m;
 std::condition_variable g_cv;
 std::thread g_worker;
 bool g_running = false, g_dirty = false;
+bool g_haveLatest = false;  // the game has said what it is doing (nothing is sent before)
 Activity g_latest;
 std::string g_appId;
 std::atomic<bool> g_connected{false};
@@ -255,6 +256,7 @@ void run() {
         held = false;
         if (!g_running) break;
         const Activity a = g_latest;
+        const bool have = g_haveLatest;
         const std::string id = g_appId;
         g_dirty = false;
         lk.unlock();
@@ -279,7 +281,9 @@ void run() {
             helloId = id;
             g_connected = true;
         }
-        if (haveSent && sent == a) continue;
+        // The hello goes at once (the Options say Discord answered), the status
+        // once there is one: an empty one would stay on Discord four seconds.
+        if (!have || (haveSent && sent == a)) continue;
         if (haveSent && now - lastSend < std::chrono::seconds(4)) {
             held = true;  // Discord takes a change every four seconds
             continue;
@@ -316,8 +320,9 @@ void start(const std::string& appId) {
 
 void set(const Activity& a) {
     std::lock_guard<std::mutex> lk(g_m);
-    if (g_latest == a) return;
+    if (g_haveLatest && g_latest == a) return;
     g_latest = a;
+    g_haveLatest = true;
     g_dirty = true;
     g_cv.notify_all();
 }
@@ -329,6 +334,10 @@ void stop() {
         g_cv.notify_all();
     }
     if (g_worker.joinable()) g_worker.join();
+    std::lock_guard<std::mutex> lk(g_m);  // a later start() waits for its own status
+    g_latest = Activity();
+    g_haveLatest = g_dirty = false;
+    g_connected = false;
 }
 
 bool connected() { return g_connected; }
