@@ -122,13 +122,17 @@ int main(){
         // Both parsers must validate strings and duplicate keys as strictly
         // as the full archive reader, including escaped surrogate pairs.
         validate_note_json(R"([1,0,0,"\uD83C\uDFB5"])");
+        validate_note_json(R"([1,0,0,"\\uDC01"])");
+        validate_note_json(R"([1,0,0,"\udbff\udfff"])");
+        validate_json_value(R"({"\ud800\udc00":"\uD7FF\uE000"})");
         validate_note_json("[1,0,0,\"S\xc3\xa3o\"]");
         for(const auto& bad:std::vector<std::string>{
                 R"([1,0,0,"\uD800"])",R"([1,0,0,"\uDC01"])",R"([1,0,0,"\uD800\u0000"])",
+                R"([1,0,0,{"\udc00":1}])",R"([1,0,0,"\uD800\\uDC00"])",
                 R"([1,0,0,{"a":1,"\u0061":2}])","[1,0,0,\"\xc0\x80\"]","[1,0,0,\"\xf4\x90\x80\x80\"]"}){
             bool rejected=false;
             try{validate_note_json(bad);}catch(const std::runtime_error&){rejected=true;}
-            check(rejected,"invalid UTF-8, surrogate or duplicate key accepted");
+            if(!rejected)throw std::runtime_error("invalid JSON note accepted: "+bad);
         }
 #ifdef GH_GHX_PORTABLE_READER
         std::cout<<"Portable GHX record and exact time checks passed\n";
