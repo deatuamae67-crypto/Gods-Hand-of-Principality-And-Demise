@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+#include <stdexcept>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -12,6 +14,8 @@
 
 #include "count.hpp"
 #include "psych.hpp"
+
+namespace json {class Document;struct Value;}
 
 namespace gh {
 
@@ -62,6 +66,18 @@ struct SectionInfo {
     std::string extras;
 };
 
+// Immutable interpreted native section timeline. Implementations may keep
+// their indices on disk and are shared by Chart copies and checkpoints.
+class ChartSectionTimeline {
+public:
+    virtual ~ChartSectionTimeline()=default;
+    virtual uint64_t size() const noexcept=0;
+    virtual SectionInfo section(uint64_t index) const=0;
+    virtual bool crossFade(uint64_t index) const=0;
+    virtual int64_t at(double ms) const=0;
+    virtual TempoPoint tempoAt(double ms) const=0;
+    virtual TempoPoint tempoAtBeat(double beat) const=0;
+};
 struct Chart {
     std::string title;
     std::string difficulty;
@@ -104,10 +120,20 @@ struct Chart {
     // The game's own stacking of notes listed apart (one lane within 1 ms)
     // leaves it false.
     bool compressedSpam = false;
+    bool preserveIndividualNotes = false; // GHX: never merge distinct physical records
     std::vector<Note> notes;   // sorted by time
     std::vector<TempoPoint> tempo;
     std::vector<FocusPoint> focus;
     std::vector<SectionInfo> sections;  // empty for V-Slice charts and built-in songs
+    std::shared_ptr<const ChartSectionTimeline> sectionTimeline;
+    bool timelineFocusMirrored=false;
+    uint64_t sectionCount()const noexcept{return sectionTimeline?sectionTimeline->size():sections.size();}
+    bool hasSections()const noexcept{return sectionCount()!=0;}
+    SectionInfo sectionInfo(uint64_t i)const{
+        if(sectionTimeline)return sectionTimeline->section(i);
+        if(i>=sections.size())throw std::out_of_range("section index");
+        return sections.at(static_cast<size_t>(i));
+    }
     double lengthMs = 0;       // end of the last note
     Count playerNotes, opponentNotes;  // stacked notes included, exact at any size
     Count rawNoteCount;  // notes in the file, before stacked notes were merged
@@ -137,7 +163,7 @@ struct Chart {
     double beatsSinceTempoChange(double ms) const;
     double stepMs(double ms) const { return 15000.0 / bpmAt(ms); }
     int focusAt(double ms) const;  // side the camera should follow
-    int sectionAt(double ms) const;  // index into sections (-1: before the first, or none)
+    int64_t sectionAt(double ms) const;  // index into sections (-1: before the first, or none)
 
     // Sorts notes, removes stacked duplicates, fills tempo beats and stats.
     void finalize(double baseBpm);
@@ -162,6 +188,8 @@ bool readTextFile(const std::string& path, std::string& out);
 // and what it does (mines for "Hurt Note" and the like, alt, GF, Hey!...).
 void applyNoteType(std::string_view type, Note& n, Chart& c);
 
+// Common Psych section timing/flags/extra-field interpretation.
+void appendPsychSectionMetadata(const json::Document&,const json::Value&,Chart&,double& secStart,double& curBpm);
 struct StreamedNotes;
 bool parseChartStreamed(std::string_view skeleton, const StreamedNotes& notes, const std::string& difficulty, Chart& out,
                         std::string& err, bool extraKeys = true);

@@ -53,6 +53,9 @@
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 
 namespace gh {
 
@@ -72,9 +75,17 @@ const Color kSoundColor{150, 150, 175, 255};
 // SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
 // note listed, past a billion too: issue #124) or its old .ghc (each stack
 // one note with its count, issue #122).
+// Keep stable JSON/GHX/GHC indices, including remembered format selection.
 constexpr int kSaveFormats = 3;
 const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
 const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
+int nextSaveFormat(int current){
+    int next=(current+1)%kSaveFormats;
+#ifndef GH_ENABLE_GHX
+    if(next==1)next=2;
+#endif
+    return next;
+}
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
 
@@ -219,6 +230,9 @@ public:
             tempo_ = k.tempo;
             layout_ = k.layout;
             format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
+#ifndef GH_ENABLE_GHX
+            if(format_==1)format_=0;
+#endif
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -244,8 +258,8 @@ public:
         App& a = app();
         Input& in = a.input;
         feedUi();
-        runActions();
-        pollPick();
+        if(!saver_.joinable())runActions();
+        if(!saver_.joinable())pollPick();
         if (loader_.joinable() && !loading_.load()) loader_.join();
         if (saver_.joinable()) {  // a long save: the screen waits for it (ESC stops it)
             if (!saveDone_.load()) {
@@ -272,6 +286,7 @@ public:
         if (a.autoRun.studioSave && !studioSaved_ && !chart_.notes.empty() && !generating_.load() && !dirty_) {
             studioSaved_ = true;
             save();
+            if(saver_.joinable())return;
         }
         if (countShown_) {  // the count's report: it takes the keys until closed
             countKeys();
@@ -300,10 +315,12 @@ public:
         if (in.pressed(KEY_G)) dirty_ = true;
         if (in.enter()) playChart();
         if (in.pressed(KEY_S)) save();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_E)) edit();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
+        if (in.pressed(KEY_O)) format_ = nextSaveFormat(format_);
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -334,6 +351,7 @@ public:
         const bool click = ui_.click;
         const bool saving = saver_.joinable();
         if (countShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
+        if(saving){ui_.rclick=false;ui_.wheel=0;}
         drawTop();
         drawRack();
         drawPlaylist();
@@ -401,7 +419,7 @@ private:
     void runActions() {
         std::vector<std::function<void()>> act;
         act.swap(actions_);
-        for (auto& f : act) f();
+        for (auto& f : act) {if(saver_.joinable())break;f();}
     }
     void later(std::function<void()> f) { actions_.push_back(std::move(f)); }
 
@@ -996,6 +1014,7 @@ private:
     // Beside the song's charts as <song>-sniff-<difficulty>: the song list's
     // "Sniff <difficulty>".
     bool save() {
+        if(saver_.joinable())return false;
         if (generating_.load() || dirty_) {
             status_ = "Wait for the chart to be made.";
             return false;
@@ -1016,6 +1035,47 @@ private:
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
         const std::string path = stem + kSaveExts[format_];
+        // GHX exports are separate copies; do not rename other formats or
+        // overwrite an existing destination, even when export is rejected.
+        if(format_==1){
+#ifdef GH_ENABLE_GHX
+            const std::string destination=stem+"-ghx-export.ghx";
+            if(chart_.autoCharted||chart_.compressedSpam||
+               std::any_of(chart_.notes.begin(),chart_.notes.end(),[](const Note& n){
+                   return n.count32()!=1||(n.flags&kFlagBigCount);
+               })){
+                err="GHX export requires explicit unit notes; grouped/AutoChart data refused";
+            }else if(chart_.notes.size()>1000000){
+                err="Use the streaming GHX converter for more than 1 million notes";
+            }else try{
+                saveProgress_=std::make_unique<GhxProgress>();
+                saveProgress_->total=chart_.notes.size();
+                saveOutcome_={};
+                saveOutcome_.path=saveOutcome_.saved=destination;
+                saveDone_=false;
+                // The worker gets a stable copy. Only the UI thread refreshes
+                // the song list or opens the editor after a successful join.
+                saver_=std::thread([this,snapshot=chart_,destination]{
+                    try{
+                        exportGeneratedGhx(pathOf(destination),snapshot.notes.size(),[&](const fs::path& temporary){
+                            std::string error;
+                            if(!writeSniffJson(textOf(temporary),snapshot,error,[&](uint64_t n){
+                                if(saveProgress_->cancel.load())throw std::runtime_error(kGhxStopped);
+                                saveProgress_->written=n;
+                            }))throw std::runtime_error(error);
+                        },saveProgress_.get(),&saveOutcome_.st);
+                        saveOutcome_.ok=true;
+                    }catch(const std::exception& ex){saveOutcome_.err=ex.what();}
+                    catch(...){saveOutcome_.err="Unexpected GHX export failure";}
+                    saveDone_=true;
+                });
+                return false; // edit() records its pending action while a save runs.
+            }catch(const std::exception& ex){err=ex.what();}
+            return afterSave(false,destination,destination,err,{});
+#else
+            status_="GHX support is disabled in this build";return false;
+#endif
+        }
         // The same chart saved before in the other format (or in one of the
         // game's old ones) would be read first: it is kept as .bak.
         for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
@@ -1023,29 +1083,9 @@ private:
             const fs::path f = pathOf(stem + o);
             if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
         }
-        // A .ghx lists every note, past a billion too (issue #124); only when
-        // the disk cannot hold it, the chart is saved as .ghc (issue #120),
-        // each stack with every note it counts. Listing trillions takes
-        // minutes: a thread writes them, the screen showing how far (ESC stops it).
-        if (format_ == 1 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
-            saveProgress_ = std::make_unique<GhxProgress>();
-            saveDone_ = false;
-            saver_ = std::thread([this, path] {
-                setGhxProgress(saveProgress_.get());
-                SaveOutcome o;
-                o.path = o.saved = path;
-                o.ok = writeChartAsOwn(path, chart_, o.saved, o.err, &o.st);
-                setGhxProgress(nullptr);
-                saveOutcome_ = std::move(o);
-                saveDone_ = true;
-            });
-            return false;  // afterSave() once it is written
-        }
         GhxWriteStats st;
-        std::string saved = path;
-        const bool ok = format_ == 0   ? writeSniffJson(path, chart_, err)
-                        : format_ == 2 ? writeChartAsOwnGhc(path, chart_, err, &st)
-                                       : writeChartAsOwn(path, chart_, saved, err, &st);
+        const std::string saved=path;
+        const bool ok=format_==0?writeSniffJson(path,chart_,err):writeChartAsOwnGhc(path,chart_,err,&st);
         return afterSave(ok, path, saved, err, st);
     }
     // The rest of a save, its file written (or not).
@@ -1201,7 +1241,7 @@ private:
             }
         }
     }
-    // A save past a billion notes being written: how far it is.
+    // The bar follows the current phase of a separate GHX export.
     void drawSaving() {
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.7f));
         const GhxProgress& p = *saveProgress_;
@@ -1211,10 +1251,7 @@ private:
         DrawRectangleRec(bar, Color{48, 44, 60, 255});
         DrawRectangleRec({bar.x, bar.y, float(bar.width * f), bar.height}, kGold);
         DrawRectangleLinesEx(bar, 2, kIvory);
-        const std::string line = TextFormat("%.1f%%", 100.0 * f) + std::string("   ") + fmtCount(Count(p.written.load())) + " / " +
-                                 fmtCount(Count(p.total.load())) + " notes";
-        gfx::text(FontId::Ui, line, gfx::W / 2, gfx::H / 2 + 30, 22, kIvory, Align::Center);
-        if (p.cancel.load()) gfx::text(FontId::Ui, "Stopping...", gfx::W / 2, gfx::H / 2 + 62, 22, kGold, Align::Center);
+        gfx::text(FontId::Ui,ghxProgressText(p),gfx::W/2,gfx::H/2+30,22,kIvory,Align::Center);
     }
 
     void drawCount() {
@@ -1569,7 +1606,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % kSaveFormats; });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = nextSaveFormat(format_); });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;

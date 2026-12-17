@@ -4,6 +4,7 @@
 // The duel: game flow, input, judgement events, classic visuals and the HUD.
 // Psych-mode scene and scripting live in play_psych.cpp.
 #include "state_play.hpp"
+#include "ghx_psych_policy.hpp"
 
 #include "autochart.hpp"
 #include "chart_tools.hpp"
@@ -27,9 +28,7 @@
 #include "common.hpp"
 #include "rlgl.h"
 
-#ifndef GH_VERSION
-#define GH_VERSION "dev"  // set by CMake from project(VERSION)
-#endif
+#include "display_version.hpp"
 
 namespace gh {
 
@@ -188,8 +187,11 @@ void PlayState::enter() {
     const bool autoChart = req_.autoChart;
     useAutoChartModel(a.userDir + "autochart-model.txt", a.settings.autoChartTrained);
     if (req_.preview) mirror = false;
-    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, chart] {
-        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, chart.get());
+    // Opt into paging only for ordinary Freeplay. Editor/replay/story/render keep their old path.
+    const bool pagedGhx = !req_.preview && !req_.story && !req_.render && !a.wantsRender() &&
+                          req_.replayPath.empty() && !autoChart && chartFile.empty() && !chart;
+    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart] {
+        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart.get());
     });
     loadStart_ = a.now;
     loadStartReal_ = nowSec();
@@ -211,7 +213,10 @@ void PlayState::update(double dt) {
                 error_ = prep_.error;
             } else {
                 const double prepMs = (nowSec() - loadStartReal_) * 1000.0, t0 = nowSec();
-                setup();
+                try {setup();}
+                catch(const std::exception& ex) {
+                    phase_=Phase::Error;error_=ex.what();mixer().stop();
+                }
                 // godshand --perf: where the loading time went.
                 if (a.perf)
                     std::printf("[load] chart and audio %.0f ms (in the background), setup %.0f ms (%d pictures in %.0f ms, %d kept from the last song)\n",
@@ -294,12 +299,16 @@ void PlayState::update(double dt) {
     if (req_.preview && previewMs_ - songMs_ > 1500.0) session_.skipTo(previewMs_);
     const double songOff = chart_.songOffsetMs;
     songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
+    // The mixer clock can jitter backwards slightly: the paged simulation is forward-only.
+#ifdef GH_ENABLE_GHX
+    if(paged_) songMs_=std::max(songMs_,pagedClock_);
+#endif
+    if(pagedMode())ghxCheckGraphicalClock(chart_,songMs_);
     if (bgVideo_ && !bgHidden_) bgVideo_->syncTo(std::max(0.0, songMs_ - songOff) / 1000.0);  // not decoded when not shown
     if (rendering_) {
         a.renderSongAt = std::max(0.0, songMs_) / 1000.0;
         a.renderSongLen = std::max(songEndMs(), chart_.lengthMs) / 1000.0;
-        const int at = int(a.renderSongAt), len = int(a.renderSongLen);
-        a.renderLabel = TextFormat("%d:%02d / %d:%02d", at / 60, at % 60, len / 60, len % 60);
+        a.renderLabel=fmtTime(std::max(0.0,songMs_)/1000.0)+" / "+fmtTime(std::max(songEndMs(),chart_.lengthMs)/1000.0);
     }
     if (!req_.preview) handleInput();
     if (phase_ != Phase::Playing) return;
@@ -314,9 +323,17 @@ void PlayState::update(double dt) {
         if (psych_) soundCommand("__music", "stop", 0, 0, 0);
         if (scripts_) scripts_->call("onSongStart");
     }
+#ifdef GH_ENABLE_GHX
+    if(paged_) {if(!pagingCall(songMs_))return;}
+    else
+#endif
     session_.update(songMs_);
     handleNoteEvents();
     processChartEvents();
+#ifdef GH_ENABLE_GHX
+    // Earlier note/event callbacks may have queried the pre-event scroll window.
+    if(paged_){pagedScriptDirty_=true;pagedScriptRefs_.clear();}
+#endif
     adaptNoteGap();
     if (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff) {  // notes per second of each side
         npsWindow_.push_back({now, session_.judged(), session_.opponentHits});
@@ -340,28 +357,28 @@ void PlayState::update(double dt) {
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
     const double beatF = chart_.beatAt(songMs_);
-    const int beat = int(std::floor(beatF));
+    const int64_t beat = clockIndex(beatF);
     if (beat != lastBeat_) {
-        for (int b = std::max(lastBeat_ + 1, beat - 3); b <= beat; ++b) onBeat(b);
+        for (int64_t b = std::max(lastBeat_ + 1, beat - 3); b <= beat; ++b) onBeat(b);
         lastBeat_ = beat;
     }
     // The countdown counts to the music's start (the song's offset away), or
     // the chart's when the music comes after it.
-    if (const int cb = int(std::floor(chart_.beatAt(songMs_ - countdownToMs()))); cb != lastCount_) {
-        for (int b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
+    if (const int64_t cb = clockIndex(chart_.beatAt(songMs_ - countdownToMs())); cb != lastCount_) {
+        for (int64_t b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
             if (b >= -4 && b <= -1) {
-                sfxPlay(Sfx(int(Sfx::Count3) + (b + 4)));
+                sfxPlay(Sfx(int(Sfx::Count3) + int(b + 4)));
                 if (scripts_) scripts_->call("onCountdownTick", {scene::Value(double(b + 4))});
             }
         lastCount_ = cb;
     }
-    const int step = int(std::floor(beatF * 4.0));
+    const int64_t step = clockIndex(beatF * 4.0);
     if (step != lastStep_) {
-        for (int s = std::max(lastStep_ + 1, step - 8); s <= step; ++s) onStep(s);
+        for (int64_t s = std::max(lastStep_ + 1, step - 8); s <= step; ++s) onStep(s);
         lastStep_ = step;
     }
-    if (!chart_.sections.empty()) {  // the chart's own sections (any length)
-        const int sec = chart_.sectionAt(songMs_);
+    if (chart_.hasSections()) {  // the chart's own sections (any length)
+        const int64_t sec = chart_.sectionAt(songMs_);
         if (sec > lastSection_) onSection(sec);
     }
     const bool holdOnce = a.settings.sustainAnim == 1;
@@ -391,7 +408,7 @@ void PlayState::update(double dt) {
         lastFocus_ = focus;
         // Charts with sections move the camera at each section (onSection).
         // (V-Slice charts move it with their FocusCamera events, offsets and eases included.)
-        if (psych_ && chart_.sections.empty() && !scene_->camForced && !vsliceFocus_) psychFocus(focus);
+        if (psych_ && !chart_.hasSections() && !scene_->camForced && !vsliceFocus_) psychFocus(focus);
     }
     if (!psych_) {
         if (fileChar_[0] || fileChar_[1]) fileCharsUpdate(dt);
@@ -433,7 +450,7 @@ void PlayState::update(double dt) {
     // after the last note; without audio, or with notes past its end, just
     // after the last note.
     const double endAt = std::max(songEndMs(), chart_.lengthMs + 800.0 * rate_);
-    if ((songMs_ >= endAt && session_.allResolved()) || songMs_ > endAt + 20000.0) finish();
+    if ((songMs_ >= endAt && session_.allResolved()) || (!pagedMode() && songMs_ > endAt + 20000.0)) finish();
 }
 
 void PlayState::draw() {
@@ -530,6 +547,7 @@ void PlayState::draw() {
 // ------------------------------------------------------------------- setup --
 
 bool PlayState::noMultipliers() const {
+    if(pagedMode())return true;
     // A replay plays as it was recorded: the chart's totals, its Change Note
     // Multiplier events and so its score follow the run's own mode.
     if (replaying_ && playback_.noMultipliers >= 0) return playback_.noMultipliers != 0;
@@ -540,6 +558,12 @@ std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
     std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart", "Options"};
     if (chartHasMultipliers_ && !app().settings.wrMode)
         v.push_back(app().mods.noMultipliers ? "Keep Note Multipliers" : "Remove Note Multipliers");
+#ifdef GH_ENABLE_GHX
+    if(paged_ && !psych_ && chart_.events.empty() && cfg_.practice && songStarted_) {
+        v.push_back("GHX -10 seconds (reset score)");
+        v.push_back("GHX +10 seconds (reset score)");
+    }
+#endif
     v.push_back("Exit to menu");
     return v;
 }
@@ -557,7 +581,8 @@ void PlayState::setup() {
     // JS Engine's CrossFade (issue #74): the sections with crossFade on, and
     // the Cross Fade note types.
     crossFadeSections_.clear();
-    for (size_t i = 0; i < chart_.sections.size(); ++i)
+    // Disk timelines retain the interpreted flag; no dense bitmap needed.
+    if (!chart_.sectionTimeline) for (size_t i = 0; i < chart_.sections.size(); ++i)
         if (chart_.sections[i].extras.find("crossFade") != std::string::npos &&
             edtools::sectionFlag(chart_.sections[i].extras, "crossFade")) {
             crossFadeSections_.resize(chart_.sections.size(), 0);
@@ -625,6 +650,25 @@ void PlayState::setup() {
     // The notes are ready before the scripts run: what onCreate and
     // onCreatePost change on them (noAnimation, noteType, hitCausesMiss...
     // through unspawnNotes) stays when the song starts, as in Psych.
+#ifdef GH_ENABLE_GHX
+    if(prep_.paged) {
+        ghxCheckScriptIdentityRange(chart_,prep_.paged->count());
+        ghxCheckGraphicalClock(chart_,chart_.lengthMs);
+        cfg_.practice=true; // experimental; never submit a record
+        cfg_.ezSpam=false;  // one press per note (except ordinary botplay)
+        const double pxPerMs=0.45*scrollSpeed()/rate_;
+        const double reach=(gfx::H*1.5+noteSize())/(pxPerMs*ghxMinScrollMultiplier(chart_));
+        if(!std::isfinite(reach)||reach<=0||reach>30000)
+            throw std::runtime_error("Paged GHX: unsupported scroll speed (viewport exceeds 30 seconds)");
+        GhxPagingConfig paging;
+        // Prepared source has already passed the explicit admission budget.
+        paging.sourceOptions.maxNotes=std::max(paging.sourceOptions.maxNotes,prep_.paged->count());
+        paging.lookAheadMs=std::max(2000.0,reach+100);
+        paging.retentionMs=std::max(500.0,reach*0.5+100);
+        paged_=std::make_unique<GhxPagedSession>(std::move(prep_.paged),session_,cfg_,paging);
+        notices_.push_back({"GHX experimental","Paged practice; no saved scores. Adapted scripts only.",a.now,1});
+    } else
+#endif
     session_.init(chart_, cfg_);
     sessionFresh_ = true;
     // Script note ids: every note in chart order.
@@ -648,10 +692,15 @@ void PlayState::setup() {
     else
         for (const PcmPtr* t : {&prep_.voiceP, &prep_.voiceO})
             if (*t) audioLenMs_ = std::max(audioLenMs_, double((*t)->frames()) * 1000.0 / Mixer::kRate);
+    if(pagedMode())ghxCheckGraphicalClock(chart_,std::max(chart_.lengthMs,audioLenMs_+chart_.songOffsetMs));
     openBackgroundVideo();
     creating_ = true;  // onCreate / onCreatePost: no note has come yet
-    psych_ = !entry_->builtin && setupPsych();
+    psych_ = !entry_->builtin && (!pagedMode() || ghxNeedsPsych(chart_)) && setupPsych();
+    if(pagedMode() && ghxNeedsPsych(chart_) && !psych_)throw std::runtime_error("Paged GHX: Psych scene unavailable");
     creating_ = false;
+#ifdef GH_ENABLE_GHX
+    if(paged_){pagedScriptDirty_=true;pagedScriptRefs_.clear();}
+#endif
     if (!splashReady_) setupSplashes();  // the built-in songs: Psych's splashes from the Psych copy
     if (!psych_) {
         // After the splashes: they look where the song's scene looks, which
@@ -758,7 +807,16 @@ double PlayState::scrollSpeed() const {
 
 void PlayState::restart() {
     App& a = app();
-    if (!sessionFresh_) session_.init(chart_, cfg_);  // the first time it was made before the scripts
+    if (!sessionFresh_) {
+#ifdef GH_ENABLE_GHX
+        if(paged_) {
+            try {paged_->restart(cfg_);} catch(const std::exception& ex) {
+                phase_=Phase::Error;error_=ex.what();mixer().stop();return;
+            }
+        } else
+#endif
+        session_.init(chart_, cfg_);
+    }
     sessionFresh_ = false;
     popups_.clear();
     fx_.clear();
@@ -781,10 +839,10 @@ void PlayState::restart() {
     record_.events.clear();
     replayIdx_ = 0;
     leadMs_ = 60000.0 / chart_.bpmAt(0) * 5.0;
-    lastBeat_ = int(std::floor(chart_.beatAt(countdownToMs() - leadMs_))) - 1;  // where the clock starts (beginCountdown)
-    lastStep_ = lastBeat_ * 4 + 3;
-    lastCount_ = int(std::floor(chart_.beatAt(-leadMs_))) - 1;
-    lastSection_ = chart_.sections.empty() ? -100000 : 0;  // Psych: sectionHit from section 1 on
+    lastBeat_ = clockIndex(chart_.beatAt(countdownToMs() - leadMs_)) - 1;  // where the clock starts (beginCountdown)
+    lastStep_ = clockIndex(double(lastBeat_)*4.0+3.0);
+    lastCount_ = clockIndex(chart_.beatAt(-leadMs_)) - 1;
+    lastSection_ = !chart_.hasSections() ? -100000 : 0;  // Psych: sectionHit from section 1 on
     lastFocus_ = -1;
     eventIdx_ = 0;
     if (!req_.preview) {
@@ -792,6 +850,9 @@ void PlayState::restart() {
         mixer().fadeTo(1.0f, 0.0f);
     }
     songMs_ = countdownToMs() - leadMs_;
+#ifdef GH_ENABLE_GHX
+    pagedClock_=songMs_;pagedScriptDirty_=true;pagedScriptRefs_.clear();
+#endif
     healthShown_ = 1.0f;
     camFocus_ = {640, 370};
     camZoom_ = hudZoom_ = 1.0f;
@@ -838,9 +899,9 @@ void PlayState::startPreview() {
     songMs_ = previewMs_ = req_.previewFromMs;
     session_.skipTo(req_.previewFromMs);
     const double beatF = chart_.beatAt(std::max(0.0, req_.previewFromMs));
-    lastBeat_ = int(std::floor(beatF)) - 1;
+    lastBeat_ = clockIndex(beatF) - 1;
     lastCount_ = 0;  // no countdown
-    lastStep_ = int(std::floor(beatF * 4.0)) - 1;
+    lastStep_ = clockIndex(beatF * 4.0) - 1;
     phase_ = Phase::Playing;
     if (scripts_) {
         scripts_->setGlobal("startedCountdown", true);
@@ -904,6 +965,7 @@ void PlayState::handleInput() {
         if (e.code <= 0 || e.code >= Input::kMaxCodes || replaying_) continue;
         const int lane = keyLane_[size_t(e.code)];
         if (lane < 0) continue;
+        if(phase_!=Phase::Playing)return;
         const double t = std::min(songMs_, songMs_ - (a.now - e.t) * 1000.0 * rate_);
         if (e.down) {
             if (heldCount_[lane]++ == 0) laneDown(lane, t);
@@ -993,16 +1055,38 @@ float PlayState::confirmGlow(int side, int lane, double* since) const {
     return 0.65f + 0.35f * float(std::max(0.0, 1.0 - t * 6.0));  // a flash at the hit, then steady
 }
 
+#ifdef GH_ENABLE_GHX
+bool PlayState::pagingCall(double eventMs,int lane,int input) {
+    try {
+        pagedClock_=std::max(pagedClock_,songMs_);
+        pagedScriptDirty_=true;pagedScriptRefs_.clear();
+        if(input==1)paged_->pressAt(lane,std::min(eventMs,pagedClock_),pagedClock_);
+        else if(input==2)paged_->releaseAt(lane,std::min(eventMs,pagedClock_),pagedClock_);
+        else paged_->update(pagedClock_);
+        return true;
+    } catch(const std::exception& ex) {
+        phase_=Phase::Error;error_=ex.what();mixer().stop();return false;
+    }
+}
+#endif
 void PlayState::laneDown(int lane, double t) {
+#ifdef GH_ENABLE_GHX
+    if(paged_) {if(!pagingCall(t,lane,1))return;}
+    else
+#endif
     session_.press(lane, t);
-    if (!replaying_ && !cfg_.botplay) record_.events.push_back({t, uint16_t(lane), true});
+    if (!pagedMode() && !replaying_ && !cfg_.botplay) record_.events.push_back({t, uint16_t(lane), true});
     if (scripts_) scripts_->call("onKeyPress", {scene::Value(double(lane))});
 }
 
 void PlayState::laneUp(int lane, double t) {
+#ifdef GH_ENABLE_GHX
+    if(paged_) {if(!pagingCall(t,lane,2))return;}
+    else
+#endif
     session_.release(lane, t);
     if (lane >= 0 && lane < kMaxKeys) confirmHeld_[lane] = false;  // Psych: back to static on release
-    if (!replaying_ && !cfg_.botplay) record_.events.push_back({t, uint16_t(lane), false});
+    if (!pagedMode() && !replaying_ && !cfg_.botplay) record_.events.push_back({t, uint16_t(lane), false});
     if (scripts_) scripts_->call("onKeyRelease", {scene::Value(double(lane))});
 }
 
@@ -1133,8 +1217,18 @@ void PlayState::splash(int side, int lane) {
 void PlayState::handleNoteEvents() {
     App& a = app();
     const double now = a.now;
-    std::vector<GameEvent> evs;
-    evs.swap(session_.events);
+    // Keep an independent batch during callbacks, but recycle ordinary
+    // frame capacity instead of allocating and freeing it every frame.
+    auto& evs=noteEventScratch_;
+    evs.clear();evs.swap(session_.events);
+    // Only the native paged path, without Psych callbacks: scripts can
+    // change audio state between individual events, so keep their old path.
+    const bool batchHits=pagedMode()&&!psych_;
+    std::array<Mixer::HitRequest,Mixer::kHitBatch> hitRequests;
+    size_t hitCount=0;
+    auto flushHits=[&]{
+        if(hitCount){mixer().hitAtBatch(hitRequests.data(),hitCount);hitCount=0;}
+    };
     for (const GameEvent& ev : evs) {
         const int dir = singDir(chart_.keysOf(ev.type == GameEvent::OpponentHit ? 0 : 1), ev.lane);
         if (ev.type == GameEvent::PlayerHit || ev.type == GameEvent::OpponentHit) zoomingOn_ = true;
@@ -1157,9 +1251,13 @@ void PlayState::handleNoteEvents() {
                 }
                 // Every note its own hitsound, on its sample of the song
                 // (the moment of the press; the note's own time for bots).
-                if (a.settings.hitsoundVol > 0 && !req_.preview)
-                    mixer().hitAt((ev.time - chart_.songOffsetMs + ev.errMs * rate_) / 1000.0, 0, a.settings.hitsoundVol,
-                                  double(ev.stack));
+                if (a.settings.hitsoundVol > 0 && !req_.preview){
+                    const double time=(ev.time-chart_.songOffsetMs+ev.errMs*rate_)/1000.0;
+                    if(batchHits){
+                        hitRequests[hitCount++]={time,0,a.settings.hitsoundVol,double(ev.stack)};
+                        if(hitCount==hitRequests.size())flushHits();
+                    }else mixer().hitAt(time,0,a.settings.hitsoundVol,double(ev.stack));
+                }
                 if (psych_) psychNoteHit(ev, false);
                 scoreDirty_ = true;
                 scoreDirtyMiss_ = false;
@@ -1204,7 +1302,12 @@ void PlayState::handleNoteEvents() {
             default: break;
         }
     }
+    flushHits();
     if (psych_ && !evs.empty()) updateStatGlobals();
+    evs.clear();
+    // Do not retain enormous one-off bursts in both buffers.
+    if(evs.capacity()>65536)std::vector<GameEvent>().swap(evs);
+    if(session_.events.empty()&&session_.events.capacity()<evs.capacity())evs.swap(session_.events);
     // Psych's updateScore: scoreTxt's text, once a frame however many notes were judged.
     if (psych_ && scoreDirty_) {
         updateScoreText(scoreDirtyMiss_);
@@ -1221,7 +1324,7 @@ void PlayState::processChartEvents() {
     }
 }
 
-void PlayState::onBeat(int b) {
+void PlayState::onBeat(int64_t b) {
     App& a = app();
     left_.beat(a.now);
     right_.beat(a.now);
@@ -1229,7 +1332,7 @@ void PlayState::onBeat(int b) {
     stage_.onBeat(b);
     beatPulse_ = 1.0f;
     if (b >= 0) vis_.beat();
-    if (chart_.sections.empty()) syncScriptBpm();
+    if (!chart_.hasSections()) syncScriptBpm();
     if (psych_) {
         psychBeat(b);
         return;
@@ -1241,13 +1344,13 @@ void PlayState::onBeat(int b) {
     }
 }
 
-void PlayState::onStep(int s) {
+void PlayState::onStep(int64_t s) {
     if (!scripts_) return;
     scripts_->setGlobal("curStep", double(s));
     scripts_->setGlobal("curDecStep", chart_.beatAt(songMs_) * 4.0);
     scripts_->call("onStepHit", {scene::Value(double(s))});
     if (scripts_->kadeMode) scripts_->call("stepHit", {scene::Value(double(s))});
-    if (chart_.sections.empty() && s >= 0 && s % 16 == 0) onSection(s / 16);
+    if (!chart_.hasSections() && s >= 0 && s % 16 == 0) onSection(s / 16);
 }
 
 // Psych's sectionHit: a change of tempo reaches the scripts' curBpm, crochet
@@ -1264,11 +1367,15 @@ void PlayState::syncScriptBpm() {
     scripts_->setGlobal("stepCrochet", 15000.0 / bpm);
 }
 
-void PlayState::onSection(int s) {
+void PlayState::onSection(int64_t s) {
     if (s == lastSection_) return;
     lastSection_ = s;
-    const SectionInfo* info =
-        s >= 0 && s < int(chart_.sections.size()) ? &chart_.sections[size_t(s)] : nullptr;
+    SectionInfo value;
+    const SectionInfo* info=nullptr;
+    if(s>=0&&uint64_t(s)<chart_.sectionCount()){
+        if(chart_.sectionTimeline){value=chart_.sectionInfo(uint64_t(s));info=&value;}
+        else info=&chart_.sections[size_t(s)];
+    }
     // Psych sectionHit: the camera goes to the section's singer unless a
     // script or "Camera Follow Pos" holds it.
     if (psych_ && info && !scene_->camForced) moveCameraSection(s);
@@ -1369,11 +1476,44 @@ void PlayState::resume() {
         for (int code : lk[size_t(l)]) down |= a.input.isDown(code);
         if (!down) {
             heldCount_[l] = 0;
+#ifdef GH_ENABLE_GHX
+            if(paged_) {if(!pagingCall(songMs_,l,2))return;}
+            else
+#endif
             session_.release(l, songMs_);
         }
     }
     if (scripts_) scripts_->call("onResume");
 }
+
+#ifdef GH_ENABLE_GHX
+void PlayState::seekPagedPractice(double deltaMs) {
+    if(!paged_||psych_||!chart_.events.empty()||!cfg_.practice||!songStarted_||phase_!=Phase::Paused)return;
+    App& a=app();
+    const double offset=chart_.songOffsetMs-a.settings.offsetMs*rate_;
+    const double end=std::max(offset,std::min(chart_.lengthMs,songEndMs()));
+    const double target=std::clamp(songMs_+deltaMs,offset,end);
+    if(!std::isfinite(target))return;
+    try {
+        stopPauseMusic();freePauseShot();mixer().stop();
+        // Reset classic presentation and input state, then position the verified
+        // source. This is a new practice attempt, not restoration of old score.
+        restart();
+        if(phase_==Phase::Error)return;
+        paged_->seekPractice(target,cfg_);
+        songMs_=pagedClock_=target;
+        pagedScriptRefs_.clear();pagedScriptDirty_=true;
+        lastBeat_=clockIndex(chart_.beatAt(target))-1;
+        lastStep_=clockIndex(chart_.beatAt(target)*4)-1;
+        lastCount_=clockIndex(chart_.beatAt(target-countdownToMs()));
+        lastSection_=chart_.sectionAt(target)-1;lastFocus_=-1;
+        songStarted_=countdownStarted_=true;songStartAt_=a.now;
+        mixer().play((target-offset)/1000.0);
+        phase_=Phase::Playing;
+        notices_.push_back({"GHX practice","Score reset; skipped "+std::to_string(paged_->skippedNotes())+" earlier records.",a.now,1});
+    }catch(const std::exception& e){phase_=Phase::Error;error_=e.what();mixer().stop();}
+}
+#endif
 
 void PlayState::updatePause() {
     App& a = app();
@@ -1395,6 +1535,10 @@ void PlayState::updatePause() {
         if (it == "Resume") resume();
         else if (it == "Restart") restartSong();
         else if (it == "Options") openOptions();
+#ifdef GH_ENABLE_GHX
+        else if (it == "GHX -10 seconds (reset score)") seekPagedPractice(-10000);
+        else if (it == "GHX +10 seconds (reset score)") seekPagedPractice(10000);
+#endif
         else if (it == "Remove Note Multipliers" || it == "Keep Note Multipliers") {
             // The song again from the start, with the multipliers off (or back on).
             a.mods.noMultipliers = !a.mods.noMultipliers;
@@ -1526,6 +1670,7 @@ void PlayState::exitToMenu() {
 }
 
 void PlayState::openChartEditor() {
+    if(pagedMode()) {notices_.push_back({"GHX experimental","Editor unavailable during paged gameplay.",app().now,1});return;}
     if (req_.preview) return;  // the editor's preview never leaves or stops
     App& a = app();
     stopRendering();
@@ -1550,6 +1695,7 @@ void PlayState::openOptions() {
 
 void PlayState::finish() {
     if (req_.preview) return;  // the editor's preview never leaves or stops
+    if(pagedMode()&&!session_.allResolved())return;
     if (finished_) return;
     App& a = app();
     if (scripts_ && !endRequested_) {
@@ -1593,13 +1739,13 @@ void PlayState::finish() {
     // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
     // not the song's: no score and no replay under the song's difficulty.
     const bool ownChart = !req_.chartFile.empty() || req_.chart;
-    const bool saveable = !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
+    const bool saveable = !pagedMode() && !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : ""),
                                                 req_.diff), e);
     }
-    if (!replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
+    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;
@@ -1634,6 +1780,12 @@ void PlayState::finish() {
             a.scores.submit(Scores::key("week:ascension", req_.diff), w);
         }
     }
+#ifdef GH_ENABLE_GHX
+    if(paged_ && a.autoRun.enabled)
+        std::printf("[ghx-paged] complete=%d loaded=%llu resident_chart=%zu peak_active=%zu score=%s misses=%s\n",
+                    int(paged_->allResolved()),static_cast<unsigned long long>(paged_->loadedNotes()),
+                    chart_.notes.size(),paged_->peakActiveNotes(),session_.score.str().c_str(),session_.misses.str().c_str());
+#endif
     if (a.autoRun.enabled)
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
                     r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),
@@ -1896,8 +2048,26 @@ void PlayState::drawLanes() {
                         return it == noteVis_.end() ? nullptr : &it->second;
                     };
                     const float offY = (gfx::H + size) * 0.5f;
-                    for (auto it = lo; (pass == -1 || !holdsUnder) && it != hi; ++it) {
-                        const LaneNote& n = *it;
+                    auto nextTrailCandidate = [&](size_t index) {
+#ifdef GH_ENABLE_GHX
+                        // With per-note visual modifiers, retain the original
+                        // search. Otherwise use a deliberately conservative
+                        // time bound (twice the actual offscreen margin).
+                        if (pagedMode() && !anyVis && pxPerMs > 0 && std::isfinite(pxPerMs) &&
+                            std::isfinite(offY) && offY > 0) {
+                            const double from = songMs_ - 2.0 * double(offY) / double(pxPerMs);
+                            // The old exact pixel test below remains authoritative.
+                            // Clamp to hi: the index can skip past the viewport.
+                            return std::min(size_t(hi-v.begin()),
+                                session_.nextOverlapCandidate(side,lane,index,from));
+                        }
+#endif
+                        return index;
+                    };
+                    for (size_t i = nextTrailCandidate(size_t(lo-v.begin()));
+                         (pass == -1 || !holdsUnder) && i < size_t(hi-v.begin());
+                         i = nextTrailCandidate(i+1)) {
+                        const LaneNote& n = v[i];
                         if (n.len <= 0) continue;
                         if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
                         const NoteVis* nv = visOf(n);
@@ -2426,7 +2596,7 @@ const char* const kIconObjects[2] = {"iconP2", "iconP1"};
 // option says (Psych's own is New Psych). 0 is iconP2 (the left icon), 1
 // iconP1. What JS Engine's frame update undoes right away is left out (Plank
 // Engine's offsets, Strident Crisis's scale tweens, VS Steve's squash).
-void PlayState::bopIcons(int beat) {
+void PlayState::bopIcons(int64_t beat) {
     const int type = app().settings.iconBounce;
     if (type == kBounceNone) return;
     for (int i = 0; i < 2; ++i)
@@ -3292,7 +3462,16 @@ void PlayState::updateVisualizer(double dt) {
     const auto at = [&](double ms) {
         return std::lower_bound(chart_.notes.begin(), chart_.notes.end(), ms, [](const Note& n, double t) { return n.time < t; });
     };
-    st.nps = float(std::distance(at(songMs_ - 500), at(songMs_ + 500)));
+    if(pagedMode()) {
+        size_t count=0;
+        for(int side=0;side<2;++side)for(int lane=0;lane<session_.keys();++lane) {
+            const auto& v=session_.lane(side,lane);
+            auto first=std::lower_bound(v.begin(),v.end(),songMs_-500,[](const LaneNote& n,double t){return n.t<t;});
+            auto last=std::lower_bound(first,v.end(),songMs_+500,[](const LaneNote& n,double t){return n.t<t;});
+            count+=size_t(last-first);
+        }
+        st.nps=float(count);
+    } else st.nps = float(std::distance(at(songMs_ - 500), at(songMs_ + 500)));
     st.health = float(session_.health);
     st.playing = phase_ == Phase::Playing && a.mixer.playing() && !a.mixer.paused();
     // The bars show what is heard: the newest mixed sound is still ahead, in the device's buffer.
@@ -3340,7 +3519,7 @@ void PlayState::drawWatermark() {
     if (!s.watermark || s.hideHud || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
     // As the issue asked: "Gods Hand engine v.(version) (platform) edition", under
     // the engine's new name (issue #114).
-    static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_VERSION " ") + platform::kName + " Edition";
+    static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_DISPLAY_VERSION " ") + platform::kName + " Edition";
     const std::string text = s.wrMode ? plain + "  |  WR mode" : plain;
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);
@@ -3383,9 +3562,9 @@ void PlayState::drawDebugOverlay() {
     rows.push_back({"CHART", chart_.title + " - " + chart_.difficulty + TextFormat("  |  %dK  |  speed %.2f  |  BPM %.1f", chart_.keys,
                                                                                     scrollSpeed(), chart_.bpmAt(std::max(0.0, songMs_)))});
     rows.push_back({"", "notes P " + chart_.playerNotes.shown() + "  O " + chart_.opponentNotes.shown() + "  (in the file " +
-                            chart_.rawNoteCount.shown() + ")  sections " + num(double(chart_.sections.size()))});
-    rows.push_back({"CLOCK", TextFormat("%.3f s / %.1f s  |  beat %.2f  |  step %d  |  section %d  |  rate %.2fx", songMs_ / 1000.0,
-                                        chart_.lengthMs / 1000.0, chart_.beatAt(songMs_), lastStep_, lastSection_, rate_)});
+                            chart_.rawNoteCount.shown() + ")  sections " + num(double(chart_.sectionCount()))});
+    rows.push_back({"CLOCK", TextFormat("%.3f s / %.1f s  |  beat %.2f  |  step %lld  |  section %lld  |  rate %.2fx", songMs_ / 1000.0,
+                                        chart_.lengthMs / 1000.0, chart_.beatAt(songMs_), static_cast<long long>(lastStep_), static_cast<long long>(lastSection_), rate_)});
     auto track = [](const char* name, const PcmPtr& p) -> std::string {
         if (!p) return "";
         if (!p->stream) return std::string(name) + TextFormat(" whole %.0f MB", double(p->data.size()) * 2 / 1048576.0);

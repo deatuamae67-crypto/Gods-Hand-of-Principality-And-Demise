@@ -1,0 +1,338 @@
+name: GHX integration and desktop packages
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'third_party/ghx/**'
+      - 'tests/**'
+      - 'tools/ghx_pages_main.cpp'
+      - 'tools/ghx_edit_main.cpp'
+      - 'tools/ghx_paged_play_main.cpp'
+      - 'tools/ghx_scale_generate_main.cpp'
+      - 'tools/ghx_graphical_main.cpp'
+      - 'CMakeLists.txt'
+      - '.github/workflows/ghx-integration.yml'
+  workflow_dispatch:
+    inputs:
+      apple:
+        description: "Also run macOS and iOS jobs (optional while Apple runners are unreliable)."
+        type: boolean
+        default: false
+        required: false
+permissions:
+  contents: read
+jobs:
+  headless-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev
+      - run: cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/ghx --target ghx-scale-generate ghx_codec_test ghx_integration_test ghx_editor_test ghx-edit ghx_page_test ghx-pages ghx-paged-play ghx_paged_gameplay_test gh_tests --parallel 2
+      - run: python3 tests/ghx_fixtures.py build/ghx/fixtures
+      - run: build/ghx/ghx_integration_test build/ghx/fixtures/plain.ghx build/ghx/fixtures/indexed.ghx build/ghx/fixtures/corrupt.ghx build/ghx/fixtures/unsupported.ghx
+      - run: build/ghx/ghx_page_test build/ghx/fixtures/indexed.ghx
+      - run: build/ghx/ghx_codec_test
+      - run: build/ghx/ghx_editor_test build/ghx/fixtures
+      - run: build/ghx/ghx-pages build/ghx/fixtures/rev3.ghx 0 1000 --page-records 1 --index-mib 1
+      - run: build/ghx/ghx-edit build/ghx/fixtures/edited.ghx list 0 1000
+      - run: |
+          printf 'delete 0 0\nappend 1 [300,2,0]\nappend 1 [300,2,0]\nreplace new 0 [301,2,0]\ndelete new 1\n' > build/ghx/ops.txt
+          build/ghx/ghx-edit build/ghx/fixtures/indexed.ghx apply build/ghx/ops.txt build/ghx/cli-edited.ghx --profile absolute --workers 2 --block-size 64
+          build/ghx/ghx-edit build/ghx/cli-edited.ghx list 0 1000 > build/ghx/cli-edited.txt
+          test "$(wc -l < build/ghx/cli-edited.txt)" -eq 5
+      - run: python3 tests/ghx_paged_gameplay_fixtures.py build/ghx/fixtures
+      - run: build/ghx/ghx_paged_gameplay_test build/ghx/fixtures
+      - run: build/ghx/ghx-paged-play build/ghx/fixtures/gameplay.ghx --max-active 4096 --page-records 127
+      - run: build/ghx/ghx-paged-play build/ghx/fixtures/indexed.ghx --seek-ms 201 --page-records 1
+      - run: python3 tests/ghx_section_gameplay_compare.py --bin build/ghx/ghx-paged-play --fixtures build/ghx/fixtures
+      - name: Compare queued and streamed dense sustain events
+        run: python3 tests/ghx_event_benchmark.py --bin build/ghx/ghx-paged-play --out build/event-scale --notes 100000
+      - name: Paged query benchmark (100000 explicit records)
+        run: |
+          build/ghx/ghx-pages build/ghx/fixtures/large.ghx 1000 1001 --page-records 511 > build/ghx/pages.json
+          cat build/ghx/pages.json
+          python3 -c "import json; d=json.load(open('build/ghx/pages.json')); assert d['matched']==d['verified_notes']==100000 and d['peak_page_records']<=511 and d['peak_page_raw_bytes']<=8*1024**2"
+      - name: Disk section timeline smoke (10000 sections)
+        run: python3 tests/ghx_section_scale.py --bin build/ghx --out build/section-smoke --sections 10000
+      - name: Native explicit record generator smoke
+        run: build/ghx/ghx-scale-generate build/ghx/native-scale-smoke.ghx 100000
+      - name: End-to-end scale smoke (100000 explicit records)
+        run: python3 tests/ghx_scale_benchmark.py --bin build/ghx --out build/scale --notes 100000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ghx-scale-smoke
+          path: |
+            build/scale/**/report.json
+            build/event-scale/report.json
+            build/section-smoke/report.json
+      - run: ctest --test-dir build/ghx --output-on-failure
+
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GHX dependencies (static MSVC)
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install zlib:x64-windows-static bzip2:x64-windows-static liblzma:x64-windows-static openssl:x64-windows-static rapidjson:x64-windows-static brotli:x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure full GHX game
+        shell: pwsh
+        run: |
+          cmake -S . -B build/ghx -A x64 -DGH_ENABLE_GHX=ON -DGH_BUILD_TESTS=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - run: cmake --build build/ghx --config Release --target ghx_codec_test ghx_integration_test ghx_editor_test ghx-edit ghx_page_test ghx-pages ghx-paged-play ghx_paged_gameplay_test ghx-graphical-play godshand --parallel 2
+      - run: python tests/ghx_fixtures.py build/ghx/fixtures
+      - run: build/ghx/Release/ghx_integration_test.exe build/ghx/fixtures/plain.ghx build/ghx/fixtures/indexed.ghx build/ghx/fixtures/corrupt.ghx build/ghx/fixtures/unsupported.ghx
+      - run: build/ghx/Release/ghx_page_test.exe build/ghx/fixtures/indexed.ghx
+      - run: build/ghx/Release/ghx_codec_test.exe
+      - run: build/ghx/Release/ghx_editor_test.exe build/ghx/fixtures
+      - run: build/ghx/Release/ghx-edit.exe build/ghx/fixtures/edited.ghx list 0 1000
+      - run: python tests/ghx_paged_gameplay_fixtures.py build/ghx/fixtures
+      - run: build/ghx/Release/ghx_paged_gameplay_test.exe build/ghx/fixtures
+      - run: build/ghx/Release/ghx-paged-play.exe build/ghx/fixtures/gameplay.ghx --max-active 4096 --page-records 127
+      - run: build/ghx/Release/ghx-paged-play.exe build/ghx/fixtures/indexed.ghx --seek-ms 201 --page-records 1
+      - run: python tests/ghx_section_gameplay_compare.py --bin build/ghx/Release/ghx-paged-play.exe --fixtures build/ghx/fixtures
+      - run: build/ghx/Release/ghx-pages.exe build/ghx/fixtures/large.ghx 1000 1001 --page-records 511
+      - name: Verify installed windows-x64 tools and package the game
+        run: python tests/ghx_package.py windows-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodsHand-2.8.0-GHX-windows-x64
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+
+  graphical-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev libasound2-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev xvfb xauth
+      - run: cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/ghx --target ghx-graphical-play godshand ghx-edit ghx-pages ghx-paged-play gh_tests --parallel 2
+      - run: ctest --test-dir build/ghx --output-on-failure
+      - run: python3 tests/ghx_fixtures.py build/ghx/fixtures
+      - run: |
+          xvfb-run -a build/ghx/ghx-graphical-play build/ghx/fixtures/indexed.ghx --smoke > build/ghx/graphical.log
+          cat build/ghx/graphical.log
+          python3 -c "import json; d=json.loads(next(line for line in open('build/ghx/graphical.log') if line.startswith('{\"complete\":'))); assert d['complete'] and d['loaded_notes']==5 and d['score']=='1400' and d['visible_submissions']>0"
+
+      - name: Freeplay through normal library, mixer and PlayState
+        run: |
+          mkdir -p build/ghx/fixtures/mods
+          ln -s "$PWD/assets" build/ghx/fixtures/assets
+          touch build/ghx/fixtures/portable.txt
+          printf 'pcm.!default { type null }\nctl.!default { type hw card 0 }\n' > build/ghx/asound.conf
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --autoplay custom:songs/ghx-fixture Normal --quit-after 18 > build/ghx/freeplay.log 2>&1
+          cat build/ghx/freeplay.log
+          grep -F '[ghx-paged] complete=1 loaded=5 resident_chart=0 peak_active=5 score=1400 misses=0' build/ghx/freeplay.log
+
+      - name: Revision 7 through normal library and PlayState
+        run: |
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --autoplay custom:songs/ghx-sections Normal --automation-wall-clock --quit-after 18 > build/ghx/section-play.log 2>&1
+          cat build/ghx/section-play.log
+          grep -F '[ghx-paged] complete=1 loaded=5 resident_chart=0 peak_active=5 score=1400 misses=0' build/ghx/section-play.log
+      - name: Revision 7 with disk timeline through normal library
+        run: |
+          GHX_DISK_SECTIONS=1 ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --autoplay custom:songs/ghx-sections Normal --automation-wall-clock --quit-after 18 > build/ghx/disk-section-play.log 2>&1
+          cat build/ghx/disk-section-play.log
+          grep -F '[ghx-paged] complete=1 loaded=5 resident_chart=0 peak_active=5 score=1400 misses=0' build/ghx/disk-section-play.log
+      - name: Native chart editor opens GHX without resident import and exports copy
+        run: |
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --editor-export build/ghx/editor-copy.ghx --quit-after 18 > build/ghx/editor.log 2>&1 || { cat build/ghx/editor.log; exit 1; }
+          cat build/ghx/editor.log
+          grep -F '[ghx-editor] ready original=5 first_page=5' build/ghx/editor.log
+          grep -F '[ghx-editor] Saved 5 records:' build/ghx/editor.log
+          build/ghx/ghx-edit build/ghx/editor-copy.ghx list 0 1000 > build/ghx/editor-copy.txt
+          test "$(wc -l < build/ghx/editor-copy.txt)" -eq 5
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --editor-export build/ghx/editor-copy.json --quit-after 18 > build/ghx/editor-json.log 2>&1 || { cat build/ghx/editor-json.log; exit 1; }
+          cat build/ghx/editor-json.log
+          grep -F '[ghx-editor] Saved 5 records:' build/ghx/editor-json.log
+          build/ghx/ghx-edit build/ghx/editor-copy.json import-json build/ghx/editor-roundtrip.ghx
+          build/ghx/ghx-edit build/ghx/editor-roundtrip.ghx list 0 1000 > build/ghx/editor-roundtrip.txt
+          test "$(wc -l < build/ghx/editor-roundtrip.txt)" -eq 5
+
+      - name: Ordinary editor writes a verified GHX and refuses a second export to the same file
+        run: |
+          folder=build/ghx/fixtures/songs/unit-source
+          mkdir -p "$folder"
+          cp build/ghx/fixtures/songs/ghx-fixture/Inst.wav "$folder/Inst.wav"
+          printf '%s' '{"song":{"song":"Unit Source","bpm":120,"speed":1,"notes":[{"mustHitSection":true,"lengthInSteps":16,"sectionNotes":[[100,0,0],[200,1,0],[300,2,0]]}]}}' > "$folder/unit-source.json"
+          export ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf"
+          for attempt in 1 2; do
+            xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/unit-source Normal --editor-export build/ghx/unit-copy.ghx --quit-after 18 > "build/ghx/unit-$attempt.log" 2>&1 || { cat "build/ghx/unit-$attempt.log"; exit 1; }
+            cat "build/ghx/unit-$attempt.log"
+            if [ "$attempt" = 1 ]; then
+              grep -F '[editor] Exported 3 individual records' build/ghx/unit-1.log
+              build/ghx/ghx-edit build/ghx/unit-copy.ghx list 0 1000 > build/ghx/unit.txt
+              test "$(wc -l < build/ghx/unit.txt)" -eq 3
+              sha256sum build/ghx/unit-copy.ghx > build/ghx/unit.sha256
+            else
+              grep -F 'GHX destination already exists' build/ghx/unit-2.log
+              sha256sum -c build/ghx/unit.sha256
+            fi
+          done
+
+      - name: GHX timeline displays individual records
+        run: |
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --press 2:tab,3:q,4:e,5:p,6:g,7:g,8:space --quit-after 10 > build/ghx/timeline.log 2>&1
+          cat build/ghx/timeline.log
+          grep -F '[ghx-editor] timeline=1 rows=5 page=5' build/ghx/timeline.log
+          grep -F '[ghx-editor] zoom=500' build/ghx/timeline.log
+          grep -F '[ghx-editor] zoom=1000' build/ghx/timeline.log
+          grep -F '[ghx-editor] piano=1 marks=5 page=5' build/ghx/timeline.log
+          grep -F '[ghx-editor] events=0' build/ghx/timeline.log
+          grep -F '[ghx-editor] audio ready' build/ghx/timeline.log
+          grep -F '[ghx-editor] audio playback started' build/ghx/timeline.log
+      - name: Disk section timeline Psych scripts and section callbacks
+        run: |
+          GHX_DISK_SECTIONS=1 ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --autoplay custom:songs/ghx-disk-psych Normal --automation-wall-clock --quit-after 18 > build/ghx/disk-psych.log 2>&1
+          cat build/ghx/disk-psych.log
+          grep -F 'GHX_LUA_ADMITTED' build/ghx/disk-psych.log
+          grep -F 'GHX_LUA_WINDOW_OK' build/ghx/disk-psych.log
+          grep -F 'GHX_LUA_SPEED_EVENT' build/ghx/disk-psych.log
+          grep -F 'GHX_LUA_EXTERNAL_EVENT' build/ghx/disk-psych.log
+          grep -F 'GHX_DISK_SECTION_ONE' build/ghx/disk-psych.log
+          grep -F 'GHX_DISK_SECTION_TWO' build/ghx/disk-psych.log
+          grep -F '[ghx-paged] complete=1 loaded=5' build/ghx/disk-psych.log
+      - name: Paged Psych opt-in script and native/external events
+        run: |
+          ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --autoplay custom:songs/ghx-psych Normal --automation-wall-clock --quit-after 18 > build/ghx/psych.log 2>&1
+          cat build/ghx/psych.log
+          grep -F '[automation] using steady-clock mixer fallback' build/ghx/psych.log
+          grep -F 'GHX_LUA_ADMITTED' build/ghx/psych.log
+          grep -F 'GHX_LUA_UPDATE_ENTER:' build/ghx/psych.log
+          grep -F 'GHX_LUA_WINDOW_OK' build/ghx/psych.log
+          grep -F 'GHX_LUA_SPEED_EVENT' build/ghx/psych.log
+          grep -F 'GHX_LUA_EXTERNAL_EVENT' build/ghx/psych.log
+          grep -F '[ghx-paged] complete=1 loaded=5 resident_chart=0 peak_active=5 score=1400 misses=0' build/ghx/psych.log
+
+      - name: Verify installed linux-x64 tools and package the game
+        run: python3 tests/ghx_package.py linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodsHand-2.8.0-GHX-linux-x64
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve graphical diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghx-graphical-diagnostics
+          path: build/ghx/*.log
+          if-no-files-found: warn
+
+  native-desktop-portability:
+    name: GHX enabled - ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      # Apple runners are opt-in during the temporary CI infrastructure issue.
+      matrix:
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.apple) && '[{"os":"ubuntu-24.04-arm","family":"linux"},{"os":"windows-11-arm","family":"windows"},{"os":"macos-15","family":"macos"},{"os":"macos-15-intel","family":"macos"}]' || '[{"os":"ubuntu-24.04-arm","family":"linux"},{"os":"windows-11-arm","family":"windows"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux ARM64 dependencies
+        if: matrix.family == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev libasound2-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev
+      - name: Configure Linux ARM64
+        if: matrix.family == 'linux'
+        run: cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Install macOS dependencies
+        if: matrix.family == 'macos'
+        timeout-minutes: 15
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+        run: |
+          set -euo pipefail
+          missing=()
+          for formula in cmake ninja zlib bzip2 xz openssl@3 rapidjson brotli; do
+            case "$formula" in
+              cmake|ninja)
+                if command -v "$formula" >/dev/null 2>&1; then
+                  "$formula" --version
+                  continue
+                fi ;;
+            esac
+            if brew list --versions "$formula" >/dev/null 2>&1; then
+              brew list --versions "$formula"
+            else
+              missing+=("$formula")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Installing missing formula: %s\n' "${missing[@]}"
+            brew install "${missing[@]}"
+          fi
+          cmake --version
+          ninja --version
+      - name: Configure native macOS
+        if: matrix.family == 'macos'
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_QUIET=OFF "-DCMAKE_PREFIX_PATH=$(brew --prefix zlib);$(brew --prefix bzip2);$(brew --prefix xz);$(brew --prefix openssl@3);$(brew --prefix rapidjson);$(brew --prefix brotli)"
+      - name: Install Windows ARM64 dependencies
+        if: matrix.family == 'windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install zlib:arm64-windows-static bzip2:arm64-windows-static liblzma:arm64-windows-static openssl:arm64-windows-static rapidjson:arm64-windows-static brotli:arm64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure Windows ARM64
+        if: matrix.family == 'windows'
+        shell: pwsh
+        run: cmake -S . -B build/ghx -A ARM64 -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=arm64-windows-static
+      - name: Compile GHX-enabled game and native tests
+        run: cmake --build build/ghx --config Release --target godshand ghx_codec_test ghx_integration_test ghx_editor_test ghx_paged_gameplay_test ghx-edit ghx-pages ghx-paged-play ghx-graphical-play --parallel 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/ghx_fixtures.py build/ghx/fixtures
+      - run: python tests/ghx_paged_gameplay_fixtures.py build/ghx/fixtures
+      - name: Native Linux and macOS conformance
+        if: matrix.family != 'windows'
+        run: |
+          build/ghx/ghx_codec_test
+          build/ghx/ghx_integration_test build/ghx/fixtures/plain.ghx build/ghx/fixtures/indexed.ghx build/ghx/fixtures/corrupt.ghx build/ghx/fixtures/unsupported.ghx
+          build/ghx/ghx_editor_test build/ghx/fixtures
+          build/ghx/ghx_paged_gameplay_test build/ghx/fixtures
+      - name: Native Windows ARM64 conformance
+        if: matrix.family == 'windows'
+        shell: pwsh
+        run: |
+          & build/ghx/Release/ghx_codec_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build/ghx/Release/ghx_integration_test.exe build/ghx/fixtures/plain.ghx build/ghx/fixtures/indexed.ghx build/ghx/fixtures/corrupt.ghx build/ghx/fixtures/unsupported.ghx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build/ghx/Release/ghx_editor_test.exe build/ghx/fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build/ghx/Release/ghx_paged_gameplay_test.exe build/ghx/fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify installed linux-arm64 tools and package the game
+        if: matrix.family == 'linux'
+        run: python3 tests/ghx_package.py linux-arm64
+      - uses: actions/upload-artifact@v4
+        if: matrix.family == 'linux'
+        with:
+          name: GodsHand-2.8.0-GHX-linux-arm64
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Verify installed windows-arm64 tools and package the game
+        if: matrix.family == 'windows'
+        run: python tests/ghx_package.py windows-arm64
+      - uses: actions/upload-artifact@v4
+        if: matrix.family == 'windows'
+        with:
+          name: GodsHand-2.8.0-GHX-windows-arm64
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0

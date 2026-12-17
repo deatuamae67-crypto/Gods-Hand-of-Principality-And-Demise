@@ -21,6 +21,7 @@
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_physical.hpp"
 #include "json.hpp"
 #include "json_merge.hpp"
 #include "keys.hpp"
@@ -191,7 +192,13 @@ struct V4Stream {
     }
 };
 
-bool readFnc1V4(InFile& f, Chart& out, std::string& err) {
+void emitFnc1(PhysicalGhx& sink, int32_t time, int lane) {
+    if (sink.seen) sink.out << ',';
+    sink.note();
+    sink.out << '[' << time << ',' << lane << ",0]";
+}
+
+bool readFnc1V4(InFile& f, Chart& out, std::string& err, PhysicalGhx* sink = nullptr) {
     // The header's varints: read from the start of the file's rest.
     const uint64_t rest = f.size() - 5;
     std::vector<unsigned char> data(size_t(std::min<uint64_t>(rest, 128)));
@@ -214,6 +221,11 @@ bool readFnc1V4(InFile& f, Chart& out, std::string& err) {
         err = "iutk chart: cell and group counts do not agree";
         return false;
     }
+    if (sink) {
+        if (declared != cells) { err = "FNC1 v4 has counted cells"; return false; }
+        sink->begin(cells);
+    }
+    if (lenD + lenM + lenC > SIZE_MAX) { err = "FNC1 body exceeds address space"; return false; }
     std::vector<unsigned char> body(size_t(lenD + lenM + lenC));
     if (!f.seek(bodyStart) || !f.read(body.data(), body.size())) { err = "iutk chart: cut short"; return false; }
     V4Stream d, m, c;
@@ -222,7 +234,7 @@ bool readFnc1V4(InFile& f, Chart& out, std::string& err) {
     m.end = c.p = c.begin = m.p + lenM;
     c.end = c.p + lenC;
     m.rawBytes = true;
-    out.notes.reserve(size_t(cells));
+    if (!sink) out.notes.reserve(size_t(cells));
     uint64_t time = first, sum = 0, made = 0;
     for (uint64_t g = 0; g < groups; ++g) {
         if (g > 0) {
@@ -238,7 +250,10 @@ bool readFnc1V4(InFile& f, Chart& out, std::string& err) {
             const uint64_t k = c.item();
             if (c.bad || k == UINT64_MAX || sum + (k + 1) < sum) { err = "iutk chart: its notes add up past 64 bits"; return false; }
             sum += k + 1;
-            addCell(out, pos, lane, Count(k + 1));
+            if (sink) {
+                if (k) { err = "FNC1 v4 requires one note per cell"; return false; }
+                emitFnc1(*sink, pos, lane);
+            } else addCell(out, pos, lane, Count(k + 1));
             ++made;
         }
     }
@@ -251,6 +266,51 @@ bool readFnc1V4(InFile& f, Chart& out, std::string& err) {
     out.rawNoteCount = Count(sum);
     return true;
 }
+
+#ifdef GH_ENABLE_GHX
+// Read parallel columns in small windows. No resident chart, sorting, or
+// coalescing of equal time/lane pairs. V4 reuses the CRC-checked stream parser.
+bool stageFnc1Notes(const std::string& path, PhysicalGhx& sink, std::string& err) {
+    InFile f(path);
+    unsigned char head[5];
+    if (!f.ok() || !f.read(head, 5) || std::memcmp(head,"FNC1",4) || head[4] < 2 || head[4] > 4) {
+        err = "invalid FNC1 header"; return false;
+    }
+    sink.out << R"({"song":{"song":"","bpm":120,"keyCount":4,"notes":[{"mustHitSection":false,"sectionNotes":[)";
+    if (head[4] == 4) {
+        Chart unused;
+        if (!readFnc1V4(f, unused, err, &sink)) return false;
+    } else {
+        const bool counts = head[4] == 3;
+        const uint64_t header = counts ? 17 : 9;
+        unsigned char h[12];
+        if (!f.read(h, size_t(header-5))) { err = "short FNC1 header"; return false; }
+        const uint64_t cells = le32(h);
+        if (header + cells * (counts ? 13 : 5) != f.size() || (counts && le64(h+4) != cells)) {
+            err = "FNC1 extent or individual note count mismatch"; return false;
+        }
+        sink.begin(cells);
+        constexpr size_t batch = 8192;
+        std::vector<unsigned char> times(4*batch), lanes(batch), values(counts ? 8*batch : 0);
+        for (uint64_t first = 0; first < cells; first += batch) {
+            const size_t n = size_t(std::min<uint64_t>(batch, cells-first));
+            if (!f.seek(header+first*4) || !f.read(times.data(),4*n) ||
+                !f.seek(header+4*cells+first) || !f.read(lanes.data(),n) ||
+                (counts && (!f.seek(header+5*cells+first*8) || !f.read(values.data(),8*n)))) {
+                err = "short FNC1 column"; return false;
+            }
+            for (size_t i = 0; i < n; ++i) {
+                if (lanes[i] >= kIutkLanes || (counts && le64(values.data()+8*i) != 1)) {
+                    err = "FNC1 requires a valid lane and one note per cell"; return false;
+                }
+                emitFnc1(sink, int32_t(le32(times.data()+4*i)), lanes[i]);
+            }
+        }
+    }
+    sink.out << "]}]}}";
+    return true;
+}
+#endif
 
 bool loadFnc1(const std::string& path, Chart& out, std::string& err) {
     InFile f(path);
@@ -1701,7 +1761,7 @@ std::string countText(const Count& c) {
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
-    std::string written = out;  // a .ghx asked for past a billion notes is a .ghc (issue #120)
+    std::string written = out;  // strict GHX never falls back to another format
     auto done = [&](const Count& notes, std::string detail) {
         if (info) {
             info->notes = notes;
@@ -1717,8 +1777,8 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return false;
     }
     const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt);
-    if (isAutoChartFile(in) && !toGhx) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+    if (isAutoChartFile(in) || isResidentGhxAutoChart(in)) {
+        err = "AutoChart provenance must be preserved. Keep the original chart.";
         return false;
     }
     std::string flpFile;
@@ -1736,6 +1796,28 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         shiftChart(c, offsetMs);
         return true;
     };
+    // Never round-trip explicit JSON/GHX through the grouped, floating-point
+    // gameplay representation to apply implicit export transformations.
+    if(toGhx && edit && (endsWithI(in,".json") || isGhxChart(in))){
+        err="GHX export requires an explicit source without title/time transformation";return false;
+    }
+#ifdef GH_ENABLE_GHX
+    if (toGhx && !fromFlp) {
+        const auto kind = countChartKind(in);
+        if (kind == CountChartKind::Fnc1 || kind == CountChartKind::Thr) {
+            if (edit) { err = "physical GHX import requires the unmodified source"; return false; }
+            GhxWriteStats st;
+            const auto importer = kind == CountChartKind::Thr ? stageThrNotes : stageFnc1Notes;
+            if (!writePhysicalGhx(in, out, importer, err, &st)) return false;
+            return done(st.total, "(verified physical GHX records)");
+        }
+    }
+#endif
+    if(toGhx && !fromFlp && !edit && endsWithI(in,".json")){
+        GhxWriteStats st;
+        if(!writeExplicitJsonGhx(in,out,err,&st))return false;
+        return done(st.total,"(verified explicit GHX)");
+    }
     if (toGhx || toGhc) {  // the game's own: .ghx (issue #114), or .ghc for any number of notes (issue #120)
         std::string skeleton;
         StreamedNotes sn;
@@ -1751,7 +1833,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             // .ghac), a .thr or an FL Studio project (a pattern, or
             // song.flp#playlist): read, then its notes as the game's.
             Chart c;
-            if (!load(c) || !chartAsStreamed(c, skeleton, sn, err, true)) return false;
+            if (!load(c)) return false;
+            if(toGhx && (c.autoCharted || c.compressedSpam || std::any_of(c.notes.begin(),c.notes.end(),[](const Note& n){return n.count32()!=1||(n.flags&kFlagBigCount);}))) {
+                err="strict GHX requires individual unit records; grouped or generated counts refused";return false;
+            }
+            if(!chartAsStreamed(c, skeleton, sn, err, true))return false;
         }
         GhxWriteStats st;
         if (toGhc) {  // asked for: each stack one note counting all of its notes
@@ -1759,22 +1845,16 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             if (!writeBinaryChart(out, skeleton, sn, 3, err, st.total > Count(kGhxMaxNotes))) return false;
             return done(st.total, "(.ghc)");
         }
-        // Every note listed, past a billion too (issue #124); only what the
-        // disk cannot hold listed (or 2^64 notes and more) is the .ghc beside
-        // it, and the detail says so.
+        // Other admitted inputs must contain only unit records. Their
+        // engine-projected numeric values are not a byte-exact import.
+        // Never expand counts, silently reduce them, or substitute GHC.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
-        if (st.asGhc)
-            return done(st.total, "(it counts " + countText(st.total) + " notes" + (st.whyGhc.empty() ? std::string() : ": " + st.whyGhc) +
-                                      " - saved as .ghc, every note counted)");
-        return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
-                                  (st.listed ? ", every note listed (revision 3)" : std::string()) +
-                                  (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
-                                  ")");
+        return done(st.total, "(verified unit GHX records)");
     }
     Chart c;
     if (!load(c)) return false;
     if (c.autoCharted) {
-        err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx";
+        err = "AutoChart provenance must be preserved. Keep the original chart.";
         return false;
     }
     if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)

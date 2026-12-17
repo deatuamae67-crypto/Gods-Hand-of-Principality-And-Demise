@@ -461,7 +461,8 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     return true;
 }
 
-bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
+bool writeSniffJson(const std::string& path, const Chart& c, std::string& err,
+                    const std::function<void(uint64_t)>& progress) {
     const Count listed = c.playerNotes + c.opponentNotes;
     if (listed > Count(uint64_t(1) << 31)) {
         err = listed.shown() + " notes: more than a JSON is written with (save it as .ghx, which lists any number of them)";
@@ -482,7 +483,8 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
         }
     }
     if (secs.empty()) secs.push_back({0, 4, c.tempo.empty() ? 120.0 : c.tempo.front().bpm, true, false, false});
-    FILE* f = openWrite(path);
+    const auto close=[](FILE* file){std::fclose(file);};
+    std::unique_ptr<FILE,decltype(close)> f(openWrite(path),close);
     if (!f) {
         err = "cannot write " + path;
         return false;
@@ -492,7 +494,7 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
     bool ok = true;
     auto flush = [&](bool force) {
         if (o.size() < (size_t(1) << 20) && !force) return;
-        ok = ok && std::fwrite(o.data(), 1, o.size(), f) == o.size();
+        ok = ok && std::fwrite(o.data(), 1, o.size(), f.get()) == o.size();
         o.clear();
     };
     const double bpm0 = secs.front().bpm;
@@ -504,8 +506,10 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
     auto at = [&](double ms) {
         return std::lower_bound(c.notes.begin(), c.notes.end(), ms, [](const Note& n, double t) { return n.time < t; });
     };
+    uint64_t written=0;
     double prevBpm = bpm0;
     for (size_t i = 0; i < secs.size(); ++i) {
+        if(progress && !(i&1023))progress(written);
         const Sec& s = secs[i];
         const bool change = std::fabs(s.bpm - prevBpm) > 1e-9;
         prevBpm = s.bpm;
@@ -528,6 +532,7 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
                 o += first ? one : ", " + one;
                 first = false;
                 flush(false);
+                if(progress && !(++written&1023))progress(written);
             }
         }
         o += "]}";
@@ -535,7 +540,8 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err) {
     }
     o += "\n  ]\n}}\n";
     flush(true);
-    if (std::fclose(f) != 0) ok = false;
+    if (std::fclose(f.release()) != 0) ok = false;
+    if(progress)progress(written);
     if (!ok) err = "cannot write " + path;
     return ok;
 }

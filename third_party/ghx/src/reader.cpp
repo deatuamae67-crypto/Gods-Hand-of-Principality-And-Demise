@@ -7,6 +7,11 @@
 #include <deque>
 #include <future>
 #include "limits.hpp"
+#include "worker_pool.hpp"
+#ifndef GH_GHX_PORTABLE_READER
+#include <rapidjson/reader.h>
+#include <rapidjson/memorystream.h>
+#endif
 #include <openssl/sha.h>
 #include <array>
 #include <charconv>
@@ -26,8 +31,8 @@ U le(V data,std::size_t offset,unsigned n) {
     U x=0; for(unsigned i=0;i<n;++i) x|=U(static_cast<unsigned char>(data[offset+i]))<<(8*i);
     return x;
 }
-std::string read(std::ifstream& f,std::size_t n) {
-    check(n<=static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()) && n<=std::string().max_size(),"read exceeds process range");
+std::string read(std::ifstream& f,U bytes) {
+    const auto n=limits::checked_read_size(bytes);
     std::string result(n,'\0');
     check(bool(f.read(result.data(),static_cast<std::streamsize>(n))),"truncated file");
     return result;
@@ -54,15 +59,65 @@ struct Node {
         auto it=object.find(key); check(it!=object.end(),"missing JSON key"); return it->second;
     }
 };
-// Pulseforge Rewrite: the only JSON parser here (RapidJSON is not used).
-// Numbers stay as their exact tokens; strings are decoded and checked as
-// strict UTF-8, as RapidJSON's kParseValidateEncodingFlag did.
+#ifndef GH_GHX_PORTABLE_READER
+struct Handler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,Handler> {
+    struct Frame { Node node; std::string key; bool has_key=false; };
+    std::vector<Frame> stack;
+    Node root;
+    bool got_root=false;
+    std::size_t nodes=0,max_nodes=4000000;
+    bool put(Node node) {
+        if(nodes>=max_nodes || ++nodes>max_nodes) return false;
+        if(stack.empty()) {
+            if(got_root) return false;
+            root=std::move(node); got_root=true; return true;
+        }
+        auto& f=stack.back();
+        if(f.node.type==Node::Array) { f.node.array.push_back(std::move(node)); return true; }
+        if(!f.has_key) return false;
+        f.has_key=false;
+        return f.node.object.emplace(std::move(f.key),std::move(node)).second;
+    }
+    bool Null() { return put(Node{}); }
+    bool Bool(bool value) { Node n; n.type=Node::Boolean; n.text=value?"true":"false"; return put(std::move(n)); }
+    bool String(const char* s,rapidjson::SizeType n,bool) {
+        Node v; v.type=Node::String; v.text.assign(s,n); return put(std::move(v));
+    }
+    bool RawNumber(const char* s,rapidjson::SizeType n,bool) {
+        Node v; v.type=Node::Number; v.text.assign(s,n); return put(std::move(v));
+    }
+    bool Int(int) { return false; }
+    bool Uint(unsigned) { return false; }
+    bool Int64(std::int64_t) { return false; }
+    bool Uint64(std::uint64_t) { return false; }
+    bool Double(double) { return false; }
+    bool start(Node::Type type) {
+        if(stack.size()>=128) return false;
+        Frame f; f.node.type=type; stack.push_back(std::move(f)); return true;
+    }
+    bool StartObject() { return start(Node::Object); }
+    bool StartArray() { return start(Node::Array); }
+    bool Key(const char* s,rapidjson::SizeType n,bool) {
+        if(stack.empty() || stack.back().has_key || stack.back().node.type!=Node::Object) return false;
+        auto& f=stack.back(); f.key.assign(s,n); f.has_key=true;
+        return f.node.object.find(f.key)==f.node.object.end();
+    }
+    bool end(Node::Type type) {
+        if(stack.empty() || stack.back().node.type!=type || stack.back().has_key) return false;
+        Node v=std::move(stack.back().node); stack.pop_back(); return put(std::move(v));
+    }
+    bool EndObject(rapidjson::SizeType) { return end(Node::Object); }
+    bool EndArray(rapidjson::SizeType) { return end(Node::Array); }
+};
+#endif
 class LexicalParser {
     V data;std::size_t pos=0,nodes=0,budget;
     char peek() const {return pos<data.size()?data[pos]:'\0';}
     static bool digit(char ch){return ch>='0' && ch<='9';}
     void space(){while(peek()==' ' || peek()=='\t' || peek()=='\r' || peek()=='\n')++pos;}
     void expect(char ch){space();check(peek()==ch,"invalid JSON punctuation");++pos;}
+#ifdef GH_GHX_PORTABLE_READER
+    // Upstream 2.8.0 strict UTF-8 and surrogate handling for builds without RapidJSON.
     unsigned hex4(){
         check(data.size()-pos>=4,"truncated JSON escape");
         unsigned v=0;
@@ -129,6 +184,25 @@ class LexicalParser {
             out.append(data.substr(pos,n+1));pos+=n+1;
         }
     }
+#else
+    std::string string(){
+        space();auto start=pos;expect('"');
+        while(true){
+            check(pos<data.size(),"unterminated JSON string");
+            auto ch=static_cast<unsigned char>(data[pos++]);
+            check(ch>=32,"invalid JSON string control");
+            if(ch=='"')break;
+            if(ch=='\\'){check(pos<data.size(),"truncated JSON escape");++pos;}
+        }
+        auto token=data.substr(start,pos-start);
+        rapidjson::MemoryStream stream(token.data(),token.size());
+        rapidjson::Reader reader;Handler h;h.max_nodes=1;
+        check(bool(reader.Parse<rapidjson::kParseValidateEncodingFlag>(stream,h)) &&
+              stream.Tell()==token.size() && h.got_root && h.root.type==Node::String,
+              "invalid JSON string encoding");
+        return std::move(h.root.text);
+    }
+#endif
     void literal(V token){
         check(data.substr(pos,token.size())==token,"invalid JSON literal");pos+=token.size();
     }
@@ -165,7 +239,6 @@ class LexicalParser {
     }
 public:
     LexicalParser(V input,std::size_t limit):data(input),budget(limit){}
-    std::vector<EditOperation> edits();
     Node parse(){auto root=value(0);space();check(pos==data.size(),"trailing JSON bytes");return root;}
     std::string member(const char* name){
         expect('{');space();
@@ -178,9 +251,39 @@ public:
         throw std::runtime_error("missing root member");
     }
 };
-Node parse(V data,std::size_t node_budget=4000000) {
+// Some RapidJSON builds accept a low UTF-16 surrogate on its own.
+// Check pairs before decoding. A quoted backslash consumes its partner,
+// so the literal text "\\uDC00" remains valid JSON. The parser checks
+// the four hex digits and all other JSON syntax.
+void check_json_text(V data) {
     check(data.find('\0')==V::npos,"embedded NUL in JSON");
+    auto surrogate=[&](std::size_t p) {
+        if(data.size()-p<6 || data[p]!='\\' || data[p+1]!='u' ||
+           (data[p+2]!='D' && data[p+2]!='d'))return 0;
+        const char c=data[p+3];
+        if(c=='8'||c=='9'||c=='A'||c=='a'||c=='B'||c=='b')return 1;
+        return ((c>='C' && c<='F') || (c>='c' && c<='f'))?2:0;
+    };
+    for(std::size_t p=0;(p=data.find('\\',p))!=V::npos;){
+        const int kind=surrogate(p);
+        if(!kind){p+=2;continue;}
+        check(kind==1 && surrogate(p+6)==2,"invalid JSON surrogate pair");
+        p+=12;
+    }
+}
+Node parse(V data,std::size_t node_budget=4000000) {
+    check_json_text(data);
+#ifdef GH_GHX_PORTABLE_READER
     return LexicalParser(data,node_budget).parse();
+#else
+    rapidjson::MemoryStream stream(data.data(),data.size());
+    rapidjson::Reader reader; Handler h;h.max_nodes=node_budget;
+    constexpr unsigned flags=rapidjson::kParseNumbersAsStringsFlag |
+        rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag;
+    check(bool(reader.Parse<flags>(stream,h)) && stream.Tell()==data.size() &&
+          h.got_root && h.stack.empty(),"invalid or unsupported JSON");
+    return std::move(h.root);
+#endif
 }
 U unsigned_number(const Node& n) {
     check(n.type==Node::Number && !n.text.empty() && n.text.front()!='-', "expected unsigned integer");
@@ -188,151 +291,83 @@ U unsigned_number(const Node& n) {
     check(r.ec==std::errc{} && r.ptr==n.text.data()+n.text.size(),"integer exceeds native uint64 range");
     return x;
 }
-std::vector<EditOperation> LexicalParser::edits(){
-    expect('{');check(string()=="operations","invalid edit plan key");expect(':');expect('[');
-    std::vector<EditOperation> result;std::size_t encoded=0;
-    space();
-    while(peek()!=']'){
-        check(result.size()<100000,"too many edit operations");
-        expect('{');space();Node op;op.type=Node::Object;std::string note;
-        while(peek()!='}'){
-            auto key=string();expect(':');space();auto start=pos;
-            auto member=value(3);
-            if(key=="note"){
-                // Preserve spelling and key order, removing only JSON whitespace outside strings.
-                bool quoted=false,escaped=false;
-                for(char ch:data.substr(start,pos-start)){
-                    if(quoted){note.push_back(ch);if(escaped)escaped=false;
-                        else if(ch=='\\')escaped=true;else if(ch=='"')quoted=false;}
-                    else if(ch=='"'){quoted=true;note.push_back(ch);}
-                    else if(ch!=' ' && ch!='\t' && ch!='\r' && ch!='\n')note.push_back(ch);
-                }
-            }
-            check(op.object.emplace(std::move(key),std::move(member)).second,"duplicate edit key");
-            space();if(peek()=='}')break;expect(',');space();
-            check(peek()!='}',"trailing edit comma");
-        }
-        expect('}');auto& kind=op.at("op");check(kind.type==Node::String,"invalid edit operation");
-        EditOperation item{};item.index=unsigned_number(op.at("index"));
-        if(kind.text=="delete"){
-            check(op.object.size()==2,"invalid delete operation");item.kind=EditOperation::Kind::erase;
-        }else{
-            check(kind.text=="insert" || kind.text=="replace","unknown edit operation");
-            check(op.object.size()==4 && op.at("note").type==Node::Array,"invalid edit operation fields");
-            item.kind=kind.text=="insert"?EditOperation::Kind::insert:EditOperation::Kind::replace;
-            auto section=unsigned_number(op.at("section"));
-            check(section<=0xffffffffULL && !note.empty() && note.size()<=max_note,"invalid edit record");
-            check(note.size()+8<=max_block-encoded,"encoded edits exceed 8 MiB");
-            encoded+=note.size()+8;item.section=static_cast<std::uint32_t>(section);item.note=std::move(note);
-        }
-        result.push_back(std::move(item));space();if(peek()==']')break;
-        expect(',');space();check(peek()!=']',"trailing edit comma");
+#ifdef GH_GHX_PORTABLE_READER
+struct NoteScratch {};
+bool simple_note(V,NoteScratch&){return false;} // lexical validation after the shared numeric fast path
+#else
+using NoteScratch=rapidjson::Reader;
+// Fast SAX path for ordinary arrays of three numeric fields and one
+// optional scalar type. All other shapes go through the full existing DOM
+// validator, retaining nested-object duplicate-key and depth checks.
+struct SimpleNoteHandler : rapidjson::BaseReaderHandler<rapidjson::UTF8<>,SimpleNoteHandler> {
+    bool started=false,ended=false;
+    unsigned fields=0;
+    bool StartArray(){if(started)return false;started=true;return true;}
+    bool EndArray(rapidjson::SizeType n){
+        if(!started||ended||n!=fields||fields<3||fields>4)return false;
+        ended=true;return true;
     }
-    expect(']');expect('}');space();check(pos==data.size(),"trailing edit data");return result;
-}
-// Pulseforge Rewrite: a plain note - an array of numbers, strings and
-// literals, as nearly every note is - checked where it lies, building nothing.
-// It accepts only what parse() and note_shape's checks accept; anything else
-// (an array or object inside, or a note they refuse) is left to them, so the
-// same notes are refused, with their own errors.
-bool plain_string(V d,std::size_t& p){
-    const std::size_t n=d.size();
-    ++p;  // the opening quote
-    auto hex4=[&](unsigned& v){
-        if(n-p<4)return false;
-        v=0;
-        for(int i=0;i<4;++i){
-            const char ch=d[p++];v<<=4;
-            if(ch>='0' && ch<='9')v|=unsigned(ch-'0');
-            else if(ch>='a' && ch<='f')v|=unsigned(ch-'a'+10);
-            else if(ch>='A' && ch<='F')v|=unsigned(ch-'A'+10);
-            else return false;
-        }
-        return true;
-    };
-    while(true){
-        if(p>=n)return false;
-        const auto ch=static_cast<unsigned char>(d[p]);
-        if(ch=='"'){++p;return true;}
-        if(ch<32)return false;
-        if(ch=='\\'){
-            ++p;if(p>=n)return false;
-            switch(d[p++]){
-            case '"':case '\\':case '/':case 'b':case 'f':case 'n':case 'r':case 't':break;
-            case 'u':{
-                unsigned cp=0;
-                if(!hex4(cp))return false;
-                if(cp>=0xD800 && cp<=0xDBFF){
-                    if(n-p<2 || d[p]!='\\' || d[p+1]!='u')return false;
-                    p+=2;unsigned low=0;
-                    if(!hex4(low) || low<0xDC00 || low>0xDFFF)return false;
-                }else if(cp>=0xDC00 && cp<=0xDFFF)return false;
-                break;
-            }
-            default:return false;
-            }
-            continue;
-        }
-        if(ch<0x80){++p;continue;}
-        unsigned k=0,lo=0x80,hi=0xBF;
-        if(ch>=0xC2 && ch<=0xDF)k=1;
-        else if(ch>=0xE0 && ch<=0xEF){k=2;if(ch==0xE0)lo=0xA0;if(ch==0xED)hi=0x9F;}
-        else if(ch>=0xF0 && ch<=0xF4){k=3;if(ch==0xF0)lo=0x90;if(ch==0xF4)hi=0x8F;}
-        else return false;
-        if(n-p<=k)return false;
-        for(unsigned i=1;i<=k;++i){
-            const auto c=static_cast<unsigned char>(d[p+i]);
-            if(c<(i==1?lo:0x80) || c>(i==1?hi:0xBF))return false;
-        }
-        p+=k+1;
+    bool StartObject(){return false;}
+    bool EndObject(rapidjson::SizeType){return false;}
+    bool Key(const char*,rapidjson::SizeType,bool){return false;}
+    bool RawNumber(const char* s,rapidjson::SizeType n,bool){
+        if(!started||ended||fields>=4)return false;
+        if(fields==1&&V(s,n).find_first_of(".eE")!=V::npos)return false;
+        ++fields;return true;
     }
+    bool scalar(){if(!started||ended||fields!=3)return false;++fields;return true;}
+    bool String(const char*,rapidjson::SizeType,bool){return scalar();}
+    bool Bool(bool){return scalar();}
+    bool Null(){return scalar();}
+    bool Int(int){return false;}bool Uint(unsigned){return false;}
+    bool Int64(std::int64_t){return false;}bool Uint64(std::uint64_t){return false;}
+    bool Double(double){return false;}
+};
+bool simple_note(V data,rapidjson::Reader& reader){
+    check_json_text(data);
+    rapidjson::MemoryStream stream(data.data(),data.size());
+    SimpleNoteHandler h;
+    constexpr unsigned flags=rapidjson::kParseNumbersAsStringsFlag |
+        rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag;
+    return bool(reader.Parse<flags>(stream,h))&&stream.Tell()==data.size()&&h.ended;
 }
-bool plain_note_shape(V d){
-    const std::size_t n=d.size();
-    std::size_t p=0,items=0;
-    auto ws=[&]{while(p<n && (d[p]==' ' || d[p]=='\t' || d[p]=='\r' || d[p]=='\n'))++p;};
-    auto dig=[&]{return p<n && d[p]>='0' && d[p]<='9';};
+#endif
+// Adapt the original engine's allocation-free plain-note check.
+// Restrict this shortcut to exactly three numeric fields; the existing
+// SAX/DOM paths remain authoritative for strings and nested extras.
+bool numeric_note(V d){
+    std::size_t p=0;
+    auto ws=[&]{while(p<d.size() && (d[p]==' ' || d[p]=='\t' || d[p]=='\r' || d[p]=='\n'))++p;};
+    auto digit=[&]{return p<d.size() && d[p]>='0' && d[p]<='9';};
     ws();
-    if(p>=n || d[p]!='[')return false;
-    ++p;
-    while(true){
+    if(p==d.size() || d[p++]!='[')return false;
+    for(unsigned field=0;field<3;++field){
         ws();
-        if(p>=n || items>=1000000)return false;
-        const char ch=d[p];
-        if(ch=='"'){
-            if(items<3 || !plain_string(d,p))return false;
-        }else if(ch=='t' || ch=='f' || ch=='n'){
-            if(items<3)return false;
-            const V word=ch=='t'?V("true"):ch=='f'?V("false"):V("null");
-            if(d.substr(p,word.size())!=word)return false;
-            p+=word.size();
-        }else if(ch=='-' || (ch>='0' && ch<='9')){
-            if(ch=='-')++p;
-            if(!dig())return false;
-            if(d[p]=='0')++p;
-            else while(dig())++p;
-            bool plain=true;
-            if(p<n && d[p]=='.'){++p;if(!dig())return false;while(dig())++p;plain=false;}
-            if(p<n && (d[p]=='e' || d[p]=='E')){
-                ++p;if(p<n && (d[p]=='+' || d[p]=='-'))++p;
-                if(!dig())return false;
-                while(dig())++p;
-                plain=false;
-            }
-            if(items==1 && !plain)return false;
-        }else return false;  // an array or object inside, or not JSON
-        ++items;
+        if(p<d.size() && d[p]=='-')++p;
+        if(!digit())return false;
+        const auto start=p;
+        if(d[p]=='0')++p;else while(digit())++p;
+        if(p<d.size() && d[p]=='.'){
+            if(field==1)return false;
+            ++p;if(!digit())return false;while(digit())++p;
+        }
+        // Only bypass the full parser for bounded ordinary numbers. Large
+        // significands and exponents keep the existing parser's semantics.
+        if(p-start>15)return false;
+        if(p<d.size() && (d[p]=='e'||d[p]=='E')){
+            if(field==1)return false;
+            ++p;if(p<d.size() && (d[p]=='+'||d[p]=='-'))++p;
+            const auto exponent=p;
+            if(!digit())return false;while(digit())++p;
+            if(p-exponent>2)return false;
+        }
         ws();
-        if(p>=n)return false;
-        if(d[p]==']'){++p;break;}
-        if(d[p]!=',')return false;
-        ++p;
+        if(p==d.size() || d[p++]!=(field==2?']':','))return false;
     }
-    ws();
-    return p==n && items>=3;
+    ws();return p==d.size();
 }
-void note_shape(V data) {
-    if(plain_note_shape(data))return;
+void note_shape(V data,NoteScratch& scratch) {
+    if(numeric_note(data)||simple_note(data,scratch))return;
     auto n=parse(data);
     check(n.type==Node::Array && n.array.size()>=3 &&
           n.array[0].type==Node::Number && n.array[1].type==Node::Number &&
@@ -340,30 +375,59 @@ void note_shape(V data) {
           n.array[2].type==Node::Number,"invalid note fields");
 }
 }
-void validate_note_json(V data) { note_shape(data); }
-std::vector<EditOperation> parse_edit_plan(V data){
-    check(!data.empty() && data.size()<=max_block && data.find('\0')==V::npos,"invalid edit plan extent");
-    auto result=LexicalParser(data,4000000).edits();
-    for(const auto& item:result)if(item.kind!=EditOperation::Kind::erase)note_shape(item.note);
+void validate_note_json(V data) { NoteScratch scratch;note_shape(data,scratch); }
+std::vector<bool> chart_section_layout(V data, std::size_t max_nodes) {
+    auto root = parse(data, max_nodes);
+    const auto& sections = root.at("song").at("notes");
+    check(sections.type == Node::Array, "invalid projected sections");
+    std::vector<bool> result;
+    result.reserve(sections.array.size());
+    for (const auto& section : sections.array) {
+        check(section.type == Node::Object, "invalid projected section");
+        const auto it = section.object.find("sectionNotes");
+        const bool present = it != section.object.end();
+        check(!present || (it->second.type == Node::Array && it->second.array.empty()),
+              "nonempty projected notes");
+        result.push_back(present);
+    }
     return result;
 }
-Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_size):file_(path,std::ios::binary),trusted_directory_(trust_directory) {
+void validate_json_object(V data,std::size_t max_nodes) {
+    check(max_nodes && parse(data,max_nodes).type==Node::Object,"expected bounded JSON object");
+}
+void validate_json_value(V data) { (void)parse(data); }
+namespace {
+void event_shape(const Node& n) {
+    check(n.type==Node::Array&&n.array.size()>=2&&n.array[0].type==Node::Number&&
+          n.array[1].type==Node::Array,"invalid Psych event group");
+    for(const auto& item:n.array[1].array)
+        check(item.type==Node::Array&&!item.array.empty()&&item.array[0].type==Node::String,
+              "invalid Psych event entry");
+}
+}
+void validate_event_json(V data) {event_shape(parse(data));}
+void validate_events_json(V data) {
+    auto root=parse(data);check(root.type==Node::Array,"expected events array");
+    for(const auto& n:root.array)event_shape(n);
+}
+Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks):Reader(path,reuse_decoded_blocks,0){}
+Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size):file_(path,std::ios::binary),reuse_decoded_blocks_(reuse_decoded_blocks) {
     check(bool(file_),"cannot open GHX");
     file_.seekg(0,std::ios::end);
     auto end=file_.tellg(); check(end>=std::streampos(60),"truncated GHX");
     U size=static_cast<U>(static_cast<std::streamoff>(end));
-    if(logical_size){check(logical_size>=60 && logical_size<=size,"invalid logical archive extent");size=logical_size;}
+    if(logical_size){check(logical_size>=60&&logical_size<=size,"invalid logical GHX extent");size=logical_size;}
     seek(file_,0); auto header=read(file_,8);
     auto revision=le(header,4,4);
-    check(V(header).substr(0,4)=="GHX1" && (revision==1 || revision==2 || revision==3 || revision==4 || revision==5 || revision==6 || revision==7 || revision==8),"unsupported GHX header");
+    check(V(header).substr(0,4)=="GHX1" && (revision>=1 && revision<=8),"unsupported GHX header");
     wire_revision_=revision_=static_cast<unsigned>(revision);
     seek(file_,size-52); auto footer=read(file_,52);
     auto tag=V(footer).substr(0,4);
     check(revision_>=3?tag==(revision_==8?"GHP8":revision_==7?"GHP7":revision_==6?"GHP6":revision_==5?"GHP5":revision_==4?"GHP4":"GHP3"):(tag=="GHXE" || tag=="GHXZ"),"invalid GHX footer");
     manifest_offset_=le(footer,4,8); U length=le(footer,12,8);
     check(manifest_offset_>=8 && manifest_offset_<=size-52 && length>0 &&
-          length<=limits::manifest_bytes()+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
-    seek(file_,manifest_offset_); manifest_=read(file_,static_cast<std::size_t>(length));
+          length<=U(limits::manifest_bytes())+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
+    seek(file_,manifest_offset_); manifest_=read(file_,length);
     hash(manifest_,V(footer).substr(20,32));
     bool root_compressed=false;
     if(revision_>=3) {
@@ -413,11 +477,16 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
     }
     check(root.type==Node::Object && root.object.size()==(revision_==7?14u:revision_==6?13u:revision_==5?9u:revision_>=3?8u:revision_==2?4u:3u)+(wire_revision_==8?2u:0u),"invalid manifest schema");
     total_=unsigned_number(root.at("notes"));
-    if(revision_==5 || revision_==7){
-        const auto& bank=root.at("models");check(bank.type==Node::Array && bank.array.size()==5,"invalid model bank");
-        for(unsigned i=0;i<5;++i){const auto& model=bank.array[i];
-            check(model.type==Node::Array && model.array.size()==256,"invalid model table");U sum=0;
-            for(unsigned b=0;b<256;++b){auto f=unsigned_number(model.array[b]);check(f>0 && f<=4096-sum,"invalid model frequency");sum+=f;models_[i][b]=static_cast<unsigned>(f);}
+    if(revision_==5||revision_==7){
+        const auto& bank=root.at("models");
+        check(bank.type==Node::Array&&bank.array.size()==5,"invalid model bank");
+        for(unsigned i=0;i<5;++i){
+            const auto& model=bank.array[i];U sum=0;
+            check(model.type==Node::Array&&model.array.size()==256,"invalid model table");
+            for(unsigned b=0;b<256;++b){
+                auto n=unsigned_number(model.array[b]);check(n>0&&n<=4096-sum,"invalid model frequency");
+                sum+=n;models_[i][b]=static_cast<unsigned>(n);
+            }
             check(sum==4096,"invalid model sum");
         }
     }
@@ -448,9 +517,7 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
         check(digest.type==Node::String && digest.text.size()==64,"invalid directory hash");
         std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
         check(ctx && EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"directory hash init failed");
-        U next=manifest_offset_,previous=7;std::array<unsigned char,32> bytes{};unsigned len=0;
-        std::string hex;constexpr char alphabet[]="0123456789abcdef";
-        if(!trusted_directory_){
+        U next=manifest_offset_,previous=7;
         if(group_width_){
             U relative=U(group_count_)*48;
             for(std::size_t i=0;i<group_count_;++i){
@@ -472,10 +539,11 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
                   (i || first==8),"invalid page directory entry");
             next+=stored;previous=first;
         }
+        std::array<unsigned char,32> bytes{};unsigned len=0;
         check(EVP_DigestFinal_ex(ctx.get(),bytes.data(),&len)==1 && len==32,"directory hash failed");
+        std::string hex;constexpr char alphabet[]="0123456789abcdef";
         for(auto b:bytes){hex+=alphabet[b>>4];hex+=alphabet[b&15];}
         check(next==directory_ && hex==digest.text,"directory hash or extent mismatch");
-        }
         if(revision_>=6){
             section_count_=unsigned_number(root.at("section_count"));
             auto section_rows=unsigned_number(root.at("section_rows"));
@@ -489,7 +557,6 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
                   (root_pos-section_directory_)/48==section_pages_,"invalid section directory extent");
             const auto& expected=root.at("section_directory_sha256");
             check(expected.type==Node::String && expected.text.size()==64,"invalid section directory hash");
-            if(!trusted_directory_){
             check(EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"section directory hash init failed");
             seek(file_,section_directory_);next=section_start_;
             for(U i=0;i<section_pages_;++i){
@@ -503,7 +570,6 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
             check(EVP_DigestFinal_ex(ctx.get(),bytes.data(),&len)==1 && len==32,"section directory hash failed");
             hex.clear();for(auto b:bytes){hex+=alphabet[b>>4];hex+=alphabet[b&15];}
             check(next==section_directory_ && hex==expected.text,"section directory hash or extent mismatch");
-            }
         }
     } else {
     const auto& blocks=root.at("blocks");
@@ -532,7 +598,7 @@ Reader::Reader(const std::filesystem::path& path,bool trust_directory,U logical_
     }
     }
     const auto& sections=root.at("chart").at("song").at("notes");
-    check(sections.type==Node::Array && (revision_<6 || sections.array.empty()),"invalid chart sections");
+    check(sections.type==Node::Array && (revision_<6||sections.array.empty()),"invalid chart sections");
     for(const auto& section:sections.array) {
         check(section.type==Node::Object,"invalid section");
         auto it=section.object.find("sectionNotes");
@@ -549,7 +615,7 @@ void Reader::load_section_page(U page) {
     check(pos>=section_start_ && pos<=section_directory_ &&
           stored>0 && stored<=raw && raw<=max_block && stored<=section_directory_-pos,
           "invalid section page entry");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto root=parse(data,limits::manifest_nodes());
@@ -573,6 +639,7 @@ bool Reader::section_has_notes(U index){
 std::string Reader::section_page_json(U page){
     load_section_page(page);return section_page_json_;
 }
+void Reader::validate_sections(const SectionPageVisitor& visitor){for(U i=0;i<section_pages_;++i){load_section_page(i);if(visitor)visitor(i,section_page_json_);}}
 std::string Reader::chart_json() const {
     return LexicalParser(manifest_,limits::manifest_nodes()).member("chart");
 }
@@ -583,23 +650,9 @@ Reader::StoredSectionPage Reader::stored_section_page(U page){
     auto pos=le(entry,0,8),stored=le(entry,8,4),raw=le(entry,12,4);
     check(pos>=section_start_ && pos<=section_directory_ && stored>0 &&
           stored<=raw && raw<=max_block && stored<=section_directory_-pos,"invalid stored section page");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     return {std::move(payload),static_cast<std::size_t>(raw)};
-}
-std::string Reader::physical_block_bytes(std::size_t index){
-    check(index<blocks(),"invalid physical block index");
-    auto start=block_offset(index),end=index+1<blocks()?block_offset(index+1):manifest_offset_;
-    check(end>=start && end-start>=(revision_>=4?36u:53u) &&
-          end-start<=max_block+(revision_>=4?41u:52u),"invalid physical block extent");
-    seek(file_,start);return read(file_,static_cast<std::size_t>(end-start));
-}
-std::string Reader::compact_block_bytes(std::size_t index){
-    check(revision_>=4,"not a compact block archive");return physical_block_bytes(index);
-}
-void Reader::validate_sections(){
-    // Unused sections must also be validated by full verification.
-    for(U i=0;i<section_pages_;++i)load_section_page(i);
 }
 void Reader::load_group(std::size_t group){
     check(group_width_ && group<group_count_,"group index out of range");
@@ -611,7 +664,7 @@ void Reader::load_group(std::size_t group){
     U next=directory_end_-directory_;
     if(group+1<group_count_)next=le(read(file_,8),0,8);
     check(pos+stored==next,"invalid next group extent");
-    seek(file_,directory_+pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,directory_+pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(16,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     std::size_t p=0;auto var=[&](){
@@ -652,8 +705,7 @@ void Reader::load_page(std::size_t page) {
         auto next=directory_entry(page+1);ceiling=le(next,8,8);
         check(ceiling>first && ceiling<manifest_offset_,"invalid next page offset");
     }
-    check(page || first==8,"invalid first page block offset");
-    seek(file_,pos);auto payload=read(file_,static_cast<std::size_t>(stored));
+    seek(file_,pos);auto payload=read(file_,stored);
     hash(payload,V(entry).substr(24,32));
     auto data=stored==raw?std::move(payload):decode_block(1,payload,static_cast<std::size_t>(raw));
     auto count=std::min(page_rows_,paged_blocks_-page*page_rows_);
@@ -718,53 +770,83 @@ std::array<std::string,3> Reader::block_bounds(std::size_t i) {
     if(revision_==2)return temporal_[i];
     load_page(i/page_rows_);return page_cache_[i%page_rows_].bounds;
 }
-Reader::BlockHeader Reader::block_header(std::size_t index,U budget) {
+U Reader::visit_block(std::size_t index,const NoteVisitor& visitor,U budget) {
+    return read_block(index,visitor,budget,nullptr);
+}
+VerifiedBlock Reader::read_verified_block(std::size_t index,U budget) {
+    VerifiedBlock result;
+    read_block(index,{},budget,&result);
+    return result;
+}
+std::string Reader::read_verified_raw_block(std::size_t index,U budget){
+    std::string result;
+    read_block(index,{},budget,nullptr,&result);
+    return result;
+}
+void VerifiedBlock::visit(const NoteVisitor& visitor) const {
+    if(!visitor)return;
+    V data(raw_);std::size_t pos=0;
+    while(pos<data.size()){
+        auto section=le(data,pos,4),n=le(data,pos+4,4);pos+=8;
+        visitor(NoteRecord{static_cast<std::uint32_t>(section),data.substr(pos,static_cast<std::size_t>(n))});
+        pos+=static_cast<std::size_t>(n);
+    }
+}
+Reader::Frame Reader::read_frame(std::size_t index,U budget,bool load_payload) {
     check(index<blocks(),"block index out of range");
     U start=block_offset(index), end=index+1<blocks()?block_offset(index+1):manifest_offset_;
-    check(end>=start && end-start>=(revision_>=4?36u:53u),"truncated block");
-    seek(file_,start);
-    U count=0,raw=0,stored=0;
-    unsigned codec=0;std::string checksum;
+    check(end>=start&&end-start>=(revision_>=4?36u:53u),"truncated block");
+    seek(file_,start);U count=0,raw=0,stored=0;
+    unsigned codec=0;std::string checksum,header;
     if(revision_>=4){
         U consumed=0;
         auto byte=[&](){check(consumed<end-start-32,"truncated compact block integer");
             ++consumed;return unsigned(static_cast<unsigned char>(read(file_,1)[0]));};
         auto var=[&](){U n=0;for(unsigned i=0;i<4;++i){
             auto b=byte();n|=U(b&127)<<(7*i);
-            if(b<128){check(!i || b,"noncanonical compact block integer");return n;}}
+            if(b<128){check(!i||b,"noncanonical compact block integer");return n;}}
             throw std::runtime_error("oversized compact block integer");};
         codec=byte();count=var();raw=var();checksum=read(file_,32);stored=end-start-consumed-32;
     }else{
-        auto header=read(file_,52);V h(header);
-        check(h.substr(0,4)=="BLK1" && h.substr(5,3)==V("\0\0\0",3),"invalid block header");
+        header=read(file_,52);V h(header);
+        check(h.substr(0,4)=="BLK1"&&h.substr(5,3)==V("\0\0\0",3),"invalid block header");
         codec=static_cast<unsigned char>(h[4]);count=le(h,8,4);raw=le(h,12,4);stored=le(h,16,4);
         checksum=h.substr(20,32);check(stored==end-start-52,"invalid block extent");
     }
-    check(raw>0 && raw<=max_block && stored>0 && stored<=max_block &&
-          count>0 && count<=raw/8 && count<=budget,"invalid block sizes or budget");
-    check(codec!=27 || revision_==5 || revision_==7,"trained codec requires revision 5 or 7");
-    return BlockHeader{codec,count,end-stored,static_cast<std::size_t>(raw),static_cast<std::size_t>(stored),std::move(checksum)};
+    check(raw>0&&raw<=max_block&&stored>0&&stored<=max_block&&
+          count>0&&count<=raw/8&&count<=budget,"invalid block sizes or budget");
+    auto packed=load_payload?read(file_,stored):std::string{};
+    check(codec!=27||revision_==5||revision_==7,"trained codec requires revision 5 or 7");
+    return Frame{codec,count,static_cast<std::size_t>(raw),std::move(checksum),std::move(packed),std::move(header)};
 }
-Reader::Frame Reader::read_frame(std::size_t index,U budget) {
-    auto h=block_header(index,budget);
-    auto packed=read(file_,h.stored_size);
-    return Frame{h.codec,h.count,h.raw_size,std::move(h.checksum),std::move(packed)};
-}
-U Reader::visit_block(std::size_t index,const NoteVisitor& visitor,U budget) {
+U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,VerifiedBlock* result,std::string* raw_result) {
     auto frame=read_frame(index,budget);
-    auto codec=frame.codec;auto count=frame.count;auto raw=frame.raw_size;
-    auto& packed=frame.packed;auto& checksum=frame.checksum;
-    // Cache only identical compressed bytes with the same codec and extent.
-    // Keep a local owning reference so a reentrant visitor cannot invalidate data.
-    auto bytes=decoded_window_;
-    if(!bytes || codec!=decoded_codec_ || raw!=decoded_size_ || packed!=decoded_packed_){
-        auto expanded=codec==27?decode_trained(packed,static_cast<std::size_t>(raw),models_):decode_block(codec,packed,static_cast<std::size_t>(raw));
-        bytes=std::make_shared<const std::string>(std::move(expanded));
+    const auto codec=frame.codec;const auto count=frame.count;const auto raw=frame.raw_size;
+    auto& packed=frame.packed;auto& checksum=frame.checksum;auto& header=frame.header;
+    const auto stored=packed.size();
+    // A hit saves only the decompressor. Each physical frame still checks
+    // its own hash, count, record structure, section IDs and temporal bounds.
+    // Local shared ownership protects the visitor against reentrant reads.
+    std::string expanded;
+    std::shared_ptr<const std::string> owned;
+    const bool hit=reuse_decoded_blocks_&&decoded_window_&&codec==decoded_codec_&&
+                   raw==decoded_size_&&packed==decoded_packed_;
+    if(hit){owned=decoded_window_;++decoded_stats_.hits;}
+    else{
+        ++decoded_stats_.misses;
+        expanded=codec==27?decode_trained(packed,static_cast<std::size_t>(raw),models_):decode_block(codec,packed,static_cast<std::size_t>(raw));
+        if(reuse_decoded_blocks_)owned=std::make_shared<const std::string>(std::move(expanded));
     }
-    hash(*bytes,checksum);
-    decoded_codec_=codec;decoded_size_=static_cast<std::size_t>(raw);
-    decoded_packed_=std::move(packed);decoded_window_=bytes;
-    V data(*bytes); std::size_t pos=0; U found=0,previous=0;
+    V data=owned?V(*owned):V(expanded);
+    hash(data,checksum);
+    if(reuse_decoded_blocks_&&!hit){
+        decoded_codec_=codec;decoded_size_=static_cast<size_t>(raw);
+        decoded_packed_=packed;decoded_window_=owned;
+    }
+    std::size_t pos=0; U found=0,previous=0;
+    NoteScratch noteReader;
+    std::unique_ptr<TemporalBoundsAccumulator> bounds;
+    if(revision_>=3&&indexed())bounds=std::make_unique<TemporalBoundsAccumulator>();
     while(pos<data.size()) {
         check(data.size()-pos>=8,"truncated note record");
         U section=le(data,pos,4), n=le(data,pos+4,4); pos+=8;
@@ -773,93 +855,117 @@ U Reader::visit_block(std::size_t index,const NoteVisitor& visitor,U budget) {
               "invalid note record");
         check(++found<=count && found<=budget,"actual note count exceeds declaration");
         auto note=data.substr(pos,static_cast<std::size_t>(n)); pos+=static_cast<std::size_t>(n);
-        note_shape(note);
+        note_shape(note,noteReader);
+        if(bounds)bounds->add(note);
+        if(result&&found==1)result->first_=static_cast<std::uint32_t>(section);
         if(visitor) visitor(NoteRecord{static_cast<std::uint32_t>(section),note});
         previous=section;
     }
     check(found==count,"actual block count differs from declaration");
-    if(revision_>=3 && indexed())compare_temporal_bounds(block_bounds(index),temporal_bounds(*bytes));
+    if(bounds){
+        auto actual=bounds->finish();compare_temporal_bounds(block_bounds(index),actual);
+        if(result){result->bounds_=std::move(actual);result->bounds_verified_=true;}
+    }
+    if(result){
+        // All verified payloads retain exact framing. Trained archive
+        // snapshots also retain the immutable bank, even for standalone
+        // codecs, so exact reuse cannot silently change model selection.
+        if(revision_>=4){
+            header="BLK1";header.push_back(char(codec));header.append(3,'\0');
+            for(std::uint64_t n:std::array<std::uint64_t,3>{count,static_cast<std::uint64_t>(raw),static_cast<std::uint64_t>(stored)})for(unsigned i=0;i<4;++i)header.push_back(char((n>>(8*i))&255));
+            header+=checksum;
+        }
+        result->encoded_=std::move(header);result->encoded_+=packed;
+        if(revision_==5||revision_==7){
+            if(!snapshot_models_)snapshot_models_=std::make_shared<const ModelBank>(models_);
+            result->source_models_=snapshot_models_;
+        }
+        result->raw_=owned?std::string(data):std::move(expanded);result->count_=found;
+        result->last_=static_cast<std::uint32_t>(previous);
+    }
+    if(raw_result)*raw_result=owned?std::string(data):std::move(expanded);
     return found;
 }
 U Reader::visit_all(const NoteVisitor& visitor,U budget) {
-    check(!trusted_directory_,"full validation requires authenticated directories");
+    return visit_all_addressed([&](std::size_t,U,std::size_t,const NoteRecord& n){if(visitor)visitor(n);},budget);
+}
+U Reader::visit_all_addressed(const AddressedVisitor& visitor,U budget,const SectionPageVisitor& sections) {
     check(total_<=budget,"declared note count exceeds budget");
-    validate_sections();
+    validate_sections(sections);
     U count=0,previous=0; bool first=true;
     for(std::size_t i=0;i<blocks();++i) {
+        U row=0;std::size_t offset=0;
         visit_block(i,[&](const NoteRecord& note) {
             check((first || note.section>=previous) && count<total_ && count<budget,
                   "global note count or ordering mismatch");
             ++count; first=false; previous=note.section;
-            if(visitor) visitor(note);
+            if(visitor)visitor(i,row,offset,note);
+            ++row;offset+=8+note.json.size();
         },budget-count);
     }
     check(count==total_,"actual global count differs from declaration"); return count;
 }
-U Reader::visit_all_parallel(const NoteVisitor& visitor,U budget,unsigned workers,std::size_t byte_budget) {
-    check(!trusted_directory_,"full validation requires authenticated directories");
-    check(workers>=1 && workers<=4,"validation workers must be 1..4");
-    check(byte_budget>=2*max_block && byte_budget<=256u*1024u*1024u,
-          "validation buffer budget must be 16..256 MiB");
+U Reader::visit_all_addressed_parallel(const AddressedVisitor& visitor,U budget,unsigned workers,
+                                       std::size_t byte_budget,const SectionPageVisitor& sections_visitor) {
+    check(workers>=1&&workers<=4,"validation workers must be 1..4");
+    check(byte_budget>=2*max_block&&byte_budget<=256u*1024u*1024u,"validation buffer must be 16..256 MiB");
     check(total_<=budget,"declared note count exceeds budget");
-    validate_sections();
+    validate_sections(sections_visitor);
     struct Decoded {std::string bytes;U count;};
-    struct Pending {std::size_t charge;std::future<Decoded> task;};
+    struct Pending {std::size_t block,charge;std::future<Decoded> task;};
+    detail::WorkerPool pool(workers);
     std::deque<Pending> pending;
     std::size_t inflight=0;
-    U scheduled=0,seen=0,previous=0;
-    bool first=true;
-    // Only the caller thread touches the archive stream, directories, section
-    // caches, global count/order and visitor. Workers receive owned frame bytes.
+    U scheduled=0,seen=0,previous=0;bool first=true;
     auto drain=[&](){
+        const auto id=pending.front().block;
         auto result=pending.front().task.get();
         inflight-=pending.front().charge;pending.pop_front();
-        V raw(result.bytes);std::size_t pos=0;U count=0;
+        V raw(result.bytes);std::size_t pos=0;U row=0;
         while(pos<raw.size()){
-            // Worker already checked complete local framing. Still check
-            // membership, global order, and budget for every physical record.
+            const auto offset=pos;
+            check(raw.size()-pos>=8,"truncated parallel record");
             auto section=le(raw,pos,4),n=le(raw,pos+4,4);pos+=8;
-            check(n>0 && n<=max_note && n<=raw.size()-pos,"invalid parallel record extent");
-            check(section<sections() && section_has_notes(section) &&
-                  (first || section>=previous) && seen<total_ && seen<budget,
-                  "global note count, section or ordering mismatch");
-            ++seen;++count;first=false;previous=section;
-            auto note=raw.substr(pos,static_cast<std::size_t>(n));pos+=static_cast<std::size_t>(n);
-            if(visitor)visitor(NoteRecord{static_cast<std::uint32_t>(section),note});
+            check(n>0&&n<=max_note&&n<=raw.size()-pos&&section<sections()&&section_has_notes(section)&&
+                  (first||section>=previous)&&seen<total_&&seen<budget,"parallel global record mismatch");
+            const auto note=raw.substr(pos,static_cast<std::size_t>(n));pos+=static_cast<std::size_t>(n);
+            ++seen;first=false;previous=section;
+            if(visitor)visitor(id,row,offset,NoteRecord{static_cast<std::uint32_t>(section),note});
+            ++row;
         }
-        check(count==result.count,"parallel result count mismatch");
+        check(row==result.count,"parallel result count mismatch");
     };
     for(std::size_t i=0;i<blocks();++i){
-        // Reserve worst-case space before reading another frame, so the input
-        // being read is covered by the same queue buffer budget.
-        while(!pending.empty() && (pending.size()>=workers || inflight>byte_budget-2*max_block))drain();
-        auto frame=read_frame(i,total_-scheduled);
-        scheduled+=frame.count;
+        while(!pending.empty()&&(pending.size()>=workers||inflight>byte_budget-2*max_block))drain();
+        auto frame=read_frame(i,total_-scheduled);scheduled+=frame.count;
         auto charge=frame.raw_size+frame.packed.size();
         check(charge<=byte_budget-inflight,"validation buffer budget exceeded");
         bool has_bounds=indexed();
-        auto bounds=has_bounds?block_bounds(i):std::array<std::string,3>{};
-        auto task=std::async(std::launch::async,[frame=std::move(frame),has_bounds,bounds=std::move(bounds),this]() mutable -> Decoded {
-            auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):
-                decode_block(frame.codec,frame.packed,frame.raw_size);
+        auto expected=has_bounds?block_bounds(i):std::array<std::string,3>{};
+        auto task=pool.submit([frame=std::move(frame),has_bounds,expected=std::move(expected),this]() -> Decoded {
+            auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):decode_block(frame.codec,frame.packed,frame.raw_size);
             hash(bytes,frame.checksum);
             V raw(bytes);std::size_t pos=0;U count=0,previous=0;
+            NoteScratch noteReader;
+            std::unique_ptr<TemporalBoundsAccumulator> bounds;
+            if(has_bounds)bounds=std::make_unique<TemporalBoundsAccumulator>();
             while(pos<raw.size()){
-                check(raw.size()-pos>=8,"truncated parallel record");
+                check(raw.size()-pos>=8,"truncated parallel note");
                 auto section=le(raw,pos,4),n=le(raw,pos+4,4);pos+=8;
-                check(n>0 && n<=max_note && n<=raw.size()-pos &&
-                      (!count || section>=previous) && count<frame.count,"invalid parallel record");
-                note_shape(raw.substr(pos,static_cast<std::size_t>(n)));
+                check(n>0&&n<=max_note&&n<=raw.size()-pos&&(!count||section>=previous)&&count<frame.count,"invalid parallel note");
+                auto note=raw.substr(pos,static_cast<std::size_t>(n));
+                note_shape(note,noteReader);if(bounds)bounds->add(note);
                 pos+=static_cast<std::size_t>(n);++count;previous=section;
             }
             check(count==frame.count,"parallel block count mismatch");
-            if(has_bounds)compare_temporal_bounds(bounds,temporal_bounds(bytes));
+            if(bounds)compare_temporal_bounds(expected,bounds->finish());
             return Decoded{std::move(bytes),count};
         });
-        inflight+=charge;pending.push_back(Pending{charge,std::move(task)});
+        inflight+=charge;pending.push_back(Pending{i,charge,std::move(task)});
     }
     while(!pending.empty())drain();
-    check(scheduled==total_ && seen==total_,"actual global count differs from declaration");
+    check(scheduled==total_&&seen==total_,"parallel global count mismatch");
     return seen;
 }
+
 }

@@ -1,107 +1,58 @@
-# GHX reader (vendored)
+GHX v0.15 native reader and codecs 0–19, copied without changes from the owner's GHX repository commit `2d0c88ec596070b130b151f056557a972ff73270`.
+https://github.com/deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart/tree/2d0c88ec596070b130b151f056557a972ff73270/native
 
-The `.ghx` chart reader of the GHX repository
-(deatuamae67-crypto/ghx---gods-hand-extreme-chart, "GHX — God's Hand Extreme
-Chart"), by the same owner as this engine. Pulseforge Rewrite reads every
-`.ghx` with it and writes its own `.ghx` files in `src/ghx_chart.cpp`
-(issue #114).
+The temporal reader from the same commit is now included. The fork adds `RecordAddress`, `PagePosition` and `TemporalReader::page` for bounded continuation inside a block. Other temporal functionality is retained.
 
-- **Commit**: `11fc0bfc8ffcf9180f19bd7326f20017dc11cd09` (2026-12-12).
-  Upstream's main at `b791707` changes nothing in `native/` since then.
-- **From** `native/` of that repository: `include/ghx/` and `src/` below.
+Revision-3 reader and paged temporal directory support ported from upstream
+5be9919434a2b5e5093eea6c80f769ebcd85fe73. Fork-specific verified-block
+snapshots, exact editor transforms, JSON/event validation and resumable
+physical record pages are retained. Codec extensions and paged writer
+are separate integration tasks; this is not a complete upstream sync.
 
-## Files
+Codec implementation (IDs 0–23) synchronized verbatim with standalone
+GHX ab5ee41be3e0247e4fc499251754a48de28f3f61: codec/encoder headers and
+sources, raw_lzma.hpp and context_model.hpp. Fork-specific reader,
+writer, temporal cursors and metadata/editor features are preserved.
+The forced codec test independently constructs explicit raw records and
+checks exact roundtrips for each supported ID, plus the absolute profile.
 
-| Here | Upstream (`native/`) | Changed |
-|---|---|---|
-| `include/ghx/codec.hpp` | `include/ghx/codec.hpp` | no |
-| `include/ghx/reader.hpp` | `include/ghx/reader.hpp` | two accessors (below) |
-| `include/ghx/temporal.hpp` | `include/ghx/temporal.hpp` | trimmed (below) |
-| `include/ghx/binary_entropy_research.hpp` | the same | decoder only (below) |
-| `src/codec.cpp` | `src/codec.cpp` | records restored in place (below) |
-| `src/reader.cpp` | `src/reader.cpp` | its own JSON parser only, plain notes checked in place (below) |
-| `src/temporal.cpp` | `src/temporal.cpp` | trimmed (below) |
-| `src/binary_entropy_research.cpp` | the same | decoder only (below) |
-| `src/context_model.hpp`, `cross_model.hpp`, `ieee.hpp`, `limits.hpp`, `predictor_model.hpp`, `preset_model.hpp`, `raw_lzma.hpp` | the same | no |
+Codec implementation synchronized to standalone 71d28b8e5f2e875141fbee4934afc5461d2b5719. Forced standalone block roundtrips now cover IDs 0–26; the trained-model decoder (27) requires a manifest model bank and is not yet admitted by the fork's archive reader. Revision 4/5 header integration is separate.
 
-Left out: the writing side of upstream's `ghx_native` library
-(`encoder.cpp`, `writer.cpp`, `import.cpp`, `checkpoint.cpp`,
-`stage_index.cpp`), its command-line tool (`main.cpp`), the research code
-built only into upstream's research tests (`compact_*.cpp`,
-`explicit_id_research.cpp`, `indexed_entropy_research.cpp`,
-`mapped_payload_research.cpp`, `ordinal_research.cpp`), the Python tools
-and the tests.
+Section-paged revision 6/7 reader synchronized to standalone ad9a3481154093d7457dc7775f7d1f236d0e448d. Retains the fork's addressed visits, verified raw buffers, SAX note validator and integer bounds. Separate section directory and one-page cache; full admission checks unused pages. Low-level temporal queries support 6/7, while resident import, gameplay and editor explicitly reject until their metadata adapters are implemented. No revision 6/7 writer yet.
 
-## Changes
+Codec/encoder implementation and helper headers synchronized to standalone 1637184a80e2feee028666b51d3b86d7d9625417. Adds codec 30 exact higher-order predictors, upstream decoder entry bounds and checked training arithmetic. Compatibility aliases preserve existing fork callers. Standalone archive revision 8 grouped directories are NOT integrated by this codec-only change; existing fork reader/writer, section paging, temporal cursors and verified record visits remain intact. Codec-level tests cover polynomial/duplicate heads, previous Absolute profile and uint64 normalization limits.
 
-- **`src/reader.cpp`**: RapidJSON is not used. The reader's own JSON parser
-  (already there as RapidJSON's fallback for numbers too big for it) is the
-  only one; numbers stay their exact tokens, and strings are now decoded
-  (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` with surrogate
-  pairs) and checked as strict UTF-8 (RFC 3629: no overlong forms, no
-  surrogates, nothing past U+10FFFF), as RapidJSON's
-  `kParseValidateEncodingFlag` checked them.
-- **`src/reader.cpp`, speed**: a plain note (an array of numbers, strings
-  and `true`/`false`/`null`, as nearly every note is) is checked where it
-  lies, building nothing (`plain_note_shape`); it accepts only what the
-  parser and `note_shape`'s checks accept, and anything else goes through
-  them as before, so the same notes are refused with the same errors. This
-  was 40% of a block's reading time.
-- **`src/codec.cpp`, speed**: the column transform's records (`restore`)
-  are written straight into the block (`Predictor::decode_into`,
-  `put_scaled`) instead of being built from temporary strings; the numbers
-  are spelt exactly as before.
-- **`include/ghx/reader.hpp`**: `block_start(i)` (where block `i` starts
-  in the file) and `block_end()` (where the block region ends), so the
-  engine can read a chart of more than a billion notes frame by frame
-  (issue #124) and check that the frames lie back to back.
-- **`temporal.hpp` / `temporal.cpp`**: only what the reader calls (the block
-  time bounds it checks). The streaming reader, its cache and the hierarchy
-  index (GHXH) are left out, with their OpenSSL, `<future>` and `<random>`
-  uses.
-- **`binary_entropy_research.*`**: the codec 40 decoder only; its encoder
-  needed `ghx/encoder.hpp`, which is left out.
+Revision 8 grouped directory reading ported from standalone 1637184a80e2feee028666b51d3b86d7d9625417. Wire revision 8 is distinguished from base layout 4–7; full group-table SHA-256, every group payload and canonical page extent are checked at admission. Existing verified snapshots, addressed records and section-page validation remain. Native grouped output is not implemented in this change. Independent fixtures cover all base layouts and group widths, cross-group queries and corrupted last groups.
 
-## Writing
+Security changes from standalone 3c6be034309e3eae16f16772c439699f59ff2d0b: validate the entire trained model bank on every direct trained decode; apply the upstream RapidJSON 1.1.0 stack-pointer compatibility fix to build-local headers. Dedicated Clang ASan/UBSan/libFuzzer workflow covers codec, model bank, archive and JSON input with bounded corpora. Fork-specific archive and JSON harnesses use the actual reader APIs, not unsupported standalone hierarchy/edit-plan interfaces. Fuzz results from the standalone repository do not certify the fork.
 
-The engine's `.ghx` files are written by `src/ghx_chart.cpp`, from the
-format as this reader reads it (none of upstream's writer is used):
-revision 1 up to a billion notes; past a billion (issue #124) revision 3,
-every note still a record of its own, the blocks found through a paged
-directory (`GHP3`: pages of 4096 block offsets, gaps in LEB128), and a run
-of the same note written as codec 35 blocks (the record once, its ids in
-bits) repeated as many times as the run needs. Reading such a file checks
-every block's SHA-256 and that each frame starts where the directory says.
+## Selective engine upstream port (2026-12-16)
 
-## Libraries (`shim/`)
+Compared with engine upstream `dc109b5f999dc3353d086c4db71682d5464bc9c0` (integration commit `a4801a20`, Discord fix `ef5d4829`). Port the in-place column decoder and conservative allocation-free numeric-note validation while retaining the fork's SAX/DOM, event validation, GHXO research, temporal paging, writer and security checks. The engine's own SHA-256 implementation now has upstream runtime hardware dispatch with portable fallback; GHX's OpenSSL verification path is unchanged. The Discord startup regression test now waits for READY before publishing a status.
 
-Upstream links zlib, bzip2, liblzma, Zstandard, OpenSSL and RapidJSON. Here:
+Do not import count-chart expansion, grouped gameplay scoring or automatic legacy conversion into individual-note verification. A file produced from a multiplier is not proof of independently saved original occurrences. The original engine's integrated save/converter UI and build shims require separate compatibility work; this port does not replace the fork's editor or enable GHXS v10. Test gates must pass before merging.
 
-| Upstream | Here |
-|---|---|
-| zlib | `shim/zlib.h`: miniz's zlib-compatible names (`third_party/miniz`) |
-| bzip2 | `shim/bzlib.h`, `shim/bzip2.cpp`: an own decoder of whole `.bz2` streams from memory, written from the format as libbzip2 1.0.8 reads it (Huffman-coded MTF/RLE2 symbols, the inverse Burrows-Wheeler transform, the initial run-length coding, both CRCs); bzip2 0.9.0's randomised blocks are refused |
-| liblzma | `shim/lzma.h`, `shim/lzma.cpp`: the calls the reader makes, on the engine's LZMA2 and `.xz` decoder (`src/lzma_dec.cpp`, written from the formats' specifications) |
-| Zstandard | the engine's Zstandard v1.5.6 decoder (`third_party/zstd`) |
-| OpenSSL | `shim/openssl/*.h`, `shim/openssl.cpp`: SHA-256, one-shot and through EVP digests, on the engine's SHA-256 (`src/sha256.cpp`, with the processor's SHA instructions where it has them) |
-| RapidJSON | none (see `src/reader.cpp` above) |
+## Ordinary GHX codec compatibility
 
-The build (`CMakeLists.txt`, "GHX") compiles these as the `gh_ghx` object
-library, the shims first on the include path.
+The game uses the codec dispatcher from God's Hand 2.8.0 at
+`dc109b5f999dc3353d086c4db71682d5464bc9c0`. It includes the record dictionary
+(35) and binary record entropy (40). The existing binary decoder is shared
+by the game and research targets. The optional selector can still try the
+experimental tag 41. Ordinary GHX rejects 41. Neither of the two restored
+decoders changes the strict GHXO frame allowlist, authoring policy, or how
+many notes are credited.
 
-## Checked
+The ordinary codec test uses fixed Python vectors with distinct section
+numbers, repeated notes and exact decimal spellings. The cross-reader job
+packs the original 20,000-note Absolute regression and compares the game
+event streams for 4,097 taps with codecs 0, 35 and 40. The unordered
+Absolute input exercises storage and export only.
 
-`tests/ghx_tests.cpp` reads reference files made by the GHX repository's own
-packers from one chart (revisions 1, 2, 3, 4, 6 and 8, profiles max,
-absolute and gzip, indexed, paged and sectioned layouts:
-`tests/ghx_vectors.inc`) and checks that each reads as the chart's JSON does,
-that a changed byte or a cut file is refused, and that the engine's own
-`.ghx` files read back the same.
+## Portable playback in the fork
 
-## Updating
-
-Copy the files above from a newer commit, apply the changes again (the
-diff against upstream is small: `reader.cpp`'s JSON strings and plain
-notes, `codec.cpp`'s `restore`, `reader.hpp`'s two accessors, the trimmed
-`temporal.*` and `binary_entropy_research.*`), update the commit here, and run `gh_tests`. New reference files: pack `tests/ghx_vectors.inc`'s chart
-with the new revisions and add them to `kGhxVectors`.
+The compatibility headers and implementations under `shim/` come from
+the original engine at `dc109b5f999dc3353d086c4db71682d5464bc9c0`.
+Use the upstream lexical string handling in the portable configuration and
+retain the fork's bounded numeric parsing and verification. Only the decoder
+is linked in this configuration. The full desktop configuration keeps its
+existing RapidJSON path, native compression libraries and writer.

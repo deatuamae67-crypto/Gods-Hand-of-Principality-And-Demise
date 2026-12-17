@@ -1,0 +1,45 @@
+name: GHX strict 100M explicit occurrence and aligned layout
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/ghx_strict_large_density.py'
+      - '.github/workflows/ghx-strict-large-density.yml'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Explicit record count per scenario
+        type: choice
+        options:
+          - '1000000'
+          - '10000000'
+          - '100000000'
+        default: '100000000'
+permissions:
+  contents: read
+jobs:
+  density:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [alternating, ternary, mixed]
+        layout: [aligned, legacy]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libzstd-dev libssl-dev rapidjson-dev libbrotli-dev
+      - run: cmake -S . -B build/engine -G Ninja -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=OFF -DGH_ENABLE_GHX=ON -DGH_GHX_BINARY_ENTROPY_RESEARCH=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/engine --target ghx-edit ghx-embedded-ordinal-research-test --parallel 2
+      - run: python tests/ghx_strict_large_density.py --engine build/engine --out build/strict-large --notes ${{ inputs.notes || '100000000' }} --case ${{ matrix.case }} --layout ${{ matrix.layout }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-large-${{ matrix.case }}-${{ matrix.layout }}
+          path: |
+            build/strict-large/report.json
+            build/strict-large/trial.ghxo
+            build/strict-large/compact.gho3

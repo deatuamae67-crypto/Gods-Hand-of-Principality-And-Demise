@@ -17,6 +17,9 @@
 #include "chart.hpp"
 #include "composer.hpp"
 #include "song_scan.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_paged.hpp"
+#endif
 
 namespace gh {
 
@@ -26,6 +29,9 @@ struct Prepared {
     Chart chart;
     std::string chartPath;  // the file the chart came from ("" for a built-in song or an AutoChart)
     PcmPtr inst, voiceP, voiceO;
+#ifdef GH_ENABLE_GHX
+    std::unique_ptr<GhxGameplaySource> paged;
+#endif
 };
 
 class Library {
@@ -49,11 +55,10 @@ public:
     // Heavy work (decoding, composing, parsing). Thread-safe.
     // extraKeys = false: every chart gets 4 keys (Options, Extra keys).
     // forceAutoChart: a chart made from the song's audio even when it has charts.
-    // chartFile: this chart instead of the song's own (its notes and events
-    // as they are, so events.json is not read); chart: one made in memory,
-    // the same way (AutoChart's, SNIFF's, the chart editor's preview).
+    // chartFile: this chart instead of the song's own (the chart editor's
+    // preview: its notes and events as they are, so events.json is not read).
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
-                     const std::string& chartFile = std::string(), const Chart* chart = nullptr);
+                     const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr);
     PcmPtr preview(const SongEntry& e);  // instrumental only, for menus
     // The song's audio read again from its files, the chart left alone (the
     // chart editor's Reload audio).

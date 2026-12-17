@@ -11,6 +11,8 @@
 
 #include "autochart.hpp"
 #include "chart_stream.hpp"
+#include "ghx_chart.hpp"
+#include "ghx_psych_policy.hpp"
 #include "common.hpp"
 #include "json.hpp"
 #include "mod_install.hpp"
@@ -112,7 +114,7 @@ static PcmPtr streamOrNull(const std::string& path, double startFraction = 0.0) 
 }
 
 Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
-                          const std::string& chartFile, const Chart* chart) {
+                          const std::string& chartFile, bool pagedGhx, const Chart* chart) {
     Prepared p;
     // A chart given instead of the song's own (the chart editor's preview,
     // AutoChart's and SNIFF's PLAY CHART): it is played over the song's
@@ -222,7 +224,18 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
             std::string err;
             p.chartPath = e.chartPaths[idx];
-            if (!loadChartFile(e.chartPaths[idx], diff, p.chart, err, meta, 0, extraKeys)) {
+#ifdef GH_ENABLE_GHX
+            if (pagedGhx && hasGhxExtension(p.chartPath)) {
+                try {
+                    if (mirror) throw std::runtime_error("Paged GHX: mirror is not supported");
+                    p.paged=std::make_unique<GhxGameplaySource>(p.chartPath,diff,extraKeys,ghxDesktopAdmission());
+                    if (!p.paged->chronological()) throw std::runtime_error("Paged GHX requires globally time-ordered records");
+                    p.chart=p.paged->metadata();
+                    ghxMinScrollMultiplier(p.chart);
+                } catch(const std::exception& ex) {p.error=ex.what();p.paged.reset();return p;}
+            } else
+#endif
+            if (!loadChartFile(p.chartPath, diff, p.chart, err, meta, 0, extraKeys)) {
                 p.error = err;
                 return p;
             }
@@ -234,6 +247,12 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (!equalsI(pathStr(f.filename()), "events.json")) continue;
             std::string evText;
             if (readTextFile(pathStr(f), evText)) {
+#ifdef GH_ENABLE_GHX
+                if(p.paged) {
+                    json::Document events;
+                    if(!events.parse(evText)) {p.error="Paged GHX: malformed external events.json";p.paged.reset();return p;}
+                }
+#endif
                 psych::parseEvents(evText, p.chart.events);
                 std::stable_sort(p.chart.events.begin(), p.chart.events.end(),
                                  [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
@@ -262,6 +281,14 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         p.chart.mirror();
         if (p.voiceO) std::swap(p.voiceP, p.voiceO);
     }
+#ifdef GH_ENABLE_GHX
+    if (p.paged) {
+        try {ghxMinScrollMultiplier(p.chart);}
+        catch(const std::exception& ex){p.error=ex.what();p.paged.reset();return p;}
+        if (!p.paged->count()) {p.error="chart has no notes";return p;}
+        if (!p.inst && !p.voiceP && !p.voiceO) {p.error="Paged GHX requires playable audio";return p;}
+    } else
+#endif
     if (p.chart.notes.empty()) { p.error = "chart has no notes"; return p; }
     p.ok = true;
     return p;
