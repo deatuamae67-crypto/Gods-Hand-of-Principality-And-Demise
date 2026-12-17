@@ -1,6 +1,28 @@
 # Consolidated integration: upstream 2.8.0 and strict GHX
 
-PR #6 consolidates the changes from #3, #4 and #5. The comparison below describes the selected resolutions.
+## 2.8.0 (GHX)
+
+The numeric version remains 2.8.0 for the updater. This integration preserves the original [v2.8.0 source](https://github.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/tree/v2.8.0) and its downloads. The full desktop artifacts include the game, command-line tools, a guide and SHA-256 checksums. See [the GHX guide](wiki/GHX.md) for portable and full build settings.
+
+### Tested revisions
+
+- [Standalone GHX #11](https://github.com/deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart/pull/11) restored individual GHXS v10 records. The engine pins the tested commit `c04bd89` whose tree matches the merged GHX revision `4d9f58b`.
+- [Fork #6](https://github.com/twomadalt69420-ops/Gods-Hand-of-Principality-And-Demise-Other-AI-Tweaks/pull/6) reconciled the 2.8.0 source with the individual-note reader and editor. [Fork #7](https://github.com/twomadalt69420-ops/Gods-Hand-of-Principality-And-Demise-Other-AI-Tweaks/pull/7) added strict v10 input, direct THR and FNC1 import, legacy timing checks and [desktop package tests](https://github.com/twomadalt69420-ops/Gods-Hand-of-Principality-And-Demise-Other-AI-Tweaks/actions/runs/50160996850). The [tested fork integration](https://github.com/twomadalt69420-ops/Gods-Hand-of-Principality-And-Demise-Other-AI-Tweaks/commit/b3c8987ba0a7403e11d425e4384e4c1890f33441) is the source for this edition.
+
+### Verification results
+
+[Cross-reader playback](https://github.com/twomadalt69420-ops/Gods-Hand-of-Principality-And-Demise-Other-AI-Tweaks/actions/runs/50159519053) compared twelve GHXS v10 configurations with ordinary GHX for 4,097 taps per chart. Editor exports matched the source and invalid or over-budget inputs were rejected. A separate local comparison on the final revision used a v10 dense, ranked projection and a page limit of 511. The player received exactly the same event digest and score from GHX and GHXS for both synthetic charts.
+
+| Player taps | Input | GHXS bytes | Stored bits per note | Judged | Missed |
+|---:|---|---:|---:|---:|---:|
+| 1,000,000 | Identical time and lane | 146 | 0.001168 | 1,000,000 | 0 |
+| 20,000 | Varying times and lanes | 22,700 | 9.08 | 20,000 | 0 |
+
+These are sizes after lossless compression. Each occurrence has a positive-width identifier before compression. The million-tap case also reached one million simultaneously active notes. A page limit does not bound the active gameplay set. Admission validates the entire input before gameplay. Keep the original source for provenance and external record review.
+
+## Fork history
+
+Fork PR #6 consolidates the changes from fork PRs #3, #4 and #5. The comparison below describes the selected resolutions.
 
 ## Immutable inputs
 
@@ -36,7 +58,7 @@ The following entries record the resolution of the ten overlaps between PRs #3 a
 - [x] Add full-build GHXS v10 playback and read-only input in the editor.
 - [x] Import physical THR and FNC1 records in the full converter before gameplay merges equal notes.
 - [x] Retain the three input histories, including upstream 2.8.0.
-- [ ] Recheck CI before integrating these changes. Original 2.8.0 is a read-only test reference.
+- [x] Recheck the fork builds and integration before bringing the tested tree upstream. The original 2.8.0 tag remains a read-only test reference.
 
 ## Temporary Apple CI policy (2026-12-16)
 
