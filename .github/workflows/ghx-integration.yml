@@ -34,6 +34,10 @@ jobs:
       - run: build/ghx/ghx_page_test build/ghx/fixtures/indexed.ghx
       - run: build/ghx/ghx_codec_test
       - run: build/ghx/ghx_editor_test build/ghx/fixtures
+      - name: Roll back partial editor saves and preserve previous backups
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Isrc tests/editor_save_test.cpp -o build/ghx/editor-save-test
+          build/ghx/editor-save-test build/ghx/editor-save-scratch
       - run: build/ghx/ghx-pages build/ghx/fixtures/rev3.ghx 0 1000 --page-records 1 --index-mib 1
       - run: build/ghx/ghx-edit build/ghx/fixtures/edited.ghx list 0 1000
       - run: |

@@ -24,6 +24,17 @@ GHB = base64.b64decode(
 )
 
 
+# The same chart via writeGhn with autoCharted set.
+GHAC = base64.b64decode(
+    "R0hBQwMAAAAAAAAAAQAAAEAAAAAAAAAA6gAAANsBAAA8Nk7jKgEAAAAAAAANAAAAm89hezcBAAAA"
+    "AAAAQvDybnjanZG9TgMxDMffxfMN4YQY7gmQgE5siMHNOdeIfClxQFF1746vUVsEYumUv3/+do6w"
+    "HAJMdwOwZUcwwTMtqBsMMFtjrK6Om9BdzB6d0JhSDBRYmFjJYaPc9WL6WxgX6vKDWoHpXpid6elk"
+    "vKlBvQtIRPOpb4hMry3R5gMQF5NPUYyjjOTpRbgaYJ+8RI9qHa54VOrseVCrZJqoa/mdubWW1M1f"
+    "SLON4U+Ir4UfrazEuVJfxKArItHxRe8JuW/z/zA3VerD06dcdRtNNFaO+oD5UqjfeSenkggYf/zD"
+    "mSlhGb+uIes3lsOUygACEwABIRN4gISvXwAAgNCs8w4BAwAAAAAAgISvXwAA"
+)
+
+
 def check_chart(path):
     song = json.loads(path.read_text(encoding="utf-8"))["song"]
     assert song.get("shortHolds") is True, song
@@ -43,7 +54,7 @@ def main(build):
             raise RuntimeError(p.stdout)
         return p.stdout
 
-    for case in ("json", "ghc", "ghb", "failure", "conflict"):
+    for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision"):
         with tempfile.TemporaryDirectory(prefix="legacy-", dir=songs) as tmp:
             folder = Path(tmp)
             shutil.copyfile(songs / "ghx-fixture" / "Inst.wav", folder / "Inst.wav")
@@ -51,6 +62,31 @@ def main(build):
             dest = folder / "chart.json"
             original = folder / "chart.GHB"
             args = ["--editor", "custom:songs/" + folder.name, "Normal", "--quit-after", "18"]
+            if case == "ghac":
+                auto = folder / "Chart.GHAC"
+                auto.write_bytes(GHAC)
+                log = run(*args, "--editor-save")
+                assert "Saved Chart.GHAC" in log, log
+                assert auto.read_bytes().startswith(b"GHAC")
+                assert (folder / "Chart.GHAC.bak").read_bytes() == GHAC
+                assert [p for p in folder.iterdir() if p.suffix.lower() == ".ghac"] == [auto]
+                assert not list(folder.glob("*.json"))
+                continue
+            if case == "precision":
+                # The parsed float is above the tap threshold. Rounding it
+                # to six decimals alone takes it just below the threshold.
+                chart = {"song": {"song": "Rounding", "bpm": 120.00022, "notes": [
+                    {"mustHitSection": True, "sectionNotes": [[100, 0, 124.87477111816406]]}]}}
+                dest.write_text(json.dumps(chart), encoding="utf-8")
+                log = run(*args, "--editor-save")
+                assert "Saved chart.json" in log, log
+                assert json.loads(dest.read_bytes())["song"]["shortHolds"] is True
+                with tempfile.TemporaryDirectory() as output:
+                    reopened = Path(output) / "reopened.json"
+                    run(*args, "--editor-export", reopened)
+                    song = json.loads(reopened.read_bytes())["song"]
+                    assert song["notes"][0]["sectionNotes"][0][2] == 124.874771, song
+                continue
             if case == "json":
                 dest.write_text(json.dumps(CHART), encoding="utf-8")
             elif case == "ghc":
