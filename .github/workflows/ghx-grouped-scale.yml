@@ -47,7 +47,9 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build/grouped-scale
-          /usr/bin/time -v -o build/grouped-scale/write-time.txt build/ghx/ghx-scale-generate build/grouped-scale/chart.ghx "$NOTES" --grouped --profile balanced --block-size 8388608 --construct-only | tee build/grouped-scale/construct.json
+          # Keep the full 10B gate and balanced codec. Compression workers finish
+          # independently, but the writer drains blocks in input order.
+          /usr/bin/time -v -o build/grouped-scale/write-time.txt build/ghx/ghx-scale-generate build/grouped-scale/chart.ghx "$NOTES" --grouped --profile balanced --workers 4 --block-size 8388608 --construct-only | tee build/grouped-scale/construct.json
           python3 -c 'import json,sys; x=json.load(open("build/grouped-scale/construct.json")); n=int(sys.argv[1]); assert (x["generated_notes"],x["verified_notes"],x["valid"],x["revision"],x["base_revision"],x["directory_groups"],x["sections"])==(n,0,False,8,6,64,(n-1)//65536+1); assert len(x["expected_ordered_sha256"])==64' "$NOTES"
           cd build/grouped-scale
           sha256sum chart.ghx > archive.sha256
