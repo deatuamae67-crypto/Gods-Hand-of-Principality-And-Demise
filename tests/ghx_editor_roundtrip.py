@@ -55,7 +55,8 @@ def main(build):
             raise RuntimeError(f"{case}: exit {p.returncode} from {p.args!r}\n{p.stdout}")
         return p.stdout
 
-    for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision"):
+    for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision",
+                 "author", "block", "collision", "multiplier"):
         with tempfile.TemporaryDirectory(prefix="legacy-", dir=songs) as tmp:
             folder = Path(tmp)
             shutil.copyfile(songs / "ghx-fixture" / "Inst.wav", folder / "Inst.wav")
@@ -63,6 +64,35 @@ def main(build):
             dest = folder / "chart.json"
             original = folder / "chart.GHB"
             args = ["--editor", "custom:songs/" + folder.name, "Normal", "--quit-after", "120"]
+            if case in ("author", "block", "collision", "multiplier"):
+                chart = json.loads(json.dumps(CHART))
+                if case == "block":
+                    chart["song"]["notes"][0]["sectionNotes"].append([100, 0, 0])
+                if case == "multiplier":
+                    chart["song"]["events"] = [[0, [["Change Note Multiplier", "3", ""]]]]
+                raw = json.dumps(chart).encode()
+                dest.write_bytes(raw)
+                ghx = folder / "chart.ghx"
+                if case == "collision":
+                    ghx.write_bytes(b"existing file")
+                log = run(*args, "--editor-save-ghx")
+                assert dest.read_bytes() == raw and not list(folder.glob(".gh-save-*"))
+                if case == "collision":
+                    assert "already exists" in log and ghx.read_bytes() == b"existing file", log
+                elif case != "author":
+                    assert not ghx.exists(), log
+                    assert ("individual unit notes" if case == "block" else "multipliers are forbidden") in log, log
+                else:
+                    assert "Saved chart.ghx" in log and ghx.read_bytes()[:4] == b"GHX1", log
+                    with tempfile.TemporaryDirectory() as output:
+                        exported = Path(output) / "restored.json"
+                        subprocess.run([build / "ghx-edit", ghx, "export-json", exported], check=True, timeout=30)
+                        check_chart(exported)
+                    play = json.loads(subprocess.check_output([build / "ghx-paged-play", ghx,
+                                      "--stream-events", "--event-digest"], timeout=30))
+                    assert int(play["verified_notes"]) == int(play["loaded_notes"]) == 2, play
+                    assert int(play["misses"]) == int(play["skipped_notes"]) == 0, play
+                continue
             if case == "ghac":
                 auto = folder / "Chart.GHAC"
                 auto.write_bytes(GHAC)
