@@ -39,6 +39,8 @@
 #include "keys.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
+#include "json.hpp"
+#include "psych.hpp"
 #include "raylib.h"
 #include "scene.hpp"
 #include "song_scan.hpp"
@@ -1580,6 +1582,26 @@ private:
     // ------------------------------------------------------------- saving --
     bool eventsInChart() const { return eventsFile_.empty() || !eventsSeparate_; }
 
+#if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+    void validateGhxEvents(const fs::path& directory) const {
+        Chart metadata;
+        metadata.events = events_;
+        // Gameplay reads every events.json beside the selected file. A new
+        // audio-only grid has not opened that file, so leave it untouched
+        // and validate its events together with those about to be written.
+        for (const auto& sibling : fs::directory_iterator(directory)) {
+            if (!equalsI(pathStr(sibling.path().filename()), "events.json") || !sibling.is_regular_file()) continue;
+            std::string text;
+            json::Document document;
+            if (!readTextFile(pathStr(sibling.path()), text) || !document.parse(text))
+                throw std::runtime_error("cannot read external events.json");
+            if (!eventsInChart() && fs::equivalent(sibling.path(), toPath(eventsFile_))) continue;
+            psych::parseEvents(document, metadata.events);
+        }
+        ghxMinScrollMultiplier(metadata);
+    }
+#endif
+
     std::string eventsJson() const {
         std::string o = "[";
         bool firstEv = true;
@@ -1923,6 +1945,12 @@ private:
         const fs::path hp = fs::path(p).replace_extension(kGhxExt);
         if (wantGhx) {
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+            try {
+                validateGhxEvents(hp.parent_path());
+            } catch (const std::exception& ex) {
+                flash(std::string("Could not save chart: ") + ex.what());
+                return false;
+            }
             if (autoCharted_ || compressedSpam_ || notes_.empty() ||
                 std::any_of(notes_.begin(), notes_.end(), [](const EdNote& n) { return n.stack != 1; })) {
                 flash("GHX requires individual unit notes. Grouped notes, AutoChart and empty charts cannot be saved as GHX.");
@@ -1987,9 +2015,6 @@ private:
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
             std::string nextHash;
             if (wantGhx) {
-                Chart metadata;
-                metadata.events = events_;
-                ghxMinScrollMultiplier(metadata);
                 const auto staged = pending.stage(hp);
                 authored::save(staged, notes_.size(), [&](const AuthoredNoteSink& emit) {
                     return minifyJson(buildJson(eventsInChart(), nullptr, emit));

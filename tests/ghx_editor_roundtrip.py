@@ -74,6 +74,16 @@ def main(build):
                     assert song["notes"] and not any(s["sectionNotes"] for s in song["notes"])
                 log = run(*args, "--editor-save-ghx")
                 assert "individual unit notes" in log and not list(folder.glob("*.ghx")), log
+                sidecar = folder / "Events.JSON"
+                for raw, diagnostic in (
+                    (b'{"song":{"events":[[0,[["Change Note Multiplier","3",""]]]]}}', "multipliers are forbidden"),
+                    (b'{"song":', "cannot read external events.json"),
+                    (b'{"song":{"events":[[0,[["Add Camera Zoom","1",""]]]]}}', "individual unit notes"),
+                ):
+                    sidecar.write_bytes(raw)
+                    log = run(*args, "--editor-save-ghx")
+                    assert diagnostic in log and sidecar.read_bytes() == raw, log
+                    assert not list(folder.glob("*.ghx")) and not list(folder.glob("*.bak*"))
                 continue
             if case in ("author", "block", "collision", "multiplier"):
                 chart = json.loads(json.dumps(CHART))

@@ -130,18 +130,25 @@ builds without GHX do not provide this writer.
   that the native reader opens the first output and that the second attempt
   refuses the existing path without changing its SHA-256 digest.
 
-## Read-only GHX in ordinary builds
+## Ordinary playback and new charts
 
 The default build links the resident reader with the upstream compatibility
 headers, miniz, zstd and engine digest code. It reads supported ordinary
 files with up to 10 million records. The scanner excludes charts that
-require paging. The portable editor refuses editing individual-note charts
-to avoid losing duplicates. Full builds keep their original native libraries,
-paging, writer, and export controls. Both options can also be disabled.
+require paging. Use the Song tab to create an ordinary GHX directly from
+the grid. Portable builds use revision 1. Full builds write indexed charts
+and provide the paged editor for reopening existing archives. Both options
+can also be disabled.
+
+The editor verifies every staged occurrence and the chart metadata before
+publishing. A music file without a chart opens a blank manual grid.
+The editor checks external events in the destination folder against the
+same playback rules. Unopened events files remain untouched. See the
+[GHX guide](wiki/GHX.md) for compression options and direct repacking.
 
 The core workflow exercises Unicode, decimal and codec checks and plays
 plain and indexed fixtures with duplicate notes. It also checks refusal of
-unsupported or damaged inputs and writing in the portable build. Native
+unsupported or damaged inputs and a multi-block portable save. Native
 GHXS restoration is available in full builds. Direct THR/FNC1 imports are separate.
 
 ## Comparison with original 2.8.0 after the portable reader
