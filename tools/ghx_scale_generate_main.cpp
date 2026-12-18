@@ -44,7 +44,7 @@ static void hashRecord(gh::Sha256& h,uint32_t section,std::string_view note){
 }
 int main(int argc,char** argv){
     try{
-        check(argc>=3,"usage: ghx-scale-generate NEW.ghx NOTE_COUNT [--grouped] [--profile fast|balanced|absolute] [--block-size BYTES] [--no-block-cache] [--no-decode-cache] [--construct-only | --verify-existing]");
+        check(argc>=3,"usage: ghx-scale-generate NEW.ghx NOTE_COUNT [--grouped] [--profile fast|balanced|absolute] [--workers 1..4] [--block-size BYTES] [--no-block-cache] [--no-decode-cache] [--construct-only | --verify-existing]");
         fs::path destination(argv[1]);auto n=count(argv[2]);
         bool grouped=false,reuseDecoded=true,constructOnly=false,verifyExisting=false;
         ghx::WriterOptions options;options.max_notes=n;options.indexed=true;options.page_rows=32;
@@ -63,6 +63,8 @@ int main(int argc,char** argv){
                 else if(value=="balanced")options.profile=ghx::CompressionProfile::balanced;
                 else if(value=="absolute")options.profile=ghx::CompressionProfile::absolute;
                 else throw std::runtime_error("invalid scale profile");
+            }else if(flag=="--workers"){
+                auto workers=count(argv[i]);check(workers<=4,"workers must be 1..4");options.workers=unsigned(workers);
             }else if(flag=="--block-size"){
                 auto bytes=count(argv[i]);check(bytes<=ghx::max_block,"invalid scale block size");options.block_size=size_t(bytes);
             }else throw std::runtime_error("unknown scale option");
@@ -123,7 +125,7 @@ int main(int argc,char** argv){
             std::cout<<"{\"generated_notes\":"<<n<<",\"verified_notes\":0,\"valid\":false,\"blocks\":"<<layout.blocks()
                      <<",\"archive_bytes\":"<<bytes<<",\"revision\":"<<layout.revision()<<",\"base_revision\":"<<layout.base_revision()
                      <<",\"directory_groups\":"<<options.directory_groups<<",\"sections\":"<<sectionCount
-                     <<",\"block_size\":"<<options.block_size<<",\"expected_ordered_sha256\":\""<<expected.finishHex()
+                     <<",\"workers\":"<<options.workers<<",\"block_size\":"<<options.block_size<<",\"expected_ordered_sha256\":\""<<expected.finishHex()
                      <<"\",\"write_seconds\":"<<std::chrono::duration<double>(written-started).count()<<"}\n";
             return 0;
         }

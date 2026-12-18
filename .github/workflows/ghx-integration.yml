@@ -57,6 +57,8 @@ jobs:
         run: python3 tests/ghx_section_scale.py --bin build/ghx --out build/section-smoke --sections 10000
       - name: Native explicit record generator smoke
         run: build/ghx/ghx-scale-generate build/ghx/native-scale-smoke.ghx 100000
+      - name: Compare two and four grouped compression workers, then verify every record
+        run: python3 tests/ghx_grouped_workers.py build/ghx
       - name: End-to-end scale smoke (100000 explicit records)
         run: python3 tests/ghx_scale_benchmark.py --bin build/ghx --out build/scale --notes 100000
       - uses: actions/upload-artifact@v4
@@ -174,6 +176,8 @@ jobs:
             fi
           done
 
+      - name: Reopen editor saves after a tempo change and legacy chart replacement
+        run: ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a python3 tests/ghx_editor_roundtrip.py build/ghx
       - name: GHX timeline displays individual records
         run: |
           ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --press 2:tab,3:q,4:e,5:p,6:g,7:g,8:space --quit-after 10 > build/ghx/timeline.log 2>&1
