@@ -26,6 +26,7 @@
 
 #include "app.hpp"
 #include "audio_decode.hpp"
+#include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
 #include "chart_tools.hpp"
@@ -1593,8 +1594,10 @@ private:
         if (!stage_.empty()) o += ",\n  \"stage\": " + jsonStr(stage_);
         if (keys_ != 4) o += ",\n  \"keyCount\": " + std::to_string(keys_) + ",\n  \"mania\": " + std::to_string(keys_ - 1);
         for (const auto& [k, v] : songExtras_) o += ",\n  " + jsonStr(k) + ": " + v;  // the Data tab's, and what else the chart had
+        if (autoCharted_) o += ",\n  \"autochart\": true";
         o += ",\n  \"events\": " + (withEvents ? eventsJson() : std::string("[]"));
         o += ",\n  \"notes\": [";
+        bool shortHolds = false;
         size_t ni = 0;
         double prevBpm = sections_.empty() ? 120 : sections_[0].bpm;
         for (int s = 0; s <= last; ++s) {
@@ -1613,6 +1616,8 @@ private:
             while (ni < notes_.size() && (notes_[ni].t < b - 0.5 || s == last)) {
                 const EdNote& n = notes_[ni++];
                 if (n.t < a - 0.5 && s != 0) continue;
+                // Match parsePsych in the section actually written, including BPM changes.
+                if (n.len > 0 && n.len < 15000.0 / sec.bpm * 0.999) shortHolds = true;
                 // noteData is relative to the section's side: 0..K-1 is the side it focuses.
                 const bool player = n.col >= keys_;
                 const int lane = player ? n.col - keys_ : n.col;
@@ -1642,7 +1647,9 @@ private:
             }
             o += bin ? "}" : "]}";
         }
-        o += "\n  ]\n}}\n";
+        o += "\n  ]";
+        if (shortHolds) o += ",\n  \"shortHolds\": true";
+        o += "\n}}\n";
         if (bin) bin->finish();
         return o;
     }
@@ -1671,8 +1678,9 @@ private:
             if (e.diffs[i] == diff_ && i < e.chartPaths.size() && !e.chartPaths[i].empty() && e.metaPath.empty()) {
                 if (psychJsonFile(e.chartPaths[i])) return e.chartPaths[i];
                 // A binary chart: the Psych JSON beside it is what is saved (the .ghc follows).
-                if (endsWithI(e.chartPaths[i], kBinaryChartExt))
-                    return e.chartPaths[i].substr(0, e.chartPaths[i].size() - std::strlen(kBinaryChartExt)) + ".json";
+                if (endsWithI(e.chartPaths[i], kBinaryChartExt) || endsWithI(e.chartPaths[i], kBigitChartExt) ||
+                    endsWithI(e.chartPaths[i], kCountChartExt))
+                    return pathStr(toPath(e.chartPaths[i]).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
                 std::string file = e.chartPaths[i];
                 int pattern = 0;
@@ -1699,7 +1707,23 @@ private:
     static bool writeText(const fs::path& p, const std::string& text) {
         std::ofstream out(p, std::ios::binary | std::ios::trunc);
         out.write(text.data(), std::streamsize(text.size()));
+        out.close();
         return bool(out);
+    }
+
+    // Keep every displaced version, including a previous .bak and dangling links.
+    static std::string stepAside(const fs::path& source) {
+        std::error_code ec;
+        for (int k = 1; k < 1000; ++k) {
+            fs::path dest = source;
+            dest += k == 1 ? ".bak" : ".bak" + std::to_string(k);
+            const auto type = fs::symlink_status(dest, ec).type();
+            if (ec && ec != std::errc::no_such_file_or_directory) break;
+            if (type != fs::file_type::not_found) continue;
+            fs::rename(source, dest, ec);
+            return ec ? std::string() : pathStr(dest.filename());
+        }
+        return {};
     }
 
     // The chart as the game reads it with each stack as one note counting for
@@ -1870,7 +1894,9 @@ private:
         std::error_code ec;
         const fs::path p = toPath(path);
         fs::create_directories(p.parent_path(), ec);
-        const std::string ghcPath = path.substr(0, path.size() - pathStr(p.extension()).size()) + kBinaryChartExt;
+        std::string ghcPath = path.substr(0, path.size() - pathStr(p.extension()).size()) + kBinaryChartExt;
+        for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
+            if (entry_->diffs[i] == diff_ && equalsI(entry_->chartPaths[i], ghcPath)) ghcPath = entry_->chartPaths[i];
         const fs::path gp = toPath(ghcPath);
         // The count chart: the one it was read from, or beside the JSON.
         std::string ghnPath = path.substr(0, path.size() - pathStr(p.extension()).size()) + kCountChartExt;
@@ -1890,6 +1916,35 @@ private:
         if (wantJson && listed > Count(kMaxJsonNotes)) {
             flash("A JSON writes each of its " + listed.shown() + " notes out as text: Save as .ghc or .ghn (Song tab), which hold any number");
             return false;
+        }
+        // Match scanSongFolder's case-insensitive precedence. Gather before
+        // writing, but only move a chart after its replacement has closed.
+        std::vector<fs::path> displaced;
+        if (!wantGhn) {
+            const auto stem = pathStr(p.stem());
+            for (fs::directory_iterator it(p.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+                const auto& file = it->path();
+                if (!equalsI(pathStr(file.stem()), stem)) continue;
+                const auto name = pathStr(file);
+                if (!endsWithI(name, kCountChartExt) && !endsWithI(name, kBinaryChartExt) &&
+                    !endsWithI(name, kBigitChartExt) && !hasGhxExtension(name)) continue;
+                if (!it->is_regular_file(ec)) {
+                    if (ec) break;
+                    continue;
+                }
+                if (!wantGhc && hasGhxExtension(name) && isGhxChart(name)) {
+                    flash("A GHX chart would hide this JSON. Keep both by saving as .ghc or choose another name.");
+                    return false;
+                }
+                if ((endsWithI(name, kCountChartExt) && isCountChart(name)) ||
+                    (!wantGhc && ((endsWithI(name, kBinaryChartExt) && isBinaryChart(name)) ||
+                                  (endsWithI(name, kBigitChartExt) && isBigitChart(name)))))
+                    displaced.push_back(file);
+            }
+            if (ec) {
+                flash("Could not check the other charts in " + pathStr(p.parent_path()));
+                return false;
+            }
         }
         // Each file as it was is kept once, as .bak.
         auto backUp = [&](const fs::path& f, bool& done) {
@@ -1938,34 +1993,19 @@ private:
             const std::string skeleton = buildJson(eventsInChart(), &bin);
             std::string err;
             wroteGhc = writeBinaryChart(ghcPath, skeleton, sn, 3, err);
-            if (!wroteGhc && !wantJson) {
+            if (!wroteGhc) {
                 flash("Could not save the .ghc: " + err);
                 return false;
             }
-            if (!wroteGhc) note = "; the .ghc failed: " + err;
-            else if (!wantJson && hadJson) note = "; the .json beside it was left as it was";
-        } else if (hadGhc && !wantGhn) {
-            // Saved as Psych JSON only: the old .ghc would still be what the
-            // game plays, so it steps aside (as .ghc.bak, unless the original
-            // is already kept there; the JSON just written holds the chart).
-            const fs::path bak = toPath(ghcPath + ".bak");
-            const bool keptBefore = fs::exists(bak, ec);
-            if (!keptBefore) fs::rename(gp, bak, ec);
-            else fs::remove(gp, ec);
-            note = fs::exists(gp, ec) ? "; the old .ghc beside it could not be moved, and the game still plays it"
-                   : keptBefore       ? "; the old .ghc was removed (its original is in .ghc.bak)"
-                                      : "; the old .ghc is now .ghc.bak";
+            if (!wantJson && hadJson) note = "; the .json beside it was left as it was";
         }
-        if (hadGhn && !wantGhn) {
-            // Saved as JSON or .ghc: the old .ghn comes first for the game,
-            // so it steps aside the same way (as .ghn.bak).
-            const fs::path bak = toPath(ghnPath + ".bak");
-            const bool keptBefore = fs::exists(bak, ec);
-            if (!keptBefore) fs::rename(np, bak, ec);
-            else fs::remove(np, ec);
-            note += fs::exists(np, ec) ? "; the old .ghn beside it could not be moved, and the game still plays it"
-                    : keptBefore       ? "; the old .ghn was removed (its original is in .ghn.bak)"
-                                       : "; the old .ghn is now .ghn.bak";
+        for (const auto& old : displaced) {
+            const std::string backup = stepAside(old);
+            if (backup.empty()) {
+                flash("Could not move " + pathStr(old.filename()) + ". It can still hide the new chart.");
+                return false;
+            }
+            note += "; kept " + backup;
         }
         if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
@@ -1981,7 +2021,7 @@ private:
         // New files, or a .ghc gone: rescan so Freeplay (and the playtest)
         // see the chart the game will now play.
         std::string id = songId_;
-        if (entry_->builtin || entry_->autoChart || hasGhc != hadGhc || hasJson != hadJson || hasGhn != hadGhn) {
+        if (entry_->builtin || entry_->autoChart || !displaced.empty() || hasGhc != hadGhc || hasJson != hadJson || hasGhn != hadGhn) {
             auto ours = [&](const std::string& cp) {
                 return !cp.empty() &&
                        (fs::equivalent(toPath(cp), p, ec) || fs::equivalent(toPath(cp), gp, ec) || fs::equivalent(toPath(cp), np, ec));
