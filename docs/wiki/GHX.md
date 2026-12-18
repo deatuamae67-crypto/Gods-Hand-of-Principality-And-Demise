@@ -40,6 +40,21 @@ staging file before publication. Keep the original for provenance.
 
 ## GHXS v10
 
+From the [standalone GHX project](https://github.com/deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart)
+with Python and its codec requirements installed, choose a fresh output name.
+Use the desktop target because the unconstrained optimizer can choose an
+earlier GHXS transport.
+
+```sh
+python strict_storage_research.py build song.json song.ghxs --engine-v10
+python audit_explicit_ordinal.py song.ghxs --source-chart song.json --source-note-bytes
+ghx-paged-play song.ghxs --stream-events --event-digest
+```
+
+The last command uses the full desktop tools. For Freeplay, put
+`song.ghxs` beside the audio in `songs/song/`. Use a separate test folder
+if a same-stem ordinary GHX or legacy chart would take precedence.
+
 A full build opens a strict transport as read-only input. It stages the
 verified projection, restores the records into a temporary GHX file and
 uses the ordinary paged reader. Budget space for the projection and
@@ -48,6 +63,30 @@ cache while validating and two cache copies during delivery. Set
 archive and record limits, each 8 GiB by default. Brotli input requires
 the Brotli decoder at build time. Keep the original GHXS as evidence.
 Validation reads all notes once before gameplay begins.
+
+### Built-in song comparison
+
+The cross-reader workflow runs `tests/ghx_builtin_charts.py` on all
+built-in difficulties, counting every input note. Both desktop formats
+must produce the original JSON values, identical scores and event
+digests, without skips or misses. The temporary legacy files provide
+size references only. The test publishes no game charts.
+
+Local run on 14 difficulties and 5,018 notes, including headers and metadata
+
+| Format | Total bytes |
+|---|---:|
+| Psych JSON | 271,983 |
+| THR | 28,400 |
+| Ordinary GHX from the engine | 22,786 |
+| GHC | 14,504 |
+| GHB | 13,368 |
+| GHN | 11,583 |
+| GHXS v10 from the desktop profile | 8,238 |
+
+These are measurements for this corpus. Chart structure and compressor
+versions affect sizes. The test checks playback and prints the current
+sizes without making a size threshold a condition of correctness.
 
 ## Resident playback
 
