@@ -48,10 +48,11 @@ def main(build):
     songs = base / "songs"
 
     def run(*args):
+        print("Editor case", case, *args, flush=True)
         p = subprocess.run([game, "--base", base, *args], stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, timeout=60)
         if p.returncode:
-            raise RuntimeError(p.stdout)
+            raise RuntimeError(f"{case}: exit {p.returncode} from {p.args!r}\n{p.stdout}")
         return p.stdout
 
     for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision"):
@@ -61,7 +62,7 @@ def main(build):
             # "chart" is a Normal difficulty whose stem differs from the folder.
             dest = folder / "chart.json"
             original = folder / "chart.GHB"
-            args = ["--editor", "custom:songs/" + folder.name, "Normal", "--quit-after", "18"]
+            args = ["--editor", "custom:songs/" + folder.name, "Normal", "--quit-after", "120"]
             if case == "ghac":
                 auto = folder / "Chart.GHAC"
                 auto.write_bytes(GHAC)
