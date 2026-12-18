@@ -23,8 +23,15 @@ def benchmark(engine, upstream):
                                   "build", src, strict, "--engine-v10", "--max-notes", count))
             assert data["ghxs_version"] == 10 and data["outer_mode"] in (0, 2, 4)
             assert data["occurrence_conformance"]["source_occurrences_compared"] == count
+            ordinary = src.with_suffix(".ghx")
+            repacked = src.with_suffix(".repacked.ghxs")
+            original = ordinary.read_bytes()
+            report = json.loads(run(sys.executable, upstream/"strict_storage_research.py",
+                                    "build", ordinary, repacked, "--engine-v10", "--max-notes", count))
+            assert report["ghxs_version"] == 10 and report["explicit_ids"] == count
+            assert ordinary.read_bytes() == original
             events = []
-            for archive in (src.with_suffix(".ghx"), strict):
+            for archive in (ordinary, strict, repacked):
                 before = archive.read_bytes()
                 restored = archive.with_suffix(archive.suffix + ".json")
                 run(engine/"ghx-edit", archive, "export-json", restored)
@@ -36,7 +43,7 @@ def benchmark(engine, upstream):
                 assert int(play["skipped_notes"]) == int(play["misses"]) == 0, src.name
                 assert archive.read_bytes() == before
                 events.append((play["event_sha256"], play["score"]))
-            assert events[0] == events[1], src.name
+            assert events[0] == events[1] == events[2], src.name
             sizes = {k: src.with_suffix("." + k).stat().st_size for k in totals}
             print(src.stem, count, sizes)
             for k, size in sizes.items():

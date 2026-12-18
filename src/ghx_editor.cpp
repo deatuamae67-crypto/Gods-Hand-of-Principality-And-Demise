@@ -1,5 +1,6 @@
 #include "ghxs_source.hpp"
 #include "ghx_editor.hpp"
+#include "ghx_authored.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_physical.hpp"
 #include "ghx/reader.hpp"
@@ -181,9 +182,7 @@ uint64_t exportExplicitGhx(const fs::path& source,const fs::path& destination,st
     exportStep(destination,progress,GhxExportPhase::hashing,0,expected.value_or(0));
     const auto before=fileHash(source,nullptr,progress);
     const auto admission=ghxDesktopAdmission();
-    ghx::WriterOptions options;
-    options.indexed=true;options.page_rows=32;options.compact_blocks=true;
-    options.max_notes=admission.maxNotes;options.workers=admission.workers;
+    auto options=authored::optionsFor(admission,fs::file_size(source)<=(256u<<10));
     options.pack_progress=[&](ghx::PackPhase phase,uint64_t done,uint64_t total){
         const auto step=phase==ghx::PackPhase::writing?GhxExportPhase::writing:
                         phase==ghx::PackPhase::verifying?GhxExportPhase::verifying:GhxExportPhase::hashing;

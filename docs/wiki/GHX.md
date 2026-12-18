@@ -3,9 +3,10 @@
 Ordinary builds include resident playback using the bundled libraries.
 The scanner accepts ordinary charts with a supported base revision below
 6 and at most 10 million records. Place a `.ghx` next to the song's audio
-and normal Psych metadata. The loader reads it directly. The portable
-configuration has no GHX writer or paged editor. Disable the portable
-reader with `-DGH_GHX_PORTABLE_READER=OFF` if required.
+and normal Psych metadata. The loader reads it directly. Portable builds
+can create ordinary GHX files from the Song tab. Reopening an existing
+GHX for editing requires the full desktop editor. Disable portable GHX
+with `-DGH_GHX_PORTABLE_READER=OFF` if required.
 
 For paging, editing and verified export to a fresh file, select the full
 desktop build. It takes precedence over the portable option.
@@ -20,6 +21,38 @@ The existing zstd library is reused. On Windows, equivalent CMake-visible
 ZLIB, BZip2, LibLZMA, OpenSSL and RapidJSON packages are required. The full
 build exports individual records. It rejects implicit multipliers and
 keeps the original source intact.
+
+## Creating a GHX in the chart editor
+
+Open a song in Freeplay and press **7**. For a song without a chart,
+place the audio in the songs folder first. The editor opens a blank grid
+at 120 BPM. Set the tempo and place individual notes on the grid. In **Song → Save as** select **GHX .ghx**, then choose **Save (F2)**
+or **Save and play**. The song list rescans the new file before a playtest.
+A built-in song gets a copy in the songs folder. A custom chart keeps its
+JSON. Higher-priority legacy binaries move to numbered backups. A separate
+events file participates in the same save.
+
+Each note is sent directly to the writer in editor order. Its section,
+length and complete JSON token contribute to an ordered SHA-256 digest.
+The editor reopens the staged chart and checks that digest, the note
+count and the metadata before committing. Further saves in the same
+session check the previous file hash. An unrelated GHX or GHXS with
+the same stem blocks a new save. The ordinary editor refuses empty
+charts, grouped counts, AutoChart data, multipliers and events unsupported
+by paged gameplay. For exact import of existing JSON containing coincident
+notes, use the full converter before the ordinary editor groups them.
+
+Portable builds write revision 1 with stored or DEFLATE blocks. Full
+builds write indexed files and switch to paged directories above
+32,768 notes. The full JSON converter selects a compressed flat index
+for input files up to 256 KiB. Larger files keep paged directories.
+Full builds use the max profile on small charts and balanced on larger
+ones. Set `GHX_COMPRESSION` to `fast`, `balanced`, `max` or `absolute` before
+launching the game to override the compression search for new charts
+and conversions. The absolute search can make saving substantially slower.
+All saves do a full verification pass. For automated
+testing use `godshand --editor SONG Normal --editor-save-ghx` on a
+chart without a same-stem GHX.
 
 ## Converting physical notes
 
@@ -39,6 +72,12 @@ staging file before publication. Keep the original for provenance.
 - No implicit title, offset, count or format substitution is performed.
 
 ## GHXS v10
+
+For stronger compression after saving, the standalone GHX tools can take
+the editor's ordinary file directly. Run
+`python strict_storage_research.py build song.ghx game.ghxs --engine-v10`
+with a fresh output name. Keep the editable GHX and use the read-only GHXS
+for playback in a full desktop build.
 
 From the [standalone GHX project](https://github.com/deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart)
 with Python and its codec requirements installed, choose a fresh output name.
@@ -78,12 +117,16 @@ Local run on 14 difficulties and 5,018 notes, including headers and metadata
 |---|---:|
 | Psych JSON | 271,983 |
 | THR | 28,400 |
-| Ordinary GHX from the engine | 22,786 |
+| Ordinary GHX, default engine conversion | 20,302 |
+| Ordinary GHX, absolute engine conversion | 16,635 |
 | GHC | 14,504 |
 | GHB | 13,368 |
 | GHN | 11,583 |
-| GHXS v10 from the desktop profile | 8,238 |
+| GHXS v10 from the desktop profile | 8,231 |
 
+The previous paged engine export used 22,786 bytes for the same inputs.
+The default and absolute runs both reproduced the JSON values and game
+event digests, including after direct conversion from GHX to GHXS.
 These are measurements for this corpus. Chart structure and compressor
 versions affect sizes. The test checks playback and prints the current
 sizes without making a size threshold a condition of correctness.

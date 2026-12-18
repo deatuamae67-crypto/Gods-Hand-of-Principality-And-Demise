@@ -1,5 +1,7 @@
 #ifdef GH_GHX_PORTABLE_READER
 #include "ghx/codec.hpp"
+#include "ghx_authored.hpp"
+#include "editor_save.hpp"
 #else
 #include "ghx/encoder.hpp"
 #endif
@@ -74,6 +76,34 @@ static void testOrdinaryRecordCodecs(){
     refuse(41,bytes(binary),raw.size());
     std::cout<<"ordinary codecs 35 and 40 preserve individual source records\n";
 }
+#ifdef GH_GHX_PORTABLE_READER
+static void testPortableAuthoring() {
+    // All files live in a private staging directory removed by Save.
+    gh::editor_files::Save scratch;
+    const auto path = scratch.stage(std::filesystem::current_path() / "portable-test.ghx");
+    const std::string metadata = R"({"song":{"song":"Created","bpm":120,"notes":[{"sectionNotes":[]},{"sectionNotes":[]}]}})";
+    const std::string typed = R"([10,1,25.25,"Alt Animation"])";
+    const std::string tap = "[100,3,0]";
+    auto generate = [&](const gh::AuthoredNoteSink& emit) {
+        for (unsigned i = 0; i < 70003; ++i) emit(i < 1000 ? 0 : 1, i < 1000 ? typed : tap);
+        return metadata;
+    };
+    gh::authored::save(path, 70003, generate);
+    Reader reader(path);
+    check(reader.blocks() > 1 && reader.chart_json() == metadata, "portable GHX directory");
+    unsigned i = 0;
+    reader.visit_all([&](const NoteRecord& row) {
+        check(row.section == (i < 1000 ? 0u : 1u) && row.json == (i < 1000 ? typed : tap),
+              "portable GHX record mismatch");
+        ++i;
+    });
+    check(i == 70003, "portable GHX count changed");
+    bool refused = false;
+    try { gh::authored::save(path, 70003, generate); }
+    catch (const std::runtime_error&) { refused = true; }
+    check(refused, "portable GHX overwrote an occupied staging path");
+}
+#endif
 int main(){
     try{
         const auto cap=std::min<std::uint64_t>(std::string().max_size(),std::numeric_limits<std::streamsize>::max());
@@ -82,6 +112,9 @@ int main(){
         try{(void)ghx::limits::checked_read_size(cap+1);}catch(const std::runtime_error&){oversized=true;}
         check(oversized,"unrepresentable read size accepted");
         testOrdinaryRecordCodecs();
+#ifdef GH_GHX_PORTABLE_READER
+        testPortableAuthoring();
+#endif
         // Test the SAX fast path and DOM fallback against exact decimal
         // bounds with signs, exponents, whitespace and nested metadata.
         const std::vector<std::string> valid{
