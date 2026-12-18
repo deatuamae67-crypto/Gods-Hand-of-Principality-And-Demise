@@ -34,6 +34,10 @@ jobs:
       - run: build/ghx/ghx_page_test build/ghx/fixtures/indexed.ghx
       - run: build/ghx/ghx_codec_test
       - run: build/ghx/ghx_editor_test build/ghx/fixtures
+      - name: Roll back partial editor saves and preserve previous backups
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Isrc tests/editor_save_test.cpp -o build/ghx/editor-save-test
+          build/ghx/editor-save-test build/ghx/editor-save-scratch
       - run: build/ghx/ghx-pages build/ghx/fixtures/rev3.ghx 0 1000 --page-records 1 --index-mib 1
       - run: build/ghx/ghx-edit build/ghx/fixtures/edited.ghx list 0 1000
       - run: |
@@ -177,7 +181,14 @@ jobs:
           done
 
       - name: Reopen editor saves after a tempo change and legacy chart replacement
-        run: ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a python3 tests/ghx_editor_roundtrip.py build/ghx
+        # Multiple short-lived clients share the display. Keep Xvfb running
+        # between clients and require both complete passes to succeed.
+        run: |
+          export ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf"
+          for pass in 1 2; do
+            echo "Editor round trip $pass"
+            xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset -nolisten tcp" python3 tests/ghx_editor_roundtrip.py build/ghx
+          done
       - name: GHX timeline displays individual records
         run: |
           ALSA_CONFIG_PATH="$PWD/build/ghx/asound.conf" xvfb-run -a build/ghx/godshand --base build/ghx/fixtures --editor custom:songs/ghx-fixture Normal --press 2:tab,3:q,4:e,5:p,6:g,7:g,8:space --quit-after 10 > build/ghx/timeline.log 2>&1
