@@ -25,6 +25,7 @@
 #include <unordered_map>
 
 #include "app.hpp"
+#include "autochart.hpp"
 #include "audio_decode.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
@@ -198,7 +199,23 @@ public:
         }
         const SongEntry copy = *entry_;
         const std::string d = diff_;
-        job_ = std::async(std::launch::async, [copy, d] { return app().library.prepare(copy, d, false); });
+        job_ = std::async(std::launch::async, [copy, d] {
+            // Freeplay offers 7 for audio without a chart. Gameplay needs
+            // notes already present, whereas the editor starts with a grid.
+            if (copy.autoChart && !kAutoChartOpen) {
+                for (size_t i = 0; i < copy.diffs.size(); ++i) {
+                    if (copy.diffs[i] != d || (i < copy.chartPaths.size() && !copy.chartPaths[i].empty())) continue;
+                    auto blank = app().library.reloadAudio(copy);
+                    if (blank.ok) {
+                        blank.chart.title = copy.title;
+                        blank.chart.difficulty = d;
+                        blank.chart.finalize(120);
+                    }
+                    return blank;
+                }
+            }
+            return app().library.prepare(copy, d, false);
+        });
     }
 
     bool wantsMenuMusic() const override { return false; }
@@ -609,8 +626,9 @@ private:
         voiceO_ = p.voiceO;
         needsVoices_ = voiceP_ || voiceO_;
         adoptChart(c, inst_ ? double(inst_->frames()) * 1000.0 / Mixer::kRate : 0.0);
-        // Psych keeps events in events.json when the song has one: keep doing so.
-        if (!entry_->dataDir.empty()) {
+        // A new grid loaded only audio. It must not replace an events file it never opened.
+        const bool blank = entry_->autoChart && c.notes.empty() && !c.autoCharted;
+        if (!blank && !entry_->dataDir.empty()) {
             std::error_code ec;
             for (const auto& f : fs::directory_iterator(toPath(entry_->dataDir), ec))
                 if (equalsI(pathStr(f.path().filename()), "events.json")) eventsFile_ = pathStr(f.path());
@@ -647,6 +665,7 @@ private:
         a.mixer.setTracks(inst_, voiceP_, voiceO_);
         a.mixer.setRate(1.0);
         if (entry_->builtin) flash("Built-in song: saving makes an editable copy in songs/");
+        if (blank) flash("New chart: set BPM in Song and place notes on the grid");
         if (autoCharted_) flash("Made by AutoChart: it saves as .ghac only, which no other engine reads");
         else if (compressedSpam_) flash("Compressed spam (notes worth more than one): it saves as iutk .bin, its own format");
     }

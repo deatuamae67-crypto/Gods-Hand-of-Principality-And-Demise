@@ -19,6 +19,7 @@ using AuthoredNoteSink = std::function<void(std::uint32_t, std::string_view)>;
 #ifdef GH_ENABLE_GHX
 #include "ghx/writer.hpp"
 #include "ghx_pages.hpp"
+#include <cstdlib>
 #else
 #include "miniz.h"
 #endif
@@ -44,7 +45,31 @@ inline void hashNote(Sha256& hash, std::uint32_t section, View note) {
     hash.update(note.data(), note.size());
 }
 
-#ifndef GH_ENABLE_GHX
+#ifdef GH_ENABLE_GHX
+inline ghx::WriterOptions optionsFor(const GhxPageOptions& admission, bool small) {
+    ghx::WriterOptions options;
+    options.indexed = true;
+    options.max_notes = admission.maxNotes;
+    options.workers = admission.workers;
+    if (small) {
+        // Avoid page and directory overhead on small charts.
+        options.compressed_manifest = true;
+        options.profile = ghx::CompressionProfile::maximum;
+    } else {
+        options.page_rows = 32;
+        options.compact_blocks = true;
+    }
+    if (const char* value = std::getenv("GHX_COMPRESSION")) {
+        const View profile(value);
+        if (profile == "fast") options.profile = ghx::CompressionProfile::fast;
+        else if (profile == "balanced") options.profile = ghx::CompressionProfile::balanced;
+        else if (profile == "max") options.profile = ghx::CompressionProfile::maximum;
+        else if (profile == "absolute") options.profile = ghx::CompressionProfile::absolute;
+        else throw std::runtime_error("GHX_COMPRESSION must be fast, balanced, max or absolute");
+    }
+    return options;
+}
+#else
 // Portable builds already ship miniz and SHA-256. Emit standard GHX1
 // revision 1 blocks (stored or DEFLATE) with one physical row per note.
 class PortableWriter {
@@ -149,18 +174,7 @@ void save(const std::filesystem::path& staged, U expected, Generate generate) {
         std::ofstream out(staged, std::ios::binary);
         check(bool(out), "could not create GHX");
 #ifdef GH_ENABLE_GHX
-        ghx::WriterOptions options;
-        options.indexed = true;
-        options.compressed_manifest = true;
-        options.max_notes = limit;
-        options.workers = admission.workers;
-        // A flat compressed directory avoids page overhead on small charts.
-        if (expected <= 32768) options.profile = ghx::CompressionProfile::maximum;
-        else {
-            options.page_rows = 32;
-            options.compact_blocks = true;
-        }
-        ghx::Writer writer(out, options);
+        ghx::Writer writer(out, optionsFor(admission, expected <= 32768));
 #else
         PortableWriter writer(out);
 #endif

@@ -56,7 +56,7 @@ def main(build):
         return p.stdout
 
     for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision",
-                 "author", "block", "collision", "multiplier"):
+                 "blank", "author", "block", "collision", "multiplier"):
         with tempfile.TemporaryDirectory(prefix="legacy-", dir=songs) as tmp:
             folder = Path(tmp)
             shutil.copyfile(songs / "ghx-fixture" / "Inst.wav", folder / "Inst.wav")
@@ -64,6 +64,17 @@ def main(build):
             dest = folder / "chart.json"
             original = folder / "chart.GHB"
             args = ["--editor", "custom:songs/" + folder.name, "Normal", "--quit-after", "120"]
+            if case == "blank":
+                with tempfile.TemporaryDirectory() as output:
+                    empty = Path(output) / "empty.json"
+                    log = run(*args, "--editor-export", empty)
+                    assert empty.is_file(), log
+                    song = json.loads(empty.read_bytes())["song"]
+                    assert song["bpm"] == 120 and not song.get("autochart")
+                    assert song["notes"] and not any(s["sectionNotes"] for s in song["notes"])
+                log = run(*args, "--editor-save-ghx")
+                assert "individual unit notes" in log and not list(folder.glob("*.ghx")), log
+                continue
             if case in ("author", "block", "collision", "multiplier"):
                 chart = json.loads(json.dumps(CHART))
                 if case == "block":

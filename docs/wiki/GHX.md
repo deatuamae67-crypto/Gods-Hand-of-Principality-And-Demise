@@ -24,8 +24,9 @@ keeps the original source intact.
 
 ## Creating a GHX in the chart editor
 
-Open a song in Freeplay and press **7**. Place individual notes on the
-grid. In **Song → Save as** select **GHX .ghx**, then choose **Save (F2)**
+Open a song in Freeplay and press **7**. For a song without a chart,
+place the audio in the songs folder first. The editor opens a blank grid
+at 120 BPM. Set the tempo and place individual notes on the grid. In **Song → Save as** select **GHX .ghx**, then choose **Save (F2)**
 or **Save and play**. The song list rescans the new file before a playtest.
 A built-in song gets a copy in the songs folder. A custom chart keeps its
 JSON. Higher-priority legacy binaries move to numbered backups. A separate
@@ -43,7 +44,13 @@ notes, use the full converter before the ordinary editor groups them.
 
 Portable builds write revision 1 with stored or DEFLATE blocks. Full
 builds write indexed files and switch to paged directories above
-32,768 notes. Large saves do a full verification pass. For automated
+32,768 notes. The full JSON converter selects a compressed flat index
+for input files up to 256 KiB. Larger files keep paged directories.
+Full builds use the max profile on small charts and balanced on larger
+ones. Set `GHX_COMPRESSION` to `fast`, `balanced`, `max` or `absolute` before
+launching the game to override the compression search for new charts
+and conversions. The absolute search can make saving substantially slower.
+All saves do a full verification pass. For automated
 testing use `godshand --editor SONG Normal --editor-save-ghx` on a
 chart without a same-stem GHX.
 
@@ -65,6 +72,12 @@ staging file before publication. Keep the original for provenance.
 - No implicit title, offset, count or format substitution is performed.
 
 ## GHXS v10
+
+For stronger compression after saving, the standalone GHX tools can take
+the editor's ordinary file directly. Run
+`python strict_storage_research.py build song.ghx game.ghxs --engine-v10`
+with a fresh output name. Keep the editable GHX and use the read-only GHXS
+for playback in a full desktop build.
 
 From the [standalone GHX project](https://github.com/deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart)
 with Python and its codec requirements installed, choose a fresh output name.
@@ -104,12 +117,16 @@ Local run on 14 difficulties and 5,018 notes, including headers and metadata
 |---|---:|
 | Psych JSON | 271,983 |
 | THR | 28,400 |
-| Ordinary GHX from the engine | 22,786 |
+| Ordinary GHX, default engine conversion | 20,302 |
+| Ordinary GHX, absolute engine conversion | 16,635 |
 | GHC | 14,504 |
 | GHB | 13,368 |
 | GHN | 11,583 |
-| GHXS v10 from the desktop profile | 8,238 |
+| GHXS v10 from the desktop profile | 8,231 |
 
+The previous paged engine export used 22,786 bytes for the same inputs.
+The default and absolute runs both reproduced the JSON values and game
+event digests, including after direct conversion from GHX to GHXS.
 These are measurements for this corpus. Chart structure and compressor
 versions affect sizes. The test checks playback and prints the current
 sizes without making a size threshold a condition of correctness.
