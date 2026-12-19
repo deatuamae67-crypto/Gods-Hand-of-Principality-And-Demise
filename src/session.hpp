@@ -9,7 +9,9 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include "chart.hpp"
@@ -34,7 +36,7 @@ enum NoteState : uint8_t { kPending = 0, kHit, kMissed, kHolding, kHeldDone, kDr
 struct LaneNote {
     double t = 0;
     double len = 0;
-    uint32_t id = 0;     // index of the note in the chart (script note id)
+    uint64_t id = 0;     // stable physical ordinal in paged GHX; chart index otherwise
     // The notes of the file it stands for (stacked ones); with kFlagBigCount
     // in flags, an index into the session's big counts instead.
     uint32_t stack = 1;
@@ -56,7 +58,7 @@ struct GameEvent {
     double length = 0;   // sustain length (ms)
     uint8_t flags = 0;
     uint16_t noteType = 0;
-    uint32_t id = 0;
+    uint64_t id = 0;
     uint32_t stack = 1;  // the notes hit at once (a stack): each one's hitsound sounds
 };
 
@@ -89,9 +91,19 @@ struct SessionConfig {
 class Session {
 public:
     void init(const Chart& chart, const SessionConfig& cfg);
+    void initPaged(const Chart& metadata,const SessionConfig& cfg,const Count& player,const Count& opponent);
+    void appendPaged(const Note& note,uint64_t physicalId);
+    void finishPagedInput();
+    void compactPaged(double cutoff);
+    size_t pagedResidentNotes() const { return pagedResident_; }
     void press(int lane, double songMs);
     void release(int lane, double songMs);
     void update(double songMs);
+    using EventVisitor=std::function<void(const GameEvent&)>;
+    // Paged diagnostic path only: receives the exact ordered frame events
+    // synchronously, without retaining them. Visitor must not mutate Session.
+    // If it throws, the partially processed frame must be discarded.
+    void updateStreaming(double songMs,const EventVisitor& visitor);
     // Notes from `songMs` on can be played again (JS Engine loopTheSong); stats stay.
     void rewindTo(double songMs);
     // Starting from `songMs` (the chart editor's preview, Psych's playtest
@@ -101,7 +113,15 @@ public:
     // Accessors used for rendering.
     int keys() const { return keys_; }
     const std::vector<LaneNote>& lane(int side, int lane) const { return lanes_[side][lane]; }
-    std::vector<LaneNote>& laneMut(int side, int lane) { return lanes_[side][lane]; }
+    std::vector<LaneNote>& laneMut(int side, int lane) {
+        // A mutable reference could change timestamps/lengths. Conservatively
+        // disable endpoint skipping for this lane until a new session.
+        endpointIndexInvalid_[side][lane]=true;
+        return lanes_[side][lane];
+    }
+    // Skip groups whose maximum endpoint is strictly before from. Never
+    // changes lane state or order; index==size() is a valid result.
+    size_t nextOverlapCandidate(int side,int lane,size_t index,double from) const;
     double maxSustain(int side, int lane) const { return maxSus_[side][lane]; }
     bool isHolding(int side, int lane) const { return activeHold_[side][lane] >= 0; }
     long long activeHold(int side, int lane) const { return activeHold_[side][lane]; }
@@ -109,7 +129,7 @@ public:
     // Lanes the bot plays for the player (JS Engine bot energy), one bit per lane.
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
     // Each player/opponent hit counts this many notes (JS Engine "Change Note Multiplier").
-    void setNoteMultiplier(int side, long long m) { mult_[side & 1] = std::max(1LL, m); }
+    void setNoteMultiplier(int side, long long m) { if(paged_ && m!=1) throw std::runtime_error("multipliers forbidden in paged GHX"); mult_[side & 1] = std::max(1LL, m); }
     long long noteMultiplier(int side) const { return mult_[side & 1]; }
     void setPractice(bool b) { cfg_.practice = b; }
     // The opponent's drain, when its character changes (Change Character).
@@ -166,29 +186,37 @@ public:
     }
 
 private:
-    void hitNote(int lane, size_t idx, double songMs, bool bot);
+    void updateImpl(double songMs,const EventVisitor* visitor);
+    void emit(const GameEvent& event,const EventVisitor* visitor=nullptr);
+    void hitNote(int lane, size_t idx, double songMs, bool bot,const EventVisitor* visitor=nullptr);
     void addHealth(double v);
-    void missNote(int lane, size_t idx);
+    void missNote(int lane, size_t idx,const EventVisitor* visitor=nullptr);
     // A hold starting while another runs in its lane (a note on a key whose
     // sustain is still going, issue #36): both go on to their own ends. The
     // one that ends later is the lane's active hold, the other runs in the
     // background (bgHolds_), so the active one covers every hold of the lane.
-    void startHold(int side, int lane, size_t idx, double songMs);
-    void finishHold(int side, int lane, size_t idx);
+    void startHold(int side, int lane, size_t idx, double songMs,const EventVisitor* visitor=nullptr);
+    void finishHold(int side, int lane, size_t idx,const EventVisitor* visitor=nullptr);
     void letGo(int lane, size_t idx, double songMs);  // the player's key up on a hold
     struct BgHold {
         uint8_t side;
         uint16_t lane;
-        uint32_t idx;
+        size_t idx; // native lane-local vector index, not a physical note ID
     };
     std::vector<BgHold> bgHolds_;
 
+    bool paged_=false, pagedInputComplete_=true;
+    size_t pagedResident_=0;
     SessionConfig cfg_;
     int keys_ = 4;
     std::vector<LaneNote> lanes_[2][kMaxKeys];
     size_t cursor_[2][kMaxKeys]{};
     long long activeHold_[2][kMaxKeys];
     double maxSus_[2][kMaxKeys]{};
+    static constexpr size_t kEndpointGroup=256;
+    std::vector<double> endpointMax_[2][kMaxKeys];
+    bool endpointIndexInvalid_[2][kMaxKeys]{};
+    void rebuildEndpointIndex(int side,int lane);
     bool held_[kMaxKeys]{};
     double lastMs_ = -1e18;
     LaneMask autoLanes_;

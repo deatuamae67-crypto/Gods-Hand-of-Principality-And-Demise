@@ -71,14 +71,14 @@ static void streamCallback(void* buffer, unsigned int frames) {
     else std::memset(buffer, 0, size_t(frames) * 2 * sizeof(float));
 }
 
-bool Mixer::init() {
+bool Mixer::init(bool useDevice) {
     due_[0].reserve(16384);
     due_[1].reserve(16384);
     g_mixer = this;
     startAudioDecoders();
     for (auto& v : trackVol_) v.store(1.0f);
     audioOk_ = false;
-    if (!IsAudioDeviceReady()) return false;
+    if (!useDevice || !IsAudioDeviceReady()) return false;
     auto* s = new AudioStream(LoadAudioStream(kRate, 32, 2));
     if (!IsAudioStreamValid(*s)) {
         delete s;
@@ -354,6 +354,26 @@ void Mixer::hitAt(double songSec, int side, float volume, double count) {
     side = side ? 1 : 0;
     if (volume <= 0 || !(count > 0)) return;
     std::lock_guard<std::mutex> lk(hitMtx_);
+    enqueueHitLocked(songSec,side,volume,count);
+}
+
+void Mixer::hitAtBatch(const HitRequest* requests,size_t size) {
+    // Limit lock duration even for a frame with millions of events.
+    for(size_t begin=0;begin<size;){
+        const size_t end=begin+std::min(kHitBatch,size-begin);
+        {
+            std::lock_guard<std::mutex> lk(hitMtx_);
+            for(size_t i=begin;i<end;++i){
+                const auto& r=requests[i];
+                if(r.volume<=0||!(r.count>0))continue;
+                enqueueHitLocked(r.songSec,r.side?1:0,r.volume,r.count);
+            }
+        }
+        begin=end;
+    }
+}
+
+void Mixer::enqueueHitLocked(double songSec,int side,float volume,double count) {
     if (hitVersion_ != sfxVersion()) {  // the hitsound itself (a mod may bring its own)
         hitVersion_ = sfxVersion();
         hitPcm_ = std::make_shared<const std::vector<float>>(sfxSamples(Sfx::Hit));

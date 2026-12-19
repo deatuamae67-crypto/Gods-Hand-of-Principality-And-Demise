@@ -11,23 +11,21 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <mutex>
 #include <set>
 #include <system_error>
-#include <unordered_map>
 
+#include "autochart.hpp"
 #include "basegame.hpp"
+#include "mods_list.hpp"
 #include "chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
 #include "chart_stream.hpp"
-#include "autochart.hpp"
+#include "ghx_chart.hpp"
 #include "common.hpp"
 #include "flp_import.hpp"
-#include "ghx_chart.hpp"
 #include "json.hpp"
-#include "mods_list.hpp"
 #include "scene.hpp"
 
 namespace gh {
@@ -179,10 +177,11 @@ bool chartContent(const fs::path& f) {
     return found;
 }
 
-// A count chart's name: R-Slice's .raid, the iutk engine's .bin (FNC1), the
-// threadripper engine's .thr - each read for what it holds.
+// A count chart's name: God's Hand's .ghn, R-Slice's .raid, the iutk
+// engine's .bin (FNC1) - each read for what it holds.
 bool countChartName(const std::string& lowerName) {
-    return endsWithI(lowerName, ".raid") || endsWithI(lowerName, ".bin") || endsWithI(lowerName, ".thr");
+    return endsWithI(lowerName, kCountChartExt) || endsWithI(lowerName, kAutoChartExt) || endsWithI(lowerName, ".raid") ||
+           endsWithI(lowerName, ".bin") || endsWithI(lowerName, ".thr");
 }
 
 // God's Hand's old own charts (issue #114): turned into .ghx beside them
@@ -296,15 +295,21 @@ bool ghxListsPastBillion(const fs::path& ghx) {
 // - none is made into another when a song is found - and of a chart saved
 // in several of them, the newest file is the one played: two within 2 s of
 // each other (the JSON and the .ghx the chart editor saves beside it; FAT's
-// times, in steps of 2 s) go by this order. iutk's .bin and R-Slice's .raid
-// (four lanes a side, no holds) give way to any other format of the name; a
-// .thr of several charts (a song's difficulties) is always read.
-int chartFormatRank(const std::string& lowerName) {
-    static constexpr const char* kOrder[] = {".ghx", ".json", ".ghc", ".ghn", ".ghb", ".ghac", ".thr", ".bin", ".raid"};
+// times, in steps of 2 s) go by this order, the game's formats of before
+// first, as main's library has them (a .ghx or GHXS never hides one of
+// those, a JSON gives way to them). iutk's .bin and R-Slice's .raid (four
+// lanes a side, no holds) give way to any other format of the name, a GHXS
+// to the .ghx of its name; a .thr of several charts (a song's
+// difficulties) is always read.
+}  // namespace
+int chartFormatRank(const std::string& name) {
+    static constexpr const char* kOrder[] = {".ghn", ".ghac", ".ghc", ".ghb", ".ghx", ".ghxs", ".json", ".thr", ".bin", ".raid"};
+    static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
     for (size_t i = 0; i < std::size(kOrder); ++i)
-        if (endsWithI(lowerName, kOrder[i])) return int(i);
+        if (endsWithI(name, kOrder[i])) return int(i);
     return int(std::size(kOrder));
 }
+namespace {
 
 void keepOneChartAName(std::vector<fs::path>& charts) {
     struct Found {
@@ -341,17 +346,22 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
         // (issue #118) - the old chart is played, every note counted.
         bool hasGhx = false, hasOld = false;
         for (size_t k = i; k < j; ++k) {
-            hasGhx = hasGhx || named[k].rank == 0;
-            hasOld = hasOld || (named[k].rank >= 2 && named[k].rank <= 5);
+            hasGhx = hasGhx || named[k].rank == kGhxRank;
+            hasOld = hasOld || named[k].rank <= kLastOldRank;
         }
         if (hasGhx && hasOld) {
             bool past = false;
             for (size_t k = i; k < j && !past; ++k)
-                if (named[k].rank >= 2 && named[k].rank <= 5) past = oldChartPastBillion(named[k].file);
+                if (named[k].rank <= kLastOldRank) past = oldChartPastBillion(named[k].file);
             if (past)
                 for (size_t k = i; k < j; ++k)
-                    if (named[k].rank == 0 && !ghxListsPastBillion(named[k].file)) named[k].lossy = true;  // never played while the old one is there
+                    if (named[k].rank == kGhxRank && !ghxListsPastBillion(named[k].file)) named[k].lossy = true;  // never played while the old one is there
         }
+        // A read-only GHXS (made from a .ghx by GHX's own tools) gives way
+        // to the .ghx of its name.
+        if (hasGhx)
+            for (size_t k = i; k < j; ++k)
+                if (named[k].rank == kGhxsRank) named[k].lossy = true;
         bool lossless = false;
         for (size_t k = i; k < j; ++k) lossless = lossless || !named[k].lossy;
         fs::file_time_type newest = fs::file_time_type::min();
@@ -379,19 +389,16 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
 bool hasChartFile(const fs::path& dir) {
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
-        if (endsWithI(n, kGhxExt)) {
-            if (isGhxChart(pathStr(f))) return true;
-            continue;
-        }
-        if (legacyOwnName(n)) {
-            if (isLegacyOwnChart(pathStr(f))) return true;
-            continue;
-        }
+        if (hasGhxExtension(n)) { if (isGhxChart(pathStr(f))) return true; continue; }
         if (countChartName(n)) {
             if (isCountChart(pathStr(f))) return true;
             continue;
         }
-        if (chartName(n) && chartContent(f)) return true;
+        if (endsWithI(n, kBigitChartExt)) {
+            if (isBigitChart(pathStr(f))) return true;
+            continue;
+        }
+        if (endsWithI(n, kBinaryChartExt) ? isBinaryChart(pathStr(f)) : chartName(n) && chartContent(f)) return true;
     }
     return false;
 }
@@ -659,8 +666,9 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     fs::path meta, vsliceChart;
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
-        if (endsWithI(n, kGhxExt)) {  // the game's own chart (.ghx)
-            if (isGhxChart(pathStr(f))) charts.push_back(f);
+        if (hasGhxExtension(n)) { if (isGhxChart(pathStr(f))) charts.push_back(f); continue; }
+        if (endsWithI(n, kBinaryChartExt)) {  // God's Hand's binary chart (.ghc)
+            if (isBinaryChart(pathStr(f))) charts.push_back(f);
             continue;
         }
         if (legacyOwnName(n)) {  // the game's formats of before: .ghc, .ghb, .ghn, .ghac (played as they are)
@@ -720,7 +728,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
             if (ls == key || songPathName(stem) == key || ls == "chart") diff = "Normal";  // "chart": iutk's Chart.bin
             else if (ls.rfind(key + "-", 0) == 0) diff = prettyName(stem.substr(key.size() + 1));
             else diff = prettyName(stem);
-            if (toLower(diff).rfind("autochart ", 0) == 0) diff = "AutoChart " + diff.substr(10);  // saved by AutoChart
+            if (toLower(diff).rfind("autochart ", 0) == 0) diff = "AutoChart " + diff.substr(10);  // saved by AutoChart (.ghac)
             for (auto& f : found)
                 if (equalsI(f.first, diff)) diff += " (2)";
             found.push_back({diff, pathStr(c)});
@@ -860,7 +868,9 @@ void addSavedAutoCharts(SongEntry& e) {
     for (const fs::path& f : listDir(toPath(e.dataDir), false)) {
         const std::string n = toLower(pathStr(f.filename()));
         if (n.rfind(prefix, 0) != 0) continue;
-        if ((endsWithI(n, kGhxExt) && isGhxChart(pathStr(f))) || (endsWithI(n, kAutoChartExt) && isLegacyOwnChart(pathStr(f))))
+        // A GHX's name alone does not make it AutoChart's: its chart says so.
+        if ((endsWithI(n, kGhxExt) && isResidentGhxAutoChart(pathStr(f))) ||
+            (endsWithI(n, kAutoChartExt) && isLegacyOwnChart(pathStr(f))))
             saved.push_back(f);
     }
     keepOneChartAName(saved);

@@ -182,7 +182,9 @@ public:
         std::string shotPrefix = "shot";
         double quitAfter = -1;
         bool botplay = true;
+        bool wallClock = false; // automation only; bypass unpaced CI audio sink
         std::string editorSong, editorExport;  // --editor <song> [diff], --editor-export <file>
+        bool editorSaveGhx = false;  // --editor-save-ghx selects the ordinary editor's GHX save target
         bool editorSave = false;  // --editor-save: the chart editor saves the chart (as its Song tab says) and quits
         bool mergeGo = false;  // --state json-merge --merge-go: merges the parts in merge/ once they are read
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it

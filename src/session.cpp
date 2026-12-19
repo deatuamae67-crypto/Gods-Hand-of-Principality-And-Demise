@@ -18,6 +18,7 @@ static const RatingInfo kRatings[kRatingCount] = {
 const RatingInfo& ratingInfo(Rating r) { return kRatings[r < kRatingCount ? r : kSinful]; }
 
 void Session::init(const Chart& chart, const SessionConfig& cfg) {
+    paged_=false;pagedInputComplete_=true;pagedResident_=0;
     cfg_ = cfg;
     if (!(cfg_.rate > 0)) cfg_.rate = 1.0;
     for (double& w : cfg_.windows)
@@ -30,6 +31,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
             cursor_[s][l] = 0;
             activeHold_[s][l] = -1;
             maxSus_[s][l] = 0;
+            endpointMax_[s][l].clear();endpointIndexInvalid_[s][l]=false;
         }
     for (bool& h : held_) h = false;
     bgHolds_.clear();
@@ -41,7 +43,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
         if (n.lane >= keys_) continue;
         LaneNote ln;
         ln.type = n.type;
-        ln.id = uint32_t(i);
+        ln.id = uint64_t(i);
         ln.t = n.time;
         ln.len = n.length;
         ln.kind = n.kind;
@@ -94,7 +96,10 @@ void Session::addHealth(double v) {
     if (health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
 }
 
-void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
+void Session::emit(const GameEvent& event,const EventVisitor* visitor){
+    if(visitor)(*visitor)(event);else events.push_back(event);
+}
+void Session::hitNote(int lane, size_t idx, double songMs, bool bot,const EventVisitor* visitor) {
     std::vector<LaneNote>& v = lanes_[1][lane];
     LaneNote& n = v[idx];
     // Psych judges |strumTime - songPosition + ratingOffset| / playbackRate.
@@ -106,7 +111,7 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
     // A note on a key whose sustain still runs leaves that sustain going.
     if (n.len > 0) {
         n.state = kHolding;
-        startHold(1, lane, idx, songMs);
+        startHold(1, lane, idx, songMs,visitor);
     } else {
         n.state = kHit;
     }
@@ -145,10 +150,10 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot) {
     e.noteType = n.type;
     e.id = n.id;
     e.stack = uint32_t(std::min<uint64_t>(base.sat64(), UINT32_MAX));
-    events.push_back(e);
+    emit(e,visitor);
 }
 
-void Session::missNote(int lane, size_t idx) {
+void Session::missNote(int lane, size_t idx,const EventVisitor* visitor) {
     LaneNote& n = lanes_[1][lane][idx];
     n.state = kMissed;
     Count small;
@@ -165,7 +170,7 @@ void Session::missNote(int lane, size_t idx) {
     e.noteType = n.type;
     e.id = n.id;
     e.stack = uint32_t(std::min<uint64_t>(c.sat64(), UINT32_MAX));
-    events.push_back(e);
+    emit(e,visitor);
 }
 
 void Session::press(int lane, double songMs) {
@@ -177,7 +182,18 @@ void Session::press(int lane, double songMs) {
     const double mineWin = cfg_.windows[kDivine] * cfg_.rate;
     long long best = -1, mine = -1;
     size_t reach = 0;  // More Spammable Inputs: the notes in reach, up to 3
-    for (size_t j = cursor_[1][lane]; j < v.size() && v[j].t <= songMs + win; ++j) {
+    size_t first = cursor_[1][lane];
+    if (paged_) {
+        // GHX keeps each coincident note individually. Do not rescan a
+        // judged prefix for every input before the next update. Pending
+        // expired notes stay at the judgement cursor for the miss pass.
+        while (first < v.size() && v[first].state != kPending) ++first;
+        cursor_[1][lane] = first;
+        const double lower = songMs - win;
+        first = size_t(std::lower_bound(v.begin() + first, v.end(), lower,
+            [](const LaneNote& n, double t) { return n.t < t; }) - v.begin());
+    }
+    for (size_t j = first; j < v.size() && v[j].t <= songMs + win; ++j) {
         const LaneNote& n = v[j];
         if (n.state != kPending || n.t < songMs - win) continue;
         if (n.kind == kMine) {
@@ -222,15 +238,18 @@ void Session::release(int lane, double songMs) {
     if (lane < 0 || lane >= keys_) return;
     held_[lane] = false;
     if (cfg_.botplay || botLane(lane)) return;
-    for (size_t i = 0; i < bgHolds_.size();) {  // the key lets go of every hold of its lane
+    // Stable linear compaction: retain the original event order while
+    // avoiding a vector shift for every released overlapping sustain.
+    size_t kept = 0;
+    for (size_t i = 0; i < bgHolds_.size(); ++i) {
         const BgHold b = bgHolds_[i];
         if (b.side == 1 && b.lane == lane) {
-            bgHolds_.erase(bgHolds_.begin() + long(i));
             letGo(lane, b.idx, songMs);
         } else {
-            ++i;
+            bgHolds_[kept++] = b;
         }
     }
+    bgHolds_.resize(kept);
     long long& h = activeHold_[1][lane];
     if (h < 0) return;
     const size_t idx = size_t(h);
@@ -262,36 +281,42 @@ void Session::letGo(int lane, size_t idx, double songMs) {
     events.push_back(e);
 }
 
-void Session::startHold(int side, int lane, size_t idx, double songMs) {
+void Session::startHold(int side, int lane, size_t idx, double songMs,const EventVisitor* visitor) {
     std::vector<LaneNote>& v = lanes_[side][lane];
     long long& ah = activeHold_[side][lane];
     if (ah >= 0 && size_t(ah) != idx) {
         const size_t old = size_t(ah);
         if (v[old].t + v[old].len <= songMs) {
-            finishHold(side, lane, old);  // it ended this very frame
+            finishHold(side, lane, old,visitor);  // it ended this very frame
         } else if (v[old].t + v[old].len > v[idx].t + v[idx].len) {
-            bgHolds_.push_back({uint8_t(side), uint16_t(lane), uint32_t(idx)});  // the new one ends first
+            bgHolds_.push_back({uint8_t(side), uint16_t(lane), idx});  // the new one ends first
             return;
         } else {
-            bgHolds_.push_back({uint8_t(side), uint16_t(lane), uint32_t(old)});
+            bgHolds_.push_back({uint8_t(side), uint16_t(lane), old});
         }
     }
     ah = (long long)idx;
 }
 
-void Session::finishHold(int side, int lane, size_t idx) {
+void Session::finishHold(int side, int lane, size_t idx,const EventVisitor* visitor) {
     LaneNote& n = lanes_[side][lane][idx];
     n.state = kHeldDone;
     if (side != 1) return;
     GameEvent e{};
     e.type = GameEvent::HoldDone;
+    e.id = n.id;
     e.lane = uint16_t(lane);
     e.time = n.t;
     e.length = n.len;
-    events.push_back(e);
+    emit(e,visitor);
 }
 
-void Session::update(double songMs) {
+void Session::update(double songMs){updateImpl(songMs,nullptr);}
+void Session::updateStreaming(double songMs,const EventVisitor& visitor){
+    if(!paged_||!events.empty()||!visitor)throw std::runtime_error("streamed judgment requires paged session and empty event queue");
+    updateImpl(songMs,&visitor);
+}
+void Session::updateImpl(double songMs,const EventVisitor* visitor) {
     const double dt = lastMs_ > -1e17 ? std::max(0.0, songMs - lastMs_) : 0.0;
     lastMs_ = songMs;
     const double win = cfg_.windows[kSinful] * cfg_.rate;
@@ -302,7 +327,7 @@ void Session::update(double songMs) {
         if (h >= 0) {
             LaneNote& n = v[size_t(h)];
             if (songMs >= n.t + n.len) {
-                finishHold(1, lane, size_t(h));
+                finishHold(1, lane, size_t(h),visitor);
                 h = -1;
             } else {
                 addHealth(0.00018 * dt / cfg_.rate);
@@ -313,14 +338,14 @@ void Session::update(double songMs) {
             for (size_t j = c; j < v.size() && v[j].t <= songMs; ++j) {
                 if (v[j].state != kPending) continue;
                 if (v[j].kind == kMine || (v[j].flags & kFlagIgnore)) v[j].state = kMinePassed;
-                else hitNote(lane, j, v[j].t, true);
+                else hitNote(lane, j, v[j].t, true,visitor);
             }
         }
         while (c < v.size() && v[c].state != kPending) ++c;
         for (size_t j = c; j < v.size() && v[j].t < songMs - win; ++j) {
             if (v[j].state != kPending) continue;
             if (v[j].kind == kMine || (v[j].flags & kFlagIgnore)) v[j].state = kMinePassed;
-            else missNote(lane, j);
+            else missNote(lane, j,visitor);
         }
         while (c < v.size() && v[c].state != kPending) ++c;
 
@@ -342,7 +367,7 @@ void Session::update(double songMs) {
                     if (cfg_.drain != 0 && (cfg_.drainAlways || health > cfg_.drainFloor * double(mult_[0])))
                         addHealth(-cfg_.drain * double(mult_[0]));
                     n.state = n.len > 0 ? kHolding : kHit;
-                    if (n.len > 0) startHold(0, lane, oc, songMs);  // a sustain still running goes on
+                    if (n.len > 0) startHold(0, lane, oc, songMs,visitor);  // a sustain still running goes on
                     GameEvent e{};
                     e.type = GameEvent::OpponentHit;
                     e.lane = uint16_t(lane);
@@ -352,7 +377,7 @@ void Session::update(double songMs) {
                     e.noteType = n.type;
                     e.id = n.id;
                     e.stack = uint32_t(std::min<uint64_t>(c.sat64(), UINT32_MAX));
-                    events.push_back(e);
+                    emit(e,visitor);
                 }
             }
             ++oc;
@@ -363,22 +388,25 @@ void Session::update(double songMs) {
         }
     }
     // Holds overlapped by a later one in their lane, each to its own end.
-    for (size_t i = 0; i < bgHolds_.size();) {
+    // Each surviving hold is copied at most once. Do not sort by end
+    // time or combine health increments: both would alter frame semantics.
+    size_t kept = 0;
+    for (size_t i = 0; i < bgHolds_.size(); ++i) {
         const BgHold b = bgHolds_[i];
         LaneNote& n = lanes_[b.side][b.lane][b.idx];
-        if (n.state != kHolding) {
-            bgHolds_.erase(bgHolds_.begin() + long(i));
-        } else if (songMs >= n.t + n.len) {
-            bgHolds_.erase(bgHolds_.begin() + long(i));
-            finishHold(b.side, b.lane, b.idx);
+        if (n.state != kHolding) continue;
+        if (songMs >= n.t + n.len) {
+            finishHold(b.side, b.lane, b.idx,visitor);
         } else {
             if (b.side == 1) addHealth(0.00018 * dt / cfg_.rate);
-            ++i;
+            bgHolds_[kept++] = b;
         }
     }
+    bgHolds_.resize(kept);
 }
 
 void Session::rewindTo(double songMs) {
+    if(paged_)throw std::runtime_error("paged GHX rewind requires a new session");
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < keys_; ++l) {
             std::vector<LaneNote>& v = lanes_[s][l];
@@ -396,6 +424,7 @@ void Session::rewindTo(double songMs) {
 }
 
 void Session::skipTo(double songMs) {
+    if(paged_)throw std::runtime_error("paged GHX skip is not supported");
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < keys_; ++l) {
             std::vector<LaneNote>& v = lanes_[s][l];
@@ -497,6 +526,7 @@ Count Session::pendingUntil(int side, double toMs) const {
 }
 
 bool Session::allResolved() const {
+    if(paged_ && !pagedInputComplete_)return false;
     if (!bgHolds_.empty()) return false;
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < keys_; ++l) {

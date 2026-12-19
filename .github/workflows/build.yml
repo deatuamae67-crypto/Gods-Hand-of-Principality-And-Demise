@@ -7,13 +7,18 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      apple:
+        description: "Also run macOS and iOS jobs (optional while Apple runners are unreliable)."
+        type: boolean
+        default: false
+        required: false
       release:
         description: "Publish an official release with this tag (e.g. v1.0.0). Empty: only build."
         required: false
         default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   # A newer push cancels an older build of the same branch, but a manual
@@ -32,30 +37,27 @@ jobs:
         run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
+      - name: Test portable GHX reading in the default build
+        run: |
+          ./build/ghx_portable_test
+          python3 tests/ghx_fixtures.py build/portable-fixtures
+          f=build/portable-fixtures
+          ./build/ghx_integration_test "$f/plain.ghx" "$f/indexed.ghx" "$f/corrupt.ghx" "$f/unsupported.ghx"
       - name: Run tests (charts, gameplay rules, composer and audio rendering)
-        run: ./build/gh_tests --audio
+        run: |
+          status=0
+          ./build/gh_tests --audio --no-scan-tests || status=1
+          ctest --test-dir build -R '^scan_' --output-on-failure || status=1
+          exit "$status"
 
   build:
     name: Build ${{ matrix.name }}
     needs: tests
     strategy:
       fail-fast: false
+      # Apple runners are opt-in during the temporary CI infrastructure issue.
       matrix:
-        include:
-          - { os: windows-latest, name: windows-x64 }
-          # Windows Vista on (32-bit, so 32-bit Windows too) and graphics cards
-          # with OpenGL 2.1 only, cross-compiled with MinGW-w64 (issue #36).
-          - { os: ubuntu-22.04, name: windows-vista-x86, legacy: vista, mingw: i686 }
-          # Windows 7 apart from Vista (issue #100): 64-bit and OpenGL 3.3, with
-          # only what Windows 7 has (windows-x64 asks for Windows 10).
-          - { os: ubuntu-22.04, name: windows-7-x64, legacy: win7, mingw: x86-64 }
-          - { os: ubuntu-22.04, name: linux-x64 }
-          # Other systems (issue #36): ARM Linux (Raspberry Pi 4/5, ARM
-          # laptops), Windows on ARM, and Intel Macs (built on Apple Silicon).
-          - { os: ubuntu-24.04-arm, name: linux-arm64 }
-          - { os: windows-11-arm, name: windows-arm64, cmake: "-A ARM64" }
-          - { os: macos-15, name: macos-arm64 }
-          - { os: macos-15, name: macos-x64, cmake: "-DCMAKE_OSX_ARCHITECTURES=x86_64" }
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.apple) && '[{"os":"windows-latest","name":"windows-x64"},{"os":"ubuntu-22.04","name":"windows-vista-x86","legacy":"vista","mingw":"i686"},{"os":"ubuntu-22.04","name":"windows-7-x64","legacy":"win7","mingw":"x86-64"},{"os":"ubuntu-22.04","name":"linux-x64"},{"os":"ubuntu-24.04-arm","name":"linux-arm64"},{"os":"windows-11-arm","name":"windows-arm64","cmake":"-A ARM64"},{"os":"macos-15","name":"macos-arm64"},{"os":"macos-15","name":"macos-x64","cmake":"-DCMAKE_OSX_ARCHITECTURES=x86_64"}]' || '[{"os":"windows-latest","name":"windows-x64"},{"os":"ubuntu-22.04","name":"windows-vista-x86","legacy":"vista","mingw":"i686"},{"os":"ubuntu-22.04","name":"windows-7-x64","legacy":"win7","mingw":"x86-64"},{"os":"ubuntu-22.04","name":"linux-x64"},{"os":"ubuntu-24.04-arm","name":"linux-arm64"},{"os":"windows-11-arm","name":"windows-arm64","cmake":"-A ARM64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -180,15 +182,36 @@ jobs:
           name: GodsHand-android
           path: GodsHand-android.apk
 
+      - name: Package a separate emulator audio fixture with the same native code
+        run: |
+          python3 tests/android_test_tone.py "songs/Test Tone.wav"
+          ABIS=x86_64 ANDROID_SDK="$ANDROID_HOME" android/build_apk.sh "$PWD/audio-test.apk"
+          unzip -p GodsHand-android.apk lib/x86_64/libgodshand.so > release.so
+          unzip -p audio-test.apk lib/x86_64/libgodshand.so | cmp release.so -
+          if unzip -Z1 GodsHand-android.apk | grep -Fx 'assets/songs/Test Tone.wav'; then exit 1; fi
+          mv audio-test.apk audio-test.fixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-test-fixture
+          path: audio-test.fixture
+          retention-days: 1
+
   android-test:
-    name: Test android (emulator)
+    name: Test android (emulator, ${{ matrix.variant }})
     needs: android
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, tone]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: GodsHand-android
+          name: ${{ matrix.variant == 'tone' && 'android-test-fixture' || 'GodsHand-android' }}
+      - name: Select emulator-only fixture
+        if: matrix.variant == 'tone'
+        run: mv audio-test.fixture GodsHand-android.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -203,16 +226,17 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash android/emulator_test.sh GodsHand-android.apk android-shots
+          script: bash android/emulator_test.sh GodsHand-android.apk android-shots ${{ matrix.variant }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-emulator-screenshots
+          name: android-emulator-screenshots-${{ matrix.variant }}
           path: android-shots
 
   ios:
     name: Build ios
     needs: tests
+    if: github.event_name == 'workflow_dispatch' && inputs.apple
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -293,10 +317,10 @@ jobs:
   release:
     name: Publish downloads
     needs: [tests, build, android, android-test, ios]
-    # Publish whatever platforms built, so one unavailable runner does not hold
-    # back the other downloads. A run cancelled by a newer push publishes
-    # nothing: the newer run does.
-    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.release != '') && needs.tests.result == 'success' }}
+    # A branch merge must leave existing tags, assets and releases intact.
+    permissions:
+      contents: write
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.release != '') && needs.tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       # The README's version history gives the release its "What's new" (before
@@ -377,23 +401,3 @@ jobs:
           else
             gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Pulseforge Rewrite $tag" --notes-file notes.md
           fi
-      - name: Keep only the newest release and the mod packs
-        # Older releases are removed with their tags (and so with the source code
-        # GitHub attaches to every tag); push builds no longer publish a
-        # "latest build". Runs after a release is published, and on every push.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release list --limit 500 --json tagName,isDraft,isPrerelease > releases.json
-          keep="$(jq -r '[.[] | select((.isDraft | not) and (.isPrerelease | not) and (.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+$")))]
-                         | sort_by(.tagName | ltrimstr("v") | split(".") | map(tonumber)) | last | .tagName // empty' releases.json)"
-          if [ -z "$keep" ]; then echo "No official release yet: nothing removed."; exit 0; fi
-          echo "Keeping $keep and mods."
-          # Releases before 1.6.3 also carried the complete source package.
-          gh release delete-asset "$keep" GodsHand-complete-source.zip -y 2>/dev/null && echo "Removed the source package from $keep" || true
-          jq -r '.[].tagName' releases.json | while read -r t; do
-            case "$t" in "" | mods | "$keep") continue ;; esac
-            echo "Removing release $t and its tag"
-            gh release delete "$t" --cleanup-tag -y || echo "  (already gone)"
-          done

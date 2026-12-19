@@ -19,6 +19,7 @@
 #include "platform.hpp"
 #include "psych_ui.hpp"
 #include "state_play.hpp"
+#include "ghx_psych_policy.hpp"
 #include "sysinfo.hpp"
 #include "rlgl.h"
 
@@ -397,6 +398,8 @@ void PlayState::setScriptGlobals() {
     set("luaDebugMode", false);
     set("luaDeprecatedWarnings", true);
     set("inChartEditor", false);
+    set("ghxPaged",pagedMode());
+    if(pagedMode())set("ghxTotalRecords",chart_.rawNoteCount.str());
     set("version", std::string("0.7.3"));
     // JS Engine's own version: its mods check it before using what it added
     // (extra keys charts ask for 1.45 or later).
@@ -436,7 +439,12 @@ void PlayState::setScriptGlobals() {
     set("ratingName", std::string("?"));
     set("ratingFC", std::string());
     set("inGameOver", false);
-    const SectionInfo* sec0 = chart_.sections.empty() ? nullptr : &chart_.sections[0];
+    SectionInfo first;
+    const SectionInfo* sec0=nullptr;
+    if(chart_.hasSections()){
+        if(chart_.sectionTimeline){first=chart_.sectionInfo(0);sec0=&first;}
+        else sec0=&chart_.sections[0];
+    }
     set("mustHitSection", sec0 ? sec0->mustHit : chart_.focusAt(0) == 1);
     set("altAnim", sec0 && sec0->alt);
     set("gfSection", sec0 && sec0->gf);
@@ -553,6 +561,7 @@ static bool extraKeysScript(const std::string& path) {
 }
 
 void PlayState::loadScripts(bool afterHud) {
+    if(pagedMode()&&!ghxScriptOptIn(chart_))return;
     scene::Scene& sc = *scene_;
     ScriptHost& h = *scripts_;
     struct Loader {
@@ -732,7 +741,7 @@ bool PlayState::setupPsych() {
                 any = true;
         }
     }
-    if (!any) return false;
+    if (!any && !pagedMode()) return false;
 
     if (!stageJson.empty()) {
         std::string text, err;
@@ -849,7 +858,7 @@ bool PlayState::setupPsych() {
         sc.camGame.scrollX = gx - gfx::W * 0.5f;
         sc.camGame.scrollY = gy - gfx::H * 0.5f;
         moveCameraSection(0);
-        if (!chart_.sections.empty()) lastSection_ = 0;  // Psych calls sectionHit from section 1 on
+        if (chart_.hasSections()) lastSection_ = 0;  // Psych calls sectionHit from section 1 on
     }
     scripts_->call("onCreatePost");
     scripts_->dispatchCompletions();
@@ -1067,8 +1076,11 @@ void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
     if (s.crossFadeMode == kCrossFadeOff || bgHidden_) return;
     const bool typeBf = noteType && int(noteType) == crossFadeTypes_[0], typeGf = noteType && int(noteType) == crossFadeTypes_[1];
     bool section = false;
-    if (!crossFadeSections_.empty()) {
-        const int sec = chart_.sectionAt(std::max(0.0, songMs_));
+    if(chart_.sectionTimeline){
+        const int64_t sec=chart_.sectionAt(std::max(0.0,songMs_));
+        section=sec>=0&&chart_.sectionTimeline->crossFade(uint64_t(sec));
+    }else if (!crossFadeSections_.empty()) {
+        const int64_t sec = chart_.sectionAt(std::max(0.0, songMs_));
         section = sec >= 0 && size_t(sec) < crossFadeSections_.size() && crossFadeSections_[size_t(sec)];
     }
     if (!section && !typeBf && !typeGf) return;
@@ -1093,8 +1105,8 @@ void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
         if (!c || c->builtin) return;
         uint32_t tint = tintOf(*c);
         if (c->name == "parents-christmas") {
-            const int sec = chart_.sectionAt(std::max(0.0, songMs_));
-            tint = sec >= 0 && size_t(sec) < chart_.sections.size() && chart_.sections[size_t(sec)].alt ? 0x882952 : 0x6a3381;
+            const int64_t sec = chart_.sectionAt(std::max(0.0, songMs_));
+            tint = sec >= 0 && uint64_t(sec) < chart_.sectionCount() && chart_.sectionInfo(uint64_t(sec)).alt ? 0x882952 : 0x6a3381;
         }
         const int limit = group == scene::kGhostCrossBf ? s.crossFadeLimitBf : s.crossFadeLimitOpp;
         sc.crossFade(*c, group, limit, s.crossFadeMode, isDad, tint);
@@ -1139,7 +1151,7 @@ void PlayState::psychMiss(const GameEvent& ev, bool ghost) {
                                     Value(ev.type == GameEvent::HoldDrop)});
 }
 
-void PlayState::psychBeat(int b) {
+void PlayState::psychBeat(int64_t b) {
     App& a = app();
     scene::Scene& sc = *scene_;
     // Psych's beatHit: the icons grow to 1.2 (updateHudObjects eases them
@@ -1222,27 +1234,28 @@ void PlayState::focusWho(int who) {
     }
 }
 
-void PlayState::moveCameraSection(int sec) {
-    if (chart_.sections.empty()) {
+void PlayState::moveCameraSection(int64_t sec) {
+    if (!chart_.hasSections()) {
         psychFocus(chart_.focusAt(songMs_));
         return;
     }
-    const size_t i = size_t(clampv(sec, 0, int(chart_.sections.size()) - 1));
-    const SectionInfo& s = chart_.sections[i];
+    const uint64_t i = std::min<uint64_t>(uint64_t(std::max<int64_t>(0, sec)), chart_.sectionCount() - 1);
+    const SectionInfo s = chart_.sectionInfo(i);
     // The camera follows who sings: a gfSection, or a section whose notes on
     // its side are mostly "GF Sing" notes (Aguacate: GF sings on the player's
     // side while the section stays mustHit).
-    const bool gfSings = i < gfSection_.size() && gfSection_[i];
+    const bool gfSings = i < gfSection_.size() && gfSection_[static_cast<size_t>(i)];
     focusWho((s.gf || gfSings) && scene_->gf ? 2 : s.mustHit ? 0 : 1);
 }
 
 // For each section: are most notes of the side it is on sung by GF?
 void PlayState::findGfSections() {
+    if(chart_.sectionTimeline){gfSection_.clear();return;}
     gfSection_.assign(chart_.sections.size(), false);
     if (chart_.sections.empty()) return;
     std::vector<uint32_t> gf(chart_.sections.size(), 0), all(chart_.sections.size(), 0);
     for (const Note& n : chart_.notes) {
-        const int s = chart_.sectionAt(n.time);
+        const int64_t s = chart_.sectionAt(n.time);
         if (s < 0) continue;
         const SectionInfo& sec = chart_.sections[size_t(s)];
         if ((n.side == 1) != sec.mustHit) continue;  // the other side's notes do not move the camera
@@ -1253,6 +1266,7 @@ void PlayState::findGfSections() {
 }
 
 void PlayState::handleBuiltinEvent(const psych::ChartEvent& e) {
+    if(pagedMode()&&!ghxEventAllowed(e.name)){debugNotice("GHX: unsupported dynamic event "+e.name,true,false);return;}
     App& a = app();
     const std::string& n = e.name;
     if (n == "Add Camera Zoom") {
@@ -1708,8 +1722,8 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     }
     if (n == "Rainbow Eyesore") {
         const double speed = numOr(v2, 1) <= 0 ? 1.0 : numOr(v2, 1);
-        if (!sc || !a.settings.flashing || !a.settings.shaders || lastStep_ >= int(numOr(v1, 0))) return true;
-        rainbowEndStep_ = int(numOr(v1, 0));
+        if (!sc || !a.settings.flashing || !a.settings.shaders || lastStep_ >= clockIndex(std::trunc(numOr(v1, 0)))) return true;
+        rainbowEndStep_ = clockIndex(std::trunc(numOr(v1, 0)));
         if (!rainbow_) {
             rainbow_ = fx::make(*sc, "__fx_pulse", true);
             if (rainbow_) sc->camGame.filters.push_back(rainbow_);
@@ -1734,7 +1748,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
             return true;
         }
         if (!a.settings.flashing || !a.settings.shaders) return true;
-        rainbowEndStep_ = std::numeric_limits<int>::max();
+        rainbowEndStep_ = std::numeric_limits<int64_t>::max();
         if (!rainbow_) {
             rainbow_ = fx::make(*sc, "__fx_pulse", true);
             if (rainbow_) sc->camGame.filters.push_back(rainbow_);
@@ -1981,7 +1995,7 @@ void PlayState::changeCharacter(int who, const std::string& name) {
     }
     if (scripts_) {
         scripts_->setGlobal(who == 0 ? "boyfriendName" : who == 1 ? "dadName" : "gfName", name);
-        if (std::string f = sc.files.find("characters/" + name + ".lua"); !f.empty() && !scripts_->isLoaded(f)) scripts_->load(f);
+        if (std::string f = sc.files.find("characters/" + name + ".lua"); (!pagedMode()||ghxScriptOptIn(chart_)) && !f.empty() && !scripts_->isLoaded(f)) scripts_->load(f);
     }
 }
 
@@ -2481,7 +2495,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "songLength") return num(songEndMs());
     if (path == "curBeat") return num(lastBeat_);
     if (path == "curStep") return num(lastStep_);
-    if (path == "curSection") return num(std::max(0, lastSection_));
+    if (path == "curSection") return num(std::max<int64_t>(0, lastSection_));
     if (path == "isStoryMode") return flag(req_.story);
     if (path == "notes.length") return num(noteCount("notes"));
     if (path == "unspawnNotes.length") return num(noteCount("unspawnNotes"));
@@ -2623,6 +2637,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
 
 bool PlayState::setGameProp(std::string_view path, const Value& v) {
     const double d = scene::toNum(v);
+    if(pagedMode() && (path=="songScore"||path=="songMisses"||path=="combo"||path=="songSpeed"||path=="class:PlayState.SONG.speed"||path=="practiceMode"||path=="cpuControlled"||path=="botPlay"))return true;
     if (path == "health") { session_.setHealth(clampv(d, 0.0, session_.maxHealth)); return true; }
     if (path == "maxHealth") {  // JS Engine's changeMaxHealth: the bar's top, health kept under it
         if (d > 0 && std::isfinite(d)) {
@@ -2700,6 +2715,7 @@ void PlayState::triggerEvent(const std::string& name, const std::string& v1, con
     e.name = name;
     e.v1 = v1;
     e.v2 = v2;
+    if(pagedMode()){debugNotice("GHX: dynamic script events are not supported",true,false);return;}
     handleBuiltinEvent(e);
     if (scripts_) scripts_->call("onEvent", {Value(name), Value(v1), Value(v2), Value(songMs_)});
 }
@@ -2806,6 +2822,18 @@ float PlayState::mouseY() { return gfx::toCanvas(GetMousePosition()).y; }
 
 LaneNote* PlayState::noteRef(std::string_view group, int index, int* sideOut, int* laneOut) {
     if (index < 0) return nullptr;
+#ifdef GH_ENABLE_GHX
+    if(pagedMode()) {
+        if(group!="notes")return nullptr;
+        refreshPagedScriptWindow();
+        if(size_t(index)>=pagedScriptRefs_.size())return nullptr;
+        const auto& r=pagedScriptRefs_[size_t(index)];auto& v=session_.laneMut(r.side,r.lane);
+        if(r.index>=v.size()||v[r.index].id!=r.id)return nullptr;
+        if(sideOut)*sideOut=r.side;
+        if(laneOut)*laneOut=r.lane;
+        return &v[r.index];
+    }
+#endif
     const double spawn = 2000.0 * rate_ / std::max(0.1, std::min(1.0, scrollSpeed()));
     const auto& notes = chart_.notes;
     // While the scripts are created no note has come yet (Psych: all in unspawnNotes).
@@ -2830,11 +2858,40 @@ LaneNote* PlayState::noteRef(std::string_view group, int index, int* sideOut, in
     return &lane[r.idx];
 }
 
+#ifdef GH_ENABLE_GHX
+void PlayState::refreshPagedScriptWindow() {
+    if(!pagedScriptDirty_)return;
+    pagedScriptRefs_.clear();
+    // Do not cache an empty creation-time window as a live snapshot.
+    if(creating_)return;
+    const double reach=(gfx::H*1.5+noteSize())/(0.45*scrollSpeed()/rate_);
+    const bool valid=std::isfinite(reach)&&reach>0&&reach<=30000;
+    if(valid)pagedScriptRefs_=ghxScriptWindow(session_,songMs_-350,songMs_+reach);
+    pagedScriptDirty_=false;
+    if(app().autoRun.enabled&&(!pagedScriptQueryLogged_||
+        (!pagedScriptNonemptyLogged_&&!pagedScriptRefs_.empty()))) {
+        std::printf("[ghx-script-window] time=%.3f reach=%.3f resident=%llu visible=%zu valid=%d\n",
+            songMs_,reach,static_cast<unsigned long long>(session_.pagedResidentNotes()),pagedScriptRefs_.size(),int(valid));
+        pagedScriptQueryLogged_=true;
+        if(!pagedScriptRefs_.empty())pagedScriptNonemptyLogged_=true;
+    }
+}
+#endif
+
 // Psych's eventNotes: the chart events that have not fired yet.
 static bool isEventGroup(std::string_view g) { return equalsI(g, "eventNotes"); }
 
 int PlayState::noteCount(std::string_view group) {
     if (isEventGroup(group)) return int(chart_.events.size() - std::min(eventIdx_, chart_.events.size()));
+#ifdef GH_ENABLE_GHX
+    if(pagedMode()) {
+        if(group!="notes") {
+            if(!pagedScriptWarned_){pagedScriptWarned_=true;debugNotice("GHX: unspawnNotes unavailable; use resident notes window",true,false);}
+            return 0;
+        }
+        refreshPagedScriptWindow();return int(pagedScriptRefs_.size());
+    }
+#endif
     const double spawn = 2000.0 * rate_ / std::max(0.1, std::min(1.0, scrollSpeed()));
     const auto& notes = chart_.notes;
     const size_t k = creating_ ? 0
@@ -2863,6 +2920,7 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
     if (!n) return false;
     const NoteVis* vis = nullptr;
     if (auto it = noteVis_.find(n->id); it != noteVis_.end()) vis = &it->second;
+    if (f == "ghxRecordId" && pagedMode()) { out = std::to_string(n->id); return true; }
     if (f == "strumTime") { out = n->t; return true; }
     if (f == "noteData") { out = double(lane); return true; }
     if (f == "mustPress") { out = side == 1; return true; }
@@ -2901,6 +2959,7 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
 }
 
 bool PlayState::noteSet(std::string_view group, int index, std::string_view f, const Value& v) {
+    if(pagedMode())return false; // read-only window; never change judgment or future records
     if (isEventGroup(group)) {
         const size_t i = eventIdx_ + size_t(std::max(0, index));
         if (index < 0 || i >= chart_.events.size()) return false;
@@ -3011,17 +3070,18 @@ std::string PlayState::modsDir() { return app().base + "mods/"; }
 
 // JS Engine loopTheSong: back to `ms`, the notes from there on can be played again.
 void PlayState::loopSong(double ms) {
+    if(pagedMode()){debugNotice("GHX: rewind is not supported",true,false);return;}
     ms = clampv(ms, 0.0, std::max(0.0, chart_.lengthMs));
     mixer().play((ms - chart_.songOffsetMs) / 1000.0);  // the audio's time
     songMs_ = ms;
-    lastCount_ = int(std::floor(chart_.beatAt(ms - countdownToMs())));
+    lastCount_ = clockIndex(chart_.beatAt(ms - countdownToMs()));
     session_.rewindTo(ms);
     eventIdx_ = size_t(std::lower_bound(chart_.events.begin(), chart_.events.end(), ms,
                                         [](const psych::ChartEvent& e, double t) { return e.timeMs < t; }) -
                        chart_.events.begin());
-    lastBeat_ = int(std::floor(chart_.beatAt(ms))) - 1;
-    lastStep_ = int(std::floor(chart_.beatAt(ms) * 4.0)) - 1;
-    if (!chart_.sections.empty()) lastSection_ = std::max(0, chart_.sectionAt(ms) - 1);
+    lastBeat_ = clockIndex(chart_.beatAt(ms)) - 1;
+    lastStep_ = clockIndex(chart_.beatAt(ms) * 4.0) - 1;
+    if (chart_.hasSections()) lastSection_ = std::max<int64_t>(0, chart_.sectionAt(ms) - 1);
     if (phase_ == Phase::Ending) phase_ = Phase::Playing;
     finished_ = endRequested_ = false;
 }

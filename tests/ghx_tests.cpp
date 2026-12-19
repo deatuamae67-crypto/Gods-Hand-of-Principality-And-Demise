@@ -1,11 +1,13 @@
 // Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
-// The game's own chart format, .ghx (issue #114): the files the GHX
-// repository's own packers make - every revision and kind - read as the JSON
-// they came from; the game's writer makes files that read back the same, one
-// record a note; damaged files are turned away; the old formats become .ghx.
+// The game's own chart format, .ghx (issue #114): the GHX repository's
+// reference files read by its strict reader; the verified exports (a record
+// for each note of the source); every note of a chart counting more listed one
+// by one (2.9.0: no file the game writes keeps notes counting for more), past
+// a billion too (issue #124); damaged files turned away; old formats to .ghx.
 
+#if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -22,7 +24,11 @@
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "ghx_chart.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_editor.hpp"
+#endif
 #include "ghx/reader.hpp"
+#include "sniff.hpp"
 #include "sha256.hpp"
 
 using namespace gh;
@@ -133,39 +139,207 @@ bool sameChart(const Chart& a, const Chart& b, std::string& why) {
     return true;
 }
 
-// The GHX repository's own files: every revision and kind of its reader.
+
+// A chart against the same read back from a .ghx that lists each of its
+// notes: a note counting n comes back as n notes (each a record), or as one
+// note counting n (a run read as one past ten million records).
+bool sameListed(const Chart& a, const Chart& b, std::string& why) {
+    if (!(a.playerNotes == b.playerNotes) || !(a.opponentNotes == b.opponentNotes)) {
+        why = "counts " + a.playerNotes.grouped() + " + " + a.opponentNotes.grouped() + " against " + b.playerNotes.grouped() + " + " +
+              b.opponentNotes.grouped();
+        return false;
+    }
+    size_t j = 0;
+    for (size_t i = 0; i < a.notes.size(); ++i) {
+        const Note& x = a.notes[i];
+        Count left = a.countOf(x);
+        while (left > Count(0)) {
+            if (j >= b.notes.size()) {
+                why = "note " + std::to_string(i) + " missing";
+                return false;
+            }
+            const Note& y = b.notes[j++];
+            if (x.time != y.time || x.lane != y.lane || x.side != y.side || x.length != y.length ||
+                a.noteTypes.at(x.type) != b.noteTypes.at(y.type) || b.countOf(y) > left) {
+                char buf[400];
+                std::snprintf(buf, sizeof buf, "note %zu: %.17g %d/%d %g \"%s\" x%s against %.17g %d/%d %g \"%s\" x%s", i, x.time, x.side,
+                              x.lane, double(x.length), a.noteTypes.at(x.type).c_str(), a.countOf(x).grouped().c_str(), y.time, y.side,
+                              y.lane, double(y.length), b.noteTypes.at(y.type).c_str(), b.countOf(y).grouped().c_str());
+                why = buf;
+                return false;
+            }
+            left = left - b.countOf(y);
+        }
+    }
+    if (j != b.notes.size()) {
+        why = std::to_string(b.notes.size() - j) + " notes more";
+        return false;
+    }
+    if (a.events.size() != b.events.size() || a.title != b.title || a.autoCharted != b.autoCharted) {
+        why = "events or the song's fields";
+        return false;
+    }
+    return true;
+}
+
+#ifdef GH_ENABLE_GHX
+// Strict native reference conformance is independent of the resident
+// gameplay projection. The original vectors contain extra fields and
+// section-paged metadata that the resident projection may not admit.
 void testReferenceFiles(const fs::path& base) {
+    std::vector<std::pair<uint32_t,std::string>> reference;
+    unsigned revisions=0;
+    for(const GhxVector& v:kGhxVectors){
+        const auto f=base/(std::string(v.name)+".ghx");
+        put(f,unhex(v.hex));revisions|=1u<<v.revision;
+        try{
+            ghx::Reader r(f);
+            CHECK(r.revision()==v.revision);
+            std::vector<std::pair<uint32_t,std::string>> records;
+            const auto count=r.visit_all([&](const ghx::NoteRecord& n){
+                records.emplace_back(n.section,std::string(n.json));
+            });
+            CHECK(count==r.declared_notes()&&count==22&&records.size()==count);
+            if(reference.empty())reference=records;
+            CHECK(records==reference);
+            CHECK(records.size()>1&&records[0]==records[1]);
+            CHECK(isGhxChart(str(f)));
+            std::string err,sk;StreamedNotes sn;
+            // Do not silently discard unsupported fields during gameplay.
+            CHECK(!readGhxChart(str(f),sk,sn,err)&&!err.empty());
+        }catch(const std::exception& e){std::printf("reference %s: %s\n",v.name,e.what());CHECK(false);}
+    }
+    CHECK(revisions==(1u<<1|1u<<2|1u<<3|1u<<4|1u<<6|1u<<8));
+}
+
+void testStrictExports(const fs::path& base){
+    const auto src=base/"unit.json",dst=base/"unit.ghx";
+    put(src,R"({"song":{"song":"Strict","bpm":120,"speed":1,"notes":[{"mustHitSection":true,"lengthInSteps":16,"sectionNotes":[[1.20,0,0],[1.20,0,0],[20,1,1.25],[30,4,0,"Hurt Note"]]},{"lengthInSteps":16,"sectionNotes":[]},{"lengthInSteps":16,"sectionNotes":[[3000,2,0]]}]}})");
+    std::string err;GhxWriteStats st;
+    const bool made=writeExplicitJsonGhx(str(src),str(dst),err,&st);
+    CHECK(made&&st.notes==5&&st.total==Count(5)&&!st.asGhc&&!st.countedOnce);
+    if(!made){std::printf("strict export: %s\n",err.c_str());return;}
+    const auto original=slurp(dst);
+    std::vector<std::pair<uint32_t,std::string>> expected={{0,"[1.20,0,0]"},{0,"[1.20,0,0]"},{0,"[20,1,1.25]"},{0,"[30,4,0,\"Hurt Note\"]"},{2,"[3000,2,0]"}};
+    auto verify=[&](const fs::path& path,bool exact){
+        try{
+            ghx::Reader r(path);
+            std::vector<std::pair<uint32_t,std::string>> records;
+            CHECK(r.visit_all([&](const ghx::NoteRecord& n){records.emplace_back(n.section,std::string(n.json));})==5);
+            CHECK(r.declared_notes()==5&&records.size()==expected.size());
+            if(exact)CHECK(records==expected);
+            if(records.size()>=2)CHECK(records[0]==records[1]);
+            return r.note_region_end();
+        }catch(const std::exception& e){std::printf("verification: %s\n",e.what());CHECK(false);return uint64_t(0);}
+    };
+    const auto end=verify(dst,true);
+    // Saved again over itself: written beside it and moved over it once
+    // verified (2.9.0), the same bytes.
+    CHECK(writeExplicitJsonGhx(str(src),str(dst),err)&&slurp(dst)==original);
+    Chart chart;
+    const bool loaded=loadGhxChart(str(dst),"Normal",chart,err);
+    CHECK(loaded&&chart.preserveIndividualNotes&&chart.notes.size()==5&&chart.rawNoteCount==Count(5)&&!chart.compressedSpam);
+    if(loaded){for(const auto& n:chart.notes)CHECK(n.count32()==1&&!(n.flags&kFlagBigCount));}
+    std::string skeleton;StreamedNotes sn;
+    const bool read=readGhxChart(str(dst),skeleton,sn,err);
+    CHECK(read&&sn.preserveIndividualNotes&&sn.notes.size()==5&&sn.rawCount==5);
+    if(!read)return;
+    const auto next=base/"roundtrip.ghx";
+    GhxProgress progress;setGhxProgress(&progress);
+    const bool wrote=writeGhx(str(next),skeleton,sn,err,&st);
+    setGhxProgress(nullptr);
+    CHECK(wrote&&progress.total==5&&progress.written==5&&progress.fraction()==1.0&&
+          progress.phase==GhxExportPhase::complete);
+    if(wrote)verify(next,false);
+    // Exact bytes are guaranteed by direct JSON import, not by an already
+    // parsed floating-point engine chart. Preserve its gameplay count.
+    if(wrote&&loaded){Chart again;CHECK(loadGhxChart(str(next),"Normal",again,err)&&again.notes.size()==chart.notes.size()&&again.playerNotes==chart.playerNotes&&again.opponentNotes==chart.opponentNotes);}
+    const auto rejected=base/"rejected.ghx";
+    GhxProgress stop;stop.cancel=true;setGhxProgress(&stop);
+    const bool stopped=!writeGhx(str(rejected),skeleton,sn,err)&&err==kGhxStopped;
+    CHECK(!writeExplicitJsonGhx(str(src),str(rejected),err)&&err==kGhxStopped);
+    setGhxProgress(nullptr);
+    CHECK(stopped&&!fs::exists(rejected));
+    GhxProgress space;space.minFreeBytes=uintmax_t(-1);setGhxProgress(&space);
+    CHECK(!writeExplicitJsonGhx(str(src),str(rejected),err)&&!fs::exists(rejected));
+    setGhxProgress(nullptr);
+    // Notes counting more (a stack, compressed spam): each one listed, a
+    // record of its own (2.9.0) - never a file of notes counting for more.
+    sn.notes.front().stack=2;
+    {GhxWriteStats ls;CHECK(writeGhx(str(base/"stacked.ghx"),skeleton,sn,err,&ls)&&ls.notes==6&&ls.total==Count(6));
+     ghx::Reader r(base/"stacked.ghx");CHECK(r.declared_notes()==6);}
+    sn.notes.front().stack=1;
+    sn.compressedSpam=true;
+    {GhxWriteStats ls;CHECK(writeGhx(str(base/"spam.ghx"),skeleton,sn,err,&ls)&&ls.notes==5);
+     std::string sk;StreamedNotes back;CHECK(readGhxChart(str(base/"spam.ghx"),sk,back,err)&&!back.compressedSpam&&back.rawCount==5);}
+    sn.compressedSpam=false;
+    // Each stack once would leave notes out: refused.
+    CHECK(!writeGhx(str(rejected),skeleton,sn,err,nullptr,true)&&!fs::exists(rejected));
+    std::string saved;
+    CHECK(!convertLegacyToGhx(str(base/"legacy.ghc"),saved,err));  // no such file
+    if(loaded){
+        Chart grouped=chart;
+        grouped.setCount(grouped.notes.front(),Count(1000));
+        GhxWriteStats gs;
+        CHECK(writeChartAsOwn(str(base/"grouped.ghx"),grouped,saved,err,&gs)&&gs.notes==1004&&gs.total==Count(1004));
+        {Chart g;CHECK(loadChartFile(str(base/"grouped.ghx"),"Normal",g,err)&&g.notes.size()==1004&&g.playerNotes+g.opponentNotes==Count(1004));}
+        // The old binary chart of the same, back to a .ghx: every note listed.
+        CHECK(writeChartAsOwnGhc(str(base/"legacy.ghc"),grouped,err)&&convertLegacyToGhx(str(base/"legacy.ghc"),saved,err,&gs)&&
+              saved==str(base/"legacy.ghx")&&gs.total==Count(1004));
+        // SNIFF writes to a private file. Interrupting its callback must
+        // close the file even on Windows, so the transaction can remove it.
+        fs::path staging;
+        bool cancelled=false;
+        try{
+            exportGeneratedGhx(rejected,chart.notes.size(),[&](const fs::path& p){
+                staging=p;
+                writeSniffJson(str(p),chart,err,[](uint64_t){throw std::runtime_error(kGhxStopped);});
+            });
+        }catch(const std::runtime_error& ex){cancelled=std::string(ex.what())==kGhxStopped;}
+        CHECK(cancelled&&!staging.empty()&&!fs::exists(staging.parent_path())&&!fs::exists(rejected));
+    }
+    // A corrupted source cannot be loaded from a stale grouped-note cache.
+    const std::string cache=chartCacheDir();setChartCacheDir(str(base/"cache"));
+    setGhxCacheThreshold(0);
+    if(loaded){Chart warm;CHECK(loadChartFile(str(dst),"Normal",warm,err));}
+    if(original.size()>100&&end>9&&end<original.size()){
+        for(size_t at:{size_t(9),size_t(end-1),size_t(end),original.size()-1}){
+            std::string bad=original;bad[at]^=char(0x5a);
+            const auto file=base/"damaged.ghx";put(file,bad);
+            std::string sk;StreamedNotes damaged;
+            CHECK(!readGhxChart(str(file),sk,damaged,err));
+        }
+        const auto stamp=fs::last_write_time(dst);
+        auto bad=original;bad[size_t(end-1)]^=char(0x5a);put(dst,bad);fs::last_write_time(dst,stamp);
+        Chart damaged;CHECK(!loadChartFile(str(dst),"Normal",damaged,err));
+        put(dst,original);
+    }else CHECK(false);
+    setChartCacheDir(cache);setGhxCacheThreshold(0.1);
+    put(base/"truncated.ghx",original.substr(0,original.size()-20));
+    Chart truncated;CHECK(!loadGhxChart(str(base/"truncated.ghx"),"Normal",truncated,err));
+    CHECK(!isGhxChart(str(src)));
+}
+
+#endif
+
+// The game's writer on the reference JSON: one record a note (22: the 21
+// notes and the element with an object in it, kept as it is), read back the
+// same, damage caught, a revision it does not know turned away.
+void testEngineWriter(const fs::path& base) {
     put(base / "basic.json", kGhxBasicJson);
     std::string sj, err;
     StreamedNotes nj;
     CHECK(streamChartSkeleton(str(base / "basic.json"), sj, nj, err));
     Chart cj;
     CHECK(parseChartStreamed(sj, nj, "Normal", cj, err) && cj.title == "Edge \xC3\x91o\xC3\xB1o \xE2\x99\xAA" && !cj.notes.empty());
-    unsigned revisions = 0;
-    for (const GhxVector& v : kGhxVectors) {
-        const fs::path f = base / (std::string(v.name) + ".ghx");
-        put(f, unhex(v.hex));
-        revisions |= 1u << v.revision;
-        CHECK(isGhxChart(str(f)));
-        std::string sg, why;
-        StreamedNotes ng;
-        const bool read = readGhxChart(str(f), sg, ng, err);
-        if (!read) std::printf("    %s (revision %u): %s\n", v.name, v.revision, err.c_str());
-        CHECK(read);
-        Chart cg;
-        const bool same = read && sameStreamed(nj, ng, why) && parseChartStreamed(sg, ng, "Normal", cg, err) && sameChart(cj, cg, why);
-        if (read && !same) std::printf("    %s (revision %u): %s\n", v.name, v.revision, why.c_str());
-        CHECK(same);
-        Chart lc;  // through the loader
-        CHECK(loadChartFile(str(f), "Normal", lc, err) && sameChart(cj, lc, why));
-        std::string head;  // the song's fields alone, for a peek
-        const bool peek = readGhxChartJson(str(f), head) && head.find("Edge") != std::string::npos;
-        if (!peek) std::printf("    %s (revision %u): peek %s\n", v.name, v.revision, head.substr(0, 300).c_str());
-        CHECK(peek);
+    // The same notes as a .ghx's gameplay reads its records: each one a note
+    // of its own, a hold as long as written (2.8.0's GHX integration).
+    Chart gj;
+    {
+        StreamedNotes ng = nj;
+        ng.preserveIndividualNotes = true;
+        CHECK(parseChartStreamed(sj, ng, "Normal", gj, err));
     }
-    CHECK(revisions == (1u << 1 | 1u << 2 | 1u << 3 | 1u << 4 | 1u << 6 | 1u << 8));
-    // The game's own: one record a note (22: the 21 notes and the element
-    // with an object in it, kept as it is), read back the same, damage caught.
     GhxWriteStats st;
     const bool wrote = writeGhx(str(base / "engine.ghx"), sj, nj, err, &st);
     if (!wrote || st.notes != 22 || st.blocks != 1)
@@ -176,8 +350,10 @@ void testReferenceFiles(const fs::path& base) {
         std::string sw, why;
         StreamedNotes nw;
         Chart cw;
-        CHECK(readGhxChart(str(base / "engine.ghx"), sw, nw, err) && sameStreamed(nj, nw, why) &&
-              parseChartStreamed(sw, nw, "Normal", cw, err) && sameChart(cj, cw, why));
+        const bool read = readGhxChart(str(base / "engine.ghx"), sw, nw, err) && parseChartStreamed(sw, nw, "Normal", cw, err);
+        CHECK(read && sameListed(gj, cw, why));
+        if (!read) std::printf("    engine.ghx not read: %s\n", err.c_str());
+        if (read && !sameListed(gj, cw, why)) std::printf("    engine.ghx: %s\n", why.c_str());
     }
     const std::string bytes = slurp(base / "engine.ghx");
     CHECK(bytes.size() > 120 && bytes.compare(0, 4, "GHX1") == 0 && bytes[4] == 1 && bytes.compare(8, 4, "BLK1") == 0);
@@ -200,6 +376,7 @@ void testReferenceFiles(const fs::path& base) {
     put(base / "future.ghx", future);
     CHECK(!isGhxChart(str(base / "future.ghx")) && !isGhxChart(str(base / "basic.json")));
 }
+
 
 // Charts the writer has to think about: stacks past a reader's 255, alt and
 // types together, old events among the notes, invalid text, a Psych 1.0
@@ -240,30 +417,36 @@ void testWriter(const fs::path& base) {
     // given in it.)
     Chart a, b;
     std::string why;
-    CHECK(parseChartStreamed(sj, nj, "Normal", a, err) && loadChartFile(str(base / "writer.ghx"), "Normal", b, err));
-    // The same notes, the old event as one of the song's, the name made valid text.
-    bool same = a.notes.size() == b.notes.size() && a.playerNotes == b.playerNotes && a.opponentNotes == b.opponentNotes;
-    if (!same)
-        std::printf("    writer.ghx: %zu notes (%s + %s) against %zu (%s + %s)\n", a.notes.size(), a.playerNotes.grouped().c_str(),
-                    a.opponentNotes.grouped().c_str(), b.notes.size(), b.playerNotes.grouped().c_str(), b.opponentNotes.grouped().c_str());
-    for (size_t i = 0; same && i < a.notes.size(); ++i) {
-        same = a.notes[i].time == b.notes[i].time && a.notes[i].lane == b.notes[i].lane && a.notes[i].side == b.notes[i].side &&
-               a.countOf(a.notes[i]) == b.countOf(b.notes[i]) && a.notes[i].flags == b.notes[i].flags && a.notes[i].type == b.notes[i].type;
-        if (!same)
-            std::printf("    writer.ghx: note %zu: %.17g %d/%d x%s f%d t%d against %.17g %d/%d x%s f%d t%d\n", i, a.notes[i].time, a.notes[i].side,
-                        a.notes[i].lane, a.countOf(a.notes[i]).grouped().c_str(), a.notes[i].flags, a.notes[i].type, b.notes[i].time,
-                        b.notes[i].side, b.notes[i].lane, b.countOf(b.notes[i]).grouped().c_str(), b.notes[i].flags, b.notes[i].type);
-    }
+    StreamedNotes ng = nj;
+    ng.preserveIndividualNotes = true;  // as a .ghx's gameplay reads them
+    CHECK(parseChartStreamed(sj, ng, "Normal", a, err) && loadChartFile(str(base / "writer.ghx"), "Normal", b, err));
+    // The stack whose first note is an alt-animation one (`true`) and the
+    // next of a type is listed as the two: the alt note, then the typed one.
+    for (size_t i = 0; i < a.notes.size(); ++i)
+        if (a.notes[i].time == 2742 && a.countOf(a.notes[i]) == Count(2)) {
+            Note alt = a.notes[i];
+            alt.type = 0;
+            a.setCount(alt, Count(1));
+            a.setCount(a.notes[i], Count(1));
+            a.notes.insert(a.notes.begin() + std::ptrdiff_t(i), alt);
+            break;
+        }
+    a.title = "Bad \xEF\xBF\xBD\xEF\xBF\xBD name";  // the name made valid text (below)
+    // The same notes - each one of a stack a note of its own, read back -
+    // the old event as one of the song's, the name made valid text.
+    const bool same = sameListed(a, b, why);
+    if (!same) std::printf("    writer.ghx: %s\n", why.c_str());
     CHECK(same);
     CHECK(b.events.size() == 1 && b.events[0].name == "Hey!" && b.events[0].v2 == "0.6");
     CHECK(b.title == "Bad \xEF\xBF\xBD\xEF\xBF\xBD name");
-    // Written again from the .ghx, the same file.
+    // Written again from the .ghx: the same notes.
     {
         std::string sg;
         StreamedNotes ng;
         GhxWriteStats st2;
+        Chart c2;
         CHECK(readGhxChart(str(base / "writer.ghx"), sg, ng, err) && writeGhx(str(base / "writer2.ghx"), sg, ng, err, &st2) &&
-              st2.notes == st.notes && slurp(base / "writer2.ghx") == slurp(base / "writer.ghx"));
+              st2.notes == st.notes && loadChartFile(str(base / "writer2.ghx"), "Normal", c2, err) && sameChart(b, c2, why));
     }
     // Psych 1.0's layout (no "song" around the chart) reads back the same.
     put(base / "root.json",
@@ -271,11 +454,14 @@ void testWriter(const fs::path& base) {
         "\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[[0,0,0],[250,5,100,\"Hurt Note\"]]},{\"mustHitSection\":false,\"sectionNotes\":[[2000,1,0]]}]}");
     {
         Chart r1, r2;
-        CHECK(convertChartFile(str(base / "root.json"), str(base / "root.ghx")) == 0 && loadChartFile(str(base / "root.json"), "Normal", r1, err) &&
-              loadChartFile(str(base / "root.ghx"), "Normal", r2, err) && sameChart(r1, r2, why));
+        std::string sr;
+        StreamedNotes nr;
+        CHECK(convertChartFile(str(base / "root.json"), str(base / "root.ghx")) == 0 && streamChartSkeleton(str(base / "root.json"), sr, nr, err));
+        nr.preserveIndividualNotes = true;  // (its hold shorter than a step kept, as a .ghx plays it)
+        CHECK(parseChartStreamed(sr, nr, "Normal", r1, err) && loadChartFile(str(base / "root.ghx"), "Normal", r2, err) &&
+              sameChart(r1, r2, why) && r2.notes.size() == 3 && r2.notes[1].length == 100.0f);
     }
-    // Past a billion notes: refused, or each note once when asked (what No
-    // Multipliers plays), saying so.
+    // Past a billion notes: refused here (writeOwnChart lists them all).
     Chart huge;
     huge.title = "Huge";
     for (int k = 0; k < 4; ++k) {
@@ -310,7 +496,6 @@ void testWriter(const fs::path& base) {
     CHECK(!fs::exists(base / "writer.ghx.part") && !fs::exists(base / "huge.ghx.part"));
 }
 
-// The reader's quick check of plain notes takes exactly what its parser does.
 void testNoteShapes() {
     auto ok = [](const std::string& note) {
         try {
@@ -478,9 +663,10 @@ void testOwnChartAndCache(const fs::path& base) {
         CHECK(!writeChartAsOwnGhc(str(base / "wide.ghc"), wide, err) && err.find(".ghx lists any number") != std::string::npos &&
               !fs::exists(base / "wide.ghc") && !fs::exists(base / "wide.ghc.part"));
     }
-    // The cache: a .ghx of 3,000,000 records (1,000 notes a lane each
-    // millisecond for 0.75 s) stacked into 12,000 notes - kept once read,
-    // here at once (the game: when reading took a tenth of a second).
+    // No cache for a .ghx (2.8.0's GHX integration): a .ghx of 3,000,000
+    // records (1,000 notes a lane each millisecond for 0.75 s) is read from
+    // the file each time, each record a note of its own - damaged in place
+    // (its size and time kept), refused at once.
     {
         MaxNotesSpec sp;
         sp.fromMs = 1000;
@@ -491,18 +677,15 @@ void testOwnChartAndCache(const fs::path& base) {
         const fs::path dir = base / "cache";
         const std::string was = chartCacheDir();
         setChartCacheDir(str(dir));
-        setGhxCacheThreshold(0);
         auto cacheFiles = [&] {
             size_t n = 0;
             std::error_code ec;
             for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) n += it->path().extension() == ".ghcc";
             return n;
         };
-        Chart a, b;
+        Chart a;
         CHECK(loadChartFile(str(base / "spam-cells.ghx"), "Normal", a, err) && a.playerNotes == Count(uint64_t(3000000)) &&
-              cacheFiles() == 1);
-        // The second load reads the cache, not the file: a .ghx damaged in
-        // place (its size and time kept) still loads - from the cache.
+              a.notes.size() == 3000000 && !a.compressedSpam && cacheFiles() == 0);
         {
             const fs::path f = base / "spam-cells.ghx";
             const auto when = fs::last_write_time(f);
@@ -513,30 +696,16 @@ void testOwnChartAndCache(const fs::path& base) {
             fs::last_write_time(f, when);
             std::string sk;
             StreamedNotes direct;
-            CHECK(!readGhxChart(str(f), sk, direct, err));  // the .ghx itself: its checksums say no
+            Chart c;
+            CHECK(!readGhxChart(str(f), sk, direct, err) && !loadChartFile(str(f), "Normal", c, err));  // its checksums say no
         }
-        CHECK(loadChartFile(str(base / "spam-cells.ghx"), "Normal", b, err) && b.playerNotes == a.playerNotes &&
-              b.notes.size() == a.notes.size() && b.lengthMs == a.lengthMs && !b.autoCharted);
-        bool same = a.notes.size() == b.notes.size();
-        for (size_t i = 0; same && i < a.notes.size(); ++i)
-            same = a.notes[i].time == b.notes[i].time && a.notes[i].lane == b.notes[i].lane && a.countOf(a.notes[i]) == b.countOf(b.notes[i]);
-        CHECK(same);
-        // Changed (a new time): read from the file again - damaged, refused.
-        fs::last_write_time(base / "spam-cells.ghx", fs::last_write_time(base / "spam-cells.ghx") + std::chrono::seconds(5));
-        Chart c;
-        CHECK(!loadChartFile(str(base / "spam-cells.ghx"), "Normal", c, err));
-        // AutoChart's mark comes back from the cache.
+        // AutoChart's mark comes back with it.
         Chart ac = m;
         ac.autoCharted = true;
         CHECK(writeChartAsGhx(str(base / "ac-cells.ghx"), ac, err));
-        Chart ac1, ac2;
-        CHECK(loadChartFile(str(base / "ac-cells.ghx"), "Normal", ac1, err) && ac1.autoCharted && cacheFiles() == 2 &&
-              loadChartFile(str(base / "ac-cells.ghx"), "Normal", ac2, err) && ac2.autoCharted && ac2.playerNotes == ac1.playerNotes);
-        // A .ghx of notes listed apart is not kept: its cache would be as
-        // big as the time it saves is small.
-        setGhxCacheThreshold(0.1);
-        Chart d;
-        CHECK(loadChartFile(str(base / "own-small.ghx"), "Normal", d, err) && cacheFiles() == 2);
+        Chart ac1;
+        CHECK(loadChartFile(str(base / "ac-cells.ghx"), "Normal", ac1, err) && ac1.autoCharted && ac1.playerNotes == a.playerNotes &&
+              cacheFiles() == 0);
         setChartCacheDir(was);
     }
 }
@@ -578,20 +747,26 @@ void testListed(const fs::path& base) {
     {
         ghx::Reader r(base / "mix.ghx");
         unsigned codecs = 0;
-        for (size_t i = 0; i < r.blocks(); ++i) codecs |= 1u << (r.block_header(i).codec == 35 ? 5 : r.block_header(i).codec);
-        blockEnd = r.block_end();
+        {
+            // Each block's codec: the byte after its frame's tag.
+            std::ifstream f(base / "mix.ghx", std::ios::binary);
+            for (size_t i = 0; i < r.blocks(); ++i) {
+                char head[5] = {};
+                f.seekg(std::streamoff(r.block_offset(i)));
+                f.read(head, 5);
+                const unsigned codec = static_cast<unsigned char>(head[4]);
+                codecs |= 1u << (codec == 35 ? 5 : codec & 31);
+            }
+        }
+        blockEnd = r.note_region_end();
         CHECK(r.revision() == 3 && Count(r.declared_notes()) == total && r.visit_all(nullptr, UINT64_MAX) == r.declared_notes() &&
               (codecs & 1u << 5) && (codecs & (1u << 1 | 1u << 4)));
     }
+    // (Read back within the resident budget: each record a note of its own.)
     auto sameAs = [&](const Chart& b) {
-        bool same = b.notes.size() == mix.notes.size() && b.playerNotes == mix.playerNotes && b.opponentNotes == mix.opponentNotes &&
-                    !b.compressedSpam;
-        for (size_t i = 0; same && i < mix.notes.size(); ++i) {
-            const Note &x = mix.notes[i], &y = b.notes[i];
-            same = x.time == y.time && x.lane == y.lane && x.side == y.side && x.length == y.length && mix.countOf(x) == b.countOf(y) &&
-                   mix.noteTypes[x.type] == b.noteTypes[y.type];
-            if (!same) std::printf("    mix.ghx: note %zu differs\n", i);
-        }
+        std::string why;
+        const bool same = !b.compressedSpam && sameListed(mix, b, why);
+        if (!same) std::printf("    mix.ghx: %s\n", why.c_str());
         return same;
     };
     Chart back;
@@ -615,25 +790,6 @@ void testListed(const fs::path& base) {
         const bool read = readGhxChart(str(base / "bad.ghx"), sk, sn, err);
         if (read) std::printf("    mix.ghx damaged at %llu of %zu: read\n", (unsigned long long)at, good.size());
         CHECK(!read);
-    }
-    // The cache keeps it, counts and all: damaged in place, it still loads.
-    {
-        const fs::path dir = base / "listed-cache";
-        const std::string was = chartCacheDir();
-        setChartCacheDir(str(dir));
-        setGhxCacheThreshold(0);
-        Chart a, b;
-        CHECK(loadChartFile(saved, "Normal", a, err) && sameAs(a));
-        const auto when = fs::last_write_time(base / "mix.ghx");
-        {
-            std::fstream io(base / "mix.ghx", std::ios::in | std::ios::out | std::ios::binary);
-            io.seekp(std::streamoff(good.size() / 2));
-            io.put(char(good[good.size() / 2] ^ 0x5A));
-        }
-        fs::last_write_time(base / "mix.ghx", when);
-        CHECK(loadChartFile(saved, "Normal", b, err) && sameAs(b));
-        setGhxCacheThreshold(0.1);
-        setChartCacheDir(was);
     }
     // What will be made, how far a write is, and a stop: no file made, the
     // one there kept as it was.
@@ -677,9 +833,17 @@ void runGhxTests() {
     fs::create_directories(base);
     testNoteShapes();
     testSha256();
+#ifdef GH_ENABLE_GHX
     testReferenceFiles(base);
+    testStrictExports(base);
+#endif
+    testEngineWriter(base);
     testWriter(base);
     testOwnChartAndCache(base);
     testListed(base);
     fs::remove_all(base);
 }
+
+#else
+void runGhxTests() {} // GHX not compiled in this configuration.
+#endif

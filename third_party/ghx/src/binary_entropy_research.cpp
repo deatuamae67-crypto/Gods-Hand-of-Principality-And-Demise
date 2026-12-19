@@ -1,5 +1,8 @@
 #include "ghx/binary_entropy_research.hpp"
 #include "ghx/codec.hpp"
+#ifndef GH_GHX_PORTABLE_READER
+#include "ghx/encoder.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -29,12 +32,33 @@ F train(const IDs& ids,unsigned p,unsigned ctx){
     auto q=[&](const F& c){auto n=c[0]+c[1];return n?std::max<U>(1,std::min<U>(scale-1,(c[0]*scale+n/2)/n)):scale/2;};
     auto a=q(counts[0]);return {a,ctx?q(counts[1]):a};
 }
+#ifndef GH_GHX_PORTABLE_READER
+S encode_ids(const IDs& ids,unsigned p,unsigned ctx,const F& f){
+    U scale=U(1)<<p,x=L;S tail;
+    for(std::size_t i=ids.size();i>0;){
+        --i;auto b=ids[i];auto zero=f[ctx && i?ids[i-1]:0];
+        U freq=b?scale-zero:zero,start=b?zero:0;
+        U threshold=((L>>p)<<8)*freq;
+        while(x>=threshold){tail.push_back(char(x&255));x>>=8;}
+        x=(x/freq)*scale+x%freq+start;
+    }
+    S out;put(out,x,4);out.append(tail.rbegin(),tail.rend());return out;
+}
+#endif
 S decode_outer(unsigned codec,V bytes,std::size_t n){
     need(codec==0||codec==1||codec==2||codec==21,"invalid entropy byte codec");
     need(n>0&&n<=max_block&&!bytes.empty(),"invalid entropy byte extent");
     if(codec==21){S framed(1,'\0');framed.append(bytes);return decode_block(21,framed,n);}
     return decode_block(codec,bytes,n);
 }
+#ifndef GH_GHX_PORTABLE_READER
+S encode_outer(unsigned codec,V bytes){
+    if(codec==0)return S(bytes);
+    auto result=encode_block_as(codec,bytes);
+    if(codec==21){need(!result.empty()&&result.front()=='\0',"invalid raw LZMA frame");result.erase(0,1);}
+    return result;
+}
+#endif
 }
 
 S decode_binary_entropy(V wire,std::size_t expected){
@@ -66,4 +90,45 @@ S decode_binary_entropy(V wire,std::size_t expected){
     return out;
 }
 
+#ifndef GH_GHX_PORTABLE_READER
+std::vector<S> binary_entropy_stored_candidates(V raw){
+    need(!raw.empty()&&raw.size()<=max_block,"entropy input extent");
+    Cursor c{raw};std::array<S,2> keys;unsigned distinct=0;IDs ids;
+    while(!c.done()){
+        auto sec=c.take(4);auto len=c.le(4);
+        need(len>0&&len<=max_note,"invalid source record length");
+        S key(sec);key.append(c.take(std::size_t(len)));
+        unsigned b=0;
+        for(;b<distinct;++b)if(keys[b]==key)break;
+        if(b==distinct){if(distinct==2)return {};keys[distinct++]=std::move(key);}
+        ids.push_back(static_cast<unsigned char>(b));
+    }
+    if(distinct!=2)return {};
+    S table;for(const auto& key:keys){put(table,key.size(),4);table+=key;}
+    std::vector<S> candidates;
+    for(unsigned p:{12u,16u})for(unsigned ctx:{0u,1u}){
+        auto f=train(ids,p,ctx);S body;put(body,p,1);put(body,ctx,1);put(body,ids.size(),4);
+        put(body,f[0],2);put(body,f[1],2);body+=table;body+=encode_ids(ids,p,ctx,f);
+        if(body.size()>max_block-5)continue;
+        S wire(1,'\0');put(wire,body.size(),4);wire+=body;
+        need(decode_binary_entropy(wire,raw.size())==raw,"native stored entropy inverse mismatch");
+        candidates.push_back(std::move(wire));
+    }
+    return candidates;
+}
+S encode_binary_entropy(V raw){
+    S best;
+    for(const auto& stored_wire:binary_entropy_stored_candidates(raw)){
+        V body=V(stored_wire).substr(5);
+        for(unsigned codec:{0u,1u,2u,21u}){
+            auto stored=encode_outer(codec,body);if(codec&&stored.size()>=body.size())continue;
+            S wire;put(wire,codec,1);put(wire,body.size(),4);wire+=stored;
+            if(wire.size()>max_block)continue;
+            need(decode_binary_entropy(wire,raw.size())==raw,"native entropy inverse mismatch");
+            if(best.empty()||wire.size()<best.size())best=std::move(wire);
+        }
+    }
+    return best;
+}
+#endif
 }

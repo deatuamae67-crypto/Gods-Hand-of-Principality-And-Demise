@@ -45,9 +45,7 @@ extern "C" {
 extern unsigned int GhAudioPeriodMs, GhAudioPeriods;
 }
 
-#ifndef GH_VERSION
-#define GH_VERSION "dev"  // set by CMake from project(VERSION)
-#endif
+#include "display_version.hpp"
 
 namespace gh {
 
@@ -355,6 +353,7 @@ int App::run(int argc, char** argv) {
             autoRun.song = next();
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--human")) autoRun.botplay = false;
+        else if (!std::strcmp(a, "--automation-wall-clock")) autoRun.wallClock = true;
         else if (!std::strcmp(a, "--state")) { autoRun.enabled = true; autoRun.state = next(); }
         else if (!std::strcmp(a, "--shots")) autoRun.shots = parseList(next());
         else if (!std::strcmp(a, "--press")) {
@@ -397,6 +396,7 @@ int App::run(int argc, char** argv) {
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--editor-export")) autoRun.editorExport = next();
         else if (!std::strcmp(a, "--editor-save")) autoRun.editorSave = true;
+        else if (!std::strcmp(a, "--editor-save-ghx")) autoRun.editorSave = autoRun.editorSaveGhx = true;
         else if (!std::strcmp(a, "--list-songs")) listSongs = true;
         else if (!std::strcmp(a, "--check-charts")) checkCharts = true;
         else if (!std::strcmp(a, "--check-scripts")) checkScriptsDir = next();
@@ -440,6 +440,10 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--render")) renderCli = true;  // record the --autoplay song to renders/
         else if (!std::strcmp(a, "--autochart")) autoChartCli = true;  // the --autoplay song with an AutoChart
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
+    }
+    if(autoRun.wallClock && (autoRun.song.empty() || !autoRun.enabled || renderCli || !autoRun.botplay)){
+        std::fprintf(stderr,"--automation-wall-clock requires non-rendering bot autoplay\n");
+        return 2;
     }
     if (!kAutoChartOpen && (trainCli || autoChartCli || !autoRun.studioSong.empty() || autoRun.state == "autochart-list")) {
         std::fprintf(stderr, "AutoChart is closed for now (issue #114): --autochart, --autochart-studio, --train-autochart "
@@ -627,7 +631,8 @@ int App::run(int argc, char** argv) {
         GhAudioPeriods = kPeriods[l];
     }
     InitAudioDevice();
-    mixer.init();
+    mixer.init(!autoRun.wallClock);
+    if(autoRun.wallClock)std::printf("[automation] using steady-clock mixer fallback\n");
     sfxInit();
     applyVolumes();
     gfx::init(base);
@@ -864,7 +869,7 @@ void App::frame() {
         if (!id.empty()) {
             discord::Activity act;
             act.details = "In the menus";
-            act.largeText = "Pulseforge Rewrite v" GH_VERSION;
+            act.largeText = "Pulseforge Rewrite v" GH_DISPLAY_VERSION;
             state_->presence(act);
             discord::set(act);
         }

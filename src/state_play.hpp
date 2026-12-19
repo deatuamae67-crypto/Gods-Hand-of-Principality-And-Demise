@@ -16,6 +16,10 @@
 #include <vector>
 
 #include "note_renderer.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_paged_session.hpp"
+#include "ghx_script_window.hpp"
+#endif
 #include "note_splash.hpp"
 #include "app.hpp"
 #include "characters.hpp"
@@ -119,12 +123,15 @@ private:
     void handleInput();
     void handleNoteEvents();
     void processChartEvents();
-    void onBeat(int b);
-    void onStep(int s);
-    void onSection(int s);
+    void onBeat(int64_t b);
+    void onStep(int64_t s);
+    void onSection(int64_t s);
     void pause();
     void resume();
     void updatePause();
+#ifdef GH_ENABLE_GHX
+    void seekPagedPractice(double deltaMs);
+#endif
     void updateDead();
     void die();
     void exitToMenu();
@@ -179,7 +186,7 @@ private:
     void updateHudObjects(double dt);
     // JS Engine's Icon Bounce (issue #65): what a beat does to the icons, and
     // what each frame does after it (the HUD objects in Psych songs).
-    void bopIcons(int beat);
+    void bopIcons(int64_t beat);
     void updateIconBounce(double dt);
     std::string psychScoreLine() const;
     void updateScoreText(bool miss);  // Psych's updateScore: preUpdateScore, the text, onUpdateScore
@@ -214,10 +221,10 @@ private:
     // modifiers or the opponent's character: into cfg_ and the session.
     void updateDrain();
     void psychMiss(const GameEvent& ev, bool ghost);
-    void psychBeat(int b);
+    void psychBeat(int64_t b);
     void psychFocus(int side);
     void focusWho(int who);            // camera on 0 bf, 1 dad, 2 gf (Psych moveCamera)
-    void moveCameraSection(int sec);   // Psych moveCameraSection
+    void moveCameraSection(int64_t sec);   // Psych moveCameraSection
     void psychHoldRefresh();
     // JS Engine's ghosts (issue #74). doubleGhostHit: a note of a chord makes
     // the singer take the chord's first pose and its ghost sing this one
@@ -349,6 +356,23 @@ private:
     std::string error_;
     Chart chart_;
     Session session_;
+    std::vector<GameEvent> noteEventScratch_;
+#ifdef GH_ENABLE_GHX
+    std::unique_ptr<GhxPagedSession> paged_;
+    double pagedClock_=0;
+    bool pagedScriptDirty_=true, pagedScriptWarned_=false;
+    bool pagedScriptQueryLogged_=false, pagedScriptNonemptyLogged_=false;
+    std::vector<GhxScriptNoteRef> pagedScriptRefs_;
+    void refreshPagedScriptWindow();
+    bool pagingCall(double eventMs,int lane=-1,int input=0);
+#endif
+    bool pagedMode() const {
+#ifdef GH_ENABLE_GHX
+        return bool(paged_);
+#else
+        return false;
+#endif
+    }
     SessionConfig cfg_;
     Stage stage_;
     CharacterState left_, right_;
@@ -358,8 +382,9 @@ private:
     double songMs_ = -1e9, leadMs_ = 0, rate_ = 1.0, speedMult_ = 1.0;
     float gameW_ = gfx::W;  // Flixel's FlxG.width (scripts may narrow the picture)
     std::map<std::string, scene::Value, std::less<>> classVars_;  // openfl/lime window values and friends
-    int lastBeat_ = -100000, lastStep_ = -100000, lastSection_ = -100000, lastFocus_ = -1;
-    int lastCount_ = -100000;  // the countdown's beat (to countdownToMs())
+    int64_t lastBeat_ = -100000, lastStep_ = -100000, lastSection_ = -100000;
+    int lastFocus_ = -1;
+    int64_t lastCount_ = -100000;  // the countdown's beat (to countdownToMs())
     // The chart time the countdown counts to: the music's start (Psych 1.0's
     // song offset away), or the chart's own when its music starts after it
     // (a positive offset): the notes before the music can be played too.
@@ -606,7 +631,7 @@ private:
     std::unique_ptr<ScriptHost> scripts_;
     SceneRenderer renderer_;
     std::vector<NoteRef> noteOrder_;  // every note in time order (script note ids)
-    std::map<uint32_t, NoteVis> noteVis_;
+    std::map<uint64_t, NoteVis> noteVis_;
     std::map<std::string, ScriptSound> sounds_;
     std::vector<Sound> oneShots_;
     Texture2D iconTex_[2] = {};
@@ -655,7 +680,7 @@ private:
     double fakeLenMs_ = -1, fakeLenFrom_ = 0, fakeLenTo_ = 0, fakeLenT_ = 0, fakeLenDur_ = 0;
     double audioLenMs_ = 0;  // the song's audio, 0 without audio
     std::string songNameShown_;  // "Change Song Name" ("" = the chart's title)
-    int rainbowEndStep_ = -1;
+    int64_t rainbowEndStep_ = -1;
     scene::ShaderPtr rainbow_;
     struct Notice {
         std::string title, text;

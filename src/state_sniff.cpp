@@ -248,6 +248,9 @@ public:
             tempo_ = k.tempo;
             layout_ = k.layout;
             format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
+#ifndef GH_ENABLE_GHX
+            if(format_==1)format_=0;
+#endif
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
         }
@@ -273,8 +276,8 @@ public:
         App& a = app();
         Input& in = a.input;
         feedUi();
-        runActions();
-        pollPick();
+        if(!saver_.joinable())runActions();
+        if(!saver_.joinable())pollPick();
         if (loader_.joinable() && !loading_.load()) loader_.join();
         if (saver_.joinable()) {  // a long save: the screen waits for it (ESC stops it)
             if (!saveDone_.load()) {
@@ -301,6 +304,7 @@ public:
         if (a.autoRun.studioSave && !studioSaved_ && !chart_.notes.empty() && !generating_.load() && !dirty_) {
             studioSaved_ = true;
             save();
+            if(saver_.joinable())return;
         }
         if (countShown_) {  // the count's report: it takes the keys until closed
             countKeys();
@@ -329,7 +333,9 @@ public:
         if (in.pressed(KEY_G)) dirty_ = true;
         if (in.enter()) playChart();
         if (in.pressed(KEY_S)) save();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_E)) edit();
+        if(saver_.joinable())return;
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
         if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
@@ -363,6 +369,7 @@ public:
         const bool click = ui_.click;
         const bool saving = saver_.joinable();
         if (countShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
+        if(saving){ui_.rclick=false;ui_.wheel=0;}
         drawTop();
         drawRack();
         drawPlaylist();
@@ -430,7 +437,7 @@ private:
     void runActions() {
         std::vector<std::function<void()>> act;
         act.swap(actions_);
-        for (auto& f : act) f();
+        for (auto& f : act) {if(saver_.joinable())break;f();}
     }
     void later(std::function<void()> f) { actions_.push_back(std::move(f)); }
 
@@ -1025,6 +1032,7 @@ private:
     // Beside the song's charts as <song>-sniff-<difficulty>: the song list's
     // "Sniff <difficulty>".
     bool save() {
+        if(saver_.joinable())return false;
         if (generating_.load() || dirty_) {
             status_ = "Wait for the chart to be made.";
             return false;
@@ -1059,15 +1067,17 @@ private:
         // Every format lists every note, past a billion too (issue #124).
         // Listing billions takes minutes: a thread writes them, the screen
         // showing how far (ESC stops it, and nothing is written).
+        // A .ghx is written, read back and checked before it replaces
+        // anything (2.8.0 GHX): every save but the JSON's on a thread too.
         const int format = format_;
-        if (format != 0 && chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) {
+        if (format != 0) {
             saveProgress_ = std::make_unique<GhxProgress>();
             saveDone_ = false;
-            saver_ = std::thread([this, path, format] {
+            saver_ = std::thread([this, path, format, snapshot = chart_] {
                 setGhxProgress(saveProgress_.get());
                 SaveOutcome o;
                 o.path = path;
-                o.ok = writeSniffAs(format, path, chart_, o.saved, o.err, o.st);
+                o.ok = writeSniffAs(format, path, snapshot, o.saved, o.err, o.st);
                 setGhxProgress(nullptr);
                 saveOutcome_ = std::move(o);
                 saveDone_ = true;
@@ -1224,7 +1234,7 @@ private:
             }
         }
     }
-    // A save past a billion notes being written: how far it is.
+    // The bar follows the current phase of a separate GHX export.
     void drawSaving() {
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.7f));
         const GhxProgress& p = *saveProgress_;
@@ -1234,10 +1244,7 @@ private:
         DrawRectangleRec(bar, Color{48, 44, 60, 255});
         DrawRectangleRec({bar.x, bar.y, float(bar.width * f), bar.height}, kGold);
         DrawRectangleLinesEx(bar, 2, kIvory);
-        const std::string line = TextFormat("%.1f%%", 100.0 * f) + std::string("   ") + fmtCount(Count(p.written.load())) + " / " +
-                                 fmtCount(Count(p.total.load())) + " notes";
-        gfx::text(FontId::Ui, line, gfx::W / 2, gfx::H / 2 + 30, 22, kIvory, Align::Center);
-        if (p.cancel.load()) gfx::text(FontId::Ui, "Stopping...", gfx::W / 2, gfx::H / 2 + 62, 22, kGold, Align::Center);
+        gfx::text(FontId::Ui,ghxProgressText(p),gfx::W/2,gfx::H/2+30,22,kIvory,Align::Center);
     }
 
     void drawCount() {

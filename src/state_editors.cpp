@@ -476,8 +476,8 @@ public:
                       Align::Right);
             gfx::text(FontId::Ui, r.toBytes ? megabytes(r.toBytes) : "-", 840, y, 19, fade(kIvory, 0.8f), Align::Right);
             std::string note = r.note;
-            if (note == "converting..." && progress_.total.load())  // a .ghx being written: how far
-                note += TextFormat(" %.1f%%", 100.0 * progress_.fraction());
+            if (note == "converting..." && (progress_.phase.load()!=GhxExportPhase::preparing || progress_.total.load()))
+                note = ghxProgressText(progress_);
             gfx::text(FontId::Ui, note, 870, y, 17, r.bad ? Color{255, 130, 130, 255} : Color{150, 230, 170, 255});
         }
         gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
@@ -563,7 +563,7 @@ private:
                 std::error_code ec;
                 fs::file_time_type newest{};
                 for (const char* s : kSources) {
-                    if (s == to) continue;
+                    if (s == to || (to==".ghx" && std::string_view(s)!=".json")) continue;
                     const fs::path f = toPath(base + s);
                     if (!fs::is_regular_file(f, ec)) continue;
                     const fs::file_time_type at = fs::last_write_time(f, ec);
@@ -572,7 +572,10 @@ private:
                         newest = at;
                     }
                 }
-                if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
+                if(to==".ghx" && fs::exists(toPath(r.to),ec)){
+                    r.from.clear();r.note="GHX destination exists; no overwrite";
+                }else if(r.from.empty() && to==".ghx")r.note="Explicit JSON source required";
+                else if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
                 else r.fromBytes = fileSize(r.from);
                 rows_.push_back(std::move(r));
             }
@@ -589,6 +592,8 @@ private:
             setGhxProgress(&progress_);  // a .ghx past a billion notes: how far it is (issue #124)
             for (size_t i : which) {
                 if (stop_.load()) break;
+                progress_.phase = GhxExportPhase::preparing;
+                progress_.written = 0;
                 progress_.total = 0;
                 std::string from, to;
                 {

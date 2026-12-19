@@ -2,6 +2,8 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "thr_chart.hpp"
+#include "ghx_physical.hpp"
+#include <limits>
 
 #include <algorithm>
 #include <cctype>
@@ -94,7 +96,9 @@ void unfilter(const uint8_t* src, uint8_t* dst, size_t records, size_t rec) {
 
 class Zip {
 public:
-    explicit Zip(const std::string& path) { ok_ = mz_zip_reader_init_file(&z_, path.c_str(), 0); }
+    explicit Zip(const std::string& path, bool strict = false) : strict_(strict) {
+        ok_ = mz_zip_reader_init_file(&z_, path.c_str(), 0);
+    }
     ~Zip() {
         if (ok_) mz_zip_reader_end(&z_);
     }
@@ -114,7 +118,7 @@ public:
             err = "a missing entry";
             return false;
         }
-        if (st.m_uncomp_size > (uint64_t(1) << 33)) {
+        if (st.m_uncomp_size > (uint64_t(1) << 33) || st.m_uncomp_size > SIZE_MAX || st.m_comp_size > SIZE_MAX) {
             err = std::string(st.m_filename) + " is too big to read";
             return false;
         }
@@ -126,6 +130,12 @@ public:
             }
             return true;
         }
+        // miniz verifies normal entries. These two methods are decoded here.
+        auto verify = [&]() {
+            if (!strict_ || uint32_t(mz_crc32(MZ_CRC32_INIT, out.data(), out.size())) == st.m_crc32) return true;
+            err = std::string(st.m_filename) + ": CRC mismatch";
+            return false;
+        };
         if (st.m_method == kMethodZstd) {
             std::vector<uint8_t> packed(size_t(st.m_comp_size));
             if (!mz_zip_reader_extract_to_mem(&z_, mz_uint(index), packed.data(), packed.size(), MZ_ZIP_FLAG_COMPRESSED_DATA)) {
@@ -137,7 +147,7 @@ public:
                 err = std::string(st.m_filename) + ": damaged Zstandard data";
                 return false;
             }
-            return true;
+            return verify();
         }
         if (st.m_method == kMethodLzma) {  // threadripper's "LZMA" packing
             std::vector<uint8_t> packed(size_t(st.m_comp_size));
@@ -146,7 +156,7 @@ public:
                 err = std::string(st.m_filename) + ": damaged" + (err.empty() ? std::string() : " (" + err + ")");
                 return false;
             }
-            return true;
+            return verify();
         }
         err = std::string(st.m_filename) + " is packed in a way Pulseforge Rewrite does not know (method " + std::to_string(st.m_method) + ")";
         return false;
@@ -155,6 +165,7 @@ public:
 private:
     mz_zip_archive z_{};
     bool ok_ = false;
+    bool strict_ = false;
 };
 
 // Records to byte planes, the first 8 bytes as differences: what unfilter undoes.
@@ -326,11 +337,13 @@ std::vector<std::string> thrPartNames(const std::string& path) {
     return names;
 }
 
-bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
+static bool readThr(const std::string& chartPath, Chart& out, std::string& err, PhysicalGhx* sink) {
+    auto reject = [&](const char* reason) { err = std::string(".thr: ") + reason; return false; };
+    auto natural = [](double n, double limit) { return n >= 0 && n <= limit && std::floor(n) == n; };
     std::string path;
     int partIndex = 0;
     thrChartPath(chartPath, path, partIndex);
-    Zip zip(path);
+    Zip zip(path, sink != nullptr);
     if (!zip.ok()) {
         err = path + " is not a .thr archive";
         return false;
@@ -366,13 +379,25 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
     }
     const json::Value& part = d.at(*parts, size_t(partIndex));
     const std::string prefix(d.strOr(d.get(part, "prefix"), ""));
-    int keys = int(json::Document::num(d.get(part, "keyCount"), 4));
-    if (keys < 1 || keys > kMaxKeys) keys = 4;
-    const long long noteFiles = (long long)json::Document::num(d.get(part, "noteFiles"), 0);
+    const double keyCount = json::Document::num(d.get(part, "keyCount"), 4);
+    const double fileCount = json::Document::num(d.get(part, "noteFiles"), 0);
+    if (!natural(fileCount, zip.count())) return reject("invalid note file count");
+    const auto noteFiles = static_cast<long long>(fileCount);
+    const bool validKeys = keyCount >= 1 && natural(keyCount, kMaxKeys);
+    const int keys = validKeys ? int(keyCount) : 4;
+    if (sink) {
+        const double declared = json::Document::num(d.get(part, "noteCount"), -1);
+        if (!validKeys || !natural(declared, 9007199254740992.0) ||
+            json::Document::num(d.get(part, "extras"), 0) != 0 ||
+            zip.find("notes/" + prefix + "extras.bin") >= 0)
+            return reject("GHX needs a declared number of individual notes without Haxe extras");
+        sink->begin(uint64_t(declared));
+    }
     std::vector<std::string> types;
     if (const json::Value* t = d.get(part, "types"))
         for (size_t i = 0; i < d.size(*t); ++i) {
             const json::Value& v = d.at(*t, i);
+            if (sink && v.type != json::Type::String && v.type != json::Type::Null) return reject("unsupported note type");
             types.push_back(v.type == json::Type::String ? std::string(d.str(v)) : std::string());
         }
     // A bundle's later charts keep their own song fields and events.
@@ -391,7 +416,42 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
     double bpm = json::Document::num(d.get(s, "bpm"), 100.0);
     if (!(bpm > 0)) bpm = 100;
     out.tempo.push_back({0, bpm, 0});
-    if (partIndex > 0) {
+    if (sink) {
+        if (s.type != json::Type::Object || d.get(s, "notes") || json::Document::boolean(d.get(s, "autochart"), false))
+            return reject("ambiguous or generated song metadata");
+        auto& os = sink->out;
+        os << R"({"song":{"keyCount":)" << keys;
+        for (size_t i=0; i<d.size(s); ++i) {
+            const auto key=d.keyAt(s,i);
+            if (key=="keyCount" || key=="events") continue;
+            std::string field;
+            json::Document::dumpString(key, field);
+            field += ':';
+            d.dump(d.valAt(s,i),field);
+            os << ',' << field;
+        }
+        if (!d.get(s,"bpm")) os << R"(,"bpm":100)";
+        const json::Value* events = partIndex > 0 ? d.get(part,"events") : d.get(s,"events");
+        const json::Document* eventDoc = &d;
+        json::Document external;
+        std::vector<uint8_t> evBytes;
+        if (!events && !partIndex && eventsIndex >= 0) {
+            if (!zip.read(eventsIndex,evBytes,err) ||
+                !external.parse(std::string_view(reinterpret_cast<const char*>(evBytes.data()),evBytes.size())))
+                return reject("damaged events");
+            eventDoc = &external;
+            const auto* container = external.get(external.root(),"song");
+            events = external.get(container ? *container : external.root(),"events");
+            if (!events) return reject("missing events array");
+        }
+        if (events) {
+            if (events->type != json::Type::Array) return reject("invalid events array");
+            std::string eventJson;
+            eventDoc->dump(*events,eventJson);
+            os << R"(,"events":)" << eventJson;
+        }
+        os << R"(,"notes":[)";
+    } else if (partIndex > 0) {
         psych::parseEventArray(d, d.get(part, "events"), out.events);  // the part's own
     } else if (d.get(s, "events")) {
         psych::parseEvents(d, out.events);
@@ -412,8 +472,11 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
         err = ".thr: damaged sections";
         return false;
     }
-    const size_t secCount = size_t(std::max(0.0, rdf64(sec.data() + 8)));
-    if (kHeader + secCount * kSecRec > sec.size()) {
+    const double sectionCount = rdf64(sec.data() + 8);
+    if (!natural(sectionCount, double((sec.size()-kHeader)/kSecRec))) return reject("invalid section count");
+    const size_t secCount = size_t(sectionCount);
+    if (sink && (kHeader + secCount * kSecRec != sec.size() ||
+                 json::Document::num(d.get(part,"sectionCount"),sectionCount) != sectionCount)) {
         err = ".thr: damaged sections";
         return false;
     }
@@ -478,26 +541,63 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             const uint8_t* p = sec.data() + kHeader + i * kSecRec;
             const double t0 = rdf64(p), b = rdf64(p + 16), beats = rdf64(p + 24);
             const bool must = (rd32(p + 12) & kSecMustHit) != 0;
+            if (sink && (!std::isfinite(t0) || (i == 0 ? t0 != 0 : t0 <= out.sections.back().timeMs)))
+                return reject("timed sections must start at zero and increase");
             if (std::isfinite(t0)) {
                 const double at = std::max(0.0, t0);
+                if (sink && i) {
+                    // Legacy THR has absolute starts. Psych computes them
+                    // cumulatively, so the next start determines this length.
+                    auto& previous = out.sections.back();
+                    previous.beats = (at - previous.timeMs) * previous.bpm / 60000.0;
+                    if (!(previous.beats > 0) || !std::isfinite(previous.beats))
+                        return reject("unrepresentable timed section");
+                }
                 if (std::isfinite(b) && b > 0 && b != out.tempo.back().bpm) out.tempo.push_back({at, b, 0});
                 out.sections.push_back({at, must, false, false, std::isfinite(beats) && beats > 0 ? beats : 4.0, out.tempo.back().bpm, {}});
                 if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
             }
         }
     }
+    if (sink) {
+        if (out.sections.size() != secCount) return reject("invalid section timing");
+        uint64_t total = 0;
+        for (size_t i=0; i<secCount; ++i) {
+            if ((numbered && rdf64(sec.data()+kHeader+i*kSecRec) != double(total)) || secNotes(i) > sink->expected-total)
+                return reject("inconsistent section offset or size");
+            total += secNotes(i);
+        }
+        if (total != sink->expected) return reject("section and physical note totals differ");
+    }
+    auto emitSection = [&](size_t i) {
+        const auto& info = out.sections[i];
+        auto& os = sink->out;
+        if (i) os << "]},";
+        os << R"({"mustHitSection":)" << (info.mustHit ? "true" : "false")
+           << R"(,"gfSection":)" << (info.gf ? "true" : "false")
+           << R"(,"altAnim":)" << (info.alt ? "true" : "false")
+           << R"(,"sectionBeats":)" << info.beats << R"(,"bpm":)" << info.bpm
+           << R"(,"changeBPM":)" << (info.bpm != (i ? out.sections[i-1].bpm : bpm) ? "true" : "false")
+           << R"(,"sectionNotes":[)";
+    };
     // Holds a float cannot keep exactly, by note number (lengths.bin).
     std::vector<std::pair<double, double>> exact;
-    if (json::Document::num(d.get(part, "exactLengths"), 0) > 0) {
+    const double exactCount = json::Document::num(d.get(part, "exactLengths"), 0);
+    if (sink && !natural(exactCount, double(sink->expected))) return reject("invalid exact length count");
+    if (exactCount > 0) {
         std::vector<uint8_t> lb;
         std::string lerr;
         const int li = zip.find("notes/" + prefix + "lengths.bin");
         if (li >= 0 && zip.read(li, lb, lerr) && lb.size() >= kHeader && rd32(lb.data()) == kMagicLengths) {
+            if (sink && (rdf64(lb.data()+8) != exactCount || (lb.size()-kHeader)%16 ||
+                         double((lb.size()-kHeader)/16) != exactCount || (rd32(lb.data()+24) & kFiltered)))
+                return reject("invalid exact length table");
             const size_t n = size_t(std::max(0.0, std::min(rdf64(lb.data() + 8), double((lb.size() - kHeader) / 16))));
             exact.reserve(n);
             for (size_t i = 0; i < n; ++i) exact.push_back({rdf64(lb.data() + kHeader + i * 16), rdf64(lb.data() + kHeader + i * 16 + 8)});
         }
     }
+    if (sink && double(exact.size()) != exactCount) return reject("missing exact lengths");
     size_t exactAt = 0;
     double noteNumber = 0;
     size_t section = 0;
@@ -531,8 +631,11 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             err = std::string(".thr: damaged ") + name;
             return false;
         }
-        const size_t count = size_t(std::max(0.0, rdf64(raw.data() + 8)));
-        if (kHeader + count * kNoteRec > raw.size()) {
+        const double rows = rdf64(raw.data()+8);
+        if (!natural(rows, double((raw.size()-kHeader)/kNoteRec))) return reject("invalid note count");
+        const size_t count = size_t(rows);
+        if (sink && (kHeader + count * kNoteRec != raw.size() ||
+                     (rd16(raw.data()+4) && (rd16(raw.data()+6) != kNoteRec || rdf64(raw.data()+16) != noteNumber)))) {
             err = std::string(".thr: damaged ") + name;
             return false;
         }
@@ -542,14 +645,17 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             unfilter(recs, plain.data(), count, kNoteRec);
             recs = plain.data();
         }
+        if (!sink) out.notes.reserve(out.notes.size() + count);
         for (size_t i = 0; i < count; ++i) {
             while (secLeft == 0 && (started ? section + 1 : section) < secCount) {
                 if (started) ++section;
                 started = true;
                 const uint8_t* p = sec.data() + kHeader + section * kSecRec;
                 secLeft = secNotes(section);
+                if (sink) emitSection(section);
                 must = (rd32(p + 12) & kSecMustHit) != 0;
             }
+            if (sink && !secLeft) return reject("unassigned physical note");
             if (secLeft) --secLeft;
             const uint8_t* r = recs + i * kNoteRec;
             const int data = rd16(r + 12);
@@ -559,6 +665,22 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
             double len = rdf32(r + 8);
             if (exactAt < exact.size() && exact[exactAt].first == noteNumber) len = exact[exactAt++].second;
             noteNumber += 1;
+            if (sink) {
+                const uint16_t type = rd16(r+14);
+                if (!std::isfinite(n.time) || !std::isfinite(len) || len < 0 ||
+                    len > std::numeric_limits<float>::max() || (len && !float(len)) || data >= keys*2 ||
+                    (type >= types.size() && (type || !types.empty()))) return reject("invalid physical note");
+                sink->note();
+                if (secLeft+1 < secNotes(section)) sink->out << ',';
+                sink->out << '[' << n.time << ',' << data << ',' << len;
+                if (type < types.size() && !types[type].empty()) {
+                    std::string quoted;
+                    json::Document::dumpString(types[type],quoted);
+                    sink->out << ',' << quoted;
+                }
+                sink->out << ']';
+                continue;
+            }
             n.length = float(std::max(0.0, std::isfinite(len) ? len : 0.0));
             n.lane = uint16_t(data % keys);
             n.side = uint8_t((v1 ? firstHalf : firstHalf == must) ? 1 : 0);
@@ -579,6 +701,13 @@ bool loadThrChart(const std::string& chartPath, Chart& out, std::string& err) {
                 foldedAt = out.notes.size();
             }
         }
+    }
+    if (sink) {
+        if (!started || sink->seen != sink->expected || exactAt != exact.size() || secLeft)
+            return reject("incomplete note or exact length data");
+        while (++section < secCount) emitSection(section);
+        sink->out << "]}]}}";
+        return true;
     }
     endRun();
     // Notes too big for a 16-byte record (more fields, odd values), kept
@@ -658,6 +787,15 @@ uint32_t crc32Combine(uint32_t crc1, uint32_t crc2, uint64_t len2) {
     } while (len2);
     return crc1 ^ crc2;
 }
+bool loadThrChart(const std::string& path, Chart& out, std::string& err) {
+    return readThr(path, out, err, nullptr);
+}
+#ifdef GH_ENABLE_GHX
+bool stageThrNotes(const std::string& path, PhysicalGhx& sink, std::string& err) {
+    Chart metadata;
+    return readThr(path, metadata, err, &sink);
+}
+#endif
 
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     if (c.autoCharted) {

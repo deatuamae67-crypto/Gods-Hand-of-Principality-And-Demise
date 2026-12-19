@@ -210,7 +210,7 @@ void sha256Portable(const void* data, size_t bytes, uint8_t out[32]) {
     portableBlocks(st, p, bytes / 64);
     uint8_t tail[128] = {};
     const size_t rest = bytes % 64;
-    std::memcpy(tail, p + bytes - rest, rest);
+    if (rest) std::memcpy(tail, p + bytes - rest, rest);
     tail[rest] = 0x80;
     const size_t len = rest < 56 ? 64 : 128;
     const uint64_t bits = uint64_t(bytes) * 8;
@@ -225,6 +225,7 @@ Sha256::Sha256() : h_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f
 void Sha256::block(const uint8_t* p) { blocksFn()(h_.data(), p, 1); }
 
 void Sha256::update(const void* data, size_t bytes) {
+    if (!bytes) return;
     const uint8_t* p = static_cast<const uint8_t*>(data);
     total_ += bytes;
     if (used_ > 0) {

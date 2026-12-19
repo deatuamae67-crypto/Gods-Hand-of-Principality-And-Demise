@@ -454,6 +454,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     const float span = json ? 0.4f : 0.2f;  // of the bar: the chart put together (a JSON is written as it goes)
     std::string skeleton;
     StreamedNotes merged;
+    merged.preserveIndividualNotes=kind==OutKind::Ghx;
     std::unique_ptr<StreamedNotesBuilder> builder;
     if (!json) builder = std::make_unique<StreamedNotesBuilder>(merged);
     Out o(out, json ? nullptr : &skeleton);

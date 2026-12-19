@@ -9,3 +9,4 @@ shot_*.png
 .DS_Store
 third_party/*
 !third_party/ghx/
+__pycache__/

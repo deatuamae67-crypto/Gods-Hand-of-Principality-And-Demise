@@ -1,5 +1,2 @@
-# What this pack gets when it is built (build_packs.py): its 11 GB chart is
-# too big for the repository, so the game makes it from the GHC chart of
-# "charts made in sniff", every note listed. This file is not in the zip.
-copy "charts made in sniff/songs/amfoternost" songs/amfoternost
-convert "charts made in sniff/data/amfoternost/amfoternost-GHC.ghc" data/amfoternost/amfoternost-GHX.ghx
+# Publication paused until an explicit, individually authored source is available.
+# The other pack contains counted cells and cannot be converted to strict GHX.

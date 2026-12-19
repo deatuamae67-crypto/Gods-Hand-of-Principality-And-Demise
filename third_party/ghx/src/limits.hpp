@@ -9,8 +9,13 @@
 #include <cstdint>
 #include <ios>
 namespace ghx::limits {
-// Native file positioning must not silently truncate offsets at 2 or 4 GiB.
 static_assert(std::numeric_limits<std::streamoff>::digits>=63,"GHX requires signed 64-bit file positioning");
+// Check the wire extent before narrowing, including on 32-bit hosts.
+inline std::size_t checked_read_size(std::uint64_t bytes) {
+    if(bytes>std::uintmax_t(std::numeric_limits<std::streamsize>::max()) || bytes>std::string().max_size())
+        throw std::runtime_error("read exceeds process range");
+    return static_cast<std::size_t>(bytes);
+}
 inline std::size_t configured(const char* key,std::size_t fallback,std::size_t maximum) {
     const char* text=std::getenv(key);
     if(!text)return fallback;

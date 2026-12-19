@@ -43,6 +43,7 @@ using namespace gh;
 int g_fail = 0, g_pass = 0;
 void runPsychTests();
 void runScanTests();
+bool runScanTest(const char* name);
 void runUpdateTests();
 #ifdef GH_AUDIO_TESTS
 void runAudioTests();
@@ -1490,8 +1491,17 @@ static int benchCharts(int argc, char** argv, int first) {
 }
 
 int main(int argc, char** argv) {
-    bool audio = false;
+    std::setvbuf(stdout,nullptr,_IONBF,0); // keep failure diagnostics if a test aborts
+
+    bool audio = false, skipScan = false;
     const char* wav = nullptr;
+    for(int i=1;i<argc;++i){
+        if(!std::strcmp(argv[i],"--no-scan-tests"))skipScan=true;
+        if(!std::strcmp(argv[i],"--scan-test")){
+            if(i+1>=argc||!runScanTest(argv[i+1])){std::fprintf(stderr,"Unknown or missing scan test\n");return 2;}
+            std::printf("%d passed, %d failed\n",g_pass,g_fail);return g_fail?1:0;
+        }
+    }
     for (int i = 1; i + 1 < argc; ++i)
         if (!std::strcmp(argv[i], "--cache")) setChartCacheDir(argv[i + 1]);  // gh_tests --cache dir --chart files
     for (int i = 1; i < argc; ++i) {
@@ -1538,7 +1548,7 @@ int main(int argc, char** argv) {
     testDiscord();
     testSession();
     runPsychTests();
-    runScanTests();
+    if(!skipScan)runScanTests();
     runUpdateTests();
 #ifdef GH_AUDIO_TESTS
     runAudioTests();

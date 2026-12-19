@@ -8,6 +8,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
+option(GH_ENABLE_GHX "Full GHX editor, writer and paged playback (extra dependencies)" OFF)
+option(GH_GHX_PORTABLE_READER "Enable ordinary GHX playback when the full GHX tools are off" ON)
+option(GH_GHX_BINARY_ENTROPY_RESEARCH "Build isolated binary entropy research test" OFF)
+if(GH_GHX_BINARY_ENTROPY_RESEARCH AND NOT GH_ENABLE_GHX)
+  message(FATAL_ERROR "GH_GHX_BINARY_ENTROPY_RESEARCH requires GH_ENABLE_GHX")
+endif()
 option(GH_BUILD_GAME "Build the game executable (needs raylib)" ON)
 # The build for older Windows PCs (issue #36): Windows Vista on, 32-bit
 # included, and graphics cards with OpenGL 2.1 only (Intel GMA / HD 2000-3000,
@@ -119,7 +125,16 @@ add_library(gh_zstd STATIC
   ${zstd_SOURCE_DIR}/lib/decompress/huf_decompress.c ${zstd_SOURCE_DIR}/lib/decompress/zstd_ddict.c
   ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress.c ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress_block.c)
 target_include_directories(gh_zstd PUBLIC ${zstd_SOURCE_DIR}/lib)
-target_compile_definitions(gh_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=0)
+target_compile_definitions(gh_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0)
+if(GH_ENABLE_GHX)
+  # The upstream target is decoder-only. GHX editing requires the complete
+  # pinned single-threaded compressor; Writer parallelizes across blocks.
+  file(GLOB GH_ZSTD_COMPRESS CONFIGURE_DEPENDS "${zstd_SOURCE_DIR}/lib/compress/*.c")
+  target_sources(gh_zstd PRIVATE ${GH_ZSTD_COMPRESS}
+    ${zstd_SOURCE_DIR}/lib/common/pool.c ${zstd_SOURCE_DIR}/lib/common/threading.c)
+else()
+  target_compile_definitions(gh_zstd PRIVATE ZSTD_MULTITHREAD=0)
+endif()
 if(MSVC)
   target_compile_options(gh_zstd PRIVATE /W0)
 else()
@@ -134,26 +149,9 @@ FetchContent_Declare(pl_mpeg
   SOURCE_SUBDIR do-not-add)  # single header, included by src/video.cpp
 FetchContent_MakeAvailable(pl_mpeg)
 
-# ---- GHX (issue #114: .ghx, the engine's own chart format) ----------------------
-# The native reader from the GHX repository (third_party/ghx, see its UPSTREAM.md),
-# built on Pulseforge Rewrite's stand-ins for the libraries it was written for
-# (third_party/ghx/shim): miniz for zlib, an own bzip2 decoder, and the engine's
-# LZMA/.xz decoder and SHA-256 for liblzma and OpenSSL. Its objects go into gh_core.
-set(GHX_DIR ${CMAKE_SOURCE_DIR}/third_party/ghx)
-set(GHX_VENDORED ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/reader.cpp ${GHX_DIR}/src/temporal.cpp
-  ${GHX_DIR}/src/binary_entropy_research.cpp)
-add_library(gh_ghx OBJECT ${GHX_VENDORED}
-  ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
-target_include_directories(gh_ghx BEFORE PRIVATE ${GHX_DIR}/shim)
-target_include_directories(gh_ghx PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(gh_ghx PRIVATE gh_miniz gh_zstd)
-if(MSVC)
-  target_compile_options(gh_ghx PRIVATE /utf-8)
-  set_source_files_properties(${GHX_VENDORED} PROPERTIES COMPILE_OPTIONS /W0)
-else()
-  target_compile_options(gh_ghx PRIVATE -Wall -Wextra -Wno-unused-parameter)
-  set_source_files_properties(${GHX_VENDORED} PROPERTIES COMPILE_OPTIONS -w)
-endif()
+# The fork's single native GHX implementation is configured below.
+# Upstream's portable shims need a separate compatibility port; never link
+# two implementations of the same ghx::Reader symbols.
 
 # ---- engine core: pure C++, no window/audio dependency ----------------------
 add_library(gh_core STATIC
@@ -172,9 +170,11 @@ add_library(gh_core STATIC
   src/session.cpp
   src/count.cpp
   src/count_charts.cpp
-  src/ghx_chart.cpp
   src/json_merge.cpp
   src/thr_chart.cpp
+  src/ghx_chart.cpp
+  src/ghx_listed.cpp
+  src/ghx_pages.cpp
   src/synth.cpp
   src/composer.cpp
   src/psych.cpp
@@ -236,7 +236,99 @@ elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aar
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
   message(STATUS "Note renderer: ARM64 assembly")
 endif()
-target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd gh_ghx)
+target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd)
+if(GH_ENABLE_GHX)
+  find_package(ZLIB REQUIRED)
+  find_package(BZip2 REQUIRED)
+  find_package(LibLZMA REQUIRED)
+  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+  find_path(GH_RAPIDJSON_INCLUDE_DIR rapidjson/reader.h REQUIRED)
+  set(RAPIDJSON_INCLUDE_DIR "${GH_RAPIDJSON_INCLUDE_DIR}")
+  include(third_party/ghx/cmake/RapidJsonStack.cmake)
+  set(GH_RAPIDJSON_INCLUDE_DIR "${GHX_RAPIDJSON_INCLUDE_DIR}")
+  add_library(ghx_reader STATIC third_party/ghx/src/codec.cpp third_party/ghx/src/binary_entropy_research.cpp third_party/ghx/src/reader.cpp third_party/ghx/src/temporal.cpp third_party/ghx/src/encoder.cpp third_party/ghx/src/writer.cpp third_party/ghx/src/import.cpp)
+  target_include_directories(ghx_reader PUBLIC third_party/ghx/include PRIVATE ${GH_RAPIDJSON_INCLUDE_DIR})
+  target_link_libraries(ghx_reader PRIVATE Threads::Threads ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA OpenSSL::Crypto gh_zstd)
+  # Both paged gameplay and the ordinal tests use this one explicit reader.
+  target_sources(ghx_reader PRIVATE
+    third_party/ghx/src/strict_transport.cpp third_party/ghx/src/strict_envelope.cpp
+    third_party/ghx/src/mapped_payload_research.cpp third_party/ghx/src/explicit_id_research.cpp)
+  find_path(GHX_BROTLI_INCLUDE_DIR brotli/decode.h)
+  find_library(GHX_BROTLI_DECODER_LIBRARY NAMES brotlidec brotlidec-static brotlidec_static libbrotlidec)
+  find_library(GHX_BROTLI_COMMON_LIBRARY NAMES brotlicommon brotlicommon-static brotlicommon_static libbrotlicommon)
+  if(GHX_BROTLI_INCLUDE_DIR AND GHX_BROTLI_DECODER_LIBRARY AND GHX_BROTLI_COMMON_LIBRARY)
+    target_include_directories(ghx_reader PRIVATE ${GHX_BROTLI_INCLUDE_DIR})
+    target_link_libraries(ghx_reader PRIVATE ${GHX_BROTLI_DECODER_LIBRARY} ${GHX_BROTLI_COMMON_LIBRARY})
+    target_compile_definitions(ghx_reader PRIVATE GHX_EXPLICIT_BROTLI=1)
+    if(GH_GHX_BINARY_ENTROPY_RESEARCH)
+      find_library(GHX_BROTLI_ENCODER_LIBRARY NAMES brotlienc brotlienc-static brotlienc_static libbrotlienc)
+      if(GHX_BROTLI_ENCODER_LIBRARY)
+        target_link_libraries(ghx_reader PRIVATE ${GHX_BROTLI_ENCODER_LIBRARY} ${GHX_BROTLI_COMMON_LIBRARY})
+        target_compile_definitions(ghx_reader PRIVATE GHX_EXPLICIT_BROTLI_ENCODE=1)
+      endif()
+    endif()
+  else()
+    message(STATUS "Brotli unavailable. GHXS files using Brotli will be refused.")
+  endif()
+  if(GH_GHX_BINARY_ENTROPY_RESEARCH)
+    # Share the tag 40 implementation with the ordinary game reader.
+    add_executable(ghx-binary-entropy-research-test
+      tests/ghx_binary_entropy_research_test.cpp
+      third_party/ghx/src/multisymbol_entropy_research.cpp
+      third_party/ghx/src/entropy_selection_research.cpp)
+    target_link_libraries(ghx-binary-entropy-research-test PRIVATE ghx_reader)
+    add_executable(ghx-compact-entropy-index-test
+      tests/ghx_compact_entropy_index_test.cpp
+      third_party/ghx/src/compact_entropy_index_research.cpp)
+    target_link_libraries(ghx-compact-entropy-index-test PRIVATE ghx_reader)
+    add_executable(ghx-embedded-ordinal-research-test
+      tests/ghx_embedded_ordinal_research_test.cpp
+      third_party/ghx/src/ghxo_research.cpp
+      third_party/ghx/src/compact_global_ordinal.cpp
+      third_party/ghx/src/compact_entropy_index_research.cpp
+      third_party/ghx/src/multisymbol_entropy_research.cpp
+      third_party/ghx/src/indexed_multisymbol_entropy_research.cpp
+      third_party/ghx/src/indexed_entropy_research.cpp)
+    target_link_libraries(ghx-embedded-ordinal-research-test PRIVATE ghx_reader OpenSSL::Crypto ZLIB::ZLIB BZip2::BZip2 LibLZMA::LibLZMA gh_zstd)
+    add_executable(ghx-indexed-multisymbol-research-test
+      tests/ghx_indexed_multisymbol_research_test.cpp
+      third_party/ghx/src/indexed_multisymbol_entropy_research.cpp
+      third_party/ghx/src/indexed_entropy_research.cpp
+      third_party/ghx/src/mapped_payload_research.cpp
+      third_party/ghx/src/multisymbol_entropy_research.cpp
+      third_party/ghx/src/compact_entropy_index_research.cpp)
+    target_link_libraries(ghx-indexed-multisymbol-research-test PRIVATE ghx_reader OpenSSL::Crypto)
+  endif()
+  target_link_libraries(gh_core PUBLIC ghx_reader)
+  target_compile_definitions(gh_core PUBLIC GH_ENABLE_GHX=1)
+  target_sources(gh_core PRIVATE src/ghx_paged.cpp src/ghx_paged_session.cpp src/session_paged.cpp src/ghx_view.cpp src/ghx_editor.cpp)
+  add_executable(ghx-paged-play tools/ghx_paged_play_main.cpp)
+  target_link_libraries(ghx-paged-play PRIVATE gh_core)
+  add_executable(ghx-edit tools/ghx_edit_main.cpp)
+  target_link_libraries(ghx-edit PRIVATE gh_core)
+  add_executable(ghx-scale-generate tools/ghx_scale_generate_main.cpp)
+  target_link_libraries(ghx-scale-generate PRIVATE gh_core)
+  add_executable(ghx-builtin-charts EXCLUDE_FROM_ALL tests/ghx_builtin_charts.cpp)
+  target_link_libraries(ghx-builtin-charts PRIVATE gh_core)
+  add_executable(ghx-pages tools/ghx_pages_main.cpp)
+  target_link_libraries(ghx-pages PRIVATE gh_core)
+elseif(GH_GHX_PORTABLE_READER)
+  # The full target above owns the only reader if requested. Keep the
+  # decoder shims out of the rest of the game's include search path.
+  set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
+  add_library(ghx_portable OBJECT
+    ${GHX_DIR}/src/reader.cpp ${GHX_DIR}/src/temporal.cpp
+    ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/binary_entropy_research.cpp
+    ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
+  target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
+  target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+  target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
+  if(MSVC)
+    target_compile_options(ghx_portable PRIVATE /utf-8)
+  endif()
+  target_link_libraries(gh_core PUBLIC ghx_portable)
+endif()
 if(MSVC)
   target_compile_options(gh_core PRIVATE /W3 /utf-8)
 else()
@@ -252,7 +344,61 @@ if(GH_BUILD_TESTS)
   endif()
   target_compile_definitions(gh_tests PRIVATE GH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # the translation tables' tests
   enable_testing()
-  add_test(NAME core COMMAND gh_tests)
+  # Keep the existing default gh_tests invocation, but isolate scanner tests
+  # in CTest so a crash cannot hide the failures in later suites.
+  add_test(NAME core COMMAND gh_tests --no-scan-tests)
+  foreach(scan_case IN ITEMS
+      testBinaryChartsInMods
+      testOldChartsPastGhx
+      testFlStudio
+      testSniffScreen
+      testFlpSong
+      testFlpWholeSong
+      testFlpCount
+      testLzmaAndThreadripper
+      testLanguages
+      testPulseForgeStyle
+      testMaxNotesCharts
+      testCompressedJson
+      testPulseForgeCharts
+      testSongIcons
+      testIutkCharts
+      testRaidCharts
+      testGhnCharts
+      testJsonMerge
+      testThrCharts
+      testAutoChartFiles
+      testAudioSeconds
+      testModLayouts
+      testModsList
+  )
+    add_test(NAME scan_${scan_case} COMMAND gh_tests --scan-test ${scan_case})
+    set_tests_properties(scan_${scan_case} PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+  endforeach()
+  if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_READER)
+    add_executable(ghx_integration_test tests/ghx_integration_test.cpp)
+    target_link_libraries(ghx_integration_test PRIVATE gh_core)
+  endif()
+  if(GH_GHX_PORTABLE_READER AND NOT GH_ENABLE_GHX)
+    add_executable(ghx_portable_test tests/ghx_codec_test.cpp)
+    target_link_libraries(ghx_portable_test PRIVATE gh_core)
+    add_test(NAME ghx_portable_reader COMMAND ghx_portable_test)
+  endif()
+  if(GH_ENABLE_GHX)
+    add_executable(ghx_codec_test tests/ghx_codec_test.cpp)
+    target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
+    add_executable(ghx_editor_test tests/ghx_editor_test.cpp)
+    target_link_libraries(ghx_editor_test PRIVATE gh_core)
+    add_executable(ghx_page_test tests/ghx_page_test.cpp)
+    target_link_libraries(ghx_page_test PRIVATE gh_core)
+    add_executable(ghx_paged_gameplay_test tests/ghx_paged_gameplay_test.cpp)
+    target_link_libraries(ghx_paged_gameplay_test PRIVATE gh_core)
+    if(MSVC)
+      # Numerous independent Session snapshots in this regression executable.
+      # Each has arrays for 1024 lanes; avoid exhausting the default 1 MiB stack.
+      target_link_options(ghx_paged_gameplay_test PRIVATE /STACK:16777216)
+    endif()
+  endif()
 endif()
 
 # ---- the game ----------------------------------------------------------------
@@ -605,6 +751,11 @@ if(GH_BUILD_GAME)
     endif()
   endif()
   target_link_libraries(godshand PRIVATE gh_core raylib)
+  if(GH_ENABLE_GHX AND NOT ANDROID AND NOT GH_IOS)
+    target_sources(godshand PRIVATE src/state_ghx_editor.cpp)
+    add_executable(ghx-graphical-play tools/ghx_graphical_main.cpp)
+    target_link_libraries(ghx-graphical-play PRIVATE gh_core raylib)
+  endif()
   target_compile_definitions(godshand PRIVATE GH_VERSION="${PROJECT_VERSION}")
   target_include_directories(godshand PRIVATE ${pl_mpeg_SOURCE_DIR})
   if(MSVC)
