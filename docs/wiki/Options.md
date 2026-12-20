@@ -12,7 +12,7 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Ghost tapping | When ON, pressing with no note to hit is not punished. | on / off |
 | Auto pause | The song pauses when the game's window loses focus (Psych's Auto Pause). | on / off |
 | Disable reset button | OFF: R during a song makes you lose at once, as in Psych. | on / off |
-| More spammable inputs | As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode. | on / off |
+| More spammable inputs | As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Notes come in reach as in JS Engine, half the timing window early (83 ms) and the whole window late, so a key mashed through a stream hits each note near its time instead of as an early WACK that takes health. Off in WR mode. | on / off |
 | Rating offset | How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset). | -30 to 30 |
 | Sick! hit window | The time you have for the best rating (SICK!), either side of the note. | 15 to 45 |
 | Good hit window | The time you have for a GOOD. | 15 to 90 |
@@ -116,7 +116,7 @@ Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the
 | Audio visualizer | Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health. | on / off |
 | Score text zoom on hit | The score line grows a little on each note hit, as in Psych, BOTPLAY's too. | on / off |
 | Botplay text | BOTPLAY (or REPLAY) on screen while the game plays by itself. | on / off |
-| Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it): the song, its difficulty, score and time left, or the screen you are on, under the game's own application on Discord ("Gods Hand") with the game's icon. | on / off |
+| Discord status | What you play, on your Discord profile, while Discord runs on this computer (as PulseForge and Psych Engine show it): the song, its difficulty, score and time left, or the screen you are on, under the game's own application on Discord, named Pulseforge Rewrite and with its icon. | on / off |
 | WR mode | For world-record runs: every chart plays as if it had no note multipliers or compressed spam - Change Note Multiplier events (from the chart or a script) do nothing, and a note worth more than one (which iutk .bin and .raid can hold) counts once - and More spammable inputs is off. WR shows by the watermark. | on / off |
 | Combo stacking | Ratings and combo numbers pile up. OFF: only the latest one, easier to read. | on / off |
 | Combo stack method | With Combo stacking. **BPM Based**: hits less than 30 ms apart share one rating and combo popup, each lasting its beats (Psych: the rating fades a beat after the hit, the digits two), so spam stays light. **No Limit** (H-Slice+JS's): every hit its own, as Psych's popUpScore - on spam a pile of them, at most 120 new ones a second (each frame's fall lands where its hits are, so it looks the same as one a hit) and 512 at once. The ratings, the digits and the comma are one texture, so hundreds of popups are a few draw calls. | BPM Based (default) / No Limit |

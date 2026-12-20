@@ -2095,9 +2095,11 @@ void PlayState::psychDraw() {
     auto marker = [&](const scene::Sprite& m) {
         if (hudPass && &m == sc.hudMarker.get()) drawHudLayer();
     };
-    // Sprites with several shaders (addSpriteShader) go through them first,
-    // outside the canvas.
-    if (std::any_of(sc.order.begin(), sc.order.end(), [](const scene::SpritePtr& p) { return !p->moreShaders.empty(); })) {
+    // Sprites with several shaders (addSpriteShader), and texts with any
+    // (issue #137), go through them first, outside the canvas.
+    if (std::any_of(sc.order.begin(), sc.order.end(), [](const scene::SpritePtr& p) {
+            return !p->moreShaders.empty() || (p->kind == scene::Kind::Text && p->shader && p->visible);
+        })) {
         gfx::endCanvas();
         renderer_.prepareShaderLayers(sc);
         gfx::beginCanvas();

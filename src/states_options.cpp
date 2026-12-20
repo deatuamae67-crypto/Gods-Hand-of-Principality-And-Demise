@@ -93,7 +93,8 @@ public:
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
             {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
-             "hits all of them, not only the first. Off in WR mode.", &s.ezSpam},
+             "hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so "
+             "mashing never takes health with early WACKs. Off in WR mode.", &s.ezSpam},
             {Row::Number, "Rating offset", "How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset).",
              nullptr, &s.ratingOffset, -30, 30, 1},
             {Row::Number, "Sick! hit window", "The time you have for the best rating (SICK!), either side of the note.", nullptr,

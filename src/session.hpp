@@ -78,7 +78,8 @@ struct SessionConfig {
     double windows[kRatingCount] = {45.0, 90.0, 135.0, kMissWindowMs};
     double ratingOffset = 0;
     // JS Engine's More Spammable Inputs (issue #65): a key pressed with more
-    // than two of its lane's notes in reach hits all of them, not the first.
+    // than two of its lane's notes in reach hits all of them, not the first;
+    // notes come in reach half the window early, as JS Engine's (#134).
     bool ezSpam = false;
     // JS Engine's health drain (issues #59 and #65): each note the opponent
     // hits takes `drain` health (times its note multiplier) while the health

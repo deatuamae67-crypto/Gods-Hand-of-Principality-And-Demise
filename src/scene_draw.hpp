@@ -98,11 +98,24 @@ private:
     scene::Scene* sc_ = nullptr;
     struct LayerTarget {
         RenderTexture2D rt[2]{};
+        RenderTexture2D text{};  // a text's own bitmap, which its shaders take (issue #137)
         int result = -1;      // which of rt holds the finished picture
         unsigned frame = 0;   // prepared in this frame (layerFrame_)
     };
     std::map<const scene::Sprite*, LayerTarget> layers_;
     unsigned layerFrame_ = 0;
+
+    // A text laid out as Flixel lays out a FlxText's bitmap: wrapped to the
+    // field width, each line aligned in it.
+    struct TextLayout {
+        const Font* fnt = nullptr;
+        float size = 0, lineH = 0, boxW = 0, boxH = 0;
+        std::vector<std::string> lines;
+        std::vector<float> widths;
+    };
+    TextLayout layoutText(scene::Sprite& s);
+    void drawTextLines(const TextLayout& lay, const scene::TextStyle& t, float alpha);  // at the bitmap's own coordinates
+    void prepareTextLayers(scene::Scene& sc, scene::Sprite& s, bool& flushed);
 
     void drawSprite(const scene::Sprite& s, const scene::Camera& c);
     Texture2D* store(const std::string& file, Image img);  // uploads img (and frees it)

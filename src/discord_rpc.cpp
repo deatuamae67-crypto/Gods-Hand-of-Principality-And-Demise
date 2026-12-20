@@ -34,8 +34,13 @@ namespace gh::discord {
 // The owner's application (issue #81). An application id is public: it only
 // names the application whose name and pictures Discord shows.
 const char* const kAppId = "1579560991270903880";
+// Pulseforge Rewrite's icon. Discord keeps the pictures it fetched by their
+// address, so a new address ("?pfr") makes it fetch the new icon (#132).
 const char* const kIconUrl =
-    "https://raw.githubusercontent.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/main/ios/icons/AppIcon1024.png";
+    "https://raw.githubusercontent.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/main/ios/icons/AppIcon1024.png?pfr";
+// The name Discord shows for the game (the member list, the profile) in
+// place of the application's registered one (#132).
+const char* const kGameName = "Pulseforge Rewrite";
 
 std::string jsonString(const std::string& s, size_t maxBytes) {
     // Discord takes 128 bytes a field: cut before that, on a whole UTF-8 character.
@@ -75,6 +80,7 @@ std::string activityCommand(const Activity& a, long pid, const std::string& nonc
         act += (first ? "" : ",") + jsonString(k) + ":" + v;
         first = false;
     };
+    if (!a.name.empty()) field("name", jsonString(a.name));
     if (!a.details.empty()) field("details", jsonString(a.details));
     if (!a.state.empty()) field("state", jsonString(a.state));
     if (a.startEpoch > 0 || a.endEpoch > 0) {

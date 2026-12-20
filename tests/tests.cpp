@@ -753,6 +753,9 @@ static void testDiscord() {
     // 128 bytes Discord takes (it is cut there otherwise).
     CHECK(std::string(kAppId) == "1579560991270903880");
     CHECK(Activity().largeImage == kIconUrl && std::strlen(kIconUrl) <= 128 && std::string(kIconUrl).rfind("https://", 0) == 0);
+    // Issue #132: Pulseforge Rewrite's name over the application's, and its
+    // icon at a new address (Discord keeps the old picture by its address).
+    CHECK(Activity().name == "Pulseforge Rewrite" && std::string(kIconUrl).find("?pfr") != std::string::npos);
     Activity a;
     a.largeImage = "icon";
     a.details = "Demise [Hard]";
@@ -760,7 +763,8 @@ static void testDiscord() {
     a.endEpoch = 2000000000;
     a.largeText = "God's Hand";
     const std::string cmd = activityCommand(a, 42, "7");
-    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
+    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"name\":\"Pulseforge Rewrite\","
+                 "\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
                  "\"timestamps\":{\"end\":2000000000},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"God's Hand\"},"
                  "\"instance\":false}},\"nonce\":\"7\"}");
 #if !defined(_WIN32)
@@ -1327,6 +1331,33 @@ static void testSession() {
         CHECK(e.judged() == 4 && e.combo == 4 && e.misses == 0);
         e.press(1, 3005);
         CHECK(e.judged() == 5);
+        // Issue #134: notes come in reach as in JS Engine, half the window
+        // early, so a key mashed through a stream hits each one near its time
+        // instead of 166 ms early as a WACK taking health (a full combo with
+        // no misses used to die).
+        Chart st;
+        st.keys = 4;
+        for (int i = 0; i < 400; ++i) {
+            Note n;
+            n.time = 2000 + i * 5;
+            n.side = 1;
+            st.notes.push_back(n);
+        }
+        st.finalize(120);
+        e.init(st, spam);
+        for (double t = 1500; t < 4500; t += 50) {
+            e.press(0, t);
+            e.release(0, t + 25);
+            e.update(t + 25);
+        }
+        CHECK(e.misses == 0 && e.combo == 400 && e.counts[kSinful] == 0 && e.counts[kMortal] == 0 && !e.dead &&
+              e.health > 1.9);
+        e.init(st, spam);
+        e.press(0, 2000 - 120);  // 120 ms early: out of reach with the option
+        CHECK(e.judged() == 0);
+        e.init(st, SessionConfig{});
+        e.press(0, 2000 - 120);  // in reach without it, as before
+        CHECK(e.judged() == 1);
     }
 
     // JS Engine's health drain (issues #59 and #65): each note the opponent

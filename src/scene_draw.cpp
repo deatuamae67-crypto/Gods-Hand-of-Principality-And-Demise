@@ -649,8 +649,12 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     ++layerFrame_;
     bool any = false;
     for (const scene::SpritePtr& sp : sc.order) {
+        if (sp->kind == scene::Kind::Text) {
+            if (sp->visible && (sp->shader || !sp->moreShaders.empty())) prepareTextLayers(sc, *sp, any);
+            continue;
+        }
         const Sprite& s = *sp;
-        if (s.moreShaders.empty() || !s.visible || s.kind == scene::Kind::Text || s.kind == scene::Kind::Marker) continue;
+        if (s.moreShaders.empty() || !s.visible || s.kind == scene::Kind::Marker) continue;
         if (!s.graphic || s.graphic->frames.empty()) continue;
         std::vector<std::pair<CompiledShader*, const scene::ShaderInstance*>> chain;
         auto addLayer = [&](const scene::ShaderPtr& p) {
@@ -766,6 +770,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         if (layerFrame_ - it->second.frame > 120) {
             for (RenderTexture2D& rt : it->second.rt)
                 if (rt.id) UnloadRenderTexture(rt);
+            if (it->second.text.id) UnloadRenderTexture(it->second.text);
             it = layers_.erase(it);
         } else {
             ++it;
@@ -773,7 +778,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     }
 }
 
-void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
+SceneRenderer::TextLayout SceneRenderer::layoutText(Sprite& s) {
     const scene::TextStyle& t = s.text;
     // A script's numbers with the Three digit delimiter (issue #104), when it is on.
     const bool group = t.fromScript && countFormat().grouped;
@@ -788,11 +793,13 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
         // here, so the play state stores resolved paths in the font field.
         custom = font(t.font);
     }
-    const Font& fnt = custom ? *custom : gfx::fontOf(gfx::FontId::Ui);
-    const float size = std::max(1.0f, t.size * (custom ? 1.0f : 1.15f));
+    TextLayout lay;
+    lay.fnt = custom ? custom : &gfx::fontOf(gfx::FontId::Ui);
+    const Font& fnt = *lay.fnt;
+    lay.size = std::max(1.0f, t.size * (custom ? 1.0f : 1.15f));
     // Measure and wrap to the field width.
-    std::vector<std::string> lines;
-    {
+    std::vector<std::string>& lines = lay.lines;
+    if (!shownText.empty()) {
         std::string cur;
         for (char ch : shownText) {
             if (ch == '\n') { lines.push_back(cur); cur.clear(); }
@@ -810,7 +817,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
                 if (sp == std::string::npos) sp = line.size();
                 const std::string word = line.substr(p, sp - p);
                 const std::string trial = acc.empty() ? word : acc + " " + word;
-                if (!acc.empty() && MeasureTextEx(fnt, trial.c_str(), size, 0).x > t.fieldWidth) {
+                if (!acc.empty() && MeasureTextEx(fnt, trial.c_str(), lay.size, 0).x > t.fieldWidth) {
                     wrapped.push_back(acc);
                     acc = word;
                 } else {
@@ -823,41 +830,154 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
         lines.swap(wrapped);
     }
     float maxW = 0;
-    std::vector<float> widths;
     for (const std::string& l : lines) {
-        widths.push_back(MeasureTextEx(fnt, l.c_str(), size, 0).x);
-        maxW = std::max(maxW, widths.back());
+        lay.widths.push_back(MeasureTextEx(fnt, l.c_str(), lay.size, 0).x);
+        maxW = std::max(maxW, lay.widths.back());
     }
-    const float boxW = t.fieldWidth > 0 ? t.fieldWidth : maxW + 4;
-    const float lineH = size * 1.1f;
-    s.width = boxW * std::fabs(s.scaleX);
-    s.height = (lineH * float(lines.size()) + 4) * std::fabs(s.scaleY);
-    s.frameW = boxW;
-    s.frameH = lineH * float(lines.size()) + 4;
-    const float alpha = s.alpha * cam.alpha;
-    if (alpha <= 0.002f || shownText.empty()) return;
+    lay.boxW = t.fieldWidth > 0 ? t.fieldWidth : maxW + 4;
+    lay.lineH = lay.size * 1.1f;
+    lay.boxH = lay.lineH * float(std::max<size_t>(1, lines.size())) + 4;
+    // A new bitmap size turns the text about its new centre, as Flixel's
+    // regenGraphic does, unless a script moved its origin.
+    if (lay.boxW != s.frameW || lay.boxH != s.frameH) {
+        const bool centred = std::fabs(s.originX - s.frameW * 0.5f) < 0.01f && std::fabs(s.originY - s.frameH * 0.5f) < 0.01f;
+        s.frameW = lay.boxW;
+        s.frameH = lay.boxH;
+        if (centred) s.centerOrigin();
+    }
+    s.width = lay.boxW * std::fabs(s.scaleX);
+    s.height = lay.boxH * std::fabs(s.scaleY);
+    return lay;
+}
 
-    const Vector2 tl = camPoint(cam, s.x - cam.scrollX * s.scrollX - s.offsetX, s.y - cam.scrollY * s.scrollY - s.offsetY);
-    const float z = cam.zoom * std::fabs(s.scaleX);
+void SceneRenderer::drawTextLines(const TextLayout& lay, const scene::TextStyle& t, float alpha) {
     const Color fill = argbColor(t.color, alpha);
     const Color border = argbColor(t.borderColor, alpha);
-    setBlend(blend_, 0);
-    for (size_t i = 0; i < lines.size(); ++i) {
+    for (size_t i = 0; i < lay.lines.size(); ++i) {
+        if (lay.lines[i].empty()) continue;
         float x = 2;
-        if (t.align == 1) x = (boxW - widths[i]) * 0.5f;
-        else if (t.align == 2) x = boxW - widths[i] - 2;
-        const Vector2 p{tl.x + x * z, tl.y + (2 + lineH * float(i)) * z};
-        const float fs = size * z;
+        if (t.align == 1) x = (lay.boxW - lay.widths[i]) * 0.5f;
+        else if (t.align == 2) x = lay.boxW - lay.widths[i] - 2;
+        const Vector2 p{x, 2 + lay.lineH * float(i)};
         if (t.borderSize > 0 && border.a > 0) {
-            const float b = t.borderSize * z;
             for (int k = 0; k < 8; ++k) {
                 const float ang = float(k) * float(kPi) / 4.0f;
-                DrawTextPro(fnt, lines[i].c_str(), {p.x + std::cos(ang) * b, p.y + std::sin(ang) * b}, {0, 0}, s.angle, fs, 0,
-                            border);
+                DrawTextEx(*lay.fnt, lay.lines[i].c_str(), {p.x + std::cos(ang) * t.borderSize, p.y + std::sin(ang) * t.borderSize},
+                           lay.size, 0, border);
             }
         }
-        DrawTextPro(fnt, lines[i].c_str(), p, {0, 0}, s.angle, fs, 0, fill);
+        DrawTextEx(*lay.fnt, lay.lines[i].c_str(), p, lay.size, 0, fill);
     }
+}
+
+// A text with shaders (issue #137: NRSM's credits skew theirs): its bitmap
+// first, then each shader on the picture before it, as Flixel runs a
+// shader over a FlxText's own bitmap.
+void SceneRenderer::prepareTextLayers(scene::Scene& sc, Sprite& s, bool& flushed) {
+    std::vector<std::pair<CompiledShader*, const scene::ShaderInstance*>> chain;
+    auto addLayer = [&](const scene::ShaderPtr& p) {
+        if (!p) return;
+        CompiledShader* cs = shaderFor(sc, p->name);
+        if (cs && cs->ok) chain.push_back({cs, p.get()});
+    };
+    addLayer(s.shader);
+    for (const scene::ShaderPtr& p : s.moreShaders) addLayer(p);
+    if (chain.empty()) return;
+    const TextLayout lay = layoutText(s);
+    if (lay.lines.empty()) return;
+    // A bitmap as big as Flixel's, within what a graphics card holds.
+    const int w = clampv(int(std::ceil(lay.boxW)), 1, 8192), h = clampv(int(std::ceil(lay.boxH)), 1, 8192);
+    if (!flushed) {
+        rlDrawRenderBatchActive();
+        flushed = true;
+    }
+    LayerTarget& lt = layers_[&s];
+    for (RenderTexture2D* rt : {&lt.text, &lt.rt[0], &lt.rt[1]})
+        if (!rt->id || rt->texture.width != w || rt->texture.height != h) {
+            if (rt->id) UnloadRenderTexture(*rt);
+            *rt = LoadRenderTexture(w, h);
+        }
+    const int filter = s.antialiasing && smoothScaling ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT;
+    for (RenderTexture2D* rt : {&lt.text, &lt.rt[0], &lt.rt[1]}) SetTextureFilter(rt->texture, filter);
+    // The bitmap, premultiplied as OpenFL keeps it.
+    gfx::beginTexture(lt.text);
+    ClearBackground(BLANK);
+    rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+    rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
+    drawTextLines(lay, s.text, 1.0f);
+    rlDrawRenderBatchActive();
+    rlSetBlendMode(BLEND_ALPHA);
+    gfx::endTexture();
+    // The shaders, the first with the text's alpha.
+    const Texture2D* in = &lt.text.texture;
+    int cur = 0;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const int nxt = i == 0 ? 0 : cur ^ 1;
+        gfx::beginTexture(lt.rt[nxt]);
+        ClearBackground(BLANK);
+        BeginShaderMode(chain[i].first->sh);
+        applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc);
+        rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
+        const unsigned char a = i == 0 ? (unsigned char)clampv(s.alpha * 255.0f, 0.0f, 255.0f) : 255;
+        DrawTexturePro(*in, {0, 0, float(w), -float(h)}, {0, 0, float(w), float(h)}, {0, 0}, 0, Color{255, 255, 255, a});
+        rlDrawRenderBatchActive();
+        EndShaderMode();
+        rlSetBlendMode(BLEND_ALPHA);
+        gfx::endTexture();
+        cur = nxt;
+        in = &lt.rt[cur].texture;
+    }
+    lt.result = cur;
+    lt.frame = layerFrame_;
+}
+
+void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
+    // Drawn as Flixel draws a text's bitmap: from (x - offset), scaled (a
+    // negative scale mirrors it) and turned about its origin, then through
+    // the camera. Issue #137: wide credit texts scaled from their left edge
+    // ran off the screen.
+    const float px = s.x - cam.scrollX * s.scrollX - s.offsetX + s.originX;
+    const float py = s.y - cam.scrollY * s.scrollY - s.offsetY + s.originY;
+    auto it = layers_.find(&s);
+    if (it != layers_.end() && it->second.frame == layerFrame_ && it->second.result >= 0) {
+        // Its shaders' picture, made this frame by prepareTextLayers.
+        if (cam.alpha <= 0.002f || s.scaleX == 0 || s.scaleY == 0) return;
+        const Texture2D& lt = it->second.rt[it->second.result].texture;
+        const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
+        const float lx[4] = {0, float(lt.width), float(lt.width), 0}, ly[4] = {0, 0, float(lt.height), float(lt.height)};
+        Vector2 pts[4];
+        for (int i = 0; i < 4; ++i) {
+            const float ux = (lx[i] - s.originX) * s.scaleX, uy = (ly[i] - s.originY) * s.scaleY;
+            pts[i] = camPoint(cam, px + ux * cs - uy * sn, py + ux * sn + uy * cs);
+        }
+        const unsigned char ca = (unsigned char)clampv(cam.alpha * 255.0f, 0.0f, 255.0f);
+        const float lu[4] = {0, 1, 1, 0}, lv[4] = {1, 1, 0, 0};  // a render texture is upside down
+        setBlend(blend_, 5);
+        rlSetTexture(lt.id);
+        rlBegin(RL_QUADS);
+        rlColor4ub(ca, ca, ca, ca);
+        rlNormal3f(0, 0, 1);
+        const int order[4] = {0, 3, 2, 1};
+        for (int k : order) {
+            rlTexCoord2f(lu[k], lv[k]);
+            rlVertex2f(pts[k].x, pts[k].y);
+        }
+        rlEnd();
+        rlSetTexture(0);
+        return;
+    }
+    const TextLayout lay = layoutText(s);
+    const float alpha = s.alpha * cam.alpha;
+    if (alpha <= 0.002f || lay.lines.empty() || s.scaleX == 0 || s.scaleY == 0) return;
+    const Vector2 pivot = camPoint(cam, px, py);
+    setBlend(blend_, 0);
+    rlPushMatrix();
+    rlTranslatef(pivot.x, pivot.y, 0);
+    rlRotatef(s.angle + cam.angle, 0, 0, 1);
+    rlScalef(cam.zoom * s.scaleX, cam.zoom * s.scaleY, 1);
+    rlTranslatef(-s.originX, -s.originY, 0);
+    drawTextLines(lay, s.text, alpha);
+    rlPopMatrix();
 }
 
 void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,

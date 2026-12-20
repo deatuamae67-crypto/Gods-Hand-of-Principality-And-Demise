@@ -180,6 +180,12 @@ void Session::press(int lane, double songMs) {
     std::vector<LaneNote>& v = lanes_[1][lane];
     const double win = cfg_.windows[kSinful] * cfg_.rate;  // Safe Frames
     const double mineWin = cfg_.windows[kDivine] * cfg_.rate;
+    // More Spammable Inputs reaches notes as JS Engine does (Psych 0.6.3's
+    // earlyHitMult of 0.5): half the window early, the whole window late.
+    // A key mashed through a stream then hits each note as it comes near,
+    // not the moment it enters the window, 166 ms early, as a WACK that
+    // takes health (issue #134: a full combo with no misses still died).
+    const double ahead = cfg_.ezSpam ? win * 0.5 : win;
     long long best = -1, mine = -1;
     size_t reach = 0;  // More Spammable Inputs: the notes in reach, up to 3
     size_t first = cursor_[1][lane];
@@ -200,12 +206,13 @@ void Session::press(int lane, double songMs) {
             if (mine < 0 && std::fabs(n.t - songMs) <= mineWin) mine = (long long)j;
             continue;
         }
+        if (n.t > songMs + ahead) continue;  // not in reach yet (a mine still can be)
         if (best < 0) best = (long long)j;
         if (!cfg_.ezSpam || ++reach > 2) break;
     }
     if (best >= 0 && reach > 2) {
         // JS Engine: more than two in reach, every one of them is hit.
-        for (size_t j = size_t(best); j < v.size() && v[j].t <= songMs + win; ++j)
+        for (size_t j = size_t(best); j < v.size() && v[j].t <= songMs + ahead; ++j)
             if (v[j].state == kPending && v[j].kind != kMine && v[j].t >= songMs - win) hitNote(lane, j, songMs, false);
     } else if (best >= 0) {
         hitNote(lane, size_t(best), songMs, false);
