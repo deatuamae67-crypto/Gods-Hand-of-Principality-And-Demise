@@ -5,6 +5,7 @@
 // Psych-mode scene and scripting live in play_psych.cpp.
 #include "state_play.hpp"
 #include "ghx_psych_policy.hpp"
+#include "ghx_lane_batch.hpp"
 
 #include "autochart.hpp"
 #include "chart_tools.hpp"
@@ -2178,7 +2179,7 @@ void PlayState::drawLanes() {
                 // JS Engine does, so a script turning the direction and setting
                 // downScroll together (Change Scrolltype) does not turn them twice.
                 const float dirSign = (rotated ? s.downscroll : st.downScroll) ? -1.0f : 1.0f;
-                std::vector<LaneNote>& v = session_.laneMut(side, lane);  // notes drawn are seen (Rendered/Skipped)
+                const auto& v = session_.lane(side, lane);
                 if (pass != 0 && !v.empty()) {
                     cur = LaneSh::Lane;  // this lane's colours (Psych colour-template skins)
                     curDir = dir;
@@ -2188,6 +2189,7 @@ void PlayState::drawLanes() {
                     auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
                     auto hi = std::upper_bound(lo, v.end(), tEnd, [](double t, const LaneNote& n) { return t < n.t; });
                     const bool anyVis = !noteVis_.empty();
+                    GhxLaneBatch batch(chart_.preserveIndividualNotes, s.noteDetail == 0, anyVis);
                     auto visOf = [&](const LaneNote& n) -> const NoteVis* {
                         if (!anyVis) return nullptr;
                         auto it = noteVis_.find(n.id);
@@ -2263,7 +2265,9 @@ void PlayState::drawLanes() {
                     // (what a JSON chart stacks into one note; a .ghx keeps every
                     // note of it, issue #135) lie on each other: only the longest
                     // is drawn, not the same trail over and over. Each is still
-                    // played and counted.
+                    // played and counted. Note detail "Full" draws each one (as
+                    // main's GHX lanes do).
+                    const bool adaptive = s.noteDetail == 0;
                     size_t stackBest = SIZE_MAX;
                     double stackT = 0, stackEnd = 0;
                     for (size_t i = nextTrailCandidate(size_t(lo-v.begin()));
@@ -2272,7 +2276,7 @@ void PlayState::drawLanes() {
                         const LaneNote& n = v[i];
                         if (n.len <= 0) continue;
                         if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
-                        if (stackBest != SIZE_MAX && !anyVis && n.t - stackT < 1.0) {
+                        if (stackBest != SIZE_MAX && adaptive && !anyVis && n.t - stackT < 1.0) {
                             const LaneNote& b = v[stackBest];
                             if (n.state == b.state && n.kind == b.kind && n.type == b.type && n.flags == b.flags) {
                                 if (n.t + n.len > stackEnd) {
@@ -2297,6 +2301,15 @@ void PlayState::drawLanes() {
                     // drawn there), so notes over and under them keep their order.
                     bool laneCpu = cpuNotes && !rotated && st.angle == 0.0f;
                     if (pass == -1) hi = lo;  // the trails alone this time
+                    // A long sustain extends the trail search into the past.
+                    // Heads need only the viewport. Keep a conservative
+                    // margin and leave the exact screen test below in place.
+                    if (chart_.preserveIndividualNotes && !rotated && !anyVis && lo != hi &&
+                        pxPerMs > 0 && std::isfinite(pxPerMs)) {
+                        const double from = songMs_ - 2.0 * (gfx::H + size + std::fabs(c.y)) / pxPerMs;
+                        if (lo->t < from)
+                            lo = std::lower_bound(lo, hi, from, [](const LaneNote& n, double t) { return n.t < t; });
+                    }
                     for (auto it = lo; laneCpu && it != hi; ++it)
                         if (it->kind == kMine && (it->state == kPending || it->state == kMissed)) laneCpu = false;
                     // One note in each minGap pixels of the chart - its own pixels,
@@ -2314,7 +2327,7 @@ void PlayState::drawLanes() {
                     const LaneNote* head = nullptr;
                     for (auto it = hi; it != lo;) {
                         --it;
-                        LaneNote& n = *it;
+                        const LaneNote& n = *it;
                         if (n.state != kPending && n.state != kMissed) continue;
                         const NoteVis* nv = visOf(n);
                         if (nv && !nv->visible) continue;
@@ -2324,24 +2337,32 @@ void PlayState::drawLanes() {
                         if (y < -size || y > gfx::H + size) {
                             if (!rotated) continue;
                         }
+                        // The same head again (a .ghx's identical notes) shares
+                        // the pixels of the one drawn (GhxLaneBatch).
+                        if (batch.sharesHead(n)) {
+                            session_.markRendered(side, lane, size_t(it - v.begin()));
+                            continue;
+                        }
                         const bool stacked = head && head->t - n.t < 1.0;
-                        const bool sameLook = stacked && !anyVis && n.kind == head->kind && n.type == head->type &&
-                                              n.state == head->state && n.flags == head->flags;
+                        const bool sameLook = stacked && !anyVis && (adaptive || n.len <= 0) && n.kind == head->kind &&
+                                              n.type == head->type && n.state == head->state && n.flags == head->flags;
                         if (std::fabs(y - lastY1) >= 1.0f || (n.len > 0 && !sameLook)) {
                             ++candidateNotes_;  // what every pixel would draw
                             lastY1 = y;
                         }
                         const double gap = std::floor(n.t * gapsPerMs * mult);
                         if ((gap == lastGap && n.len <= 0) || sameLook) {
-                            if (stacked) n.seen = 1;
+                            if (stacked) session_.markRendered(side, lane, size_t(it - v.begin()));
                             continue;
                         }
                         lastGap = gap;
-                        head = &n;
                         ++drawnNotes_;
-                        n.seen = 1;
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
+                        const bool shown = al > 0.002f || !chart_.preserveIndividualNotes;
+                        if (shown) session_.markRendered(side, lane, size_t(it - v.begin()));
+                        head = shown ? &n : nullptr;  // the notes under a head not shown are not seen
                         if (al <= 0.002f) continue;
+                        batch.submitted(n);
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
                         const NoteLook* look = lookFor(side, n);
                         if (look && !ui.hasPiece(look->skin, dir, 0)) look = nullptr;

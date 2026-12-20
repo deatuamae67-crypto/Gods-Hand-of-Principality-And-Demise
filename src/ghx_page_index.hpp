@@ -18,7 +18,10 @@ namespace gh {
 template<class T> class GhxPageIndex {
     static_assert(std::is_trivially_copyable_v<T>);
     std::vector<T> memory_;
-    std::unique_ptr<std::FILE,decltype(&std::fclose)> file_{nullptr,std::fclose};
+    // A deleter of its own: fclose's attributes are not part of a pointer
+    // type (GCC's -Wignored-attributes on decltype(&std::fclose)).
+    struct Close { void operator()(std::FILE* f) const noexcept { std::fclose(f); } };
+    std::unique_ptr<std::FILE,Close> file_;
     uint64_t size_=0;
     size_t limit_,fenceLimit_,readRows_;
     // Fence k is the exact record at k * fenceStride_. When the

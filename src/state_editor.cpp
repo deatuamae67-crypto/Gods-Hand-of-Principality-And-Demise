@@ -36,6 +36,7 @@
 #include "count_charts.hpp"
 #include "flp_import.hpp"
 #include "common.hpp"
+#include "sha256.hpp"
 #include "editor_ui.hpp"
 #include "keys.hpp"
 #include "gfx.hpp"
@@ -671,11 +672,15 @@ private:
         // so. A new grid loaded only audio: it must not replace an events
         // file it never opened.
         const bool blank = entry_->autoChart && c.notes.empty() && !c.autoCharted;
-        if (!blank && !entry_->dataDir.empty()) {
-            std::error_code ec;
-            for (const auto& f : fs::directory_iterator(toPath(entry_->dataDir), ec))
-                if (equalsI(pathStr(f.path().filename()), "events.json")) eventsFile_ = pathStr(f.path());
+        if (!blank) {
+            // The song's events.json as it was read with the chart
+            // (Library::prepare): a save never writes over one changed
+            // outside the editor since, nor one of two files of that name.
+            eventsFile_ = p.eventsPath;
+            eventsHash_ = p.eventsHash;
+            ambiguousEvents_ = p.ambiguousEvents;
         }
+        ghxStamp_ = stampOf(sourceChart());  // a .ghx read is saved over only as it was
         // Saved as it was found: a .ghx alone stays a .ghx (a chart of a
         // billion notes is not written out as JSON), a .ghx with its JSON
         // keeps both.
@@ -1194,11 +1199,10 @@ private:
             entry_ = other;
             songId_ = other->id;
             eventsFile_.clear();
-            if (!other->autoChart && !other->dataDir.empty()) {
-                std::error_code ec;
-                for (const auto& f : fs::directory_iterator(toPath(other->dataDir), ec))
-                    if (equalsI(pathStr(f.path().filename()), "events.json")) eventsFile_ = pathStr(f.path());
-            }
+            eventsHash_.clear();
+            ambiguousEvents_ = false;
+            if (!other->autoChart && !other->dataDir.empty()) snapshotEvents(toPath(other->dataDir));
+            ghxStamp_ = FileStamp();
             backedUp_ = backedUpGhx_ = false;
             dirty_ = statsDirty_ = true;
             scanNames(Chart());  // its mod's note types and events
@@ -1924,7 +1928,74 @@ private:
         std::error_code ec;
         const fs::path ep = toPath(file);
         if (fs::exists(ep, ec) && !fs::exists(toPath(file + ".bak"), ec)) fs::copy_file(ep, toPath(file + ".bak"), ec);
-        return writeText(ep, "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n");
+        const std::string text = "{\"song\": {\n  \"events\": " + eventsJson() + ",\n  \"notes\": []\n}}\n";
+        if (!writeText(ep, text)) return false;
+        Sha256 hash;
+        hash.update(text.data(), text.size());
+        eventsHash_ = hash.finishHex();  // the next save may write over it again
+        return true;
+    }
+    // The events.json a save would write (main's 2.8.0 editor's rule): not
+    // over one of two files of that name, nor over one changed (or gone, or
+    // made) outside the editor since it was read or written. Why, when not.
+    bool eventsFileUnchanged(std::string& why) const {
+        if (eventsInChart()) return true;  // none is written
+        if (ambiguousEvents_) {
+            why = "ambiguous events.json (two files of that name)";
+            return false;
+        }
+        std::error_code ec;
+        const fs::path ep = toPath(eventsFile_);
+        const bool there = fs::exists(ep, ec);
+        std::string now;
+        if (there && !sha256File(eventsFile_, now)) {
+            why = "cannot read events.json";
+            return false;
+        }
+        if (now != eventsHash_) {
+            why = "events.json changed outside this editor";
+            return false;
+        }
+        return true;
+    }
+    // The song's events.json in `dir` as it is now (the chart taken to
+    // another song, issue #133): its path, hash and whether two files have
+    // that name.
+    void snapshotEvents(const fs::path& dir) {
+        eventsFile_.clear();
+        eventsHash_.clear();
+        ambiguousEvents_ = false;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!equalsI(pathStr(it->path().filename()), "events.json")) continue;
+            if (!eventsFile_.empty()) ambiguousEvents_ = true;
+            eventsFile_ = pathStr(it->path());
+            eventsHash_.clear();
+            sha256File(eventsFile_, eventsHash_);
+        }
+    }
+    // A chart file as last read or written by this editor: a .ghx is saved
+    // over only while it is so (main's "GHX destination changed outside this
+    // editor"). Its size and time, not a hash: a .ghx may hold gigabytes.
+    struct FileStamp {
+        fs::path path;
+        uintmax_t size = 0;
+        fs::file_time_type time{};
+    };
+    static FileStamp stampOf(const std::string& file) {
+        FileStamp st;
+        std::error_code ec;
+        if (file.empty() || !fs::is_regular_file(toPath(file), ec)) return st;
+        st.path = toPath(file);
+        st.size = fs::file_size(st.path, ec);
+        st.time = fs::last_write_time(st.path, ec);
+        if (ec) st.path.clear();
+        return st;
+    }
+    bool stampHolds(const fs::path& f) const {
+        std::error_code ec;
+        if (ghxStamp_.path.empty() || !fs::equivalent(f, ghxStamp_.path, ec)) return false;
+        return fs::file_size(f, ec) == ghxStamp_.size && !ec && fs::last_write_time(f, ec) == ghxStamp_.time && !ec;
     }
 
     // A file of the game's that would be played instead of what was just
@@ -2026,11 +2097,23 @@ private:
     // for more than one), and is not saved beside an events.json the game
     // cannot read.
     bool ghxEventsAllowed(const fs::path& dir, std::string& why) const {
+        // The chart's events written in it, beside the events.json it read:
+        // the game would play them twice (main's 2.8.0 editor's rule).
+        if (!eventsFile_.empty() && eventsInChart()) {
+            why = "Enable Events in events.json to avoid playing external events twice";
+            return false;
+        }
         std::vector<psych::ChartEvent> all = events_;
         std::error_code ec;
+        bool found = false;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path& f = it->path();
-            if (!equalsI(pathStr(f.filename()), "events.json") || !it->is_regular_file(ec)) continue;
+            if (!equalsI(pathStr(f.filename()), "events.json")) continue;
+            if (found || !it->is_regular_file(ec)) {
+                why = "ambiguous external events.json";
+                return false;
+            }
+            found = true;
             std::string text;
             json::Document doc;
             if (!readTextFile(pathStr(f), text) || !doc.parse(text)) {
@@ -2130,9 +2213,16 @@ private:
             }
         }
         const fs::path dir = toPath(job.path).parent_path();
+        if (std::string why; !eventsFileUnchanged(why)) {
+            flash("Could not save chart: " + why);
+            return false;
+        }
         if (job.wantGhx) {
             std::string why;
-            if (!ghxEventsAllowed(dir, why)) {
+            // The song's data folder's events.json is played with it too.
+            const fs::path data = entry_->dataDir.empty() ? fs::path() : toPath(entry_->dataDir);
+            if (!ghxEventsAllowed(dir, why) ||
+                (!data.empty() && fs::is_directory(data, ec) && !fs::equivalent(data, dir, ec) && !ghxEventsAllowed(data, why))) {
                 flash("Could not save chart: " + why);
                 return false;
             }
@@ -2162,6 +2252,10 @@ private:
                                  (source || (!authoredGhx_.empty() && fs::equivalent(n.file, authoredGhx_, ec)));
                 if (!own) {
                     flash("A GHX or GHXS chart already exists here. Choose another name.");
+                    return false;
+                }
+                if (!stampHolds(n.file)) {
+                    flash("Could not save chart: GHX destination changed outside this editor");
                     return false;
                 }
                 continue;
@@ -2375,9 +2469,13 @@ private:
                 note += to.empty() ? "; the old " + ext + " beside it could not be moved" : "; the old " + ext + " is now " + to;
             }
         }
-        if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
+        if (std::string why; !eventsFileUnchanged(why)) note += "; events.json not written: " + why;
+        else if (!eventsInChart() && !writeEventsFile(eventsFile_)) note += "; events.json could not be written";
         dirty_ = false;
-        if (wroteGhx) authoredGhx_ = gp;  // saved over again by this editor (saveAllowed)
+        if (wroteGhx) {
+            authoredGhx_ = gp;  // saved over again by this editor (saveAllowed)
+            ghxStamp_ = stampOf(pathStr(gp));
+        }
         const bool hasGhx = fs::exists(gp, ec), hasOld = !job.oldPath.empty() && fs::exists(op, ec), hasJson = fs::exists(p, ec);
         const std::string own = pathStr((wroteOld ? op : gp).filename());
         const std::string wrote = job.wantJson && (wroteGhx || wroteOld) ? pathStr(p.filename()) + " and " + own
@@ -6545,6 +6643,7 @@ private:
     bool compressedSpam_ = false;
     bool backedUpOld_ = false;  // the format of before saved over: kept once as .bak
     fs::path authoredGhx_;      // the .ghx this editor saved (it may save over it again)
+    FileStamp ghxStamp_;        // the .ghx as this editor last read or wrote it
     int holdDir_ = 0;        // a touchscreen's UP / DOWN held: the way it goes on
     double holdNext_ = 0;    // and when the next step comes
     Count stackOf(const EdNote& n) const {
@@ -6628,7 +6727,8 @@ private:
     std::vector<psych::ChartEvent> events_;
     std::vector<std::string> noteTypes_, eventNames_;
     std::map<std::string, std::string> eventHelp_;
-    std::string eventV1_, eventV2_, eventsFile_;
+    std::string eventV1_, eventV2_, eventsFile_, eventsHash_;
+    bool ambiguousEvents_ = false;
     std::vector<UndoStep> undo_, redo_;
     struct VisNote {  // a note on screen this frame
         double t = 0;  // its time
