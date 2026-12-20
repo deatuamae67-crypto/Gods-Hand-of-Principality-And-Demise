@@ -410,6 +410,7 @@ std::unique_ptr<State> makeFreeplay();
 std::unique_ptr<State> makeOptions();
 std::unique_ptr<State> makeCredits();
 std::unique_ptr<State> makeCalibration();
+std::unique_ptr<State> makeAdjustCombo();  // Options: Adjust Delay and Combo (#104)
 std::unique_ptr<State> makeNoteColors();  // Options: Psych's Note Colors
 std::unique_ptr<State> makeNoteSkins();   // Options: Psych's Note Skins, with the notes on show
 std::unique_ptr<State> makeCharacters();  // Options: who stands on the game's own stage (issues #107, #115)

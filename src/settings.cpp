@@ -58,6 +58,7 @@ bool Settings::load(const std::string& path) {
     if (!f) return false;
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
+    bool hasComboPopups = false;  // written by 2.9.0 or later
     bool hasRenderedNotes = false;  // written by 2.4.0 or later
     bool hasEditorGrid = false;     // written by 2.8.0 or later
     while (std::getline(f, line)) {
@@ -139,7 +140,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
         else if (k == "pulseForgeDownload") pulseForgeDownload = b;
         else if (k == "hitPopups") hitPopups = b;
-        else if (k == "timeBar") timeBar = clampv(int(d), 0, 3);
+        else if (k == "timeBar") timeBar = clampv(int(d), 0, kTimeBarTypeCount - 1);
         else if (k == "healthBarAlpha") healthBarAlpha = clampv(float(d), 0.0f, 1.0f);
         else if (k == "hideHud") hideHud = b;
         else if (k == "watermark") watermark = b;
@@ -228,7 +229,10 @@ bool Settings::load(const std::string& path) {
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
         forEachExtra(ExtraLoader{k, v});
         if (k == "editorGrid") hasEditorGrid = true;
+        if (k == "comboPopups") hasComboPopups = true;
     }
+    // Before 2.9.0 "Hit popups" was the combo's too (issue #104 parts them).
+    if (!hasComboPopups) comboPopups = hitPopups;
     // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
     // becomes Psych's grey grid, once; another theme chosen stays.
     if (!hasEditorGrid && editorTheme == 0) editorTheme = 4;

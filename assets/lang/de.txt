@@ -793,7 +793,6 @@ FORMAT: 	FORMAT:
 converting...	konvertiere...
 Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.	Teile in jedem Format, das das Spiel liest, gemischt: .json, .ghx, .thr, .bin, .raid.
 More spammable inputs	Spammbarere Eingaben
-As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Im WR-Modus aus.
 Icon bounce	Icon-Hüpfen
 How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Wie die Lebens-Icons bei jedem Schlag hüpfen, wie JS Engines Icon Bounce: New Psych ist Psychs eigenes; die anderen stammen aus älteren Engines und Mods (Dave and Bambi staucht sie je nach deinem Leben, Plank Engine und Strident Crisis drehen sie auch).
 Opponent health drain   	Lebensentzug durch den Gegner   
@@ -1012,3 +1011,67 @@ As H-Slice+JS's: health past the bar's ends is kept. BF Only: what your hits giv
 The audio visualizer's bars: Modern (glassy, glowing, with a reflection), HaxePixel's (thin flat bars with sharp edges in a dark box, as in HaxePixel's showcase videos) or VLC's Spectrometer (bands of lit blocks, green to yellow to red, their peaks hanging over them).	Die Balken des Audio-Visualisierers: Modern (gläsern, leuchtend, mit Spiegelung), HaxePixel (dünne flache Balken mit scharfen Kanten in einem dunklen Kasten, wie in HaxePixels Showcase-Videos) oder das VLC-Spektrometer (Bänder aus leuchtenden Blöcken, von Grün über Gelb zu Rot, ihre Spitzen darüber schwebend).
 VLC's Scope under the audio visualizer's bars: the wave of what you hear now.	VLCs Scope unter den Balken des Audio-Visualisierers: die Welle dessen, was du gerade hörst.
 The song's time and its length ("1:07 / 3:40") in the audio visualizer's corner.	Die Zeit des Songs und seine Länge ("1:07 / 3:40") in der Ecke des Audio-Visualisierers.
+Perfect judgement	Perfect-Bewertung
+JS Engine's: a Sick hit within the Perfect window says "Perfect!!!" (in the simple popups too; a mod's or the Psych copy's perfect.png when there is one). It scores as a Sick.	Wie in JS Engine: Ein Sick-Treffer im Perfect-Fenster zeigt "Perfect!!!" (auch in den einfachen Popups; das perfect.png eines Mods oder der Psych-Kopie, wenn es eines gibt). Er zählt als Sick.
+  Perfect window	  Perfect-Fenster
+How close to the note a Sick is a Perfect (JS Engine: 15 ms).	Wie nah an der Note ein Sick ein Perfect ist (JS Engine: 15 ms).
+ADJUST DELAY AND COMBO	VERZÖGERUNG UND COMBO
+Adjust Delay and Combo...	Verzögerung und Combo anpassen...
+Adjust Delay and Combo	Verzögerung und Combo anpassen
+Psych's: drag the rating and the combo's digits where songs pop them up (or move them with the arrows and W A S D), and set the audio offset against a metronome (TAB).	Wie in Psych: Zieh die Bewertung und die Combo-Ziffern dorthin, wo Songs sie aufpoppen lassen (oder bewege sie mit den Pfeilen und W A S D), und stelle den Audio-Versatz zu einem Metronom ein (TAB).
+Show rating pop-up	Bewertungs-Popup zeigen
+The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.	Die Bewertung (Sick!!, Good...), die bei jedem Treffer aufpoppt, wie in H-Slice+JS.
+Show combo number pop-up	Combo-Zahl-Popup zeigen
+The combo's digits that pop up on each hit, as H-Slice+JS's.	Die Combo-Ziffern, die bei jedem Treffer aufpoppen, wie in H-Slice+JS.
+  Simple rating popups	  Einfache Bewertungs-Popups
+JS Engine's: the rating's name and the combo as text in the rating's colour ("Sick!!" over "21") in place of the pictures, the newest alone.	Wie in JS Engine: Name der Bewertung und Combo als Text in der Farbe der Bewertung ("Sick!!" über "21") statt der Bilder, nur der neueste.
+  Pop-up speed	  Popup-Geschwindigkeit
+How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, the digits two); Full Animation, their whole fall off the screen; or Slow, Medium and Fast (1, 0.5 and 0.25 seconds).	Wie lange Bewertungs- und Combo-Popups bleiben: Nach BPM, wie in Psych (die Bewertung einen Beat, die Ziffern zwei); Volle Animation, ihr ganzer Fall aus dem Bildschirm; oder Langsam, Mittel und Schnell (1, 0,5 und 0,25 Sekunden).
+Full Animation	Volle Animation
+Slow	Langsam
+Fast	Schnell
+Middle	Mitte
+  Combo <-> Notes	  Combo <-> Noten
+H-Slice+JS's: the popups count the notes both sides have hit instead of the combo, and the opponent's hits pop up too.	Wie in H-Slice+JS: Die Popups zählen die von beiden Seiten getroffenen Noten statt der Combo, und auch die Treffer des Gegners poppen auf.
+The bar at the top of the screen, as in Psych, and JS Engine's: Modern Time ("0:12 / 1:07"), Song Name + Time ("Song (0:12 / 1:07)") and the No Bar ones, the time without the bar.	Die Leiste oben am Bildschirm, wie in Psych, und die von JS Engine: Moderne Zeit ("0:12 / 1:07"), Songname + Zeit ("Song (0:12 / 1:07)") und die ohne Leiste, nur die Zeit.
+Modern Time	Moderne Zeit
+Song Name + Time	Songname + Zeit
+Time left (no bar)	Restzeit (ohne Leiste)
+Time elapsed (no bar)	Vergangene Zeit (ohne Leiste)
+Modern Time (no bar)	Moderne Zeit (ohne Leiste)
+  Time text precision	  Genauigkeit der Zeit
+Decimals of the seconds in the time bar's time and in the render time (while recording and on the results screen).	Nachkommastellen der Sekunden in der Zeit der Zeitleiste und in der Renderzeit (beim Aufnehmen und auf dem Ergebnisbildschirm).
+  Time text bounce	  Zeit hüpft
+The time bar's time bounces on each beat of the song.	Die Zeit der Zeitleiste hüpft bei jedem Beat des Songs.
+Song percentage	Song-Prozent
+How far the song is, in percent: left or right of the time bar, in the middle under its time (over it in downscroll), or where Percentage X and Y put it.	Wie weit der Song ist, in Prozent: links oder rechts der Zeitleiste, in der Mitte unter ihrer Zeit (darüber bei Downscroll) oder dort, wo Prozent X und Y es hinsetzen.
+Custom	Eigene
+  Percentage decimals	  Prozent-Nachkommastellen
+  Percentage X	  Prozent X
+  Percentage Y	  Prozent Y
+Custom: the middle of the percentage, from the left of the screen (1280 wide).	Eigene: die Mitte der Prozentangabe, vom linken Bildschirmrand aus (1280 breit).
+Custom: from the top of the screen (720 high).	Eigene: vom oberen Bildschirmrand aus (720 hoch).
+DELAY	VERZUG
+- / + change the delay	- / + ändern die Verzögerung
+LEFT/RIGHT delay (SHIFT: 10 ms)   TAB combo   R reset   ESC back	LINKS/RECHTS Verzögerung (SHIFT: 10 ms)   TAB Combo   R zurücksetzen   ESC zurück
+Drag the rating and the combo where you want them	Zieh die Bewertung und die Combo dorthin, wo du sie willst
+ARROWS rating   W A S D combo   SHIFT: 10 px   drag with the mouse   TAB delay   R reset   ESC back	PFEILE Bewertung   W A S D Combo   SHIFT: 10 px   mit der Maus ziehen   TAB Verzögerung   R zurücksetzen   ESC zurück
+Audio offset: %+d ms	Audio-Versatz: %+d ms
+Rating: %+d, %+d    Combo: %+d, %+d	Bewertung: %+d, %+d    Combo: %+d, %+d
+Three digit delimiter	Tausendertrennzeichen
+A comma every three digits of a number (1,839,929): note counts, combo numbers, the showcase, the chart editor, what scripts write. OFF: the digits alone (1839929).	Ein Komma alle drei Ziffern einer Zahl (1,839,929): Notenzähler, Combo-Zahlen, der Showcase, der Chart-Editor, was Skripte schreiben. AUS: nur die Ziffern (1839929).
+  On the score	  Auch beim Score
+With the delimiter: the score too. OFF: the score's digits alone.	Mit dem Trennzeichen: auch der Score. AUS: nur die Ziffern des Scores.
+  Combo commas	  Combo-Kommas
+The comma between the combo numbers: drawn like the numbers (as H-Slice+JS) or a plain one.	Das Komma zwischen den Combo-Zahlen: wie die Zahlen gezeichnet (wie in H-Slice+JS) oder ein einfaches.
+Like the numbers	Wie die Zahlen
+Plain	Einfach
+Count style	Zählweise
+Counts above a trillion: their name (1.56 quadrillion, 5.34 octillion, and on as far as the count goes), the power of ten (1.56e15), or every digit.	Zahlen über einer Billion: ihr Name (1.56 quadrillion, 5.34 octillion, und so weiter, so weit die Zahl geht), die Zehnerpotenz (1.56e15) oder jede Ziffer.
+Names	Namen
+Scientific	Wissenschaftlich
+  From a thousand	  Ab tausend
+With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, 7.45 billion) instead of from a trillion.	Mit Namen oder Wissenschaftlich: Notenzahlen ab tausend gekürzt (1.34 thousand, 7.45 billion) statt erst ab einer Billion.
+As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so mashing never takes health with early WACKs. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Noten kommen ein halbes Fenster früh in Reichweite, wie in JS Engine, sodass Hämmern nie mit frühen WACKs Leben kostet. Im WR-Modus aus.
+Lanes for charts with this many keys. Violet: a key you chose.	Spuren für Charts mit so vielen Tasten. Violett: eine von dir gewählte Taste.
+Menu style	Menüstil

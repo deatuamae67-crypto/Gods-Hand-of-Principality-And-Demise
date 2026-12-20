@@ -9,6 +9,7 @@
 
 #include "autochart.hpp"
 #include "chart_tools.hpp"
+#include "hud_text.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <string_view>
 
 #include "audio_decode.hpp"
 #include "common.hpp"
@@ -100,6 +102,7 @@ int offScreenLine(float y, float h) { return y + h < -8.0f ? -1 : y > gfx::H + 8
 const Color kGold{255, 222, 64, 255};   // the accent: a bright, cartoon yellow
 const Color kIvory{242, 244, 255, 255};  // text: a cool white
 const Color kMissColor{255, 70, 80, 255};
+const Color kPerfectColor{255, 222, 80, 255};  // Options > Perfect judgement (#104): "Perfect!!!"
 
 Color ratingColor(Rating r) {
     switch (r) {
@@ -310,7 +313,8 @@ void PlayState::update(double dt) {
     if (rendering_) {
         a.renderSongAt = std::max(0.0, songMs_) / 1000.0;
         a.renderSongLen = std::max(songEndMs(), chart_.lengthMs) / 1000.0;
-        a.renderLabel=fmtTime(std::max(0.0,songMs_)/1000.0)+" / "+fmtTime(std::max(songEndMs(),chart_.lengthMs)/1000.0);
+        const int dec = a.settings.timeDecimals;  // Time text precision (#104)
+        a.renderLabel = fmtTimeDec(std::max(0.0, songMs_) / 1000.0, dec) + " / " + fmtTimeDec(std::max(songEndMs(), chart_.lengthMs) / 1000.0, dec);
     }
     if (!req_.preview) handleInput();
     if (phase_ != Phase::Playing) return;
@@ -1177,7 +1181,7 @@ void PlayState::onResume() {
     if (phase_ == Phase::Playing && !cutscene_) pause();
 }
 
-void PlayState::popup(const std::string& text, Color c, const std::string& timing) {
+void PlayState::popup(const std::string& text, Color c, const std::string& timing, bool perfect, bool opponent) {
     App& a = app();
     const double now = a.now;
     int rating = -1;
@@ -1187,6 +1191,7 @@ void PlayState::popup(const std::string& text, Color c, const std::string& timin
         popupBudget_ = std::min(8.0, popupBudget_ + std::max(0.0, now - popupFrame_) * kPopupsPerSecond);
         popupFrame_ = now;
     }
+    const Count count = popupCount();
     // Combo stack method (with Combo stacking): BPM Based - hits less than
     // 30 ms apart update the last popup instead of stacking; No Limit - each
     // its own, as Psych's popUpScore, while the budget lasts (spam: more
@@ -1195,27 +1200,91 @@ void PlayState::popup(const std::string& text, Color c, const std::string& timin
     if (!popups_.empty() && (noLimit ? popupBudget_ < 1.0 : now - popups_.back().t0 < 0.03)) {
         Popup& p = popups_.back();
         if (p.text == "MISS" && text != "MISS") return;
+        if (opponent && !p.opponent) {  // the opponent's hit with yours: your rating stays, the count goes on
+            if (p.combo != count) {
+                p.combo = count;
+                p.shown = popupDigits(p.combo);
+            }
+            return;
+        }
+        p.opponent = opponent;
         p.text = text;
         p.timing = timing;
         p.c = c;
-        if (p.combo != session_.combo) {
-            p.combo = session_.combo;
+        if (p.combo != count) {
+            p.combo = count;
             p.shown = popupDigits(p.combo);
         }
-        p.rating = rating;
+        p.rating = opponent ? 0 : rating;  // the opponent's after the opponent's: still its count alone
+        p.perfect = perfect;
         return;
     }
     // Combo stacking off (Psych's option): the new one replaces the others.
     if (!a.settings.comboStacking) popups_.clear();
     while (popups_.size() >= (noLimit ? kMaxPopups : size_t(16))) popups_.pop_front();
-    Popup p{text, timing, c, now, session_.combo};  // the combo as it is, any size
-    p.rating = rating;
+    Popup p{text, timing, c, now, count};  // the combo as it is, any size
+    p.rating = opponent ? 0 : rating;  // the opponent's: its count alone (drawn without a rating)
+    p.perfect = perfect;
+    p.opponent = opponent;
     p.seed = uint32_t(GetRandomValue(1, 0x7FFFFFFF));
-    const double bpm = chart_.bpmAt(std::max(0.0, songMs_));
-    p.beat = float(60.0 / std::max(1.0, bpm));
+    // Options > Pop-up speed (#104): a beat, as Psych's, or the whole fall, or set times.
+    p.beat = popupBeat(a.settings.popupSpeed, chart_.bpmAt(std::max(0.0, songMs_)));
     p.shown = popupDigits(p.combo);
     popups_.push_back(std::move(p));
     if (noLimit) popupBudget_ -= 1.0;
+}
+
+// What the popups' number counts: the combo, or (Options > Combo <-> Notes,
+// H-Slice+JS's) the notes of both sides - your combo and the opponent's hits.
+Count PlayState::popupCount() const {
+    return app().settings.comboNotes ? session_.combo + session_.opponentHits : session_.combo;
+}
+
+// Options > Simple rating popups (#104): JS Engine's JudgeText - the hit's
+// words ("Sick!!") over the combo, in vcr.ttf at 20 with a black outline,
+// in the rating's colour, in the middle of the screen 60 pixels under
+// BOTPLAY's place (over it in downscroll; Options: rating position moves
+// it); 1.075 times its size, back in 0.1 s, a second shown and gone in 0.1 s
+// (Options > Pop-up speed: twice its beat). Misses show too.
+void PlayState::drawSimplePopup(const Popup& p, float alpha) const {
+    const App& a = app();
+    const Settings& s = a.settings;
+    const PsychUi& ui = psychUi();
+    if (!s.hitPopups) return;  // JS Engine: with rating popups on only
+    const float age = float((a.now - p.t0) * rate_);
+    const float hold = s.popupSpeed == kPopupBpm ? 1.0f : 2.0f * p.beat;
+    if (age > 0.1f + hold + 0.1f) return;
+    const float k = age < 0.1f ? 1.075f - 0.075f * age / 0.1f : age < 0.1f + hold ? 1.0f : std::max(0.0f, 1.0f - (age - 0.1f - hold) / 0.1f);
+    if (k <= 0.01f) return;
+    // JS Engine's hitStrings and colours (FlxColor YELLOW, CYAN, LIME, ORANGE, RED; misses 204, 66, 66).
+    static const char* kWords[4] = {"Sick!!", "Good!", "Bad.", "Shit."};
+    static const Color kColours[4] = {{0, 255, 255, 255}, {0, 255, 0, 255}, {255, 165, 0, 255}, {255, 0, 0, 255}};
+    const int r = std::min(p.rating, 3);
+    const bool miss = r < 0;
+    const std::string words = p.perfect ? std::string("Perfect!!!") : !miss ? std::string(kWords[r]) : p.text == "MISS" ? std::string("Miss..") : p.text;
+    const Color c = fade(p.perfect ? Color{255, 255, 0, 255} : !miss ? kColours[r] : Color{204, 66, 66, 255}, alpha);
+    const std::string count = fmtCount(p.combo);
+    const PsychHudLayout L = psychHudLayout();
+    const bool vcr = ui.active() && ui.font();
+    // BOTPLAY's place: the object's in Psych songs (scripts may move it); the
+    // game's own look writes its BOTPLAY at 150 (560 in downscroll), bigger.
+    float botY = L.botY;
+    if (const scene::Sprite* bo = hudObject("botplayTxt")) botY = bo->y;
+    if (!vcr) botY += (s.downscroll ? 560.0f : 150.0f) - L.botY;
+    const float x = gfx::W * 0.5f + s.comboOffset[0];
+    const float y = (s.downscroll ? botY - 60.0f : botY + (vcr ? 60.0f : 70.0f)) - s.comboOffset[1];
+    const float size = 20 * k;
+    const float lh = vcr ? ui.lineHeight(size) : size + 2;
+    auto line = [&](const std::string& t, float ly) {
+        if (!(vcr && ui.text(t, x, ly, size, c, 0, 1.5f))) gfx::text(FontId::Ui, t, x, ly, size, c, Align::Center, 1.5f);
+    };
+    // Scaled about its middle, as Flixel scales the text.
+    const float top = y + (20.0f + lh) * 0.5f * (1.0f - k);
+    if (!p.opponent) line(words, top);  // the opponent's hits (Combo <-> Notes): the count alone, as H-Slice+JS's
+    // The count on the line under it - more lines when it does not fit (none under the screen).
+    auto width = [&](const std::string& t) { return vcr ? ui.textWidth(t, size) : gfx::measure(FontId::Ui, t, size).x; };
+    const std::vector<std::string> lines = wrapHud(count, gfx::W - 40.0f, width);
+    for (size_t i = 0; i < lines.size() && top + lh * float(i + 1) < gfx::H; ++i) line(lines[i], top + lh * float(i + 1));
 }
 
 // The combo as a popup's digits show it: grouped as Options say, three digits at least.
@@ -1282,8 +1351,10 @@ void PlayState::handleNoteEvents() {
                 const RatingInfo& ri = ratingInfo(ev.rating);
                 // Psych: the score text zooms; BOTPLAY's too (#104, as JS Engine's bot hits do).
                 if (cfg_.botplay || !cfg_.practice || replaying_) scoreBopAt_ = now;
-                popup(ri.name, ratingColor(ev.rating),
-                      a.settings.showTimings && !cfg_.botplay ? TextFormat("%+.0f ms", ev.errMs) : "");
+                // Options > Perfect judgement (#104, JS Engine's): a Sick within its window says "Perfect!!!".
+                const bool perfect = a.settings.perfectJudge && ev.rating == kDivine && std::fabs(ev.errMs) <= a.settings.perfectWindow;
+                popup(ri.name, ratingColor(ev.rating), a.settings.showTimings && !cfg_.botplay ? TextFormat("%+.0f ms", ev.errMs) : "",
+                      perfect);
                 if (ev.rating == kDivine && a.settings.noteSplashes && now - lastSplash_[ev.lane] > 0.06) {
                     // Psych's splash (its picture, rules and colours), else God's Hand's burst.
                     if (!psychSplash(1, ev.lane, ev.noteType, confirmColor_[1][ev.lane])) splash(1, ev.lane);
@@ -1335,6 +1406,8 @@ void PlayState::handleNoteEvents() {
             case GameEvent::OpponentHit:
                 strumHit(0, ev.lane, ev.time, ev.flags);
                 vis_.opponentHit();
+                // Options > Combo <-> Notes (#104): the opponent's hits pop up too, counting both sides' notes.
+                if (a.settings.comboNotes && a.settings.comboPopups) popup("", WHITE, "", false, true);
                 if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
                 fileCharSing(0, ev);
                 if (psych_) psychNoteHit(ev, true);
@@ -1372,6 +1445,7 @@ void PlayState::onBeat(int64_t b) {
     stage_.onBeat(b);
     beatPulse_ = 1.0f;
     if (b >= 0) vis_.beat();
+    if (b >= 0 && songStartAt_ >= 0) timeBopAt_ = a.now;  // Options > Time text bounce (#104)
     if (!chart_.hasSections()) syncScriptBpm();
     if (psych_) {
         psychBeat(b);
@@ -2527,13 +2601,14 @@ void PlayState::initHudObjects() {
     if (scene::Sprite* o = hudObject("healthBarBG")) o->visible = !s.hideHud;
     if (scene::Sprite* o = hudObject("scoreTxt")) o->visible = !s.hideHud;
     if (scene::Sprite* o = hudObject("iconP1")) o->flipX = true;
+    // The time bar's types (#104: JS Engine's too): the No Bar ones keep the text alone.
     for (const char* n : {"timeBar", "timeTxt"})
         if (scene::Sprite* o = hudObject(n)) {
-            o->visible = s.timeBar != 3;
+            o->visible = std::string_view(n) == "timeTxt" ? s.timeBar != kTimeOff : timeBarHasBar(s.timeBar);
             o->alpha = 0;  // until the song starts
         }
-    if (scene::Sprite* o = hudObject("timeBarBG")) o->visible = s.timeBar != 3;
-    if (scene::Sprite* o = hudObject("timeTxt"); o && s.timeBar == 2)
+    if (scene::Sprite* o = hudObject("timeBarBG")) o->visible = timeBarHasBar(s.timeBar);
+    if (scene::Sprite* o = hudObject("timeTxt"); o && s.timeBar == kTimeSongName)
         o->text.text = timeEngineText_ = songNameShown_.empty() ? chart_.title : songNameShown_;
     if (scene::Sprite* o = hudObject("botplayTxt")) {
         o->visible = cfg_.botplay || replaying_;
@@ -3184,10 +3259,17 @@ void PlayState::updateHudObjects(double dt) {
             if (scene::Sprite* o = hudObject(n)) o->alpha = in;
         timeFadeDone_ = t >= 1.0f;
     }
-    if (scene::Sprite* tt = hudObject("timeTxt"); tt && s.timeBar != 2) {
+    if (scene::Sprite* tt = hudObject("timeTxt"); tt && s.timeBar != kTimeSongName && s.timeBar != kTimeOff) {
         const double cur = std::max(0.0, songMs_);
-        const double calc = s.timeBar == 1 ? cur : std::max(0.0, shownLengthMs() - cur);
-        tt->text.text = timeEngineText_ = fmtTime(std::floor(calc / 1000.0));
+        tt->text.text = timeEngineText_ =
+            timeBarText(s.timeBar, songNameShown_.empty() ? chart_.title : songNameShown_, cur / 1000.0, shownLengthMs() / 1000.0, s.timeDecimals);
+    }
+    // Time text bounce (#104): 1.1 on each beat, back to 1 in a fifth of a
+    // second (half a beat when they come faster).
+    if (scene::Sprite* tt = hudObject("timeTxt"); tt && (s.timeBounce || timeBopping_)) {
+        const float k = timeBounceScale(now);
+        tt->scaleX = tt->scaleY = k;
+        timeBopping_ = k != 1.0f;
     }
     // BOTPLAY: fading out and back in over a second, then a second fully
     // shown. Showcase JS (V1) (issue #85): its counts in BOTPLAY's place,
@@ -3605,59 +3687,111 @@ void PlayState::drawHud() {
     if (rate_ != 1.0 && !showcaseHides("healthBar") && !showcaseNotesAlone())
         gfx::text(FontId::Ui, TextFormat("%.2fx", rate_), bx + bw + 60, by - 4, 24, kGold, Align::Left, 1.5f);
 
-    // song progress (Options: time left, time elapsed, song name or off)
+    // song progress (Options > Time bar: Psych's types and JS Engine's of
+    // #104 - Modern Time, Song Name + Time, the No Bar ones)
     float tbAlpha = 1, ttAlpha = 1, tbgAlpha = 1;
-    const bool tbShown = hudShown("timeBar", &tbAlpha), ttShown = hudShown("timeTxt", &ttAlpha);
+    const bool tbShown = hudShown("timeBar", &tbAlpha) && (psych_ || timeBarHasBar(s.timeBar)), ttShown = hudShown("timeTxt", &ttAlpha);
     if (!hudShown("timeBarBG", &tbgAlpha)) tbgAlpha = 0;
     const scene::Sprite* tbo = hudObject("timeBar");
     const scene::Sprite* tto = hudObject("timeTxt");
-    if ((psych_ || s.timeBar != 3) && (tbShown || ttShown)) {
-        const float prog = float(clampv(songMs_ / std::max(1.0, shownLengthMs()), 0.0, 1.0));
-        // Psych counts the song's own time (a faster rate does not shorten it);
-        // the game's own look counts the real time left.
-        const double div = look ? 1.0 : rate_;
-        const double remain = std::max(0.0, (shownLengthMs() - songMs_) / 1000.0 / div);
-        const double elapsed = std::max(0.0, songMs_ / 1000.0 / div);
+    // Psych: hidden until the song starts, then fading in for 0.5 s
+    // (circOut); in Psych songs the objects carry that.
+    float timeIn = 1;
+    if (!psych_) {
+        const float t = songStartAt_ < 0 ? 0.0f : std::min(1.0f, float(now - songStartAt_) / 0.5f);
+        timeIn = std::sqrt(std::max(0.0f, 1.0f - (t - 1.0f) * (t - 1.0f)));
+    }
+    const float prog = float(clampv(songMs_ / std::max(1.0, shownLengthMs()), 0.0, 1.0));
+    // Psych counts the song's own time (a faster rate does not shorten it);
+    // the game's own look counts the real time.
+    const double div = look ? 1.0 : rate_;
+    const double elapsed = std::max(0.0, songMs_ / 1000.0 / div), lengthS = std::max(0.0, shownLengthMs() / 1000.0 / div);
+    const Vector2 tbMoved = hudMoved("timeBar"), ttMoved = hudMoved("timeTxt");
+    const bool custom = timeBarBack_.a || timeBarFill_.a;  // setTimeBarColors()
+    const bool psychTimeBar = !custom && look;
+    // Where the bar is (the song percentage goes beside it, even with no bar).
+    const Rectangle barFrame = psychTimeBar ? Rectangle{(gfx::W - L.timeBarSize.x) * 0.5f + tbMoved.x, L.timeBarY + tbMoved.y, L.timeBarSize.x, L.timeBarSize.y}
+                                        : Rectangle{440 + tbMoved.x, (s.downscroll ? gfx::H - 26.0f : 12.0f) + tbMoved.y, 400, 14};
+    if ((psych_ || s.timeBar != kTimeOff) && (tbShown || ttShown)) {
         const std::string name = songNameShown_.empty() ? chart_.title : songNameShown_;
-        const bool songName = s.timeBar == 2;
-        std::string timeText = songName ? name : fmtTime(s.timeBar == 1 ? elapsed : remain);
+        const bool songName = timeBarNamed(s.timeBar);
+        std::string timeText = timeBarText(s.timeBar, name, elapsed, lengthS, s.timeDecimals);
         if (tto && !tto->text.text.empty() && (look || tto->text.text != timeEngineText_)) timeText = tto->text.text;
-        const Vector2 tbMoved = hudMoved("timeBar"), ttMoved = hudMoved("timeTxt");
-        const bool custom = timeBarBack_.a || timeBarFill_.a;  // setTimeBarColors()
-        if (!custom && look) {
-            // Psych: hidden until the song starts, then fading in for 0.5 s
-            // (circOut); in Psych songs the objects carry that.
-            float in = 1;
-            if (!psych_) {
-                const float t = songStartAt_ < 0 ? 0.0f : std::min(1.0f, float(now - songStartAt_) / 0.5f);
-                in = std::sqrt(std::max(0.0f, 1.0f - (t - 1.0f) * (t - 1.0f)));
-            }
-            const Vector2 tbs = L.timeBarSize;
-            const Rectangle tframe{(gfx::W - tbs.x) * 0.5f + tbMoved.x, L.timeBarY + tbMoved.y, tbs.x, tbs.y};
+        const float bop = tto ? 1.0f : timeBounceScale(now);  // Psych songs: on the object (updateHudObjects)
+        if (psychTimeBar) {
+            const float in = timeIn;
+            const Rectangle tframe = barFrame;
             if (tbShown)
                 turned({tframe.x + tframe.width * 0.5f, tframe.y + tframe.height * 0.5f}, tbo ? tbo->angle : 0.0f, tbo ? tbo->scaleX : 1.0f,
                        tbo ? tbo->scaleY : 1.0f, [&] { ui.timeBar(tframe, prog, in * tbAlpha, in * tbAlpha * tbgAlpha); });
             const float tx = 42 + gfx::W / 2 - 248 + 200 + ttMoved.x, ty = (songName ? L.timeTxtY + 3 : L.timeTxtY) + ttMoved.y;
             if (ttShown)
-                turned({tx, ty + 16}, tto ? tto->angle : 0.0f, tto ? tto->scaleX : 1.0f, tto ? tto->scaleY : 1.0f, [&] {
+                turned({tx, ty + 16}, tto ? tto->angle : 0.0f, tto ? tto->scaleX : bop, tto ? tto->scaleY : bop, [&] {
                     if (!(psychText && ui.text(timeText, tx, ty, songName ? 24.0f : 32.0f, fade(WHITE, in * ttAlpha), 0, 2.0f)))
                         gfx::text(FontId::Ui, timeText, tx, ty, 28, fade(WHITE, in * ttAlpha), Align::Center, 2.0f);
                 });
         } else {
-            const float ty = (s.downscroll ? gfx::H - 26.0f : 12.0f) + tbMoved.y;
+            const float ty = barFrame.y;
             if (tbShown) {
-                DrawRectangleRounded({440 + tbMoved.x, ty, 400, 14}, 0.8f, 8, fade(timeBarBack_.a ? timeBarBack_ : Color{8, 4, 14, 200}, tbAlpha));
-                DrawRectangleRounded({442 + tbMoved.x, ty + 2, 396 * prog, 10}, 0.8f, 8,
+                DrawRectangleRounded({barFrame.x, ty, 400, 14}, 0.8f, 8, fade(timeBarBack_.a ? timeBarBack_ : Color{8, 4, 14, 200}, tbAlpha));
+                DrawRectangleRounded({barFrame.x + 2, ty + 2, 396 * prog, 10}, 0.8f, 8,
                                      fade(timeBarFill_.a ? timeBarFill_ : gfx::mix(leftColor_, WHITE, 0.3f), tbAlpha));
             }
             std::string label = name + "  -  " + req_.diff;
-            if (s.timeBar != 2) label += "  -  " + fmtTime(s.timeBar == 1 ? elapsed : remain);
+            // The time as the type has it (Song Name + Time: the name is there already).
+            if (s.timeBar != kTimeSongName)
+                label += "  -  " + timeBarText(s.timeBar == kTimeNameAndTime ? kTimeModern : s.timeBar, name, elapsed, lengthS, s.timeDecimals);
             if (tto && !tto->text.text.empty() && tto->text.text != timeEngineText_) label = tto->text.text;
             if (ttShown)
-                gfx::text(FontId::Ui, label, gfx::W / 2 + ttMoved.x, (s.downscroll ? gfx::H - 52.0f : 26.0f) + ttMoved.y, 20,
+                gfx::text(FontId::Ui, label, gfx::W / 2 + ttMoved.x, (s.downscroll ? gfx::H - 52.0f : 26.0f) + ttMoved.y, 20 * bop,
                           fade(WHITE, 0.85f * ttAlpha), Align::Center, 1.5f);
         }
     }
+    drawSongPercent(barFrame, prog, timeIn);
+}
+
+// Options > Song percentage (#104): how far the song is, left or right of
+// the time bar, in the middle under its time (over it in downscroll), or
+// where Options put it - beside where the bar would be when it is off.
+void PlayState::drawSongPercent(Rectangle bar, float frac, float alpha) const {
+    const Settings& s = app().settings;
+    if (s.songPercent <= kPercentOff || s.songPercent >= kPercentPlaceCount || cutscene_ || showcaseHides("timeBar") || showcaseNotesAlone()) return;
+    const PsychUi& ui = psychUi();
+    const bool vcr = ui.active() && ui.font();
+    const std::string text = songPercentText(frac, s.songPercentDecimals);
+    constexpr float kSize = 20;
+    const float lh = vcr ? ui.lineHeight(kSize) : 18.0f;
+    const float w = vcr ? ui.textWidth(text, kSize) : gfx::measure(FontId::Ui, text, 18).x;
+    float x = bar.x + bar.width * 0.5f, y = bar.y + bar.height * 0.5f - lh * 0.5f;
+    int align = 0;
+    switch (s.songPercent) {
+        case kPercentLeft: x = bar.x - 12; align = 1; break;
+        case kPercentRight: x = bar.x + bar.width + 12; align = -1; break;
+        case kPercentMiddle: {
+            const float textLh = vcr ? ui.lineHeight(32) : 22.0f;
+            const float textTop = psychHudLayout().timeTxtY;
+            y = s.downscroll ? textTop - lh - 2 : textTop + textLh + 2;
+            break;
+        }
+        case kPercentCustom: x = s.songPercentX; y = s.songPercentY - lh * 0.5f; break;
+        default: break;
+    }
+    const Color c = fade(WHITE, std::clamp(alpha, 0.0f, 1.0f));
+    if (vcr && ui.text(text, x, y, kSize, c, align, 2.0f)) return;
+    const float left = align < 0 ? x : align > 0 ? x - w : x - w * 0.5f;
+    gfx::text(FontId::Ui, text, left, y, 18, c, Align::Left, 1.5f);
+}
+
+// The time text's bounce (Options > Time text bounce, #104): 1.1 on each
+// beat, back to 1 in a fifth of a second - in half a beat when they come
+// faster.
+float PlayState::timeBounceScale(double now) const {
+    if (!app().settings.timeBounce || timeBopAt_ < 0) return 1.0f;
+    const double bpm = std::max(1.0, chart_.bpmAt(std::max(0.0, songMs_)));
+    const double len = std::min(0.2, 30.0 / bpm / std::max(0.05, rate_));
+    const double t = now - timeBopAt_;
+    if (t < 0 || t >= len) return 1.0f;
+    return 1.1f - 0.1f * float(t / len);
 }
 
 // Rating popups and the countdown: under the notes, as Psych adds its
@@ -3668,13 +3802,20 @@ void PlayState::drawUnderNotes() {
     const double now = a.now;
     const PsychUi& ui = psychUi();
     float comboAlpha = 1;
-    if (!popups_.empty() && s.hitPopups && !s.hideHud && hudShown("comboGroup", &comboAlpha)) {  // Options: hit popups
-        if (ui.active() && ui.ratingSize(0).x > 0) {
+    // Options: Show rating pop-up and Show combo number pop-up (#104: apart, as H-Slice+JS's).
+    if (!popups_.empty() && (s.hitPopups || s.comboPopups) && !s.hideHud && hudShown("comboGroup", &comboAlpha)) {
+        if (s.simplePopups) {
+            // Simple rating popups (#104, JS Engine's): the newest of yours, as text (the opponent's
+            // hits, with Combo <-> Notes, count on in it).
+            while (popups_.size() > 1) popups_.pop_front();
+            drawSimplePopup(popups_.back(), comboAlpha);
+        } else if (ui.active() && ui.ratingSize(0).x > 0) {
             // Psych's popUpScore: the rating at FlxG.width * 0.35 - 40, 60 pixels
             // over the middle, at 70%; the combo digits (three at least) at 50%,
             // 43 pixels apart, 80 pixels under the middle. Each falls with its own
             // random speed and fades out in 0.2 s: the rating a beat later, the
-            // digits two beats later. Misses show nothing.
+            // digits two beats later (Options > Pop-up speed: other times). Misses
+            // show nothing.
             // Gone ones first (they go in about the order they came).
             while (!popups_.empty() && float((now - popups_.front().t0) * rate_) > 2.0f * popups_.front().beat + 0.25f) popups_.pop_front();
             const size_t timingsFrom = popups_.size() > 16 ? popups_.size() - 16 : 0;  // timings: the newest 16 (the rest are under them)
@@ -3692,7 +3833,9 @@ void PlayState::drawUnderNotes() {
                     return float(r & 0xFFFFFF) / float(0x1000000);
                 };
                 auto irange = [&](int lo, int hi) { return float(lo + int(rnd() * float(hi - lo + 1))); };
-                const Vector2 rs = ui.ratingSize(std::min(p.rating, 3));
+                // Perfect (#104): the copy's or the mod's perfect.png, else the words in sick.png's place.
+                const int pic = p.perfect && ui.ratingSize(4).x > 0 ? 4 : std::min(p.rating, 3);
+                const Vector2 rs = ui.ratingSize(pic);
                 if (rs.x <= 0) continue;
                 const float rk = std::floor(rs.x * 0.7f) / rs.x;
                 const float rvx = -irange(0, 10), rvy = -irange(140, 175);
@@ -3701,7 +3844,15 @@ void PlayState::drawUnderNotes() {
                 const float rx = gfx::W * 0.35f - 40.0f + off[0] + rvx * tau;
                 const float ry = (gfx::H - rs.y) * 0.5f - 60.0f - off[1] + rvy * tau + 0.5f * 550.0f * tau * tau;
                 const float ra = tau < p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - p.beat) / 0.2f);
-                if (ra > 0.002f) ui.ratingAt(std::min(p.rating, 3), rx, ry, rk, ra * comboAlpha);
+                if (ra > 0.002f && s.hitPopups && !p.opponent) {
+                    if (p.perfect && pic != 4) {
+                        const float cx = rx + rs.x * rk * 0.5f, cy = ry + rs.y * rk * 0.5f - 24.0f;
+                        if (!ui.text("Perfect!!!", cx, cy, 48, fade(kPerfectColor, ra * comboAlpha), 0, 3.0f))
+                            gfx::text(FontId::Title, "PERFECT!!!", cx, cy, 44, fade(kPerfectColor, ra * comboAlpha), Align::Center, 2.5f);
+                    } else {
+                        ui.ratingAt(pic, rx, ry, rk, ra * comboAlpha);
+                    }
+                }
                 const float da = tau < 2.0f * p.beat ? 1.0f : std::max(0.0f, 1.0f - (tau - 2.0f * p.beat) / 0.2f);
                 // A combo too long for the screen (count charts reach thousands
                 // of digits) goes on to more lines at the same size, from where
@@ -3710,7 +3861,9 @@ void PlayState::drawUnderNotes() {
                 // shortened counts ("1.56 quadrillion") in the HUD's font.
                 const float room = std::max(129.0f, gfx::W - 20.0f - (gfx::W * 0.35f - 90.0f + off[2]));
                 const std::string& shown = p.shown;
-                if (shown.find_first_not_of("0123456789,") != std::string::npos) {
+                if (!s.comboPopups) {
+                    // Options: no combo number popup.
+                } else if (shown.find_first_not_of("0123456789,") != std::string::npos) {
                     if (da > 0.002f)
                         ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
                                 40, fade(WHITE, da * comboAlpha), -1, 2.0f);
@@ -3753,18 +3906,24 @@ void PlayState::drawUnderNotes() {
             const float py = (s.downscroll ? 400.0f : 300.0f) - s.comboOffset[1];
             const Popup& p = popups_.back();
             const float age = float(now - p.t0);
-            if (age <= 0.7f) {
+            // 0.7 s, fading after 0.4; Options > Pop-up speed (#104): as long as its beats say.
+            const float life = s.popupSpeed == kPopupBpm ? 0.7f : std::max(0.3f, 1.4f * p.beat);
+            if (age <= life) {
                 const float pop = 1.0f + 0.25f * std::exp(-age * 20.0f);
-                const float al = (age < 0.4f ? 1.0f : 1.0f - (age - 0.4f) / 0.3f) * comboAlpha;
+                const float solid = life * (4.0f / 7.0f);
+                const float al = (age < solid ? 1.0f : 1.0f - (age - solid) / (life - solid)) * comboAlpha;
                 const float y = py - age * 26.0f;
-                gfx::text(FontId::Title, p.text, px, y, 46 * pop, fade(p.c, al), Align::Center, 2.5f);
-                if (p.combo >= Count(3) && p.text != "MISS") {
+                if ((s.hitPopups || p.text == "MISS" || p.text == "CURSED") && !p.opponent)
+                    gfx::text(FontId::Title, p.perfect ? std::string("PERFECT!!!") : p.text, px, y, 46 * pop, fade(p.perfect ? kPerfectColor : p.c, al),
+                              Align::Center, 2.5f);
+                if (s.comboPopups && p.combo >= Count(3) && p.text != "MISS") {
                     // The same size however long: more lines when it does not fit.
                     const float size = 34 * pop;
+                    const float cx = px - s.comboOffset[0] + s.comboOffset[2], cy = y + 52 + s.comboOffset[1] - s.comboOffset[3];
                     const std::vector<std::string> lines = wrapHud("x" + fmtCount(p.combo), gfx::W - 40.0f,
                                                                    [&](const std::string& t) { return gfx::measure(FontId::Ui, t, size).x; });
-                    for (size_t i = 0; i < lines.size() && y + 52 + (size + 2) * float(i) < gfx::H; ++i)  // none under the screen
-                        gfx::text(FontId::Ui, lines[i], px, y + 52 + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
+                    for (size_t i = 0; i < lines.size() && cy + (size + 2) * float(i) < gfx::H; ++i)  // none under the screen
+                        gfx::text(FontId::Ui, lines[i], cx, cy + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
                 }
                 if (!p.timing.empty()) gfx::text(FontId::Ui, p.timing, px, y - 26, 22, fade(kIvory, al * 0.9f), Align::Center, 1.5f);
             }

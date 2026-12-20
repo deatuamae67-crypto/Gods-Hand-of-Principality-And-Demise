@@ -24,6 +24,8 @@ Every option of the Options menu, section by section (the text the game shows fo
 | Calibrate offset... | Tap along to a metronome to measure your offset. | - |
 | Audio latency | The sound card's buffer: smaller is heard sooner (hit sounds, the song). Raise it if the sound crackles. Applied the next time the game starts. | Lowest (6 ms), Low (15 ms), Normal (30 ms), Safe (60 ms) |
 | Show timing (ms) | Shows how early or late each hit was. | on / off |
+| Perfect judgement | JS Engine's (issue #104): a Sick hit within the Perfect window pops up "Perfect!!!" (gold; in the simple popups too, yellow) - a mod's or the Psych copy's `perfect.png` (`images/ratings/default/` or `images/`) when it has one. It scores and counts as a Sick. | on / off (default) |
+| Perfect window | How close to the note a Sick is a Perfect. | 1 to 45 ms (15, as JS Engine's) |
 | Opponent notes | OFF hides the opponent's receptors and notes, as Psych's Opponent Notes. | on / off |
 | Opponent strums | Light up the opponent's receptors when they sing. | on / off |
 | Player strums | Light up your receptors when you hit a note, as JS Engine's Light Player Strums (issue #93). Off: they only press down while a key is held. | on (default) / off |
@@ -64,6 +66,14 @@ Play both sides, Jack amount and Notes per hit change the chart, so they keep th
 | Right lane | ENTER to rebind, LEFT/RIGHT to pick a slot, BACKSPACE to clear. | two keys |
 | Reset controls | Restore D F J K and the arrow keys. | - |
 | Key bindings (1 to 18 keys)... | The key of every lane for charts of 1 to 18 keys, as their arrows show in a song. Works with a Bluetooth keyboard on Android too. | - |
+
+## Adjust Delay and Combo
+
+A tab of its own, as Psych's (issue #104; in Psych's look the category opens the screen at once). Before 2.9.0 the four Rating/Combo position rows of Interface.
+
+| Option | What it does | Values |
+|---|---|---|
+| Adjust Delay and Combo... | Psych's NoteOffsetState: the rating and the combo's digits where songs pop them up (Psych's pictures with the Psych Engine interface, else the game's own), over a metronome. Drag either with the mouse or a finger, or move the rating with the arrows and the digits with W A S D (SHIFT: 10 pixels a step); **TAB** sets the **audio offset** instead (LEFT/RIGHT 1 ms, SHIFT 10 ms, -300 to 300), **R** puts back what is being set, ESC, ENTER or BACKSPACE keep it and go back. Simple rating popups move with the rating's place. | - |
 
 ## Graphics
 
@@ -112,8 +122,17 @@ Play both sides, Jack amount and Notes per hit change the chart, so they keep th
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF (the default from 2.8.0): Pulseforge Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music. | on / off |
 | Download PulseForge music | In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of a PulseForge copy (its `assets/menu` folder; a PulseForge folder beside the game is found by itself, and on phones the tracks copied to `pulseforge/` in the game's files). With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB): the list from GitHub (or PulseForge's ten tracks when GitHub's hourly limit is reached), each track checked against the size and SHA-256 PulseForge's repository gives for it, and the first one plays as soon as it is in. OFF: Pulseforge Rewrite's own music plays instead. | on / off (on) |
-| Hit popups | Rating pictures and combo numbers that pop up on each hit. | on / off |
-| Time bar | The bar at the top of the screen, as in Psych. | Time left, Time elapsed, Song name, Off |
+| Show rating pop-up | The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's (issue #104; before 2.9.0 "Hit popups", the combo's too). | on / off |
+| Show combo number pop-up | The combo's digits that pop up on each hit, as H-Slice+JS's (issue #104): on or off apart from the rating. | on / off |
+| Simple rating popups | JS Engine's (issue #104): the rating's name and the combo as text in the rating's colour - "Sick!!" (cyan) over "21", Good! green, Bad. orange, Shit. red, Perfect!!! yellow, Miss.. red - 60 pixels under BOTPLAY (over it in downscroll; the rating's place in Adjust Delay and Combo moves them), the newest alone, in place of the pictures. | on / off (default) |
+| Pop-up speed | How long the rating and combo popups stay (issue #104): **BPM-Based** as Psych's (the rating a beat, the digits two), **Full Animation** their whole fall off the screen, or **Slow**, **Medium** and **Fast** (the rating 1, 0.5 and 0.25 seconds, the digits twice that). | BPM-Based, Full Animation, Slow, Medium, Fast |
+| Combo <-> Notes | H-Slice+JS's (issue #104): the popups count the notes both sides have hit instead of your combo, and the opponent's hits pop up too. | on / off (default) |
+| Time bar | The bar at the top of the screen, as in Psych, and JS Engine's types (issue #104): **Modern Time** ("0:12 / 1:07"), **Song Name + Time** ("Song (0:12 / 1:07)"), and **Time left**, **Time elapsed** and **Modern Time** with **no bar** (the time alone). Scripts read the type's name as JS Engine's `ClientPrefs.timeBarType`. | Time left, Time elapsed, Song name, Modern Time, Song Name + Time, Time left (no bar), Time elapsed (no bar), Modern Time (no bar), Off |
+| Time text precision | Decimals of the seconds in the time bar's time - every type - and in the render time, while recording and on the results screen (issue #104): cut as the seconds are, never rounded up. | 0:12, 0:12.3, 0:12.34, 0:12.345 |
+| Time text bounce | The time bar's time grows on each beat of the song and goes back in a fifth of a second (half a beat when the beats come faster), as the score does on hits (issue #104). | on / off (default) |
+| Song percentage | How far the song is, in percent (issue #104): **Left** or **Right** of the time bar, in the **Middle** under its time (over it in downscroll), or **Custom**, where Percentage X and Y put it; beside where the bar would be when it is off. Not with the showcase presets that hide the time bar. | Off, Left, Middle, Right, Custom |
+| Percentage decimals | The song percentage's decimals, cut as the time's are. | 42%, 42.5%, 42.57%, 42.571% |
+| Percentage X / Y | Custom: the middle of the song percentage, in the 1280x720 screen. | 0 to 1280 / 0 to 720 |
 | Health bar opacity | The health bar and the icons. | 0 to 1 |
 | Icon bounce | How the health icons bounce on each beat, as JS Engine's Icon Bounce: **New Psych** is Psych's own (1.2 times, easing back); **Old Psych** grows them 30 pixels a beat and shrinks them fast; **Swing** squashes one and stretches the other, turning them, every other beat the other way; **VS Steve** grows them, turning them every other beat; **Dave and Bambi** squashes them by your health; **Strident Crisis** squashes and turns them; **Plank Engine** squashes them, springing back, and turns them every 4 beats; **None** keeps them still. | Swing, Dave and Bambi, Old Psych, New Psych, VS Steve, Plank Engine, Strident Crisis, None |
 | Hide HUD | Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD. | on / off |
@@ -149,10 +168,6 @@ Play both sides, Jack amount and Notes per hit change the chart, so they keep th
 | Enable note colors | JS Engine's Enable Note Colors: OFF, notes keep the note skin's own colours - Psych's, not those of Note colors... (which keeps them for later) - and no Note color preset applies. | on / off |
 | Note color preset | How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on since the last tempo change, in JS Engine's colours (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, 96th salmon, 128th lilac, 192nd mint... down to 6144ths). Grayscale: grey. Rainbow: a hue turning with the song, as JS Engine colours it: every note at one time in one colour, and each step of a hold in the colour of its own time (Rainbow shift speed). Psych note skins with fixed colours (not in noteSkins/) keep them. | Normal, Char-Based, Quant-Based, Grayscale, Rainbow |
 | Rainbow shift speed | With the Rainbow preset: the seconds the colours take to go once round, as JS Engine's Rainbow Note Shift Speed. 0: once a beat. SHIFT: steps of a second. | 0 to 100 s (5 s by default, as JS Engine) |
-| Rating position X | Where the ratings pop up (Psych's Adjust Combo). | -600 to 600 |
-| Rating position Y | - | -400 to 400 |
-| Combo position X | Where the combo digits pop up. | -600 to 600 |
-| Combo position Y | - | -400 to 400 |
 | Pause screen song | The pause menu's music with the Psych Engine interface. | None, Breakfast, Tea Time |
 
 ## Render Mode Videos

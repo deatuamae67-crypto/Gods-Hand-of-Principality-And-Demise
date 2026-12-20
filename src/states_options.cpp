@@ -118,6 +118,10 @@ public:
              "if the sound crackles. Applied the next time the game starts.", nullptr, nullptr, 0, 0, 0, &s.audioLatency,
              {0, 1, 2, 3}, {"Lowest (6 ms)", "Low (15 ms)", "Normal (30 ms)", "Safe (60 ms)"}},
             {Row::Bool, "Show timing (ms)", "Shows how early or late each hit was.", &s.showTimings},
+            {Row::Bool, "Perfect judgement", "JS Engine's: a Sick hit within the Perfect window says \"Perfect!!!\" (in the simple "
+             "popups too; a mod's or the Psych copy's perfect.png when there is one). It scores as a Sick.", &s.perfectJudge},
+            {Row::Number, "  Perfect window", "How close to the note a Sick is a Perfect (JS Engine: 15 ms).", nullptr, &s.perfectWindow,
+             1, 45, 1},
             {Row::Bool, "Opponent notes", "OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.", &s.opponentNotes},
             {Row::Bool, "Opponent strums", "Light up the opponent's receptors when they sing.", &s.opponentStrums},
             {Row::Bool, "Player strums", "Light up your receptors when you hit a note, as JS Engine's Light Player Strums.",
@@ -148,6 +152,9 @@ public:
             {Row::Action, "Reset controls", "Restore D F J K and the arrow keys."},
             {Row::Action, "Key bindings (1 to 18 keys)...", "The key of every lane for charts of 1 to 18 keys, as their arrows show "
              "in a song. Works with a Bluetooth keyboard on Android too."},
+            {Row::Header, "ADJUST DELAY AND COMBO", ""},
+            {Row::Action, "Adjust Delay and Combo...", "Psych's: drag the rating and the combo's digits where songs pop them up (or move "
+             "them with the arrows and W A S D), and set the audio offset against a metronome (TAB)."},
             {Row::Header, "GRAPHICS", ""},
             {Row::Bool, "Fullscreen", "Borderless fullscreen (F11 works anywhere).", &s.fullscreen},
             {Row::Bool, "VSync", "Waits for the screen's refresh. OFF: the frame limit below decides (most precise input).", &s.vsync},
@@ -236,9 +243,32 @@ public:
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
              "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
              &s.pulseForgeDownload},
-            {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
-            {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
-             {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
+            {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
+            {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
+            {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
+             "(\"Sick!!\" over \"21\") in place of the pictures, the newest alone.", &s.simplePopups},
+            {Row::Choice, "  Pop-up speed", "How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, "
+             "the digits two); Full Animation, their whole fall off the screen; or Slow, Medium and Fast (1, 0.5 and 0.25 seconds).",
+             nullptr, nullptr, 0, 0, 0, &s.popupSpeed, {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Bool, "  Combo <-> Notes", "H-Slice+JS's: the popups count the notes both sides have hit instead of the combo, and "
+             "the opponent's hits pop up too.", &s.comboNotes},
+            {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych, and JS Engine's: Modern Time (\"0:12 / 1:07\"), "
+             "Song Name + Time (\"Song (0:12 / 1:07)\") and the No Bar ones, the time without the bar.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
+             {0, 1, 2, 4, 5, 6, 7, 8, 3},
+             {"Time left", "Time elapsed", "Song name", "Modern Time", "Song Name + Time", "Time left (no bar)", "Time elapsed (no bar)",
+              "Modern Time (no bar)", "Off"}},
+            {Row::Choice, "  Time text precision", "Decimals of the seconds in the time bar's time and in the render time (while "
+             "recording and on the results screen).", nullptr, nullptr, 0, 0, 0, &s.timeDecimals, {0, 1, 2, 3},
+             {"0:12", "0:12.3", "0:12.34", "0:12.345"}},
+            {Row::Bool, "  Time text bounce", "The time bar's time bounces on each beat of the song.", &s.timeBounce},
+            {Row::Choice, "Song percentage", "How far the song is, in percent: left or right of the time bar, in the middle under its "
+             "time (over it in downscroll), or where Percentage X and Y put it.", nullptr, nullptr, 0, 0, 0, &s.songPercent, {0, 1, 2, 3, 4},
+             {"Off", "Left", "Middle", "Right", "Custom"}},
+            {Row::Choice, "  Percentage decimals", "", nullptr, nullptr, 0, 0, 0, &s.songPercentDecimals, {0, 1, 2, 3},
+             {"42%", "42.5%", "42.57%", "42.571%"}},
+            {Row::Number, "  Percentage X", "Custom: the middle of the percentage, from the left of the screen (1280 wide).", nullptr,
+             &s.songPercentX, 0, 1280, 10},
+            {Row::Number, "  Percentage Y", "Custom: from the top of the screen (720 high).", nullptr, &s.songPercentY, 0, 720, 10},
             {Row::Number, "Health bar opacity", "The health bar and the icons.", nullptr, &s.healthBarAlpha, 0, 1, 0.1f},
             {Row::Choice, "Icon bounce", "How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is "
              "Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine "
@@ -348,10 +378,6 @@ public:
             {Row::Number, "  Rainbow shift speed", "With the Rainbow preset: the seconds the colours take to go once round "
              "(JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.", nullptr,
              &s.rainbowTime, 0, 100, 0.1f},
-            {Row::Number, "Rating position X", "Where the ratings pop up (Psych's Adjust Combo).", nullptr, &s.comboOffset[0], -600, 600, 1},
-            {Row::Number, "Rating position Y", "", nullptr, &s.comboOffset[1], -400, 400, 1},
-            {Row::Number, "Combo position X", "Where the combo digits pop up.", nullptr, &s.comboOffset[2], -600, 600, 1},
-            {Row::Number, "Combo position Y", "", nullptr, &s.comboOffset[3], -400, 400, 1},
             {Row::Choice, "Pause screen song", "The pause menu's music with the Psych Engine interface.", nullptr, nullptr, 0, 0, 0,
              &s.pauseMusic, {0, 1, 2}, {"None", "Breakfast", "Tea Time"}},
             {Row::Header, "RENDER MODE VIDEOS", ""},
@@ -393,15 +419,18 @@ public:
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
             else if (r.label == "Audio offset" || r.label == "Rating offset")
                 r.fmt = [](float v) { return std::string(TextFormat("%+d ms", int(std::lround(v)))); };
-            else if (r.label.find("hit window") != std::string::npos)
+            else if (r.label.find("hit window") != std::string::npos || r.label == "  Perfect window")
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "Safe frames") r.fmt = [](float v) { return std::string(TextFormat("%.1f", v)); };
+            else if (r.label == "  Percentage X" || r.label == "  Percentage Y")
+                r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
             else if (r.label == "  Rainbow shift speed")
                 r.fmt = [](float v) { return v <= 0.001f ? std::string(i18n::tr("A beat")) : std::string(TextFormat("%.1f s", v)); };
             else if (r.label.find("position") != std::string::npos)
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
+            if (r.label == "Adjust Delay and Combo...") r.action = [] { app().change(makeAdjustCombo()); };
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Characters...") {
@@ -457,7 +486,11 @@ public:
         const std::vector<int> h = headers();
         for (int k = 0; k < int(h.size()); ++k)
             if (h[size_t(k)] < sel_) catSel_ = k;
-        if (gOptionsSubScreen && !h.empty()) cat_ = h[size_t(catSel_)];
+        if (gOptionsSubScreen && !h.empty()) {
+            const int c = h[size_t(catSel_)];
+            // A category of one screen (Adjust Delay and Combo): back to the categories, as Psych's.
+            if (!(categoryEnd(c) == c + 2 && rows_[size_t(c + 1)].kind == Row::Action)) cat_ = c;
+        }
         gOptionsSubScreen = false;
         rowAnim_ = float(sel_);
         changedAt_.assign(rows_.size(), -10.0);
@@ -507,7 +540,15 @@ public:
                 if (in.up()) { catSel_ = (catSel_ + n - 1) % n; sfxPlay(Sfx::Scroll); }
                 if (in.down()) { catSel_ = (catSel_ + 1) % n; sfxPlay(Sfx::Scroll); }
                 if (in.accept() && n > 0) {
-                    cat_ = h[size_t(catSel_)];
+                    const int c = h[size_t(catSel_)];
+                    // A category of one screen (Adjust Delay and Combo, as Psych's): that screen at once.
+                    if (categoryEnd(c) == c + 2 && rows_[size_t(c + 1)].kind == Row::Action && rows_[size_t(c + 1)].action) {
+                        gLastOptionsRow = rows_[size_t(c + 1)].label;
+                        sfxPlay(Sfx::Confirm);
+                        rows_[size_t(c + 1)].action();
+                        return;
+                    }
+                    cat_ = c;
                     sel_ = cat_ + 1;
                     rowAnim_ = float(sel_);
                     gLastOptionsRow = rows_[size_t(sel_)].label;
@@ -624,6 +665,7 @@ private:
         if (header.rfind("CONTROLS", 0) == 0) return "Controls";
         if (header == "INTERFACE") return "Visuals and UI";
         if (header == "RENDER MODE VIDEOS") return "Render Mode";
+        if (header == "ADJUST DELAY AND COMBO") return "Adjust Delay and Combo";
         std::string s = header;
         for (size_t i = 1; i < s.size(); ++i) s[i] = char(std::tolower((unsigned char)s[i]));
         return s;
@@ -1685,6 +1727,186 @@ std::unique_ptr<State> makeNoteColors() { return std::make_unique<NoteColorsStat
 std::unique_ptr<State> makeKeyBindings() { return std::make_unique<KeyBindState>(); }
 
 std::unique_ptr<State> makeOptions() { return std::make_unique<OptionsState>(); }
+// Options > Adjust Delay and Combo (issue #104, Psych's NoteOffsetState):
+// the rating and the combo's digits where songs pop them up, dragged with
+// the mouse or a finger, or moved with the arrows (the rating) and W A S D
+// (the digits), SHIFT for ten pixels at a time; TAB turns to the delay, the
+// audio offset set with the arrows against a metronome and a falling note
+// that shows where the beat is with it. R resets what is shown; ESC or
+// ENTER keeps the changes.
+class AdjustComboState : public State {
+public:
+    bool wantsMenuMusic() const override { return false; }
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.pad = false;
+        if (delay_) t.keys = {{"-", KEY_LEFT}, {"+", KEY_RIGHT}, {"COMBO", KEY_TAB}, {"RESET", KEY_R}, {"BACK", KEY_ESCAPE}};
+        else t.keys = {{"DELAY", KEY_TAB}, {"RESET", KEY_R}, {"BACK", KEY_ESCAPE}};
+        return t;
+    }
+    void enter() override {
+        App& a = app();
+        a.stopMenuMusic();
+        // The calibration's metronome: 16 beats at 120 BPM, accent on every bar.
+        synth::Stereo st(size_t(8.0 * synth::SR));
+        for (int b = 0; b < 16; ++b) {
+            synth::bell(st, nullptr, b * 0.5, b % 4 == 0 ? 88 : 81, 0.9f, 0);
+            synth::kick(st, b * 0.5, 0.5f, 0.6f);
+        }
+        auto pcm = std::make_shared<Pcm>();
+        pcm->channels = 2;
+        pcm->data = synth::toPcm16(st, 0.8f);
+        a.mixer.setTracks(pcm, nullptr, nullptr);
+        a.mixer.setRate(1.0);
+        a.mixer.setLoop(true, 0, 8.0);
+        a.mixer.play(0);
+    }
+    void update(double) override {
+        App& a = app();
+        Input& in = a.input;
+        Settings& s = a.settings;
+        clock_ = a.mixer.time(a.now) * 1000.0;
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        const float step = shift ? 10.0f : 1.0f;
+        if (in.pressed(KEY_ESCAPE) || in.pressed(KEY_BACKSPACE) || in.pressed(KEY_ENTER)) {
+            a.saveSettings();
+            sfxPlay(in.pressed(KEY_ENTER) ? Sfx::Confirm : Sfx::Cancel);
+            gOptionsSubScreen = true;
+            a.change(makeOptions());
+            return;
+        }
+        if (in.pressed(KEY_TAB)) {
+            delay_ = !delay_;
+            dragging_ = -1;
+            sfxPlay(Sfx::Scroll);
+        }
+        if (delay_) {
+            if (in.pressed(KEY_R)) s.offsetMs = 0;
+            const int dir = in.left() ? -1 : in.right() ? 1 : 0;
+            if (dir) s.offsetMs = std::clamp(s.offsetMs + float(dir) * step, -300.0f, 300.0f);
+            return;
+        }
+        float* off = s.comboOffset;
+        if (in.pressed(KEY_R)) off[0] = off[1] = off[2] = off[3] = 0;
+        auto nudge = [&](int k, float d, float lim) { off[k] = std::clamp(off[k] + d, -lim, lim); };
+        if (in.left()) nudge(0, -step, 600);
+        if (in.right()) nudge(0, step, 600);
+        if (in.up()) nudge(1, step, 400);
+        if (in.down()) nudge(1, -step, 400);
+        if (in.pressed(KEY_A)) nudge(2, -step, 600);
+        if (in.pressed(KEY_D)) nudge(2, step, 600);
+        if (in.pressed(KEY_W)) nudge(3, step, 400);
+        if (in.pressed(KEY_S)) nudge(3, -step, 400);
+        // The mouse or a finger: grab one and move it.
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            dragging_ = CheckCollisionPointRec(m, ratingBox()) ? 0 : CheckCollisionPointRec(m, comboBox()) ? 1 : -1;
+            grab_ = m;
+        }
+        if (dragging_ >= 0 && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            const int k = dragging_ * 2;
+            nudge(k, m.x - grab_.x, 600);
+            nudge(k + 1, grab_.y - m.y, 400);  // y goes up
+            grab_ = m;
+        }
+        if (in.mouseReleased(MOUSE_BUTTON_LEFT)) dragging_ = -1;
+    }
+    void draw() override {
+        App& a = app();
+        const Settings& s = a.settings;
+        const PsychUi& ui = psychUi();
+        gfx::beginCanvas();
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = delay_ ? (a.touchMode ? "- / + change the delay" : "LEFT/RIGHT delay (SHIFT: 10 ms)   TAB combo   R reset   ESC back")
+                                  : (a.touchMode ? "Drag the rating and the combo where you want them"
+                                                 : "ARROWS rating   W A S D combo   SHIFT: 10 px   drag with the mouse   TAB delay   R reset   ESC back");
+        if (forge) pf::frame("ADJUST DELAY AND COMBO", pf::Surface::Generic, keys, a.now);
+        else {
+            drawMenuBackground(a.now, 0x5CC8FF, 0);
+            gfx::text(FontId::Title, "ADJUST DELAY AND COMBO", gfx::W / 2, 40, 44, kGold, Align::Center, 2.0f);
+        }
+        const Color ink = forge ? fp.text : kIvory, accent = forge ? fp.accent : kGold;
+        if (delay_) {
+            // The beat as the note shows it, the offset taken away as songs take it.
+            const double vis = clock_ - s.offsetMs;
+            const double frac = std::fmod(vis / 500.0 + 1000.0, 1.0);
+            const float pulse = float(std::exp(-frac * 7.0));
+            gfx::glow({640, 300}, 110 + 50 * pulse, fade(accent, 0.35f + 0.4f * pulse));
+            DrawCircleV({640, 300}, 44 + 12 * pulse, fade(accent, 0.85f));
+            gfx::drawReceptor(gfx::kDown, {640, 520}, 90, WHITE);
+            for (int k = -1; k < 6; ++k) {
+                const double beatT = (std::floor(vis / 500.0) + k) * 500.0;
+                const float y = 520 + float(beatT - vis) * 0.9f;
+                if (y > 460 && y < 760) gfx::drawNote(gfx::kDown, {640, y}, 90);
+            }
+            const std::string t = TextFormat(i18n::trf("Audio offset: %+d ms"), int(std::lround(s.offsetMs)));
+            i18n::Untranslated already;
+            if (forge) pf::text(t, gfx::W / 2, 150, 2.0f, fp.title, Align::Center);
+            else gfx::text(FontId::Ui, t, gfx::W / 2, 140, 34, WHITE, Align::Center, 1.5f);
+        } else {
+            // Where songs pop them up (the middle of the screen as the stage's).
+            DrawLine(0, gfx::H / 2, gfx::W, gfx::H / 2, fade(ink, 0.15f));
+            DrawLine(int(gfx::W * 0.35f), 0, int(gfx::W * 0.35f), gfx::H, fade(ink, 0.15f));
+            const Rectangle rb = ratingBox(), cb = comboBox();
+            if (dragging_ == 0) DrawRectangleLinesEx(rb, 2, fade(accent, 0.8f));
+            if (dragging_ == 1) DrawRectangleLinesEx(cb, 2, fade(accent, 0.8f));
+            if (psychLook()) {
+                const Vector2 rs = ui.ratingSize(0);
+                ui.ratingAt(0, rb.x, rb.y, std::floor(rs.x * 0.7f) / rs.x, 1.0f);
+                float x = cb.x;
+                for (const char d : std::string("123")) {
+                    const Vector2 ns = ui.numSize(d - '0');
+                    if (ns.x > 0) ui.numAt(d - '0', x, cb.y, std::floor(ns.x * 0.5f) / ns.x, 1.0f);
+                    x += 43.0f;
+                }
+            } else {
+                gfx::text(FontId::Title, ratingInfo(kDivine).name, rb.x + rb.width * 0.5f, rb.y, 46, Color{255, 215, 100, 255}, Align::Center, 2.5f);
+                gfx::text(FontId::Ui, "x123", cb.x + cb.width * 0.5f, cb.y, 34, WHITE, Align::Center, 2.0f);
+            }
+            const std::string t = TextFormat(i18n::trf("Rating: %+d, %+d    Combo: %+d, %+d"), int(std::lround(s.comboOffset[0])),
+                                             int(std::lround(s.comboOffset[1])), int(std::lround(s.comboOffset[2])),
+                                             int(std::lround(s.comboOffset[3])));
+            i18n::Untranslated already;
+            if (forge) pf::text(t, gfx::W / 2, 122, 1.3f, fp.muted, Align::Center);
+            else gfx::text(FontId::Ui, t, gfx::W / 2, 96, 24, fade(kIvory, 0.8f), Align::Center);
+        }
+        if (!forge) {
+            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
+            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
+        }
+        gfx::endCanvas();
+    }
+
+private:
+    // Psych's pictures when the Psych Engine interface has them, else the game's own letters.
+    static bool psychLook() { return psychUi().active() && psychUi().ratingSize(0).x > 0; }
+    // Where the rating and the digits are, as songs place them (popUpScore's, before they fall).
+    Rectangle ratingBox() const {
+        const float* off = app().settings.comboOffset;
+        if (psychLook()) {
+            const Vector2 rs = psychUi().ratingSize(0);
+            const float k = std::floor(rs.x * 0.7f) / rs.x;
+            return {gfx::W * 0.35f - 40.0f + off[0], (gfx::H - rs.y) * 0.5f - 60.0f - off[1], rs.x * k, rs.y * k};
+        }
+        return {gfx::W / 2 + off[0] - 110, 300 - off[1], 220, 52};
+    }
+    Rectangle comboBox() const {
+        const float* off = app().settings.comboOffset;
+        if (psychLook()) {
+            const Vector2 ns = psychUi().numSize(1);
+            const float h = ns.y * (ns.x > 0 ? std::floor(ns.x * 0.5f) / ns.x : 0.5f);
+            return {gfx::W * 0.35f - 90.0f + off[2], (gfx::H - ns.y) * 0.5f + 80.0f - off[3], 43.0f * 3, std::max(h, 30.0f)};
+        }
+        return {gfx::W / 2 + off[2] - 60, 352 - off[3], 120, 40};
+    }
+    bool delay_ = false;
+    int dragging_ = -1;  // 0 the rating, 1 the combo
+    Vector2 grab_{};
+    double clock_ = 0;
+};
+
 std::unique_ptr<State> makeCalibration() { return std::make_unique<CalibrationState>(); }
+std::unique_ptr<State> makeAdjustCombo() { return std::make_unique<AdjustComboState>(); }
 
 }  // namespace gh

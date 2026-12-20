@@ -137,7 +137,8 @@ private:
     void die();
     void exitToMenu();
     void finish();
-    void popup(const std::string& text, Color c, const std::string& timing);
+    void popup(const std::string& text, Color c, const std::string& timing, bool perfect = false, bool opponent = false);
+    Count popupCount() const;  // the combo, or both sides' notes (Options > Combo <-> Notes, #104)
     void splash(int side, int lane);
     CharacterState& charOf(int side) { return (side == 1) == playerLeft_ ? left_ : right_; }
 
@@ -319,7 +320,10 @@ private:
         uint32_t seed = 0;   // Psych's random fall for this one (popUpScore's velocities)
         float beat = 0.5f;   // a beat (s) when it popped: Psych fades the rating a beat later
         std::string shown;   // the combo as its digits show it (written once, not each frame)
+        bool perfect = false;   // a Sick hit within the Perfect window (Options > Perfect judgement, #104)
+        bool opponent = false;  // the opponent's hit (Options > Combo <-> Notes): its count alone
     };
+    void drawSimplePopup(const Popup& p, float alpha) const;  // Options > Simple rating popups (#104)
     struct DebugLine {
         std::string text;
         Color c;
@@ -496,6 +500,8 @@ private:
                     float alpha) const;
     float piecesWidth(const Pieces& line, float size, gfx::FontId own, float ownSize) const;
     void drawShowcaseMega() const;  // MegaOllz's Version: all notes in the top middle, each side's in its top corner
+    void drawSongPercent(Rectangle bar, float frac, float alpha) const;  // Options > Song percentage (#104)
+    float timeBounceScale(double now) const;                             // Options > Time text bounce (#104)
     std::string renderedLineText() const;  // "Rendered Notes: ..." or "Rendered/Skipped: ...", as Options > Show rendered notes says
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
@@ -631,6 +637,8 @@ private:
     bool finished_ = false, songStarted_ = false, countdownStarted_ = false, endRequested_ = false;
     double songStartAt_ = -1;  // when the song started (Psych's time bar fades in)
     double scoreBopAt_ = -10;  // last note you hit (Psych's score text zoom)
+    double timeBopAt_ = -10;   // the last beat (Options > Time text bounce, #104)
+    bool timeBopping_ = false;  // the time text's object is scaled by its bounce
     std::map<std::string, Vector2, std::less<>> hudHome_;  // the HUD objects' places at the start
     float iconHomeX_[2] = {0, 0};     // where the engine put iconP2 (0) and iconP1 (1) this frame
     std::string scoreEngineText_, timeEngineText_, botEngineText_;  // what the engine wrote in them

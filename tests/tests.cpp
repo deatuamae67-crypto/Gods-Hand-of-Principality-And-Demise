@@ -23,6 +23,7 @@
 #include <unistd.h>
 #endif
 
+#include "hud_text.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
@@ -1406,6 +1407,22 @@ static void testSession() {
 
 // Freeplay's Game Modifiers of issue #104: Play Both Sides, Jack Amount,
 // Notes per hit, Health Gain/Loss and Instakill on Miss.
+// The time bar's texts of issue #104 (JS Engine's types, decimals) and the song percentage.
+static void testTimeTexts() {
+    CHECK(fmtTimeDec(67.29, 0) == "1:07" && fmtTimeDec(67.29, 1) == "1:07.2" && fmtTimeDec(67.3, 1) == "1:07.3");
+    CHECK(fmtTimeDec(67.3, 2) == "1:07.30" && fmtTimeDec(5.005, 3) == "0:05.005" && fmtTimeDec(-3, 2) == "0:00.00");
+    CHECK(fmtTimeDec(3725.5, 1) == "62:05.5" && fmtDurationDec(3725.5, 1) == "1:02:05.5" && fmtDurationDec(65.25, 2) == "1:05.25");
+    CHECK(fmtDurationDec(65.25, 0) == "1:05");
+    CHECK(timeBarText(kTimeLeft, "Song", 12.4, 67.9, 0) == "0:55" && timeBarText(kTimeElapsed, "Song", 12.4, 67.9, 0) == "0:12");
+    CHECK(timeBarText(kTimeSongName, "Song", 12.4, 67.9, 0) == "Song" && timeBarText(kTimeOff, "Song", 1, 2, 0).empty());
+    CHECK(timeBarText(kTimeModern, "Song", 12.4, 67.9, 0) == "0:12 / 1:07");
+    CHECK(timeBarText(kTimeModernNoBar, "Song", 12.4, 67.9, 1) == "0:12.4 / 1:07.9");
+    CHECK(timeBarText(kTimeNameAndTime, "Milf", 12.4, 67.9, 0) == "Milf (0:12 / 1:07)");
+    CHECK(timeBarText(kTimeLeftNoBar, "Song", 70, 67.9, 0) == "0:00" && timeBarText(kTimeElapsedNoBar, "Song", 12.4, 67.9, 0) == "0:12");
+    CHECK(songPercentText(0.42571, 0) == "42%" && songPercentText(0.42571, 2) == "42.57%" && songPercentText(0.42571, 3) == "42.571%");
+    CHECK(songPercentText(1.5, 1) == "100.0%" && songPercentText(-1, 0) == "0%" && songPercentText(0.425, 1) == "42.5%");
+}
+
 static void testGameModifiers() {
     {  // Play Both Sides: the opponent's notes are the player's, sung by the opponent
         Chart c = simpleChart();
@@ -1732,6 +1749,7 @@ int main(int argc, char** argv) {
     testDiscord();
     testSession();
     testGameModifiers();
+    testTimeTexts();
     runPsychTests();
     if(!skipScan)runScanTests();
     runUpdateTests();

@@ -21,6 +21,38 @@ enum IconBounce : int {
 inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
                                                                   "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
 
+// Options > Time bar: Psych's types, then JS Engine's of issue #104, in the
+// settings' numbering (Disabled stays 3, as before them).
+enum TimeBarType : int {
+    kTimeLeft, kTimeElapsed, kTimeSongName, kTimeOff,
+    kTimeModern, kTimeNameAndTime, kTimeLeftNoBar, kTimeElapsedNoBar, kTimeModernNoBar,
+    kTimeBarTypeCount
+};
+inline constexpr const char* kTimeBarTypeNames[kTimeBarTypeCount] = {
+    "Time Left", "Time Elapsed", "Song Name", "Disabled", "Modern Time", "Song Name + Time",
+    "Time Left (No Bar)", "Time Elapsed (No Bar)", "Modern Time (No Bar)"};
+// Whether a type draws the bar (the No Bar ones write the time alone).
+inline constexpr bool timeBarHasBar(int t) { return t == kTimeLeft || t == kTimeElapsed || t == kTimeSongName || t == kTimeModern || t == kTimeNameAndTime; }
+// Whether its text is the song's name alone, or begins with it (Psych's smaller letters).
+inline constexpr bool timeBarNamed(int t) { return t == kTimeSongName || t == kTimeNameAndTime; }
+// Options > Song percentage (issue #104): where it is written.
+enum SongPercentPlace : int { kPercentOff, kPercentLeft, kPercentMiddle, kPercentRight, kPercentCustom, kPercentPlaceCount };
+
+// Options > Pop-up speed (issue #104): how long the rating and combo popups
+// last - a beat (the rating) and two (the digits), as Psych's, or the whole
+// fall, or set times.
+enum PopupSpeed : int { kPopupBpm, kPopupFull, kPopupSlow, kPopupMedium, kPopupFast, kPopupSpeedCount };
+// The time a popup's rating stays before fading (its digits twice that), at `bpm`.
+inline constexpr float popupBeat(int speed, double bpm) {
+    switch (speed) {
+        case kPopupFull: return 1.6f;  // Psych's fall takes it off the screen first
+        case kPopupSlow: return 1.0f;
+        case kPopupMedium: return 0.5f;
+        case kPopupFast: return 0.25f;
+        default: return float(60.0 / (bpm > 1.0 ? bpm : 1.0));
+    }
+}
+
 // How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
 // the Psych interface when their pictures are found, God's Hand's otherwise.
 enum SplashStyle : int { kSplashAuto, kSplashGodsHand, kSplashPsych063, kSplashPsych073, kSplashStyleCount };
@@ -200,7 +232,7 @@ struct Settings {
     // has it (issue #64; about 46 MB, once, into the data folder's pulseforge/).
     bool pulseForgeDownload = true;
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
-    int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
+    int timeBar = 0;           // TimeBarType: 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych), 4-8 JS Engine's
     float healthBarAlpha = 1.0f;
     // Psych Engine's own options (Visuals and UI, Gameplay).
     bool hideHud = false;       // health bar, icons, score line and ratings hidden
@@ -338,6 +370,27 @@ struct Settings {
     // opponent's drain under its bottom without ending the run (Opponent
     // Only), or both. kOverHealthNames.
     int overHealth = 0;
+    // The time bar (issue #104): decimals of the time text and of the render
+    // time (0 to 3), the song percentage (SongPercentPlace; Custom at
+    // songPercentX/Y, its middle, in the 1280x720 screen) and its decimals,
+    // and the time text's bounce on each beat.
+    int timeDecimals = 0;
+    int songPercent = 0;
+    int songPercentDecimals = 0;
+    float songPercentX = 640, songPercentY = 60;
+    bool timeBounce = false;
+    // Hit popups (issue #104, H-Slice+JS's and JS Engine's): the combo number
+    // popup apart from the rating one (hitPopups), simple ones (the rating's
+    // name and the combo as text, in its colour), the Perfect judgement (a
+    // Sick hit within perfectWindow ms says "Perfect!!"), Combo <-> Notes
+    // (the popups count both sides' notes, and the opponent's hits pop up
+    // too) and how long they last (PopupSpeed).
+    bool comboPopups = true;
+    bool simplePopups = false;
+    bool perfectJudge = false;
+    float perfectWindow = 15;
+    bool comboNotes = false;
+    int popupSpeed = 0;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -370,6 +423,18 @@ struct Settings {
         f("visualizerStyle", visualizerStyle, 0, 2);
         f("visualizerScope", visualizerScope);
         f("visualizerTime", visualizerTime);
+        f("timeDecimals", timeDecimals, 0, 3);
+        f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
+        f("songPercentDecimals", songPercentDecimals, 0, 3);
+        f("songPercentX", songPercentX, 0.0f, 1280.0f);
+        f("songPercentY", songPercentY, 0.0f, 720.0f);
+        f("timeBounce", timeBounce);
+        f("comboPopups", comboPopups);
+        f("simplePopups", simplePopups);
+        f("perfectJudge", perfectJudge);
+        f("perfectWindow", perfectWindow, 1.0f, 45.0f);
+        f("comboNotes", comboNotes);
+        f("popupSpeed", popupSpeed, 0, kPopupSpeedCount - 1);
     }
 
     Settings();

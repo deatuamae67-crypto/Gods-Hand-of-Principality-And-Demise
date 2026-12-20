@@ -478,7 +478,7 @@ void PlayState::setScriptGlobals() {
     set("framerate", double(s.fpsCap > 0 ? s.fpsCap : 240));
     set("ghostTapping", s.ghostTapping);
     set("hideHud", false);
-    set("timeBarType", std::string("Time Left"));
+    set("timeBarType", std::string(kTimeBarTypeNames[clampv(s.timeBar, 0, kTimeBarTypeCount - 1)]));
     set("scoreZoom", true);
     set("cameraZoomOnBeat", s.camZoom);
     set("flashingLights", s.flashing);
@@ -2642,8 +2642,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.shaders") return flag(s.shaders);
     if (c == "ClientPrefs.healthBarAlpha") return num(s.healthBarAlpha);
     if (c == "ClientPrefs.timeBarType") {
-        static const char* types[4] = {"Time Left", "Time Elapsed", "Song Name", "Disabled"};
-        out = std::string(types[clampv(s.timeBar, 0, 3)]);
+        out = std::string(kTimeBarTypeNames[clampv(s.timeBar, 0, kTimeBarTypeCount - 1)]);  // JS Engine's names too (#104)
         return true;
     }
     if (c == "Conductor.songPosition") return num(songMs_);

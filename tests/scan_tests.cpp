@@ -3393,6 +3393,54 @@ void testPulseForgeStyle() {
             Settings o;
             SCHECK(o.load(str(base / "old.cfg")) && o.showcase == kShowcaseCount - 1);
         }
+        // The time bar of issue #104: JS Engine's types after Psych's (Disabled stays 3), its precision,
+        // the song percentage and the bounce.
+        SCHECK(Settings().timeBar == kTimeLeft && Settings().timeDecimals == 0 && Settings().songPercent == kPercentOff &&
+               !Settings().timeBounce);
+        SCHECK(std::string(kTimeBarTypeNames[kTimeOff]) == "Disabled" && std::string(kTimeBarTypeNames[kTimeModern]) == "Modern Time" &&
+               std::string(kTimeBarTypeNames[kTimeNameAndTime]) == "Song Name + Time" &&
+               std::string(kTimeBarTypeNames[kTimeModernNoBar]) == "Modern Time (No Bar)");
+        SCHECK(timeBarHasBar(kTimeModern) && timeBarHasBar(kTimeNameAndTime) && !timeBarHasBar(kTimeLeftNoBar) &&
+               !timeBarHasBar(kTimeElapsedNoBar) && !timeBarHasBar(kTimeModernNoBar) && !timeBarHasBar(kTimeOff));
+        s.timeBar = kTimeModernNoBar;
+        s.timeDecimals = 2;
+        s.songPercent = kPercentCustom;
+        s.songPercentDecimals = 3;
+        s.songPercentX = 100;
+        s.songPercentY = 650;
+        s.timeBounce = true;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && r.timeBar == kTimeModernNoBar && r.timeDecimals == 2 && r.songPercent == kPercentCustom &&
+               r.songPercentDecimals == 3 && r.songPercentX == 100 && r.songPercentY == 650 && r.timeBounce);
+        std::ofstream(str(base / "old.cfg")) << "timeBar=42\ntimeDecimals=9\n";
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && o.timeBar == kTimeBarTypeCount - 1 && o.timeDecimals == 3);
+        }
+        // Popups (issue #104): the combo's apart from the rating's - settings of before 2.9.0 keep
+        // "Hit popups" for both - simple ones, Perfect, Combo <-> Notes and their speed.
+        SCHECK(Settings().comboPopups && !Settings().simplePopups && !Settings().perfectJudge && Settings().perfectWindow == 15 &&
+               !Settings().comboNotes && Settings().popupSpeed == kPopupBpm);
+        std::ofstream(str(base / "old.cfg")) << "hitPopups=0\n";
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && !o.hitPopups && !o.comboPopups);
+        }
+        std::ofstream(str(base / "old.cfg")) << "hitPopups=0\ncomboPopups=1\n";
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && !o.hitPopups && o.comboPopups);
+        }
+        s.hitPopups = true;
+        s.comboPopups = false;
+        s.simplePopups = s.perfectJudge = s.comboNotes = true;
+        s.perfectWindow = 20;
+        s.popupSpeed = kPopupFast;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && r.hitPopups && !r.comboPopups && r.simplePopups && r.perfectJudge && r.comboNotes &&
+               r.perfectWindow == 20 && r.popupSpeed == kPopupFast);
+        SCHECK(std::fabs(popupBeat(kPopupBpm, 120) - 0.5f) < 1e-6f && popupBeat(kPopupFull, 120) == 1.6f && popupBeat(kPopupSlow, 300) == 1.0f &&
+               popupBeat(kPopupMedium, 60) == 0.5f && popupBeat(kPopupFast, 60) == 0.25f && popupBeat(kPopupBpm, 0) == 60.0f);
     }
 #endif
     // Every character of the language tables has a letter.

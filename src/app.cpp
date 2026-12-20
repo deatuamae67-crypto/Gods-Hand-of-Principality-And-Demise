@@ -30,6 +30,7 @@
 #include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "hud_text.hpp"
 #include "ghx_chart.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
@@ -714,6 +715,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "options") state_ = makeOptions();
     else if (autoRun.state == "credits") state_ = makeCredits();
     else if (autoRun.state == "calibration") state_ = makeCalibration();
+    else if (autoRun.state == "adjustcombo") state_ = makeAdjustCombo();
     else if (autoRun.state == "modpacks") state_ = makeModPacks();
     else if (autoRun.state == "mods") state_ = makeMods();
     else if (autoRun.state == "editors") state_ = makeEditorMenu();
@@ -1434,7 +1436,7 @@ void App::drawRenderBadge() {
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
     // How long the recording has taken, and (after a few seconds, once the
     // pace is known) about how long the rest of the song will take.
-    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDuration(real);
+    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDurationDec(real, settings.timeDecimals);  // Time text precision (#104)
     const double speed = video / real, left = renderSongLen - renderSongAt;
     if (real > 3.0 && speed > 1e-6 && left > 0.5) s += TextFormat(i18n::trf(" (%s left)"), fmtDuration(left / speed).c_str());
     s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), speed, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));

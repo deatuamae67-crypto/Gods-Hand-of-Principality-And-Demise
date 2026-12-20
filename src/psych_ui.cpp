@@ -273,13 +273,14 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
     // The pictures stay in memory until the popups' texture is made of them
     // (issue #117: a texture is not read back from the graphics card, which
     // phones cannot do for grey pictures such as Psych's digits).
-    const char* rnames[4] = {"sick", "good", "bad", "shit"};
-    Image ratingImg[4] = {}, numImg[10] = {};
-    for (int i = 0; i < 4; ++i) {
+    // Perfect (#104): Psych has none; a mod's or the copy's perfect.png when there is one.
+    const char* rnames[kRatingPics] = {"sick", "good", "bad", "shit", "perfect"};
+    Image ratingImg[kRatingPics] = {}, numImg[10] = {};
+    for (int i = 0; i < kRatingPics; ++i) {
         ratings_[i] = loadTexKeep(findAny(f, {std::string("images/ratings/default/") + rnames[i] + ".png",
                                               std::string("images/") + rnames[i] + ".png"}),
                                   ratingImg[i]);
-        if (ratings_[i].id) ++found;
+        if (ratings_[i].id && i < 4) ++found;
     }
     for (int i = 0; i < 10; ++i) {
         nums_[i] = loadTexKeep(findAny(f, {"images/ratings/default/num" + std::to_string(i) + ".png", "images/num" + std::to_string(i) + ".png"}),
@@ -772,7 +773,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
 }
 
 bool PsychUi::rating(int which, Vector2 c, float scale, float alpha) const {
-    if (!active_ || which < 0 || which > 3 || !ratings_[which].id) return false;
+    if (!active_ || which < 0 || which >= kRatingPics || !ratings_[which].id) return false;
     const Texture2D& t = ratings_[which];
     const float w = t.width * scale, h = t.height * scale;
     DrawTexturePro(t, {0, 0, float(t.width), float(t.height)}, {c.x - w * 0.5f, c.y - h * 0.5f, w, h}, {0, 0}, 0, gfx::fade(WHITE, alpha));
@@ -800,7 +801,7 @@ bool PsychUi::combo(long long value, Vector2 c, float scale, float alpha) const 
 }
 
 Vector2 PsychUi::ratingSize(int which) const {
-    if (which < 0 || which > 3 || !ratings_[which].id) return {0, 0};
+    if (which < 0 || which >= kRatingPics || !ratings_[which].id) return {0, 0};
     return {float(ratings_[which].width), float(ratings_[which].height)};
 }
 
@@ -820,7 +821,7 @@ static void drawPiece(const Texture2D& atlas, const Rectangle& src, float x, flo
 }
 
 bool PsychUi::ratingAt(int which, float x, float y, float scale, float alpha) const {
-    if (!active_ || which < 0 || which > 3 || !ratings_[which].id) return false;
+    if (!active_ || which < 0 || which >= kRatingPics || !ratings_[which].id) return false;
     if (popAtlas_.id && ratingSrc_[which].width > 0) drawPiece(popAtlas_, ratingSrc_[which], x, y, scale, alpha);
     else drawAt(ratings_[which], x, y, scale, alpha);
     return true;
@@ -887,7 +888,7 @@ Image commaImage(float h, Vector2& off) {
 }
 }  // namespace
 
-void PsychUi::buildPopupAtlas(Image (&ratings)[4], Image (&nums)[10]) {
+void PsychUi::buildPopupAtlas(Image (&ratings)[kRatingPics], Image (&nums)[10]) {
     unloadTex(popAtlas_);
     commaRef_ = 0;
     struct Piece {
@@ -907,7 +908,7 @@ void PsychUi::buildPopupAtlas(Image (&ratings)[4], Image (&nums)[10]) {
         pieces.push_back({img, src});
         img = Image{};
     };
-    for (int i = 0; i < 4; ++i) take(ratings[i], ratings_[i], &ratingSrc_[i]);
+    for (int i = 0; i < kRatingPics; ++i) take(ratings[i], ratings_[i], &ratingSrc_[i]);
     for (int i = 0; i < 10; ++i) take(nums[i], nums_[i], &numSrc_[i]);
     commaSrc_ = Rectangle{};
     if (nums_[0].id) {
