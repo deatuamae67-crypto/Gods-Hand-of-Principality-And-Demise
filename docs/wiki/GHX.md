@@ -70,6 +70,16 @@ All saves do a full verification pass. For automated
 testing use `godshand --editor SONG Normal --editor-save-ghx` on a
 chart without a same-stem GHX.
 
+## Dense GHX lanes
+
+Adaptive detail can draw identical coincident heads and matching hold
+trails once per lane. Their IDs, input judgements and hold completions
+remain separate. Full detail keeps individual sustain draws. Per-note
+visual overrides disable the GHX sharing path. The Skipped display tracks
+hits whose heads were never represented on screen. It does not report
+records lost in decoding or missed judgements. Near neighbours at
+different times can still be culled by the pixel gap.
+
 ## Converting physical notes
 
 In a full build, use `godshand --convert song.thr song.ghx` or
