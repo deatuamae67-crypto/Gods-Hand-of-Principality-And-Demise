@@ -2210,21 +2210,17 @@ void PlayState::drawLanes() {
 #endif
                         return index;
                     };
-                    for (size_t i = nextTrailCandidate(size_t(lo-v.begin()));
-                         (pass == -1 || !holdsUnder) && i < size_t(hi-v.begin());
-                         i = nextTrailCandidate(i+1)) {
-                        const LaneNote& n = v[i];
-                        if (n.len <= 0) continue;
-                        if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
+                    // One hold's trail, as the chart and the scripts place it.
+                    auto drawTrail = [&](const LaneNote& n) {
                         const NoteVis* nv = visOf(n);
-                        if (nv && !nv->visible) continue;
+                        if (nv && !nv->visible) return;
                         const double mult = nv ? nv->multSpeed : 1.0;
                         const double endT = n.t + n.len;
                         const bool active = n.state == kHolding;
                         const double startT = active ? std::max(n.t, songMs_) : n.t;
                         const float y0 = active ? c.y : c.y + dirSign * float((startT - songMs_) * pxPerMs * mult);
                         const float y1 = c.y + dirSign * float((endT - songMs_) * pxPerMs * mult);
-                        if ((dirSign > 0 && y1 < c.y - offY) || (dirSign < 0 && y1 > c.y + offY)) continue;
+                        if ((dirSign > 0 && y1 < c.y - offY) || (dirSign < 0 && y1 > c.y + offY)) return;
                         const float al = (n.state == kMissed || n.state == kDropped ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
                         const float hx = c.x + (nv ? nv->offsetX : 0.0f);
                         keepOrder({hx - size * 0.3f, std::min(y0, y1) - size * 0.2f, size * 0.6f, std::fabs(y1 - y0) + size * 0.4f});
@@ -2262,7 +2258,36 @@ void PlayState::drawLanes() {
                                 else gfx::drawSustain(rgbColor(hc), hx, y0, y1, size * 0.3f, ha, true);
                             }
                         }
+                    };
+                    // Holds of one look starting less than a millisecond apart
+                    // (what a JSON chart stacks into one note; a .ghx keeps every
+                    // note of it, issue #135) lie on each other: only the longest
+                    // is drawn, not the same trail over and over. Each is still
+                    // played and counted.
+                    size_t stackBest = SIZE_MAX;
+                    double stackT = 0, stackEnd = 0;
+                    for (size_t i = nextTrailCandidate(size_t(lo-v.begin()));
+                         (pass == -1 || !holdsUnder) && i < size_t(hi-v.begin());
+                         i = nextTrailCandidate(i+1)) {
+                        const LaneNote& n = v[i];
+                        if (n.len <= 0) continue;
+                        if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
+                        if (stackBest != SIZE_MAX && !anyVis && n.t - stackT < 1.0) {
+                            const LaneNote& b = v[stackBest];
+                            if (n.state == b.state && n.kind == b.kind && n.type == b.type && n.flags == b.flags) {
+                                if (n.t + n.len > stackEnd) {
+                                    stackBest = i;
+                                    stackEnd = n.t + n.len;
+                                }
+                                continue;
+                            }
+                        }
+                        if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
+                        stackBest = i;
+                        stackT = n.t;
+                        stackEnd = n.t + n.len;
                     }
+                    if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
                     // Notes less than a pixel apart look the same drawn once, so a
                     // lane never draws more notes than it has pixels (spam charts
                     // stay smooth); with Note detail "Adaptive" the gap grows
@@ -2281,6 +2306,12 @@ void PlayState::drawLanes() {
                     const double gapsPerMs = pxPerMs / std::max(1e-3f, noteGap_);
                     double lastGap = std::numeric_limits<double>::quiet_NaN();
                     float lastY1 = 1e9f;
+                    // The last head drawn. The notes less than a millisecond from
+                    // it are what a JSON chart stacks into one note with it (a
+                    // .ghx keeps each one, issue #135): seen with it, so they are
+                    // not "skipped", and, of its look, not drawn again (a hold's
+                    // head too: its trail is drawn once above).
+                    const LaneNote* head = nullptr;
                     for (auto it = hi; it != lo;) {
                         --it;
                         LaneNote& n = *it;
@@ -2293,13 +2324,20 @@ void PlayState::drawLanes() {
                         if (y < -size || y > gfx::H + size) {
                             if (!rotated) continue;
                         }
-                        if (std::fabs(y - lastY1) >= 1.0f || n.len > 0) {
+                        const bool stacked = head && head->t - n.t < 1.0;
+                        const bool sameLook = stacked && !anyVis && n.kind == head->kind && n.type == head->type &&
+                                              n.state == head->state && n.flags == head->flags;
+                        if (std::fabs(y - lastY1) >= 1.0f || (n.len > 0 && !sameLook)) {
                             ++candidateNotes_;  // what every pixel would draw
                             lastY1 = y;
                         }
                         const double gap = std::floor(n.t * gapsPerMs * mult);
-                        if (gap == lastGap && n.len <= 0) continue;
+                        if ((gap == lastGap && n.len <= 0) || sameLook) {
+                            if (stacked) n.seen = 1;
+                            continue;
+                        }
                         lastGap = gap;
+                        head = &n;
                         ++drawnNotes_;
                         n.seen = 1;
                         const float al = (n.state == kMissed ? 0.35f : 1.0f) * alphaStrum * (nv ? nv->alpha : 1.0f);
