@@ -746,9 +746,12 @@ public:
             if (!kAutoChartOpen && e->autoChart && !diffsOf(e).empty() &&
                 (size_t(d) >= e->chartPaths.size() || e->chartPaths[size_t(d)].empty())) {
                 // A song with audio alone: AutoChart would make its chart as it
-                // starts, and AutoChart is closed for now (issue #114).
-                sfxPlay(Sfx::Cancel);
-                note(std::string(i18n::tr("No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor")));
+                // starts, and AutoChart is closed for now (issue #114). The
+                // chart editor opens on it, a grid to chart it on (issue #133).
+                remember();
+                sfxPlay(Sfx::Confirm);
+                a.notify(std::string(i18n::tr("No chart yet: chart it here, then \"Save and play\"")));
+                a.change(makeChartEditor(e->id, diffsOf(e)[size_t(d)]));
                 return;
             }
             if (!diffsOf(e).empty()) {

@@ -364,7 +364,7 @@ int App::run(int argc, char** argv) {
                 const std::string k = toLower(trim(item.substr(c + 1)));
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
                          : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
-                         : k == "del" ? KEY_DELETE : 0;
+                         : k == "del" ? KEY_DELETE : k == "bksp" ? KEY_BACKSPACE : 0;
                 if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
                     code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
@@ -383,6 +383,11 @@ int App::run(int argc, char** argv) {
                 }
                 autoRun.clicks.push_back(c);
             }
+        }
+        else if (!std::strcmp(a, "--type")) {  // "seconds:text": typed into the field in focus (ASCII)
+            const std::string item = next();
+            const size_t c = item.find(':');
+            if (c != std::string::npos) autoRun.typing.push_back({std::atof(item.substr(0, c).c_str()), item.substr(c + 1)});
         }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
         else if (!std::strcmp(a, "--quit-after")) autoRun.quitAfter = std::atof(next());
@@ -1366,6 +1371,8 @@ void App::autoPress() {
         autoRun.held = autoRun.presses[autoRun.pressIndex++].second;
         input.setVirtual(autoRun.held, true, now);
     }
+    while (autoRun.typeIndex < autoRun.typing.size() && now - startTime >= autoRun.typing[autoRun.typeIndex].first)
+        input.injectText(autoRun.typing[autoRun.typeIndex++].second);
     // --click: the pointer goes there (canvas coordinates), then the button or the wheel.
     while (autoRun.clickIndex < autoRun.clicks.size() && now - startTime >= autoRun.clicks[autoRun.clickIndex].t) {
         const Automation::Click& c = autoRun.clicks[autoRun.clickIndex++];

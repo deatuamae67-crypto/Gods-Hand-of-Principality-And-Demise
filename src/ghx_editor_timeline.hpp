@@ -60,7 +60,8 @@ inline std::vector<size_t> ghxPianoHits(const std::vector<GhxPianoMark>& marks,d
 }
 inline std::vector<size_t> ghxPianoRectangle(const std::vector<GhxPianoMark>& marks,
         double x0,double y0,double x1,double y1) {
-    if(x1<x0)std::swap(x0,x1);if(y1<y0)std::swap(y0,y1);
+    if(x1<x0)std::swap(x0,x1);
+    if(y1<y0)std::swap(y0,y1);
     std::vector<size_t> ids;
     for(const auto& m:marks)
         if(m.x>=x0&&m.x<=x1&&m.y>=y0&&m.y<=y1)ids.push_back(m.index);

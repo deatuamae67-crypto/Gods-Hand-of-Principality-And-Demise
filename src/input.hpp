@@ -37,6 +37,10 @@ public:
         if (button >= 0 && button < 3) mousePend_[button] |= 3;
     }
     void injectWheel(float notches) { wheelPend_ += notches; }
+    // Testing (--type): text typed this frame, as the keyboard's characters.
+    void injectText(const std::string& text) {
+        for (unsigned char c : text) charsPend_.push_back(char32_t(c));  // ASCII
+    }
 
     const std::vector<InputEvent>& events() const { return frame_; }
     bool pressed(int code) const;

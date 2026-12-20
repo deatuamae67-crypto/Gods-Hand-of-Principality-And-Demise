@@ -210,6 +210,8 @@ public:
         };
         std::vector<Click> clicks;
         size_t clickIndex = 0;
+        std::vector<std::pair<double, std::string>> typing;  // --type: text typed at a time
+        size_t typeIndex = 0;
     } autoRun;
 
     // Runs the game with a fresh App (Android can call main() again in the

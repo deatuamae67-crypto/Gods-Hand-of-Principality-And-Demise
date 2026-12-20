@@ -280,10 +280,11 @@ public:
                     voiceO_ = p.voiceO;
                     a.mixer.setTracks(inst_, voiceP_, voiceO_);
                     applyVolumes();
-                    flash("Audio reloaded");
+                    flash(audioNote_.empty() ? std::string("Audio reloaded") : audioNote_);
                 } else {
                     flash("Audio: " + p.error);
                 }
+                audioNote_.clear();
             }
         } else if (job_.valid()) {
             if (job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
@@ -1157,16 +1158,61 @@ private:
         flash(TextFormat("Copied sections %d to %d: %s", from, to, clipSummary().c_str()));
     }
 
+    // The song the Song box names, as Psych's Reload Audio and Reload JSON
+    // go by it (issue #133): a song of the list whose folder or title is that
+    // name as Psych writes paths (lower case, spaces as dashes), this mod's
+    // first. nullptr: this song, or none of that name.
+    const SongEntry* namedSong() const {
+        const std::string want = songPathName(title_);
+        if (want.empty() || !entry_) return nullptr;
+        auto named = [&](const SongEntry& e) { return songPathName(e.songKey) == want || songPathName(e.title) == want; };
+        if (named(*entry_)) return nullptr;
+        const SongEntry* any = nullptr;
+        for (const SongEntry& e : app().library.songs()) {
+            if (&e == entry_ || e.diffs.empty() || !named(e)) continue;
+            if (e.modRoot == entry_->modRoot) return &e;
+            if (!any) any = &e;
+        }
+        return any;
+    }
+    // Reload audio: the audio of the song the Song box names. Another song's
+    // takes the chart being made to it, as charting a song in Psych does:
+    // its audio plays, and saving writes the chart in its folder (what was
+    // there kept as .bak).
     void reloadAudio() {
         if (job_.valid() || !entry_) return;
         stopPlay();
+        const SongEntry* other = namedSong();
+        if (other) {
+            if (full_) {  // the full preview's play screen is the other song's
+                full_.reset();
+                reloadFull_ = true;
+            }
+            bool had = false;
+            for (size_t i = 0; i < other->diffs.size() && i < other->chartPaths.size(); ++i)
+                had = had || (other->diffs[i] == diff_ && !other->chartPaths[i].empty());
+            entry_ = other;
+            songId_ = other->id;
+            eventsFile_.clear();
+            if (!other->autoChart && !other->dataDir.empty()) {
+                std::error_code ec;
+                for (const auto& f : fs::directory_iterator(toPath(other->dataDir), ec))
+                    if (equalsI(pathStr(f.path().filename()), "events.json")) eventsFile_ = pathStr(f.path());
+            }
+            backedUp_ = backedUpGhx_ = false;
+            dirty_ = statsDirty_ = true;
+            scanNames(Chart());  // its mod's note types and events
+            audioNote_ = "Charting " + other->title + (other->subtitle.empty() ? std::string() : " (" + other->subtitle + ")") +
+                         (had ? ": saving replaces its " + diff_ + " chart (the old one kept as .bak)" : ": saving writes this chart in its folder");
+        }
         const SongEntry copy = *entry_;
         audioOnly_ = true;
         job_ = std::async(std::launch::async, [copy] { return app().library.reloadAudio(copy); });
-        flash("Reloading the audio...");
+        flash(other ? audioNote_ : std::string("Reloading the audio..."));
     }
-    // The chart as saved on disk (the editor starts again on it); with
-    // unsaved changes, the second click.
+    // Reload chart: the chart on disk of the song the Song box names (this
+    // one's, unless it names another, as Psych's Reload JSON); with unsaved
+    // changes, the second click.
     void reloadChart() {
         if (dirty_ && !reloadArmed_) {
             reloadArmed_ = true;
@@ -1174,6 +1220,11 @@ private:
             return;
         }
         stopPlay();
+        if (const SongEntry* other = namedSong()) {
+            const bool has = std::find(other->diffs.begin(), other->diffs.end(), diff_) != other->diffs.end();
+            app().change(makeChartEditor(other->id, has ? diff_ : other->diffs.front()));
+            return;
+        }
         app().change(makeChartEditor(songId_, diff_));
     }
 
@@ -3160,6 +3211,7 @@ private:
                 if (ui_.button(half(0), "Reload audio")) reloadAudio();
                 if (ui_.button(half(1), reloadArmed_ ? "Reload: unsaved, again" : "Reload chart")) reloadChart();
                 y += 30 + gap;
+                note("Reloads go by the Song box's name, as in Psych");
                 if (ui_.button(half(0), "Clear notes")) clearAll(true, false);
                 if (ui_.button(half(1), "Clear events")) clearAll(false, true);
                 y += 30 + gap;
@@ -6481,6 +6533,7 @@ private:
     std::atomic<bool> saveDone_{false};
     SaveJob saveJob_;
     bool backedUpGhx_ = false;
+    std::string audioNote_;  // what Reload audio says once the audio is in (another song's: the chart goes to it)
     bool onceStacks_ = false;  // buildJson writes each stack's note once (for a count chart)
     bool autoCharted_ = false;  // made by AutoChart: saved as .ghx only, with its mark
     CountTable bigStacks_;      // stacks past 4,294,967,295 notes (EdNote::big)

@@ -177,7 +177,7 @@ From the command line: `godshand --count-flp <project.flp> [--with-muted] [--sha
 
 ## AutoChart
 
-**Closed for now** (issue #114: its owner is rethinking it): the AUTOCHART screen and its two options are gone, `--autochart`, `--autochart-studio`, `--train-autochart` and `--state autochart-list` refuse to start, and a song with audio alone ("no chart yet" in Freeplay) is not charted by AutoChart as it starts — press `7` to chart it in the chart editor, or chart it in SNIFF. Charts AutoChart saved before still play. What follows is how it works when it opens again.
+**Closed for now** (issue #114: its owner is rethinking it): the AUTOCHART screen and its two options are gone, `--autochart`, `--autochart-studio`, `--train-autochart` and `--state autochart-list` refuse to start, and a song with audio alone ("no chart yet" in Freeplay) is not charted by AutoChart as it starts — choosing it opens the chart editor on it (issue #133: `7` does too), or chart it in SNIFF. Charts AutoChart saved before still play. What follows is how it works when it opens again.
 
 Options → INTERFACE → **AutoChart** puts **AUTOCHART** on the main menu. Its song list opens a screen laid out as FL Studio:
 
