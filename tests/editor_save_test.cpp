@@ -2,6 +2,10 @@
 #include "editor_save.hpp"
 #include <fstream>
 #include <iostream>
+#ifdef __linux__
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 namespace fs = std::filesystem;
 using gh::editor_files::Save;
@@ -111,6 +115,40 @@ int main(int argc, char** argv) {
         failed = false;
         try { save.commit(); } catch (const fs::filesystem_error&) { failed = true; }
         check(failed && read(events) == "events" && read(json) == "edited");
+    }
+#ifdef __linux__
+    // A copy may fail after exclusive creation, including during fclose.
+    for (bool existing : {false, true}) {
+        Save save(false);
+        const auto dest = existing ? events : dir / "fresh.ghx";
+        write(save.stage(dest, [](const fs::path&) {}), std::string(4096, 'z').c_str());
+        struct rlimit original{};
+        check(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        auto small = original;
+        small.rlim_cur = 1024;
+        auto previous = std::signal(SIGXFSZ, SIG_IGN);
+        check(setrlimit(RLIMIT_FSIZE, &small) == 0);
+        failed = false;
+        try { save.commit(); } catch (const std::runtime_error&) { failed = true; }
+        check(setrlimit(RLIMIT_FSIZE, &original) == 0);
+        std::signal(SIGXFSZ, previous);
+        check(failed && (existing ? read(dest) == "events" : !fs::exists(dest)));
+        check(!fs::exists(dir / "events.json.bak"));
+    }
+#endif
+    // A concurrent creator owns the new destination, even if its opening
+    // bytes happen to match what was staged.
+    for (bool links : {true, false}) {
+        Save save(links);
+        const auto dest = dir / "new.ghx";
+        write(save.stage(dest, [&](const fs::path& path) {
+            check(path.empty());
+            write(dest, "theirs");
+        }), "theirs too");
+        failed = false;
+        try { save.commit(); } catch (const fs::filesystem_error&) { failed = true; }
+        check(failed && read(dest) == "theirs");
+        fs::remove(dest);
     }
     {
         Save save;

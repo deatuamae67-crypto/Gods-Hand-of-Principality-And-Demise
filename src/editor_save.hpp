@@ -1,6 +1,9 @@
 #pragma once
 
 #include <array>
+#include <cerrno>
+#include <cstdio>
+#include <memory>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -25,7 +28,7 @@ class Save {
     struct File {
         Check check;
         fs::path target, directory, staged, previous;
-        bool moved = false, installed = false, copied = false, recovery = false;
+        bool moved = false, installed = false, copied = false, partial = false, recovery = false;
     };
     std::vector<File> files_;
     bool finished_ = false;
@@ -67,19 +70,39 @@ class Save {
     }
 
     // Publish without replacing a file that arrived since the check.
-    // On filesystems without links, copy_file also defaults to no replacement.
+    // Without links, create exclusively so even a short write can be
+    // distinguished from a failed attempt to create an existing file.
     void install(File& file) const {
         if (preferLinks_) {
             std::error_code ec;
             fs::create_hard_link(file.staged, file.target, ec);
             if (!ec) return;
         }
-        fs::copy_file(file.staged, file.target);
-        file.copied = true;
+        std::ifstream input(file.staged, std::ios::binary);
+        if (!input) throw std::runtime_error("could not read staged file");
+#ifdef _WIN32
+        auto* raw = _wfopen(file.target.c_str(), L"wbx");
+#else
+        auto* raw = std::fopen(file.target.c_str(), "wbx");
+#endif
+        if (!raw) throw fs::filesystem_error("cannot create save destination", file.target,
+                                             std::error_code(errno, std::generic_category()));
+        auto close = [](std::FILE* f) { std::fclose(f); };
+        std::unique_ptr<std::FILE, decltype(close)> output(raw, close);
+        file.installed = file.copied = file.partial = true;
+        std::array<char, 32768> buffer;
+        while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
+            const auto n = static_cast<std::size_t>(input.gcount());
+            if (std::fwrite(buffer.data(), 1, n, output.get()) != n || std::ferror(output.get()))
+                throw std::runtime_error("could not copy staged file");
+        }
+        if (std::fclose(output.release()) != 0 || !input.eof() || input.bad())
+            throw std::runtime_error("could not finish staged copy");
+        file.partial = false;
     }
 
     // A copy has a different file identity. Only remove it on rollback
-    // when it is still a regular file containing exactly our staged bytes.
+    // if its bytes still match. A failed transfer can be a short prefix.
     static bool ownsInstallation(const File& file, std::error_code& ec) {
         if (fs::symlink_status(file.target, ec).type() != fs::file_type::regular) return false;
         if (!file.copied) return fs::equivalent(file.target, file.staged, ec);
@@ -89,8 +112,10 @@ class Save {
         for (;;) {
             a.read(x.data(), x.size());
             b.read(y.data(), y.size());
-            if (a.bad() || b.bad() || a.gcount() != b.gcount() ||
+            if (a.bad() || b.bad() || a.gcount() > b.gcount() ||
                 std::memcmp(x.data(), y.data(), static_cast<std::size_t>(a.gcount())) != 0) return false;
+            if (file.partial && a.eof()) return true;
+            if (a.gcount() != b.gcount()) return false;
             if (!a || !b) return a.eof() && b.eof();
         }
     }
