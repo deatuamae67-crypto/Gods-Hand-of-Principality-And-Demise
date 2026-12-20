@@ -74,6 +74,60 @@ int main(int argc, char** argv) {
     check(!fs::exists(old) && read(dir / "chart.GHB.bak1000") == "legacy");
     check(read(dir / "chart.GHB.bak999") == "keep" && read(dir / "chart.GHB.bak") == "keep");
     check(read(dir / "chart.json.bak") == "earliest" && read(dir / "chart.ghc.bak") == "binary");
+    check(read(dir / "chart.json.bak2") == "original");
+    // A change during staging, including deletion, must abort the whole save.
+    auto snapshot = [](const fs::path& path) {
+        if (path.empty() || read(path) != "events") throw std::runtime_error("stale events");
+    };
+    for (bool remove : {false, true}) {
+        Save save;
+        write(save.stage(json), "next");
+        write(save.stage(events, snapshot), "stale");
+        if (remove) fs::remove(events);
+        else write(events, "concurrent");
+        failed = false;
+        try { save.commit(); } catch (const std::runtime_error&) { failed = true; }
+        check(failed && read(json) == "edited");
+        check(remove ? !fs::exists(events) : read(events) == "concurrent");
+        write(events, "events");
+    }
+    {
+        Save save;
+        int checks = 0;
+        write(save.stage(events, [&](const fs::path& path) {
+            if (++checks == 2) write(path, "late change");
+            snapshot(path);
+        }), "stale");
+        failed = false;
+        try { save.commit(); } catch (const std::runtime_error&) { failed = true; }
+        check(failed && checks == 2 && read(events) == "late change");
+        write(events, "events");
+    }
+    {
+        Save save;
+        write(save.stage(events, snapshot), "after");
+        save.stage(json); // second installation fails after a guarded publication
+        failed = false;
+        try { save.commit(); } catch (const fs::filesystem_error&) { failed = true; }
+        check(failed && read(events) == "events" && read(json) == "edited");
+    }
+    {
+        Save save;
+        write(save.stage(events, snapshot), "after");
+        save.commit();
+        check(read(events) == "after" && read(dir / "events.json.bak") == "events");
+    }
+    {
+        const auto lock = dir / ".gh-save-lock";
+        fs::create_directory(lock);
+        write(lock / "recovery.txt", "earlier transaction");
+        Save save;
+        write(save.stage(json), "lost");
+        failed = false;
+        try { save.commit(); } catch (const std::runtime_error&) { failed = true; }
+        check(failed && read(json) == "edited" && read(lock / "recovery.txt") == "earlier transaction");
+        fs::remove_all(lock);
+    }
     for (const auto& entry : fs::directory_iterator(dir))
         check(entry.is_regular_file());
     fs::remove_all(dir);
