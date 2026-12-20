@@ -103,9 +103,10 @@ int main(int argc, char** argv) {
         check(failed && checks == 2 && read(events) == "late change");
         write(events, "events");
     }
-    {
-        Save save;
-        write(save.stage(events, snapshot), "after");
+    for (bool links : {true, false}) {
+        Save save(links);
+        const std::string payload(17000, 'a');
+        write(save.stage(events, snapshot), payload.c_str());
         save.stage(json); // second installation fails after a guarded publication
         failed = false;
         try { save.commit(); } catch (const fs::filesystem_error&) { failed = true; }

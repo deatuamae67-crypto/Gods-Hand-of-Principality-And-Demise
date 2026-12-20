@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -23,10 +25,11 @@ class Save {
     struct File {
         Check check;
         fs::path target, directory, staged, previous;
-        bool moved = false, installed = false, recovery = false;
+        bool moved = false, installed = false, copied = false, recovery = false;
     };
     std::vector<File> files_;
     bool finished_ = false;
+    const bool preferLinks_;
     std::vector<fs::path> locks_;
     bool recovery_ = false;
 
@@ -65,10 +68,31 @@ class Save {
 
     // Publish without replacing a file that arrived since the check.
     // On filesystems without links, copy_file also defaults to no replacement.
-    static void install(const fs::path& src, const fs::path& dst) {
-        std::error_code ec;
-        fs::create_hard_link(src, dst, ec);
-        if (ec) fs::copy_file(src, dst);
+    void install(File& file) const {
+        if (preferLinks_) {
+            std::error_code ec;
+            fs::create_hard_link(file.staged, file.target, ec);
+            if (!ec) return;
+        }
+        fs::copy_file(file.staged, file.target);
+        file.copied = true;
+    }
+
+    // A copy has a different file identity. Only remove it on rollback
+    // when it is still a regular file containing exactly our staged bytes.
+    static bool ownsInstallation(const File& file, std::error_code& ec) {
+        if (fs::symlink_status(file.target, ec).type() != fs::file_type::regular) return false;
+        if (!file.copied) return fs::equivalent(file.target, file.staged, ec);
+        std::ifstream a(file.target, std::ios::binary), b(file.staged, std::ios::binary);
+        if (!a || !b) return false;
+        std::array<char, 8192> x, y;
+        for (;;) {
+            a.read(x.data(), x.size());
+            b.read(y.data(), y.size());
+            if (a.bad() || b.bad() || a.gcount() != b.gcount() ||
+                std::memcmp(x.data(), y.data(), static_cast<std::size_t>(a.gcount())) != 0) return false;
+            if (!a || !b) return a.eof() && b.eof();
+        }
     }
 
     void unlock() {
@@ -111,7 +135,7 @@ class Save {
             std::error_code ec;
             if (it->installed) {
                 if (it->check) {
-                    if (fs::equivalent(it->target, it->staged, ec)) fs::remove(it->target, ec);
+                    if (ownsInstallation(*it, ec)) fs::remove(it->target, ec);
                     else if (!ec) ec = std::make_error_code(std::errc::file_exists);
                 } else fs::rename(it->target, it->staged, ec);
             }
@@ -130,7 +154,7 @@ class Save {
     }
 
 public:
-    Save() = default;
+    explicit Save(bool preferLinks = true) : preferLinks_(preferLinks) {}
     Save(const Save&) = delete;
     Save& operator=(const Save&) = delete;
     ~Save() {
@@ -176,7 +200,7 @@ public:
             }
             for (auto& file : files_) {
                 if (file.staged.empty()) continue;
-                if (file.check) install(file.staged, file.target);
+                if (file.check) install(file);
                 else fs::rename(file.staged, file.target);
                 file.installed = true;
             }
