@@ -93,6 +93,11 @@ struct SessionConfig {
     // any of those misses ends the run (not in practice or botplay).
     double healthGain = 1.0, healthLoss = 1.0;
     bool instakill = false;
+    // Over Health (issue #104, H-Slice+JS's): overBf keeps what your hits
+    // give past the bar's top (the bar shows it full while the rest is used
+    // up first); overOpp lets the opponent's drain go on past its bottom -
+    // the drain never ends a run, a miss there does.
+    bool overBf = false, overOpp = false;
 };
 
 class Session {
@@ -168,7 +173,28 @@ public:
     Count opponentHits;
     double health = 1.0;     // 0..maxHealth
     double maxHealth = 2.0;  // JS Engine's changeMaxHealth: health can go past Psych's 2
-    void setHealth(double v) { health = 0; addHealth(v); }
+    // As Psych's scripts set it: 0 or less ends the run (doDeathCheck), past
+    // the top only with your Over Health.
+    void setHealth(double v) {
+        health = std::min(v, cfg_.overBf ? std::max(maxHealth, v) : maxHealth);
+        if (health <= 0.0) {
+            health = 0.0;
+            if (!cfg_.practice && !cfg_.botplay) dead = true;
+        }
+    }
+    // A script's health: as setHealth, but under 0 (the opponent's Over
+    // Health) a rise climbs back from there without ending the run.
+    void scriptHealth(double v) {
+        if (!(v == v)) return;  // NaN
+        if (health <= 0.0 && v >= health) health = std::min(v, cfg_.overBf ? std::max(maxHealth, v) : maxHealth);
+        else setHealth(v);
+    }
+    // JS Engine's changeMaxHealth: health kept under the new top (with your
+    // Over Health, what is past it stays).
+    void setMaxHealth(double v) {
+        maxHealth = v;
+        if (health > v && !cfg_.overBf) health = v;
+    }
     bool dead = false;
     Count judged() const;
     double accuracy() const;   // 0..1 (1 when nothing judged)
@@ -209,6 +235,7 @@ private:
     // Health a hit or a held note gives (times Health Gain), a miss takes
     // (times Health Loss); a miss with Instakill on Miss ends the run.
     void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
+    void drainHealth(double v);  // the opponent's drain: never ends the run (issue #104)
     void loseHealth(double v) { addHealth(-v * cfg_.healthLoss); }
     void missed() {
         if (cfg_.instakill && !cfg_.practice && !cfg_.botplay) dead = true;

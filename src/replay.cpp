@@ -41,8 +41,8 @@ bool Replay::save(const std::string& path) const {
                       practice ? 1 : 0);
         f << w;
         if (noMultipliers >= 0) f << "nomult=" << (noMultipliers ? 1 : 0) << "\n";
-        std::snprintf(w, sizeof w, "health=%.4f,%.4f\ninstakill=%d\nbothsides=%d\njacks=%d\nperhit=%d\n", healthGain, healthLoss,
-                      instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit);
+        std::snprintf(w, sizeof w, "health=%.4f,%.4f\ninstakill=%d\nbothsides=%d\njacks=%d\nperhit=%d\noverhealth=%d\n", healthGain,
+                      healthLoss, instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit, overHealth);
         f << w;
     }
     f << "score=" << score << "\nacc=" << acc << "\nmisses=" << misses << "\nevents=" << events.size() << "\n";
@@ -86,6 +86,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "bothsides") bothSides = v == "1";
         else if (k == "jacks") jacks = clampv(std::atoi(v.c_str()), 0, 100);
         else if (k == "perhit") notesPerHit = clampv(std::atoi(v.c_str()), 1, 1000000000);
+        else if (k == "overhealth") overHealth = clampv(std::atoi(v.c_str()), 0, 3);
         else if (k == "drain") {
             int on = 0;
             if (std::sscanf(v.c_str(), "%d,%lf", &on, &drainLevel) >= 1) opponentDrain = on != 0;

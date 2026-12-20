@@ -33,8 +33,41 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pu
 // HaxePixel's Version a row of boxes along the top, over the whole picture
 // as the watermark (issue #96); JS (V2 White Text) JS (V2) in white (issue
 // #98) - last, so the numbers saved before it stay the same presets.
-enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseJsV2White, kShowcaseCount };
-inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version", "JS (V2 White Text)"};
+// Issue #109 added Notes Only, Notes and Time Only, MegaOllz's Version (and
+// its White Text), H-Slice+JS Version (and Colored) and JS (V1) Colored -
+// after the others, so settings.cfg's numbers keep their presets.
+enum Showcase : int {
+    kShowcaseOff,
+    kShowcaseAmz,
+    kShowcaseJsV1,
+    kShowcaseJsV2,
+    kShowcaseHaxePixel,
+    kShowcaseJsV2White,
+    kShowcaseNotesOnly,
+    kShowcaseNotesTime,
+    kShowcaseMegaOllz,
+    kShowcaseMegaOllzWhite,
+    kShowcaseHSlice,
+    kShowcaseHSliceColored,
+    kShowcaseJsV1Colored,
+    kShowcaseCount
+};
+// Options > Over health (issue #104): which side's health may pass the bar's end.
+enum OverHealth : int { kOverHealthOff, kOverHealthBf, kOverHealthOpp, kOverHealthBoth };
+inline constexpr const char* kOverHealthNames[4] = {"Off", "BF Only", "Opponent Only", "Both"};
+inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
+                                                               "AMZ",
+                                                               "JS (V1)",
+                                                               "JS (V2)",
+                                                               "HaxePixel's Version",
+                                                               "JS (V2 White Text)",
+                                                               "Notes Only",
+                                                               "Notes and Time Only",
+                                                               "MegaOllz's Version",
+                                                               "MegaOllz's Version (White Text)",
+                                                               "H-Slice+JS Version",
+                                                               "H-Slice+JS Version Colored",
+                                                               "JS (V1) Colored"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -102,6 +135,12 @@ struct Settings {
     // VCR, "ui" and "title" the game's two fonts, or a .ttf / .otf file (a
     // path under the game's folder, or a whole one).
     std::string showcaseFont;
+    // MegaOllz's Version (#109): the rendered notes line in its top block
+    // (true), or in its own place over the health bar as without it.
+    bool showcaseRendered = true;
+    // JS (V2) (#104): both sides' counts in the middle get smaller letters to
+    // fit between the receptors (true), or keep their size whatever the counts.
+    bool showcaseShrink = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -173,6 +212,11 @@ struct Settings {
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
+    // Its look (issue #108): the bars' (0 Modern, 1 HaxePixel's, 2 VLC's
+    // Spectrometer), VLC's Scope under them, and the song's time (#104).
+    int visualizerStyle = 0;
+    bool visualizerScope = false;
+    bool visualizerTime = true;
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
@@ -289,6 +333,11 @@ struct Settings {
     bool modInstakill = false, modBothSides = false, modNoSpeedChanges = false;
     int modJacks = 0;
     int modNotesPerHit = 1;
+    // Options > Gameplay > Over health (issue #104, H-Slice+JS's): health
+    // past the bar's ends is kept - yours over its top (BF Only), the
+    // opponent's drain under its bottom without ending the run (Opponent
+    // Only), or both. kOverHealthNames.
+    int overHealth = 0;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -306,6 +355,8 @@ struct Settings {
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
         f("showcaseFont", showcaseFont);
+        f("showcaseRendered", showcaseRendered);
+        f("showcaseShrink", showcaseShrink);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);
@@ -315,6 +366,10 @@ struct Settings {
         f("modNoSpeedChanges", modNoSpeedChanges);
         f("modJacks", modJacks, 0, 100);
         f("modNotesPerHit", modNotesPerHit, 1, 1000000000);
+        f("overHealth", overHealth, 0, 3);
+        f("visualizerStyle", visualizerStyle, 0, 2);
+        f("visualizerScope", visualizerScope);
+        f("visualizerTime", visualizerTime);
     }
 
     Settings();

@@ -3358,12 +3358,41 @@ void testPulseForgeStyle() {
             SCHECK(o.load(str(base / "old.cfg")) && o.renderedNotes == 0);
         }
         // JS (V2 White Text) (issue #98) after the presets saved before it, which keep their numbers.
-        SCHECK(kShowcaseHaxePixel == 4 && kShowcaseJsV2White == 5 && kShowcaseCount == 6);
+        SCHECK(kShowcaseHaxePixel == 4 && kShowcaseJsV2White == 5);
         SCHECK(std::string(kShowcaseNames[kShowcaseJsV2White]) == "JS (V2 White Text)" &&
                std::string(kShowcaseNames[kShowcaseHaxePixel]) == "HaxePixel's Version");
         s.showcase = kShowcaseJsV2White;
         SCHECK(s.save(str(base / "settings.cfg")));
         SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseJsV2White);
+        // Issue #109's seven after them, in its order; MegaOllz's rendered
+        // notes line and JS (V2)'s shrinking middle (#104) on by default.
+        SCHECK(kShowcaseNotesOnly == 6 && kShowcaseJsV1Colored == 12 && kShowcaseCount == 13);
+        SCHECK(std::string(kShowcaseNames[kShowcaseNotesOnly]) == "Notes Only" &&
+               std::string(kShowcaseNames[kShowcaseNotesTime]) == "Notes and Time Only" &&
+               std::string(kShowcaseNames[kShowcaseMegaOllz]) == "MegaOllz's Version" &&
+               std::string(kShowcaseNames[kShowcaseMegaOllzWhite]) == "MegaOllz's Version (White Text)" &&
+               std::string(kShowcaseNames[kShowcaseHSlice]) == "H-Slice+JS Version" &&
+               std::string(kShowcaseNames[kShowcaseHSliceColored]) == "H-Slice+JS Version Colored" &&
+               std::string(kShowcaseNames[kShowcaseJsV1Colored]) == "JS (V1) Colored");
+        SCHECK(Settings().showcaseRendered && Settings().showcaseShrink);
+        // Over Health (issue #104) and the audio visualizer's look (#108): off, Modern, time shown by default.
+        SCHECK(Settings().overHealth == kOverHealthOff && Settings().visualizerStyle == 0 && !Settings().visualizerScope &&
+               Settings().visualizerTime);
+        SCHECK(std::string(kOverHealthNames[kOverHealthOpp]) == "Opponent Only" && std::string(kOverHealthNames[kOverHealthBoth]) == "Both");
+        s.overHealth = kOverHealthBoth;
+        s.visualizerStyle = 2;
+        s.visualizerScope = true;
+        s.visualizerTime = false;
+        s.showcase = kShowcaseHSliceColored;
+        s.showcaseRendered = s.showcaseShrink = false;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseHSliceColored && !r.showcaseRendered && !r.showcaseShrink);
+        SCHECK(r.overHealth == kOverHealthBoth && r.visualizerStyle == 2 && r.visualizerScope && !r.visualizerTime);
+        std::ofstream(str(base / "old.cfg")) << "showcase=99\n";  // a preset this copy does not have: the last one
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && o.showcase == kShowcaseCount - 1);
+        }
     }
 #endif
     // Every character of the language tables has a letter.

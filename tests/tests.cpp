@@ -1491,6 +1491,70 @@ static void testGameModifiers() {
         s.update(1800);
         CHECK(!s.dead);
     }
+    {  // Over Health (issue #104): yours past the bar's top is kept
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.overBf = true;
+        Session s, plain;
+        s.init(c, o);
+        plain.init(c, SessionConfig{});
+        s.health = plain.health = 2.0;
+        s.press(0, 1000);
+        plain.press(0, 1000);
+        CHECK(near(s.health, 2.023) && plain.health == 2.0);
+        s.scriptHealth(5);  // a script's too
+        s.setMaxHealth(1);  // and a lower top leaves it be
+        CHECK(near(s.health, 5));
+        plain.setMaxHealth(1);
+        CHECK(plain.health == 1.0);
+    }
+    {  // The opponent's drain empties the bar, never ending the run itself; a miss at 0 does
+        Chart c = simpleChart();
+        Session s;
+        s.init(c, SessionConfig{});
+        s.setDrain(0.5, 0, false);
+        s.health = 0.3;
+        s.update(1001);  // the opponent's note at 1000
+        CHECK(s.health == 0.0 && !s.dead);
+        s.update(1300);  // yours at 1000 passes
+        CHECK(s.dead);
+        // A floor still stops it (a character's drain_floor).
+        s.init(c, SessionConfig{});
+        s.setDrain(0.5, 0.4, false);
+        s.health = 0.3;
+        s.update(1001);
+        CHECK(near(s.health, 0.3));
+    }
+    {  // The opponent's Over Health: the drain goes on under 0; hits climb back, a miss there ends the run
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.overOpp = true;
+        Session s;
+        s.init(c, o);
+        s.setDrain(0.5, 0.1, false);  // past any floor
+        s.health = 0.3;
+        s.update(1001);
+        CHECK(near(s.health, -0.2) && !s.dead);
+        s.press(0, 1001);
+        CHECK(near(s.health, -0.177) && !s.dead);
+        s.scriptHealth(-0.1);  // a script raising it: no end either
+        CHECK(near(s.health, -0.1) && !s.dead);
+        s.update(1800);  // the note at 1500 missed
+        CHECK(s.dead);
+        Session z;
+        z.init(c, SessionConfig{});
+        z.setHealth(0);  // Psych's doDeathCheck: a script's 0 ends the run
+        CHECK(z.dead);
+    }
+    {  // A hit's health counts its note multiplier, as the opponent's drain does
+        Chart c = simpleChart();
+        Session s;
+        s.init(c, SessionConfig{});
+        s.setNoteMultiplier(1, 10);
+        s.health = 0.5;
+        s.press(0, 1000);
+        CHECK(near(s.health, 0.73));
+    }
 }
 
 static void testComposer(bool audio, const char* wavDir) {

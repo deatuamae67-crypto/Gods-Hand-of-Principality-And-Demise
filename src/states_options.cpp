@@ -95,6 +95,10 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
+            {Row::Choice, "Over health", "As H-Slice+JS's: health past the bar's ends is kept. BF Only: what your hits give past "
+             "the top stays (the bar shows it full while that is used up first). Opponent Only: the opponent's drain goes on past "
+             "an empty bar without ending the run - hit notes to climb back; a miss there ends it. Both: the two.", nullptr,
+             nullptr, 0, 0, 0, &s.overHealth, {0, 1, 2, 3}, {"Off", "BF Only", "Opponent Only", "Both"}},
             {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
              "hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so "
              "mashing never takes health with early WACKs. Off in WR mode.", &s.ezSpam},
@@ -242,15 +246,23 @@ public:
              {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
-             "notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits "
-             "and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; "
-             "JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes "
-             "per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the "
-             "watermark: fades and HUD zooms leave it be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
-             &s.showcase, {0, 1, 2, 3, 5, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version"}},
+             "notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: "
+             "each side's in its health bar colour); JS (V2) each side's hits and notes per second under its receptors, in its "
+             "health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's "
+             "Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, "
+             "its notes per second); Notes Only the notes alone, Notes and Time Only the time bar too; MegaOllz's Version all "
+             "notes over the receptors and each side's in its top corner, in italics and its colour (White Text: in white); "
+             "H-Slice+JS Version the time bar, each side's and all notes per second over the health bar and \"Notes: opponent's "
+             "+ yours = all | HP\" under it (Colored: each side's in its colour). HaxePixel's and MegaOllz's go over the whole "
+             "picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 6, 7, 8, 9, 10, 11},
+             {"Off", "AMZ", "JS (V1)", "JS (V1) Colored", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version", "Notes Only",
+              "Notes and Time Only", "MegaOllz's Version", "MegaOllz's Version (White Text)", "H-Slice+JS Version",
+              "H-Slice+JS Version Colored"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
-             "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
-             "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
+             "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
+             "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
+             "video.", &s.showcaseGreen},
             {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
@@ -259,6 +271,12 @@ public:
              "VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's "
              "assets/fonts or a mod's fonts folder (put one there and it is listed).", nullptr, nullptr, 0, 0, 0,
              &showcaseFontIdx_, indexChoices(showcaseFonts_.size()), showcaseFontNames_},
+            {Row::Bool, "  MegaOllz's rendered line", "In MegaOllz's Version: ON, the rendered notes line (Show rendered notes) "
+             "is the last line of its top block, as in MegaOllz's videos; OFF, it goes back to its usual place over the health "
+             "bar.", &s.showcaseRendered},
+            {Row::Bool, "  JS (V2)'s middle shrinks", "In JS (V2) and JS (V2 White Text): ON, both sides' counts in the middle "
+             "get smaller letters (down to half their size) where they would cover receptors; OFF, they keep their size however "
+             "big the counts and the notes per second get.", &s.showcaseShrink},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
@@ -285,6 +303,14 @@ public:
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
              &s.visualizer},
+            {Row::Choice, "  Visualizer bars", "The audio visualizer's bars: Modern (glassy, glowing, with a reflection), "
+             "HaxePixel's (thin flat bars with sharp edges in a dark box, as in HaxePixel's showcase videos) or VLC's "
+             "Spectrometer (bands of lit blocks, green to yellow to red, their peaks hanging over them).", nullptr, nullptr, 0, 0, 0,
+             &s.visualizerStyle, {0, 1, 2}, {"Modern", "HaxePixel", "VLC Spectrometer"}},
+            {Row::Bool, "  Visualizer scope", "VLC's Scope under the audio visualizer's bars: the wave of what you hear now.",
+             &s.visualizerScope},
+            {Row::Bool, "  Visualizer time", "The song's time and its length (\"1:07 / 3:40\") in the audio visualizer's corner.",
+             &s.visualizerTime},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note hit, as in Psych, BOTPLAY's too.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "

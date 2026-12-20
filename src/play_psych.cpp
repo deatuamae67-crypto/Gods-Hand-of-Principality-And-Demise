@@ -1876,9 +1876,9 @@ void PlayState::updateJsEngine(double dt) {
 
 void PlayState::drawNotices() {
     const double now = app().now;
-    // Showcase AMZ is the notes alone (issue #85): no credits or toasts, only what waits for OK.
+    // Showcase AMZ and the Notes presets (issues #85 and #109): no credits or toasts, only what waits for OK.
     for (const Notice& n : notices_) {
-        if (showcase_ == kShowcaseAmz) break;
+        if (showcaseNotesAlone()) break;
         const double age = now - n.t0;
         if (n.kind == 0) {  // credits: slides in from the left, waits, slides back
             const float w = std::max(360.0f, gfx::measure(FontId::Title, n.title, 34).x + 60);
@@ -1920,7 +1920,7 @@ void PlayState::drawNotices() {
 }
 
 void PlayState::drawBotEnergy() {
-    if (energyAlpha_ <= 0.01f || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
+    if (energyAlpha_ <= 0.01f || showcaseNotesAlone()) return;  // Showcase AMZ and the Notes presets (issues #85 and #109)
     const float al = energyAlpha_;
     const float x = gameW_ - 60, y0 = 160, h = 400;
     const float fill = float(clampv(botEnergy_ / 2.0, 0.0, 1.0));
@@ -1934,8 +1934,9 @@ void PlayState::drawBotEnergy() {
 
 // JS Engine's health drain (issues #59 and #65). Freeplay's Opponent Health
 // Drain: each note the opponent hits takes a note's health (0.023) times the
-// Health Drain Level, while the health is above 0.1 (in practice mode,
-// whatever it is). Without it, an opponent whose character has health_drain
+// Health Drain Level, down to an empty bar (issue #104: HP 0, without ending
+// the run; JS Engine stopped at 0.1) - past it with the opponent's Over
+// Health. Without it, an opponent whose character has health_drain
 // takes its drain_amount (times the level) while the health is above its
 // drain_floor - not in practice mode. Replays drain as they were played.
 void PlayState::updateDrain() {
@@ -1947,6 +1948,7 @@ void PlayState::updateDrain() {
     double perHit = 0, floor = 0.1;
     if (oppDrain) {
         perHit = 0.023 * level;
+        floor = 0;
     } else if (!practice && psych_ && scene_) {
         if (const Character* opp = charForSide(0); opp && opp->def.healthDrain) {
             perHit = opp->def.drainAmount * level;
@@ -2574,7 +2576,8 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.lessBotLag") return flag(false);
     // Showcase Mode (issue #69): JS Engine's flags for it, and its rendering mode.
     if (c == "ClientPrefs.showcaseMode") return flag(showcase_ != kShowcaseOff);
-    if (c == "ClientPrefs.showcaseST") { out = std::string(showcase_ == kShowcaseAmz ? "AMZ" : "JS"); return true; }
+    // JS Engine's two: AMZ for the presets of the notes alone (issue #109's too), JS for the others.
+    if (c == "ClientPrefs.showcaseST") { out = std::string(showcaseNotesAlone() ? "AMZ" : "JS"); return true; }
     if (c == "ClientPrefs.charsAndBG") return flag(!bgHidden_);
     if (c == "ClientPrefs.ffmpegMode") return flag(rendering_);
     if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
@@ -2666,12 +2669,9 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
 bool PlayState::setGameProp(std::string_view path, const Value& v) {
     const double d = scene::toNum(v);
     if(pagedMode() && (path=="songScore"||path=="songMisses"||path=="combo"||path=="songSpeed"||path=="class:PlayState.SONG.speed"||path=="practiceMode"||path=="cpuControlled"||path=="botPlay"))return true;
-    if (path == "health") { session_.setHealth(clampv(d, 0.0, session_.maxHealth)); return true; }
+    if (path == "health") { session_.scriptHealth(d); return true; }  // 0 or less ends the run, as Psych's doDeathCheck
     if (path == "maxHealth") {  // JS Engine's changeMaxHealth: the bar's top, health kept under it
-        if (d > 0 && std::isfinite(d)) {
-            session_.maxHealth = d;
-            session_.setHealth(std::min(session_.health, d));
-        }
+        if (d > 0 && std::isfinite(d)) session_.setMaxHealth(d);
         return true;
     }
     // The score line shows what scripts set (it is drawn from these values).

@@ -431,7 +431,8 @@ void PlayState::update(double dt) {
     updateVisualizer(dt);
     beatPulse_ = std::max(0.0f, beatPulse_ - float(dt) * 4.0f);
     minePulse_ = std::max(0.0f, minePulse_ - float(dt) * 3.0f);
-    healthShown_ = approach(healthShown_, float(session_.health), 10.0f, float(dt));
+    // The bar shows what is inside it: Over Health past either end shows it full or empty.
+    healthShown_ = approach(healthShown_, float(std::clamp(session_.health, 0.0, std::max(0.0, session_.maxHealth))), 10.0f, float(dt));
     if (speedTweenDur_ > 0) {
         speedTweenT_ = std::min(speedTweenDur_, speedTweenT_ + dt);
         const double k = psych::ease(speedTweenEase_, speedTweenT_ / speedTweenDur_);
@@ -536,6 +537,7 @@ void PlayState::draw() {
     // whatever camOther covers the screen with, leave them be. Before the
     // visualizer, which steps aside for them.
     if (showcase_ == kShowcaseHaxePixel && !cutscene_) drawShowcaseBoxes();
+    if (showcaseMega() && !cutscene_) drawShowcaseMega();  // MegaOllz's Version too (issue #109)
     drawVisualizer();
     drawWatermark();
     drawShameWatermark();
@@ -632,6 +634,10 @@ void PlayState::setup() {
     cfg_.healthGain = freeplayMods ? a.mods.healthGain : 1.0;
     cfg_.healthLoss = freeplayMods ? a.mods.healthLoss : 1.0;
     cfg_.instakill = freeplayMods && a.mods.instakill;
+    // Options > Over health (issue #104): which side's health may pass the bar's end.
+    const int over = replaying_ ? playback_.overHealth : a.settings.overHealth;
+    cfg_.overBf = over == kOverHealthBf || over == kOverHealthBoth;
+    cfg_.overOpp = over == kOverHealthOpp || over == kOverHealthBoth;
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
     // (a replay keeps its own presses); not in the chart editor's preview.
@@ -1800,6 +1806,7 @@ void PlayState::finish() {
         record_.healthGain = cfg_.healthGain;
         record_.healthLoss = cfg_.healthLoss;
         record_.instakill = cfg_.instakill;
+        record_.overHealth = (cfg_.overBf ? 1 : 0) + (cfg_.overOpp ? 2 : 0);
         record_.bothSides = bothSides_;
         record_.jacks = jacks_;
         record_.notesPerHit = notesPerHit_;
@@ -2537,7 +2544,7 @@ void PlayState::initHudObjects() {
     // writes its counts in BOTPLAY's place, 60 pixels further from the time bar.
     for (const auto& kv : scene_->hud)
         if (showcaseHides(kv.first.c_str())) kv.second->visible = false;
-    if (scene::Sprite* o = hudObject("botplayTxt"); o && showcase_ == kShowcaseJsV1) {
+    if (scene::Sprite* o = hudObject("botplayTxt"); o && showcaseJsV1()) {
         o->y += s.downscroll ? -60.0f : 60.0f;
         hudHome_["botplayTxt"].y = o->y;
         o->visible = true;
@@ -2550,18 +2557,29 @@ bool PlayState::showcaseHides(const char* n) const {
     auto any = [n](std::initializer_list<const char*> names) {
         return std::any_of(names.begin(), names.end(), [n](const char* x) { return std::strcmp(n, x) == 0; });
     };
-    // Issue #85: AMZ is the notes alone (no ratings or combo either); JS (V1)
-    // keeps the time bar and BOTPLAY's place; JS (V2) the time bar;
-    // HaxePixel's Version its boxes only.
+    // Issue #85: JS (V1) keeps the time bar and BOTPLAY's place; JS (V2) the
+    // time bar; HaxePixel's Version its boxes only. Issue #104: AMZ the notes
+    // and the health bar (no ratings or combo). Issue #109: Notes Only the
+    // notes alone, Notes and Time Only the time bar too; MegaOllz's Version
+    // its counts only, as HaxePixel's; H-Slice+JS the time bar and the health
+    // bar, with its own lines in the score line's place.
     switch (showcase_) {
-        case kShowcaseAmz:
+        case kShowcaseAmz: return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "comboGroup"});
+        case kShowcaseNotesOnly:
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2",
                         "comboGroup"});
-        case kShowcaseJsV1: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseNotesTime:
+            return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2", "comboGroup"});
+        case kShowcaseJsV1:
+        case kShowcaseJsV1Colored: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseJsV2:
         case kShowcaseJsV2White: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseHaxePixel:
+        case kShowcaseMegaOllz:
+        case kShowcaseMegaOllzWhite:
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseHSlice:
+        case kShowcaseHSliceColored: return any({"scoreTxt", "botplayTxt"});
         default: return false;
     }
 }
@@ -2570,12 +2588,61 @@ bool PlayState::showcaseHides(const char* n) const {
 // each side's notes per second against its most, and the note multipliers
 // when a Change Note Multiplier event set one ("opponent's/yours" when they
 // differ).
+// JS (V1) Colored (issue #109): each side's counts in its health bar colour.
+std::vector<PlayState::Pieces> PlayState::showcaseBotLines(bool coloured) const {
+    const Color opp = coloured ? sideColour(0) : WHITE, mine = coloured ? sideColour(1) : WHITE;
+    std::vector<Pieces> v;
+    v.push_back({{fmtThousands(session_.opponentHits), opp}, {"/", WHITE}, {fmtThousands(session_.judged()), mine}});
+    v.push_back({{"NPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_), mine}});
+    v.push_back({{"Opp NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), opp}});
+    const long long o = session_.noteMultiplier(0), m = session_.noteMultiplier(1);
+    if (o == m && m != 1) v.push_back({{"Note Multiplier: " + fmtThousands(m), WHITE}});
+    else if (o != m) v.push_back({{"Note Multiplier: ", WHITE}, {fmtThousands(o), opp}, {"/", WHITE}, {fmtThousands(m), mine}});
+    return v;
+}
+
 std::string PlayState::showcaseBotText() const {
-    std::string t = fmtThousands(session_.opponentHits) + "/" + fmtThousands(session_.judged()) + "\nNPS: " + fmtThousands(nps_) + "/" +
-                    fmtThousands(maxNps_) + "\nOpp NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_);
-    const long long opp = session_.noteMultiplier(0), mine = session_.noteMultiplier(1);
-    if (opp != 1 || mine != 1) t += "\nNote Multiplier: " + (opp == mine ? fmtThousands(mine) : fmtThousands(opp) + "/" + fmtThousands(mine));
+    std::string t;
+    for (const Pieces& line : showcaseBotLines(false)) {
+        if (!t.empty()) t += '\n';
+        for (const Piece& p : line) t += p.text;
+    }
     return t;
+}
+
+// The line of rendered notes, as Options > Show rendered notes says: JS
+// Engine's Rendered/Max, or H-Slice's Rendered/Skipped (now / hit unseen this
+// frame / the most of each).
+std::string PlayState::renderedLineText() const {
+    return app().settings.renderedNotes <= 2 ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
+                                             : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
+                                                   fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+}
+
+// Pieces of a line one after the other, each in its colour: centred on x
+// (align 0), from x (-1) or up to x (1); vcr.ttf with Psych's outline in its
+// look (`size` as a FlxText's), else the game's `own` letters at ownSize.
+float PlayState::piecesWidth(const Pieces& line, float size, gfx::FontId own, float ownSize) const {
+    const PsychUi& ui = psychUi();
+    const bool vcr = ui.active() && ui.font();
+    float w = 0;
+    for (const Piece& p : line) w += vcr ? ui.textWidth(p.text, size) : gfx::measure(own, p.text, ownSize).x;
+    return w;
+}
+
+void PlayState::drawPieces(const Pieces& line, float x, float y, float size, int align, float border, gfx::FontId own, float ownSize,
+                           float alpha) const {
+    const PsychUi& ui = psychUi();
+    const bool vcr = ui.active() && ui.font();
+    const float total = piecesWidth(line, size, own, ownSize);
+    float at = align == 0 ? x - total * 0.5f : align < 0 ? x : x - total;
+    for (const Piece& p : line) {
+        const float w = vcr ? ui.textWidth(p.text, size) : gfx::measure(own, p.text, ownSize).x;
+        // ui.text's left edge is 2 pixels after x: the pieces meet.
+        if (!(vcr && ui.text(p.text, at - 2, y, size, fade(p.colour, alpha), -1, border)))
+            gfx::text(own, p.text, at, y + 2, ownSize, fade(p.colour, alpha), Align::Left, 2.0f);
+        at += w;
+    }
 }
 
 // Showcase Mode's own counts (issues #69, #85, #88 and #89), over the HUD.
@@ -2597,14 +2664,16 @@ std::string PlayState::showcaseBotText() const {
 // the FPS counter while it is on the window there (a recorded video has
 // none); always along the top, all smaller when the counts are too wide.
 // The green screen: JS Engine's hit counts on the left in vcr.ttf 42, from
-// the middle of the screen down (not with AMZ: the notes alone).
+// the middle of the screen down, with every preset.
 void PlayState::drawShowcase() {
     if (showcase_ == kShowcaseOff) return;
     const Settings& s = app().settings;
     const PsychUi& ui = psychUi();
     const bool vcr = ui.active() && ui.font();
     if (showcase_ == kShowcaseJsV2 || showcase_ == kShowcaseJsV2White) drawShowcaseSides();
-    if (greenScreen_ && showcase_ != kShowcaseAmz) {
+    // Every preset's (issue #104: AMZ's too; #109: Notes Only and Notes and
+    // Time Only show them only here).
+    if (greenScreen_) {
         const Count& mine = session_.judged();
         // Options > Note totals (issue #70): "/ the chart's total" after each count, or not.
         const bool totals = s.noteTotals;
@@ -2693,10 +2762,7 @@ void PlayState::drawShowcaseSides() {
     // The side's own colour: the left part of the health bar is the left
     // character's (the player's when playing as the opponent).
     // JS (V2 White Text) (issue #98): white on both sides.
-    auto colourOf = [&](int side) {
-        if (showcase_ == kShowcaseJsV2White) return WHITE;
-        return (side == 1) == playerLeft_ ? leftColor_ : rightColor_;
-    };
+    auto colourOf = [&](int side) { return showcase_ == kShowcaseJsV2White ? WHITE : sideColour(side); };
     // A block's lines: its hits and its notes per second against its most,
     // and "NM:" under them (over them in downscroll) with note multipliers.
     const bool nm[3] = {showcaseNm(0), showcaseNm(1), showcaseNm(0) || showcaseNm(1)};
@@ -2744,7 +2810,8 @@ void PlayState::drawShowcaseSides() {
         const float room = 2.0f * std::min(cx - lo, hi - cx) - 2 * kGap;
         float widest = 0;
         for (int i = 0; i < n[2]; ++i) widest = std::max(widest, width(lines[2][i], kSize));
-        if (widest > room && widest > 0) {
+        // Options (#104): or kept at their size, however wide.
+        if (s.showcaseShrink && widest > room && widest > 0) {
             size = kSize * clampv(room / widest, 0.5f, 1.0f);
             my += (lh - lineH(size)) * (0.5f + float(first[2]));  // the hits stay on the receptors' line
         }
@@ -2844,6 +2911,72 @@ void PlayState::drawShowcaseBoxes() {
             DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
             drawText(nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text);
         }
+    }
+}
+
+namespace {
+// Draws what `draw` draws leaning right as italics do: x moves by k for each
+// pixel over the line `pivotY` (the line's middle stays where it is).
+template <class F>
+void sheared(float pivotY, float k, F&& draw) {
+    rlDrawRenderBatchActive();
+    rlPushMatrix();
+    rlTranslatef(0, pivotY, 0);
+    const float m[16] = {1, 0, 0, 0, -k, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};  // x' = x - k y
+    rlMultMatrixf(m);
+    rlTranslatef(0, -pivotY, 0);
+    draw();
+    rlDrawRenderBatchActive();
+    rlPopMatrix();
+}
+}  // namespace
+
+// MegaOllz's Version (issue #109), over the whole picture as the watermark
+// (a video's HUD): in the top middle all notes hit, both sides' notes per
+// second against their most together, "TOTAL NM:" with note multipliers and
+// the rendered notes (Options: or in their usual place); under it, in the
+// top corners, each side's notes hit and notes per second "| its most" -
+// the left character's left, the right one's right - in italics, each side
+// in its health bar colour and the middle in yours (White Text: all white).
+// Along the top in downscroll too.
+void PlayState::drawShowcaseMega() const {
+    const Settings& s = app().settings;
+    const bool white = showcase_ == kShowcaseMegaOllzWhite;
+    const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the session's side on the left (the opponent's, unless mirrored)
+    const Count hits[2] = {session_.opponentHits, session_.judged()};
+    const Count* nps[2] = {&npsOpp_, &nps_};
+    const Count* most[2] = {&maxNpsOpp_, &maxNps_};
+    const std::string m[2] = {fmtThousands(session_.noteMultiplier(0)), fmtThousands(session_.noteMultiplier(1))};
+    std::string mid[4];
+    int nMid = 0;
+    mid[nMid++] = "TOTAL NOTES: " + fmtThousands(hits[0] + hits[1]);
+    mid[nMid++] = "TOTAL NPS: " + fmtThousands(npsOpp_ + nps_) + " / " + fmtThousands(maxNpsBoth_);
+    if (showcaseNm(0) || showcaseNm(1)) mid[nMid++] = "TOTAL NM: " + totalMultiplierText(m[L], m[R], " / ");
+    if (s.showcaseRendered && s.renderedNotes > 0) mid[nMid++] = renderedLineText();
+    const PsychUi& ui = psychUi();
+    const bool vcr = ui.active() && ui.font();
+    constexpr float kMid = 28, kSide = 22, kTop = 4, kMargin = 30, kLean = 0.2f;
+    auto lineH = [&](float size) { return vcr ? ui.lineHeight(size) : 26.0f * size / 24.0f; };
+    auto line = [&](const std::string& t, float x, float y, float size, Color c, int align) {
+        const float lh = lineH(size);
+        sheared(y + lh * 0.5f, kLean, [&] {
+            if (!(vcr && ui.text(t, x, y, size, c, align, 1.5f)))
+                gfx::text(FontId::Ui, t, x, y + 2, size * 0.8f, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center, 2.0f);
+        });
+    };
+    const Color midColour = white ? WHITE : sideColour(1);
+    const float lhMid = lineH(kMid);
+    for (int i = 0; i < nMid; ++i) line(mid[i], gfx::W * 0.5f, kTop + lhMid * float(i), kMid, midColour, 0);
+    // Each side under the middle's first three lines, whatever it holds.
+    const float sideTop = kTop + lhMid * 3.0f + 4.0f, lhSide = lineH(kSide);
+    for (int k = 0; k < 2; ++k) {
+        const int sd = k == 0 ? L : R;
+        const Color c = white ? WHITE : sideColour(sd);
+        const float x = k == 0 ? kMargin : gfx::W - kMargin;
+        const int align = k == 0 ? -1 : 1;
+        line("NOTES: " + fmtThousands(hits[sd]), x, sideTop, kSide, c, align);
+        line("NPS: " + fmtThousands(*nps[sd]) + " | " + fmtThousands(*most[sd]), x, sideTop + lhSide, kSide, c, align);
+        if (showcaseNm(sd)) line("NM: " + m[sd], x, sideTop + 2.0f * lhSide, kSide, c, align);
     }
 }
 
@@ -3059,11 +3192,11 @@ void PlayState::updateHudObjects(double dt) {
     // BOTPLAY: fading out and back in over a second, then a second fully
     // shown. Showcase JS (V1) (issue #85): its counts in BOTPLAY's place,
     // written every frame as JS Engine did, and never fading.
-    if (scene::Sprite* bt = hudObject("botplayTxt"); bt && bt->visible && showcase_ != kShowcaseJsV1) {
+    if (scene::Sprite* bt = hudObject("botplayTxt"); bt && bt->visible && !showcaseJsV1()) {
         botplaySine_ += 180.0 * dt;
         bt->alpha = std::clamp(1.0f - float(std::sin(kPi * botplaySine_ / 180.0)), 0.0f, 1.0f);
     }
-    if (showcase_ == kShowcaseJsV1)
+    if (showcaseJsV1())
         if (scene::Sprite* bt = hudObject("botplayTxt")) bt->text.text = botEngineText_ = showcaseBotText();
 }
 
@@ -3342,18 +3475,45 @@ void PlayState::drawHud() {
         else
             gfx::text(FontId::Ui, counterLines[i], scoreX, y, counterSize, fade(kIvory, 0.9f * scoreAlpha), Align::Center, 1.5f);
     }
+    // H-Slice+JS Version (issue #109): its line in the score line's place,
+    // under the health bar (over it in downscroll's own look) - "Notes: the
+    // opponent's + yours = all | HP: x %", "NM:" before HP with note
+    // multipliers - each side's count in its colour with Colored.
+    const bool hslice = showcaseHSlice() && !hideOwn;
+    const bool hsliceColoured = showcase_ == kShowcaseHSliceColored;
+    const Color hsOpp = hsliceColoured ? sideColour(0) : WHITE, hsMine = hsliceColoured ? sideColour(1) : WHITE;
+    if (hslice) {
+        Pieces line{{"Notes: ", WHITE}, {fmtThousands(session_.opponentHits), hsOpp}, {" + ", WHITE},
+                    {fmtThousands(session_.judged()), hsMine}, {" = " + fmtThousands(session_.opponentHits + session_.judged()), WHITE}};
+        if (showcaseNm(0) || showcaseNm(1)) {
+            const long long o = session_.noteMultiplier(0), m = session_.noteMultiplier(1);
+            line.push_back({" | NM: ", WHITE});
+            if (o == m) line.push_back({fmtThousands(m), WHITE});
+            else line.insert(line.end(), {{fmtThousands(o), hsOpp}, {"/", WHITE}, {fmtThousands(m), hsMine}});
+        }
+        line.push_back({TextFormat(" | HP: %.3f %%", session_.health / std::max(1e-9, double(session_.maxHealth)) * 100.0), WHITE});
+        // As wide as the screen allows: smaller letters for counts too wide.
+        float size = psychText ? 20.0f : 22.0f;
+        const float w = piecesWidth(line, size, FontId::Ui, size);
+        if (w > gfx::W - 40.0f) size = std::max(8.0f, size * (gfx::W - 40.0f) / w);
+        const float lh = psychText ? ui.lineHeight(size) : size + 4.0f;
+        const float top = std::min(scoreTop, gfx::H - 4.0f - lh);
+        drawPieces(line, scoreX, top, size, 0, 1.25f, FontId::Ui, size, 1.0f);
+        inBlock(top, top + lh);
+    }
     // Rendered notes in a line of their own, as JS Engine's renderedTxt: vcr.ttf
     // 32, 50 pixels over the health bar (under it in downscroll); H-Slice's
     // Rendered/Skipped (now / hit unseen this frame / the most of each). A
     // showcase takes the score line away, the note counter with it, but not
     // this line (issue #116): there the counter's Rendered is a line too.
-    const bool showcaseLine = showcase_ != kShowcaseOff && showcaseHides("scoreTxt") && s.renderedNotes > 0 && !hideOwn;
+    // MegaOllz's Version (issue #109) writes it in its own block, unless
+    // Options say here.
+    const bool showcaseLine = showcase_ != kShowcaseOff && showcaseHides("scoreTxt") && s.renderedNotes > 0 && !hideOwn &&
+                              !(showcaseMega() && s.showcaseRendered);
+    float renderedTop = 0, renderedBottom = 0;  // where it went (none: equal)
     if ((s.renderedNotes >= 2 && scoreShown) || showcaseLine) {
         const float alpha = showcaseLine ? 1.0f : scoreAlpha;
-        const std::string text = s.renderedNotes <= 2
-                                     ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
-                                     : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
-                                           fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+        const std::string text = renderedLineText();
         float y = s.downscroll ? frame.y + 50.0f : frame.y - 50.0f;
         // Never over the score line or the note counter (issue #119: in
         // downscroll the counter is where this line goes): under them in
@@ -3363,6 +3523,26 @@ void PlayState::drawHud() {
             y = s.downscroll ? blockBottom + 4.0f : blockTop - th - 4.0f;
         if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, alpha), 0, 1.25f);
         else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, alpha), Align::Center, 2.0f);
+        renderedTop = y;
+        renderedBottom = y + th;
+    }
+    // H-Slice+JS's notes per second (issue #109): the opponent's, yours and
+    // both sides' against their most, over the rendered notes (under them in
+    // downscroll, past the score line) - lines in a block centred on the
+    // screen, each to its right edge, as H-Slice's counter; each side's in
+    // its colour with Colored.
+    if (hslice) {
+        const Pieces lines[3] = {{{fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), hsOpp}},
+                                 {{fmtThousands(nps_) + "/" + fmtThousands(maxNps_), hsMine}},
+                                 {{fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_), WHITE}}};
+        const float size = psychText ? 32.0f : 26.0f, lh = psychText ? ui.lineHeight(size) : 30.0f;
+        float widest = 0;
+        for (const Pieces& l : lines) widest = std::max(widest, piecesWidth(l, size, FontId::Ui, size));
+        const float right = std::min(gfx::W - 8.0f, gfx::W * 0.5f + widest * 0.5f);
+        float top;
+        if (s.downscroll) top = std::max({renderedBottom > renderedTop ? renderedBottom : frame.y + frame.height + 4.0f, blockBottom + 2.0f});
+        else top = (renderedBottom > renderedTop ? renderedTop : frame.y - 4.0f) - 3.0f * lh;
+        for (int i = 0; i < 3; ++i) drawPieces(lines[i], right, top + lh * float(i), size, 1, 1.25f, FontId::Ui, size, 1.0f);
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);
@@ -3381,7 +3561,14 @@ void PlayState::drawHud() {
             gfx::text(FontId::Title, line, cx, y + (size + 4) * float(i), size, c, Align::Center, 2.0f);
         });
     };
-    const bool v1Counts = showcase_ == kShowcaseJsV1;  // Showcase JS (V1): its counts in BOTPLAY's place, whatever BOTPLAY's option says
+    const bool v1Counts = showcaseJsV1();  // Showcase JS (V1): its counts in BOTPLAY's place, whatever BOTPLAY's option says
+    // JS (V1) Colored (issue #109): its lines in pieces, each side's in its colour.
+    auto v1Coloured = [&](float cx, float y, bool vcr, float alpha) {
+        const std::vector<Pieces> lines = showcaseBotLines(true);
+        const float lh = vcr ? ui.lineHeight(32) : 30.0f;
+        for (size_t i = 0; i < lines.size(); ++i)
+            drawPieces(lines[i], cx, y + lh * float(i), 32, 0, 1.25f, FontId::Title, 26.0f, alpha);
+    };
     if (const scene::Sprite* bo = hudObject("botplayTxt")) {
         // Psych songs: the object (BOTPLAY, or what a script wrote and showed).
         float botAlpha = 1;
@@ -3391,7 +3578,10 @@ void PlayState::drawHud() {
             turned({c.x, c.y + 16}, bo->angle, bo->scaleX, bo->scaleY, [&] {
                 // The game's own look: where its BOTPLAY goes (150, or 560 in
                 // downscroll: above the time bar, not on it), moved as the object is.
-                if (!centred(bo->text.text, c.x, c.y, 32, fade(WHITE, botAlpha), 1.25f))
+                if (showcase_ == kShowcaseJsV1Colored && engineText) {
+                    if (psychText) v1Coloured(c.x, c.y, true, botAlpha);
+                    else v1Coloured(c.x, c.y + (s.downscroll ? 560.0f : 150.0f) - L.botY, false, botAlpha);
+                } else if (!centred(bo->text.text, c.x, c.y, 32, fade(WHITE, botAlpha), 1.25f))
                     centredOwn(bo->text.text, c.x, c.y + (s.downscroll ? 560.0f : 150.0f) - L.botY, v1Counts ? 26.0f : 40.0f,
                                fade(kGold, botAlpha));
             });
@@ -3403,7 +3593,8 @@ void PlayState::drawHud() {
         // back in over a second, then a second fully shown; JS (V1)'s counts
         // stay fully shown.
         const float al = v1Counts ? 1.0f : std::clamp(1.0f - float(std::sin(kPi * (now - loadStart_))), 0.0f, 1.0f);
-        if (!centred(label, gfx::W / 2, L.botY + lower, 32, fade(WHITE, al), 1.25f))
+        if (showcase_ == kShowcaseJsV1Colored) v1Coloured(gfx::W / 2, psychText ? L.botY + lower : (s.downscroll ? 560 : 150) + lower, psychText, al);
+        else if (!centred(label, gfx::W / 2, L.botY + lower, 32, fade(WHITE, al), 1.25f))
             centredOwn(label, gfx::W / 2, (s.downscroll ? 560 : 150) + lower, v1Counts ? 26.0f : 40.0f,
                        v1Counts ? kGold : fade(kGold, 0.55f + 0.35f * std::sin(float(now) * 3.0f)));
     }
@@ -3411,7 +3602,7 @@ void PlayState::drawHud() {
     // Not where a showcase took the score line and the health bar away (issue #85).
     if (cfg_.practice && !replaying_ && !(s.noteCounter > 0 && scoreShown) && !showcaseHides("scoreTxt"))
         gfx::text(FontId::Ui, "PRACTICE MODE", gfx::W / 2, home.y + 67, 20, fade(kGold, 0.8f), Align::Center, 1.5f);
-    if (rate_ != 1.0 && !showcaseHides("healthBar"))
+    if (rate_ != 1.0 && !showcaseHides("healthBar") && !showcaseNotesAlone())
         gfx::text(FontId::Ui, TextFormat("%.2fx", rate_), bx + bw + 60, by - 4, 24, kGold, Align::Left, 1.5f);
 
     // song progress (Options: time left, time elapsed, song name or off)
@@ -3677,14 +3868,15 @@ void PlayState::drawPsychPause() {
 // ------------------------------------------------------- audio visualizer --
 
 // The top-right corner, 280 pixels wide: as high as the room over the arrows
-// there allows (more in downscroll), 30 to 56 pixels. With HaxePixel's boxes
+// there allows (more in downscroll), 30 to 56 pixels (76 with the scope). With HaxePixel's boxes
 // along the top (#104), the bottom-right corner: as high as the room under
 // the arrows allows.
 Rectangle PlayState::visualizerArea() const {
     const float w = 280, x = gfx::W - 14 - w;
+    const float want = app().settings.visualizerScope ? 76.0f : 56.0f;  // VLC's Scope under the bars (issue #108): taller
     if (showcase_ == kShowcaseHaxePixel) {
         const float bottom = gfx::H - 8;
-        float top = bottom - 56;
+        float top = bottom - want;
         if (scene_)
             for (int side = 0; side < 2; ++side) {
                 const int K = chart_.keysOf(side);
@@ -3701,7 +3893,7 @@ Rectangle PlayState::visualizerArea() const {
         return {x, top, w, bottom - top};
     }
     const float top = 8;
-    float bottom = top + 56;
+    float bottom = top + want;
     if (scene_) {
         for (int side = 0; side < 2; ++side) {
             const int K = chart_.keysOf(side);
@@ -3721,6 +3913,7 @@ Rectangle PlayState::visualizerArea() const {
 void PlayState::updateVisualizer(double dt) {
     App& a = app();
     if (!a.settings.visualizer) return;
+    vis_.setLook(a.settings.visualizerStyle, a.settings.visualizerScope);  // Options (issue #108), changed in the pause menu too
     AudioVisualizer::State st;
     st.side[0] = playerLeft_ ? rightColor_ : leftColor_;
     st.side[1] = playerLeft_ ? leftColor_ : rightColor_;
@@ -3749,13 +3942,17 @@ void PlayState::updateVisualizer(double dt) {
 void PlayState::drawVisualizer() const {
     const App& a = app();
     const Settings& s = a.settings;
-    // Not in Showcase AMZ: the notes alone (issue #85).
-    if (!s.visualizer || s.hideHud || showcase_ == kShowcaseAmz || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
+    // Not in Showcase AMZ, Notes Only or Notes and Time Only (issues #85 and #109).
+    if (!s.visualizer || s.hideHud || showcaseNotesAlone() || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
     float alpha = 1;
     if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
-    // The time into the song and its length (#104), as the time bar counts them (the song's own time).
-    const double lengthS = std::max(0.0, shownLengthMs() / 1000.0);
-    const std::string time = fmtTime(std::floor(std::clamp(songMs_ / 1000.0, 0.0, lengthS))) + " / " + fmtTime(std::floor(lengthS));
+    // The time into the song and its length (#104), as the time bar counts
+    // them (the song's own time) - or not (Options: Visualizer time).
+    std::string time;
+    if (s.visualizerTime) {
+        const double lengthS = std::max(0.0, shownLengthMs() / 1000.0);
+        time = fmtTime(std::floor(std::clamp(songMs_ / 1000.0, 0.0, lengthS))) + " / " + fmtTime(std::floor(lengthS));
+    }
     vis_.draw(visualizerArea(), alpha, time);
 }
 
@@ -3783,7 +3980,7 @@ void PlayState::presence(discord::Activity& a) const {
 
 void PlayState::drawWatermark() {
     const Settings& s = app().settings;
-    if (!s.watermark || s.hideHud || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
+    if (!s.watermark || s.hideHud || showcaseNotesAlone()) return;  // Showcase AMZ and the Notes presets (issues #85 and #109)
     // As the issue asked: "Gods Hand engine v.(version) (platform) edition", under
     // the engine's new name (issue #114).
     static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_DISPLAY_VERSION " ") + platform::kName + " Edition";

@@ -1195,6 +1195,17 @@ void testReplayDeterminism() {
         Replay moded;
         PCHECK(moded.load(path) && moded.noMultipliers == mode);
     }
+    // The Game Modifiers of issue #104 and Over Health, as they were played.
+    rec.healthGain = 3;
+    rec.healthLoss = 0.5;
+    rec.instakill = rec.bothSides = true;
+    rec.jacks = 2;
+    rec.notesPerHit = 7;
+    rec.overHealth = 3;
+    PCHECK(rec.save(path));
+    Replay modded;
+    PCHECK(modded.load(path) && pnear(modded.healthGain, 3) && pnear(modded.healthLoss, 0.5) && modded.instakill && modded.bothSides &&
+           modded.jacks == 2 && modded.notesPerHit == 7 && modded.overHealth == 3);
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1204,6 +1215,7 @@ void testReplayDeterminism() {
     PCHECK(older.load(path) && pnear(older.windows[0], 45) && pnear(older.windows[3], 166) && pnear(older.ratingOffset, 0));
     PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
     PCHECK(older.noMultipliers == -1);  // played with the options of the time
+    PCHECK(older.overHealth == 0 && older.notesPerHit == 1 && older.jacks == 0 && !older.instakill);
     std::filesystem::remove(path);
 }
 

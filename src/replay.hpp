@@ -41,6 +41,7 @@ struct Replay {
     bool instakill = false, bothSides = false;
     int jacks = 0;
     int notesPerHit = 1;
+    int overHealth = 0;  // Options > Over health (kOverHealthNames) as it was played
     long long score = 0;
     double acc = 0;
     long long misses = 0;

@@ -473,6 +473,30 @@ private:
     float boxW_[5] = {};                         // HaxePixel's boxes: each one's width now (growing or shrinking to its count's)
     double boxAt_ = -1;                          // when they were last drawn (their smooth steps)
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
+    // Issue #109's presets: the notes alone (AMZ, Notes Only, Notes and Time
+    // Only: no visualizer, watermark or toasts), JS (V1) and its Colored,
+    // MegaOllz's Version and its White Text, H-Slice+JS and its Colored.
+    bool showcaseNotesAlone() const {
+        return showcase_ == kShowcaseAmz || showcase_ == kShowcaseNotesOnly || showcase_ == kShowcaseNotesTime;
+    }
+    bool showcaseJsV1() const { return showcase_ == kShowcaseJsV1 || showcase_ == kShowcaseJsV1Colored; }
+    bool showcaseMega() const { return showcase_ == kShowcaseMegaOllz || showcase_ == kShowcaseMegaOllzWhite; }
+    bool showcaseHSlice() const { return showcase_ == kShowcaseHSlice || showcase_ == kShowcaseHSliceColored; }
+    // A side's colour: its character's part of the health bar (side 1 is
+    // the session's own, on the right unless playing as the opponent).
+    Color sideColour(int side) const { return (side == 1) == playerLeft_ ? leftColor_ : rightColor_; }
+    // A line of pieces, each in its own colour (Colored presets).
+    struct Piece {
+        std::string text;
+        Color colour;
+    };
+    using Pieces = std::vector<Piece>;
+    std::vector<Pieces> showcaseBotLines(bool coloured) const;  // JS (V1)'s lines (showcaseBotText's)
+    void drawPieces(const Pieces& line, float x, float y, float size, int align, float border, gfx::FontId own, float ownSize,
+                    float alpha) const;
+    float piecesWidth(const Pieces& line, float size, gfx::FontId own, float ownSize) const;
+    void drawShowcaseMega() const;  // MegaOllz's Version: all notes in the top middle, each side's in its top corner
+    std::string renderedLineText() const;  // "Rendered Notes: ..." or "Rendered/Skipped: ...", as Options > Show rendered notes says
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
     // rate stays under its target with thousands of notes on screen, halved

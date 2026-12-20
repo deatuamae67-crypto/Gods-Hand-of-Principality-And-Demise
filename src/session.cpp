@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gh {
 
@@ -92,8 +93,20 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
 }
 
 void Session::addHealth(double v) {
-    health = std::min(maxHealth, std::max(0.0, health + v));
-    if (health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
+    // Over Health (issue #104): yours past the top is kept; under 0 - where
+    // only the opponent's drain takes it (drainHealth) - a gain climbs back
+    // from where it is, and a loss ends the run as at 0.
+    const double top = cfg_.overBf ? std::max(maxHealth, health + v) : maxHealth;
+    const double bottom = std::min(0.0, health);
+    health = std::clamp(health + v, bottom, std::max(bottom, top));
+    if (v < 0 && health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
+}
+
+// The opponent's drain (issue #104): it empties the bar down to 0 at most -
+// on past it with the opponent's Over Health - and never ends the run itself.
+void Session::drainHealth(double v) {
+    if (v < 0) return addHealth(-v);  // a negative drain gives health
+    health = std::max(cfg_.overOpp ? -std::numeric_limits<double>::infinity() : std::min(0.0, health), health - v);
 }
 
 void Session::emit(const GameEvent& event,const EventVisitor* visitor){
@@ -126,7 +139,9 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot,const EventV
     combo += k;
     if (maxCombo < combo) maxCombo = combo;
     counts[r] += k;
-    if (info.health >= 0) gainHealth(info.health);
+    // Times the note multiplier, as the opponent's drain is (issue #104: a
+    // side hitting far more notes than the opponent keeps its health).
+    if (info.health >= 0) gainHealth(info.health * double(mult_[1]));
     else loseHealth(-info.health);
     // Timing errors for the results graph: past kMaxHitErrors hits only every
     // other one is kept (then every fourth...), so memory stays bounded.
@@ -376,8 +391,8 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                     opponentHits.addTimes(c, uint64_t(mult_[0]));
                     if (!n.seen) skipped_.addTimes(c, uint64_t(mult_[0]));
                     // JS Engine's health drain: once a note (a stack once, as a miss), times the multiplier.
-                    if (cfg_.drain != 0 && (cfg_.drainAlways || health > cfg_.drainFloor * double(mult_[0])))
-                        addHealth(-cfg_.drain * double(mult_[0]));
+                    if (cfg_.drain != 0 && (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * double(mult_[0])))
+                        drainHealth(cfg_.drain * double(mult_[0]));
                     n.state = n.len > 0 ? kHolding : kHit;
                     if (n.len > 0) startHold(0, lane, oc, songMs,visitor);  // a sustain still running goes on
                     GameEvent e{};
