@@ -10,9 +10,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <system_error>
+#include <unordered_map>
 
 #include "autochart.hpp"
 #include "basegame.hpp"

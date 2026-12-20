@@ -790,6 +790,10 @@ int App::run(int argc, char** argv) {
     next_.reset();
     SceneRenderer::releaseKept();
     waitForBackgroundJobs();
+    // The menu music still being composed (a quick quit: --quit-after) is
+    // waited for: the game's App is never destroyed, and the thread would
+    // otherwise run on into the exit's teardown (a crash in CI).
+    if (menuJob_.valid()) menuJob_.wait();
     mixer.shutdown();
     psychUi().unload();
     sfxShutdown();
