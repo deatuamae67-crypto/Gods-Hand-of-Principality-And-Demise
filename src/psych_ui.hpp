@@ -76,6 +76,9 @@ public:
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
     Vector2 noteExtent(int dir, float size, int skin = -1) const;
+    // How far from its centre a receptor of that size may draw: its biggest
+    // picture (idle, pressed or any lit frame) turned any way (0: none).
+    float strumReach(int dir, float size, int skin = -1) const;
     // How long a receptor's hit animation lasts (its confirm frames at 24 a
     // second, as Psych plays them); 0 without the Psych interface or frames.
     double confirmSeconds(int dir) const;

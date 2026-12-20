@@ -691,6 +691,23 @@ Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
     return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
 }
 
+float PsychUi::strumReach(int dir, float size, int skin) const {
+    const DirFrames* df = dirsOf(skin, dir);
+    if (!df || df->idle.empty()) return 0;
+    const float scale = size / refWidth(dir, df->idle[0].fw, true);
+    float reach = 0;
+    auto take = [&](const Frame& f) {
+        // As drawFrame places it: the stored part, moved by its trim offsets.
+        const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
+        const float ox = (-f.fx + w * 0.5f - f.fw * 0.5f) * scale, oy = (-f.fy + h * 0.5f - f.fh * 0.5f) * scale;
+        reach = std::max(reach, std::sqrt(ox * ox + oy * oy) + 0.5f * scale * std::sqrt(w * w + h * h));
+    };
+    take(df->idle[0]);
+    if (!df->press.empty()) take(df->press[0]);
+    for (const Frame& f : df->confirm) take(f);
+    return reach;
+}
+
 double PsychUi::confirmSeconds(int dir) const {
     if (!active_ || dir < 0 || dir > 3) return 0;
     return double(dirFrames_[dir].confirm.size()) / 24.0;

@@ -1956,12 +1956,196 @@ void PlayState::drawLanes() {
         noteRaster_.flush();
         shEnter();
     };
+    // A receptor as this frame draws it: its picture (sstate: 0 idle, 1
+    // pressed, 2 lit), skin, colour and shader (sh: 0 none, 1 the lane's, or
+    // the tinted one for a preset's colour, 2 its skin's own three colours).
+    struct Rec {
+        int side, lane, dir, sstate, sk, sh;
+        Vector2 c;
+        float size, alpha, angle, conf;
+        double since;
+        uint32_t lit;
+        uint32_t cc[3];
+        bool pressed;
+    };
+    auto recOf = [&](int side, int lane, const scene::Strum& st, Vector2 c, float size, int dir, float recAngle) {
+        Rec r{};
+        r.side = side, r.lane = lane, r.dir = dir, r.c = c, r.size = size, r.alpha = st.alpha, r.angle = recAngle;
+        r.conf = confirmGlow(side, lane, &r.since);
+        if (side == 0 ? !s.opponentStrums : !(cfg_.botplay ? s.botStrums : s.playerStrums)) r.conf = 0;
+        r.pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
+        r.sstate = r.conf > 0.01f ? 2 : r.pressed ? 1 : 0;
+        // Lit in the hit note's preset colour; pressed in the lane's
+        // colour now (Quant-Based: a key down is on no division).
+        r.lit = r.sstate == 2 ? confirmColor_[side][lane]
+                : r.sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
+                                                                 : notecolor::kOwn;
+        // Its own skin (a script's texture, its character's
+        // noteskin...); lit in the note colours when that is a
+        // template, its own colours when not.
+        r.sk = anyLooks || !st.texture.empty() ? strumSkin(side, st) : -1;
+        if (r.sk >= 0 && !ui.hasPiece(r.sk, dir, 1)) r.sk = -1;
+        const bool skOwn = chart_.disableNoteRGB || (r.sk >= 0 && (!ui.skinTemplate(r.sk) || (st.texture.empty() && sideOwn_[side])));
+        r.sh = !r.sstate || skOwn ? 0 : r.sk < 0 || mainTmpl ? 1 : 2;  // idle receptors stay grey
+        if (r.sh == 2) lookColours(dir, r.lit, NoteLook{}, r.cc);
+        return r;
+    };
+    auto recBegin = [&](const Rec& r) {
+        if (r.sh == 1) {
+            if (r.lit == notecolor::kOwn) ui.beginDir(r.dir);
+            else ui.beginTinted();
+        } else if (r.sh == 2) {
+            ui.beginColours(r.cc);
+        }
+    };
+    auto recEnd = [&](const Rec& r) {
+        if (r.sh == 1) ui.endDir();
+        else if (r.sh == 2) ui.endColours();
+    };
+    // Under its shader: the Psych Engine interface's picture (false: none).
+    auto recPicture = [&](const Rec& r) {
+        return ui.strum(r.dir, r.c, r.size, r.sstate, r.alpha, r.angle, r.since, r.sh == 1 ? r.lit : notecolor::kOwn, r.sk);
+    };
+    // The game's own look (no picture from the Psych Engine interface): a
+    // lit one's glow (added light) under its note, else its receptor.
+    auto recGlow = [&](const Rec& r) {  // under BLEND_ADDITIVE
+        const Color litCol = r.lit == notecolor::kOwn ? gfx::dirColor(r.dir) : rgbColor(r.lit);
+        gfx::softCircle(r.c, r.size * 0.95f * r.conf, fade(litCol, 0.6f * r.alpha));
+    };
+    auto recBody = [&](const Rec& r) {
+        const Color litCol = r.lit == notecolor::kOwn ? gfx::dirColor(r.dir) : rgbColor(r.lit);
+        if (r.conf > 0.01f) {
+            if (r.lit == notecolor::kOwn) gfx::drawNote(r.dir, r.c, r.size, r.alpha, 1.0f + 0.06f * r.conf, r.angle);
+            else gfx::drawNoteColored(r.dir, r.c, r.size, litCol, r.alpha, 1.0f + 0.06f * r.conf, r.angle);
+        } else if (r.pressed) {
+            gfx::drawReceptor(r.dir, r.c, r.size, fade(gfx::mix(WHITE, litCol, 0.6f), r.alpha), 0.9f, r.angle);
+        } else {
+            gfx::drawReceptor(r.dir, r.c, r.size, fade(WHITE, r.alpha), 1.0f, r.angle);
+        }
+    };
+    auto recDraw = [&](const Rec& r) {
+        recBegin(r);
+        const bool drawn = recPicture(r);
+        recEnd(r);
+        if (drawn) return;  // the Psych Engine interface drew it
+        if (r.conf > 0.01f) {
+            BeginBlendMode(BLEND_ADDITIVE);
+            recGlow(r);
+            EndBlendMode();
+        }
+        recBody(r);
+    };
+    // Issue #136: a lit or pressed receptor took a shader of its own (the
+    // game's own look: added light for its glow), and every change of shader
+    // or blending sends what was drawn so far to the graphics card - two more
+    // a receptor, 16 a frame with eight lit, each costly on phones. Now the
+    // receptors taking the same shader and colours are drawn together, and
+    // those whose pictures overlap still one after another in Psych's order,
+    // so the screen is the same: on four keys with the Psych Engine
+    // interface, the opponent's and the player's of each direction together.
+    // (Turned lanes, drawn in their own turned space, and more than 256
+    // receptors are drawn one by one as before.)
+    bool groupRecs = true;
+    for (int side = 0, n = 0; side < 2 && groupRecs; ++side) {
+        if (side == 0 && !s.opponentNotes) continue;
+        for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
+            const scene::Strum& st = strum(side, lane);
+            if (!st.visible || st.alpha <= 0.001f) continue;
+            if (std::fabs(st.direction - 90.0f) > 0.01f || ++n > 256) {
+                groupRecs = false;
+                break;
+            }
+        }
+    }
+    static std::vector<Rec> recs;
+    recs.clear();
+    auto drawRecGroups = [&] {
+        // Each receptor one piece, or two in the game's own look when lit
+        // (its glow, then its note), with the state it is drawn under - kind
+        // 0: none, 1: the lane's colours (a: the direction), 2: tinted (each
+        // its own colour), 3: three colours (a, b, c), 4: added light - and
+        // where it may draw: a square about its centre holding its biggest
+        // picture (idle, pressed or any frame lit) turned any way.
+        struct Piece {
+            int rec;
+            bool glow;
+            int kind;
+            uint32_t a, b, c;
+            Rectangle box;
+        };
+        static std::vector<Piece> pcs;
+        static std::vector<int> groupOf, groupFirst;
+        static std::vector<std::vector<int>> members;
+        pcs.clear();
+        for (size_t i = 0; i < recs.size(); ++i) {
+            const Rec& r = recs[i];
+            auto square = [&](float half) { return Rectangle{r.c.x - half, r.c.y - half, half * 2, half * 2}; };
+            if (ui.hasPiece(r.sk, r.dir, 1)) {
+                Piece p{int(i), false, 0, 0, 0, 0, square(std::max(r.size * 0.5f, ui.strumReach(r.dir, r.size, r.sk)))};
+                if (r.sh == 1 && ui.colourTemplate()) {
+                    if (r.lit != notecolor::kOwn) p.kind = 2;
+                    else if (r.dir >= 0 && r.dir <= 3) p.kind = 1, p.a = uint32_t(r.dir);
+                } else if (r.sh == 2) {
+                    p.kind = 3, p.a = r.cc[0], p.b = r.cc[1], p.c = r.cc[2];
+                }
+                pcs.push_back(p);
+            } else {
+                if (r.conf > 0.01f) pcs.push_back(Piece{int(i), true, 4, 0, 0, 0, square(r.size)});
+                pcs.push_back(Piece{int(i), false, 0, 0, 0, 0, square(r.size * 0.8f)});
+            }
+        }
+        const size_t n = pcs.size();
+        groupOf.assign(n, -1);
+        groupFirst.clear();
+        for (auto& m : members) m.clear();
+        for (size_t i = 0; i < n; ++i) {
+            const Piece& p = pcs[i];
+            // After every group holding an earlier piece it overlaps...
+            int after = 0;
+            for (size_t j = 0; j < i; ++j)
+                if (CheckCollisionRecs(p.box, pcs[j].box)) after = std::max(after, groupOf[j]);
+            // ...into the first group of its kind and colours there is, else a new one.
+            int g = -1;
+            for (int k = after; k < int(groupFirst.size()) && g < 0; ++k) {
+                const Piece& q = pcs[size_t(groupFirst[size_t(k)])];
+                if (q.kind == p.kind && q.a == p.a && q.b == p.b && q.c == p.c) g = k;
+            }
+            if (g < 0) {
+                g = int(groupFirst.size());
+                groupFirst.push_back(int(i));
+                if (members.size() < groupFirst.size()) members.emplace_back();
+            }
+            groupOf[i] = g;
+            members[size_t(g)].push_back(int(i));
+        }
+        for (size_t g = 0; g < groupFirst.size(); ++g) {
+            const Piece& first = pcs[size_t(groupFirst[g])];
+            const uint32_t cc[3] = {first.a, first.b, first.c};
+            if (first.kind == 1) ui.beginDir(int(first.a));
+            else if (first.kind == 2) ui.beginTinted();
+            else if (first.kind == 3) ui.beginColours(cc);
+            else if (first.kind == 4) BeginBlendMode(BLEND_ADDITIVE);
+            for (int i : members[g]) {
+                const Piece& p = pcs[size_t(i)];
+                const Rec& r = recs[size_t(p.rec)];
+                if (p.glow) recGlow(r);
+                else if (!recPicture(r)) recBody(r);
+            }
+            if (first.kind == 1 || first.kind == 2) ui.endDir();
+            else if (first.kind == 3) ui.endColours();
+            else if (first.kind == 4) EndBlendMode();
+        }
+        recs.clear();
+    };
     // Psych's layers: every receptor, then the note splashes, then the notes;
     // with Holds under receptors (issue #91) the held notes' trails first.
     const bool holdsUnder = s.holdsUnder;
     psychUi().holdAlpha = s.holdsOpaque ? 1.0f : 0.6f;
     for (int pass = holdsUnder ? -1 : 0; pass < 2; ++pass) {
-        if (pass == 1) drawSplashes();
+        if (pass == 1) {
+            if (!recs.empty()) drawRecGroups();
+            drawSplashes();
+        }
         for (int side = 0; side < 2; ++side) {
             if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
             for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
@@ -1971,7 +2155,6 @@ void PlayState::drawLanes() {
                 const float size = ns * std::fabs(sc);
                 const float alphaStrum = st.alpha;
                 const int dir = gfx::laneDir(chart_.keysOf(side), lane);
-                const Color col = gfx::dirColor(dir);
                 const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
                 // Notes come along the strum's direction (Psych's noteTweenDirection);
                 // the receptor itself keeps its own angle.
@@ -1986,46 +2169,9 @@ void PlayState::drawLanes() {
                 }
                 if (pass == 0 && st.visible && alphaStrum > 0.001f) {
                     keepOrder({c.x - size * 0.5f, c.y - size * 0.5f, size, size});
-                    double since = 0;
-                    float conf = confirmGlow(side, lane, &since);
-                    if (side == 0 ? !s.opponentStrums : !(cfg_.botplay ? s.botStrums : s.playerStrums)) conf = 0;
-                    const bool pressed = side == 1 && heldCount_[lane] > 0 && !cfg_.botplay;
-                    const int sstate = conf > 0.01f ? 2 : pressed ? 1 : 0;
-                    // Lit in the hit note's preset colour; pressed in the lane's
-                    // colour now (Quant-Based: a key down is on no division).
-                    const uint32_t lit = sstate == 2 ? confirmColor_[side][lane]
-                                         : sstate == 1 && preset != notecolor::kQuant ? presetColor(side, lane, songMs_)
-                                                                                      : notecolor::kOwn;
-                    // Its own skin (a script's texture, its character's
-                    // noteskin...); lit in the note colours when that is a
-                    // template, its own colours when not.
-                    int sk = anyLooks || !st.texture.empty() ? strumSkin(side, st) : -1;
-                    if (sk >= 0 && !ui.hasPiece(sk, dir, 1)) sk = -1;
-                    const bool skOwn = chart_.disableNoteRGB || (sk >= 0 && (!ui.skinTemplate(sk) || (st.texture.empty() && sideOwn_[side])));
-                    const int strumSh = !sstate || skOwn ? 0 : sk < 0 || mainTmpl ? 1 : 2;  // idle receptors stay grey
-                    if (strumSh == 1) {
-                        if (lit == notecolor::kOwn) ui.beginDir(dir);
-                        else ui.beginTinted();
-                    } else if (strumSh == 2) {
-                        uint32_t cc[3];
-                        lookColours(dir, lit, NoteLook{}, cc);
-                        ui.beginColours(cc);
-                    }
-                    const bool drawn = ui.strum(dir, c, size, sstate, alphaStrum, recAngle, since, strumSh == 1 ? lit : notecolor::kOwn, sk);
-                    if (strumSh == 1) ui.endDir();
-                    else if (strumSh == 2) ui.endColours();
-                    const Color litCol = lit == notecolor::kOwn ? col : rgbColor(lit);
-                    if (drawn) {
-                        // the Psych Engine interface drew it
-                    } else if (conf > 0.01f) {
-                        gfx::glow(c, size * 0.95f * conf, fade(litCol, 0.6f * alphaStrum));
-                        if (lit == notecolor::kOwn) gfx::drawNote(dir, c, size, alphaStrum, 1.0f + 0.06f * conf, recAngle);
-                        else gfx::drawNoteColored(dir, c, size, litCol, alphaStrum, 1.0f + 0.06f * conf, recAngle);
-                    } else if (pressed) {
-                        gfx::drawReceptor(dir, c, size, fade(gfx::mix(WHITE, litCol, 0.6f), alphaStrum), 0.9f, recAngle);
-                    } else {
-                        gfx::drawReceptor(dir, c, size, fade(WHITE, alphaStrum), 1.0f, recAngle);
-                    }
+                    const Rec r = recOf(side, lane, st, c, size, dir, recAngle);
+                    if (groupRecs) recs.push_back(r);
+                    else recDraw(r);
                 }
                 // Which way the notes come: the strum's downScroll (Psych 0.7 and
                 // later); along a turned direction, the game's scroll setting, as

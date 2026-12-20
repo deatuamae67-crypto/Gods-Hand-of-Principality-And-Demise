@@ -541,6 +541,37 @@ if(GH_BUILD_GAME)
     file(WRITE ${gh_rlgl} "${gh_src}")
     message(STATUS "Patched raylib's rlgl.h: textures clamp at their edges")
   endif()
+  # OpenGL ES (phones and tablets): the draw batch's buffers are orphaned
+  # before each upload (issue #136). Every time the pictures so far go to
+  # the graphics card (a change of shader, blend mode or target, tens of
+  # times a frame), raylib writes the next ones over the buffer the card has
+  # still to draw from; phones' graphics, which draw the whole frame at its
+  # end, then copy that buffer whole each time, or wait. Given fresh storage
+  # they do neither (the usual way to stream vertices on them). Desktop
+  # drivers keep raylib's way (Mesa's software one is slower orphaning).
+  # Applied once, in raylib's own source.
+  file(READ ${gh_rlgl} gh_src)
+  if(NOT gh_src MATCHES "GhOrphanBatch")
+    set(gh_orphaned 0)
+    foreach(gh_part "vertices|3*sizeof(float)" "texcoords|2*sizeof(float)" "normals|3*sizeof(float)" "colors|4*sizeof(unsigned char)")
+      string(REPLACE "|" ";" gh_pp "${gh_part}")
+      list(GET gh_pp 0 gh_arr)
+      list(GET gh_pp 1 gh_size)
+      set(gh_upload "glBufferSubData(GL_ARRAY_BUFFER, 0, RLGL.State.vertexCounter*${gh_size}, batch->vertexBuffer[batch->currentBuffer].${gh_arr});")
+      string(FIND "${gh_src}" "${gh_upload}" gh_at)
+      if(NOT gh_at EQUAL -1)
+        string(REPLACE "${gh_upload}"
+          "#if defined(GRAPHICS_API_OPENGL_ES2)\n        glBufferData(GL_ARRAY_BUFFER, batch->vertexBuffer[batch->currentBuffer].elementCount*4*${gh_size}, NULL, GL_DYNAMIC_DRAW);  // GhOrphanBatch (God's Hand)\n#endif\n        ${gh_upload}"
+          gh_src "${gh_src}")
+        math(EXPR gh_orphaned "${gh_orphaned} + 1")
+      endif()
+    endforeach()
+    if(NOT gh_orphaned EQUAL 4)
+      message(FATAL_ERROR "Could not patch ${gh_rlgl}: ${gh_orphaned} of 4 uploads (raylib 5.5 expected)")
+    endif()
+    file(WRITE ${gh_rlgl} "${gh_src}")
+    message(STATUS "Patched raylib's rlgl.h: the draw batch's buffers are orphaned before each upload")
+  endif()
   if(ANDROID)
     # Android: make raylib follow the window when it changes size (see
     # cmake/raylib_android_resize.c). Applied once, in raylib's own source.
