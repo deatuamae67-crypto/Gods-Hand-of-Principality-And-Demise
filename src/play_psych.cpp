@@ -2458,6 +2458,8 @@ void PlayState::drawCutscene() {
 
 // ------------------------------------------------------------- script API --
 
+double PlayState::gameClock() const { return app().scriptClock(); }
+
 bool PlayState::getGameProp(std::string_view path, Value& out) {
     App& a = app();
     const Settings& s = a.settings;

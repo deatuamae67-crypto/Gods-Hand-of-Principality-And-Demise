@@ -164,6 +164,11 @@ public:
     bool touchMode = false;  // on-screen buttons (Android, or --touch)
     Modifiers mods;
     double now = 0, dt = 0, startTime = 0;
+    // os.clock in scripts (issue #127): -1 (the real time) except in
+    // Rendering mode, where it is the video's time since the game started
+    // (and the real time this frame has taken so far, so a script waiting
+    // on it in a loop still gets there).
+    double scriptClock() const;
     float fps = 0;
     bool quit = false;
     // Frame timing (ms, smoothed) for the debug overlay; --perf prints it every second.
@@ -295,6 +300,7 @@ private:
     double volumeShownAt_ = -10;
     double perfSince_ = 0;
     double renderClock_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
+    double frameReal_ = 0;  // nowSec() when this frame started
     double renderT0_ = -1;  // the game clock when the recording started (-1: none yet)
     bool renderTried_ = false;
     bool screenProbed_ = false;  // iOS: what one frame drew, read back once (the CI's simulator check)

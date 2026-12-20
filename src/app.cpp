@@ -730,6 +730,7 @@ int App::run(int argc, char** argv) {
             const double step = renderer.frameTime() / double(renderSubframes());
             renderClock_ += step;
             now = renderClock_;
+            frameReal_ = nowSec();
             input.poll(now);
             if (touchMode) touch.update(input, now);  // STOP on a touchscreen (issue #63)
             dt = step;
@@ -1431,6 +1432,11 @@ float menuPulse() {
     const double b = app().menuBeat();
     const double frac = b - std::floor(b);
     return float(std::exp(-frac * 6.0));
+}
+
+double App::scriptClock() const {
+    if (!renderer.active()) return -1;
+    return now - startTime + std::max(0.0, nowSec() - frameReal_);
 }
 
 void drawMenuBackground(double now, unsigned tintHex, float pulse) {

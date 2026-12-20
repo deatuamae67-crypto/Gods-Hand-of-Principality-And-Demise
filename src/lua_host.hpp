@@ -30,6 +30,11 @@ class ScriptGame {
 public:
     virtual ~ScriptGame() = default;
     virtual double songPosition() const = 0;  // ms
+    // os.clock: the seconds the game's clock has run since the game started
+    // (issue #127): in Rendering mode the video's, so shaders animated with
+    // it keep their speed in the video however slowly its frames are made.
+    // < 0: the real time since the game started.
+    virtual double gameClock() const { return -1; }
     // Game-level properties: health, songScore, botPlay, ClientPrefs, ...
     virtual bool getGameProp(std::string_view path, scene::Value& out) = 0;
     virtual bool setGameProp(std::string_view path, const scene::Value& v) = 0;

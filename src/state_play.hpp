@@ -77,6 +77,7 @@ public:
 
     // ---- ScriptGame (play_psych.cpp)
     double songPosition() const override { return songMs_; }
+    double gameClock() const override;
     bool getGameProp(std::string_view path, scene::Value& out) override;
     bool setGameProp(std::string_view path, const scene::Value& v) override;
     void recalculateRating() override;

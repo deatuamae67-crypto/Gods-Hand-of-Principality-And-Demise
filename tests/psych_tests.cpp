@@ -47,7 +47,9 @@ struct StubGame : ScriptGame {
     double pos = 0, health = 1, score = 0, iconY = 0;  // iconY: a HUD object the game keeps (iconP1)
     std::vector<std::string> events, prints;
     int countdownStarts = 0;
+    double clock = -1;  // os.clock's game clock (-1: the real time)
     double songPosition() const override { return pos; }
+    double gameClock() const override { return clock; }
     bool getGameProp(std::string_view p, scene::Value& out) override {
         if (p == "health") { out = health; return true; }
         if (p == "songScore") { out = score; return true; }
@@ -555,6 +557,16 @@ void testLua() {
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
     host.call("onBeatHit");
     PCHECK(!game.prints.empty() && std::atof(game.prints.back().c_str()) >= 0.1 && std::atof(game.prints.back().c_str()) < 5);
+    // In Rendering mode it is the game's clock, the video's time (issue #127):
+    // a shader's iTime moves as the video does, however slowly it is made.
+    game.prints.clear();
+    PCHECK(host.loadString("clock2.lua", R"LUA(
+        function onStepHit() debugPrint(string.format('%.3f', os.clock())) end)LUA"));
+    game.clock = 12.5;
+    host.call("onStepHit");
+    game.clock = -1;
+    host.call("onStepHit");
+    PCHECK(game.prints.size() == 2 && game.prints[0] == "12.500" && game.prints[1] != "12.500");
 
     // JS Engine's PlayState.doTwist() from scripts (issue #60, HSB SYSTEM's
     // fadeEvents.lua): runHaxeCode('game.doTwist();') and callMethod('doTwist').

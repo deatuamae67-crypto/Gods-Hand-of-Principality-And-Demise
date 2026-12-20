@@ -2869,9 +2869,11 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
     // os.clock: seconds since the game started, as on Windows (where Psych
     // mods are made). The C clock() of Linux and Android counts CPU time, so
     // shaders animated with setShaderFloat(..., 'iTime', os.clock()) ran
-    // faster or slower with the CPU load.
+    // faster or slower with the CPU load. The game's clock (issue #127): in
+    // Rendering mode the video's time, so they keep their speed in the video.
     lua_pushcfunction(L, [](lua_State* L2) {
-        lua_pushnumber(L2, std::chrono::duration<double>(std::chrono::steady_clock::now() - gameStart()).count());
+        const double game = G(L2).gameClock();
+        lua_pushnumber(L2, game >= 0 ? game : std::chrono::duration<double>(std::chrono::steady_clock::now() - gameStart()).count());
         return 1;
     });
     lua_setfield(L, -2, "clock");
