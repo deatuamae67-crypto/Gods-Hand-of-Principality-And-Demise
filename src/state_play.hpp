@@ -536,6 +536,12 @@ private:
     // touchscreens each gets a button.
     std::vector<int> scriptKeys_;
     double lastSplash_[kMaxKeys] = {};
+    double lastOppSplash_[kMaxKeys] = {};  // Options > Opponent note splashes (#104)
+    // Options > Splash count (#104): when the game's own bursts came on each
+    // receptor (side, lane), the newest kBurstSlots.
+    static constexpr int kBurstSlots = 16;
+    double burstAt_[2][kMaxKeys][kBurstSlots] = {};
+    bool burstRoom(int side, int lane, double now);
 
     // ---- Psych's note splashes (play_splash.cpp, issue #76)
     // What scripts gave the notes of a note type on a side (Psych's Note
@@ -634,6 +640,27 @@ private:
     bool psychSplash(int side, int lane, int type, uint32_t hitColour);
     void drawSplashes();
     void unloadSplashShaders();
+    void ensureSplashShaders();
+    // Options > Splash count (#104): room for a splash on a receptor (the oldest go).
+    void splashLimit(int side, int lane);
+    // Hold note splashes (issue #104, H-Slice+JS's): one a receptor while its
+    // notes are held (until: the song ms the last of them ends), then the end
+    // burst - H-Slice's holdCover picture when the Psych copy or a mod has
+    // one (its loop and end animations, in the note's colours), else the
+    // game's own glow and sparks.
+    struct HoldCover {
+        bool on = false, ending = false;
+        double until = 0, since = 0;  // song ms: the holds' end; the loop's (or the end's) start
+        uint32_t colour = 0;          // the note's colour (notecolor::kOwn: its direction's)
+        double sparkAt = 0;           // the game's own: the last sparks (real time)
+    };
+    HoldCover holdCovers_[2][kMaxKeys];
+    int holdCoverSheet_ = -2;  // -2: not looked for yet; -1: none (the game's own)
+    std::vector<int> holdCoverLoop_, holdCoverEnd_;
+    void startHoldCover(int side, int lane, double until, uint32_t colour);
+    void dropHoldCover(int side, int lane) { holdCovers_[side & 1][lane].on = false; }
+    void drawHoldCovers();
+    void tauntOnGo();  // Options > Taunt on 'Go' (#104)
     bool finished_ = false, songStarted_ = false, countdownStarted_ = false, endRequested_ = false;
     double songStartAt_ = -1;  // when the song started (Psych's time bar fades in)
     double scoreBopAt_ = -10;  // last note you hit (Psych's score text zoom)

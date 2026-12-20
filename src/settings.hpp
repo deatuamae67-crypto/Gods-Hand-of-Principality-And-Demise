@@ -16,10 +16,13 @@ constexpr int kPadBase = 1000;  // gamepad buttons are mapped to codes 1000+butt
 // JS Engine's Icon Bounce types (issue #65), in its order.
 enum IconBounce : int {
     kBounceSwing, kBounceDaveBambi, kBounceOldPsych, kBounceNewPsych, kBounceVsSteve, kBouncePlank, kBounceStrident, kBounceNone,
+    // Issue #104: H-Slice's Icon Bop Types and Golden Apple's (after None, so saved settings keep theirs).
+    kBounceHSlice, kBounceHorizontal, kBounceVertical, kBounceDrill, kBounceHrk, kBounceGoldenApple,
     kIconBounceCount
 };
-inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
-                                                                  "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
+inline constexpr const char* kIconBounceNames[kIconBounceCount] = {
+    "Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None",
+    "H-Slice", "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple"};
 
 // Options > Time bar: Psych's types, then JS Engine's of issue #104, in the
 // settings' numbering (Disabled stays 3, as before them).
@@ -391,6 +394,24 @@ struct Settings {
     float perfectWindow = 15;
     bool comboNotes = false;
     int popupSpeed = 0;
+    // Note splashes (issue #104, H-Slice+JS's): over the notes (JS Engine's
+    // layers; Psych draws them under), the opponent's hits splash too, a
+    // splash on held notes while they are held and when they end (each side
+    // its own), and how many splashes a receptor shows at once (0: no limit).
+    bool splashesOverNotes = true;
+    bool opponentSplashes = false;
+    bool holdSplashes = true;
+    bool opponentHoldSplashes = false;
+    int splashCount = 0;
+    // Health and icons (issue #104): the health bar eases to the health
+    // (JS Engine's Health Tweening; off: where it is each frame), the icons'
+    // bounce follows the health (H-Slice's Icon Strength on HP), the
+    // characters taunt on the countdown's "Go!" (JS Engine's Taunt on 'GO'),
+    // and hold trails go over the notes (they show where notes hide them).
+    bool smoothHealth = true;
+    bool iconStrength = false;
+    bool tauntOnGo = false;
+    bool holdsOverNotes = false;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -435,6 +456,15 @@ struct Settings {
         f("perfectWindow", perfectWindow, 1.0f, 45.0f);
         f("comboNotes", comboNotes);
         f("popupSpeed", popupSpeed, 0, kPopupSpeedCount - 1);
+        f("splashesOverNotes", splashesOverNotes);
+        f("opponentSplashes", opponentSplashes);
+        f("holdSplashes", holdSplashes);
+        f("opponentHoldSplashes", opponentHoldSplashes);
+        f("splashCount", splashCount, 0, 15);
+        f("smoothHealth", smoothHealth);
+        f("iconStrength", iconStrength);
+        f("tauntOnGo", tauntOnGo);
+        f("holdsOverNotes", holdsOverNotes);
     }
 
     Settings();

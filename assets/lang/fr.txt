@@ -779,7 +779,7 @@ converting...	conversion...
 Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.	Des parties dans tout format que le jeu lit, mélangées : .json, .ghx, .thr, .bin, .raid.
 More spammable inputs	Entrées plus spammables
 Icon bounce	Rebond des icônes
-How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Comment les icônes de vie rebondissent à chaque temps, comme l'Icon Bounce de JS Engine : New Psych est celui de Psych ; les autres viennent d'anciens moteurs et de mods (Dave and Bambi les écrase selon ta vie, Plank Engine et Strident Crisis les font aussi tourner).
+How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too); H-Slice's grow them (Horizontal and Vertical squash them, Drill and HRK Style turn them); Golden Apple's stretch them by your health.	Comment les icônes de vie sautent à chaque temps, comme l'Icon Bounce de JS Engine : New Psych est celui de Psych ; les autres viennent de moteurs plus anciens et de mods (Dave and Bambi les écrase selon ta vie, Plank Engine et Strident Crisis les tournent aussi) ; ceux de H-Slice les agrandissent (Horizontal et Vertical les écrasent, Drill et HRK Style les tournent) ; Golden Apple les étire selon ta vie.
 Opponent health drain   	Drain de vie de l'adversaire   
 Health drain level   %.1f	Niveau du drain de vie   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Drain de vie : chaque note que touche l'adversaire te prend un peu de vie (fois le niveau)
@@ -1058,3 +1058,22 @@ With Names or Scientific: note counts shortened from a thousand on (1.34 thousan
 As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so mashing never takes health with early WACKs. Off in WR mode.	Comme dans JS Engine : une touche pressée avec plus de deux notes de sa colonne à portée les touche toutes, pas seulement la première. Les notes arrivent à portée une demi-fenêtre en avance, comme dans JS Engine, donc marteler ne retire jamais de vie avec des WACK précoces. Désactivé en mode WR.
 Lanes for charts with this many keys. Violet: a key you chose.	Colonnes pour les charts avec ce nombre de touches. Violet : une touche que tu as choisie.
 Menu style	Style du menu
+  Splashes over notes	  Splashes devant les notes
+The splashes in front of the notes, as JS Engine draws them. OFF: under the notes, as Psych.	Les splashes devant les notes, comme JS Engine les dessine. DÉSACTIVÉ : sous les notes, comme dans Psych.
+  Opponent note splashes	  Splashes de l'adversaire
+The opponent's hits splash on its receptors too, as H-Slice+JS's Opponent Note Splash.	Les frappes de l'adversaire éclaboussent aussi ses récepteurs, comme l'Opponent Note Splash de H-Slice+JS.
+  Hold note splashes	  Splashes des notes tenues
+A splash on the receptor while you hold a note, and a burst when the hold ends, as H-Slice+JS's Hold Splashes (its holdCover picture when your Psych copy or the mod has one).	Un splash sur le récepteur tant que tu tiens une note, et une explosion quand elle finit, comme les Hold Splashes de H-Slice+JS (son image holdCover quand ta copie de Psych ou le mod en a une).
+  Opponent hold splashes	  Splashes des notes tenues de l'adversaire
+The same on the opponent's receptors while it holds its notes.	La même chose sur les récepteurs de l'adversaire tant qu'il tient ses notes.
+  Splash count	  Nombre de splashes
+How many splashes a receptor shows at once (No limit: every one). A skin's splash takes the oldest one's place; the game's own bursts wait for room (spam stays light).	Combien de splashes un récepteur montre à la fois (Sans limite : tous). Le splash d'un skin prend la place du plus ancien ; les explosions du jeu attendent qu'il y ait de la place (le spam reste léger).
+No limit	Sans limite
+Taunt on 'Go'	Provocation sur 'Go'
+The characters cheer on the countdown's "Go!" (their hey or cheer animation, else their up pose), as JS Engine's Taunt on 'GO'.	Les personnages acclament au "Go!" du compte à rebours (leur animation hey ou cheer, sinon leur pose vers le haut), comme le Taunt on 'GO' de JS Engine.
+  Icon strength	  Force des icônes
+The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more the more health you have, the opponent's the less.	Les icônes sautent selon la vie, comme l'Icon Strength on HP de H-Slice+JS : la tienne d'autant plus que tu as de la vie, celle de l'adversaire d'autant moins.
+Smooth health bar	Barre de vie fluide
+The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes where the health is at once, each frame.	La barre de vie glisse vers la vie, comme le Health Tweening de JS Engine. DÉSACTIVÉ : elle va où est la vie tout de suite, à chaque image.
+Show holds behind notes	Notes tenues devant les notes
+Held notes' trails drawn over the notes of their lane: the notes go behind the holds. OFF: the notes over the trails, as Psych.	Les traînées des notes tenues dessinées par-dessus les notes de leur colonne : les notes passent derrière les tenues. DÉSACTIVÉ : les notes par-dessus les traînées, comme dans Psych.

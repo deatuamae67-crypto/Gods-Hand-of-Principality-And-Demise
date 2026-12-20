@@ -3441,6 +3441,28 @@ void testPulseForgeStyle() {
                r.perfectWindow == 20 && r.popupSpeed == kPopupFast);
         SCHECK(std::fabs(popupBeat(kPopupBpm, 120) - 0.5f) < 1e-6f && popupBeat(kPopupFull, 120) == 1.6f && popupBeat(kPopupSlow, 300) == 1.0f &&
                popupBeat(kPopupMedium, 60) == 0.5f && popupBeat(kPopupFast, 60) == 0.25f && popupBeat(kPopupBpm, 0) == 60.0f);
+        // Splashes, health and icons (issue #104): splashes over the notes, the player's hold
+        // splashes and no splash limit by default; the opponent's splashes, Icon strength,
+        // Taunt on 'Go' and holds over the notes off; smooth health on.
+        {
+            const Settings d;
+            SCHECK(d.splashesOverNotes && !d.opponentSplashes && d.holdSplashes && !d.opponentHoldSplashes && d.splashCount == 0 &&
+                   d.smoothHealth && !d.iconStrength && !d.tauntOnGo && !d.holdsOverNotes && d.iconBounce == kBounceNewPsych);
+        }
+        s.splashesOverNotes = s.holdSplashes = s.smoothHealth = false;
+        s.opponentSplashes = s.opponentHoldSplashes = s.iconStrength = s.tauntOnGo = s.holdsOverNotes = true;
+        s.splashCount = 3;
+        s.iconBounce = kBounceGoldenApple;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && !r.splashesOverNotes && !r.holdSplashes && !r.smoothHealth && r.opponentSplashes &&
+               r.opponentHoldSplashes && r.iconStrength && r.tauntOnGo && r.holdsOverNotes && r.splashCount == 3 &&
+               r.iconBounce == kBounceGoldenApple);
+        std::ofstream(str(base / "old.cfg")) << "splashCount=99\niconBounce=99\n";
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && o.splashCount == 15 && o.iconBounce == kIconBounceCount - 1);
+        }
+        SCHECK(std::string(kIconBounceNames[kBounceHrk]) == "HRK Style" && std::string(kIconBounceNames[kBounceGoldenApple]) == "Golden Apple");
     }
 #endif
     // Every character of the language tables has a letter.

@@ -142,6 +142,17 @@ public:
              "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
              "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
              {0, 1, 2, 3}, {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"}},
+            {Row::Bool, "  Splashes over notes", "The splashes in front of the notes, as JS Engine draws them. OFF: under the "
+             "notes, as Psych.", &s.splashesOverNotes},
+            {Row::Bool, "  Opponent note splashes", "The opponent's hits splash on its receptors too, as H-Slice+JS's Opponent "
+             "Note Splash.", &s.opponentSplashes},
+            {Row::Bool, "  Hold note splashes", "A splash on the receptor while you hold a note, and a burst when the hold ends, "
+             "as H-Slice+JS's Hold Splashes (its holdCover picture when your Psych copy or the mod has one).", &s.holdSplashes},
+            {Row::Bool, "  Opponent hold splashes", "The same on the opponent's receptors while it holds its notes.",
+             &s.opponentHoldSplashes},
+            {Row::Choice, "  Splash count", "How many splashes a receptor shows at once (No limit: every one). A skin's splash "
+             "takes the oldest one's place; the game's own bursts wait for room (spam stays light).", nullptr, nullptr, 0, 0, 0, &s.splashCount, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
+             {"No limit", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -172,6 +183,8 @@ public:
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
             {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
              "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
+            {Row::Bool, "Taunt on 'Go'", "The characters cheer on the countdown's \"Go!\" (their hey or cheer animation, else "
+             "their up pose), as JS Engine's Taunt on 'GO'.", &s.tauntOnGo},
             {Row::Action, "Characters...", "Who stands on the stage in songs without characters of their own (the game's songs): "
              "yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every "
              "character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change."},
@@ -272,8 +285,15 @@ public:
             {Row::Number, "Health bar opacity", "The health bar and the icons.", nullptr, &s.healthBarAlpha, 0, 1, 0.1f},
             {Row::Choice, "Icon bounce", "How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is "
              "Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine "
-             "and Strident Crisis turn them too).", nullptr, nullptr, 0, 0, 0, &s.iconBounce, {0, 1, 2, 3, 4, 5, 6, 7},
-             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
+             "and Strident Crisis turn them too); H-Slice's grow them (Horizontal and Vertical squash them, Drill and HRK Style "
+             "turn them); Golden Apple's stretch them by your health.", nullptr, nullptr, 0, 0, 0, &s.iconBounce,
+             {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 7},
+             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "H-Slice",
+              "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple", "None"}},
+            {Row::Bool, "  Icon strength", "The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more "
+             "the more health you have, the opponent's the less.", &s.iconStrength},
+            {Row::Bool, "Smooth health bar", "The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes "
+             "where the health is at once, each frame.", &s.smoothHealth},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
              "notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: "
@@ -366,6 +386,8 @@ public:
              "Psych interface."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
+            {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
+             "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
              "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
             {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "

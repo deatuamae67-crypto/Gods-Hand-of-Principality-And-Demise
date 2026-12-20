@@ -374,6 +374,7 @@ void PlayState::update(double dt) {
         for (int64_t b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
             if (b >= -4 && b <= -1) {
                 sfxPlay(Sfx(int(Sfx::Count3) + int(b + 4)));
+                if (b == -1) tauntOnGo();  // "Go!"
                 if (scripts_) scripts_->call("onCountdownTick", {scene::Value(double(b + 4))});
             }
         lastCount_ = cb;
@@ -436,7 +437,9 @@ void PlayState::update(double dt) {
     beatPulse_ = std::max(0.0f, beatPulse_ - float(dt) * 4.0f);
     minePulse_ = std::max(0.0f, minePulse_ - float(dt) * 3.0f);
     // The bar shows what is inside it: Over Health past either end shows it full or empty.
-    healthShown_ = approach(healthShown_, float(std::clamp(session_.health, 0.0, std::max(0.0, session_.maxHealth))), 10.0f, float(dt));
+    // Options > Smooth health bar (issue #104, JS Engine's Health Tweening): eased, else where the health is.
+    const float healthNow = float(std::clamp(session_.health, 0.0, std::max(0.0, session_.maxHealth)));
+    healthShown_ = a.settings.smoothHealth ? approach(healthShown_, healthNow, 10.0f, float(dt)) : healthNow;
     if (speedTweenDur_ > 0) {
         speedTweenT_ = std::min(speedTweenDur_, speedTweenT_ + dt);
         const double k = psych::ease(speedTweenEase_, speedTweenT_ / speedTweenDur_);
@@ -864,6 +867,9 @@ void PlayState::restart() {
     popups_.clear();
     fx_.clear();
     splashes_.clear();
+    for (auto& side : holdCovers_)
+        for (HoldCover& h : side) h = HoldCover{};
+    std::fill(&burstAt_[0][0][0], &burstAt_[0][0][0] + 2 * kMaxKeys * kBurstSlots, 0.0);
     std::fill(std::begin(boxW_), std::end(boxW_), 0.0f);  // HaxePixel's boxes start as wide as their counts
     boxAt_ = -1;
     if (scene_) {  // no ghosts left from the last try (issue #74)
@@ -1357,9 +1363,12 @@ void PlayState::handleNoteEvents() {
                       perfect);
                 if (ev.rating == kDivine && a.settings.noteSplashes && now - lastSplash_[ev.lane] > 0.06) {
                     // Psych's splash (its picture, rules and colours), else God's Hand's burst.
-                    if (!psychSplash(1, ev.lane, ev.noteType, confirmColor_[1][ev.lane])) splash(1, ev.lane);
+                    if (!psychSplash(1, ev.lane, ev.noteType, confirmColor_[1][ev.lane]) && burstRoom(1, ev.lane, now)) splash(1, ev.lane);
                     lastSplash_[ev.lane] = now;
                 }
+                // Options > Hold note splashes (#104): on the receptor while the note is held.
+                if (ev.length > 0 && a.settings.noteSplashes && a.settings.holdSplashes)
+                    startHoldCover(1, ev.lane, ev.time + ev.length, confirmColor_[1][ev.lane]);
                 // Every note its own hitsound, on its sample of the song
                 // (the moment of the press; the note's own time for bots).
                 if (a.settings.hitsoundVol > 0 && !req_.preview){
@@ -1377,6 +1386,7 @@ void PlayState::handleNoteEvents() {
             case GameEvent::PlayerMiss:
             case GameEvent::HoldDrop:
             case GameEvent::GhostMiss:
+                if (ev.type == GameEvent::HoldDrop && ev.lane < kMaxKeys) dropHoldCover(1, ev.lane);  // let go of: no end burst
                 charOf(singerOf(ev.flags)).miss(dir, now);
                 fileCharMiss(ev);
                 vis_.miss();
@@ -1408,6 +1418,15 @@ void PlayState::handleNoteEvents() {
                 vis_.opponentHit();
                 // Options > Combo <-> Notes (#104): the opponent's hits pop up too, counting both sides' notes.
                 if (a.settings.comboNotes && a.settings.comboPopups) popup("", WHITE, "", false, true);
+                // Options > Opponent note splashes and Opponent hold splashes (#104, H-Slice+JS's).
+                if (a.settings.noteSplashes && oppStrumsShown() && ev.lane < kMaxKeys) {
+                    if (a.settings.opponentSplashes && now - lastOppSplash_[ev.lane] > 0.06) {
+                        if (!psychSplash(0, ev.lane, ev.noteType, confirmColor_[0][ev.lane]) && burstRoom(0, ev.lane, now)) splash(0, ev.lane);
+                        lastOppSplash_[ev.lane] = now;
+                    }
+                    if (ev.length > 0 && a.settings.opponentHoldSplashes)
+                        startHoldCover(0, ev.lane, ev.time + ev.length, confirmColor_[0][ev.lane]);
+                }
                 if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
                 fileCharSing(0, ev);
                 if (psych_) psychNoteHit(ev, true);
@@ -2265,10 +2284,16 @@ void PlayState::drawLanes() {
     // with Holds under receptors (issue #91) the held notes' trails first.
     const bool holdsUnder = s.holdsUnder;
     psychUi().holdAlpha = s.holdsOpaque ? 1.0f : 0.6f;
+    // Options > Splashes over notes (#104): JS Engine's layers, the splashes
+    // (and the hold splashes) over the notes; off, Psych's, under them.
+    const bool splashesOver = s.splashesOverNotes;
     for (int pass = holdsUnder ? -1 : 0; pass < 2; ++pass) {
         if (pass == 1) {
             if (!recs.empty()) drawRecGroups();
-            drawSplashes();
+            if (!splashesOver) {
+                drawSplashes();
+                drawHoldCovers();
+            }
         }
         for (int side = 0; side < 2; ++side) {
             if (side == 0 && !oppStrumsShown()) continue;  // Options: opponent notes (Psych hides their receptors and notes); Play Both Sides
@@ -2391,30 +2416,36 @@ void PlayState::drawLanes() {
                     // played and counted. Note detail "Full" draws each one (as
                     // main's GHX lanes do).
                     const bool adaptive = s.noteDetail == 0;
-                    size_t stackBest = SIZE_MAX;
-                    double stackT = 0, stackEnd = 0;
-                    for (size_t i = nextTrailCandidate(size_t(lo-v.begin()));
-                         (pass == -1 || !holdsUnder) && i < size_t(hi-v.begin());
-                         i = nextTrailCandidate(i+1)) {
-                        const LaneNote& n = v[i];
-                        if (n.len <= 0) continue;
-                        if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
-                        if (stackBest != SIZE_MAX && adaptive && !anyVis && n.t - stackT < 1.0) {
-                            const LaneNote& b = v[stackBest];
-                            if (n.state == b.state && n.kind == b.kind && n.type == b.type && n.flags == b.flags) {
-                                if (n.t + n.len > stackEnd) {
-                                    stackBest = i;
-                                    stackEnd = n.t + n.len;
+                    // Options > Show holds behind notes (#104): the trails over
+                    // the heads (drawn after them), as H-Slice+JS's can show.
+                    const bool trailsLast = s.holdsOverNotes && !holdsUnder && pass == 1;
+                    auto drawTrails = [&, trailLo = lo, trailHi = hi] {
+                        size_t stackBest = SIZE_MAX;
+                        double stackT = 0, stackEnd = 0;
+                        for (size_t i = nextTrailCandidate(size_t(trailLo - v.begin()));
+                             (pass == -1 || !holdsUnder) && i < size_t(trailHi - v.begin());
+                             i = nextTrailCandidate(i + 1)) {
+                            const LaneNote& n = v[i];
+                            if (n.len <= 0) continue;
+                            if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
+                            if (stackBest != SIZE_MAX && adaptive && !anyVis && n.t - stackT < 1.0) {
+                                const LaneNote& b = v[stackBest];
+                                if (n.state == b.state && n.kind == b.kind && n.type == b.type && n.flags == b.flags) {
+                                    if (n.t + n.len > stackEnd) {
+                                        stackBest = i;
+                                        stackEnd = n.t + n.len;
+                                    }
+                                    continue;
                                 }
-                                continue;
                             }
+                            if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
+                            stackBest = i;
+                            stackT = n.t;
+                            stackEnd = n.t + n.len;
                         }
                         if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
-                        stackBest = i;
-                        stackT = n.t;
-                        stackEnd = n.t + n.len;
-                    }
-                    if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
+                    };
+                    if (!trailsLast) drawTrails();
                     // Notes less than a pixel apart look the same drawn once, so a
                     // lane never draws more notes than it has pixels (spam charts
                     // stay smooth); with Note detail "Adaptive" the gap grows
@@ -2511,6 +2542,7 @@ void PlayState::drawLanes() {
                             }
                         }
                     }
+                    if (trailsLast) drawTrails();
                     shLeave();
                     cur = LaneSh::Off;
                 }
@@ -2520,6 +2552,11 @@ void PlayState::drawLanes() {
                 }
             }
         }
+    }
+    if (splashesOver) {
+        if (cpuNotes) noteRaster_.flush();  // the notes collected so far go on screen under them
+        drawSplashes();
+        drawHoldCovers();
     }
     if (cpuNotes) noteRaster_.endFrame();
 }
@@ -3071,6 +3108,35 @@ const char* const kIconObjects[2] = {"iconP2", "iconP1"};
 // option says (Psych's own is New Psych). 0 is iconP2 (the left icon), 1
 // iconP1. What JS Engine's frame update undoes right away is left out (Plank
 // Engine's offsets, Strident Crisis's scale tweens, VS Steve's squash).
+// Options > Taunt on 'Go' (issue #104, JS Engine's): at "Go!" the opponent,
+// the player and the girlfriend cheer - their "hey", else "cheer", else
+// their up pose - for 0.6 s, as a Hey! event does.
+void PlayState::tauntOnGo() {
+    if (!app().settings.tauntOnGo || bgHidden_) return;
+    auto taunt = [](scene::Character* ch) {
+        if (!ch) return;
+        const char* anims[3] = {"hey", "cheer", "singUP"};
+        for (const char* an : anims) {
+            if (!ch->hasAnim(an)) continue;
+            ch->playAnim(an, true);
+            ch->specialAnim = true;
+            ch->heyTimer = 0.6;
+            return;
+        }
+    };
+    if (psych_ && scene_) {
+        taunt(scene_->dad.get());
+        taunt(scene_->bf.get());
+        taunt(scene_->gf.get());
+        return;
+    }
+    const double now = app().now;
+    for (int side = 0; side < 2; ++side) {
+        if (scene::Character* fc = fileCharOf(side)) taunt(fc);
+        else charOf(side).sing(gfx::kUp, now, 0.6);
+    }
+}
+
 void PlayState::bopIcons(int64_t beat) {
     const int type = app().settings.iconBounce;
     if (type == kBounceNone) return;
@@ -3157,12 +3223,72 @@ void PlayState::bopIcons(int64_t beat) {
                 tween(p2.tangle, 15, 0, crochet / 1000.0 / rate, "expoOut");
             }
             break;
+        case kBounceHSlice:
+        case kBounceHorizontal:
+        case kBounceVertical:
+        case kBounceDrill:
+        case kBounceHrk:
+            // H-Slice's beatHit (issue #104): how much wider and taller each
+            // icon gets (index 0 the left one, iconP2) and how far it turns;
+            // its frame update brings them back.
+            for (int i = 0; i < 2; ++i) {
+                IconPose& p = iconPose_[i];
+                float mx = 0.2f, my = 0.2f, ang = 0;
+                if (type == kBounceHorizontal) my = -0.4f;
+                else if (type == kBounceVertical) mx = -0.4f;
+                else if (type == kBounceDrill) {
+                    mx = 0.6f;
+                    my = 0;
+                    ang = i == 0 ? 25.0f : -25.0f;
+                } else if (type == kBounceHrk) {
+                    const bool big = (beat % 2 == 0) == (i == 0);  // even beats the left icon's, odd ones the right's
+                    mx = big ? 0.8f : 0.2f;
+                    my = big ? 0.2f : 0.15f;
+                    ang = big ? 30.0f : -20.0f;
+                }
+                p.sx = 1 + mx;
+                p.sy = 1 + my;
+                p.angle = ang;
+                p.tsx.on = p.tsy.on = p.tangle.on = false;
+            }
+            break;
+        case kBounceGoldenApple: {
+            // Golden Apple's (Dave and Bambi 2.5's "health icon bounce but
+            // epic"): yours wider and flatter the more health you have, the
+            // opponent's the less - its height from the other icon's, as there.
+            const double funny = std::clamp(double(healthShown_) / std::max(1e-9, session_.maxHealth), 0.0, 1.0) + 0.01;
+            IconPose& mine = playerLeft_ ? p2 : p1;
+            IconPose& other = playerLeft_ ? p1 : p2;
+            const float otherH = other.sy;
+            resize(mine, 50 * funny, 0);
+            mine.sy = std::max(0.01f, float(std::floor(150.0 * otherH - 25 * funny) / 150.0));
+            resize(other, 50 * (2 - funny), -25 * (2 - funny));
+            for (IconPose* p : {&p1, &p2}) p->tsx.on = p->tsy.on = false;
+            break;
+        }
         default:  // New Psych
             for (IconPose* p : {&p1, &p2}) {
                 p->sx = p->sy = 1.2f;
                 p->tsx.on = p->tsy.on = false;
             }
             break;
+    }
+    // Icon strength (issue #104, H-Slice's Icon Strength on HP): each icon's
+    // bounce raised to the power of its side's health (0 to 2, Psych's): the
+    // player's icon the health, the opponent's 2 less it.
+    if (app().settings.iconStrength) {
+        const float frac = std::clamp(healthShown_ / float(std::max(1e-9, session_.maxHealth)), 0.0f, 1.0f);
+        const int playerIcon = playerLeft_ ? 0 : 1;
+        for (int i = 0; i < 2; ++i) {
+            IconPose& p = iconPose_[i];
+            const float r = i == playerIcon ? 2 * frac : 2 - 2 * frac;
+            p.sx = std::pow(std::max(0.01f, p.sx), r);
+            p.sy = std::pow(std::max(0.01f, p.sy), r);
+            if (p.tsx.on) p.tsx.from = std::pow(std::max(0.01f, p.tsx.from), r);
+            if (p.tsy.on) p.tsy.from = std::pow(std::max(0.01f, p.tsy.from), r);
+            if (p.tangle.on) p.tangle.from *= r;
+            else p.angle *= r;
+        }
     }
     for (int i = 0; i < 2; ++i) {
         IconPose& p = iconPose_[i];
@@ -3181,7 +3307,16 @@ void PlayState::updateIconBounce(double dt) {
     const int type = app().settings.iconBounce;
     const double rate = std::max(0.01, rate_);
     double back = -1;  // the part of the way from 1 kept this frame (-1: none)
-    if (type == kBounceOldPsych) back = std::clamp(1.0 - dt * 30.0 * rate, 0.0, 1.0);
+    double backAngle = -1;  // H-Slice's: the angle's own (-1: tweens alone)
+    const bool hslice = type >= kBounceHSlice && type <= kBounceHrk;
+    if (hslice) {
+        // H-Slice's updateIconsScale: exp(-bpm / 24 t) of the way kept, the angle exp(-bpm / 12 t).
+        const double bpm = std::max(1.0, chart_.bpmAt(std::max(0.0, songMs_)));
+        back = std::exp(-bpm / 24.0 * dt * rate);
+        backAngle = std::exp(-bpm / 12.0 * dt * rate);
+    } else if (type == kBounceGoldenApple) {
+        back = std::pow(0.8, dt * 60.0 * rate);  // lerp(150, size, 0.8) a frame of 60 fps
+    } else if (type == kBounceOldPsych) back = std::clamp(1.0 - dt * 30.0 * rate, 0.0, 1.0);
     else if (type == kBounceNewPsych || type == kBounceVsSteve) back = std::exp(-dt * 9.0 * rate);
     else if (type == kBounceStrident || type == kBounceDaveBambi) {
         const double len = type == kBounceStrident ? 0.5 : 0.8;
@@ -3207,6 +3342,7 @@ void PlayState::updateIconBounce(double dt) {
         step(p.tsx, p.sx);
         step(p.tsy, p.sy);
         step(p.tangle, p.angle);
+        if (backAngle >= 0) p.angle *= float(backAngle);
         if (back >= 0) {
             if (type == kBounceNewPsych || type == kBounceVsSteve) {
                 p.sx = p.sy = 1.0f + (p.sx - 1.0f) * float(back);  // JS Engine sets both from scale.x

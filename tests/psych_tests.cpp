@@ -2103,10 +2103,26 @@ void testNoteSplashes() {
         "purple2": {"prefix": "note splash purple 2", "noteData": 4, "fps": [26, 22]},
         "gone": {"prefix": "no such frames", "noteData": 3}}, "rgb": [null, null, {"r": 1, "g": 2, "b": 3}]})", j));
     const SplashSkin js = buildSplashSkin(frames, j, SplashRules::Psych073);
+    // Pictures the size of a receptor with offsets of a few pixels: centred on
+    // it only H-Slice's way (from its corner), so read so (issue #104).
     PCHECK(js.variants[0].size() == 2 && js.variants[1].size() == 1 && js.variants[2].empty() && js.variants[3].empty() &&
-           pnear(js.variants[0][0].offX, 15) && pnear(js.variants[0][0].offY, 7) && js.variants[0][0].fpsMin == 20 &&
+           pnear(js.variants[0][0].offX, 5 - 112 * 0.95f) && pnear(js.variants[0][0].offY, -3 - 112) && js.variants[0][0].fpsMin == 20 &&
            js.variants[0][0].fpsMax == 30 && js.variants[0][1].fpsMin == 26 && js.variants[0][1].fpsMax == 26 &&
            js.variants[1][0].frames.size() == 2 && js.rgbSet[2] && js.rgb[2][2] == 3 && !js.rgbSet[0]);
+    {
+        // H-Slice's .json offsets count from the receptor's corner (issue #104):
+        // a skin they centre there is moved by them alone, said Psych 1.0's way;
+        // Psych 1.0's own (its offsets centre it from its place) stay as they are.
+        std::vector<psych::AtlasFrame> big(1);
+        big[0].name = "big splash purple 10000";
+        big[0].w = big[0].h = big[0].fw = big[0].fh = 300;
+        SplashConfig hs, p1;
+        PCHECK(parseSplashJson(R"({"animations": {"purple": {"prefix": "big splash purple", "noteData": 0, "offsets": [95, 105]}}})", hs));
+        PCHECK(parseSplashJson(R"({"animations": {"purple": {"prefix": "big splash purple", "noteData": 0, "offsets": [-26, -20]}}})", p1));
+        const SplashSkin a = buildSplashSkin(big, hs, SplashRules::Psych073), b = buildSplashSkin(big, p1, SplashRules::Psych073);
+        PCHECK(a.variants[0].size() == 1 && pnear(a.variants[0][0].offX, 95 - 112 * 0.95f) && pnear(a.variants[0][0].offY, 105 - 112));
+        PCHECK(b.variants[0].size() == 1 && pnear(b.variants[0][0].offX, 10 - 26) && pnear(b.variants[0][0].offY, 10 - 20));
+    }
 
     PCHECK(isSplashTemplateKey("noteSplashes/noteSplashes") && isSplashTemplateKey("NOTESPLASHES/noteSplashes-electric") &&
            !isSplashTemplateKey("noteSplashes") && !isSplashTemplateKey("HURTnoteSplashes"));
