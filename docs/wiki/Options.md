@@ -35,10 +35,23 @@ Every option of the Options menu, section by section (the text the game shows fo
 
 ### Freeplay modifiers
 
-Freeplay `TAB` (**MODIFIERS** on phones and tablets), kept for the next time the game starts: playback rate, botplay, practice, play as the opponent, scroll speed and value, note multipliers, and JS Engine's health drain (issues #59 and #65):
+Freeplay `TAB` (**MODIFIERS** on phones and tablets; the mouse wheel moves through them), kept for the next time the game starts: playback rate, botplay, practice, play as the opponent, scroll speed and value, note multipliers, JS Engine's health drain (issues #59 and #65), and the Game Modifiers of issue #104:
 
 - **Opponent health drain**: each note the opponent hits takes a note's health (0.023, times the level) while your health is above 0.1 (in practice mode, whatever it is), as JS Engine's Opponent Health Drain.
 - **Health drain level**: -1 to 10, a tenth at a time (1 by default): how much the drain takes - this one's and that of characters whose JSON has `health_drain` (see [Mods](Mods.md#characters-that-drain-health)). Negative levels give health.
+
+The rows with a number go from their least to their most with the arrows, finer near 1x; **ENTER types a value** (the system's keyboard on phones and tablets), which may go past the most (issue #104):
+
+- **Playback rate**: 0.05x to 100x (typed: up to 1,000x).
+- **Scroll speed** multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (typed: up to 10,000).
+- **Health gain** and **Health loss**: 0.1x to 100x (1x by default), as JS Engine's: what hits and held notes give, and what misses, mines and ghost taps take (not the opponent's drain).
+- **Instakill on miss**: any miss, mine or ghost tap that takes health ends the song (not in practice or botplay).
+- **Play both sides**: the opponent's notes are yours too, all in the middle (the opponent's receptors hidden); the opponent still sings its own notes, as JS Engine's.
+- **Jack amount**: 0 to 100, each note again that many times, a step (a quarter beat) apart on its lane, as JS Engine's (a chart stops short of 16,000,000 notes).
+- **Notes per hit**: 1 to 100 (typed: up to 1,000,000,000): each note becomes that many real notes at its time - a stack, as a chart listing them all is read - so 2 doubles every count; no note multiplier and no compressed spam. The chart editor's **Spam** tab has it too (**Notes per hit**, **x2 Notes**, **Multiply Notes** on the range chosen), and saving writes each of those notes.
+- **Scroll speed changes**: OFF leaves the scroll speed as the song starts (scroll speed events and scripts change nothing).
+
+Play both sides, Jack amount and Notes per hit change the chart, so they keep their own bests and are left out of WR mode (a WR run plays the chart as it is); replays play with the modifiers they were made with. Scripts read them with Psych's `getGameplaySetting` names.
 
 ## Controls  (4 keys)
 

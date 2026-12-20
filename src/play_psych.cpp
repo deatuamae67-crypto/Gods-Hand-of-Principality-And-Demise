@@ -330,11 +330,12 @@ void PlayState::setupFileCharacters() {
     }
 }
 
-void PlayState::fileCharSing(int side, const GameEvent& ev) {
+void PlayState::fileCharSing(int side, const GameEvent& ev, int laneSide) {
     Character* ch = fileCharOf(side);
     if (!ch || (ev.flags & kFlagNoAnim)) return;
-    std::string anim = singAnim(side, ev.lane, ev.flags);
-    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
+    const int ls = laneSide < 0 ? side : laneSide;
+    std::string anim = singAnim(ls, ev.lane, ev.flags);
+    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(ls, ev.lane, 0);
     ch->sing(anim);
     if ((ev.flags & kFlagHey) && ch->hasAnim("hey")) {
         ch->playAnim("hey", true);
@@ -344,7 +345,7 @@ void PlayState::fileCharSing(int side, const GameEvent& ev) {
 }
 
 void PlayState::fileCharMiss(const GameEvent& ev) {
-    Character* ch = fileCharOf(1);
+    Character* ch = fileCharOf(singerOf(ev.flags));
     if (!ch) return;
     if (ev.type == GameEvent::PlayerMine && ch->hasAnim("hurt")) {
         ch->playAnim("hurt", true);
@@ -448,11 +449,11 @@ void PlayState::setScriptGlobals() {
     set("mustHitSection", sec0 ? sec0->mustHit : chart_.focusAt(0) == 1);
     set("altAnim", sec0 && sec0->alt);
     set("gfSection", sec0 && sec0->gf);
-    set("healthGainMult", 1.0);
-    set("healthLossMult", 1.0);
+    set("healthGainMult", cfg_.healthGain);  // the Game Modifiers' (issue #104)
+    set("healthLossMult", cfg_.healthLoss);
     set("playbackRate", rate_);
     set("guitarHeroSustains", false);
-    set("instakillOnMiss", false);
+    set("instakillOnMiss", cfg_.instakill);
     set("botPlay", cfg_.botplay);
     set("practice", cfg_.practice);
     for (int i = 0; i < chart_.keys && i < kMaxKeys; ++i) {
@@ -473,7 +474,7 @@ void PlayState::setScriptGlobals() {
     set("dadName", sc.dad ? sc.dad->name : std::string());
     set("gfName", sc.gf ? sc.gf->name : std::string());
     set("downscroll", s.downscroll);
-    set("middlescroll", s.middlescroll);
+    set("middlescroll", middle());  // Play Both Sides: in the middle (JS Engine's middleScroll)
     set("framerate", double(s.fpsCap > 0 ? s.fpsCap : 240));
     set("ghostTapping", s.ghostTapping);
     set("hideHud", false);
@@ -976,9 +977,10 @@ void PlayState::psychHoldRefresh() {
             if (now - holdRefresh_[side][l] < stepSec) continue;
             holdRefresh_[side][l] = now;
             const LaneNote& n = session_.lane(side, l)[size_t(h)];
-            Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(side);
+            const int who = side == 1 ? singerOf(n.flags) : 0;  // Play Both Sides: the opponent holds its own notes
+            Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(who);
             if (ch && !(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
-            crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
+            crossFadeHit(n.type, n.flags, who == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";
             if (noteCallbacksFor(n.type))
                 scripts_->call(fn, {Value(double(n.id)), Value(double(l)), Value(chart_.noteTypes[n.type]), Value(true)});
@@ -988,7 +990,8 @@ void PlayState::psychHoldRefresh() {
 void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
     scene::Scene& sc = *scene_;
     const int side = opponent ? 0 : 1;
-    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(side);
+    const int who = opponent ? 0 : singerOf(ev.flags);  // Play Both Sides: the opponent sings its own notes (JS Engine)
+    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(who);
     if (ch && !(ev.flags & kFlagNoAnim)) {
         std::string anim = singAnim(side, ev.lane, ev.flags);
         if ((ev.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
@@ -1011,7 +1014,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         sc.camGame.shakeTime = sc.camHud.shakeTime = dur;
     }
     holdRefresh_[side][ev.lane] = app().now;
-    crossFadeHit(ev.noteType, ev.flags, opponent);
+    crossFadeHit(ev.noteType, ev.flags, who == 0);
     const std::string& type = chart_.noteTypes[ev.noteType < chart_.noteTypes.size() ? ev.noteType : 0];
     // A note hit on either side starts the camera bops and lets zoom events
     // ease back (Psych / JS Engine: camZooming; Tutorial keeps its own zoom).
@@ -1126,7 +1129,7 @@ void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
 
 void PlayState::psychMiss(const GameEvent& ev, bool ghost) {
     scene::Scene& sc = *scene_;
-    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(1);
+    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(singerOf(ev.flags));
     if (ghost) {
         if (ch && ch->hasMiss) ch->playAnim(singAnim(1, ev.lane, 0) + "miss", true);
         if (app().settings.luaNoteCallbacks) scripts_->call("noteMissPress", {Value(double(ev.lane))});
@@ -2504,8 +2507,9 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "notes.length") return num(noteCount("notes"));
     if (path == "unspawnNotes.length") return num(noteCount("unspawnNotes"));
     if (path == "eventNotes.length") return num(noteCount("eventNotes"));
-    if (path == "instakillOnMiss") return flag(false);
-    if (path == "healthGain" || path == "healthLoss") return num(1);
+    if (path == "instakillOnMiss") return flag(session_.instakill());
+    if (path == "healthGain") return num(session_.healthGain());
+    if (path == "healthLoss") return num(session_.healthLoss());
     if (path == "showRating" || path == "showCombo" || path == "showComboNum") return flag(true);
     if (path == "skipCountdown") return flag(false);
     if (path == "guitarHeroSustains") return flag(false);
@@ -2603,7 +2607,27 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
         return true;
     }
     if (c == "ClientPrefs.downScroll") return flag(s.downscroll);
-    if (c == "ClientPrefs.middleScroll") return flag(s.middlescroll);
+    if (c == "ClientPrefs.middleScroll") return flag(middle());
+    // Psych's ClientPrefs.getGameplaySetting(name) / data.gameplaySettings:
+    // Freeplay's modifiers by their names (JS Engine's too).
+    if (c.rfind("ClientPrefs.gameplaySettings.", 0) == 0) {
+        const std::string_view g = c.substr(29);  // after "ClientPrefs.gameplaySettings."
+        const Modifiers& m = app().mods;
+        if (g == "scrollspeed") return num(m.scrollType == 0 ? 1.0 : m.scrollValue);
+        if (g == "scrolltype") { out = std::string(m.scrollType == 2 ? "constant" : "multiplicative"); return true; }
+        if (g == "songspeed") return num(rate_);
+        if (g == "healthgain") return num(session_.healthGain());
+        if (g == "healthloss") return num(session_.healthLoss());
+        if (g == "instakill") return flag(session_.instakill());
+        if (g == "practice") return flag(cfg_.practice);
+        if (g == "botplay") return flag(session_.botplay());
+        if (g == "opponentplay") return flag(playerLeft_);
+        if (g == "bothsides") return flag(bothSides_);
+        if (g == "jacks") return num(jacks_);
+        if (g == "opponentdrain") return flag(!req_.story && !req_.preview && m.opponentDrain);
+        if (g == "drainlevel") return num(!req_.story && !req_.preview ? m.drainLevel : 1.0);
+        return false;
+    }
     if (c == "ClientPrefs.ghostTapping") return flag(s.ghostTapping);
     if (c == "ClientPrefs.flashing") return flag(s.flashing);
     if (c == "ClientPrefs.camZooms") return flag(s.camZoom);
@@ -2672,6 +2696,9 @@ bool PlayState::setGameProp(std::string_view path, const Value& v) {
     }
     if (path == "cpuControlled" || path == "botPlay") { session_.setBotplay(scene::toBool(v)); cfg_.botplay = scene::toBool(v); return true; }
     if (path == "practiceMode") { session_.setPractice(scene::toBool(v)); cfg_.practice = scene::toBool(v); return true; }
+    if (path == "healthGain") { session_.setHealthGain(d); return true; }
+    if (path == "healthLoss") { session_.setHealthLoss(d); return true; }
+    if (path == "instakillOnMiss") { session_.setInstakill(scene::toBool(v)); return true; }
     if (path == "inCutscene") { inCutscene_ = scene::toBool(v); return true; }
     if (path.rfind("class:", 0) != 0) return false;
     const std::string_view c = path.substr(6);

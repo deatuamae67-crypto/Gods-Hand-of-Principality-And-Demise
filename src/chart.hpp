@@ -28,6 +28,7 @@ enum NoteFlag : uint8_t {
     kFlagNoMissAnim = 16,
     kFlagIgnore = 32,     // passes without a miss (scripts: ignoreNote)
     kFlagBigCount = 64,   // counts for more notes than the note holds: Chart::bigCounts[count32()]
+    kFlagOppSings = 128,  // Play Both Sides: an opponent's note the player plays, the opponent sings it
 };
 
 // 24 bytes, as charts hold millions of them.
@@ -171,6 +172,17 @@ struct Chart {
     // are listed: WR mode and Remove note multipliers, issues #58 and #68).
     void countEachOnce();
     void mirror();  // swap player/opponent (play as the opponent)
+    // Game Modifiers (issue #104), as JS Engine has them. Play Both Sides:
+    // the opponent's notes are the player's too (lane % the player's keys),
+    // with kFlagOppSings. Jack Amount: each note - a hold's head as a tap,
+    // a mine as a mine - copied `copies` times on its lane, a step of the
+    // chart's first tempo apart (fewer copies when the chart would pass
+    // maxNotes: the number made is returned).
+    void playBothSides();
+    int addJacks(int copies, size_t maxNotes);
+    // Notes per hit: each note `times` notes (its stack times that), real
+    // notes at its time, as a chart listing them all would be read.
+    void multiplyNotes(uint64_t times);
     uint16_t typeIndex(const std::string& name);
 };
 

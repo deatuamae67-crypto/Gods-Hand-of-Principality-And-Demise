@@ -3752,6 +3752,11 @@ private:
                 if (ui_.button(row(), "Shift Notes")) ezShiftNotes();
                 ui_.stepper(row(), "Amount of Duplicates", ezDupes_, 1, 0, kNoTop, "%.0f");
                 if (ui_.button(row(), "Duplicate Notes")) ezDuplicateNotes();
+                // Notes per hit (issue #104): each note that many notes at its
+                // time - real notes, each saved as a note of its own.
+                ui_.stepper(row(), "Notes per hit", ezPerHit_, 1, 1, kNoTop, "%.0f");
+                twoButtons("x2 Notes", "x0.5 Notes", ezPerHit_, 1, kNoTop);
+                if (ui_.button(row(), "Multiply Notes")) ezMultiplyNotes();
                 ui_.stepper(row(), "Lanes to shift by", laneShift_, 1, -double(2 * kMaxKeys), double(2 * kMaxKeys), "%.0f");
                 ui_.check(row(), "Each side keeps its notes", laneCap_);
                 if (ui_.button(row(), "Shift Lanes")) {
@@ -6507,6 +6512,27 @@ private:
         dirty_ = statsDirty_ = true;
         flash(TextFormat("Shifted %s notes %.4g steps", fmtThousands((long long)n).c_str(), ezShift_));
     }
+    // Notes per hit: each note of the range ezPerHit_ notes, its stack times
+    // that (the game plays a stack as one hit of all its notes).
+    void ezMultiplyNotes() {
+        const double k = std::floor(std::clamp(ezPerHit_, 1.0, 1.8e19));
+        if (k <= 1) return;
+        double a = 0, b = 0;
+        spamSpan(a, b);
+        snapshot();
+        size_t n = 0;
+        Count total;
+        for (EdNote& e : notes_) {
+            if (e.t < a || e.t >= b) continue;
+            const Count c = stackOf(e).times(uint64_t(k));
+            setStack(e, c);
+            total += c;
+            ++n;
+        }
+        dirty_ = statsDirty_ = true;
+        flash(TextFormat("%s notes made %s notes each (%s in all)", fmtThousands((long long)n).c_str(), fmtCount(Count(uint64_t(k))).c_str(),
+                         fmtCount(total).c_str()));
+    }
     void ezDuplicateNotes() {
         double a = 0, b = 0;
         spamSpan(a, b);
@@ -6709,7 +6735,7 @@ private:
     int keys_ = 4, snapIdx_ = 3, typeIdx_ = 0, tab_ = 2, eventIdx_ = 0, fillPattern_ = 1, fillSide_ = 1, fillLane_ = 0;
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;
-    double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1;
+    double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1, ezPerHit_ = 2;
     long selEvent_ = -1;
     double cur_ = 0, lastT_ = 0, speed_ = 1, flashAt_ = -10, escAt_ = -10;
     double playRate_ = 1, instVol_ = 1, voiceVol_ = 1, copyBack_ = 1;

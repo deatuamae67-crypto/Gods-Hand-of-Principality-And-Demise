@@ -52,6 +52,18 @@ public:
     virtual void presence(discord::Activity& a) const {}
 };
 
+// The Game Modifiers' ranges (issue #104): the arrows go from the least to
+// the most; a typed value can go past the most, up to the typed limit.
+inline constexpr double kRateMin = 0.05, kRateMax = 100.0, kRateTyped = 1000.0;
+inline constexpr double kScrollMultMin = 0.05, kScrollMultMax = 125.0;
+inline constexpr double kScrollConstMin = 0.5, kScrollConstMax = 50.0, kScrollTyped = 10000.0;
+inline constexpr double kHealthMultMin = 0.1, kHealthMultMax = 100.0;
+inline constexpr int kJacksMax = 100;
+inline constexpr int kNotesPerHitMax = 100, kNotesPerHitTyped = 1000000000;
+// Jack Amount stops copying notes short of this many in the chart (each
+// note played takes some 70 bytes: a spam chart would run out of memory).
+inline constexpr size_t kMaxJackNotes = 16'000'000;
+
 struct Modifiers {
     double rate = 1.0;
     bool botplay = false, practice = false, mirror = false;
@@ -65,6 +77,18 @@ struct Modifiers {
     // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
     bool opponentDrain = false;
     double drainLevel = 1.0;
+    // Issue #104: JS Engine's Health Gain and Health Loss multipliers,
+    // Instakill on Miss, Play Both Sides (the opponent's notes are the
+    // player's too, in the middle, and the opponent sings them), Jack Amount
+    // (each note copied this many times, a step apart) and no scroll speed
+    // changes (events and scripts leave the speed as the song starts).
+    double healthGain = 1.0, healthLoss = 1.0;
+    bool instakill = false, bothSides = false, noSpeedChanges = false;
+    int jacks = 0;
+    // Notes per hit (issue #104): each note of the chart that many notes,
+    // all of them real notes at its time (a stack, as a chart lists them;
+    // no note multiplier, no compressed spam). 2: the note doubler.
+    int notesPerHit = 1;
 };
 
 // The window's name (a song can rename it while it plays).

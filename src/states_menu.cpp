@@ -583,7 +583,7 @@ public:
         return t;
     }
     // While typing a search, the volume keys and the other letters type.
-    bool keyReserved(int) const override { return typing_; }
+    bool keyReserved(int) const override { return typing_ || modTyping_; }
 
     void update(double dt) override {
         App& a = app();
@@ -603,7 +603,11 @@ public:
             if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
                 askingText_ = false;
                 platform::resetText();
-                if (st == platform::TextAsk::Done) setQuery(text);
+                if (st == platform::TextAsk::Done) {
+                    if (askingMod_ >= 0) typedMod(askingMod_, text);
+                    else setQuery(text);
+                }
+                askingMod_ = -1;
             }
             return;
         }
@@ -637,43 +641,7 @@ public:
             return;
         }
         if (modsOpen_) {
-            Modifiers& m = a.mods;
-            if (in.up()) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }
-            if (in.down()) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
-            const int dir = in.left() ? -1 : (in.right() ? 1 : 0);
-            if (dir || in.accept()) {
-                sfxPlay(Sfx::Scroll);
-                if (modSel_ == 0) m.rate = clampv(std::round((m.rate + 0.05 * (dir ? dir : 1)) * 20.0) / 20.0, 0.5, 2.0);
-                if (modSel_ == 1) m.botplay = !m.botplay;
-                if (modSel_ == 2) m.practice = !m.practice;
-                if (modSel_ == 3) m.mirror = !m.mirror;
-                if (modSel_ == 4) {
-                    m.scrollType = (m.scrollType + (dir ? dir : 1) + 3) % 3;
-                    m.scrollValue = m.scrollType == 2 ? 2.5 : 1.0;
-                }
-                if (modSel_ == 5 && m.scrollType != 0) {
-                    const double step = m.scrollType == 1 ? 0.05 : 0.1;
-                    m.scrollValue = std::round((m.scrollValue + step * (dir ? dir : 1)) / step) * step;
-                    m.scrollValue = m.scrollType == 1 ? clampv(m.scrollValue, 0.25, 5.0) : clampv(m.scrollValue, 0.5, 10.0);
-                }
-                if (modSel_ == 6) m.noMultipliers = !m.noMultipliers;
-                if (modSel_ == 7) m.opponentDrain = !m.opponentDrain;  // JS Engine's Opponent Health Drain (issue #65)
-                if (modSel_ == 8)  // its Health Drain Level: -1 to 10, a tenth at a time
-                    m.drainLevel = clampv(std::round((m.drainLevel + 0.1 * (dir ? dir : 1)) * 10.0) / 10.0, -1.0, 10.0);
-                // Kept for the next time the game starts, like the options.
-                Settings& s = a.settings;
-                s.modRate = float(m.rate);
-                s.modBotplay = m.botplay;
-                s.modPractice = m.practice;
-                s.modMirror = m.mirror;
-                s.modNoMultipliers = m.noMultipliers;
-                s.modOpponentDrain = m.opponentDrain;
-                s.modDrainLevel = float(m.drainLevel);
-                s.modScrollType = m.scrollType;
-                s.modScrollValue = float(m.scrollValue);
-                a.saveSettings();
-            }
-            if (in.back() || in.pressed(KEY_TAB)) modsOpen_ = false;
+            updateMods();
             return;
         }
         if (n > 0) {
@@ -1055,30 +1023,230 @@ private:
         if (list_.empty()) return kGold;
         return gfx::rgb(list_[size_t(app().freeplaySel)]->color);
     }
+    // Freeplay's Game Modifiers (TAB), as Psych's and JS Engine's gameplay
+    // changers. The arrows go from each row's least to its most; ENTER on a
+    // number types one, which may go past the most (issue #104).
+    enum ModRow {
+        kModRate, kModBotplay, kModPractice, kModMirror, kModScrollType, kModScrollValue, kModNoMult, kModDrain,
+        kModDrainLevel, kModHealthGain, kModHealthLoss, kModInstakill, kModBothSides, kModJacks, kModPerHit,
+        kModSpeedChanges, kModRows
+    };
+    static bool numberRow(int r) {
+        return r == kModRate || r == kModScrollValue || r == kModDrainLevel || r == kModHealthGain || r == kModHealthLoss ||
+               r == kModJacks || r == kModPerHit;
+    }
+    // A step of the arrows: finer near 1x, coarser far from it.
+    static double modStep(double v, int dir, double fine, double mid, double coarse, double midFrom, double coarseFrom) {
+        const double at = dir < 0 ? v - 1e-9 : v + 1e-9;
+        return at < midFrom ? fine : at < coarseFrom ? mid : coarse;
+    }
+    static double stepped(double v, int dir, double step, double lo, double hi) {
+        if (dir > 0 && v >= hi) return v;  // typed past the most: the arrows leave it
+        const double n = std::round((v + step * dir) / step) * step;
+        return clampv(n, lo, std::max(hi, dir < 0 ? std::min(v, hi) : hi));
+    }
+    // The least and the most a typed value takes.
+    static void typedRange(int r, const Modifiers& m, double& lo, double& hi) {
+        switch (r) {
+            case kModRate: lo = kRateMin, hi = kRateTyped; break;
+            case kModScrollValue: lo = m.scrollType == 1 ? kScrollMultMin : kScrollConstMin, hi = kScrollTyped; break;
+            case kModDrainLevel: lo = -1, hi = 10; break;
+            case kModHealthGain: case kModHealthLoss: lo = kHealthMultMin, hi = kHealthMultMax; break;
+            case kModJacks: lo = 0, hi = kJacksMax; break;
+            case kModPerHit: lo = 1, hi = kNotesPerHitTyped; break;
+            default: lo = hi = 0;
+        }
+    }
+    void typedMod(int r, const std::string& text) {
+        Modifiers& m = app().mods;
+        std::string t = text;
+        for (char& c : t) if (c == ',') c = '.';
+        char* endp = nullptr;
+        const double v = std::strtod(t.c_str(), &endp);
+        if (t.empty() || endp == t.c_str() || !std::isfinite(v)) { sfxPlay(Sfx::Cancel); return; }
+        double lo, hi;
+        typedRange(r, m, lo, hi);
+        const double c = clampv(v, lo, hi);
+        switch (r) {
+            case kModRate: m.rate = c; break;
+            case kModScrollValue: if (m.scrollType != 0) m.scrollValue = c; break;
+            case kModDrainLevel: m.drainLevel = c; break;
+            case kModHealthGain: m.healthGain = c; break;
+            case kModHealthLoss: m.healthLoss = c; break;
+            case kModJacks: m.jacks = int(std::round(c)); break;
+            case kModPerHit: m.notesPerHit = int(std::round(c)); break;
+            default: break;
+        }
+        sfxPlay(Sfx::Confirm);
+        saveMods();
+    }
+    void saveMods() {
+        App& a = app();
+        const Modifiers& m = a.mods;
+        // Kept for the next time the game starts, like the options.
+        Settings& s = a.settings;
+        s.modRate = float(m.rate);
+        s.modBotplay = m.botplay;
+        s.modPractice = m.practice;
+        s.modMirror = m.mirror;
+        s.modNoMultipliers = m.noMultipliers;
+        s.modOpponentDrain = m.opponentDrain;
+        s.modDrainLevel = float(m.drainLevel);
+        s.modScrollType = m.scrollType;
+        s.modScrollValue = float(m.scrollValue);
+        s.modHealthGain = float(m.healthGain);
+        s.modHealthLoss = float(m.healthLoss);
+        s.modInstakill = m.instakill;
+        s.modBothSides = m.bothSides;
+        s.modNoSpeedChanges = m.noSpeedChanges;
+        s.modJacks = m.jacks;
+        s.modNotesPerHit = m.notesPerHit;
+        a.saveSettings();
+    }
+    void updateMods() {
+        App& a = app();
+        Input& in = a.input;
+        Modifiers& m = a.mods;
+        if (modTyping_) {
+            for (char32_t c : in.typed())
+                if ((c >= '0' && c <= '9') || c == '.' || c == ',' || (c == '-' && modText_.empty())) modText_ += char(c);
+            if (in.pressed(KEY_BACKSPACE) && !modText_.empty()) modText_.pop_back();
+            if (in.pressed(KEY_ESCAPE)) {
+                modTyping_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                modTyping_ = false;
+                typedMod(modSel_, modText_);
+            }
+            return;
+        }
+        const int wheel = in.wheel() > 0 ? -1 : in.wheel() < 0 ? 1 : 0;
+        if (in.up() || wheel < 0) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }
+        if (in.down() || wheel > 0) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
+        const int dir = in.left() ? -1 : (in.right() ? 1 : 0);
+        if (in.accept() && numberRow(modSel_) && !(modSel_ == kModScrollValue && m.scrollType == 0)) {
+            // A value typed in: past the arrows' most, as JS Engine and H-Slice let it be.
+            sfxPlay(Sfx::Scroll);
+            modText_.clear();
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Type a value")), "")) {
+                askingText_ = true;
+                askingMod_ = modSel_;
+            } else {
+                modTyping_ = true;
+            }
+            return;
+        }
+        if (dir || in.accept()) {
+            const int d = dir ? dir : 1;
+            sfxPlay(Sfx::Scroll);
+            switch (modSel_) {
+                case kModRate: m.rate = stepped(m.rate, d, modStep(m.rate, d, 0.05, 0.25, 1.0, 2.0, 10.0), kRateMin, kRateMax); break;
+                case kModBotplay: m.botplay = !m.botplay; break;
+                case kModPractice: m.practice = !m.practice; break;
+                case kModMirror: m.mirror = !m.mirror; break;
+                case kModScrollType:
+                    m.scrollType = (m.scrollType + d + 3) % 3;
+                    m.scrollValue = m.scrollType == 2 ? 2.5 : 1.0;
+                    break;
+                case kModScrollValue:
+                    if (m.scrollType == 1)
+                        m.scrollValue = stepped(m.scrollValue, d, modStep(m.scrollValue, d, 0.05, 0.25, 1.0, 2.0, 10.0), kScrollMultMin,
+                                                kScrollMultMax);
+                    else if (m.scrollType == 2)
+                        m.scrollValue = stepped(m.scrollValue, d, modStep(m.scrollValue, d, 0.1, 0.5, 0.5, 10.0, 10.0), kScrollConstMin,
+                                                kScrollConstMax);
+                    break;
+                case kModNoMult: m.noMultipliers = !m.noMultipliers; break;
+                case kModDrain: m.opponentDrain = !m.opponentDrain; break;  // JS Engine's Opponent Health Drain (issue #65)
+                case kModDrainLevel: m.drainLevel = stepped(m.drainLevel, d, 0.1, -1.0, 10.0); break;  // -1 to 10, a tenth at a time
+                case kModHealthGain:
+                    m.healthGain = stepped(m.healthGain, d, modStep(m.healthGain, d, 0.1, 0.5, 1.0, 2.0, 10.0), kHealthMultMin, kHealthMultMax);
+                    break;
+                case kModHealthLoss:
+                    m.healthLoss = stepped(m.healthLoss, d, modStep(m.healthLoss, d, 0.1, 0.5, 1.0, 2.0, 10.0), kHealthMultMin, kHealthMultMax);
+                    break;
+                case kModInstakill: m.instakill = !m.instakill; break;
+                case kModBothSides: m.bothSides = !m.bothSides; break;
+                case kModJacks: m.jacks = clampv(m.jacks + d, 0, kJacksMax); break;
+                case kModPerHit:
+                    if (!(d > 0 && m.notesPerHit >= kNotesPerHitMax)) m.notesPerHit = clampv(m.notesPerHit + d, 1, std::max(kNotesPerHitMax, d < 0 ? m.notesPerHit : 1));
+                    break;
+                case kModSpeedChanges: m.noSpeedChanges = !m.noSpeedChanges; break;
+                default: break;
+            }
+            saveMods();
+        }
+        if (in.back() || in.pressed(KEY_TAB)) modsOpen_ = false;
+    }
+    std::string modRowText(int r) const {
+        const Modifiers& m = app().mods;
+        const bool wr = app().settings.wrMode;
+        auto onOff = [](bool b) { return std::string(i18n::tr(b ? "ON" : "OFF")); };
+        static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
+        switch (r) {
+            case kModRate: return TextFormat(i18n::trf("Playback rate   %.2fx"), m.rate);
+            case kModBotplay: return std::string(i18n::tr("Botplay   ")) + onOff(m.botplay);
+            case kModPractice: return std::string(i18n::tr("Practice (no death)   ")) + onOff(m.practice);
+            case kModMirror: return std::string(i18n::tr("Play as the opponent   ")) + onOff(m.mirror);
+            case kModScrollType: return std::string(i18n::tr("Scroll speed   ")) + std::string(i18n::tr(scrollTypes[m.scrollType]));
+            case kModScrollValue:
+                return m.scrollType == 0 ? std::string(i18n::tr("Scroll value   -"))
+                                         : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue));
+            case kModNoMult: return std::string(i18n::tr("Note multipliers   ")) + onOff(!(m.noMultipliers || wr));
+            case kModDrain: return std::string(i18n::tr("Opponent health drain   ")) + onOff(m.opponentDrain);
+            case kModDrainLevel: return TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel);
+            case kModHealthGain: return TextFormat(i18n::trf("Health gain   x%.2f"), m.healthGain);
+            case kModHealthLoss: return TextFormat(i18n::trf("Health loss   x%.2f"), m.healthLoss);
+            case kModInstakill: return std::string(i18n::tr("Instakill on miss   ")) + onOff(m.instakill);
+            case kModBothSides: return std::string(i18n::tr("Play both sides   ")) + onOff(m.bothSides && !wr);
+            case kModJacks: return TextFormat(i18n::trf("Jack amount   %d"), wr ? 0 : m.jacks);
+            case kModPerHit: return std::string(i18n::tr("Notes per hit   ")) + fmtCount(Count(uint64_t(wr ? 1 : m.notesPerHit)));
+            case kModSpeedChanges: return std::string(i18n::tr("Scroll speed changes   ")) + onOff(!m.noSpeedChanges);
+            default: return "";
+        }
+    }
+    static const char* modHelp(int r) {
+        switch (r) {
+            case kModRate: return "The song's speed: 0.05x to 100x with the arrows, ENTER to type more";
+            case kModScrollType: case kModScrollValue:
+                return "Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)";
+            case kModNoMult: return "Note multipliers OFF: no multiplier events, compressed spam counted note by note";
+            case kModDrain: case kModDrainLevel: return "Health drain: each note the opponent hits takes some of your health (the level times it)";
+            case kModHealthGain: return "What hits and held notes give: 0.1x to 100x";
+            case kModHealthLoss: return "What misses, mines and ghost taps take: 0.1x to 100x";
+            case kModInstakill: return "Any miss ends the song (not in practice or botplay)";
+            case kModBothSides: return "Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)";
+            case kModJacks: return "Each note again this many times, a step apart (not in WR mode)";
+            case kModPerHit: return "Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)";
+            case kModSpeedChanges: return "OFF: scroll speed events and scripts leave the speed as the song starts";
+            default: return "Scores are only saved at 1.00x or faster, without botplay or practice";
+        }
+    }
     void drawMods() {
         const Modifiers& m = app().mods;
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{0, 0, 0, 150});
-        DrawRectangleRounded({370, 140, 540, 480}, 0.08f, 12, Color{16, 10, 30, 245});
-        gfx::text(FontId::Title, "MODIFIERS", 640, 158, 38, kGold, Align::Center, 2.0f);
-        static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
-        const std::string rows[kModRows] = {
-            TextFormat(i18n::trf("Playback rate   %.2fx"), m.rate), std::string("Botplay   ") + (m.botplay ? "ON" : "OFF"),
-            std::string("Practice (no death)   ") + (m.practice ? "ON" : "OFF"),
-            std::string("Play as the opponent   ") + (m.mirror ? "ON" : "OFF"), std::string("Scroll speed   ") + scrollTypes[m.scrollType],
-            m.scrollType == 0 ? std::string("Scroll value   -")
-                              : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue)),
-            std::string(i18n::tr("Note multipliers   ")) + std::string(i18n::tr(m.noMultipliers || app().settings.wrMode ? "OFF" : "ON")),
-            std::string(i18n::tr("Opponent health drain   ")) + std::string(i18n::tr(m.opponentDrain ? "ON" : "OFF")),
-            TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel)};
-        for (int i = 0; i < kModRows; ++i)
-            gfx::text(FontId::Ui, rows[i], 640, 214.0f + i * 40, 26, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
-                      Align::Center, 1.5f);
-        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 572, 18,
-                  fade(kIvory, 0.6f), Align::Center);
-        gfx::text(FontId::Ui,
-                  modSel_ >= 7 ? "Health drain: each note the opponent hits takes some of your health (the level times it)"
-                               : "Note multipliers OFF: no multiplier events, compressed spam counted note by note",
-                  640, 594, 16, fade(kIvory, 0.5f), Align::Center);
+        DrawRectangleRounded({330, 110, 620, 540}, 0.06f, 12, Color{16, 10, 30, 245});
+        gfx::text(FontId::Title, "MODIFIERS", 640, 126, 38, kGold, Align::Center, 2.0f);
+        constexpr int kShown = 11;
+        constexpr float kRowH = 36, kTop = 186;
+        modTop_ = clampv(modTop_, std::max(0, modSel_ - kShown + 1), std::min(modSel_, kModRows - kShown));
+        for (int k = 0; k < kShown; ++k) {
+            const int i = modTop_ + k;
+            if (i >= kModRows) break;
+            std::string row = modRowText(i);
+            if (modTyping_ && i == modSel_) {
+                const size_t cut = row.rfind("   ");
+                row = (cut == std::string::npos ? row : row.substr(0, cut + 3)) + modText_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+            }
+            const bool dim = i == kModScrollValue && m.scrollType == 0;
+            gfx::text(FontId::Ui, row, 640, kTop + k * kRowH, 24, i == modSel_ ? kGold : (dim ? fade(kIvory, 0.4f) : kIvory), Align::Center,
+                      1.5f);
+        }
+        if (modTop_ > 0) gfx::text(FontId::Ui, "...", 640, kTop - 26, 20, fade(kIvory, 0.5f), Align::Center);
+        if (modTop_ + kShown < kModRows) gfx::text(FontId::Ui, "...", 640, kTop + kShown * kRowH - 10, 20, fade(kIvory, 0.5f), Align::Center);
+        gfx::text(FontId::Ui, modTyping_ ? "Type a value: ENTER keeps it, ESC leaves it" : "Scores are only saved at 1.00x or faster, without botplay or practice",
+                  640, 600, 18, fade(kIvory, 0.6f), Align::Center);
+        gfx::text(FontId::Ui, modHelp(modSel_), 640, 622, 16, fade(kIvory, 0.5f), Align::Center);
     }
 
     std::vector<const SongEntry*> list_;
@@ -1090,8 +1258,10 @@ private:
     std::string pendingId_, previewId_;
     bool previewPlaying_ = false;
     bool modsOpen_ = false;
-    static constexpr int kModRows = 9;
-    int modSel_ = 0;
+    int modSel_ = 0, modTop_ = 0;
+    bool modTyping_ = false;  // a modifier's value being typed
+    std::string modText_;
+    int askingMod_ = -1;      // phones: the system's text box asks for this row's value
     bool importing_ = false;
     std::string query_;        // the search (empty: every song)
     bool typing_ = false;      // typing it with the keyboard

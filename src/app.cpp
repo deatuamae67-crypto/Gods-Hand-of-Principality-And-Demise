@@ -391,8 +391,15 @@ int App::run(int argc, char** argv) {
         }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
         else if (!std::strcmp(a, "--quit-after")) autoRun.quitAfter = std::atof(next());
-        else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), 0.5, 2.0);
+        else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), kRateMin, kRateTyped);
         else if (!std::strcmp(a, "--mirror")) mods.mirror = true;
+        else if (!std::strcmp(a, "--both-sides")) mods.bothSides = true;  // the Game Modifiers of issue #104
+        else if (!std::strcmp(a, "--jacks")) mods.jacks = clampv(std::atoi(next()), 0, kJacksMax);
+        else if (!std::strcmp(a, "--instakill")) mods.instakill = true;
+        else if (!std::strcmp(a, "--health-gain")) mods.healthGain = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
+        else if (!std::strcmp(a, "--health-loss")) mods.healthLoss = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
+        else if (!std::strcmp(a, "--no-speed-changes")) mods.noSpeedChanges = true;
+        else if (!std::strcmp(a, "--notes-per-hit")) mods.notesPerHit = clampv(std::atoi(next()), 1, kNotesPerHitTyped);
         else if (!std::strcmp(a, "--base")) base = next();
         else if (!std::strcmp(a, "--lang")) langArg = next();  // en, pt, es, fr, de, it or auto
         else if (!std::strcmp(a, "--editor")) {
@@ -581,6 +588,13 @@ int App::run(int argc, char** argv) {
         mods.drainLevel = settings.modDrainLevel;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
+        mods.healthGain = settings.modHealthGain;
+        mods.healthLoss = settings.modHealthLoss;
+        mods.instakill = settings.modInstakill;
+        mods.bothSides = settings.modBothSides;
+        mods.noSpeedChanges = settings.modNoSpeedChanges;
+        mods.jacks = settings.modJacks;
+        mods.notesPerHit = settings.modNotesPerHit;
         freeplayDiff = settings.freeplayDiff;
     }
     // Big charts read once load from here afterwards (chart_stream.hpp).

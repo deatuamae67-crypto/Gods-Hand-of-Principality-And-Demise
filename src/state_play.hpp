@@ -264,7 +264,8 @@ private:
     FileShadow fileShadow_[2];  // on the floor under them, as under the figures
     void setupFileCharacters();
     scene::Character* fileCharOf(int side) { return fileChar_[(side == 1) == playerLeft_ ? 0 : 1].get(); }
-    void fileCharSing(int side, const GameEvent& ev);
+    // `side` sings; the note's lanes are laneSide's (-1: the same side).
+    void fileCharSing(int side, const GameEvent& ev, int laneSide = -1);
     void fileCharMiss(const GameEvent& ev);
     void fileCharsBeat(int b);
     void fileCharsUpdate(double dt);
@@ -380,6 +381,16 @@ private:
     Color leftColor_{}, rightColor_{};
     AudioVisualizer vis_;  // issue #24: the bars in the top-right corner
     bool playerLeft_ = false;
+    // Game Modifiers that change the chart (issue #104): Play Both Sides
+    // (receptors in the middle, the opponent's hidden) and Jack Amount.
+    bool bothSides_ = false;
+    int jacks_ = 0;
+    int notesPerHit_ = 1;  // Notes per hit: each note that many real notes
+    bool middle() const { return app().settings.middlescroll || bothSides_; }
+    bool oppStrumsShown() const { return app().settings.opponentNotes && !bothSides_; }
+    // Who sings a note the player hits or misses: the opponent for its own
+    // notes played on both sides.
+    static int singerOf(uint8_t flags) { return (flags & kFlagOppSings) ? 0 : 1; }
     double songMs_ = -1e9, leadMs_ = 0, rate_ = 1.0, speedMult_ = 1.0;
     float gameW_ = gfx::W;  // Flixel's FlxG.width (scripts may narrow the picture)
     std::map<std::string, scene::Value, std::less<>> classVars_;  // openfl/lime window values and friends

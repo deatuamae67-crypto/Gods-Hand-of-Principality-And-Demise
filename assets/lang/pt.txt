@@ -976,3 +976,21 @@ Stopping...	A parar...
 ESC stop saving	ESC parar de guardar
 Saving stopped: nothing was saved.	Gravação parada: nada foi guardado.
  notes	 notas
+Health gain   x%.2f	Ganho de vida   x%.2f
+Health loss   x%.2f	Perda de vida   x%.2f
+Instakill on miss   	Morte ao falhar   
+Play both sides   	Jogar os dois lados   
+Jack amount   %d	Jacks   %d
+Notes per hit   	Notas por hit   
+Scroll speed changes   	Mudanças de velocidade   
+Type a value	Escreve um valor
+Type a value: ENTER keeps it, ESC leaves it	Escreve um valor: ENTER guarda-o, ESC deixa-o
+The song's speed: 0.05x to 100x with the arrows, ENTER to type more	A velocidade da música: 0.05x a 100x com as setas, ENTER para escrever mais
+Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)	Multiplicada: 0.05x a 125x a velocidade do chart; constante: 0.5 a 50 (ENTER escreve mais)
+What hits and held notes give: 0.1x to 100x	O que os hits e as notas seguradas dão: 0.1x a 100x
+What misses, mines and ghost taps take: 0.1x to 100x	O que as falhas, as minas e os toques no vazio tiram: 0.1x a 100x
+Any miss ends the song (not in practice or botplay)	Qualquer falha acaba a música (não em prática nem em botplay)
+Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)	As notas dos dois lados são tuas, ao meio; o adversário canta as suas (não no modo WR)
+Each note again this many times, a step apart (not in WR mode)	Cada nota outra vez este número de vezes, um passo depois (não no modo WR)
+Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)	Cada nota esse número de notas reais no seu tempo: 2 duplica-as (ENTER escreve qualquer número; não no modo WR)
+OFF: scroll speed events and scripts leave the speed as the song starts	DESLIGADO: os eventos e scripts de velocidade de scroll deixam a velocidade como a música começa

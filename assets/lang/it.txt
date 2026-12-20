@@ -974,3 +974,21 @@ Stopping...	Arresto...
 ESC stop saving	ESC interrompe il salvataggio
 Saving stopped: nothing was saved.	Salvataggio interrotto: non è stato salvato nulla.
  notes	 note
+Health gain   x%.2f	Guadagno di vita   x%.2f
+Health loss   x%.2f	Perdita di vita   x%.2f
+Instakill on miss   	Morte al primo errore   
+Play both sides   	Gioca entrambi i lati   
+Jack amount   %d	Jacks   %d
+Notes per hit   	Note per colpo   
+Scroll speed changes   	Cambi di velocità   
+Type a value	Scrivi un valore
+Type a value: ENTER keeps it, ESC leaves it	Scrivi un valore: INVIO lo tiene, ESC lo lascia
+The song's speed: 0.05x to 100x with the arrows, ENTER to type more	La velocità della canzone: da 0.05x a 100x con le frecce, INVIO per scriverne di più
+Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)	Moltiplicata: da 0.05x a 125x la velocità del chart; costante: da 0.5 a 50 (INVIO ne scrive di più)
+What hits and held notes give: 0.1x to 100x	Quanto danno i colpi e le note tenute: da 0.1x a 100x
+What misses, mines and ghost taps take: 0.1x to 100x	Quanto tolgono errori, mine e tocchi a vuoto: da 0.1x a 100x
+Any miss ends the song (not in practice or botplay)	Qualsiasi errore termina la canzone (non in pratica né in botplay)
+Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)	Le note di entrambi i lati sono tue, al centro; l'avversario canta le sue (non in modalità WR)
+Each note again this many times, a step apart (not in WR mode)	Ogni nota ancora questo numero di volte, un passo dopo (non in modalità WR)
+Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)	Ogni nota quel numero di note vere al suo tempo: 2 le raddoppia (INVIO scrive qualsiasi numero; non in modalità WR)
+OFF: scroll speed events and scripts leave the speed as the song starts	OFF: eventi e script della velocità di scorrimento lasciano la velocità come all'inizio della canzone

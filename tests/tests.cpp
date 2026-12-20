@@ -1404,6 +1404,95 @@ static void testSession() {
     }
 }
 
+// Freeplay's Game Modifiers of issue #104: Play Both Sides, Jack Amount,
+// Notes per hit, Health Gain/Loss and Instakill on Miss.
+static void testGameModifiers() {
+    {  // Play Both Sides: the opponent's notes are the player's, sung by the opponent
+        Chart c = simpleChart();
+        const Count before = c.playerNotes + c.opponentNotes;
+        c.playBothSides();
+        CHECK(c.opponentNotes.isZero() && c.playerNotes == before);
+        bool oppSings = false;
+        for (const Note& n : c.notes) {
+            CHECK(n.side == 1);
+            oppSings |= (n.flags & kFlagOppSings) != 0;
+        }
+        CHECK(oppSings);
+        // The player's and the opponent's notes at 1000 ms on lane 0: one stack of two.
+        CHECK(c.notes[0].time == 1000 && c.notes[0].lane == 0 && c.countOf(c.notes[0]) == Count(2));
+    }
+    {  // Jack Amount: each note again, a step (a quarter beat) later, a tap
+        Chart c = simpleChart();
+        const size_t n0 = c.notes.size();
+        CHECK(c.addJacks(2, 1000000) == 2);
+        CHECK(c.notes.size() == n0 * 3);
+        CHECK(c.playerNotes == Count(6 * 3) && c.opponentNotes == Count(3));
+        bool copyAt = false;
+        for (const Note& n : c.notes) copyAt |= n.side == 1 && n.lane == 2 && near(n.time, 2125) && n.length == 0;
+        CHECK(copyAt);
+        Chart d = simpleChart();
+        CHECK(d.addJacks(5, 14) == 1);  // 7 notes: at most 14 in all, one copy each
+        CHECK(d.notes.size() == 14);
+    }
+    {  // Notes per hit: each note that many notes (a stack), every total with it
+        Chart c = simpleChart();
+        c.multiplyNotes(4);
+        CHECK(c.playerNotes == Count(24) && c.opponentNotes == Count(4));
+        for (const Note& n : c.notes) CHECK(c.countOf(n) == Count(4));
+        Session s;
+        SessionConfig bot;
+        bot.botplay = true;
+        s.init(c, bot);
+        CHECK(s.totalPlayerNotes == 20);  // the mine is no note to hit
+        for (double t = 0; t <= 8000; t += 16.6) s.update(t);
+        CHECK(s.counts[kDivine] == 20 && s.misses == 0);  // the mine's four pass by
+        Chart big = simpleChart();
+        big.multiplyNotes(5000000000ull);  // past a note's 32 bits: the chart's table of big counts
+        CHECK(big.playerNotes == Count(6).times(5000000000ull));
+        CHECK(big.countOf(big.notes[0]) == Count(5000000000ull));
+        Chart ghx = simpleChart();
+        ghx.preserveIndividualNotes = true;
+        ghx.multiplyNotes(2);
+        CHECK(!ghx.preserveIndividualNotes && ghx.playerNotes == Count(12));
+    }
+    {  // Health Gain and Health Loss multiply what hits give and misses take
+        Chart c = simpleChart();
+        Session plain, gain;
+        plain.init(c, SessionConfig{});
+        SessionConfig g;
+        g.healthGain = 3;
+        gain.init(c, g);
+        plain.health = gain.health = 0.5;
+        plain.press(0, 1000);
+        gain.press(0, 1000);
+        CHECK(gain.health - 0.5 > 2.9 * (plain.health - 0.5) && gain.health - 0.5 < 3.1 * (plain.health - 0.5));
+        Session loss;
+        SessionConfig l;
+        l.healthLoss = 2;
+        loss.init(c, l);
+        plain.init(c, SessionConfig{});
+        loss.health = plain.health = 1.0;
+        plain.update(4300);  // every note up to 4000 ms missed
+        loss.update(4300);
+        CHECK(near(1.0 - loss.health, 2 * (1.0 - plain.health)));
+    }
+    {  // Instakill on Miss: a miss ends the run, not in practice or botplay
+        Chart c = simpleChart();
+        Session s;
+        SessionConfig k;
+        k.instakill = true;
+        s.init(c, k);
+        s.press(0, 1000);
+        CHECK(!s.dead);
+        s.update(1800);  // the note at 1500 passes
+        CHECK(s.dead);
+        k.practice = true;
+        s.init(c, k);
+        s.update(1800);
+        CHECK(!s.dead);
+    }
+}
+
 static void testComposer(bool audio, const char* wavDir) {
     for (const SongDef& def : builtinSongs()) {
         auto t0 = std::chrono::steady_clock::now();
@@ -1578,6 +1667,7 @@ int main(int argc, char** argv) {
     testRenderedNotes();
     testDiscord();
     testSession();
+    testGameModifiers();
     runPsychTests();
     if(!skipScan)runScanTests();
     runUpdateTests();

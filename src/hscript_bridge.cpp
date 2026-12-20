@@ -1198,6 +1198,10 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
     if (k == "class") {
         const std::string& c = h.path;
         if (c == "FlxEase") return Value(psych::ease(m, arg(a, 0).num()));  // FlxEase.circOut(t)
+        if (c == "ClientPrefs" && m == "getGameplaySetting") {  // Freeplay's modifiers, by Psych's names
+            const Value v = sceneProp(ip, "class:ClientPrefs.gameplaySettings." + arg(a, 0).str());
+            return v.isNull() ? arg(a, 1) : v;
+        }
         if (c == "Type") {
             auto lastPart = [](const std::string& n) {
                 const size_t d = n.rfind('.');

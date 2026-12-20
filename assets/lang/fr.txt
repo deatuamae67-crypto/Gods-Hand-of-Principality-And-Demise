@@ -955,3 +955,21 @@ Saving the .ghx: every note listed...	Enregistrement du .ghx : chaque note list�
 Stopping...	Arrêt...
 ESC stop saving	ÉCHAP arrête l'enregistrement
 Saving stopped: nothing was saved.	Enregistrement arrêté : rien n'a été enregistré.
+Health gain   x%.2f	Gain de vie   x%.2f
+Health loss   x%.2f	Perte de vie   x%.2f
+Instakill on miss   	Mort au moindre raté   
+Play both sides   	Jouer les deux côtés   
+Jack amount   %d	Jacks   %d
+Notes per hit   	Notes par coup   
+Scroll speed changes   	Changements de vitesse   
+Type a value	Tapez une valeur
+Type a value: ENTER keeps it, ESC leaves it	Tapez une valeur : ENTRÉE la garde, ÉCHAP la laisse
+The song's speed: 0.05x to 100x with the arrows, ENTER to type more	La vitesse de la chanson : 0.05x à 100x avec les flèches, ENTRÉE pour en taper plus
+Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)	Multipliée : 0.05x à 125x la vitesse du chart ; constante : 0.5 à 50 (ENTRÉE en tape plus)
+What hits and held notes give: 0.1x to 100x	Ce que donnent les coups et les notes tenues : 0.1x à 100x
+What misses, mines and ghost taps take: 0.1x to 100x	Ce qu'enlèvent les ratés, les mines et les appuis dans le vide : 0.1x à 100x
+Any miss ends the song (not in practice or botplay)	Le moindre raté termine la chanson (pas en entraînement ni en botplay)
+Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)	Les notes des deux côtés sont à vous, au milieu ; l'adversaire chante les siennes (pas en mode WR)
+Each note again this many times, a step apart (not in WR mode)	Chaque note encore ce nombre de fois, un pas plus tard (pas en mode WR)
+Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)	Chaque note ce nombre de vraies notes à son temps : 2 les double (ENTRÉE tape n'importe quel nombre ; pas en mode WR)
+OFF: scroll speed events and scripts leave the speed as the song starts	DÉSACTIVÉ : les événements et scripts de vitesse de défilement laissent la vitesse du début de la chanson

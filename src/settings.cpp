@@ -215,7 +215,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorMetroVol") editorMetroVol = clampv(float(d), 0.0f, 1.0f);
         else if (k == "editorMetroOffset") editorMetroOffset = clampv(float(d), -1000.0f, 1000.0f);
         else if (k == "muted") muted = b;
-        else if (k == "modRate") modRate = clampv(float(d), 0.5f, 2.0f);
+        else if (k == "modRate") modRate = clampv(float(d), 0.05f, 1000.0f);
         else if (k == "modBotplay") modBotplay = b;
         else if (k == "modPractice") modPractice = b;
         else if (k == "modMirror") modMirror = b;
@@ -223,7 +223,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "modOpponentDrain") modOpponentDrain = b;
         else if (k == "modDrainLevel") modDrainLevel = clampv(float(d), -1.0f, 10.0f);
         else if (k == "modScrollType") modScrollType = clampv(int(d), 0, 2);
-        else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
+        else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.05f, 10000.0f);
         else if (k == "freeplaySong") freeplaySong = v;
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
         forEachExtra(ExtraLoader{k, v});

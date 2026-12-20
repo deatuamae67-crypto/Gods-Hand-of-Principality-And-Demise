@@ -171,7 +171,7 @@ void PlayState::enter() {
         return;
     }
     rate_ = req_.story || req_.preview ? 1.0 : a.mods.rate;
-    bool mirror = !req_.story && a.mods.mirror;
+    bool mirror = !req_.story && a.mods.mirror && !a.mods.bothSides;  // JS Engine: Play Both Sides plays as BF
     if (!req_.replayPath.empty()) {
         if (!playback_.load(req_.replayPath)) {
             phase_ = Phase::Error;
@@ -580,6 +580,29 @@ void PlayState::setup() {
     chartNmEvents_ = wrModeRefusal(chart_) == WrRefusal::kMultipliers;
     chartHasMultipliers_ = chart_.compressedSpam || chartNmEvents_;
     if (noMultipliers() && chart_.compressedSpam) chart_.countEachOnce();
+    // Game Modifiers that change the chart (issue #104), as Freeplay's other
+    // modifiers (not in story mode or the editor's preview; a WR run plays
+    // the chart as it is); a replay: as it was played. Jack Amount stops
+    // short of kMaxJackNotes notes. A chart played page by page keeps its
+    // notes as the file has them.
+    const bool freeplayMods = !req_.story && !req_.preview;
+    bool pagedChart = false;
+#ifdef GH_ENABLE_GHX
+    pagedChart = bool(prep_.paged);
+#endif
+    const bool chartMods = freeplayMods && !a.settings.wrMode && !pagedChart;
+    bothSides_ = replaying_ ? playback_.bothSides && !pagedChart : chartMods && a.mods.bothSides;
+    jacks_ = replaying_ ? playback_.jacks : chartMods ? a.mods.jacks : 0;
+    notesPerHit_ = replaying_ ? playback_.notesPerHit : chartMods ? a.mods.notesPerHit : 1;
+    if (pagedChart) jacks_ = 0, notesPerHit_ = 1;
+    if (bothSides_) chart_.playBothSides();
+    if (jacks_ > 0) {
+        const int want = jacks_;
+        jacks_ = chart_.addJacks(want, kMaxJackNotes);
+        if (jacks_ < want)
+            std::printf("[modifiers] Jack Amount %d would pass %zu notes: %d copies a note\n", want, kMaxJackNotes, jacks_);
+    }
+    if (notesPerHit_ > 1) chart_.multiplyNotes(uint64_t(notesPerHit_));
     // JS Engine's CrossFade (issue #74): the sections with crossFade on, and
     // the Cross Fade note types.
     crossFadeSections_.clear();
@@ -606,7 +629,10 @@ void PlayState::setup() {
     cfg_.windows[kSinful] = a.settings.safeFrames / 60.0 * 1000.0;
     cfg_.ratingOffset = a.settings.ratingOffset;
     cfg_.ezSpam = a.settings.ezSpam && !a.settings.wrMode;  // WR runs hit notes one press at a time
-    playerLeft_ = !req_.story && !req_.preview && a.mods.mirror;
+    cfg_.healthGain = freeplayMods ? a.mods.healthGain : 1.0;
+    cfg_.healthLoss = freeplayMods ? a.mods.healthLoss : 1.0;
+    cfg_.instakill = freeplayMods && a.mods.instakill;
+    playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
     // (a replay keeps its own presses); not in the chart editor's preview.
     showcase_ = req_.preview ? 0 : a.settings.showcase;
@@ -620,6 +646,9 @@ void PlayState::setup() {
         for (int k = 0; k < kRatingCount; ++k) cfg_.windows[k] = playback_.windows[k];  // judged as it was played
         cfg_.ratingOffset = playback_.ratingOffset;
         cfg_.ezSpam = playback_.ezSpam;
+        cfg_.healthGain = playback_.healthGain;
+        cfg_.healthLoss = playback_.healthLoss;
+        cfg_.instakill = playback_.instakill;
         playerLeft_ = playback_.mirror;
     }
     // Rendering mode: the song plays by itself and is recorded from here on.
@@ -727,6 +756,7 @@ void PlayState::setup() {
 void PlayState::layoutStrums() {
     App& a = app();
     const Settings& s = a.settings;
+    const bool middlescroll = middle();  // Play Both Sides: in the middle too
     const int K = chart_.keys;
     scene::Scene& sc = *scene_;
     sc.keys = K;
@@ -737,22 +767,22 @@ void PlayState::layoutStrums() {
         const float w = laneWidth(Ks);
         for (int lane = 0; lane < K; ++lane) {
             scene::Strum& st = strum(side, lane);
-            st.visible = lane < Ks;
+            st.visible = lane < Ks && (side == 1 || !bothSides_);  // JS Engine: Play Both Sides hides the opponent's
             st.downScroll = s.downscroll;
             float cx, cy = s.downscroll ? gfx::H - 112.0f : 112.0f;
             if (psych_ && K == 4) {
                 // Psych Engine's own strum positions, so scripts line up.
-                const float baseX = s.middlescroll ? -278.0f : 42.0f;
+                const float baseX = middlescroll ? -278.0f : 42.0f;
                 float x = baseX + 50 + 112.0f * float(lane) + (side == 1 ? gameW_ * 0.5f : 0.0f);
-                if (s.middlescroll && side == 0) {
+                if (middlescroll && side == 0) {
                     x += 310;
                     if (lane > 1) x += gameW_ * 0.5f + 25;
                 }
                 st.x = x;
                 st.y = s.downscroll ? gfx::H - 150.0f : 50.0f;
-                if (s.middlescroll && side == 0) st.alpha = 0.35f;
+                if (middlescroll && side == 0) st.alpha = 0.35f;
             } else {
-                if (s.middlescroll) {
+                if (middlescroll) {
                     if (side == 1) cx = 640.0f + (float(lane) - (Ks - 1) * 0.5f) * w;
                     else {
                         const int half = (Ks + 1) / 2;
@@ -767,7 +797,7 @@ void PlayState::layoutStrums() {
                 st.x = cx - 56.0f;
                 st.y = cy - 56.0f;
             }
-            if (psych_ && playerLeft_ && K == 4 && !s.middlescroll) {
+            if (psych_ && playerLeft_ && K == 4 && !middlescroll) {
                 // Playing as the opponent: the player's lanes are on the left.
                 st.x = 42.0f + 50 + 112.0f * float(lane) + (side == 0 ? gameW_ * 0.5f : 0.0f);
             }
@@ -804,6 +834,7 @@ double PlayState::scrollSpeed() const {
     double base = s.scrollSpeed > 0.001f ? s.scrollSpeed : chart_.speed;
     if (!req_.preview && a.mods.scrollType == 1) base *= a.mods.scrollValue;  // Freeplay modifiers
     else if (!req_.preview && a.mods.scrollType == 2) return a.mods.scrollValue;  // constant: scroll speed events do nothing (Psych)
+    if (!req_.preview && a.mods.noSpeedChanges) return base;  // no scroll speed changes (issue #104): events and scripts neither
     return base * speedMult_;
 }
 
@@ -1236,11 +1267,12 @@ void PlayState::handleNoteEvents() {
         if (ev.type == GameEvent::PlayerHit || ev.type == GameEvent::OpponentHit) zoomingOn_ = true;
         switch (ev.type) {
             case GameEvent::PlayerHit: {
+                const int who = singerOf(ev.flags);  // Play Both Sides: the opponent sings its own notes
                 strumHit(1, ev.lane, ev.time, ev.flags);
                 vis_.hit(int(ev.rating));
-                if (!(ev.flags & kFlagNoAnim)) charOf(1).sing(dir, now, ev.length / 1000.0 / rate_);
-                fileCharSing(1, ev);
-                mixer().setTrackVolume(Mixer::kVoicePlayer, 1.0f);
+                if (!(ev.flags & kFlagNoAnim)) charOf(who).sing(dir, now, ev.length / 1000.0 / rate_);
+                fileCharSing(who, ev, 1);
+                mixer().setTrackVolume(who == 1 ? Mixer::kVoicePlayer : Mixer::kVoiceOpponent, 1.0f);
                 const RatingInfo& ri = ratingInfo(ev.rating);
                 // Psych: the score text zooms; BOTPLAY's too (#104, as JS Engine's bot hits do).
                 if (cfg_.botplay || !cfg_.practice || replaying_) scoreBopAt_ = now;
@@ -1268,7 +1300,7 @@ void PlayState::handleNoteEvents() {
             case GameEvent::PlayerMiss:
             case GameEvent::HoldDrop:
             case GameEvent::GhostMiss:
-                charOf(1).miss(dir, now);
+                charOf(singerOf(ev.flags)).miss(dir, now);
                 fileCharMiss(ev);
                 vis_.miss();
                 mixer().setTrackVolume(Mixer::kVoicePlayer, 0.0f);
@@ -1281,7 +1313,7 @@ void PlayState::handleNoteEvents() {
                 scoreDirty_ = scoreDirtyMiss_ = true;
                 break;
             case GameEvent::PlayerMine:
-                charOf(1).miss(dir, now);
+                charOf(singerOf(ev.flags)).miss(dir, now);
                 fileCharMiss(ev);
                 vis_.miss();
                 sfxPlay(Sfx::Mine);
@@ -1744,7 +1776,10 @@ void PlayState::finish() {
     const bool saveable = !pagedMode() && !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
-        r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : ""),
+        // Charts the modifiers changed keep their own bests (Play Both Sides, Jack Amount).
+        r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : "") +
+                                                    (bothSides_ ? "#bothsides" : "") + (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
+                                                    (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : ""),
                                                 req_.diff), e);
     }
     if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
@@ -1762,6 +1797,12 @@ void PlayState::finish() {
         record_.drainLevel = !req_.story && !req_.preview ? a.mods.drainLevel : 1.0;
         record_.practice = cfg_.practice;
         record_.noMultipliers = noMultipliers() ? 1 : 0;
+        record_.healthGain = cfg_.healthGain;
+        record_.healthLoss = cfg_.healthLoss;
+        record_.instakill = cfg_.instakill;
+        record_.bothSides = bothSides_;
+        record_.jacks = jacks_;
+        record_.notesPerHit = notesPerHit_;
         record_.score = r.score.satLL();
         record_.acc = r.acc;
         record_.misses = r.misses.satLL();
@@ -2149,7 +2190,7 @@ void PlayState::drawLanes() {
             drawSplashes();
         }
         for (int side = 0; side < 2; ++side) {
-            if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes (Psych hides their receptors and notes)
+            if (side == 0 && !oppStrumsShown()) continue;  // Options: opponent notes (Psych hides their receptors and notes); Play Both Sides
             for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
                 const scene::Strum& st = strum(side, lane);
                 const Vector2 c = strumCenter(side, lane);
@@ -2619,7 +2660,7 @@ void PlayState::drawShowcaseSides() {
     static std::vector<Lane> lanes, all;  // kept from frame to frame: no allocation once they have grown
     all.clear();
     for (int side = 0; side < 2; ++side) {
-        if (side == 0 && !s.opponentNotes) continue;  // Options: opponent notes off - no receptors to go under
+        if (side == 0 && !oppStrumsShown()) continue;  // Options: opponent notes off (or Play Both Sides) - no receptors to go under
         lanes.clear();
         for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
             const scene::Strum& st = strum(side, lane);
@@ -3517,7 +3558,7 @@ void PlayState::drawUnderNotes() {
                     ui.text(p.timing, rx + rs.x * rk * 0.5f, ry - 22.0f, 20, fade(WHITE, ra * comboAlpha), 0, 1.25f);
             }
         } else {
-            const float px = (s.middlescroll ? 1030.0f : gfx::W / 2) + s.comboOffset[0];
+            const float px = (middle() ? 1030.0f : gfx::W / 2) + s.comboOffset[0];
             const float py = (s.downscroll ? 400.0f : 300.0f) - s.comboOffset[1];
             const Popup& p = popups_.back();
             const float age = float(now - p.t0);

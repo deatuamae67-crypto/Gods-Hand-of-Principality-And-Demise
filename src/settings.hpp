@@ -284,6 +284,11 @@ struct Settings {
     // interface on, else Hype; opponentChar "": each song's own.
     std::string playerChar;
     std::string opponentChar;
+    // Freeplay's Game Modifiers of issue #104 (Modifiers), as they were left.
+    float modHealthGain = 1.0f, modHealthLoss = 1.0f;
+    bool modInstakill = false, modBothSides = false, modNoSpeedChanges = false;
+    int modJacks = 0;
+    int modNotesPerHit = 1;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -303,6 +308,13 @@ struct Settings {
         f("showcaseFont", showcaseFont);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
+        f("modHealthGain", modHealthGain, 0.1f, 100.0f);
+        f("modHealthLoss", modHealthLoss, 0.1f, 100.0f);
+        f("modInstakill", modInstakill);
+        f("modBothSides", modBothSides);
+        f("modNoSpeedChanges", modNoSpeedChanges);
+        f("modJacks", modJacks, 0, 100);
+        f("modNotesPerHit", modNotesPerHit, 1, 1000000000);
     }
 
     Settings();

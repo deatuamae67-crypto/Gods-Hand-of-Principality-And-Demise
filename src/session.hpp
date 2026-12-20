@@ -87,6 +87,12 @@ struct SessionConfig {
     // (Opponent Health Drain in practice). Negative gives health.
     double drain = 0, drainFloor = 0.1;
     bool drainAlways = false;
+    // Game Modifiers (issue #104): JS Engine's Health Gain and Health Loss
+    // multipliers - what hits and held notes give, what misses, mines and
+    // ghost taps take (not the opponent's drain) - and Instakill on Miss:
+    // any of those misses ends the run (not in practice or botplay).
+    double healthGain = 1.0, healthLoss = 1.0;
+    bool instakill = false;
 };
 
 class Session {
@@ -135,6 +141,13 @@ public:
     void setNoteMultiplier(int side, long long m) { if(paged_ && m!=1) throw std::runtime_error("multipliers forbidden in paged GHX"); mult_[side & 1] = std::max(1LL, m); }
     long long noteMultiplier(int side) const { return mult_[side & 1]; }
     void setPractice(bool b) { cfg_.practice = b; }
+    // Scripts' healthGain, healthLoss and instakillOnMiss (PlayState's).
+    void setHealthGain(double v) { cfg_.healthGain = v; }
+    void setHealthLoss(double v) { cfg_.healthLoss = v; }
+    void setInstakill(bool b) { cfg_.instakill = b; }
+    double healthGain() const { return cfg_.healthGain; }
+    double healthLoss() const { return cfg_.healthLoss; }
+    bool instakill() const { return cfg_.instakill; }
     // The opponent's drain, when its character changes (Change Character).
     void setDrain(double perHit, double floor, bool always) {
         cfg_.drain = perHit;
@@ -193,6 +206,13 @@ private:
     void emit(const GameEvent& event,const EventVisitor* visitor=nullptr);
     void hitNote(int lane, size_t idx, double songMs, bool bot,const EventVisitor* visitor=nullptr);
     void addHealth(double v);
+    // Health a hit or a held note gives (times Health Gain), a miss takes
+    // (times Health Loss); a miss with Instakill on Miss ends the run.
+    void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
+    void loseHealth(double v) { addHealth(-v * cfg_.healthLoss); }
+    void missed() {
+        if (cfg_.instakill && !cfg_.practice && !cfg_.botplay) dead = true;
+    }
     void missNote(int lane, size_t idx,const EventVisitor* visitor=nullptr);
     // A hold starting while another runs in its lane (a note on a key whose
     // sustain is still going, issue #36): both go on to their own ends. The

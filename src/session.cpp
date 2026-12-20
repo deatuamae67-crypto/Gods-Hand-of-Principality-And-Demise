@@ -126,7 +126,8 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot,const EventV
     combo += k;
     if (maxCombo < combo) maxCombo = combo;
     counts[r] += k;
-    addHealth(info.health);
+    if (info.health >= 0) gainHealth(info.health);
+    else loseHealth(-info.health);
     // Timing errors for the results graph: past kMaxHitErrors hits only every
     // other one is kept (then every fourth...), so memory stays bounded.
     if (++errTick_ >= errStride_) {
@@ -161,7 +162,8 @@ void Session::missNote(int lane, size_t idx,const EventVisitor* visitor) {
     misses += c;
     combo = Count();
     score.subTimes(c, 10);
-    addHealth(-0.0475);  // once per stack, like Psych removing the stacked duplicates
+    loseHealth(0.0475);  // once per stack, like Psych removing the stacked duplicates
+    missed();
     GameEvent e{};
     e.type = GameEvent::PlayerMiss;
     e.lane = uint16_t(lane);
@@ -220,7 +222,8 @@ void Session::press(int lane, double songMs) {
         LaneNote& n = v[size_t(mine)];
         n.state = kMineHit;
         combo = Count();
-        addHealth(-0.3);
+        loseHealth(0.3);  // Psych's Hurt Note: a miss of 0.3 (JS Engine: Instakill on Miss too)
+        missed();
         GameEvent e{};
         e.type = GameEvent::PlayerMine;
         e.lane = uint16_t(lane);
@@ -232,7 +235,8 @@ void Session::press(int lane, double songMs) {
         ++misses;
         combo = Count();
         score.sub(10);
-        addHealth(-0.04);
+        loseHealth(0.04);
+        missed();
         GameEvent e{};
         e.type = GameEvent::GhostMiss;
         e.lane = uint16_t(lane);
@@ -279,7 +283,8 @@ void Session::letGo(int lane, size_t idx, double songMs) {
         n.state = kDropped;
         ++misses;
         combo = Count();
-        addHealth(-0.0475);
+        loseHealth(0.0475);
+        missed();
         e.type = GameEvent::HoldDrop;
     } else {
         n.state = kHeldDone;
@@ -337,7 +342,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                 finishHold(1, lane, size_t(h),visitor);
                 h = -1;
             } else {
-                addHealth(0.00018 * dt / cfg_.rate);
+                gainHealth(0.00018 * dt / cfg_.rate);
             }
         }
         size_t& c = cursor_[1][lane];
@@ -405,7 +410,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
         if (songMs >= n.t + n.len) {
             finishHold(b.side, b.lane, b.idx,visitor);
         } else {
-            if (b.side == 1) addHealth(0.00018 * dt / cfg_.rate);
+            if (b.side == 1) gainHealth(0.00018 * dt / cfg_.rate);
             bgHolds_[kept++] = b;
         }
     }

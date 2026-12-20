@@ -34,6 +34,13 @@ struct Replay {
     // #58 and #68): 1 off, 0 on; -1 in older replays, which play with the
     // options of the time.
     int8_t noMultipliers = -1;
+    // The Game Modifiers of issue #104 that change the run: Health Gain and
+    // Health Loss, Instakill on Miss, Play Both Sides and Jack Amount (older
+    // replays: none of them).
+    double healthGain = 1.0, healthLoss = 1.0;
+    bool instakill = false, bothSides = false;
+    int jacks = 0;
+    int notesPerHit = 1;
     long long score = 0;
     double acc = 0;
     long long misses = 0;
