@@ -804,6 +804,12 @@ The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows th
   Showcase green screen	  Showcase-Greenscreen
   HaxePixel's boxes	  HaxePixels Kästen
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	In HaxePixels Version: jeder Kasten so breit wie seine Zahl, der mittlere (alle Treffer) in der Bildschirmmitte festgehalten und die anderen daneben, wie in HaxePixels Videos (der Audio-Visualizer geht in die untere rechte Ecke) - sanft wachsend und schrumpfend oder auf einmal.
+  HaxePixel's font	  HaxePixels Schrift
+In HaxePixel's Version: the boxes' letters - HaxePixel's pixel ones, Psych's VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's assets/fonts or a mod's fonts folder (put one there and it is listed).	In HaxePixels Version: die Buchstaben der Kästen - HaxePixels Pixelbuchstaben, Psychs VCR, die zwei Schriften des Spiels oder jede .ttf- oder .otf-Schrift im fonts-Ordner des Spiels, im assets/fonts deiner Psych-Kopie oder im fonts-Ordner eines Mods (leg eine dort hin, und sie steht in der Liste).
+Pixel (HaxePixel's)	Pixel (HaxePixels)
+VCR (Psych's)	VCR (Psychs)
+Rajdhani (the game's)	Rajdhani (die des Spiels)
+Luckiest Guy (the game's)	Luckiest Guy (die des Spiels)
 Smooth	Sanft
 Instant	Sofort
 In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	Im Showcase-Modus: ein Greenscreen anstelle der Bühne und der Figuren, mit den getroffenen Noten, den Noten pro Sekunde und der Videobeschleunigung links (nicht mit AMZ: nur die Noten), wie der Showcase von JS Engine mit ausgeschaltetem Characters and BG - um die Noten über ein Video zu keyen.

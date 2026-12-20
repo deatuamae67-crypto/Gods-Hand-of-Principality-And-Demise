@@ -4,7 +4,9 @@
 // Options menu and audio offset calibration.
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <functional>
+#include <set>
 
 #include "app.hpp"
 #include "autochart.hpp"
@@ -85,6 +87,7 @@ public:
         for (size_t k = 0; k < i18n::languages().size(); ++k)
             if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
         findSplashSkins();
+        findShowcaseFonts();
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -252,6 +255,10 @@ public:
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
              &s.showcaseBoxes, {0, 1}, {"Smooth", "Instant"}},
+            {Row::Choice, "  HaxePixel's font", "In HaxePixel's Version: the boxes' letters - HaxePixel's pixel ones, Psych's "
+             "VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's "
+             "assets/fonts or a mod's fonts folder (put one there and it is listed).", nullptr, nullptr, 0, 0, 0,
+             &showcaseFontIdx_, indexChoices(showcaseFonts_.size()), showcaseFontNames_},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
@@ -545,6 +552,8 @@ public:
             a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
             a.settings.splashSkin = splashSkinIdx_ <= 0 || size_t(splashSkinIdx_) >= splashSkins_.size() ? std::string()
                                                                                                         : splashSkins_[size_t(splashSkinIdx_)];
+            if (showcaseFontIdx_ >= 0 && size_t(showcaseFontIdx_) < showcaseFonts_.size())
+                a.settings.showcaseFont = showcaseFonts_[size_t(showcaseFontIdx_)];
             a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
@@ -816,6 +825,63 @@ private:
             splashSkins_.push_back(cur);
             splashSkinIdx_ = int(splashSkins_.size() - 1);
         }
+    }
+    // Options > HaxePixel's font (issue #139): its pixel letters, Psych's VCR,
+    // the game's two fonts, then each .ttf and .otf of the game's fonts/,
+    // the Psych copy's assets/fonts/ and the mods' fonts/ folders (kept as a
+    // path under the game's folder when it is there).
+    std::vector<std::string> showcaseFonts_, showcaseFontNames_;
+    int showcaseFontIdx_ = 0;
+    void findShowcaseFonts() {
+        namespace fs = std::filesystem;
+        App& a = app();
+        showcaseFonts_ = {"", "vcr", "ui", "title"};
+        showcaseFontNames_ = {"Pixel (HaxePixel's)", "VCR (Psych's)", "Rajdhani (the game's)", "Luckiest Guy (the game's)"};
+        auto u8 = [](const fs::path& p) {
+            const std::u8string s = p.generic_u8string();
+            return std::string(s.begin(), s.end());
+        };
+        std::vector<std::pair<std::string, std::string>> dirs{{a.base + "fonts/", "fonts"}};
+        if (!a.psychFolderInUse.empty()) {
+            std::string b = a.psychFolderInUse;
+            if (b.back() != '/' && b.back() != '\\') b += '/';
+            dirs.push_back({b + "assets/fonts/", "Psych"});
+        }
+        for (const std::string& r : a.library.allAssetRoots()) {
+            const fs::path rp(std::u8string(r.begin(), r.end()));
+            dirs.push_back({r + "fonts/", u8(rp.parent_path().filename())});
+        }
+        std::set<std::string> seen;
+        for (const auto& [dir, where] : dirs) {
+            std::error_code ec;
+            std::vector<fs::path> files;
+            for (fs::directory_iterator it(fs::path(std::u8string(dir.begin(), dir.end())), ec), end; !ec && it != end; it.increment(ec))
+                if (endsWithI(u8(it->path()), ".ttf") || endsWithI(u8(it->path()), ".otf")) files.push_back(it->path());
+            std::sort(files.begin(), files.end());
+            for (const fs::path& f : files) {
+                std::string full = u8(fs::weakly_canonical(f, ec));
+                if (ec) full = u8(f);
+                if (!seen.insert(toLower(full)).second) continue;
+                std::string base = u8(fs::weakly_canonical(fs::path(std::u8string(a.base.begin(), a.base.end())), ec));
+                if (!base.empty() && base.back() != '/') base += '/';
+                showcaseFonts_.push_back(!base.empty() && full.rfind(base, 0) == 0 ? full.substr(base.size()) : full);
+                showcaseFontNames_.push_back(u8(f.filename()) + " (" + where + ")");
+            }
+        }
+        const std::string& cur = a.settings.showcaseFont;
+        showcaseFontIdx_ = -1;
+        for (size_t k = 0; k < showcaseFonts_.size(); ++k)
+            if (showcaseFonts_[k] == cur) showcaseFontIdx_ = int(k);
+        if (showcaseFontIdx_ < 0) {  // chosen before, not found now: kept
+            showcaseFonts_.push_back(cur);
+            showcaseFontNames_.push_back(cur);
+            showcaseFontIdx_ = int(showcaseFonts_.size() - 1);
+        }
+    }
+    static std::vector<int> indexChoices(size_t n) {
+        std::vector<int> v(n);
+        for (size_t k = 0; k < n; ++k) v[k] = int(k);
+        return v;
     }
     std::vector<int> splashSkinChoices() const {
         std::vector<int> v(splashSkins_.size());

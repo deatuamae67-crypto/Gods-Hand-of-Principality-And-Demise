@@ -86,6 +86,10 @@ void text(FontId f, std::string_view s, float x, float y, float size, Color c, A
           float outline = 0.0f, Color outlineColor = {10, 6, 18, 255});
 Vector2 measure(FontId f, std::string_view s, float size);
 const Font& fontOf(FontId f);
+// A font of a file, a .ttf or .otf of the player's or a mod's (Options'
+// HaxePixel's font, issue #139): loaded once and kept; nullptr when it
+// cannot be read.
+const Font* fileFont(const std::string& path);
 void glowText(FontId f, std::string_view s, float x, float y, float size, Color c, Color glow, Align a = Align::Center);
 
 // ---- colours

@@ -27,6 +27,7 @@
 
 #include "audio_decode.hpp"
 #include "common.hpp"
+#include <filesystem>
 #include "rlgl.h"
 
 #include "display_version.hpp"
@@ -2737,9 +2738,29 @@ void PlayState::drawShowcaseBoxes() {
         nmText[2] = "NM: " + totalMultiplierText(m[L], m[R], " / ");
         if (showcaseNm(R)) nmText[3] = "NM: " + m[R];
     }
-    constexpr float kText = 8, kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
+    constexpr float kPadX = 14, kH = 28, kGap = 10, kMargin = 10, kNmH = 22, kNmGap = 4;
     constexpr Color kBox{0, 0, 0, 135}, kInk{235, 235, 240, 255};
     const Settings& s = app().settings;
+    // The letters (issue #139): HaxePixel's 8x8 pixel ones, or the font
+    // chosen in Options - the game's two, Psych's VCR, or a .ttf or .otf -
+    // a little bigger, as tall as the pixel letters look.
+    const Font* ff = nullptr;
+    gfx::FontId fid = FontId::Pixel;
+    if (s.showcaseFont == "ui") fid = FontId::Ui;
+    else if (s.showcaseFont == "title") fid = FontId::Title;
+    else if (s.showcaseFont == "vcr") ff = psychUi().font();
+    else if (!s.showcaseFont.empty())
+        ff = gfx::fileFont(std::filesystem::path(std::u8string(s.showcaseFont.begin(), s.showcaseFont.end())).is_absolute()
+                               ? s.showcaseFont
+                               : app().base + s.showcaseFont);
+    const float kText = ff || fid != FontId::Pixel ? 13.0f : 8.0f;
+    auto measureText = [&](const std::string& t) {
+        return ff ? MeasureTextEx(*ff, t.c_str(), kText, 0).x : gfx::measure(fid, t, kText).x;
+    };
+    auto drawText = [&](const std::string& t, float x, float y, float size) {
+        if (ff) DrawTextEx(*ff, t.c_str(), {x, y}, size, 0, kInk);
+        else gfx::text(fid, t, x, y, size, kInk, Align::Left);
+    };
     const bool nm = !nmText[2].empty();
     // Smooth: a tenth of the way to its count's width every 8 ms or so (in
     // real time, whatever the frame rate); at once with Instant, or the first time.
@@ -2748,8 +2769,8 @@ void PlayState::drawShowcaseBoxes() {
     boxAt_ = now;
     float tw[5], nw[5] = {};
     for (int i = 0; i < 5; ++i) {
-        tw[i] = gfx::measure(FontId::Pixel, box[i], kText).x;
-        if (!nmText[i].empty()) nw[i] = gfx::measure(FontId::Pixel, nmText[i], kText).x;
+        tw[i] = measureText(box[i]);
+        if (!nmText[i].empty()) nw[i] = measureText(nmText[i]);
         const float need = std::max(tw[i], nw[i]) + 2 * kPadX;
         boxW_[i] = boxW_[i] <= 0 ? need : boxW_[i] + (need - boxW_[i]) * step;
         if (std::fabs(boxW_[i] - need) < 0.25f) boxW_[i] = need;
@@ -2777,10 +2798,10 @@ void PlayState::drawShowcaseBoxes() {
     for (int i = 0; i < 5; ++i) {
         const float x = xs[i], w = boxW_[i] * k;
         DrawRectangleRounded({x, kMargin, w, h}, 0.2f, 4, kBox);
-        gfx::text(FontId::Pixel, box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text, kInk, Align::Left);
+        drawText(box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text);
         if (!nmText[i].empty()) {
             DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
-            gfx::text(FontId::Pixel, nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text, kInk, Align::Left);
+            drawText(nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text);
         }
     }
 }

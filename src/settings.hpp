@@ -98,6 +98,10 @@ struct Settings {
     // HaxePixel's boxes (#104): each as wide as its count, growing and
     // shrinking smoothly (0) or at once (1).
     int showcaseBoxes = 0;
+    // HaxePixel's boxes' letters (#139): "" its 8x8 pixel ones, "vcr" Psych's
+    // VCR, "ui" and "title" the game's two fonts, or a .ttf / .otf file (a
+    // path under the game's folder, or a whole one).
+    std::string showcaseFont;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -296,6 +300,7 @@ struct Settings {
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("showcaseFont", showcaseFont);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
     }

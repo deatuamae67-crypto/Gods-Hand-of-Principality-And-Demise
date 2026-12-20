@@ -789,6 +789,12 @@ The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows th
   Showcase green screen	  Écran vert du showcase
   HaxePixel's boxes	  Cases de HaxePixel
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	Dans la version de HaxePixel : chaque case aussi large que son compte, celle du milieu (tous les coups) tenue au milieu de l'écran et les autres à côté, comme dans les vidéos de HaxePixel (le visualiseur audio passe dans le coin inférieur droit) - qui grandissent et rétrécissent en douceur, ou d'un coup.
+  HaxePixel's font	  Police de HaxePixel
+In HaxePixel's Version: the boxes' letters - HaxePixel's pixel ones, Psych's VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's assets/fonts or a mod's fonts folder (put one there and it is listed).	Dans la version de HaxePixel : les lettres des cases - celles en pixels de HaxePixel, la VCR de Psych, les deux polices du jeu, ou toute police .ttf ou .otf du dossier fonts du jeu, du dossier assets/fonts de ta copie de Psych ou du dossier fonts d'un mod (mets-en une là et elle apparaît dans la liste).
+Pixel (HaxePixel's)	Pixel (celle de HaxePixel)
+VCR (Psych's)	VCR (celle de Psych)
+Rajdhani (the game's)	Rajdhani (celle du jeu)
+Luckiest Guy (the game's)	Luckiest Guy (celle du jeu)
 Smooth	Doux
 Instant	Instantané
 In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	En mode showcase : un écran vert à la place du décor et des personnages, avec les notes touchées, les notes par seconde et l'accélération de la vidéo à gauche (pas avec AMZ : les notes seules), comme le showcase de JS Engine avec Characters and BG désactivé - pour incruster les notes sur une vidéo.

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 
 #include "common.hpp"
 #include "i18n.hpp"
@@ -34,6 +35,7 @@ void smoothTexture(Texture2D& t) {
 #include "font8x8.inc"
 Font g_title{}, g_ui{}, g_pixel{};
 Font g_pixelSmooth{};  // the same letters smoothed, for sizes under 8 (sharp sampling drops their rows)
+std::map<std::string, Font> g_fileFonts;  // fileFont's, by path (a font not read: texture 0)
 bool g_titleOwned = false, g_uiOwned = false;
 Texture2D g_glow{};
 constexpr Rectangle kGlowSrc{0, 0, 128, 128};  // the glow's part of g_glow
@@ -150,6 +152,16 @@ Font makePixelFont(bool smooth) {
 
 const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
 
+const Font* fileFont(const std::string& path) {
+    auto it = g_fileFonts.find(path);
+    if (it == g_fileFonts.end()) {
+        bool owned = false;
+        Font f = loadFont(path, 64, owned);
+        it = g_fileFonts.emplace(path, owned ? f : Font{}).first;
+    }
+    return it->second.texture.id ? &it->second : nullptr;
+}
+
 float randf(float lo, float hi) { return lo + (hi - lo) * float(std::rand()) / float(RAND_MAX); }
 
 void init(const std::string& baseDir) {
@@ -189,6 +201,9 @@ void init(const std::string& baseDir) {
 }
 
 void shutdown() {
+    for (auto& [path, f] : g_fileFonts)
+        if (f.texture.id) UnloadFont(f);
+    g_fileFonts.clear();
     if (g_titleOwned) UnloadFont(g_title);
     if (g_uiOwned) UnloadFont(g_ui);
     UnloadFont(g_pixel);
