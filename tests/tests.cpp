@@ -1572,6 +1572,58 @@ static void testGameModifiers() {
         s.press(0, 1000);
         CHECK(near(s.health, 0.73));
     }
+    {  // Held notes (issue #104): Psych 0.6.3's sustain pieces, a step apart - floor(1000 / 125) + 1 of
+       // them at 120 BPM, each a note's 0.023 - and none with Act as one hit for holds
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.stepMsAt = [&c](double ms) { return c.stepMs(ms); };
+        Session s, one;
+        s.init(c, o);
+        o.holdsOneHit = true;
+        one.init(c, o);
+        s.health = one.health = 1.0;
+        s.press(2, 2000);
+        one.press(2, 2000);
+        CHECK(near(s.health, 1.023) && near(one.health, 1.023));  // the hit alone, at first
+        s.update(2400);  // the pieces at 2000, 2125, 2250 and 2375
+        one.update(2400);
+        CHECK(near(s.health - one.health, 4 * 0.023));
+        s.update(3100);  // held to its end: all nine
+        one.update(3100);
+        CHECK(near(s.health - one.health, 9 * 0.023));
+        // Let go of early: the pieces held up to then (and the drop's miss, either way)
+        Session drop, dropOne;
+        o.holdsOneHit = false;
+        drop.init(c, o);
+        o.holdsOneHit = true;
+        dropOne.init(c, o);
+        for (Session* p : {&drop, &dropOne}) {
+            p->health = 1.0;
+            p->press(2, 2000);
+            p->update(2300);  // the pieces at 2000, 2125 and 2250
+            p->release(2, 2300);
+            p->update(3100);
+        }
+        CHECK(near(drop.health - dropOne.health, 3 * 0.023) && drop.misses == dropOne.misses);
+        // Times the note multiplier, and in step with the song's tempo (180 BPM: steps of 83.3 ms)
+        o.holdsOneHit = false;
+        Chart fast = simpleChart();
+        fast.tempo.clear();
+        fast.finalize(180);
+        o.stepMsAt = [&fast](double ms) { return fast.stepMs(ms); };
+        Session m, mo;
+        m.init(fast, o);
+        o.holdsOneHit = true;
+        mo.init(fast, o);
+        m.setNoteMultiplier(1, 2);
+        mo.setNoteMultiplier(1, 2);
+        m.health = mo.health = 0.5;
+        m.press(2, 2000);
+        mo.press(2, 2000);
+        m.update(3100);
+        mo.update(3100);
+        CHECK(near(m.health - mo.health, 2 * 13 * 0.023));  // floor(1000 / 83.3) + 1 = 13, each twice
+    }
 }
 
 static void testComposer(bool audio, const char* wavDir) {

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -137,7 +138,9 @@ public:
     float barInset() const { return barOnTop_ ? 3.0f : 4.0f; }
     bool barOnTop() const { return barOnTop_; }
     // frameAlpha: the picture's own (Psych 0.6 scripts fade healthBarBG on its own); < 0: alpha.
-    bool healthBar(Rectangle frame, Color left, Color right, float leftFrac, float alpha, float frameAlpha = -1) const;
+    // fill, when given, draws each colour's part (0 the left one) in its place.
+    bool healthBar(Rectangle frame, Color left, Color right, float leftFrac, float alpha, float frameAlpha = -1,
+                   const std::function<void(Rectangle, int, Color)>& fill = {}) const;
     // Psych's time bar (timeBar.png around a black bar and its white fill)
     // at `frame` (timeBarSize()); false when the interface is off.
     Vector2 timeBarSize() const;

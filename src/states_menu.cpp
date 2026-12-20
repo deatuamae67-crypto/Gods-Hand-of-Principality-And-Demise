@@ -1028,7 +1028,7 @@ private:
     // number types one, which may go past the most (issue #104).
     enum ModRow {
         kModRate, kModBotplay, kModPractice, kModMirror, kModScrollType, kModScrollValue, kModNoMult, kModDrain,
-        kModDrainLevel, kModHealthGain, kModHealthLoss, kModInstakill, kModBothSides, kModJacks, kModPerHit,
+        kModDrainLevel, kModDenpa, kModHealthGain, kModHealthLoss, kModInstakill, kModBothSides, kModJacks, kModPerHit,
         kModSpeedChanges, kModRows
     };
     static bool numberRow(int r) {
@@ -1092,6 +1092,7 @@ private:
         s.modNoMultipliers = m.noMultipliers;
         s.modOpponentDrain = m.opponentDrain;
         s.modDrainLevel = float(m.drainLevel);
+        s.modDenpaBug = m.denpaBug;
         s.modScrollType = m.scrollType;
         s.modScrollValue = float(m.scrollValue);
         s.modHealthGain = float(m.healthGain);
@@ -1159,6 +1160,7 @@ private:
                 case kModNoMult: m.noMultipliers = !m.noMultipliers; break;
                 case kModDrain: m.opponentDrain = !m.opponentDrain; break;  // JS Engine's Opponent Health Drain (issue #65)
                 case kModDrainLevel: m.drainLevel = stepped(m.drainLevel, d, 0.1, -1.0, 10.0); break;  // -1 to 10, a tenth at a time
+                case kModDenpa: m.denpaBug = !m.denpaBug; break;
                 case kModHealthGain:
                     m.healthGain = stepped(m.healthGain, d, modStep(m.healthGain, d, 0.1, 0.5, 1.0, 2.0, 10.0), kHealthMultMin, kHealthMultMax);
                     break;
@@ -1195,6 +1197,7 @@ private:
             case kModNoMult: return std::string(i18n::tr("Note multipliers   ")) + onOff(!(m.noMultipliers || wr));
             case kModDrain: return std::string(i18n::tr("Opponent health drain   ")) + onOff(m.opponentDrain);
             case kModDrainLevel: return TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel);
+            case kModDenpa: return std::string(i18n::tr("Denpa Engine health bug   ")) + onOff(m.denpaBug);
             case kModHealthGain: return TextFormat(i18n::trf("Health gain   x%.2f"), m.healthGain);
             case kModHealthLoss: return TextFormat(i18n::trf("Health loss   x%.2f"), m.healthLoss);
             case kModInstakill: return std::string(i18n::tr("Instakill on miss   ")) + onOff(m.instakill);
@@ -1212,6 +1215,7 @@ private:
                 return "Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)";
             case kModNoMult: return "Note multipliers OFF: no multiplier events, compressed spam counted note by note";
             case kModDrain: case kModDrainLevel: return "Health drain: each note the opponent hits takes some of your health (the level times it)";
+            case kModDenpa: return "With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)";
             case kModHealthGain: return "What hits and held notes give: 0.1x to 100x";
             case kModHealthLoss: return "What misses, mines and ghost taps take: 0.1x to 100x";
             case kModInstakill: return "Any miss ends the song (not in practice or botplay)";

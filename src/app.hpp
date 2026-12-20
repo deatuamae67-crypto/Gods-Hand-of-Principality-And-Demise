@@ -77,6 +77,9 @@ struct Modifiers {
     // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
     bool opponentDrain = false;
     double drainLevel = 1.0;
+    // Denpa Engine's health bug (issue #104): with the drain, the opponent's
+    // hits take health from the bar alone, which goes back to yours.
+    bool denpaBug = false;
     // Issue #104: JS Engine's Health Gain and Health Loss multipliers,
     // Instakill on Miss, Play Both Sides (the opponent's notes are the
     // player's too, in the middle, and the opponent sings them), Jack Amount

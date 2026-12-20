@@ -208,6 +208,9 @@ public:
     bool builtin = false;  // no JSON found: drawn with the game's own figures
     int builtinId = 0;
     double holdTimer = 0, heyTimer = 0, now = 0, lastAnimAt = -10, lastDanceAt = -10;
+    // When it last took a pose, in the order of every character's poses
+    // (animSerial()): who sang while a note's callbacks ran (issue #104).
+    uint64_t lastAnimSerial = 0;
     bool specialAnim = false, stunned = false, skipDance = false, danceIdle = false, danced = false, hasMiss = false;
     int danceEvery = 2;
     std::string idleSuffix, lastAnim;
@@ -235,6 +238,8 @@ public:
     bool set(std::string_view field, const Value& v) override;
 };
 using CharacterPtr = std::shared_ptr<Character>;
+// The count of poses every character has taken so far (Character::lastAnimSerial).
+uint64_t animSerial();
 
 // JS Engine's afterimages of a singer (issue #74): a copy of its pose, drawn
 // just behind it, that fades away. Double Note Ghosts: one a singer, in its

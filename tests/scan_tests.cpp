@@ -3301,6 +3301,7 @@ void testPulseForgeStyle() {
         s.iconBounce = kBouncePlank;
         s.modOpponentDrain = true;
         s.modDrainLevel = -0.5f;
+        s.modDenpaBug = true;  // issue #104: Denpa Engine's health bug
         s.showcase = kShowcaseHaxePixel;  // issue #69
         s.showcaseGreen = true;
         s.doubleGhost = true;  // issue #74: off by default
@@ -3323,6 +3324,7 @@ void testPulseForgeStyle() {
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.psychMenus && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
         SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
+        SCHECK(r.modDenpaBug && !Settings().modDenpaBug);
         SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
         SCHECK(r.showcase == kShowcaseHaxePixel && r.showcaseGreen && Settings().showcase == kShowcaseOff && !Settings().showcaseGreen);
         SCHECK(std::string(kShowcaseNames[kShowcaseJsV2]) == "JS (V2)" && std::string(kShowcaseNames[kShowcaseAmz]) == "AMZ");
@@ -3448,15 +3450,16 @@ void testPulseForgeStyle() {
             const Settings d;
             SCHECK(d.splashesOverNotes && !d.opponentSplashes && d.holdSplashes && !d.opponentHoldSplashes && d.splashCount == 0 &&
                    d.smoothHealth && !d.iconStrength && !d.tauntOnGo && !d.holdsOverNotes && d.iconBounce == kBounceNewPsych);
+            SCHECK(!d.holdsOneHit);  // held notes give health a step at a time, as Psych 0.6.3
         }
         s.splashesOverNotes = s.holdSplashes = s.smoothHealth = false;
-        s.opponentSplashes = s.opponentHoldSplashes = s.iconStrength = s.tauntOnGo = s.holdsOverNotes = true;
+        s.opponentSplashes = s.opponentHoldSplashes = s.iconStrength = s.tauntOnGo = s.holdsOverNotes = s.holdsOneHit = true;
         s.splashCount = 3;
         s.iconBounce = kBounceGoldenApple;
         SCHECK(s.save(str(base / "settings.cfg")));
         SCHECK(r.load(str(base / "settings.cfg")) && !r.splashesOverNotes && !r.holdSplashes && !r.smoothHealth && r.opponentSplashes &&
                r.opponentHoldSplashes && r.iconStrength && r.tauntOnGo && r.holdsOverNotes && r.splashCount == 3 &&
-               r.iconBounce == kBounceGoldenApple);
+               r.iconBounce == kBounceGoldenApple && r.holdsOneHit);
         std::ofstream(str(base / "old.cfg")) << "splashCount=99\niconBounce=99\n";
         {
             Settings o;

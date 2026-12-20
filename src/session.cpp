@@ -302,6 +302,7 @@ void Session::letGo(int lane, size_t idx, double songMs) {
         missed();
         e.type = GameEvent::HoldDrop;
     } else {
+        holdPieces(n, std::numeric_limits<double>::infinity());  // let go of at its very end: held
         n.state = kHeldDone;
         e.type = GameEvent::HoldDone;
     }
@@ -325,10 +326,27 @@ void Session::startHold(int side, int lane, size_t idx, double songMs,const Even
     ah = (long long)idx;
 }
 
+void Session::holdPieces(LaneNote& n, double songMs) {
+    if (cfg_.holdsOneHit || n.len <= 0) return;
+    if (!(n.pieceStep > 0)) {
+        const double step = cfg_.stepMsAt ? cfg_.stepMsAt(n.t) : 125.0;
+        n.pieceStep = float(step > 0.01 && std::isfinite(step) ? step : 125.0);
+    }
+    const double step = n.pieceStep;
+    if (n.len < step) return;  // no pieces: shorter than a step
+    // floor(length / step) + 1 pieces (a hair's leeway: the step is kept as a float).
+    const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    while (n.pieces < total && n.t + step * n.pieces <= songMs) {
+        gainHealth(0.023 * double(mult_[1]));
+        ++n.pieces;
+    }
+}
+
 void Session::finishHold(int side, int lane, size_t idx,const EventVisitor* visitor) {
     LaneNote& n = lanes_[side][lane][idx];
     n.state = kHeldDone;
     if (side != 1) return;
+    holdPieces(n, std::numeric_limits<double>::infinity());  // held to its end: every piece
     GameEvent e{};
     e.type = GameEvent::HoldDone;
     e.id = n.id;
@@ -344,7 +362,6 @@ void Session::updateStreaming(double songMs,const EventVisitor& visitor){
     updateImpl(songMs,&visitor);
 }
 void Session::updateImpl(double songMs,const EventVisitor* visitor) {
-    const double dt = lastMs_ > -1e17 ? std::max(0.0, songMs - lastMs_) : 0.0;
     lastMs_ = songMs;
     const double win = cfg_.windows[kSinful] * cfg_.rate;
     for (int lane = 0; lane < keys_; ++lane) {
@@ -357,7 +374,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                 finishHold(1, lane, size_t(h),visitor);
                 h = -1;
             } else {
-                gainHealth(0.00018 * dt / cfg_.rate);
+                holdPieces(n, songMs);
             }
         }
         size_t& c = cursor_[1][lane];
@@ -425,7 +442,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
         if (songMs >= n.t + n.len) {
             finishHold(b.side, b.lane, b.idx,visitor);
         } else {
-            if (b.side == 1) gainHealth(0.00018 * dt / cfg_.rate);
+            if (b.side == 1) holdPieces(n, songMs);
             bgHolds_[kept++] = b;
         }
     }
@@ -442,6 +459,7 @@ void Session::rewindTo(double songMs) {
             for (size_t i = first; i < v.size(); ++i) {
                 v[i].state = kPending;
                 v[i].seen = 0;
+                v[i].pieces = 0;
             }
             cursor_[s][l] = first;
             activeHold_[s][l] = -1;

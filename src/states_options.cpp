@@ -99,6 +99,9 @@ public:
              "the top stays (the bar shows it full while that is used up first). Opponent Only: the opponent's drain goes on past "
              "an empty bar without ending the run - hit notes to climb back; a miss there ends it. Both: the two.", nullptr,
              nullptr, 0, 0, 0, &s.overHealth, {0, 1, 2, 3}, {"Off", "BF Only", "Opponent Only", "Both"}},
+            {Row::Bool, "Act as one hit for holds", "As Psych 1.0's Sustains as One Note: a held note gives health only when "
+             "hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).",
+             &s.holdsOneHit},
             {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
              "hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so "
              "mashing never takes health with early WACKs. Off in WR mode.", &s.ezSpam},
@@ -294,6 +297,9 @@ public:
              "the more health you have, the opponent's the less.", &s.iconStrength},
             {Row::Bool, "Smooth health bar", "The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes "
              "where the health is at once, each frame.", &s.smoothHealth},
+            {Row::Bool, "Multi-color health bar", "Songs where more characters sing on a side (Girlfriend's notes, characters "
+             "the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.",
+             &s.multiColorBar},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
              "notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: "

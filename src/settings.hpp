@@ -366,6 +366,7 @@ struct Settings {
     // Freeplay's Game Modifiers of issue #104 (Modifiers), as they were left.
     float modHealthGain = 1.0f, modHealthLoss = 1.0f;
     bool modInstakill = false, modBothSides = false, modNoSpeedChanges = false;
+    bool modDenpaBug = false;  // Denpa Engine's health bug (with Opponent health drain)
     int modJacks = 0;
     int modNotesPerHit = 1;
     // Options > Gameplay > Over health (issue #104, H-Slice+JS's): health
@@ -373,6 +374,10 @@ struct Settings {
     // opponent's drain under its bottom without ending the run (Opponent
     // Only), or both. kOverHealthNames.
     int overHealth = 0;
+    // Options > Gameplay > Act as one hit for holds (issue #104, Psych 1.0's
+    // Sustains as One Note): a held note gives health only when hit. Off:
+    // Psych 0.6.3's, a little more each step it is held.
+    bool holdsOneHit = false;
     // The time bar (issue #104): decimals of the time text and of the render
     // time (0 to 3), the song percentage (SongPercentPlace; Custom at
     // songPercentX/Y, its middle, in the 1280x720 screen) and its decimals,
@@ -412,6 +417,10 @@ struct Settings {
     bool iconStrength = false;
     bool tauntOnGo = false;
     bool holdsOverNotes = false;
+    // Multi-color health bar (issue #104): a side where more characters sing
+    // (Girlfriend's notes, characters scripts made) has its part of the bar
+    // striped in each one's health bar colour.
+    bool multiColorBar = true;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -436,11 +445,13 @@ struct Settings {
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);
         f("modHealthLoss", modHealthLoss, 0.1f, 100.0f);
         f("modInstakill", modInstakill);
+        f("modDenpaBug", modDenpaBug);
         f("modBothSides", modBothSides);
         f("modNoSpeedChanges", modNoSpeedChanges);
         f("modJacks", modJacks, 0, 100);
         f("modNotesPerHit", modNotesPerHit, 1, 1000000000);
         f("overHealth", overHealth, 0, 3);
+        f("holdsOneHit", holdsOneHit);
         f("visualizerStyle", visualizerStyle, 0, 2);
         f("visualizerScope", visualizerScope);
         f("visualizerTime", visualizerTime);
@@ -462,6 +473,7 @@ struct Settings {
         f("opponentHoldSplashes", opponentHoldSplashes);
         f("splashCount", splashCount, 0, 15);
         f("smoothHealth", smoothHealth);
+        f("multiColorBar", multiColorBar);
         f("iconStrength", iconStrength);
         f("tauntOnGo", tauntOnGo);
         f("holdsOverNotes", holdsOverNotes);

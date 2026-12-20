@@ -677,10 +677,14 @@ void Character::dance() {
     }
 }
 
+static uint64_t gAnimSerial = 0;
+uint64_t animSerial() { return gAnimSerial; }
+
 void Character::playAnim(const std::string& n, bool force, bool rev, int startFrame) {
     specialAnim = false;
     lastAnim = n;
     lastAnimAt = now;
+    lastAnimSerial = ++gAnimSerial;
     if (builtin) return;
     play(n, force, rev, startFrame);
     if (name == "gf" || name.rfind("gf-", 0) == 0) {

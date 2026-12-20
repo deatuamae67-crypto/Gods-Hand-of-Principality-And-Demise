@@ -30,6 +30,7 @@ struct Replay {
     // played; and practice mode (the drain follows it).
     bool ezSpam = false, opponentDrain = false, practice = false;
     double drainLevel = 1.0;
+    bool denpaBug = false;  // Denpa Engine's health bug (issue #104): the drain on the bar alone
     // Whether the note multipliers were off (WR mode or the modifier: issues
     // #58 and #68): 1 off, 0 on; -1 in older replays, which play with the
     // options of the time.
@@ -42,6 +43,7 @@ struct Replay {
     int jacks = 0;
     int notesPerHit = 1;
     int overHealth = 0;  // Options > Over health (kOverHealthNames) as it was played
+    bool holdsOneHit = false;  // Options > Act as one hit for holds as it was played
     long long score = 0;
     double acc = 0;
     long long misses = 0;

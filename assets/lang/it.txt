@@ -1097,3 +1097,9 @@ Smooth health bar	Barra della vita fluida
 The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes where the health is at once, each frame.	La barra della vita scorre verso la vita, come l'Health Tweening di JS Engine. DISATTIVATO: va subito dov'è la vita, a ogni fotogramma.
 Show holds behind notes	Note lunghe sopra le note
 Held notes' trails drawn over the notes of their lane: the notes go behind the holds. OFF: the notes over the trails, as Psych.	Le scie delle note lunghe disegnate sopra le note della loro corsia: le note vanno dietro le lunghe. DISATTIVATO: le note sopra le scie, come in Psych.
+Act as one hit for holds	Note lunghe come un colpo
+As Psych 1.0's Sustains as One Note: a held note gives health only when hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).	Come il Sustains as One Note di Psych 1.0: una nota lunga dà vita solo quando la colpisci. DISATTIVATO: come Psych 0.6.3, un po' di più per ogni passo in cui la tieni (0.023 a passo, per il guadagno di vita).
+Multi-color health bar	Barra della vita multicolore
+Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Canzoni in cui cantano più personaggi su un lato (le note di Girlfriend, personaggi creati dagli script della canzone): la parte di quel lato nella barra a strisce, del colore di ciascuno. DISATTIVATO: il colore proprio del lato.
+Denpa Engine health bug   	Bug della vita di Denpa Engine   
+With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Con il drenaggio della vita: la barra scende e poi torna alla tua vita (il bug di Denpa Engine: non toglie nulla)

@@ -1094,3 +1094,9 @@ Smooth health bar	Weiche Lebensleiste
 The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes where the health is at once, each frame.	Die Lebensleiste gleitet zum Leben, wie JS Engine's Health Tweening. AUS: sie springt sofort dorthin, wo das Leben ist, jedes Bild.
 Show holds behind notes	Gehaltene Noten über den Noten
 Held notes' trails drawn over the notes of their lane: the notes go behind the holds. OFF: the notes over the trails, as Psych.	Die Spuren gehaltener Noten über den Noten ihrer Spur gezeichnet: die Noten liegen hinter den gehaltenen. AUS: die Noten über den Spuren, wie in Psych.
+Act as one hit for holds	Gehaltene Noten als ein Treffer
+As Psych 1.0's Sustains as One Note: a held note gives health only when hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).	Wie Psych 1.0's Sustains as One Note: eine gehaltene Note gibt nur beim Treffen Leben. AUS: wie Psych 0.6.3, ein wenig mehr für jeden Schritt, den sie gehalten wird (0.023 pro Schritt, mal dem Lebensgewinn).
+Multi-color health bar	Mehrfarbige Lebensleiste
+Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Songs, in denen auf einer Seite mehr Figuren singen (die Noten von Girlfriend, Figuren aus den Skripten des Songs): der Teil dieser Seite in der Leiste gestreift, in der Farbe jeder Figur. AUS: die eigene Farbe der Seite.
+Denpa Engine health bug   	Lebens-Bug der Denpa Engine   
+With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Mit dem Lebensentzug: die Leiste sinkt und kehrt dann zu deinem Leben zurück (der Bug der Denpa Engine: er nimmt nichts)

@@ -47,6 +47,10 @@ struct LaneNote {
     // Drawn on screen once at least (H-Slice's spawned notes): one played
     // without it was skipped (left out to keep a spam chart fast).
     uint8_t seen = 0;
+    // A held note's pieces given health so far, a step (pieceStep ms) apart
+    // (Psych 0.6.3's sustain pieces; Options > Act as one hit for holds off).
+    uint16_t pieces = 0;
+    float pieceStep = 0;
 };
 
 struct GameEvent {
@@ -98,6 +102,13 @@ struct SessionConfig {
     // up first); overOpp lets the opponent's drain go on past its bottom -
     // the drain never ends a run, a miss there does.
     bool overBf = false, overOpp = false;
+    // Options > Act as one hit for holds (issue #104, Psych 1.0's Sustains
+    // as One Note): a held note gives no health past its hit. Off: Psych
+    // 0.6.3's sustain pieces, one a step of the song (stepMsAt: its length
+    // at a time; 120 BPM without), floor(length / step) + 1 of them, each
+    // 0.023 times the health gain and the note multiplier, while held.
+    bool holdsOneHit = false;
+    std::function<double(double)> stepMsAt;
 };
 
 class Session {
@@ -235,6 +246,7 @@ private:
     // Health a hit or a held note gives (times Health Gain), a miss takes
     // (times Health Loss); a miss with Instakill on Miss ends the run.
     void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
+    void holdPieces(LaneNote& n, double songMs);  // the held note's pieces up to songMs
     void drainHealth(double v);  // the opponent's drain: never ends the run (issue #104)
     void loseHealth(double v) { addHealth(-v * cfg_.healthLoss); }
     void missed() {

@@ -397,6 +397,10 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--both-sides")) mods.bothSides = true;  // the Game Modifiers of issue #104
         else if (!std::strcmp(a, "--jacks")) mods.jacks = clampv(std::atoi(next()), 0, kJacksMax);
         else if (!std::strcmp(a, "--instakill")) mods.instakill = true;
+        else if (!std::strcmp(a, "--opponent-drain")) {  // <level>: Opponent health drain at that Health drain level
+            mods.opponentDrain = true;
+            mods.drainLevel = clampv(std::atof(next()), -1.0, 10.0);
+        } else if (!std::strcmp(a, "--denpa-bug")) mods.denpaBug = true;  // with it: Denpa Engine's health bug
         else if (!std::strcmp(a, "--health-gain")) mods.healthGain = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
         else if (!std::strcmp(a, "--health-loss")) mods.healthLoss = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
         else if (!std::strcmp(a, "--no-speed-changes")) mods.noSpeedChanges = true;
@@ -587,6 +591,7 @@ int App::run(int argc, char** argv) {
         mods.noMultipliers = settings.modNoMultipliers;
         mods.opponentDrain = settings.modOpponentDrain;
         mods.drainLevel = settings.modDrainLevel;
+        mods.denpaBug = settings.modDenpaBug;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
         mods.healthGain = settings.modHealthGain;

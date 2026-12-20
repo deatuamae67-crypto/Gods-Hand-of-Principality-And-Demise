@@ -417,6 +417,22 @@ private:
     std::vector<bool> gfSection_;  // sections whose notes GF mostly sings (the camera goes to her)
     void findGfSections();
     float camZoom_ = 1, hudZoom_ = 1, beatPulse_ = 0, minePulse_ = 0, healthShown_ = 1;
+    // Denpa Engine's health bug (issue #104): what each opponent hit takes
+    // from the bar alone (0: off), and what the bar shows taken, going back.
+    double denpaDrain_ = 0;
+    float drainShown_ = 0;
+    // Issue #104: who else sings each side's notes - Girlfriend, characters
+    // the song's scripts made (extraChars_) - by the health bar's part (0
+    // the left one's, Dad's): their health bar colours (the multi-color
+    // health bar's stripes, after the part's own) and the colour of the one
+    // that sang the last note (Char-Based notes take it; 0: the part's own).
+    std::vector<uint32_t> singerColors_[2];
+    uint32_t lastSinger_[2] = {0, 0};
+    std::vector<std::weak_ptr<scene::Character>> extraChars_;
+    void noteSingers(const GameEvent& ev, int side, int who, const scene::Character* ch, uint64_t posesBefore);
+    void forgetSingers(int part);  // the part's character changed (both: -1)
+    // A part of the health bar, striped in its singers' colours (one colour: filled).
+    void barPart(Rectangle r, float stripesFrom, int part, Color own, float alpha) const;
     Vector2 camFocus_{640, 370};
     // The receptors' hit animation, as Psych's StrumNote (issue #36): it starts
     // over at every hit (confirmAt_) and goes back to static at confirmUntil_

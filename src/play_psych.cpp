@@ -16,6 +16,7 @@
 #include "chart_tools.hpp"
 #include "common.hpp"
 #include "effects.hpp"
+#include "note_colors.hpp"
 #include "platform.hpp"
 #include "psych_ui.hpp"
 #include "state_play.hpp"
@@ -992,6 +993,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
     const int side = opponent ? 0 : 1;
     const int who = opponent ? 0 : singerOf(ev.flags);  // Play Both Sides: the opponent sings its own notes (JS Engine)
     Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(who);
+    const uint64_t posesBefore = scene::animSerial();
     if (ch && !(ev.flags & kFlagNoAnim)) {
         std::string anim = singAnim(side, ev.lane, ev.flags);
         if ((ev.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
@@ -1028,6 +1030,46 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         if (noteCallbacksFor(ev.noteType))
             scripts_->call("goodNoteHit", {Value(double(ev.id)), Value(double(ev.lane)), Value(type), Value(false)});
     }
+    if (sc.gf || !extraChars_.empty()) noteSingers(ev, side, who, ch, posesBefore);
+}
+
+// Issue #104: who sang the note besides the side's own character -
+// Girlfriend (her notes), or characters the song's scripts made that took a
+// sing pose while its callbacks ran - for the multi-color health bar and
+// Char-Based notes (the colour of the one singing).
+void PlayState::noteSingers(const GameEvent& ev, int side, int who, const Character* ch, uint64_t posesBefore) {
+    const int part = (who == 1) == playerLeft_ ? 0 : 1;
+    const uint32_t own = barColor_[part] & 0xFFFFFFu;
+    uint32_t other = 0;
+    auto add = [&](uint32_t rgb) {
+        rgb &= 0xFFFFFFu;
+        other = rgb;
+        std::vector<uint32_t>& v = singerColors_[part];
+        if (rgb != own && v.size() < 8 && std::find(v.begin(), v.end(), rgb) == v.end()) v.push_back(rgb);
+    };
+    if (ch && ch == scene_->gf.get() && !(ev.flags & kFlagNoAnim)) add(ch->barColor);
+    for (size_t i = 0; i < extraChars_.size();) {
+        const scene::CharacterPtr c = extraChars_[i].lock();
+        if (!c) {
+            extraChars_.erase(extraChars_.begin() + std::ptrdiff_t(i));
+            continue;
+        }
+        if (c->active && c->lastAnimSerial > posesBefore && c->lastAnim.rfind("sing", 0) == 0) add(c->barColor);
+        ++i;
+    }
+    const uint32_t was = lastSinger_[part];
+    if (other) lastSinger_[part] = other;
+    else if (!(ev.flags & kFlagNoAnim)) lastSinger_[part] = 0;  // its own sang it
+    if (lastSinger_[part] != was && app().settings.colorPreset() == notecolor::kCharacter && ev.lane < kMaxKeys)
+        confirmColor_[side][ev.lane] = presetColor(side, ev.lane, ev.time, ev.flags);  // the receptor lights in the singer's colour
+}
+
+void PlayState::forgetSingers(int part) {
+    for (int p = 0; p < 2; ++p)
+        if (part < 0 || p == part) {
+            singerColors_[p].clear();
+            lastSinger_[p] = 0;
+        }
 }
 
 bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim) {
@@ -1946,9 +1988,16 @@ void PlayState::updateDrain() {
     const double level = replaying_ ? playback_.drainLevel : freeplay ? a.mods.drainLevel : 1.0;
     const bool practice = replaying_ ? playback_.practice : cfg_.practice;
     double perHit = 0, floor = 0.1;
+    denpaDrain_ = 0;
     if (oppDrain) {
         perHit = 0.023 * level;
         floor = 0;
+        // Denpa Engine's health bug (issue #104): the drain on the bar alone,
+        // which goes back to the health - none of it taken.
+        if (replaying_ ? playback_.denpaBug : freeplay && a.mods.denpaBug) {
+            denpaDrain_ = perHit;
+            perHit = 0;
+        }
     } else if (!practice && psych_ && scene_) {
         if (const Character* opp = charForSide(0); opp && opp->def.healthDrain) {
             perHit = opp->def.drainAmount * level;
@@ -1991,6 +2040,7 @@ void PlayState::changeCharacter(int who, const std::string& name) {
     renderer_.preload(sc);
     if (!customBarColors_ && who < 2) {
         barColor_[who == 1 ? 0 : 1] = next->barColor;
+        forgetSingers(who == 1 ? 0 : 1);
         leftColor_ = Color{(unsigned char)(barColor_[0] >> 16), (unsigned char)(barColor_[0] >> 8), (unsigned char)barColor_[0], 255};
         rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
     }
@@ -2373,6 +2423,7 @@ bool PlayState::makeExtraCharacter(const std::string& tag, const std::string& na
     c->tag = tag;
     scene_->objects[tag] = c;
     renderer_.preload(*scene_);
+    extraChars_.push_back(c);  // its sing poses count it among the singers (issue #104)
     return true;
 }
 
@@ -2629,6 +2680,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
         if (g == "jacks") return num(jacks_);
         if (g == "opponentdrain") return flag(!req_.story && !req_.preview && m.opponentDrain);
         if (g == "drainlevel") return num(!req_.story && !req_.preview ? m.drainLevel : 1.0);
+        if (g == "denpahealthbug") return flag(denpaDrain_ != 0);
         return false;
     }
     if (c == "ClientPrefs.ghostTapping") return flag(s.ghostTapping);

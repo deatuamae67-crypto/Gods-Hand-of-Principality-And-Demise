@@ -1000,7 +1000,8 @@ Vector2 PsychUi::healthBarSize() const {
 
 // Psych's Bar: the left colour fills leftFrac of the bar, the right colour
 // the rest; 0.7 draws healthBar.png over them, 0.6 under them.
-bool PsychUi::healthBar(Rectangle frame, Color left, Color right, float leftFrac, float alpha, float frameAlpha) const {
+bool PsychUi::healthBar(Rectangle frame, Color left, Color right, float leftFrac, float alpha, float frameAlpha,
+                        const std::function<void(Rectangle, int, Color)>& fill) const {
     if (!active_ || !bar_.id) return false;
     if (frameAlpha < 0) frameAlpha = alpha;
     const float in = barInset();
@@ -1008,8 +1009,14 @@ bool PsychUi::healthBar(Rectangle frame, Color left, Color right, float leftFrac
     const Rectangle src{0, 0, float(bar_.width), float(bar_.height)};
     if (!barOnTop_) DrawTexturePro(bar_, src, frame, {0, 0}, 0, gfx::fade(WHITE, frameAlpha));
     const float split = bar.width * std::clamp(leftFrac, 0.0f, 1.0f);
-    DrawRectangleRec({bar.x, bar.y, split, bar.height}, gfx::fade(left, alpha));
-    DrawRectangleRec({bar.x + split, bar.y, bar.width - split, bar.height}, gfx::fade(right, alpha));
+    const Rectangle l{bar.x, bar.y, split, bar.height}, r{bar.x + split, bar.y, bar.width - split, bar.height};
+    if (fill) {
+        fill(l, 0, left);
+        fill(r, 1, right);
+    } else {
+        DrawRectangleRec(l, gfx::fade(left, alpha));
+        DrawRectangleRec(r, gfx::fade(right, alpha));
+    }
     if (barOnTop_) DrawTexturePro(bar_, src, frame, {0, 0}, 0, gfx::fade(WHITE, frameAlpha));
     return true;
 }

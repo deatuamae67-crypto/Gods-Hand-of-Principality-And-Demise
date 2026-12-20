@@ -438,7 +438,13 @@ void PlayState::update(double dt) {
     minePulse_ = std::max(0.0f, minePulse_ - float(dt) * 3.0f);
     // The bar shows what is inside it: Over Health past either end shows it full or empty.
     // Options > Smooth health bar (issue #104, JS Engine's Health Tweening): eased, else where the health is.
-    const float healthNow = float(std::clamp(session_.health, 0.0, std::max(0.0, session_.maxHealth)));
+    // Denpa Engine's health bug: what the opponent's hits took from the bar alone, going back to the health.
+    const float barTop = float(std::max(0.0, session_.maxHealth));
+    if (drainShown_ != 0) {
+        drainShown_ = std::clamp(approach(drainShown_, 0.0f, 6.0f, float(dt)), -barTop, barTop);
+        if (std::fabs(drainShown_) < 1e-5f) drainShown_ = 0;
+    }
+    const float healthNow = std::clamp(float(std::clamp(session_.health, 0.0, double(barTop))) - drainShown_, 0.0f, barTop);
     healthShown_ = a.settings.smoothHealth ? approach(healthShown_, healthNow, 10.0f, float(dt)) : healthNow;
     if (speedTweenDur_ > 0) {
         speedTweenT_ = std::min(speedTweenDur_, speedTweenT_ + dt);
@@ -645,6 +651,10 @@ void PlayState::setup() {
     const int over = replaying_ ? playback_.overHealth : a.settings.overHealth;
     cfg_.overBf = over == kOverHealthBf || over == kOverHealthBoth;
     cfg_.overOpp = over == kOverHealthOpp || over == kOverHealthBoth;
+    // Options > Act as one hit for holds (issue #104); off, held notes give
+    // health a step of the song at a time.
+    cfg_.holdsOneHit = replaying_ ? playback_.holdsOneHit : a.settings.holdsOneHit;
+    cfg_.stepMsAt = [this](double ms) { return chart_.stepMs(ms); };
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
     // (a replay keeps its own presses); not in the chart editor's preview.
@@ -903,6 +913,8 @@ void PlayState::restart() {
     pagedClock_=songMs_;pagedScriptDirty_=true;pagedScriptRefs_.clear();
 #endif
     healthShown_ = 1.0f;
+    drainShown_ = 0;
+    forgetSingers(-1);  // the multi-color health bar starts over (issue #104)
     camFocus_ = {640, 370};
     camZoom_ = hudZoom_ = 1.0f;
     zoomingOn_ = false;
@@ -1037,6 +1049,28 @@ void PlayState::strumHit(int side, int lane, double noteMs, uint8_t flags) {
     strumConfirm(side, lane);
 }
 
+// A part of the health bar (0 the left one): its own colour, then the
+// colours of the others who sang its notes, in 11-pixel stripes from the
+// bar's start (Options > Multi-color health bar, issue #104).
+void PlayState::barPart(Rectangle r, float stripesFrom, int part, Color own, float alpha) const {
+    if (!(r.width > 0)) return;
+    const std::vector<uint32_t>& more = singerColors_[part & 1];
+    if (more.empty() || !app().settings.multiColorBar) {
+        DrawRectangleRec(r, gfx::fade(own, alpha));
+        return;
+    }
+    constexpr float kStripe = 11.0f;
+    const long long n = (long long)more.size() + 1;
+    long long k = (long long)std::floor((r.x - stripesFrom) / kStripe);
+    for (float x = r.x, right = r.x + r.width; x < right; ++k) {
+        const float end = std::min(right, stripesFrom + float(k + 1) * kStripe);
+        if (!(end > x)) break;
+        const long long i = ((k % n) + n) % n;
+        DrawRectangleRec({x, r.y, end - x, r.height}, gfx::fade(i == 0 ? own : rgbColor(more[size_t(i - 1)]), alpha));
+        x = end;
+    }
+}
+
 uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags) const {
     const int preset = app().settings.colorPreset();
     if (preset == notecolor::kNormal) return notecolor::kOwn;
@@ -1045,6 +1079,8 @@ uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags
     if (preset == notecolor::kCharacter) {
         if ((flags & kFlagGF) && psych_ && scene_->gf) {
             singerRgb = scene_->gf->barColor & 0xFFFFFFu;
+        } else if (const uint32_t other = lastSinger_[(side == 1) == playerLeft_ ? 0 : 1]) {
+            singerRgb = other;  // another character sings the side's notes now (issue #104)
         } else {
             const Color singer = (side == 1) == playerLeft_ ? leftColor_ : rightColor_;
             singerRgb = uint32_t(singer.r) << 16 | uint32_t(singer.g) << 8 | uint32_t(singer.b);
@@ -1415,6 +1451,7 @@ void PlayState::handleNoteEvents() {
                 break;
             case GameEvent::OpponentHit:
                 strumHit(0, ev.lane, ev.time, ev.flags);
+                if (denpaDrain_ != 0) drainShown_ += float(denpaDrain_ * double(session_.noteMultiplier(0)));  // the bar alone
                 vis_.opponentHit();
                 // Options > Combo <-> Notes (#104): the opponent's hits pop up too, counting both sides' notes.
                 if (a.settings.comboNotes && a.settings.comboPopups) popup("", WHITE, "", false, true);
@@ -1894,12 +1931,14 @@ void PlayState::finish() {
         record_.ezSpam = cfg_.ezSpam;
         record_.opponentDrain = !req_.story && !req_.preview && a.mods.opponentDrain;
         record_.drainLevel = !req_.story && !req_.preview ? a.mods.drainLevel : 1.0;
+        record_.denpaBug = record_.opponentDrain && a.mods.denpaBug;
         record_.practice = cfg_.practice;
         record_.noMultipliers = noMultipliers() ? 1 : 0;
         record_.healthGain = cfg_.healthGain;
         record_.healthLoss = cfg_.healthLoss;
         record_.instakill = cfg_.instakill;
         record_.overHealth = (cfg_.overBf ? 1 : 0) + (cfg_.overOpp ? 2 : 0);
+        record_.holdsOneHit = cfg_.holdsOneHit;
         record_.bothSides = bothSides_;
         record_.jacks = jacks_;
         record_.notesPerHit = notesPerHit_;
@@ -3530,10 +3569,15 @@ void PlayState::drawHud() {
         if (barAlpha > 0.002f)
             turned({frame.x + frame.width * 0.5f, frame.y + frame.height * 0.5f}, barObj ? barObj->angle : 0.0f, barObj ? barObj->scaleX : 1.0f,
                    barObj ? barObj->scaleY : 1.0f, [&] {
-                       if (ui.healthBar(frame, leftColor_, rightColor_, leftFrac, barAlpha, barAlpha * bgAlpha)) return;
+                       // Issue #104: a part where more characters sing, striped in their colours.
+                       const bool striped = s.multiColorBar && (!singerColors_[0].empty() || !singerColors_[1].empty());
+                       const auto part = [&](Rectangle r, int which, Color c) { barPart(r, bx, which, c, barAlpha); };
+                       if (ui.healthBar(frame, leftColor_, rightColor_, leftFrac, barAlpha, barAlpha * bgAlpha,
+                                        striped ? std::function<void(Rectangle, int, Color)>(part) : nullptr))
+                           return;
                        DrawRectangleRounded(frame, 0.6f, 8, fade(Color{8, 4, 14, 230}, barAlpha * bgAlpha));
-                       DrawRectangleRec({bx, by, split - bx, bh}, fade(leftColor_, barAlpha));
-                       DrawRectangleRec({split, by, bx + bw - split, bh}, fade(rightColor_, barAlpha));
+                       part({bx, by, split - bx, bh}, 0, leftColor_);
+                       part({split, by, bx + bw - split, bh}, 1, rightColor_);
                        DrawRectangleRec({bx, by, bw, bh * 0.35f}, Color{255, 255, 255, (unsigned char)(40 * barAlpha)});
                    });
     }
