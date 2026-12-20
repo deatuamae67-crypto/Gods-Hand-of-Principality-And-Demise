@@ -46,6 +46,16 @@ int ghx_evp_digest_update(ghx_evp_md_ctx* ctx, const void* data, std::size_t n) 
     ctx->sha.update(data, n);
     return 1;
 }
+int ghx_evp_digest(const void* data, std::size_t count, unsigned char* digest, unsigned int* n, const ghx_evp_md* type,
+                   ghx_engine*) {
+    if (!digest || type != ghx_evp_sha256()) return 0;
+    gh::Sha256 sha;
+    sha.update(data, count);
+    const auto d = sha.finish();
+    std::copy(d.begin(), d.end(), digest);
+    if (n) *n = 32;
+    return 1;
+}
 int ghx_evp_digest_final_ex(ghx_evp_md_ctx* ctx, unsigned char* digest, unsigned int* n) {
     if (!ctx || !digest) return 0;
     const auto d = ctx->sha.finish();
