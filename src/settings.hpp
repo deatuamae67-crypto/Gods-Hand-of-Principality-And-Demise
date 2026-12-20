@@ -45,6 +45,29 @@ enum SongPercentPlace : int { kPercentOff, kPercentLeft, kPercentMiddle, kPercen
 // last - a beat (the rating) and two (the digits), as Psych's, or the whole
 // fall, or set times.
 enum PopupSpeed : int { kPopupBpm, kPopupFull, kPopupSlow, kPopupMedium, kPopupFast, kPopupSpeedCount };
+// Options > YT watermark place (issue #104): where the player's own text goes.
+enum YtPlace : int { kYtBottomRight, kYtTopRight, kYtTopLeft, kYtBottomLeft, kYtMiddle, kYtTopMiddle, kYtBottomMiddle, kYtPlaceCount };
+inline constexpr const char* kYtPlaceNames[kYtPlaceCount] = {"Bottom right", "Top right", "Top left", "Bottom left",
+                                                             "Middle", "Top middle", "Bottom middle"};
+// The YT watermark's text as kept: no line breaks or other control
+// characters (settings.cfg keeps one a line), at most 80 bytes, whole letters.
+inline std::string ytWatermarkClean(const std::string& in) {
+    std::string out;
+    for (unsigned char c : in)
+        if (c >= 32 && c != 127) out += char(c);
+    if (out.size() > 80) {
+        out.resize(80);
+        // The last letter, when the cut left it without all its bytes, goes.
+        size_t lead = out.size();
+        while (lead > 0 && (static_cast<unsigned char>(out[lead - 1]) & 0xC0) == 0x80) --lead;
+        if (lead > 0) {
+            const unsigned char b = static_cast<unsigned char>(out[lead - 1]);
+            const size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+            if (out.size() - (lead - 1) < need) out.resize(lead - 1);
+        }
+    }
+    return out;
+}
 // The time a popup's rating stays before fading (its digits twice that), at `bpm`.
 inline constexpr float popupBeat(int speed, double bpm) {
     switch (speed) {
@@ -421,6 +444,14 @@ struct Settings {
     // (Girlfriend's notes, characters scripts made) has its part of the bar
     // striped in each one's health bar colour.
     bool multiColorBar = true;
+    // YT watermark (issue #104): a text of the player's own (their channel)
+    // over songs and the videos Render Mode records - where (YtPlace), how
+    // big (letters' height in the 1280x720 screen) and how opaque.
+    bool ytWatermark = false;
+    std::string ytWatermarkText = "YT: @YourChannel";
+    int ytWatermarkPlace = 0;
+    float ytWatermarkSize = 28.0f;
+    float ytWatermarkAlpha = 0.6f;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -474,6 +505,11 @@ struct Settings {
         f("splashCount", splashCount, 0, 15);
         f("smoothHealth", smoothHealth);
         f("multiColorBar", multiColorBar);
+        f("ytWatermark", ytWatermark);
+        f("ytWatermarkText", ytWatermarkText);
+        f("ytWatermarkPlace", ytWatermarkPlace, 0, kYtPlaceCount - 1);
+        f("ytWatermarkSize", ytWatermarkSize, 12.0f, 96.0f);
+        f("ytWatermarkAlpha", ytWatermarkAlpha, 0.1f, 1.0f);
         f("iconStrength", iconStrength);
         f("tauntOnGo", tauntOnGo);
         f("holdsOverNotes", holdsOverNotes);

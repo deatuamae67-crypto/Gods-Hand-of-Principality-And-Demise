@@ -10,6 +10,7 @@
 
 #include "app.hpp"
 #include "autochart.hpp"
+#include "editor_ui.hpp"
 #include "characters.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
@@ -335,6 +336,17 @@ public:
              "big the counts and the notes per second get.", &s.showcaseShrink},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
+            {Row::Bool, "YT watermark", "A text of your own - your channel's name - over songs and the videos Render Mode records, "
+             "as on YouTube videos. Its text, place, size and opacity are under it.", &s.ytWatermark},
+            {Row::Action, "  YT watermark text...", "ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, "
+             "ESC to leave it as it was."},
+            {Row::Choice, "  YT watermark place", "Where the text goes: a corner, the middle of the screen, or the middle of its top or "
+             "bottom.", nullptr, nullptr, 0, 0, 0, &s.ytWatermarkPlace, {0, 1, 2, 3, 4, 5, 6},
+             {"Bottom right", "Top right", "Top left", "Bottom left", "Middle", "Top middle", "Bottom middle"}},
+            {Row::Number, "  YT watermark size", "How tall its letters are, in the 1280x720 screen.", nullptr, &s.ytWatermarkSize, 12,
+             96, 2},
+            {Row::Number, "  YT watermark opacity", "How much it shows: 10% (faint) to 100%.", nullptr, &s.ytWatermarkAlpha, 0.1f, 1.0f,
+             0.05f},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
             {Row::Bool, "AutoChart", "AUTOCHART on the main menu: songs played with a chart the game makes from their audio. "
              "Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.", &s.autoChart},
@@ -457,6 +469,19 @@ public:
             else if (r.label.find("position") != std::string::npos)
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
+            if (r.label == "  YT watermark size") r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
+            if (r.label == "  YT watermark text...") {
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;  // typed here, no screen opened
+                    textBuf_ = s.ytWatermarkText;
+                    if (platform::kMobile && platform::askText(std::string(i18n::tr("YT watermark")), textBuf_)) askingText_ = true;
+                    else typingText_ = true;
+                };
+                r.value = [this, &s] {
+                    if (typingText_) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+                    return s.ytWatermarkText.empty() ? std::string("-") : s.ytWatermarkText;
+                };
+            }
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
             if (r.label == "Adjust Delay and Combo...") r.action = [] { app().change(makeAdjustCombo()); };
             if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
@@ -548,6 +573,36 @@ public:
         }
         refreshFolderHelp();
         Row& r = rows_[size_t(sel_)];
+        // The YT watermark's text (issue #104): typed here, or in the system's text box on phones and tablets.
+        if (askingText_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingText_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) {
+                    a.settings.ytWatermarkText = ytWatermarkClean(text);
+                    a.saveSettings();
+                }
+            }
+            return;
+        }
+        if (typingText_) {
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127) textBuf_ += edui::utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(textBuf_);
+            textBuf_ = ytWatermarkClean(textBuf_);
+            if (in.pressed(KEY_ESCAPE)) {
+                typingText_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                typingText_ = false;
+                a.settings.ytWatermarkText = textBuf_;
+                a.saveSettings();
+                sfxPlay(Sfx::Confirm);
+            }
+            return;
+        }
         if (waiting_) {
             const int code = in.firstPressed();
             if (code == KEY_ESCAPE) { waiting_ = false; sfxPlay(Sfx::Cancel); }
@@ -996,9 +1051,12 @@ private:
     }
     float anim_ = 1;
     bool waiting_ = false;
+    bool typingText_ = false, askingText_ = false;  // the YT watermark's text being typed
+    std::string textBuf_;
 
 public:
-    bool keyReserved(int) const override { return waiting_; }  // rebinding: the next key is the binding
+    // Rebinding: the next key is the binding; typing: the keys are letters.
+    bool keyReserved(int) const override { return waiting_ || typingText_; }
 };
 
 // ----------------------------------------------------------- Key bindings --

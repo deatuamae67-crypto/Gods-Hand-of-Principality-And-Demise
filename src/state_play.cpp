@@ -553,6 +553,7 @@ void PlayState::draw() {
     if (showcaseMega() && !cutscene_) drawShowcaseMega();  // MegaOllz's Version too (issue #109)
     drawVisualizer();
     drawWatermark();
+    drawYtWatermark();
     drawShameWatermark();
     if (phase_ == Phase::Paused) drawPause();
     if (phase_ == Phase::Dead) drawDead();
@@ -571,8 +572,23 @@ bool PlayState::noMultipliers() const {
     return !req_.preview && (app().settings.wrMode || app().mods.noMultipliers);
 }
 
+bool PlayState::canSkipTime() const {
+    return songStarted_ && !req_.preview && !replaying_ && !rendering_ && !pagedMode() && shownLengthMs() > 1000;
+}
+
+// "1:23 / 3:40": where Skip Time would start the song, and its length.
+std::string PlayState::skipTimeText() const {
+    auto mmss = [](double ms) {
+        const long long s = (long long)std::floor(std::max(0.0, ms) / 1000.0);
+        return std::to_string(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + std::to_string(s % 60);
+    };
+    return mmss(skipTimeMs_) + " / " + mmss(shownLengthMs());
+}
+
 std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
-    std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart", "Options"};
+    std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart"};
+    if (canSkipTime()) v.push_back("Skip Time");  // H-Slice's, after Restart Song (issue #104)
+    v.push_back("Options");
     if (chartHasMultipliers_ && !app().settings.wrMode)
         v.push_back(app().mods.noMultipliers ? "Keep Note Multipliers" : "Remove Note Multipliers");
 #ifdef GH_ENABLE_GHX
@@ -972,6 +988,10 @@ void PlayState::startPreview() {
 
 void PlayState::beginCountdown() {
     if (countdownStarted_ && phase_ == Phase::Playing) return;
+    if (req_.startOnMs >= 0 && !req_.preview) {
+        startOnTime();
+        return;
+    }
     countdownStarted_ = true;
     platform::log("song " + req_.songId + " " + req_.diff);
     // Five beats before what comes first, the music or the chart: a positive
@@ -980,6 +1000,29 @@ void PlayState::beginCountdown() {
     const double from = countdownToMs() - leadMs_;
     mixer().play((from - chart_.songOffsetMs) / 1000.0);
     songMs_ = from;
+    phase_ = Phase::Playing;
+    if (scripts_) {
+        scripts_->setGlobal("startedCountdown", true);
+        scripts_->call("onCountdownStarted");
+    }
+}
+
+// Skip Time (issue #104, H-Slice's): the song from startOnMs, as Psych's
+// startOnTime - no countdown, the notes before it passed by unjudged (Psych
+// clears them), the music from 350 ms before it; the events before it fire
+// at once on the first update, as in the chart editor's preview.
+void PlayState::startOnTime() {
+    countdownStarted_ = true;
+    const double at = std::max(0.0, req_.startOnMs);
+    platform::log(TextFormat("song %s %s from %.1f s", req_.songId.c_str(), req_.diff.c_str(), at / 1000.0));
+    session_.skipTo(at);
+    const double from = at - 350.0;
+    mixer().play((from - chart_.songOffsetMs) / 1000.0);
+    songMs_ = from;
+    const double beatF = chart_.beatAt(std::max(0.0, from));
+    lastBeat_ = clockIndex(beatF) - 1;
+    lastCount_ = 0;  // no countdown
+    lastStep_ = clockIndex(beatF * 4.0) - 1;
     phase_ = Phase::Playing;
     if (scripts_) {
         scripts_->setGlobal("startedCountdown", true);
@@ -1570,6 +1613,7 @@ void PlayState::pause() {
     pauseSel_ = 0;
     pauseScroll_ = 0;
     pausedAt_ = a.now;
+    skipTimeMs_ = std::max(0.0, songMs_);  // Skip Time starts where the song is
     mixer().pause();
     // Psych's pause music (Options: pause screen song), from a random point, fading in.
     const PsychUi& ui = psychUi();
@@ -1699,11 +1743,41 @@ void PlayState::updatePause() {
     if (a.input.up()) { pauseSel_ = (pauseSel_ + n - 1) % n; sfxPlay(Sfx::Scroll); }
     if (a.input.down()) { pauseSel_ = (pauseSel_ + 1) % n; sfxPlay(Sfx::Scroll); }
     if (a.input.back()) { resume(); return; }
+    // Skip Time (H-Slice's): left and right a second at a time; held past
+    // half a second, 45 seconds a second; past either end, round to the other
+    // (left at 0:00 goes to the end).
+    if (items[size_t(pauseSel_)] == "Skip Time") {
+        const double len = shownLengthMs();
+        const int dir = a.input.isDown(KEY_LEFT) || a.input.isDown(KEY_A) || a.input.isDown(kPadBase + GAMEPAD_BUTTON_LEFT_FACE_LEFT) ? -1
+                        : a.input.isDown(KEY_RIGHT) || a.input.isDown(KEY_D) || a.input.isDown(kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT) ? 1
+                                                                                                                                         : 0;
+        const double held = dir < 0 ? a.input.heldFor(2) : dir > 0 ? a.input.heldFor(3) : 0.0;
+        bool moved = false;
+        if ((a.input.left() || a.input.right()) && held < 0.38) {
+            skipTimeMs_ += a.input.left() ? -1000.0 : 1000.0;
+            sfxPlay(Sfx::Scroll);
+            moved = true;
+        } else if (dir != 0 && held > 0.5) {
+            skipTimeMs_ += 45000.0 * a.dt * dir;
+            moved = true;
+        }
+        if (moved && len > 0) {
+            if (skipTimeMs_ >= len) skipTimeMs_ -= len;
+            else if (skipTimeMs_ < 0) skipTimeMs_ += len;
+            skipTimeMs_ = clampv(skipTimeMs_, 0.0, len);
+        }
+    }
     if (a.input.accept()) {
         sfxPlay(Sfx::Confirm);
         const std::string& it = items[size_t(pauseSel_)];
         if (it == "Resume") resume();
         else if (it == "Restart") restartSong();
+        else if (it == "Skip Time") {  // the song again from there, as H-Slice's restartSong(true) with startOnTime
+            PlayRequest r = req_;
+            r.startOnMs = skipTimeMs_;
+            mixer().stop();
+            a.change(makePlay(r));
+        }
         else if (it == "Options") openOptions();
 #ifdef GH_ENABLE_GHX
         else if (it == "GHX -10 seconds (reset score)") seekPagedPractice(-10000);
@@ -1715,6 +1789,7 @@ void PlayState::updatePause() {
             a.settings.modNoMultipliers = a.mods.noMultipliers;
             a.saveSettings();
             mixer().stop();
+            req_.startOnMs = -1;
             a.change(makePlay(req_));
         } else exitToMenu();
     }
@@ -1909,7 +1984,8 @@ void PlayState::finish() {
     // A chart of its own (AutoChart's or the SNIFF screen's PLAY CHART) is
     // not the song's: no score and no replay under the song's difficulty.
     const bool ownChart = !req_.chartFile.empty() || req_.chart;
-    const bool saveable = !pagedMode() && !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0;
+    const bool saveable = !pagedMode() && !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0 &&
+                          req_.startOnMs < 0;  // a song started with Skip Time keeps no score
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         // Charts the modifiers changed keep their own bests (Play Both Sides, Jack Amount).
@@ -1918,7 +1994,7 @@ void PlayState::finish() {
                                                     (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : ""),
                                                 req_.diff), e);
     }
-    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty()) {
+    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty() && req_.startOnMs < 0) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;
@@ -4158,7 +4234,8 @@ void PlayState::drawForgePause() {
         pf::text(pf::fit(what, 1.15f, box.width - 80), box.x + 40, box.y + 80, 1.15f, p.muted);
     }
     std::vector<std::string> rows;
-    for (const std::string& it : pauseItems(false)) rows.push_back(std::string(i18n::trText(it)));
+    for (const std::string& it : pauseItems(false))
+        rows.push_back(std::string(i18n::trText(it)) + (it == "Skip Time" ? "   " + skipTimeText() : ""));
     const float rowH = rows.size() > 4 ? 36.0f : 44.0f;
     pf::list(rows, pauseSel_, {box.x, box.y + 112, box.width, float(rows.size()) * rowH + 8}, rowH, rows.size() > 4 ? 1.35f : 1.6f, now);
     std::string flags;
@@ -4169,7 +4246,12 @@ void PlayState::drawForgePause() {
         i18n::Untranslated asIs;
         pf::text(flags, box.x + 40, box.y + box.height - 66, 1.15f, p.accent);
     }
-    if (!a.touchMode) pf::text("UP/DOWN select   ENTER accept   ESC resume", box.x + 40, box.y + box.height - 36, 1.0f, p.muted);
+    if (!a.touchMode) {
+        const std::vector<std::string> items = pauseItems(false);
+        const bool skip = pauseSel_ >= 0 && pauseSel_ < int(items.size()) && items[size_t(pauseSel_)] == "Skip Time";
+        pf::text(skip ? "LEFT/RIGHT time   ENTER play from there   ESC resume" : "UP/DOWN select   ENTER accept   ESC resume", box.x + 40,
+                 box.y + box.height - 36, 1.0f, p.muted);
+    }
 }
 
 // Psych's PauseSubState: the screen darkens to 60%, the song, difficulty and
@@ -4198,7 +4280,12 @@ void PlayState::drawPsychPause() {
         const float x = 90 + target * 20, y = 320 + target * 156;
         if (y < -100 || y > gfx::H + 40) continue;
         const float al = i == pauseSel_ ? 1.0f : 0.6f;
-        pm::bold(items[size_t(i)], x, y, 70, al);
+        const float w = pm::bold(items[size_t(i)], x, y, 70, al);
+        // H-Slice: the time 60 pixels right of Skip Time, while it is chosen.
+        if (items[size_t(i)] == "Skip Time" && i == pauseSel_) {
+            i18n::Untranslated asIs;
+            pm::vcr(skipTimeText(), x + w + 60, y, 64, WHITE, -1, 2.0f);
+        }
     }
 }
 
@@ -4327,6 +4414,32 @@ void PlayState::drawWatermark() {
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);
     else gfx::text(FontId::Ui, text, 8, gfx::H - 26, 18, fade(kIvory, 0.75f), Align::Left, 1.2f);
+}
+
+// Options > YT watermark (issue #104): the player's own text - their
+// channel - where they put it, as big and as opaque as they chose, over the
+// whole picture (and the videos Render Mode records), whatever the HUD does.
+void PlayState::drawYtWatermark() {
+    const Settings& s = app().settings;
+    if (!s.ytWatermark || s.ytWatermarkText.empty()) return;
+    const float size = clampv(s.ytWatermarkSize, 12.0f, 96.0f), m = 12.0f;
+    const int place = clampv(s.ytWatermarkPlace, 0, int(kYtPlaceCount) - 1);
+    const bool top = place == kYtTopRight || place == kYtTopLeft || place == kYtTopMiddle;
+    const bool bottom = place == kYtBottomRight || place == kYtBottomLeft || place == kYtBottomMiddle;
+    const int align = place == kYtTopLeft || place == kYtBottomLeft ? -1 : place == kYtTopRight || place == kYtBottomRight ? 1 : 0;
+    const float x = align < 0 ? m : align > 0 ? gfx::W - m : gfx::W * 0.5f;
+    float y = top ? m : bottom ? gfx::H - m - size * 1.15f : (gfx::H - size * 1.15f) * 0.5f;
+    // Over the engine's own watermark, which keeps the bottom-left corner.
+    if (place == kYtBottomLeft && s.watermark && !s.hideHud && !showcaseNotesAlone()) y -= 26;
+    const Color c = fade(WHITE, clampv(s.ytWatermarkAlpha, 0.1f, 1.0f));
+    i18n::Untranslated asIs;  // the player's words as they typed them
+    const PsychUi& ui = psychUi();
+    if (psych_ && ui.active() && ui.font()) {
+        ui.text(s.ytWatermarkText, x, y, size, c, align, std::max(1.0f, size / 16.0f));
+    } else {
+        gfx::text(FontId::Ui, s.ytWatermarkText, x, y, size, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center,
+                  std::max(1.2f, size / 14.0f));
+    }
 }
 
 // Issue #36: an AutoChart chart says so in the middle of the screen, the

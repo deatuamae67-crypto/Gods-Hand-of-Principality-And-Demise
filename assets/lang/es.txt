@@ -1106,3 +1106,22 @@ Multi-color health bar	Barra de vida multicolor
 Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Canciones en las que cantan más personajes en un lado (las notas de Girlfriend, personajes creados por los scripts de la canción): la parte de ese lado en la barra a rayas, del color de cada uno. DESACTIVADO: el color propio del lado.
 Denpa Engine health bug   	Bug de vida de Denpa Engine   
 With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Con el drenaje de vida: la barra baja y luego vuelve a tu vida (el bug de Denpa Engine: no quita nada)
+Skip Time	Saltar tiempo
+UP/DOWN select   ENTER accept   ESC resume	ARRIBA/ABAJO elegir   ENTER aceptar   ESC continuar
+LEFT/RIGHT time   ENTER play from there   ESC resume	IZQUIERDA/DERECHA tiempo   ENTER jugar desde ahí   ESC continuar
+YT watermark	Marca de agua de YT
+A text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos. Its text, place, size and opacity are under it.	Un texto tuyo - el nombre de tu canal - sobre las canciones y los vídeos que graba el Render Mode, como en los vídeos de YouTube. Su texto, lugar, tamaño y opacidad están debajo.
+  YT watermark text...	  Texto de la marca de agua de YT...
+ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTER para escribir el texto de la marca de agua (hasta 80 letras), ENTER otra vez para guardarlo, ESC para dejarlo como estaba.
+  YT watermark place	  Lugar de la marca de agua de YT
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Dónde va el texto: una esquina, el centro de la pantalla o el centro de su parte de arriba o de abajo.
+  YT watermark size	  Tamaño de la marca de agua de YT
+How tall its letters are, in the 1280x720 screen.	Lo altas que son sus letras, en la pantalla de 1280x720.
+  YT watermark opacity	  Opacidad de la marca de agua de YT
+How much it shows: 10% (faint) to 100%.	Cuánto se ve: del 10 % (tenue) al 100 %.
+Bottom right	Abajo a la derecha
+Top right	Arriba a la derecha
+Top left	Arriba a la izquierda
+Bottom left	Abajo a la izquierda
+Top middle	Arriba en el centro
+Bottom middle	Abajo en el centro

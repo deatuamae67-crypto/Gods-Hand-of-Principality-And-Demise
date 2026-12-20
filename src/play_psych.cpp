@@ -2829,6 +2829,7 @@ void PlayState::endSong() {
 void PlayState::restartSong() {
     App& a = app();
     if (req_.preview) return;
+    req_.startOnMs = -1;  // from the start, whatever Skip Time chose (issue #104)
     if (psych_) {
         mixer().stop();
         a.change(makePlay(req_));  // fresh scene and scripts, like Psych's resetState

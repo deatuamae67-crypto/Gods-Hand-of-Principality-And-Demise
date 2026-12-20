@@ -63,6 +63,10 @@ The rows with a number go from their least to their most with the arrows, finer 
 
 Play both sides, Jack amount and Notes per hit change the chart, so they keep their own bests and are left out of WR mode (a WR run plays the chart as it is); replays play with the modifiers they were made with. Scripts read them with Psych's `getGameplaySetting` names.
 
+### The pause menu
+
+`ESC` (or `ENTER`) during a song: **Resume**, **Restart**, **Skip Time** (once the song has started), **Options**, **Remove Note Multipliers** (in a chart that has them) and **Exit to menu**. **Skip Time** is H-Slice+JS's (issue #104): `LEFT` and `RIGHT` move the time shown beside it ("1:23 / 3:40") a second at a time, held for half a second 45 seconds a second, and past either end it goes round to the other (`LEFT` at 0:00 goes to the end); `ENTER` starts the song again from there with no countdown, as Psych's `startOnTime` - the notes before it pass by unjudged, the music starts 350 ms before it and the events before it happen at once. A song started that way keeps no score and no replay; Restart starts it from the beginning again. Not in replays, the chart editor's preview, Rendering mode or paged `.ghx` charts (those have their own ±10 seconds in practice).
+
 ## Controls  (4 keys)
 
 | Option | What it does | Values |
@@ -154,6 +158,7 @@ A tab of its own, as Psych's (issue #104; in Psych's look the category opens the
 | MegaOllz's rendered line | In MegaOllz's Version (issue #109): ON, the rendered notes line (Show rendered notes) is the last line of its top block, as in MegaOllz's videos; OFF, it goes back to its usual place over the health bar. | on (default) / off |
 | JS (V2)'s middle shrinks | In JS (V2) and JS (V2 White Text) (issue #104): ON, both sides' counts in the middle get smaller letters (down to half their size) where they would cover receptors; OFF, they keep their size however big the counts and the notes per second get. | on (default) / off |
 | Watermark | "Pulseforge Rewrite Engine v.(version) (system) Edition" in the bottom-left corner of songs, as JS Engine shows its own. | on / off |
+| YT watermark | Issue #104: a text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos, whatever the HUD does (Hide HUD, Showcase presets, the HUD's fades). Under it: **YT watermark text...** (`ENTER`, type up to 80 letters, `ENTER` to keep it or `ESC` to leave it as it was; the system's text box on phones and tablets), **YT watermark place** (Bottom right, Top right, Top left, Bottom left - over the engine's watermark -, Middle, Top middle, Bottom middle), **YT watermark size** (12 to 96, the letters' height in the 1280x720 screen; 28 by default) and **YT watermark opacity** (10% to 100%; 60% by default). Psych's VCR font with the Psych Engine interface, else the game's. | off (default) / on |
 | Menu background blur | Blurs the background of the main menu, Freeplay and the other menus. | on / off |
 | AutoChart | *Not shown for now: AutoChart is closed (issue #114, see [AutoChart](Charts.md#autochart)).* AUTOCHART on the main menu: songs played with a chart the game makes from their audio. Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu. | on / off |
 | AutoChart training | *Not shown for now, as AutoChart.* AutoChart places notes where the charts of your mods put them for sounds like those (train it on the AUTOCHART screen: TRAIN). OFF, or before it is trained: it follows the beat and the loudest sounds. | on / off |

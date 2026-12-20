@@ -1100,3 +1100,22 @@ Multi-color health bar	Mehrfarbige Lebensleiste
 Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Songs, in denen auf einer Seite mehr Figuren singen (die Noten von Girlfriend, Figuren aus den Skripten des Songs): der Teil dieser Seite in der Leiste gestreift, in der Farbe jeder Figur. AUS: die eigene Farbe der Seite.
 Denpa Engine health bug   	Lebens-Bug der Denpa Engine   
 With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Mit dem Lebensentzug: die Leiste sinkt und kehrt dann zu deinem Leben zurück (der Bug der Denpa Engine: er nimmt nichts)
+Skip Time	Zeit überspringen
+UP/DOWN select   ENTER accept   ESC resume	HOCH/RUNTER wählen   ENTER bestätigen   ESC weiter
+LEFT/RIGHT time   ENTER play from there   ESC resume	LINKS/RECHTS Zeit   ENTER ab dort spielen   ESC weiter
+YT watermark	YT-Wasserzeichen
+A text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos. Its text, place, size and opacity are under it.	Ein Text von dir - der Name deines Kanals - über den Songs und den Videos, die der Render Mode aufnimmt, wie auf YouTube-Videos. Text, Platz, Größe und Deckkraft stehen darunter.
+  YT watermark text...	  Text des YT-Wasserzeichens...
+ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTER, um den Text des Wasserzeichens zu tippen (bis zu 80 Zeichen), wieder ENTER, um ihn zu behalten, ESC, um ihn zu lassen, wie er war.
+  YT watermark place	  Platz des YT-Wasserzeichens
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Wohin der Text kommt: eine Ecke, die Mitte des Bildschirms oder die Mitte seines oberen oder unteren Randes.
+  YT watermark size	  Größe des YT-Wasserzeichens
+How tall its letters are, in the 1280x720 screen.	Wie hoch die Buchstaben sind, im 1280x720-Bildschirm.
+  YT watermark opacity	  Deckkraft des YT-Wasserzeichens
+How much it shows: 10% (faint) to 100%.	Wie sehr es zu sehen ist: 10 % (schwach) bis 100 %.
+Bottom right	Unten rechts
+Top right	Oben rechts
+Top left	Oben links
+Bottom left	Unten links
+Top middle	Oben Mitte
+Bottom middle	Unten Mitte

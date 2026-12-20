@@ -1083,3 +1083,22 @@ Multi-color health bar	Barre de vie multicolore
 Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Chansons où plusieurs personnages chantent d'un côté (les notes de Girlfriend, des personnages créés par les scripts de la chanson) : la partie de ce côté dans la barre rayée, de la couleur de chacun. DÉSACTIVÉ : la couleur propre du côté.
 Denpa Engine health bug   	Bug de vie de Denpa Engine   
 With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Avec le drainage de vie : la barre descend puis revient à ta vie (le bug de Denpa Engine : il ne prend rien)
+Skip Time	Passer du temps
+UP/DOWN select   ENTER accept   ESC resume	HAUT/BAS choisir   ENTRÉE valider   ÉCHAP reprendre
+LEFT/RIGHT time   ENTER play from there   ESC resume	GAUCHE/DROITE temps   ENTRÉE jouer à partir de là   ÉCHAP reprendre
+YT watermark	Filigrane YT
+A text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos. Its text, place, size and opacity are under it.	Un texte à toi - le nom de ta chaîne - par-dessus les chansons et les vidéos que le Render Mode enregistre, comme sur les vidéos YouTube. Son texte, sa place, sa taille et son opacité sont en dessous.
+  YT watermark text...	  Texte du filigrane YT...
+ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTRÉE pour taper le texte du filigrane (jusqu'à 80 lettres), ENTRÉE encore pour le garder, ÉCHAP pour le laisser tel qu'il était.
+  YT watermark place	  Place du filigrane YT
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Où va le texte : un coin, le milieu de l'écran, ou le milieu de son haut ou de son bas.
+  YT watermark size	  Taille du filigrane YT
+How tall its letters are, in the 1280x720 screen.	La hauteur de ses lettres, dans l'écran 1280x720.
+  YT watermark opacity	  Opacité du filigrane YT
+How much it shows: 10% (faint) to 100%.	À quel point il se voit : de 10 % (pâle) à 100 %.
+Bottom right	En bas à droite
+Top right	En haut à droite
+Top left	En haut à gauche
+Bottom left	En bas à gauche
+Top middle	En haut au milieu
+Bottom middle	En bas au milieu

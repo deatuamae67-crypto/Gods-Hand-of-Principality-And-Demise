@@ -48,6 +48,12 @@ public:
     // Resume, Restart, Options, [Remove / Keep Note Multipliers,] Exit to menu
     // (the multipliers' item only for a chart that has them, issue #58).
     std::vector<std::string> pauseItems(bool psychNames) const;
+    // Skip Time (issue #104): where the song would start again, chosen with
+    // left and right on the pause menu; the song started there (startOnTime).
+    double skipTimeMs_ = 0;
+    bool canSkipTime() const;
+    std::string skipTimeText() const;
+    void startOnTime();
     bool noMultipliers() const;  // WR mode, or Note multipliers OFF (issues #58 and #68)
     void openChartEditor();
     void openOptions();
@@ -167,6 +173,7 @@ private:
     void drawDebugLog();
     void drawWatermark();
     void drawShameWatermark();  // AutoChart charts: "AUTOCHARTED", mid-screen
+    void drawYtWatermark();     // Options > YT watermark: the player's own text (issue #104)
     void syncScriptBpm();
     void updateVisualizer(double dt);
     void drawVisualizer() const;

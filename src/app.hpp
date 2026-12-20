@@ -112,6 +112,10 @@ struct PlayRequest {
     // screen's PLAY CHART, the chart editor's preview: no file written or read.
     std::shared_ptr<const Chart> chart;
     double previewFromMs = 0;
+    // The pause menu's Skip Time (issue #104, H-Slice's): the song starts
+    // here (ms) with no countdown, its notes before it passed by unjudged, as
+    // Psych's startOnTime; no score or replay is kept. -1: from the start.
+    double startOnMs = -1;
     std::vector<std::string> storyQueue;  // songs still to play after this one
     long long storyScore = 0;
     long long storyMisses = 0;

@@ -3466,6 +3466,33 @@ void testPulseForgeStyle() {
             SCHECK(o.load(str(base / "old.cfg")) && o.splashCount == 15 && o.iconBounce == kIconBounceCount - 1);
         }
         SCHECK(std::string(kIconBounceNames[kBounceHrk]) == "HRK Style" && std::string(kIconBounceNames[kBounceGoldenApple]) == "Golden Apple");
+        // The multi-color health bar on by default; the YT watermark (issue #104) off, its text
+        // kept on one line of at most 80 bytes, cut between whole letters.
+        {
+            const Settings d;
+            SCHECK(d.multiColorBar && !d.ytWatermark && d.ytWatermarkPlace == kYtBottomRight && d.ytWatermarkSize == 28.0f &&
+                   !d.ytWatermarkText.empty());
+            SCHECK(std::string(kYtPlaceNames[kYtMiddle]) == "Middle" && std::string(kYtPlaceNames[kYtBottomMiddle]) == "Bottom middle");
+            SCHECK(ytWatermarkClean("YT:\n@me\t") == "YT:@me" && ytWatermarkClean(std::string(90, 'a')).size() == 80);
+            std::string accents;
+            for (int k = 0; k < 41; ++k) accents += "\xC3\xA7";  // 41 "c with cedilla": 82 bytes
+            SCHECK(ytWatermarkClean(accents).size() == 80 && ytWatermarkClean("a" + accents).size() == 79);
+        }
+        s.multiColorBar = false;
+        s.ytWatermark = true;
+        s.ytWatermarkText = "YT: @Some Channel";
+        s.ytWatermarkPlace = kYtTopMiddle;
+        s.ytWatermarkSize = 40;
+        s.ytWatermarkAlpha = 0.35f;
+        SCHECK(s.save(str(base / "settings.cfg")));
+        SCHECK(r.load(str(base / "settings.cfg")) && !r.multiColorBar && r.ytWatermark && r.ytWatermarkText == "YT: @Some Channel" &&
+               r.ytWatermarkPlace == kYtTopMiddle && r.ytWatermarkSize == 40.0f && std::fabs(r.ytWatermarkAlpha - 0.35f) < 1e-4f);
+        std::ofstream(str(base / "old.cfg")) << "ytWatermarkPlace=99\nytWatermarkSize=1000\nytWatermarkAlpha=0\n";
+        {
+            Settings o;
+            SCHECK(o.load(str(base / "old.cfg")) && o.ytWatermarkPlace == kYtPlaceCount - 1 && o.ytWatermarkSize == 96.0f &&
+                   std::fabs(o.ytWatermarkAlpha - 0.1f) < 1e-6f);
+        }
     }
 #endif
     // Every character of the language tables has a letter.

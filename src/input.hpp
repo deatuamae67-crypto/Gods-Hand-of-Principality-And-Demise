@@ -55,6 +55,8 @@ public:
     // Text typed since the last frame (Unicode code points), for text fields.
     const std::u32string& typed() const { return chars_; }
 
+    // How long up, down, left or right (0 to 3) has been held down, in seconds.
+    double heldFor(int dir) const { return dir >= 0 && dir < 4 ? held_[dir] : 0.0; }
     bool up() const { return nav_[0]; }
     bool down() const { return nav_[1]; }
     bool left() const { return nav_[2]; }

@@ -1105,3 +1105,22 @@ Multi-color health bar	Barra de vida multicor
 Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Músicas em que cantam mais personagens num lado (as notas da Girlfriend, personagens feitas pelos scripts da música): a parte desse lado na barra às riscas, da cor de cada uma. DESLIGADO: a cor própria do lado.
 Denpa Engine health bug   	Bug de vida da Denpa Engine   
 With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Com o dreno de vida: a barra desce e depois volta à tua vida (o bug da Denpa Engine: não tira nada)
+Skip Time	Saltar tempo
+UP/DOWN select   ENTER accept   ESC resume	CIMA/BAIXO escolher   ENTER aceitar   ESC continuar
+LEFT/RIGHT time   ENTER play from there   ESC resume	ESQUERDA/DIREITA tempo   ENTER jogar a partir daí   ESC continuar
+YT watermark	Marca d'água do YT
+A text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos. Its text, place, size and opacity are under it.	Um texto teu - o nome do teu canal - por cima das músicas e dos vídeos que o Render Mode grava, como nos vídeos do YouTube. O texto, o lugar, o tamanho e a opacidade estão por baixo.
+  YT watermark text...	  Texto da marca d'água do YT...
+ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTER para escrever o texto da marca d'água (até 80 letras), ENTER outra vez para o guardar, ESC para o deixar como estava.
+  YT watermark place	  Lugar da marca d'água do YT
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Onde fica o texto: um canto, o meio do ecrã, ou o meio do seu topo ou fundo.
+  YT watermark size	  Tamanho da marca d'água do YT
+How tall its letters are, in the 1280x720 screen.	A altura das letras, no ecrã de 1280x720.
+  YT watermark opacity	  Opacidade da marca d'água do YT
+How much it shows: 10% (faint) to 100%.	Quanto se vê: de 10% (ténue) a 100%.
+Bottom right	Em baixo à direita
+Top right	Em cima à direita
+Top left	Em cima à esquerda
+Bottom left	Em baixo à esquerda
+Top middle	Em cima ao meio
+Bottom middle	Em baixo ao meio
