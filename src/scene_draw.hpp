@@ -91,8 +91,14 @@ private:
     // The sprite's colorTransform into the shader drawing it (identity: none).
     void setColorTransform(CompiledShader& cs, const scene::Sprite* s);
     int loc(CompiledShader& cs, const std::string& name);
+    // What flixel_texture2D does to each pixel it reads, as Flixel sets
+    // hasTransform and hasColorTransform: nothing (a camera's shaders), the
+    // alpha alone (a sprite drawn white), or the whole colour transform (a
+    // tint, a solid colour, a colorTransform).
+    enum class Xform { None, Alpha, Color };
+    void setXform(CompiledShader& cs, Xform x);
     void applyUniforms(CompiledShader& cs, const scene::ShaderInstance& inst, float texW, float texH, bool renderTexture,
-                       const scene::Scene& sc);
+                       const scene::Scene& sc, Xform x);
     std::map<std::string, CompiledShader> shaders_;
     RenderTexture2D pingPong_[2]{};
     scene::Scene* sc_ = nullptr;

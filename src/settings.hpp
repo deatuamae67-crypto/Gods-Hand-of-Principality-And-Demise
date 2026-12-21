@@ -514,8 +514,10 @@ struct Settings {
     bool ytWatermark = false;
     std::string ytWatermarkText = "YT: @YourChannel";
     // Options > Shader resolution (issue #149): the cameras with shaders drawn
-    // at 0 the screen's resolution, 1 the game's 1280x720 at most, 2 half that.
-    int shaderRes = 1;
+    // at 0 the screen's resolution, 1 the game's 1280x720 at most, 2 half that,
+    // 3 Auto: 1280x720 at most, fewer pixels while the shaders make the game
+    // lag (AutoShaderRes).
+    int shaderRes = 3;
     // Psych's pixel notes on pixel stages (#104, Thorns).
     bool pixelNotes = true;
     // Options > Export name (issue #154): Export settings writes
@@ -597,7 +599,7 @@ struct Settings {
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);
-        f("shaderRes", shaderRes, 0, 2);
+        f("shaderRes", shaderRes, 0, 3);
         f("pixelNotes", pixelNotes);
     }
 

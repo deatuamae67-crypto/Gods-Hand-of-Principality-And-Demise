@@ -2182,9 +2182,25 @@ void PlayState::psychDraw() {
         renderer_.prepareShaderLayers(sc);
         gfx::beginCanvas();
     }
+    // Options > Shader resolution: Auto - the shaders' pixels follow how well
+    // the frames keep up (AutoShaderRes). The cameras with shaders on their
+    // sprites count, and are drawn through the texture too while lowered.
+    const bool autoRes = !rendering_ && a.settings.shaderRes == 3 && phase_ != Phase::Paused;
+    bool spriteShaded[256] = {};
+    bool shaderWork = false;
+    for (const scene::SpritePtr& p : sc.order)
+        if (p->shader && p->visible && p->alpha > 0.002f) {
+            spriteShaded[size_t(p->cam)] = true;
+            shaderWork = true;
+        }
+    for (const scene::Cam c : sc.camList)
+        if (!sc.cam(c).filters.empty() && sc.cam(c).visible) shaderWork = true;
+    if (autoRes) autoRes_.frame(a.dt, a.frameBudget(), shaderWork && a.settings.shaders);  // the game's frame time (raylib's is not kept)
+    const float dyn = autoRes ? autoRes_.scale() : 1.0f;
     // One camera; with shaders (ShaderFilter) it is drawn to a texture first.
     auto pass = [&](scene::Cam which, scene::Camera& cam, bool isHud) {
-        if (cam.filters.empty() || !cam.visible) {
+        const bool lowered = dyn < 0.999f && spriteShaded[size_t(which)];
+        if ((cam.filters.empty() && !lowered) || !cam.visible) {
             hudPass = isHud;
             renderer_.drawCamera(sc, which, marker, builtin);
             hudPass = false;
@@ -2203,12 +2219,12 @@ void PlayState::psychDraw() {
         if (!rendering_ && app().settings.shaderRes > 0) {
             q = std::min(1.0f, 1.0f / std::max(1e-3f, s));
             if (app().settings.shaderRes == 2) q *= 0.5f;
+            if (app().settings.shaderRes == 3) q *= dyn;  // Auto
         }
         const int rw = std::max(1, int(float(fw) * q)), rh = std::max(1, int(float(fh) * q));
         if (!camRt_.id || camRt_.texture.width != rw || camRt_.texture.height != rh) {
             if (camRt_.id) UnloadRenderTexture(camRt_);
-            camRt_ = LoadRenderTexture(rw, rh);
-            if (rw < fw) SetTextureFilter(camRt_.texture, TEXTURE_FILTER_BILINEAR);  // smooth when drawn bigger
+            camRt_ = LoadRenderTexture(rw, rh);  // drawFiltered smooths it when drawn bigger
         }
         gfx::beginTexture(camRt_);
         ClearBackground(BLANK);

@@ -71,6 +71,7 @@ bool Settings::loadFrom(std::istream& f) {
     bool hasRenderedNotes = false;  // written by 2.4.0 or later
     bool hasEditorGrid = false;     // written by 2.8.0 or later
     bool hasPreviewFull = false;    // written by 2.9.0 or later
+    bool hasShaderAuto = false;     // written since Shader resolution has Auto
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -255,12 +256,16 @@ bool Settings::loadFrom(std::istream& f) {
         forEachExtra(ExtraLoader{k, v});
         if (k == "editorGrid") hasEditorGrid = true;
         if (k == "editorPreviewFull") hasPreviewFull = true;
+        if (k == "shaderResAuto") hasShaderAuto = true;
         if (k == "comboPopups") hasComboPopups = true;
     }
     // 2.9.0: the chart editor's preview shows the song as the game does -
     // stage, characters, events and scripts - by default (issue #114): once
     // for settings saved with the notes-only preview, the default before.
     if (!hasPreviewFull && editorPreview == 1) editorPreview = 2;
+    // 2.9.0: Shader resolution's Auto, the new default, once for settings
+    // saved with 720p, the default before (Auto is 720p until the game lags).
+    if (!hasShaderAuto && shaderRes == 1) shaderRes = 3;
     // Before 2.9.0 "Hit popups" was the combo's too (issue #104 parts them).
     if (!hasComboPopups) comboPopups = hitPopups;
     // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
@@ -334,7 +339,7 @@ void Settings::writeTo(std::ostream& f) const {
       << "\nfullscreen=" << fullscreen << "\nshowTimings=" << showTimings << "\nopponentStrums=" << opponentStrums 
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
-      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewFull=1\neditorPreviewDown=" << editorPreviewDown
+      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewFull=1\nshaderResAuto=1\neditorPreviewDown=" << editorPreviewDown
       << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\neditorAutosave=" << editorAutosave << "\neditorAutosaveMin=" << editorAutosaveMin
       << "\neditorAutosaveMax=" << editorAutosaveMax << "\neditorTheme=" << editorTheme << "\neditorCustom=" << editorCustomText(*this)
       << "\neditorView=" << editorView << "\neditorWave=" << editorWave << "\neditorFreeScroll=" << editorFreeScroll

@@ -2121,6 +2121,7 @@ std::string PlayState::perfInfo() const {
     if (noteRaster_.cpu())
         s += TextFormat(" (%d on the CPU, %.2f Mpx, %.2f ms)", noteRaster_.lastNotes(), double(noteRaster_.lastPixels()) / 1e6,
                         noteRaster_.lastMs());
+    if (app().settings.shaderRes == 3 && autoRes_.scale() < 1.0f) s += TextFormat(", shaders at %.0f%%", autoRes_.scale() * 100.0f);
     return s;
 }
 

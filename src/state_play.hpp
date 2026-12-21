@@ -22,6 +22,7 @@
 #endif
 #include "note_splash.hpp"
 #include "app.hpp"
+#include "auto_res.hpp"
 #include "characters.hpp"
 #include "dialogue.hpp"
 #include "gfx.hpp"
@@ -737,6 +738,7 @@ private:
     std::string stageName_ = "stage";
     bool baseStage_ = false;  // stage built from the original game's layout
     RenderTexture2D camRt_{};  // a camera with shaders is drawn here first
+    AutoShaderRes autoRes_;    // Options > Shader resolution: Auto
     struct VideoSlot {
         std::unique_ptr<VideoPlayer> player;
         std::string name, tag;

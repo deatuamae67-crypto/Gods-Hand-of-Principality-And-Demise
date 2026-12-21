@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "auto_res.hpp"
 #include "audio.hpp"
 #include "audio_decode.hpp"
 #include "process.hpp"
@@ -498,6 +499,47 @@ void testCues() {
 }
 
 // The chart editor's preview window is kept between sessions (issue #36).
+// Options > Shader resolution: Auto (issue #114's performance).
+void testAutoShaderRes() {
+    const double budget = 1.0 / 60.0;
+    // Frames whose time `ft` gives from the resolution chosen for them.
+    auto run = [](gh::AutoShaderRes& r, double seconds, double budget, auto ft, bool shaders = true) {
+        for (double t = 0; t < seconds;) {
+            const double d = ft(r.scale());
+            r.frame(d, budget, shaders);
+            t += d;
+        }
+    };
+    auto onTime = [budget](float) { return budget; };
+    gh::AutoShaderRes r;
+    run(r, 5, budget, onTime);  // keeping up: every pixel
+    ACHECK(r.scale() == 1.0f);
+    // Lagging because of the shaders (the frame's time follows the pixels):
+    // down to half while still slow...
+    run(r, 30, budget, [](float s) { return 0.080 * s * s + 0.004; });
+    ACHECK(r.scale() == 0.5f);
+    // ...and no further down than it takes to stop lagging (54 frames a second at 0.6).
+    gh::AutoShaderRes enough;
+    run(enough, 30, budget, [](float s) { return 0.040 * s * s + 0.004; });
+    ACHECK(enough.scale() == 0.6f);
+    // Lagging because of something else: the step down is taken back.
+    gh::AutoShaderRes cpu;
+    run(cpu, 30, budget, [](float) { return 0.040; });
+    ACHECK(cpu.scale() == 1.0f);
+    // Fast again (past the heavy part): back up, step by step.
+    run(r, 60, budget, onTime);
+    ACHECK(r.scale() == 1.0f);
+    // No shaders drawn: nothing measured, nothing changed; a hitch neither.
+    gh::AutoShaderRes idle;
+    run(idle, 10, budget, [](float) { return 0.040; }, false);
+    idle.frame(2.0, budget, true);
+    ACHECK(idle.scale() == 1.0f);
+    // A frame limit of 30: lagging only under 25 frames a second.
+    gh::AutoShaderRes cap30;
+    run(cap30, 10, 1.0 / 30.0, [](float) { return 1.0 / 30.0; });
+    ACHECK(cap30.scale() == 1.0f);
+}
+
 void testEditorPreviewSettings(const std::string& dir) {
     const std::string path = dir + "/settings.cfg";
     Settings a;
@@ -533,6 +575,25 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(kept.save(path));
     Settings look;
     ACHECK(look.load(path) && look.editorLook == 1);
+    // Shader resolution: Auto by default; settings saved with 720p (the
+    // default before) get Auto once, and 720p chosen again stays.
+    ACHECK(fresh.shaderRes == 3);
+    {
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "shaderRes=1\neditorGrid=4\n";
+    }
+    Settings sr;
+    ACHECK(sr.load(path) && sr.shaderRes == 3);
+    sr.shaderRes = 1;
+    ACHECK(sr.save(path));
+    Settings srKept;
+    ACHECK(srKept.load(path) && srKept.shaderRes == 1);
+    {
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "shaderRes=2\n";
+    }
+    Settings half;
+    ACHECK(half.load(path) && half.shaderRes == 2);
     // Issues #54 and #57: the strum light up style (BPM-Based by default, as
     // asked) and Rainbow's shift speed (JS Engine's 5 s by default), kept.
     ACHECK(fresh.strumLitStyle == 0 && fresh.rainbowTime == 5.0f);
@@ -590,6 +651,7 @@ void runAudioTests() {
     testAudioLimiter();
     testCues();
     testEditorPreviewSettings(d);
+    testAutoShaderRes();
     testSystemFigures();
     stopAudioDecoders();
     ACHECK(liveAudioDecoders() == 0);

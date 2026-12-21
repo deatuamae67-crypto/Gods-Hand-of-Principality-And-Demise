@@ -224,16 +224,20 @@ int SceneRenderer::loc(CompiledShader& cs, const std::string& name) {
     return l;
 }
 
+void SceneRenderer::setXform(CompiledShader& cs, Xform x) {
+    const int t = x != Xform::None ? 1 : 0, c = x == Xform::Color ? 1 : 0;
+    if (int l = loc(cs, "hasTransform"); l >= 0) SetShaderValue(cs.sh, l, &t, SHADER_UNIFORM_INT);
+    if (int l = loc(cs, "hasColorTransform"); l >= 0) SetShaderValue(cs.sh, l, &c, SHADER_UNIFORM_INT);
+}
+
 void SceneRenderer::applyUniforms(CompiledShader& cs, const scene::ShaderInstance& inst, float texW, float texH,
-                                  bool renderTexture, const scene::Scene& sc) {
+                                  bool renderTexture, const scene::Scene& sc, Xform x) {
     const float size[2] = {texW, texH};
     if (int l = loc(cs, "openfl_TextureSize"); l >= 0) SetShaderValue(cs.sh, l, size, SHADER_UNIFORM_VEC2);
     const float flip = renderTexture ? 1.0f : 0.0f, premul = renderTexture ? 0.0f : 1.0f;
     if (int l = loc(cs, "gh_flipY"); l >= 0) SetShaderValue(cs.sh, l, &flip, SHADER_UNIFORM_FLOAT);
     if (int l = loc(cs, "gh_premul"); l >= 0) SetShaderValue(cs.sh, l, &premul, SHADER_UNIFORM_FLOAT);
-    const int one = 1;
-    if (int l = loc(cs, "hasTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
-    if (int l = loc(cs, "hasColorTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
+    setXform(cs, x);
     setColorTransform(cs, nullptr);
     for (const auto& [name, v] : inst.floats) {
         const int l = loc(cs, name);
@@ -269,18 +273,28 @@ void SceneRenderer::drawFiltered(scene::Scene& sc, const std::vector<scene::Shad
         if (cs && cs->ok) { chain.push_back(cs); insts.push_back(f.get()); }
     }
     rlDrawRenderBatchActive();
-    if (chain.empty()) {
+    // Drawn bigger than its picture (Options > Shader resolution): the
+    // shaders work on the picture's own pixels, and it is scaled up smoothly
+    // once at the end - the last shader drawing straight over the screen ran
+    // on every pixel of it, whatever the picture's size.
+    const bool scaled = std::fabs(dest.width - w) > 0.5f || std::fabs(dest.height - h) > 0.5f;
+    auto present = [&](const Texture2D& t) {
+        if (scaled) SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
-        DrawTexturePro(src.texture, {0, 0, w, -h}, dest, {0, 0}, 0, WHITE);
+        DrawTexturePro(t, {0, 0, w, -h}, dest, {0, 0}, 0, WHITE);
         rlDrawRenderBatchActive();
         rlSetBlendMode(BLEND_ALPHA);
+        if (scaled) SetTextureFilter(t, TEXTURE_FILTER_POINT);  // the shaders read whole pixels, as at full size
+    };
+    if (chain.empty()) {
+        present(src.texture);
         return;
     }
     const Texture2D* in = &src.texture;
     int k = 0;
     for (size_t i = 0; i < chain.size(); ++i) {
-        const bool last = i + 1 == chain.size();
-        if (!last) {
+        const bool toScreen = i + 1 == chain.size() && !scaled;
+        if (!toScreen) {
             RenderTexture2D& rt = pingPong_[k];
             if (!rt.id || rt.texture.width != int(w) || rt.texture.height != int(h)) {
                 if (rt.id) UnloadRenderTexture(rt);
@@ -290,18 +304,19 @@ void SceneRenderer::drawFiltered(scene::Scene& sc, const std::vector<scene::Shad
             ClearBackground(BLANK);
         }
         BeginShaderMode(chain[i]->sh);
-        applyUniforms(*chain[i], *insts[i], w, h, true, sc);
+        applyUniforms(*chain[i], *insts[i], w, h, true, sc, Xform::None);  // a camera's: Flixel's hasTransform false
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
-        DrawTexturePro(*in, {0, 0, w, -h}, last ? dest : Rectangle{0, 0, w, h}, {0, 0}, 0, WHITE);
+        DrawTexturePro(*in, {0, 0, w, -h}, toScreen ? dest : Rectangle{0, 0, w, h}, {0, 0}, 0, WHITE);
         rlDrawRenderBatchActive();
         EndShaderMode();
         rlSetBlendMode(BLEND_ALPHA);
-        if (!last) {
+        if (!toScreen) {
             gfx::endTexture();
             in = &pingPong_[k].texture;
             k ^= 1;
         }
     }
+    if (scaled) present(*in);
 }
 
 // ------------------------------------------------- pictures kept uploaded --
@@ -603,8 +618,11 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         rlDrawRenderBatchActive();
         BeginShaderMode(shp->sh);
         // openfl_TextureSize: the bitmap's size (a makeGraphic's own width and height).
+        // As Flixel: the whole colour transform only for a sprite with a colour
+        // (its tint, its solid colour, its colorTransform), else its alpha.
+        const bool coloured = ct || col.r != 255 || col.g != 255 || col.b != 255;
         applyUniforms(*shp, *s.shader, tex ? float(tex->width) : std::max(1.0f, f.w), tex ? float(tex->height) : std::max(1.0f, f.h),
-                      false, *sc_);
+                      false, *sc_, coloured ? Xform::Color : Xform::Alpha);
         if (ct) setColorTransform(*shp, &s);
         setBlend(blend_, 5);
     } else if (CompiledShader* cts = ct ? colorTransformShader() : nullptr) {
@@ -612,10 +630,9 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         shp = cts;
         rlDrawRenderBatchActive();
         BeginShaderMode(shp->sh);
-        const int one = 1;
         const float premul = 1.0f;
         if (int l = loc(*shp, "gh_premul"); l >= 0) SetShaderValue(shp->sh, l, &premul, SHADER_UNIFORM_FLOAT);
-        if (int l = loc(*shp, "hasColorTransform"); l >= 0) SetShaderValue(shp->sh, l, &one, SHADER_UNIFORM_INT);
+        setXform(*shp, Xform::Color);
         setColorTransform(*shp, &s);
         setBlend(blend_, 5);
     } else {
@@ -728,7 +745,8 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         ClearBackground(BLANK);
         BeginShaderMode(chain[0].first->sh);
         applyUniforms(*chain[0].first, *chain[0].second, tex ? float(tex->width) : std::max(1.0f, f.w),
-                      tex ? float(tex->height) : std::max(1.0f, f.h), false, sc);
+                      tex ? float(tex->height) : std::max(1.0f, f.h), false, sc,
+                      ct || col.r != 255 || col.g != 255 || col.b != 255 ? Xform::Color : Xform::Alpha);
         if (ct) setColorTransform(*chain[0].first, &s);  // applyUniforms cleared it
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
         rlSetTexture(tex ? tex->id : rlGetTextureIdDefault());
@@ -754,7 +772,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             gfx::beginTexture(lt.rt[nxt]);
             ClearBackground(BLANK);
             BeginShaderMode(chain[i].first->sh);
-            applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc);
+            applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc, Xform::None);
             rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
             DrawTexturePro(lt.rt[cur].texture, {0, 0, float(w), -float(h)}, {0, 0, float(w), float(h)}, {0, 0}, 0, WHITE);
             rlDrawRenderBatchActive();
@@ -917,7 +935,8 @@ void SceneRenderer::prepareTextLayers(scene::Scene& sc, Sprite& s, bool& flushed
         gfx::beginTexture(lt.rt[nxt]);
         ClearBackground(BLANK);
         BeginShaderMode(chain[i].first->sh);
-        applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc);
+        // The first carries the text's alpha (its colours are in its bitmap).
+        applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc, i == 0 ? Xform::Alpha : Xform::None);
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
         const unsigned char a = i == 0 ? (unsigned char)clampv(s.alpha * 255.0f, 0.0f, 255.0f) : 255;
         DrawTexturePro(*in, {0, 0, float(w), -float(h)}, {0, 0, float(w), float(h)}, {0, 0}, 0, Color{255, 255, 255, a});
@@ -1027,10 +1046,9 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
                     if (cts) {
                         rlDrawRenderBatchActive();
                         BeginShaderMode(cts->sh);
-                        const int one = 1;
                         const float premul = 1.0f;
                         if (int l = loc(*cts, "gh_premul"); l >= 0) SetShaderValue(cts->sh, l, &premul, SHADER_UNIFORM_FLOAT);
-                        if (int l = loc(*cts, "hasColorTransform"); l >= 0) SetShaderValue(cts->sh, l, &one, SHADER_UNIFORM_INT);
+                        setXform(*cts, Xform::Color);
                         float mulM1[4], off[4];
                         for (int k = 0; k < 3; ++k) mulM1[k] = c.ctMultiplier(k) - 1.0f;  // the tint too: the shapes keep their own colours
                         mulM1[3] = c.ctMul[3] * a - 1.0f;

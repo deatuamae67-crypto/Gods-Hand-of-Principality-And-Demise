@@ -233,8 +233,10 @@ public:
             {Row::Bool, "Shaders", "Mod shaders and screen effects. OFF is faster on weak devices.", &s.shaders},
             {Row::Choice, "  Shader resolution", "How many pixels the screen's shaders (a camera's) work on. Screen: every pixel "
              "of the screen. 720p: the game's 1280x720 at most, drawn back over the whole screen - a big phone screen's "
-             "shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest.", nullptr, nullptr,
-             0, 0, 0, &s.shaderRes, {0, 1, 2}, {"Screen", "720p", "Half"}},
+             "shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest. Auto: 720p, "
+             "and fewer pixels while the shaders make the game lag (the cameras with shaders on their sprites too), "
+             "back up once it keeps its frame rate.", nullptr, nullptr,
+             0, 0, 0, &s.shaderRes, {3, 0, 1, 2}, {"Auto", "Screen", "720p", "Half"}},
             {Row::Bool, "Anti-aliasing", "Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).",
              &s.antialiasing},
             {Row::Choice, "Motion blur", "Songs: each frame keeps a little of the ones before, so fast notes leave a trail and "

@@ -721,7 +721,11 @@ void main() {
 }
 )GLSL";
 
-// BloomShader
+// BloomShader (JS Engine's): nine samples across and nine down, blurSize
+// apart, weighted 0.05 0.09 0.12 0.15 0.16 from the ends in, times
+// intensity, over the picture. The same sum read with each pixel once: the
+// middle one (in both rows and the picture under them) and the pairs either
+// side together - 17 reads where it had 19.
 constexpr const char* kBloom = R"GLSL(    #pragma header
 
     uniform float intensity;
@@ -729,39 +733,21 @@ constexpr const char* kBloom = R"GLSL(    #pragma header
 
 void main()
 {
-   // FIX: vec4(0) -> vec4(0.0) (integer arg in vector constructor)
-   vec4 sum = vec4(0.0);
    vec2 texcoord = openfl_TextureCoordv;
-   // FIX: removed unused int j; int i; declarations
-
-   //thank you! http://www.gamerendering.com/2008/10/11/gaussian-blur-filter-shader/ for the
-   //blur tutorial
-   // blur in y (vertical)
-   // take nine samples, with the distance blurSize between them
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x - 4.0*blurSize, texcoord.y)) * 0.05;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x - 3.0*blurSize, texcoord.y)) * 0.09;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x - 2.0*blurSize, texcoord.y)) * 0.12;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x - blurSize, texcoord.y)) * 0.15;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y)) * 0.16;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x + blurSize, texcoord.y)) * 0.15;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x + 2.0*blurSize, texcoord.y)) * 0.12;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x + 3.0*blurSize, texcoord.y)) * 0.09;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x + 4.0*blurSize, texcoord.y)) * 0.05;
-
-    // blur in y (vertical)
-   // take nine samples, with the distance blurSize between them
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y - 4.0*blurSize)) * 0.05;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y - 3.0*blurSize)) * 0.09;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y - 2.0*blurSize)) * 0.12;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y - blurSize)) * 0.15;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y)) * 0.16;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y + blurSize)) * 0.15;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y + 2.0*blurSize)) * 0.12;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y + 3.0*blurSize)) * 0.09;
-   sum += flixel_texture2D(bitmap, vec2(texcoord.x, texcoord.y + 4.0*blurSize)) * 0.05;
+   vec4 center = flixel_texture2D(bitmap, texcoord);
+   vec4 sum = center * 0.32;
+   vec2 dx = vec2(blurSize, 0.0), dy = vec2(0.0, blurSize);
+   sum += (flixel_texture2D(bitmap, texcoord - 4.0 * dx) + flixel_texture2D(bitmap, texcoord + 4.0 * dx)) * 0.05;
+   sum += (flixel_texture2D(bitmap, texcoord - 3.0 * dx) + flixel_texture2D(bitmap, texcoord + 3.0 * dx)) * 0.09;
+   sum += (flixel_texture2D(bitmap, texcoord - 2.0 * dx) + flixel_texture2D(bitmap, texcoord + 2.0 * dx)) * 0.12;
+   sum += (flixel_texture2D(bitmap, texcoord - dx) + flixel_texture2D(bitmap, texcoord + dx)) * 0.15;
+   sum += (flixel_texture2D(bitmap, texcoord - 4.0 * dy) + flixel_texture2D(bitmap, texcoord + 4.0 * dy)) * 0.05;
+   sum += (flixel_texture2D(bitmap, texcoord - 3.0 * dy) + flixel_texture2D(bitmap, texcoord + 3.0 * dy)) * 0.09;
+   sum += (flixel_texture2D(bitmap, texcoord - 2.0 * dy) + flixel_texture2D(bitmap, texcoord + 2.0 * dy)) * 0.12;
+   sum += (flixel_texture2D(bitmap, texcoord - dy) + flixel_texture2D(bitmap, texcoord + dy)) * 0.15;
 
    //increase blur with intensity!
-  gl_FragColor = sum*intensity + flixel_texture2D(bitmap, texcoord);
+   gl_FragColor = sum * intensity + center;
 }
 )GLSL";
 
