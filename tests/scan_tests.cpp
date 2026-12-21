@@ -33,6 +33,7 @@
 #include "sniff.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
+#include "json.hpp"
 #include "json_merge.hpp"
 #include "lzma_dec.hpp"
 #include "mods_list.hpp"
@@ -3395,6 +3396,52 @@ void testPulseForgeStyle() {
         {
             Settings o;
             SCHECK(o.load(str(base / "old.cfg")) && o.showcase == kShowcaseCount - 1);
+        }
+        // Freeplay's listening (issue #104): Auto listen song on, from the middle, by default; both kept.
+        SCHECK(Settings().autoListen && !Settings().listenFromStart);
+        {
+            Settings l;
+            l.autoListen = false;
+            l.listenFromStart = true;
+            SCHECK(l.save(str(base / "listen.cfg")));
+            Settings m;
+            SCHECK(m.load(str(base / "listen.cfg")) && !m.autoListen && m.listenFromStart);
+        }
+        // Export settings and Import settings (issue #104): every setting as JSON and back, over
+        // the settings as they are; the file's colour presets, text with quotes, numbers.
+        {
+            Settings e;
+            e.masterVol = 0.35f;
+            e.downscroll = true;
+            e.ytWatermarkText = "Hello \"there\" \\ ok";
+            e.fpsCap = 777;
+            e.fpsFont = "vcr";
+            notecolor::SavedPreset sp;
+            sp.name = "Mine";
+            sp.colors.assign(12, 0x123456u);
+            e.colorPresets.push_back(sp);
+            SCHECK(e.exportJson(str(base / "settings.json"), "9.9.9"));
+            std::ifstream jf(str(base / "settings.json"));
+            const std::string text((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
+            json::Document d;
+            SCHECK(d.parse(text));
+            const json::Value* set = d.get(d.root(), "settings");
+            SCHECK(set && set->type == json::Type::Object && d.strOr(d.get(d.root(), "version"), "") == "9.9.9");
+            SCHECK(set && json::Document::num(d.get(*set, "fpsCap"), 0) == 777 && d.strOr(d.get(*set, "fpsFont"), "") == "vcr");
+            const json::Value* presets = set ? d.get(*set, "colorPreset") : nullptr;
+            SCHECK(presets && presets->type == json::Type::Array && d.size(*presets) == 1);
+            Settings i;  // other values first: the file's win, and what it does not name stays
+            i.playerChar = "@keep";
+            SCHECK(i.importJson(str(base / "settings.json"), nullptr));
+            SCHECK(std::fabs(i.masterVol - 0.35f) < 1e-4f && i.downscroll && i.ytWatermarkText == e.ytWatermarkText && i.fpsCap == 777 &&
+                   i.fpsFont == "vcr" && i.colorPresets.size() == 1 && i.colorPresets[0].name == "Mine");
+            std::ofstream(str(base / "part.json")) << "{\"settings\": {\"downscroll\": false, \"sfxVol\": 0.25, \"bogus\": [1, 2]}}";
+            SCHECK(i.importJson(str(base / "part.json"), nullptr) && !i.downscroll && std::fabs(i.sfxVol - 0.25f) < 1e-4f &&
+                   i.fpsCap == 777 && i.colorPresets.size() == 1 && i.ytWatermarkText == e.ytWatermarkText);
+            std::ofstream(str(base / "bad.json")) << "{ not json";
+            std::string err;
+            SCHECK(!i.importJson(str(base / "bad.json"), &err) && err.rfind("not JSON", 0) == 0 && i.fpsCap == 777);
+            SCHECK(!i.importJson(str(base / "missing.json"), &err) && err == "no such file");
         }
         // The time bar of issue #104: JS Engine's types after Psych's (Disabled stays 3), its precision,
         // the song percentage and the bounce.

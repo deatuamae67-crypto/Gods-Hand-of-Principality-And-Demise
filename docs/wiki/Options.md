@@ -2,6 +2,8 @@
 
 Every option of the Options menu, section by section (the text the game shows for each one).
 
+**F** (or a click on the box at the top) searches the options, as JS Engine's: the list keeps the ones whose names have the words typed (in English or in the game's language), under one SEARCH RESULTS heading; ENTER keeps the search, ESC clears it. Words that find nothing keep the list as it was and say "No options found matching your query" for 3 seconds. On phones and tablets the system's text box asks for the words. The mouse wheel moves the selection here, in the other menus and in the pause menu.
+
 
 ## Gameplay
 
@@ -93,8 +95,9 @@ A tab of its own, as Psych's (issue #104; in Psych's look the category opens the
 | Fullscreen | Borderless fullscreen (F11 works anywhere). | on / off |
 | VSync | Waits for the screen's refresh. OFF: the frame limit below decides (most precise input). | on / off |
 | Low latency | With VSync: no frames waiting in the driver, and each one drawn just before the screen shows it while the keys are read every millisecond. What you press shows a refresh or more sooner. | on / off |
-| Frame limit | Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. | 60 fps, 120 fps, 144 fps, 165 fps, 240 fps, 360 fps, 500 fps, unlimited |
+| Frame limit | Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. 1 to 1000 FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it. | 1 to 1000 FPS, Unlimited |
 | Show FPS | The frame rate at the top left. | on / off |
+| FPS font | The FPS counter's letters: the game's, Psych's VCR, the game's title letters, HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a mod's fonts/. | Rajdhani (the game's), VCR (Psych's), Luckiest Guy (the game's), Pixel (HaxePixel's), the font files found |
 | FPS: memory | Under the frame rate: the memory the game uses, and the most it has used. | on / off |
 | FPS: frame times | How long updating and drawing take, the slowest frame of the last second, and a graph. | on / off |
 | FPS: CPU, GPU and RAM | How much of the processor the game uses, how busy the graphics card is and its memory, and the system's memory in use. | on / off |
@@ -195,7 +198,7 @@ While a song is recorded, the bar at the top shows the video's length so far, wh
 | Option | What it does | Values |
 |---|---|---|
 | Video size | For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand. | 1280x720, 1920x1080, 2560x1440, 3840x2160 |
-| Video frame rate | - | 30, 60, 120, 240 |
+| Video frame rate | The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it. | 1 to 1000 |
 | Video encoder | Auto: the graphics card's own encoder when this computer has one that works (much faster), else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card. | Auto, H.264 (x264), H.265 (x265), VP9 (WebM), H.264 NVIDIA, H.265 NVIDIA, H.264 AMD, H.264 Intel |
 | Video bitrate | Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. **Lossless** (issue #94): every frame exactly as drawn and the sound in Apple Lossless, by the processor whatever the encoder chosen - x264 (RGB, `-qp 0`), x265 (`lossless=1`) or VP9 (`-lossless 1`, with the sound in Opus, as WebM takes no ALAC) - in files many times bigger; VLC, mpv and YouTube take them, some players and editors do not. Android has no lossless encoder: its sharpest instead. | 5 Mbps, 10 Mbps, 20 Mbps (default), 40 Mbps, 80 Mbps, Lossless |
 | Video audio | The song (instrumental and voices) in the video. | on / off |
@@ -209,6 +212,8 @@ While a song is recorded, the bar at the top shows the video's length so far, wh
 | Sound effects | - | 0 to 1 |
 | Hit sounds | A tick on every note you hit, on the note's own sample of the song. | 0 to 1 |
 | Hit sound polyphony | Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone). | Limiter, Unlimited, One at a time |
+| Auto listen song | Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE (LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its speed, R from the start at 1x, ESC stop. | on / off |
+| Listen from the start | Freeplay plays the song from its start, not from its middle: the song chosen and the one listened to (SPACE). | on / off |
 
 ## Debug
 
@@ -217,6 +222,15 @@ While a song is recorded, the bar at the top shows the video's length so far, wh
 | Lua errors | Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode. | Always, luaDebugMode, Off |
 | Lua warnings | Missing images, sounds and objects that mods ask for. Psych: only with luaDebugMode. | Always, luaDebugMode, Off |
 | Lua note callbacks | Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam charts: plain notes are not passed on, but notes with a note type always are. | on / off |
+
+## Settings file
+
+| Option | What it does | Values |
+|---|---|---|
+| Export settings | Writes every setting to settings.json in the saves folder (JSON), to keep them or to take them to another device. | saves/settings.json |
+| Import settings | Reads the settings back from settings.json in the saves folder, as Export settings wrote it (here or on another device). | saves/settings.json |
+
+The file holds `"game"`, `"version"` and `"settings"`: each setting by the name settings.cfg gives it, numbers as numbers and the rest as text, and the saved note colour presets as the list `"colorPreset"`. Settings it does not name stay as they are when it is imported.
 
 ## Note skins
 

@@ -52,7 +52,7 @@ Waits for the screen's refresh. OFF: the frame limit below decides (most precise
 Low latency	Niedrige Latenz
 With VSync: no frames waiting in the driver, and each one drawn just before the screen shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.	Mit VSync: keine Frames, die im Treiber warten, und jeder kurz bevor der Bildschirm ihn zeigt gezeichnet, während die Tasten jede Millisekunde gelesen werden. Was du drückst, erscheint eine Aktualisierung oder mehr früher.
 Frame limit	Bildlimit
-Higher limits make notes smoother. Input is polled at ~1000 Hz regardless.	Höhere Limits machen die Noten flüssiger. Die Eingabe wird ohnehin mit ~1000 Hz abgefragt.
+Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. 1 to 1000 FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	Höhere Limits machen die Noten flüssiger. Die Eingabe wird ohnehin mit ~1000 Hz abgefragt. 1 bis 1000 FPS oder Unbegrenzt: LINKS/RECHTS (UMSCHALT: 10 auf einmal) oder ENTER zum Eintippen.
 Show FPS	FPS anzeigen
 The frame rate at the top left.	Die Bilder pro Sekunde oben links.
 FPS: memory	FPS: Speicher
@@ -178,7 +178,7 @@ Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spa
 hit window	Trefferfenster
 Default	Standard
 press a key...	drücke eine Taste...
-UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back	HOCH/RUNTER wählen   LINKS/RECHTS ändern   ENTER an/aus   ESC speichern und zurück
+UP/DOWN select   LEFT/RIGHT change   ENTER toggle   F search   ESC save and back	HOCH/RUNTER wählen   LINKS/RECHTS ändern   ENTER an/aus   F suchen   ESC speichern und zurück
 Controls	Steuerung
 Visuals and UI	Optik und Oberfläche
 Render Mode	Aufnahmemodus
@@ -637,7 +637,7 @@ Chart converter   mod: 	Chart-Konverter   Mod:
 Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.	Liest .json, .ghx, .thr, .bin, .raid, .ghc, .ghn und .ghb: die neueste Datei des Charts.
 No charts in this mod.	Keine Charts in diesem Mod.
 Converting...   ESC stop	Konvertiere...   ESC stoppen
-UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   ESC zurück
+UP/DOWN choose   ENTER convert this one   A convert all   F format   S search   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   S suchen   ESC zurück
 only the 	nur die 
 %.1fx smaller, %.2f s	%.1fx kleiner, %.2f s
 Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Tippen zum Bearbeiten   STRG+S speichern   STRG+Z rückgängig   STRG+N neues Skript   STRG+BILD AUF/AB Datei   Datei anklicken   ESC zurück
@@ -678,10 +678,10 @@ which lane, how many. Stop at any time: what it learned is kept, and the next ru
 %d / %d songs   learned %d   skipped %d   note frames %llu	%d / %d Songs   gelernt %d   übersprungen %d   Noten-Frames %llu
 Finding the songs...	Suche die Songs...
 Now: 	Jetzt: 
-ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
-ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER play   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER spielen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER play   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER record   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER record   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
 Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den .ghx und JSON nicht aufnehmen): 
 A JSON writes each of its 	Ein JSON schreibt jede seiner 
@@ -763,8 +763,8 @@ EDIT	BEARBEITEN
 BACK	ZURÜCK
 Its chart from FL Studio projects and MIDI files, as SNIFF makes it	Sein Chart aus FL-Studio-Projekten und MIDI-Dateien, wie SNIFF es macht
 SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON or .ghx. OFF: it is not on the menu.	SNIFF im Hauptmenü: die FL-Studio-Projekte und MIDI-Dateien eines Songs zu seinem Chart gemacht, wie SNIFF es tut, auf einem Bildschirm wie FL Studio aufgebaut - jeder Kanal dem Spieler, dem Gegner, SNIFFs eigenen Tasten (C3-D#3 und C4-D#4, mit den Kamera- und Alt-Markierungen) oder aus - neben den Charts des Songs als Psych-JSON oder .ghx gespeichert. AUS: es ist nicht im Menü.
-ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER open   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER open   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER open	ENTER öffnen
 Note multipliers   	Notenmultiplikatoren   
 Remove Note Multipliers	Multiplikatoren entfernen
@@ -1155,3 +1155,36 @@ No preset to load: S saves these colours as one.	Keine Vorlage zum Laden: S spei
 1,000 presets is the most: DELETE one first.	1.000 Vorlagen sind das Höchste: Lösche zuerst eine (ENTF).
   JS (V2)'s counts follow notes	  JS (V2): Zahlen folgen den Noten
 In JS (V2) and JS (V2 White Text): ON, each side's counts move with its receptors when a song's scripts move them (a modchart), as in JS Engine; OFF, they stay at their fixed place, where the receptors start, whatever the receptors do.	In JS (V2) und JS (V2 White Text): AN, die Zahlen jeder Seite bewegen sich mit ihren Empfängern, wenn die Skripte eines Songs sie bewegen (ein Modchart), wie in der JS Engine; AUS, sie bleiben an ihrem festen Platz, wo die Empfänger beginnen, was die Empfänger auch tun.
+The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	Die Bilder der Videos pro Sekunde, 1 bis 1000 wie in JS Engine und H-Slice+JS: LINKS/RECHTS (UMSCHALT: 10 auf einmal) oder ENTER zum Eintippen.
+FPS font	FPS-Schrift
+The FPS counter's letters: the game's, Psych's VCR, the game's title letters, HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a mod's fonts/.	Die Schrift des FPS-Zählers: die des Spiels, Psychs VCR, die Titelschrift des Spiels, die Pixelschrift von HaxePixel oder jede .ttf oder .otf im Ordner fonts/ des Spiels, in assets/fonts/ der Psych-Kopie oder in fonts/ eines Mods.
+VCR (Psych's: no Psych copy yet)	VCR (Psychs: noch keine Psych-Kopie)
+Search	Suche
+SEARCH RESULTS	SUCHERGEBNISSE
+Search results	Suchergebnisse
+No options found matching your query	Keine Optionen passen zu deiner Suche
+Auto listen song	Song automatisch anhören
+Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE (LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its speed, R from the start at 1x, ESC stop.	Freeplay spielt den gewählten Song von selbst. AUS: Er spielt nur, wenn du LEERTASTE drückst (ANHÖREN auf Handys und Tablets). LEERTASTE öffnet das Anhören: LEERTASTE Pause, LINKS/RECHTS zurück oder vor, HOCH/RUNTER sein Tempo, R von vorn mit 1x, ESC stopp.
+Listen from the start	Vom Anfang anhören
+Freeplay plays the song from its start, not from its middle: the song chosen and the one listened to (SPACE).	Freeplay spielt den Song von seinem Anfang, nicht aus seiner Mitte: den gewählten und den angehörten (LEERTASTE).
+SETTINGS FILE	EINSTELLUNGSDATEI
+Settings file	Einstellungsdatei
+Export settings	Einstellungen exportieren
+Writes every setting to settings.json in the saves folder (JSON), to keep them or to take them to another device.	Schreibt jede Einstellung in settings.json im Ordner saves (JSON), um sie aufzubewahren oder auf ein anderes Gerät mitzunehmen.
+Import settings	Einstellungen importieren
+Reads the settings back from settings.json in the saves folder, as Export settings wrote it (here or on another device).	Liest die Einstellungen aus settings.json im Ordner saves zurück, wie Einstellungen exportieren sie schrieb (hier oder auf einem anderen Gerät).
+Settings exported to %s	Einstellungen exportiert nach %s
+Could not write %s	%s konnte nicht geschrieben werden
+Could not import %s: %s	%s konnte nicht importiert werden: %s
+Settings imported from %s	Einstellungen importiert aus %s
+no such file	die Datei gibt es nicht
+no settings in it	keine Einstellungen darin
+not JSON: 	kein JSON: 
+No charts found matching your query	Keine Charts passen zu deiner Suche
+Type to search   UP/DOWN choose   ENTER done   ESC clear	Tippe zum Suchen   HOCH/RUNTER wählen   ENTER fertig   ESC leeren
+SPACE pause   LEFT/RIGHT go back or on   UP/DOWN speed   R reset   ENTER play   ESC stop	LEERTASTE Pause   LINKS/RECHTS zurück oder vor   HOCH/RUNTER Tempo   R zurücksetzen   ENTER spielen   ESC stopp
+PLAYING: 	ES LÄUFT: 
+PAUSED: 	PAUSIERT: 
+LOADING: 	LÄDT: 
+This song's audio could not be read	Der Ton dieses Songs ließ sich nicht lesen
+RESUME	WEITER

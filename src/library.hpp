@@ -62,7 +62,14 @@ public:
     // preview: its notes and events as they are, so events.json is not read).
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
                      const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr);
-    PcmPtr preview(const SongEntry& e);  // instrumental only, for menus
+    // Instrumental only, for menus; decoded from `startFraction` of it first
+    // (the part played first).
+    PcmPtr preview(const SongEntry& e, double startFraction = 0.3);
+    // Freeplay's listening (SPACE, issue #104): the instrumental and the voices.
+    struct ListenTracks {
+        PcmPtr inst, vp, vo;
+    };
+    ListenTracks listen(const SongEntry& e, double startFraction);
     // The song's audio read again from its files, the chart left alone (the
     // chart editor's Reload audio).
     Prepared reloadAudio(const SongEntry& e);

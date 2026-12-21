@@ -39,6 +39,7 @@
 #include "i18n.hpp"
 #include "json.hpp"
 #include "lua_host.hpp"
+#include "platform.hpp"
 #include "process.hpp"
 #include "psych.hpp"
 #include "pulseforge_ui.hpp"
@@ -410,6 +411,8 @@ struct Status {
 
 class ChartConverterState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
+    bool keyReserved(int) const override { return searching_; }  // every key types the search
     void enter() override {
         mod_ = currentMod();
         rows();
@@ -431,7 +434,53 @@ public:
             a.library.scan(a.base);
             rows();
         }
+        // The search (issue #104): the charts whose song, difficulty or mod
+        // have the words typed (S, or a click on the box; on phones and
+        // tablets the system's text box), listed as they are typed.
+        if (askingSearch_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingSearch_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setQuery(text);
+            }
+            return;
+        }
+        if (searching_) {
+            std::string q = query_;
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127 && q.size() < 40) q += utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) popUtf8(q);
+            if (in.pressed(KEY_ESCAPE)) {
+                searching_ = false;
+                setQuery("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
+            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                searching_ = false;
+                sfxPlay(Sfx::Confirm);
+            }
+            if (q != query_) setQuery(q);
+            const int n = int(rows_.size());
+            if (searching_ && n && in.pressed(KEY_UP)) sel_ = (sel_ + n - 1) % n;  // the arrows still choose among the ones found
+            if (searching_ && n && in.pressed(KEY_DOWN)) sel_ = (sel_ + 1) % n;
+            return;  // ENTER ends the search; it converts nothing
+        }
+        if (in.pressed(KEY_S) ||
+            (in.mousePressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox()))) {
+            sfxPlay(Sfx::Scroll);
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), query_)) askingSearch_ = true;
+            else searching_ = true;
+            return;
+        }
         if (in.back()) {
+            if (!query_.empty()) {  // the search goes first
+                setQuery("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
             sfxPlay(Sfx::Cancel);
             a.change(makeEditorMenu());
             return;
@@ -462,8 +511,10 @@ public:
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
         gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
+        drawSearch();
         std::lock_guard<std::mutex> lk(mtx_);
-        if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
+        if (rows_.empty())
+            gfx::text(FontId::Ui, query_.empty() ? "No charts in this mod." : "No charts found matching your query", 60, 150, 22, kIvory);
         const int visible = 16, first = std::clamp(sel_ - visible / 2, 0, std::max(0, int(rows_.size()) - visible));
         for (int i = first; i < std::min(int(rows_.size()), first + visible); ++i) {
             const Row& r = rows_[size_t(i)];
@@ -483,7 +534,8 @@ public:
         gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
         gfx::text(FontId::Ui, t.ext, 840, 126, 15, fade(kIvory, 0.5f), Align::Right);
         hints(running_.load() ? "Converting...   ESC stop"
-                              : "UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back");
+              : searching_    ? "Type to search   UP/DOWN choose   ENTER done   ESC clear"
+                              : "UP/DOWN choose   ENTER convert this one   A convert all   F format   S search   ESC back");
         gfx::endCanvas();
     }
     TouchLayout touchLayout() const override {
@@ -493,7 +545,7 @@ public:
             t.keys = {{"STOP", KEY_ESCAPE}};
             return t;
         }
-        t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}};
+        t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}, {"SEARCH", KEY_S}};
         return t;
     }
 
@@ -531,6 +583,29 @@ private:
     static std::string megabytes(uint64_t b) {
         return b >= 1000000 ? TextFormat("%.1f MB", double(b) / 1e6) : TextFormat("%.1f KB", double(b) / 1e3);
     }
+    void setQuery(const std::string& q) {
+        query_ = q;
+        sel_ = 0;
+        rows();
+    }
+    static Rectangle searchBox() { return {gfx::W - 420.0f, 40, 360, 30}; }
+    // The search box: the words typed (a cursor while typing), or how to search.
+    void drawSearch() const {
+        const Rectangle b = searchBox();
+        std::string t;
+        {
+            const std::string label(i18n::tr("Search"));
+            i18n::Untranslated typed;
+            t = label + ": " + query_ + (searching_ && std::fmod(app().now, 1.0) < 0.5 ? "_" : "");
+            if (!searching_ && query_.empty()) t = label + " (S)";
+        }
+        i18n::Untranslated already;
+        DrawRectangleRec(b, fade(BLACK, 0.55f));
+        DrawRectangleLinesEx(b, searching_ ? 2.0f : 1.0f, searching_ ? kGold : fade(kIvory, 0.45f));
+        float sz = 19;
+        while (sz > 11 && gfx::measure(FontId::Ui, t, sz).x > b.width - 16) sz -= 1;
+        gfx::text(FontId::Ui, t, b.x + 8, b.y + (b.height - sz) * 0.5f, sz, searching_ ? kGold : kIvory);
+    }
     static std::string extOf(const std::string& p) {
         for (const char* e : kSources)
             if (endsWithI(p, e)) return e;
@@ -544,11 +619,15 @@ private:
         std::lock_guard<std::mutex> lk(mtx_);
         rows_.clear();
         const std::string to = kTargets[target()].ext;
+        std::string q = toLower(query_);
+        while (!q.empty() && q.back() == ' ') q.pop_back();
+        while (!q.empty() && q.front() == ' ') q.erase(q.begin());
         std::set<std::string> seen;
         for (const SongEntry& e : app().library.songs()) {
             if (e.builtin || e.autoChart || !e.metaPath.empty()) continue;
             if (!mod_.name.empty() && e.pack != mod_.name) continue;
             for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i) {
+                if (!q.empty() && toLower(e.title + " " + e.diffs[i] + " " + e.pack).find(q) == std::string::npos) continue;
                 const std::string& p = e.chartPaths[i];
                 const std::string ext = extOf(p);
                 if (ext.empty()) continue;
@@ -629,6 +708,8 @@ private:
     ModChoice mod_;
     std::vector<Row> rows_;
     int sel_ = 0;
+    std::string query_;  // the search (issue #104)
+    bool searching_ = false, askingSearch_ = false;
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> running_{false}, stop_{false};
@@ -1017,6 +1098,7 @@ private:
 
 class EditorMenuState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void update(double) override {
         App& a = app();
         Input& in = a.input;

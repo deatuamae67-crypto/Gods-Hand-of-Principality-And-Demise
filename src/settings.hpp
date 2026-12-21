@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <string>
 #include <vector>
@@ -195,6 +196,10 @@ struct Settings {
     // VCR, "ui" and "title" the game's two fonts, or a .ttf / .otf file (a
     // path under the game's folder, or a whole one).
     std::string showcaseFont;
+    // The FPS counter's letters (issue #104): "" the game's (Rajdhani),
+    // "vcr" Psych's, "title", "pixel", or a .ttf/.otf (under the game's
+    // folder when it is there).
+    std::string fpsFont;
     // MegaOllz's Version (#109): the rendered notes line in its top block
     // (true), or in its own place over the health bar as without it.
     bool showcaseRendered = true;
@@ -204,6 +209,10 @@ struct Settings {
     // JS (V2) (#104): each side's counts follow its receptors where scripts
     // move them (true), or stay where the receptors start (false).
     bool showcaseFollow = true;
+    // Freeplay (issue #104): the song chosen plays by itself (off: SPACE, or
+    // LISTEN, plays it), and from its start instead of its middle.
+    bool autoListen = true;
+    bool listenFromStart = false;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -481,6 +490,7 @@ struct Settings {
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
         f("showcaseFont", showcaseFont);
+        f("fpsFont", fpsFont);
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
@@ -526,11 +536,19 @@ struct Settings {
         f("iconStrength", iconStrength);
         f("tauntOnGo", tauntOnGo);
         f("holdsOverNotes", holdsOverNotes);
+        f("autoListen", autoListen);
+        f("listenFromStart", listenFromStart);
     }
 
     Settings();
     bool load(const std::string& path);
     bool save(const std::string& path) const;
+    bool loadFrom(std::istream& in);
+    void writeTo(std::ostream& out) const;
+    // Every setting as JSON (Options > Export settings, issue #104: the
+    // saves folder), and read back over the settings as they are.
+    bool exportJson(const std::string& path, const std::string& version) const;
+    bool importJson(const std::string& path, std::string* err);
     // Key codes for each lane of a K-key chart (4K uses keys4, others presets).
     std::vector<std::vector<int>> laneKeys(int keys) const;
     static std::vector<std::vector<int>> defaultLaneKeys(int keys);  // the keys before any rebinding

@@ -114,6 +114,7 @@ void App::startPackCheck() {
 
 class ModPacksState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void enter() override {
         App& a = app();
         if (!http_.available()) {

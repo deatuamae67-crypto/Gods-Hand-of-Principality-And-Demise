@@ -853,6 +853,7 @@ double App::frameBudget() const {
 
 void App::frame() {
     frameStart_ = nowSec();
+    input.setWheelNav(state_ && state_->wheelMoves());
     input.beginFrame(dt);
     mixer.setHitMode(settings.hitsoundMode);  // Options: Hit sound polyphony
     if (GetScreenWidth() != shownW_ || GetScreenHeight() != shownH_) {
@@ -1221,16 +1222,31 @@ void App::refreshFpsPanel() {
     // rest in 14.
     const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = float(gfx::W) - 24;
     const bool fpsFirst = s.showFps;
+    // Options > FPS font (issue #104): the game's letters, Psych's VCR, the
+    // title ones, the pixel ones, or a .ttf/.otf.
+    const Font* ff = nullptr;
+    gfx::FontId fid = gfx::FontId::Ui;
+    if (s.fpsFont == "title") fid = gfx::FontId::Title;
+    else if (s.fpsFont == "pixel") fid = gfx::FontId::Pixel;
+    else if (s.fpsFont == "vcr") ff = psychUi().font();
+    else if (!s.fpsFont.empty())
+        ff = gfx::fileFont(std::filesystem::path(std::u8string(s.fpsFont.begin(), s.fpsFont.end())).is_absolute() ? s.fpsFont
+                                                                                                                 : base + s.fpsFont);
+    // The pixel letters are 8 high at size 8: a little smaller than the others for the same height.
+    const float fontScale = !ff && fid == gfx::FontId::Pixel ? 0.75f : 1.0f;
+    auto measure = [&](const std::string& t, float sz) {
+        return ff ? MeasureTextEx(*ff, t.c_str(), sz, 1.0f).x : gfx::measure(fid, t, sz * fontScale).x;
+    };
     std::vector<std::pair<std::string, Color>> fit;
     std::vector<bool> big;
     for (size_t i = 0; i < lines.size(); ++i) {
         const float sz = i == 0 && fpsFirst ? firstSize : size;
         std::string rest = lines[i].first;
         bool wrapped = false;
-        while (gfx::measure(gfx::FontId::Ui, rest, sz).x > maxW) {
+        while (measure(rest, sz) > maxW) {
             size_t cut = std::string::npos;  // the last space that keeps the line narrow enough
             for (size_t sp = rest.find(' ', 1); sp != std::string::npos; sp = rest.find(' ', sp + 1)) {
-                if (gfx::measure(gfx::FontId::Ui, rest.substr(0, sp), sz).x > maxW) break;
+                if (measure(rest.substr(0, sp), sz) > maxW) break;
                 cut = sp;
             }
             if (cut == std::string::npos) break;  // one long word: it stays whole
@@ -1248,7 +1264,7 @@ void App::refreshFpsPanel() {
     lines.swap(fit);
     float w = 0, textH = 0;
     for (size_t i = 0; i < lines.size(); ++i) {
-        w = std::max(w, gfx::measure(gfx::FontId::Ui, lines[i].first, big[i] ? firstSize : size).x);
+        w = std::max(w, measure(lines[i].first, big[i] ? firstSize : size));
         textH += big[i] ? firstH : lineH;
     }
     const float graphW = 200, graphH = s.fpsFrameTimes ? 36.0f : 0.0f;
@@ -1275,7 +1291,9 @@ void App::refreshFpsPanel() {
     if (panel) DrawRectangleRec({0, 0, fpsPanelW_, fpsPanelH_}, gfx::fade(BLACK, 0.55f));
     float y = 3;
     for (size_t i = 0; i < lines.size(); ++i) {
-        gfx::text(gfx::FontId::Ui, lines[i].first, 6, y, big[i] ? firstSize : size, lines[i].second, gfx::Align::Left, 1.5f);
+        const float sz = big[i] ? firstSize : size;
+        if (ff) DrawTextEx(*ff, lines[i].first.c_str(), {6, y + 1}, sz, 1.0f, lines[i].second);
+        else gfx::text(fid, lines[i].first, 6, y + (fid == gfx::FontId::Pixel ? sz * 0.15f : 0.0f), sz * fontScale, lines[i].second, gfx::Align::Left, 1.5f);
         y += big[i] ? firstH : lineH;
     }
     if (graphH > 0) {

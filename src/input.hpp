@@ -37,6 +37,8 @@ public:
         if (button >= 0 && button < 3) mousePend_[button] |= 3;
     }
     void injectWheel(float notches) { wheelPend_ += notches; }
+    // Menus (issue #104): the mouse wheel moves the selection as UP and DOWN.
+    void setWheelNav(bool on) { wheelNav_ = on; }
     // Testing (--type): text typed this frame, as the keyboard's characters.
     void injectText(const std::string& text) {
         for (unsigned char c : text) charsPend_.push_back(char32_t(c));  // ASCII
@@ -79,6 +81,7 @@ private:
     bool arrow_[4] = {};  // nav_ from the arrows and the gamepad (not the letters)
     unsigned char mousePend_[3] = {}, mouse_[3] = {};
     float wheelPend_ = 0, wheel_ = 0;
+    bool wheelNav_ = false;
     std::u32string charsPend_, chars_;
     double held_[4] = {};
     double repeatAcc_[4] = {};

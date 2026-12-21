@@ -50,6 +50,8 @@ public:
     virtual bool motionBlurred() const { return false; }
     // Discord status (Options): what this screen is ("In the menus" unless it says).
     virtual void presence(discord::Activity& a) const {}
+    // A menu (issue #104): the mouse wheel moves its selection as UP and DOWN.
+    virtual bool wheelMoves() const { return false; }
 };
 
 // The Game Modifiers' ranges (issue #104): the arrows go from the least to

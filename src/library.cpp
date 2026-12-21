@@ -339,17 +339,35 @@ Prepared Library::reloadAudio(const SongEntry& e) {
     return p;
 }
 
-PcmPtr Library::preview(const SongEntry& e) {
+PcmPtr Library::preview(const SongEntry& e, double startFraction) {
     if (e.builtin && e.def) return builtinAudio(*e.def).inst;
     std::lock_guard<std::mutex> lk(customMtx_);
     if (customInstKey_ != e.id) {
         // Only the instrumental is needed for a preview; prepare() loads voices.
-        // The menu plays it from 30% in: decoded from there first.
+        // The menu plays it from 30% in (or its start): decoded from there first.
         customInstKey_ = e.id;
         customCacheKey_.clear();
-        customInst_ = streamOrNull(e.inst, 0.3);
+        customInst_ = streamOrNull(e.inst, startFraction);
     }
     return customInst_;
+}
+
+Library::ListenTracks Library::listen(const SongEntry& e, double startFraction) {
+    ListenTracks t;
+    if (e.builtin && e.def) {
+        const BuiltinAudio a = builtinAudio(*e.def);
+        t.inst = a.inst;
+        t.vp = a.vp;
+        t.vo = a.vo;
+        return t;
+    }
+    t.inst = preview(e, startFraction);
+    if (!e.voices.empty()) t.vp = streamOrNull(e.voices, startFraction);
+    else {
+        t.vp = streamOrNull(e.voicesP, startFraction);
+        t.vo = streamOrNull(e.voicesO, startFraction);
+    }
+    return t;
 }
 
 PcmPtr Library::menuMusic(double* loopSec) {

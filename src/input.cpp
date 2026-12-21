@@ -95,6 +95,11 @@ void Input::beginFrame(double dt) {
             repeatAcc_[d] = 0;
         }
     }
+    // A notch of the wheel is a press of UP (away) or DOWN (towards you) where the screen asks for it.
+    if (wheelNav_ && wheel_ != 0) {
+        const int d = wheel_ > 0 ? 0 : 1;
+        nav_[d] = arrow_[d] = true;
+    }
 }
 
 void Input::clear() {

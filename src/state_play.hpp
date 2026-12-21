@@ -76,6 +76,8 @@ public:
     bool keyReserved(int key) const override {
         return key > 0 && key < int(keyLane_.size()) && keyLane_[size_t(key)] >= 0;
     }
+    // The pause menu: the mouse wheel moves its selection (issue #104); not while playing.
+    bool wheelMoves() const override { return phase_ == Phase::Paused; }
     void onResume() override;
     void enter() override;
     void update(double dt) override;

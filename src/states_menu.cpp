@@ -65,11 +65,11 @@ double lastBeatTime() {
 
 // Background jobs that must not block the UI (or the exit) while composing.
 std::atomic<int> g_jobs{0};
-struct PcmJob {
+template <class T> struct BgJob {
     struct Slot {
         std::mutex m;
         bool ready = false;
-        PcmPtr pcm;
+        T pcm;
     };
     std::shared_ptr<Slot> slot;
     template <class F> void start(F fn) {
@@ -77,7 +77,7 @@ struct PcmJob {
         auto s = slot;
         ++g_jobs;
         std::thread([s, fn] {
-            PcmPtr r = fn();
+            T r = fn();
             {
                 std::lock_guard<std::mutex> lk(s->m);
                 s->pcm = r;
@@ -92,8 +92,8 @@ struct PcmJob {
         std::lock_guard<std::mutex> lk(slot->m);
         return slot->ready;
     }
-    PcmPtr take() {
-        PcmPtr r;
+    T take() {
+        T r{};
         if (slot) {
             std::lock_guard<std::mutex> lk(slot->m);
             r = slot->pcm;
@@ -102,6 +102,7 @@ struct PcmJob {
         return r;
     }
 };
+using PcmJob = BgJob<PcmPtr>;
 
 }  // namespace
 
@@ -257,6 +258,7 @@ std::vector<MainEntry> mainItems() {
 
 class MainMenuState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     // Touchscreens: the arrows, OK and BACK, and EDITORS (issue #56): the
     // editors' menu, as 7 opens it on a keyboard (Psych's Master Editor Menu).
     TouchLayout touchLayout() const override {
@@ -438,6 +440,7 @@ private:
 
 class StoryState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
     void update(double) override {
         App& a = app();
@@ -568,6 +571,7 @@ private:
 
 class FreeplayState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void presence(discord::Activity& a) const override { a.details = "Choosing a song (Freeplay)"; }
     void enter() override {
         rebuild();
@@ -578,8 +582,12 @@ public:
     bool wantsMenuMusic() const override { return !previewPlaying_; }
     TouchLayout touchLayout() const override {
         TouchLayout t;
-        if (!modsOpen_) t.keys = {{"SEARCH", KEY_F}, {"MODIFIERS", KEY_TAB}, {"MOD PACKS", KEY_M}, {"CHART EDITOR", KEY_SEVEN}, {"RESCAN", KEY_R}};
-        if (!modsOpen_ && platform::kMobile) t.keys.insert(t.keys.begin() + 3, {"IMPORT ZIP", KEY_I});
+        if (listening_) {  // the listening's own (issue #104)
+            t.keys = {{app().mixer.paused() ? "RESUME" : "PAUSE", KEY_SPACE}, {"RESET", KEY_R}, {"STOP", KEY_ESCAPE}};
+            return t;
+        }
+        if (!modsOpen_) t.keys = {{"LISTEN", KEY_SPACE}, {"SEARCH", KEY_F}, {"MODIFIERS", KEY_TAB}, {"MOD PACKS", KEY_M}, {"CHART EDITOR", KEY_SEVEN}, {"RESCAN", KEY_R}};
+        if (!modsOpen_ && platform::kMobile) t.keys.insert(t.keys.begin() + 4, {"IMPORT ZIP", KEY_I});
         return t;
     }
     // While typing a search, the volume keys and the other letters type.
@@ -629,6 +637,7 @@ public:
             if (q != query_) setQuery(q);
             return;
         }
+        if (listening_ && updateListen(dt)) return;
         if (!modsOpen_ && (in.pressed(KEY_F) || in.pressed(KEY_SLASH))) {
             sfxPlay(Sfx::Scroll);
             if (platform::kMobile && platform::askText("Search songs", query_)) askingText_ = true;
@@ -642,6 +651,11 @@ public:
         }
         if (modsOpen_) {
             updateMods();
+            return;
+        }
+        // SPACE: the song listened to, as Psych's Freeplay (issue #104).
+        if (in.pressed(KEY_SPACE) && n > 0) {
+            startListen(list_[size_t(sel)]);
             return;
         }
         if (n > 0) {
@@ -695,20 +709,20 @@ public:
                 return;
             }
         }
-        if (in.accept() && n > 0 && autoMode()) {  // AUTOCHART: its screen, for this song
+        if (in.enter() && n > 0 && autoMode()) {  // AUTOCHART: its screen, for this song
             remember();
             sfxPlay(Sfx::Confirm);
             a.change(makeAutoChartStudio(list_[size_t(sel)]->id, diffIndex()));
             return;
         }
-        if (in.accept() && n > 0 && sniffMode()) {  // SNIFF: its screen, for this song and difficulty
+        if (in.enter() && n > 0 && sniffMode()) {  // SNIFF: its screen, for this song and difficulty
             const SongEntry* e = list_[size_t(sel)];
             remember();
             sfxPlay(Sfx::Confirm);
             a.change(makeSniffStudio(e->id, diffsOf(e).empty() ? std::string("Normal") : diffsOf(e)[size_t(diffIndex())]));
             return;
         }
-        if (in.accept() && n > 0) {
+        if (in.enter() && n > 0) {
             const SongEntry* e = list_[size_t(sel)];
             const int d = diffIndex();
             if (!kAutoChartOpen && e->autoChart && !diffsOf(e).empty() &&
@@ -734,13 +748,15 @@ public:
                 return;
             }
         }
-        // song preview
-        if (n > 0) {
+        // The song chosen plays by itself (Auto listen song; issue #104), from
+        // its middle or its start (Listen from the start).
+        if (n > 0 && a.settings.autoListen) {
             const SongEntry* e = list_[size_t(sel)];
             if (!job_.running() && previewId_ != e->id && a.now - selChangedAt_ > 0.45) {
                 pendingId_ = e->id;
                 const SongEntry copy = *e;
-                job_.start([copy] { return app().library.preview(copy); });
+                const double from = a.settings.listenFromStart ? 0.0 : 0.3;
+                job_.start([copy, from] { return app().library.preview(copy, from); });
             }
             if (job_.ready()) {
                 PcmPtr pcm = job_.take();
@@ -748,7 +764,7 @@ public:
                     a.stopMenuMusic();
                     a.mixer.setTracks(pcm, nullptr, nullptr);
                     const double len = double(pcm->frames()) / Mixer::kRate;
-                    const double start = e->builtin ? len * 0.38 : len * 0.3;
+                    const double start = a.settings.listenFromStart ? 0.0 : e->builtin ? len * 0.38 : len * 0.3;
                     a.mixer.setLoop(true, start, len);
                     a.mixer.setRate(1.0);
                     a.mixer.play(start);
@@ -804,11 +820,8 @@ public:
                           1035, 640, 18, fade(kIvory, 0.75f), Align::Center);
         }
         if (modsOpen_) drawMods();
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
-        const std::string help = typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
-                                 : query_.empty()
-                                     ? std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
-                                     : std::string(go) + "   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor";
+        const std::string help = helpLine();
+        if (listening_) drawListen(psych);
         if (psych) {
             // Psych's bottom line: a dark band with the keys in vcr.ttf.
             if (!a.touchMode) {
@@ -856,10 +869,7 @@ private:
         const double now = a.now;
         const pf::Palette p = pf::palette(pf::kFreeplayAccent);
         const int n = int(list_.size());
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
-        if (!a.touchMode)
-            pf::hint(typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
-                             : std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 editor   M mod packs   R rescan   ESC back");
+        if (!a.touchMode) pf::hint(helpLine());
         std::string bar = std::string(i18n::tr("SEARCH")) + ": " + (query_.empty() && !typing_ ? std::string("<all>") : query_) +
                           (typing_ && std::fmod(now, 1.0) < 0.5 ? "_" : "");
         Color barColor = pf::kGood;
@@ -894,6 +904,7 @@ private:
         if (!note_.empty() && a.now - noteAt_ < 4.0)
             pf::text(note_, 170, 620, 1.2f, gfx::fade(p.accent, float(std::min(1.0, 4.0 - (a.now - noteAt_)))));
         if (modsOpen_) drawMods();
+        if (listening_) drawListen(false);
     }
 
     // Psych's FreeplayState: menuDesat tinted with the song's colour, the
@@ -922,8 +933,9 @@ private:
             if (const Texture2D* t = icons_.get(*e, &frames)) drawSongIcon(*t, frames, ic, 150, alpha);
             else drawIcon(e->builtin ? charFromName(e->opponent) : CharId::Shade, gfx::rgb(e->color), ic, 110, false, now);
         }
-        // PERSONAL BEST: score (accuracy%), and the difficulty under it.
-        if (n > 0) {
+        // PERSONAL BEST: score (accuracy%), and the difficulty under it (the
+        // listening's box instead while a song is listened to, as Psych's).
+        if (n > 0 && !listening_) {
             const SongEntry* e = list_[size_t(a.freeplaySel)];
             const std::vector<std::string> diffs = diffsOf(e);
             std::string diff = diffs.empty() ? std::string("NORMAL") : diffs[size_t(diffIndex())];
@@ -948,6 +960,136 @@ private:
     }
 
 private:
+    // The keys along the bottom.
+    std::string helpLine() const {
+        const App& a = app();
+        if (typing_) return "Type the song's name   ENTER keep   BACKSPACE erase   ESC clear";
+        if (listening_) return "SPACE pause   LEFT/RIGHT go back or on   UP/DOWN speed   R reset   ENTER play   ESC stop";
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
+        return query_.empty()
+                   ? std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
+                   : std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor";
+    }
+    void startListen(const SongEntry* e) {
+        App& a = app();
+        listening_ = true;
+        listenReady_ = false;
+        listenId_ = e->id;
+        listenTitle_ = e->title;
+        listenFrom_ = a.settings.listenFromStart ? 0.0 : e->builtin ? 0.38 : 0.3;
+        // The song chosen already playing: on from where it is, its voices added.
+        listenAt_ = previewPlaying_ && previewId_ == e->id && a.mixer.playing() ? a.mixer.time(a.now) : -1;
+        const SongEntry copy = *e;
+        const double from = listenFrom_;
+        listenJob_.start([copy, from] { return app().library.listen(copy, from); });
+        sfxPlay(Sfx::Confirm);
+    }
+    void stopListen() {
+        App& a = app();
+        listening_ = listenReady_ = false;
+        listenJob_.take();  // still loading: dropped when it is done
+        a.mixer.stop();
+        a.mixer.setRate(1.0);
+        previewId_.clear();
+        // Auto listen song: the song chosen plays again by itself; off, the menu's music.
+        previewPlaying_ = a.settings.autoListen;
+        selChangedAt_ = a.now - 1.0;
+    }
+    // Psych's music player: SPACE pause, LEFT/RIGHT a second back or on (held:
+    // 40 seconds a second), UP/DOWN its speed by 0.05 (0.25x to 3x, the pitch
+    // with it), R from the start at 1x, ESC stop. ENTER plays the song (false:
+    // the rest of update() sees it).
+    bool updateListen(double dt) {
+        App& a = app();
+        Input& in = a.input;
+        if (in.back()) {
+            stopListen();
+            sfxPlay(Sfx::Cancel);
+            return true;
+        }
+        if (in.enter()) {
+            stopListen();
+            return false;
+        }
+        if (!listenReady_) {
+            if (!listenJob_.ready()) return true;
+            const Library::ListenTracks t = listenJob_.take();
+            if (!t.inst) {
+                stopListen();
+                note("This song's audio could not be read");
+                return true;
+            }
+            a.stopMenuMusic();
+            a.mixer.setTracks(t.inst, t.vp, t.vo);
+            listenLen_ = double(t.inst->frames()) / Mixer::kRate;
+            a.mixer.setLoop(true, 0, listenLen_);
+            a.mixer.setRate(listenRate());
+            a.mixer.play(listenAt_ >= 0 && listenAt_ < listenLen_ ? listenAt_ : listenLen_ * listenFrom_);
+            previewPlaying_ = true;
+            previewId_ = listenId_;
+            listenReady_ = true;
+            return true;
+        }
+        if (in.pressed(KEY_SPACE)) {
+            if (a.mixer.paused()) a.mixer.resume();
+            else a.mixer.pause();
+        }
+        double by = 0;
+        if (in.left() && in.heldFor(2) < 0.5) by -= 1.0;
+        if (in.right() && in.heldFor(3) < 0.5) by += 1.0;
+        if (in.heldFor(2) >= 0.5) by -= 40.0 * dt;
+        if (in.heldFor(3) >= 0.5) by += 40.0 * dt;
+        if (by != 0) a.mixer.seek(std::clamp(a.mixer.time(a.now) + by, 0.0, std::max(0.0, listenLen_ - 0.05)));
+        const int r = in.up() ? 1 : in.down() ? -1 : 0;
+        if (r) {
+            listenRate() = std::clamp(std::round((listenRate() + 0.05 * r) * 100.0) / 100.0, 0.25, 3.0);
+            a.mixer.setRate(listenRate());
+        }
+        if (in.pressed(KEY_R)) {
+            listenRate() = 1.0;
+            a.mixer.setRate(1.0);
+            a.mixer.seek(0);
+        }
+        return true;
+    }
+    static std::string clock(double sec) {
+        const int s = int(std::max(0.0, sec));
+        return TextFormat("%d:%02d", s / 60, s % 60);
+    }
+    // The listening's box: PLAYING (or PAUSED) and the song, how far it is,
+    // the time, and the speed with its arrows - Psych's at the top right.
+    void drawListen(bool psych) {
+        App& a = app();
+        const bool paused = a.mixer.paused();
+        const double t = listenReady_ ? std::fmod(std::max(0.0, a.mixer.time(a.now)), std::max(1e-6, listenLen_)) : 0.0;
+        i18n::Untranslated own;  // translated here, the song's name as it is
+        const std::string state(i18n::tr(!listenReady_ ? "LOADING: " : paused ? "PAUSED: " : "PLAYING: "));
+        const std::string song = state + listenTitle_;
+        const std::string time = "< " + clock(t) + " / " + clock(listenLen_) + " >";
+        const std::string rate = TextFormat("%.2fx", listenRate());
+        const float f = listenLen_ > 0 ? float(t / listenLen_) : 0.0f;
+        if (psych) {
+            const float sw = std::max(pm::vcrWidth(song, 32), pm::vcrWidth(time, 32)), bx = gfx::W - sw - 18;
+            DrawRectangleRec({bx, 0, gfx::W - bx, 100}, fade(BLACK, 0.6f));
+            pm::vcr(song, gfx::W - 6, 5, 32, WHITE, 1, 0);
+            const float bw = pm::vcrWidth(song, 32), barX = gfx::W - 6 - bw;
+            DrawRectangleRec({barX, 47, bw, 5}, WHITE);
+            DrawRectangleRec({barX, 47, bw * f, 5}, BLACK);
+            pm::vcr(time, bx + (gfx::W - bx) * 0.5f, 62, 32, WHITE, 0, 0);
+            const float rw = pm::vcrWidth(rate, 32) + 30, rx = bx - rw;
+            DrawRectangleRec({rx, 0, rw, 100}, fade(BLACK, 0.6f));
+            pm::vcr("^", rx + rw * 0.5f, 2, 32, WHITE, 0, 0);
+            pm::vcr(rate, rx + rw * 0.5f, 34, 32, WHITE, 0, 0);
+            pm::vcr("v", rx + rw * 0.5f, 64, 32, WHITE, 0, 0);
+            return;
+        }
+        // PulseForge's: the band along the bottom says it, how far it is along its top edge.
+        const pf::Palette p = pf::palette(pf::kFreeplayAccent);
+        const std::string line = song + "  //  " + time + "  //  " + rate;
+        pf::statusBar(pf::fit(line, 1.45f, gfx::W - 84), paused || !listenReady_ ? p.muted : pf::kGood, pf::kFreeplayAccent);
+        DrawRectangleRec({0, 672, gfx::W, 3}, fade(p.muted, 0.35f));
+        DrawRectangleRec({0, 672, gfx::W * f, 3}, p.accent);
+    }
     void rebuild() {
         App& a = app();
         const std::string keep = !list_.empty() ? list_[size_t(clampv(a.freeplaySel, 0, int(list_.size()) - 1))]->id : std::string();
@@ -1121,9 +1263,8 @@ private:
             }
             return;
         }
-        const int wheel = in.wheel() > 0 ? -1 : in.wheel() < 0 ? 1 : 0;
-        if (in.up() || wheel < 0) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }
-        if (in.down() || wheel > 0) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
+        if (in.up()) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }  // the wheel too (wheelMoves)
+        if (in.down()) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
         const int dir = in.left() ? -1 : (in.right() ? 1 : 0);
         if (in.accept() && numberRow(modSel_) && !(modSel_ == kModScrollValue && m.scrollType == 0)) {
             // A value typed in: past the arrows' most, as JS Engine and H-Slice let it be.
@@ -1261,6 +1402,16 @@ private:
     PcmJob job_;
     std::string pendingId_, previewId_;
     bool previewPlaying_ = false;
+    // Listening (SPACE, issue #104), as Psych's Freeplay music player: the
+    // song with its voices, paused, gone back or on, faster or slower.
+    BgJob<Library::ListenTracks> listenJob_;
+    bool listening_ = false, listenReady_ = false;
+    std::string listenId_, listenTitle_;
+    double listenFrom_ = 0.3, listenAt_ = -1, listenLen_ = 0;
+    static double& listenRate() {  // kept while the game runs
+        static double r = 1.0;
+        return r;
+    }
     bool modsOpen_ = false;
     int modSel_ = 0, modTop_ = 0;
     bool modTyping_ = false;  // a modifier's value being typed
@@ -1286,6 +1437,7 @@ struct PsychCredit {
 
 class CreditsState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void enter() override {
         t0_ = app().now;
         sel_ = 1;

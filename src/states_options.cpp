@@ -13,6 +13,7 @@
 #include "editor_ui.hpp"
 #include "characters.hpp"
 #include "common.hpp"
+#include "display_version.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
@@ -81,6 +82,7 @@ std::vector<std::string> wrapWidth(FontId f, const std::string& s0, float size, 
 
 class OptionsState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void enter() override {
         Settings& s = app().settings;
         auto pct = [](float v) { return std::string(TextFormat("%d%%", int(std::lround(v * 100)))); };
@@ -176,9 +178,13 @@ public:
             {Row::Bool, "Low latency", "With VSync: no frames waiting in the driver, and each one drawn just before the screen "
              "shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.",
              &s.lowLatency},
-            {Row::Choice, "Frame limit", "Higher limits make notes smoother. Input is polled at ~1000 Hz regardless.",
-             nullptr, nullptr, 0, 0, 0, &s.fpsCap, {60, 120, 144, 165, 240, 360, 500, 0}},
+            {Row::Choice, "Frame limit", "Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. 1 to 1000 "
+             "FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.",
+             nullptr, nullptr, 0, 0, 0, &s.fpsCap, fpsChoices(true)},
             {Row::Bool, "Show FPS", "The frame rate at the top left.", &s.showFps},
+            {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
+             "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
+             "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
             {Row::Bool, "FPS: memory", "Under the frame rate: the memory the game uses, and the most it has used.", &s.fpsMemory},
             {Row::Bool, "FPS: frame times", "How long updating and drawing take, the slowest frame of the last second, and a graph.",
              &s.fpsFrameTimes},
@@ -430,7 +436,8 @@ public:
              "or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand.", nullptr, nullptr, 0, 0, 0,
              &s.renderSize, {0, 1, 2, 3},
              {"1280x720", "1920x1080", "2560x1440", "3840x2160"}},
-            {Row::Choice, "Video frame rate", "", nullptr, nullptr, 0, 0, 0, &s.renderFps, {30, 60, 120, 240}},
+            {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
+             "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
              "else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.", nullptr, nullptr, 0, 0, 0,
              &s.renderEncoder, {7, 0, 1, 2, 3, 4, 5, 6},
@@ -451,6 +458,11 @@ public:
              "Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a "
              "limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone).",
              nullptr, nullptr, 0, 0, 0, &s.hitsoundMode, {0, 1, 2}, {"Limiter", "Unlimited", "One at a time"}},
+            {Row::Bool, "Auto listen song", "Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE "
+             "(LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its "
+             "speed, R from the start at 1x, ESC stop.", &s.autoListen},
+            {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
+             "and the one listened to (SPACE).", &s.listenFromStart},
             {Row::Header, "DEBUG", ""},
             {Row::Choice, "Lua errors", "Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode.",
              nullptr, nullptr, 0, 0, 0, &s.luaErrors, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
@@ -458,6 +470,11 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.luaWarnings, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
             {Row::Bool, "Lua note callbacks", "Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam "
              "charts: plain notes are not passed on, but notes with a note type always are.", &s.luaNoteCallbacks},
+            {Row::Header, "SETTINGS FILE", ""},
+            {Row::Action, "Export settings", "Writes every setting to settings.json in the saves folder (JSON), to keep them or "
+             "to take them to another device."},
+            {Row::Action, "Import settings", "Reads the settings back from settings.json in the saves folder, as Export settings "
+             "wrote it (here or on another device)."},
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
@@ -505,6 +522,12 @@ public:
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
             }
+            if (r.label == "Export settings" || r.label == "Import settings") {
+                r.value = [] { return std::string("saves/settings.json"); };
+                r.action = r.label[0] == 'E' ? std::function<void()>([] { exportSettings(); }) : std::function<void()>([this] {
+                    if (importSettings()) reload_ = true;  // the rows again, after this frame
+                });
+            }
             if (r.label == "Reset controls")
                 r.action = [&s] {
                     const Settings d;
@@ -551,11 +574,19 @@ public:
         gOptionsSubScreen = false;
         rowAnim_ = float(sel_);
         changedAt_.assign(rows_.size(), -10.0);
+        all_ = rows_;  // the search (issue #104) shows some of them
+        search_.clear();
+        searching_ = askingSearch_ = false;
     }
 
     void update(double dt) override {
         App& a = app();
         Input& in = a.input;
+        if (reload_) {  // settings imported: every row as it is now
+            reload_ = false;
+            gLastOptionsRow = "Import settings";
+            enter();
+        }
         anim_ = approach(anim_, float(sel_), 12.0f, float(dt));
         // A folder dropped on the window, or the Android picker finishing.
         if (IsFileDropped()) {
@@ -604,6 +635,72 @@ public:
                 a.settings.ytWatermarkText = textBuf_;
                 a.saveSettings();
                 sfxPlay(Sfx::Confirm);
+            }
+            return;
+        }
+        // The search (issue #104, as JS Engine's options): typed here, or in
+        // the system's text box on phones and tablets; the list shows the
+        // options whose names have it as it is typed.
+        if (askingSearch_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingSearch_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setSearch(text);
+            }
+            return;
+        }
+        if (searching_) {
+            std::string q = search_;
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127 && q.size() < 40) q += edui::utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(q);
+            if (in.pressed(KEY_ESCAPE)) {
+                searching_ = false;
+                setSearch("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
+            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                searching_ = false;
+                sfxPlay(Sfx::Confirm);
+            }
+            if (q != search_) setSearch(q);
+            if (searching_) {
+                if (in.pressed(KEY_UP)) move(-1);  // the arrows still choose among the ones found
+                if (in.pressed(KEY_DOWN)) move(1);
+                return;
+            }
+        }
+        if (!waiting_ && !typingText_ && !typingNumber_ && (in.pressed(KEY_F) || (in.mousePressed(MOUSE_BUTTON_LEFT) &&
+                                                                                 CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox())))) {
+            sfxPlay(Sfx::Scroll);
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), search_)) askingSearch_ = true;
+            else searching_ = true;
+            return;
+        }
+        // A frame rate typed (issue #104): 1 to 1000, empty or 0 for Unlimited where the row has it.
+        if (askingNumber_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingNumber_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setTypedFps(r, text);
+            }
+            return;
+        }
+        if (typingNumber_) {
+            for (char32_t c : in.typed())
+                if (c >= '0' && c <= '9' && textBuf_.size() < 7) textBuf_ += char(c);
+            if (in.pressed(KEY_BACKSPACE) && !textBuf_.empty()) textBuf_.pop_back();
+            if (in.pressed(KEY_ESCAPE)) {
+                typingNumber_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                typingNumber_ = false;
+                setTypedFps(r, textBuf_);
             }
             return;
         }
@@ -675,11 +772,20 @@ public:
                 }
                 break;
             case Row::Choice:
+                if (fpsRow(r) && in.accept()) {  // typed (issue #104)
+                    textBuf_.clear();
+                    if (platform::kMobile && platform::askText(r.label, textBuf_)) askingNumber_ = true;
+                    else typingNumber_ = true;
+                    sfxPlay(Sfx::Scroll);
+                    break;
+                }
                 if (dir) {
                     size_t idx = 0;
                     for (size_t k = 0; k < r.choices.size(); ++k)
                         if (r.choices[k] == *r.i) idx = k;
-                    idx = (idx + r.choices.size() + size_t(dir)) % r.choices.size();
+                    // Long lists (1 to 1000 FPS) go 10 at a time with SHIFT.
+                    const size_t n = r.choices.size(), by = shift && n > 30 ? 10 : 1;
+                    idx = (idx + n * by + size_t(dir) * by) % n;  // dir -1: back `by` (mod n)
                     *r.i = r.choices[idx];
                     if (r.i == &a.settings.notePreset) a.applyNotePalette();  // Quant-Based's own colours on or off
                     changed = true;
@@ -709,9 +815,15 @@ public:
                                                                                                         : splashSkins_[size_t(splashSkinIdx_)];
             if (showcaseFontIdx_ >= 0 && size_t(showcaseFontIdx_) < showcaseFonts_.size())
                 a.settings.showcaseFont = showcaseFonts_[size_t(showcaseFontIdx_)];
+            if (fpsFontIdx_ >= 0 && size_t(fpsFontIdx_) < fpsFonts_.size()) a.settings.fpsFont = fpsFonts_[size_t(fpsFontIdx_)];
             a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
+        }
+        if (in.back() && !in.pressed(KEY_BACKSPACE) && !search_.empty()) {  // the search goes first
+            setSearch("");
+            sfxPlay(Sfx::Cancel);
+            return;
         }
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             if (pm::on() && cat_ >= 0) {  // Psych: back to the categories
@@ -781,7 +893,7 @@ private:
         pf::background(now);
         pf::surface(pf::Surface::Options, now);
         pf::title("OPTIONS");
-        if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back");
+        if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   F search   ESC save and back");
         pf::volume();
         const Row& cur = rows_[size_t(sel_)];
         const std::vector<std::string> help = pf::wrap(cur.help, 1.15f, gfx::W - 84);
@@ -805,6 +917,7 @@ private:
         DrawRectangleRec({0, 672 - helpH, gfx::W, 48 + helpH}, p.header);
         i18n::Untranslated already;
         for (size_t k = 0; k < help.size(); ++k) pf::text(help[k], 42, 689 - helpH + 14.0f * float(k), 1.15f, pf::kGood);
+        drawSearch();
         gfx::endCanvas();
     }
 
@@ -813,6 +926,7 @@ private:
         switch (r.kind) {
             case Row::Number: return r.fmt(*r.f);
             case Row::Choice:
+                if (typingNumber_ && &rows_[size_t(sel_)] == &r) return textBuf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " ");
                 if (!r.names.empty()) {
                     for (size_t k = 0; k < r.choices.size() && k < r.names.size(); ++k)
                         if (r.choices[k] == *r.i) return r.names[k];
@@ -851,6 +965,7 @@ private:
                     pm::bold("<", x + w + 15, y, 68);
                 }
             }
+            drawSearch();
             gfx::endCanvas();
             return;
         }
@@ -903,6 +1018,7 @@ private:
             DrawRectangleRec({(gfx::W - tw) * 0.5f - 10, ty - 10, tw + 20, th + 25}, fade(BLACK, 0.6f));
             for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         }
+        drawSearch();
         gfx::endCanvas();
     }
 
@@ -949,6 +1065,137 @@ private:
     }
     bool pickingFolder_ = false;
 
+    // The search (issue #104): every option, and the words typed.
+    std::vector<Row> all_;
+    std::string search_;
+    bool searching_ = false, askingSearch_ = false;
+    bool reload_ = false;  // settings imported: the rows built again
+    // Export settings and Import settings (issue #104): saves/settings.json.
+    static std::string settingsJson() { return app().userDir + "saves/settings.json"; }
+    static void exportSettings() {
+        gOptionsSubScreen = false;  // no screen opened
+        App& a = app();
+        a.saveSettings();
+        std::error_code ec;
+        const std::string dir = a.userDir + "saves";
+        std::filesystem::create_directories(std::filesystem::path(std::u8string(dir.begin(), dir.end())), ec);
+        const std::string path = settingsJson();
+        if (a.settings.exportJson(path, GH_DISPLAY_VERSION))
+            a.notify(TextFormat(i18n::trf("Settings exported to %s"), platform::displayPath(path).c_str()));
+        else
+            a.notify(TextFormat(i18n::trf("Could not write %s"), platform::displayPath(path).c_str()));
+    }
+    static bool importSettings() {
+        gOptionsSubScreen = false;
+        App& a = app();
+        const std::string path = settingsJson();
+        Settings next = a.settings;
+        std::string err;
+        if (!next.importJson(path, &err)) {
+            a.notify(TextFormat(i18n::trf("Could not import %s: %s"), platform::displayPath(path).c_str(),
+                                i18n::trText(err).c_str()));
+            return false;
+        }
+        const bool full = a.settings.fullscreen;
+        a.settings = next;
+        if (!platform::kMobile && a.settings.fullscreen != full) {  // as F11 would
+            a.settings.fullscreen = full;
+            a.toggleFullscreen();
+        }
+        platform::setVsync(a.settings.vsync);
+        psychUi().setSmooth(a.settings.antialiasing);
+        a.applyPsychUi();
+        a.applyNotePalette();
+        a.applyLanguage();
+        a.applyVolumes();
+        a.chooseMenuMusic();
+        a.saveSettings();
+        a.notify(TextFormat(i18n::trf("Settings imported from %s"), platform::displayPath(path).c_str()));
+        return true;
+    }
+    double noMatchAt_ = -10;  // when a search last found nothing ("No options found")
+    static std::string lowered(std::string s) {
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+    static bool rowMatches(const Row& r, const std::string& q) {
+        std::string label = r.label;
+        while (!label.empty() && label.front() == ' ') label.erase(label.begin());
+        return lowered(label).find(q) != std::string::npos || lowered(std::string(i18n::tr(r.label))).find(q) != std::string::npos;
+    }
+    // The list for these words: the options whose names (English or in the
+    // language) have them, under one SEARCH RESULTS heading; all of them when
+    // there are none. Words that find nothing keep the list as it was, saying so.
+    void setSearch(const std::string& text) {
+        std::string q = text;
+        while (!q.empty() && q.back() == ' ') q.pop_back();
+        while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+        const std::string chosen = rows_.empty() ? std::string() : rows_[size_t(sel_)].label;
+        if (q.empty()) {
+            search_.clear();
+            rows_ = all_;
+            sel_ = 1;
+            for (int i = 0; i < int(rows_.size()); ++i)
+                if (rows_[size_t(i)].kind != Row::Header && rows_[size_t(i)].label == chosen) sel_ = i;
+            if (pm::on()) {  // Psych: the category of the option chosen
+                cat_ = -1;
+                for (int h : headers())
+                    if (h < sel_) cat_ = h;
+            }
+        } else {
+            const std::string lq = lowered(q);
+            std::vector<Row> found{{Row::Header, "SEARCH RESULTS", ""}};
+            for (const Row& r : all_)
+                if (r.kind != Row::Header && rowMatches(r, lq)) found.push_back(r);
+            search_ = text;
+            if (found.size() == 1) {
+                noMatchAt_ = app().now;
+                return;
+            }
+            rows_ = std::move(found);
+            sel_ = 1;
+            for (int i = 1; i < int(rows_.size()); ++i)
+                if (rows_[size_t(i)].label == chosen) sel_ = i;
+            if (pm::on()) cat_ = 0;
+        }
+        catSel_ = 0;
+        rowAnim_ = anim_ = float(sel_);
+        changedAt_.assign(rows_.size(), -10.0);
+    }
+    Rectangle searchBox() const { return pm::on() ? Rectangle{780, 8, 490, 40} : Rectangle{800, 63, 330, 26}; }
+    // The search box: the words typed (a cursor while typing), or how to search.
+    void drawSearch() const {
+        const App& a = app();
+        const Rectangle b = searchBox();
+        const bool none = a.now - noMatchAt_ < 3.0;
+        std::string t;
+        {
+            const std::string label(i18n::tr("Search"));
+            i18n::Untranslated typed;
+            t = label + ": " + search_ + (searching_ && std::fmod(a.now, 1.0) < 0.5 ? "_" : "");
+            if (!searching_ && search_.empty()) t = label + " (F)";
+        }
+        i18n::Untranslated already;
+        if (pm::on()) {
+            DrawRectangleRec(b, Color{255, 255, 255, 230});
+            DrawRectangleLinesEx(b, 2, searching_ ? Color{0, 120, 255, 255} : BLACK);
+            pm::vcr(t, b.x + 10, b.y + 6, 24, BLACK, -1, 0);
+        } else {
+            const pf::Palette p = pf::palette();
+            DrawRectangleRec(b, p.header);
+            DrawRectangleLinesEx(b, 1, searching_ ? p.accent : fade(p.accent, 0.5f));
+            pf::text(pf::fit(t, 1.15f, b.width - 16), b.x + 8, b.y + 9, 1.15f, searching_ ? p.title : p.text);
+        }
+        if (none) {  // as JS Engine's: in the middle for 3 seconds
+            const std::string msg(i18n::tr("No options found matching your query"));
+            if (pm::on()) pm::vcr(msg, gfx::W * 0.5f, gfx::H * 0.5f - 8, 16 * 1.5f, WHITE, 0, 2.0f);
+            else {
+                const float w = pf::width(msg, 1.6f);
+                DrawRectangleRec({(gfx::W - w) * 0.5f - 16, gfx::H * 0.5f - 22, w + 32, 40}, fade(BLACK, 0.8f));
+                pf::text(msg, gfx::W * 0.5f, gfx::H * 0.5f - 6, 1.6f, pf::palette().accent, gfx::Align::Center);
+            }
+        }
+    }
     void move(int d) {
         const int n = int(rows_.size());
         do { sel_ = (sel_ + d + n) % n; } while (rows_[size_t(sel_)].kind == Row::Header);
@@ -988,6 +1235,9 @@ private:
     // path under the game's folder when it is there).
     std::vector<std::string> showcaseFonts_, showcaseFontNames_;
     int showcaseFontIdx_ = 0;
+    // Options > FPS font (issue #104): the same fonts, the game's own first.
+    std::vector<std::string> fpsFonts_, fpsFontNames_;
+    int fpsFontIdx_ = 0;
     void findShowcaseFonts() {
         namespace fs = std::filesystem;
         App& a = app();
@@ -1024,16 +1274,31 @@ private:
                 showcaseFontNames_.push_back(u8(f.filename()) + " (" + where + ")");
             }
         }
-        const std::string& cur = a.settings.showcaseFont;
-        showcaseFontIdx_ = -1;
-        for (size_t k = 0; k < showcaseFonts_.size(); ++k)
-            if (showcaseFonts_[k] == cur) showcaseFontIdx_ = int(k);
-        if (showcaseFontIdx_ < 0) {  // chosen before, not found now: kept
-            showcaseFonts_.push_back(cur);
-            showcaseFontNames_.push_back(cur);
-            showcaseFontIdx_ = int(showcaseFonts_.size() - 1);
-        }
+        // The FPS counter's: the game's letters first ("" there), the pixel ones as "pixel".
+        fpsFonts_ = {"", "vcr", "title", "pixel"};
+        fpsFontNames_ = {"Rajdhani (the game's)", psychUi().font() ? "VCR (Psych's)" : "VCR (Psych's: no Psych copy yet)",
+                         "Luckiest Guy (the game's)", "Pixel (HaxePixel's)"};
+        fpsFonts_.insert(fpsFonts_.end(), showcaseFonts_.begin() + 4, showcaseFonts_.end());
+        fpsFontNames_.insert(fpsFontNames_.end(), showcaseFontNames_.begin() + 4, showcaseFontNames_.end());
+        auto pick = [](std::vector<std::string>& paths, std::vector<std::string>& names, const std::string& cur) {
+            for (size_t k = 0; k < paths.size(); ++k)
+                if (paths[k] == cur) return int(k);
+            paths.push_back(cur);  // chosen before, not found now: kept
+            names.push_back(cur);
+            return int(paths.size() - 1);
+        };
+        showcaseFontIdx_ = pick(showcaseFonts_, showcaseFontNames_, a.settings.showcaseFont);
+        fpsFontIdx_ = pick(fpsFonts_, fpsFontNames_, a.settings.fpsFont);
     }
+    // Frames per second, 1 to 1000 (issue #104), then Unlimited (0) for the frame limit.
+    static std::vector<int> fpsChoices(bool unlimited) {
+        std::vector<int> v(1000);
+        for (int k = 0; k < 1000; ++k) v[size_t(k)] = k + 1;
+        if (unlimited) v.push_back(0);
+        return v;
+    }
+    // A row of frames per second, typed with ENTER.
+    static bool fpsRow(const Row& r) { return r.kind == Row::Choice && r.names.empty() && r.choices.size() >= 1000; }
     static std::vector<int> indexChoices(size_t n) {
         std::vector<int> v(n);
         for (size_t k = 0; k < n; ++k) v[k] = int(k);
@@ -1057,11 +1322,24 @@ private:
     float anim_ = 1;
     bool waiting_ = false;
     bool typingText_ = false, askingText_ = false;  // the YT watermark's text being typed
+    bool typingNumber_ = false, askingNumber_ = false;  // a frame rate being typed (textBuf_)
+    // The frame rate typed into an FPS row: 1 to 1000 (Unlimited for nothing
+    // or 0 where the row has it).
+    void setTypedFps(Row& r, const std::string& text) {
+        App& a = app();
+        long long v = 0;
+        for (char c : text)
+            if (c >= '0' && c <= '9') v = std::min(v * 10 + (c - '0'), 1000000LL);
+        const bool unlimited = std::find(r.choices.begin(), r.choices.end(), 0) != r.choices.end();
+        *r.i = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, 1LL, 1000LL));
+        sfxPlay(Sfx::Confirm);
+        a.saveSettings();
+    }
     std::string textBuf_;
 
 public:
     // Rebinding: the next key is the binding; typing: the keys are letters.
-    bool keyReserved(int) const override { return waiting_ || typingText_; }
+    bool keyReserved(int) const override { return waiting_ || typingText_ || typingNumber_ || searching_; }
 };
 
 // ----------------------------------------------------------- Key bindings --
@@ -1072,6 +1350,7 @@ public:
 
 class KeyBindState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.keys = {{"FEWER KEYS", KEY_PAGE_DOWN}, {"MORE KEYS", KEY_PAGE_UP}, {"RESET LANE", KEY_DELETE}, {"RESET ALL", KEY_R}};

@@ -10,9 +10,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 #include "common.hpp"
+#include "json.hpp"
 #include "raylib.h"
 
 namespace gh {
@@ -58,6 +60,10 @@ struct ExtraSaver {
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
+    return loadFrom(f);
+}
+
+bool Settings::loadFrom(std::istream& f) {
     colorPresets.clear();  // the file's own list
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
@@ -279,6 +285,11 @@ static std::string noteColorText(const Settings& s) {
 bool Settings::save(const std::string& path) const {
     std::ofstream f(path);
     if (!f) return false;
+    writeTo(f);
+    return bool(f);
+}
+
+void Settings::writeTo(std::ostream& f) const {
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) f << "key" << i << j << "=" << keys4[i][j] << "\n";
     for (const auto& [count, codes] : laneBinds) {
@@ -322,7 +333,142 @@ bool Settings::save(const std::string& path) const {
       << "\n";
     const_cast<Settings*>(this)->forEachExtra(ExtraSaver{f});
     for (const notecolor::SavedPreset& p : colorPresets) f << "colorPreset=" << notecolor::presetText(p) << "\n";
+}
+
+// ------------------------------------------------- export and import (JSON) --
+// Issue #104: Options > Export settings writes saves/settings.json - each
+// line of settings.cfg as "name": value (numbers as numbers, the rest as
+// text, the saved colour presets as a list) - and Import settings reads one
+// back over the settings as they are (names it does not have stay).
+
+namespace {
+std::vector<std::pair<std::string, std::string>> settingLines(const Settings& s) {
+    std::ostringstream o;
+    s.writeTo(o);
+    std::istringstream in(o.str());
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) out.push_back({line.substr(0, eq), line.substr(eq + 1)});
+    }
+    return out;
+}
+// A number as JSON writes one: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+bool jsonNumber(const std::string& v) {
+    size_t i = 0;
+    const size_t n = v.size();
+    auto digits = [&] {
+        const size_t from = i;
+        while (i < n && v[i] >= '0' && v[i] <= '9') ++i;
+        return i > from;
+    };
+    if (i < n && v[i] == '-') ++i;
+    if (i < n && v[i] == '0') ++i;
+    else if (!digits()) return false;
+    if (i < n && v[i] == '.') {
+        ++i;
+        if (!digits()) return false;
+    }
+    if (i < n && (v[i] == 'e' || v[i] == 'E')) {
+        ++i;
+        if (i < n && (v[i] == '+' || v[i] == '-')) ++i;
+        if (!digits()) return false;
+    }
+    return i == n && n > 0;
+}
+}  // namespace
+
+bool Settings::exportJson(const std::string& path, const std::string& version) const {
+    const auto lines = settingLines(*this);
+    std::string out = "{\n\t\"game\": \"Pulseforge Rewrite\",\n\t\"version\": ";
+    json::Document::dumpString(version, out);
+    out += ",\n\t\"settings\": {";
+    bool first = true;
+    std::vector<std::string> presets;
+    for (const auto& [k, v] : lines) {
+        if (k == "colorPreset") {
+            presets.push_back(v);
+            continue;
+        }
+        out += first ? "\n\t\t" : ",\n\t\t";
+        first = false;
+        json::Document::dumpString(k, out);
+        out += ": ";
+        if (jsonNumber(v)) out += v;
+        else json::Document::dumpString(v, out);
+    }
+    if (!presets.empty()) {
+        out += first ? "\n\t\t\"colorPreset\": [" : ",\n\t\t\"colorPreset\": [";
+        for (size_t i = 0; i < presets.size(); ++i) {
+            out += i ? ",\n\t\t\t" : "\n\t\t\t";
+            json::Document::dumpString(presets[i], out);
+        }
+        out += "\n\t\t]";
+    }
+    out += "\n\t}\n}\n";
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f << out;
     return bool(f);
+}
+
+bool Settings::importJson(const std::string& path, std::string* err) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        if (err) *err = "no such file";
+        return false;
+    }
+    std::ostringstream text;
+    text << f.rdbuf();
+    json::Document doc;
+    std::string perr;
+    if (!doc.parse(text.str(), &perr)) {
+        if (err) *err = "not JSON: " + perr;
+        return false;
+    }
+    const json::Value* set = &doc.root();
+    if (set->type == json::Type::Object)
+        if (const json::Value* inner = doc.get(*set, "settings"); inner && inner->type == json::Type::Object) set = inner;
+    if (set->type != json::Type::Object) {
+        if (err) *err = "no settings in it";
+        return false;
+    }
+    // The file's values as settings.cfg lines, after the settings as they are
+    // (a later line wins); the file's colour presets replace the ones kept.
+    std::vector<std::pair<std::string, std::string>> given;
+    auto scalar = [&](const json::Value& v, std::string& out) {
+        switch (v.type) {
+            case json::Type::Bool: out = v.b ? "1" : "0"; return true;
+            case json::Type::Number: out.clear(); json::Document::dumpNumber(v.num, out); return true;
+            case json::Type::String: out = std::string(doc.str(v)); return out.find('\n') == std::string::npos;
+            default: return false;
+        }
+    };
+    for (size_t i = 0; i < doc.size(*set); ++i) {
+        const std::string k(doc.keyAt(*set, i));
+        if (k.empty() || k.find('=') != std::string::npos || k.find('\n') != std::string::npos) continue;
+        const json::Value& v = doc.valAt(*set, i);
+        std::string s;
+        if (v.type == json::Type::Array) {
+            for (size_t j = 0; j < doc.size(v); ++j)
+                if (scalar(doc.at(v, j), s)) given.push_back({k, s});
+        } else if (scalar(v, s)) {
+            given.push_back({k, s});
+        }
+    }
+    if (given.empty()) {
+        if (err) *err = "no settings in it";
+        return false;
+    }
+    std::set<std::string> named;
+    for (const auto& kv : given) named.insert(kv.first);
+    std::string merged;
+    for (const auto& [k, v] : settingLines(*this))
+        if (!named.count(k)) merged += k + "=" + v + "\n";
+    for (const auto& [k, v] : given) merged += k + "=" + v + "\n";
+    std::istringstream in(merged);
+    return loadFrom(in);
 }
 
 std::vector<std::vector<int>> Settings::laneKeys(int keys) const {
