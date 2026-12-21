@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -512,7 +513,19 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(b.editorPreview == 2 && b.editorPreviewDown);
     ACHECK(b.editorPreviewBox[0] == 312 && b.editorPreviewBox[1] == 190 && b.editorPreviewBox[2] == 555 && b.editorPreviewBox[3] == 456);
     const Settings fresh;
-    ACHECK(fresh.editorPreview == 1 && !fresh.editorPreviewDown);  // the notes, as before
+    ACHECK(fresh.editorPreview == 2 && !fresh.editorPreviewDown);  // the song as the game shows it (issue #114)
+    {
+        // Settings saved before 2.9.0 with the notes-only preview (the old
+        // default) get the full one, once; chosen again, it stays.
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "editorPreview=1\neditorGrid=4\n";
+    }
+    Settings m;
+    ACHECK(m.load(path) && m.editorPreview == 2);
+    m.editorPreview = 1;
+    ACHECK(m.save(path));
+    Settings kept;
+    ACHECK(kept.load(path) && kept.editorPreview == 1);
     // Issues #54 and #57: the strum light up style (BPM-Based by default, as
     // asked) and Rainbow's shift speed (JS Engine's 5 s by default), kept.
     ACHECK(fresh.strumLitStyle == 0 && fresh.rainbowTime == 5.0f);

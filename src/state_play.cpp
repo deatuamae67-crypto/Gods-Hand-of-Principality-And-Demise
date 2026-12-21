@@ -696,8 +696,9 @@ void PlayState::setup() {
     cfg_.stepMsAt = [this](double ms) { return chart_.stepMs(ms); };
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
-    // (a replay keeps its own presses); not in the chart editor's preview.
-    showcase_ = req_.preview ? 0 : a.settings.showcase;
+    // (a replay keeps its own presses); the chart editor's preview shows it
+    // too, as the song will look (issue #114).
+    showcase_ = a.settings.showcase;
     greenScreen_ = showcase_ != kShowcaseOff && a.settings.showcaseGreen;
     bgHidden_ = greenScreen_ || !a.settings.charsAndBg;
     if (showcase_ != kShowcaseOff) cfg_.botplay = true;
@@ -4049,21 +4050,37 @@ void PlayState::drawHud() {
     }
     // H-Slice+JS's notes per second (issue #109): the opponent's, yours and
     // both sides' against their most, over the rendered notes (under them in
-    // downscroll, past the score line) - lines in a block centred on the
-    // screen, each to its right edge, as H-Slice's counter; each side's in
-    // its colour with Colored.
+    // downscroll, past the score line); each side's in its colour with
+    // Colored. Aligned as H-Slice's fillNumber pads them (issue #164): every
+    // count as wide as the widest, so the slashes stand in one column in the
+    // middle of the screen, the counts right-aligned on either side.
     if (hslice) {
-        const Pieces lines[3] = {{{fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), hsOpp}},
-                                 {{fmtThousands(nps_) + "/" + fmtThousands(maxNps_), hsMine}},
-                                 {{fmtThousands(npsOpp_ + nps_) + "/" + fmtThousands(maxNpsBoth_), WHITE}}};
-        const float size = psychText ? 32.0f : 26.0f, lh = psychText ? ui.lineHeight(size) : 30.0f;
-        float widest = 0;
-        for (const Pieces& l : lines) widest = std::max(widest, piecesWidth(l, size, FontId::Ui, size));
-        const float right = std::min(gfx::W - 8.0f, gfx::W * 0.5f + widest * 0.5f);
+        const std::string now3[3] = {fmtThousands(npsOpp_), fmtThousands(nps_), fmtThousands(npsOpp_ + nps_)};
+        const std::string most3[3] = {fmtThousands(maxNpsOpp_), fmtThousands(maxNps_), fmtThousands(maxNpsBoth_)};
+        const Color col3[3] = {hsOpp, hsMine, WHITE};
+        float size = psychText ? 32.0f : 26.0f;
+        auto width = [&](const std::string& t, float sz) { return piecesWidth(Pieces{{t, WHITE}}, sz, FontId::Ui, sz); };
+        float colW = 0;
+        for (int i = 0; i < 3; ++i) colW = std::max({colW, width(now3[i], size), width(most3[i], size)});
+        float slashW = width("/", size);
+        // Smaller letters when the block grows wider than the screen.
+        if (2.0f * colW + slashW > gfx::W - 16.0f) {
+            const float k = (gfx::W - 16.0f) / (2.0f * colW + slashW);
+            size = std::max(8.0f, size * k);
+            colW *= k;
+            slashW *= k;
+        }
+        const float lh = psychText ? ui.lineHeight(size) : size + 4.0f;
         float top;
         if (s.downscroll) top = std::max({renderedBottom > renderedTop ? renderedBottom : frame.y + frame.height + 4.0f, blockBottom + 2.0f});
         else top = (renderedBottom > renderedTop ? renderedTop : frame.y - 4.0f) - 3.0f * lh;
-        for (int i = 0; i < 3; ++i) drawPieces(lines[i], right, top + lh * float(i), size, 1, 1.25f, FontId::Ui, size, 1.0f);
+        const float cx = gfx::W * 0.5f;
+        for (int i = 0; i < 3; ++i) {
+            const float y = top + lh * float(i);
+            drawPieces(Pieces{{now3[i], col3[i]}}, cx - slashW * 0.5f, y, size, 1, 1.25f, FontId::Ui, size, 1.0f);
+            drawPieces(Pieces{{"/", col3[i]}}, cx, y, size, 0, 1.25f, FontId::Ui, size, 1.0f);
+            drawPieces(Pieces{{most3[i], col3[i]}}, cx + slashW * 0.5f + colW, y, size, 1, 1.25f, FontId::Ui, size, 1.0f);
+        }
     }
     // Psych's time text: vcr.ttf 32 in a 400-pixel box at x 434 (STRUM_X +
     // FlxG.width / 2 - 248), 19 pixels down (FlxG.height - 44 in downscroll);

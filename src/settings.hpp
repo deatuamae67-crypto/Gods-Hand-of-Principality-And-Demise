@@ -385,7 +385,7 @@ struct Settings {
     // The chart editor's preview window (issue #36): 0 hidden, 1 the notes,
     // 2 the song as it plays (stage, characters, scripts, events); its
     // downscroll; where it is and its size, title bar included (canvas pixels).
-    int editorPreview = 1;
+    int editorPreview = 2;  // the chart editor's preview: 0 off, 1 notes, 2 as the game shows it (issue #114)
     bool editorPreviewDown = false;
     float editorPreviewBox[4] = {12, 478, 228, 230};
     // The chart editor's own settings (issue #86): autosave (on, every so
