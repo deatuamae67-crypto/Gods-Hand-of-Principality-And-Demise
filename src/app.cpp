@@ -14,6 +14,7 @@
 #include "performance.hpp"
 #include "scene_draw.hpp"
 #include "psych_ui.hpp"
+#include "editor_ui.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -958,6 +959,7 @@ void App::frame() {
         gfx::beginFrameTarget(mbFrame_);
         ClearBackground(BLACK);
     }
+    edui::setLook(settings.editorLook == 1 ? edui::Look::PulseForge : edui::Look::Psych);  // the editors' (issue #114)
     state_->draw();
     if (blurLive) {
         gfx::endFrameTarget();

@@ -526,6 +526,13 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(m.save(path));
     Settings kept;
     ACHECK(kept.load(path) && kept.editorPreview == 1);
+    // Issue #114: the editors look as Psych Engine's (PsychUI) unless the
+    // game's own look is chosen, which is kept.
+    ACHECK(fresh.editorLook == 0 && kept.editorLook == 0);
+    kept.editorLook = 1;
+    ACHECK(kept.save(path));
+    Settings look;
+    ACHECK(look.load(path) && look.editorLook == 1);
     // Issues #54 and #57: the strum light up style (BPM-Based by default, as
     // asked) and Rainbow's shift speed (JS Engine's 5 s by default), kept.
     ACHECK(fresh.strumLitStyle == 0 && fresh.rainbowTime == 5.0f);

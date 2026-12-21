@@ -2856,24 +2856,29 @@ private:
 
     void drawPreviewWindow() {
         const Rectangle box = previewRect_, view = previewView();
-        DrawRectangleRounded(box, 0.03f, 6, Color{8, 5, 14, 255});
+        const bool ps = psychLook();  // Psych's look: a box with its one tab chosen, white
+        if (ps) DrawRectangleRec(box, BLACK);
+        else DrawRectangleRounded(box, 0.03f, 6, Color{8, 5, 14, 255});
         if (previewMode_ == kPreviewFull) drawFullPreview(view);
         else drawPreview(view);
         // Title bar (drag to move) and the corner (drag to resize).
         const bool hot = previewDrag_ == 1 || CheckCollisionPointRec(ui_.mouse, {box.x, box.y, box.width, kTitleH});
-        DrawRectangleRec({box.x, box.y, box.width, kTitleH}, hot ? Color{70, 54, 108, 255} : Color{44, 34, 70, 255});
+        DrawRectangleRec({box.x, box.y, box.width, kTitleH}, ps   ? (hot ? kPsGrey : WHITE)
+                                                             : hot ? Color{70, 54, 108, 255}
+                                                                   : Color{44, 34, 70, 255});
         std::string title = previewMode_ == kPreviewFull ? "PREVIEW  full visuals" : "PREVIEW  notes";
         if (previewDown_) title += "  (downscroll)";
         if (previewMode_ == kPreviewFull && editGen_ != fullGen_ && !autoRebuild()) title += "  - chart changed: Reload preview";
         BeginScissorMode(int(gfx::canvasOrigin().x + box.x * gfx::canvasScale()), int(gfx::canvasOrigin().y + box.y * gfx::canvasScale()),
                          int(box.width * gfx::canvasScale()), int(kTitleH * gfx::canvasScale()));
-        gfx::text(FontId::Ui, title, box.x + 8, box.y + 2, 15, gfx::fade(WHITE, 0.8f));
+        gfx::text(FontId::Ui, title, box.x + 8, box.y + 2, 15, ps ? BLACK : gfx::fade(WHITE, 0.8f));
         EndScissorMode();
         const float gx = box.x + box.width, gy = box.y + box.height;
         const Color gc = previewDrag_ == 2 ? kAccent : gfx::fade(WHITE, 0.45f);
         for (int i = 1; i <= 3; ++i)
             DrawLineEx({gx - 4.0f * i - 2, gy - 2}, {gx - 2, gy - 4.0f * i - 2}, 1.5f, gc);
-        DrawRectangleRoundedLinesEx(box, 0.03f, 6, 1.5f, Color{110, 92, 150, 220});
+        if (ps) DrawRectangleLinesEx(box, 1, BLACK);
+        else DrawRectangleRoundedLinesEx(box, 0.03f, 6, 1.5f, Color{110, 92, 150, 220});
     }
 
     // Notes only: the strums, and the notes coming up (down, in downscroll) to them.
@@ -3125,8 +3130,8 @@ private:
             y += size + 5;
         };
         const bool touch = app().touchMode;
-        DrawRectangleRounded({8, 48, 232, infoBottom() - 48}, 0.04f, 6, kPanel);
-        line(title_, kAccent, 22);
+        panelBg({8, 48, 232, infoBottom() - 48}, 0.04f);
+        line(title_, kHead, 22);
         line(diff_ + (dirty_ ? "  (unsaved)" : ""), gfx::fade(WHITE, 0.7f));
         const int sec = sectionAt(cur_);
         const double beat = beatAt(cur_);
@@ -3217,13 +3222,19 @@ private:
     void drawPanel() {
         if (ui_.click) ui_.focus.clear();  // a click anywhere ends typing; a text field takes it back
         const float top = panelShift(), gap = top > 0 ? 6.0f : 8.0f;  // the rows a little closer when it moves down
-        DrawRectangleRounded({kPanelX - 8, 46 + top, gfx::W - kPanelX, gfx::H - 54 - top}, 0.03f, 6, kPanel);
+        panelBg({kPanelX - 8, 46 + top, gfx::W - kPanelX, gfx::H - 54 - top}, 0.03f);
         static const char* tabs[] = {"Song", "Data", "Section", "Note", "Events", "Charting", "Spam", "Echo"};
         static const int tabIds[] = {0, 6, 1, 2, 3, 4, 5, 7};
-        const float tw = (gfx::W - kPanelX - 16) / 4.0f;
-        for (int i = 0; i < 8; ++i)
-            if (ui_.button({kPanelX + float(i % 4) * tw, 52 + top + float(i / 4) * 34, tw - 4, 30}, tabs[i], tab_ == tabIds[i])) tab_ = tabIds[i];
-        const float viewTop = 52 + top + 68 + 6, viewBot = gfx::H - 12;
+        // Psych's look: the tabs across the box's top, flush (PsychUIBox's);
+        // the game's: buttons apart.
+        const bool ps = psychLook();
+        const float tw = ps ? (gfx::W - kPanelX) / 4.0f : (gfx::W - kPanelX - 16) / 4.0f;
+        for (int i = 0; i < 8; ++i) {
+            const Rectangle t = ps ? Rectangle{kPanelX - 8 + float(i % 4) * tw, 46 + top + float(i / 4) * 30, tw, 30}
+                                   : Rectangle{kPanelX + float(i % 4) * tw, 52 + top + float(i / 4) * 34, tw - 4, 30};
+            if (ui_.tab(t, tabs[i], tab_ == tabIds[i])) tab_ = tabIds[i];
+        }
+        const float viewTop = ps ? 46 + top + 60 + 8 : 52 + top + 68 + 6, viewBot = gfx::H - 12;
         const Rectangle view{kPanelX - 8, viewTop, gfx::W - kPanelX, viewBot - viewTop};
         float& scroll = panelScroll_[size_t(tab_)];
         const float x = kPanelX, w = gfx::W - kPanelX - 30;  // room for the scroll bar
@@ -3235,7 +3246,7 @@ private:
         };
         auto half = [&](int i) { return Rectangle{x + i * (w * 0.5f + 4), y, w * 0.5f - 4, 30}; };
         auto heading = [&](const std::string& s) {
-            gfx::text(FontId::Ui, s, x, y, 18, kAccent);
+            gfx::text(FontId::Ui, s, x, y, 18, kHead);
             y += 26;
         };
         auto note = [&](const std::string& s) {
@@ -3272,8 +3283,13 @@ private:
             }
             if (drag == 2) scroll = (ui_.mouse.y - grab - bar.y) / std::max(1.0f, bar.height - thumbH) * maxScroll;
             else if (drag == 1) scroll = grab - ui_.mouse.y;
-            DrawRectangleRounded(bar, 1.0f, 4, Color{36, 28, 56, 255});
-            DrawRectangleRounded(thumb, 1.0f, 4, drag == 2 ? kAccent : Color{150, 120, 220, 255});
+            if (psychLook()) {  // square, grey on black as Psych's widgets
+                DrawRectangleRec(bar, Color{0, 0, 0, 153});
+                DrawRectangleRec(thumb, drag == 2 ? WHITE : kPsGrey);
+            } else {
+                DrawRectangleRounded(bar, 1.0f, 4, Color{36, 28, 56, 255});
+                DrawRectangleRounded(thumb, 1.0f, 4, drag == 2 ? kAccent : Color{150, 120, 220, 255});
+            }
         }
         if (drag && !IsMouseButtonDown(MOUSE_BUTTON_LEFT)) drag = 0;
         scroll = std::clamp(scroll, 0.0f, maxScroll);
@@ -3695,6 +3711,9 @@ private:
                     if (ui_.choice(row(), "Grid", grids, grid_, 128)) saveEditorSettings();
                     note(grid_ == 0 ? "A note goes in the cell clicked, its top on the time."
                                     : "A note goes on the nearest line, centred on the time.");
+                    // The editors' widgets (issue #114), as Options > Editor look.
+                    static const std::vector<std::string> looks = {"Psych Engine", "PulseForge"};
+                    if (ui_.choice(row(), "Buttons", looks, app().settings.editorLook, 128)) app().saveSettings();
                     static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom", "Psych"};
                     if (ui_.choice(row(), "Theme", themes, theme_, 128)) saveEditorSettings();
                     if (theme_ == 3) {
@@ -4215,7 +4234,8 @@ private:
     }
     void drawMenus() {
         const Rectangle bar = menuBar();
-        const float y = bar.y, mw = (bar.width - 6) / 3, mh = bar.height, x0 = bar.x;
+        const float mg = psychLook() ? 0 : 3;  // Psych's File, Edit and View: tabs side by side
+        const float y = bar.y, mw = (bar.width - 2 * mg) / 3, mh = bar.height, x0 = bar.x;
         auto tick = [](bool on, const std::string& s) { return std::string(on ? "[x] " : "[ ] ") + s; };
         static const char* waves[] = {"Off", "Instrumental", "Player voices", "Opponent voices"};
         static const char* themes[] = {"Default", "Light", "Dark", "Custom", "Psych"};
@@ -4247,7 +4267,7 @@ private:
         }
         enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_CopySec, E_PasteSec, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror,
                E_Swap, E_Duet, E_S4, E_ClearSec, E_ClearNotes, E_ClearEvents };
-        const int e = ui_.menu("m:edit", {x0 + mw + 3, y, mw, mh}, "Edit",
+        const int e = ui_.menu("m:edit", {x0 + mw + mg, y, mw, mh}, "Edit",
                                {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "Copy the section",
                                 "Paste on the section", "-",
                                 "Select the section\tCtrl+A", "Select every note", "Unselect", "Delete the selected\tDEL", "-",
@@ -4279,7 +4299,7 @@ private:
             default: break;
         }
         enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Grid, V_Preview, V_S3, V_Help, V_Adv };
-        const int v = ui_.menu("m:view", {x0 + 2 * (mw + 3), y, mw, mh}, "View",
+        const int v = ui_.menu("m:view", {x0 + 2 * (mw + mg), y, mw, mh}, "View",
                                {"Zoom in\tX", "Zoom out\tZ", "-", tick(view_ & kViewLines, "Snap lines"),
                                 tick(view_ & kViewTypes, "Note type names"), tick(view_ & kViewNps, "Notes a second graph"),
                                 tick(view_ & kViewBuddies, "Lil' Buddies"), "-", std::string("Waveform: ") + waves[wave_ & 3],
@@ -4597,7 +4617,7 @@ private:
             npsEnd_ = std::max(1000.0, songLength());
             nps_ = edtools::npsGraph(notes_, keys_, npsEnd_, std::max(50.0, npsEnd_ / 460.0));
         }
-        DrawRectangleRounded(box, 0.08f, 6, kPanel);
+        panelBg(box, 0.08f);
         const Rectangle g{box.x + 6, box.y + 20, box.width - 12, box.height - 26};
         {  // the peak as counts are written (issue #104), smaller when it is long
             const std::string t = "Notes a second: peak " + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
@@ -4702,7 +4722,7 @@ private:
         buddyNames(opp, player);
         updateBuddy(buddies_[0], opp);
         updateBuddy(buddies_[1], player);
-        DrawRectangleRounded(box, 0.08f, 6, kPanel);
+        panelBg(box, 0.08f);
         const double beat = beatAt(cur_), frac = beat - std::floor(beat);
         const float bob = playing_ ? 1.0f + 0.16f * float(std::max(0.0, 1.0 - frac * 4.0)) : 1.0f;
         for (int side = 0; side < 2; ++side) {
@@ -5515,7 +5535,7 @@ private:
     // with none, a new event to add.
     void drawInspector() {
         const Rectangle box{kPanelX - 8, 44, gfx::W - kPanelX, tlTop() - 50};
-        DrawRectangleRounded(box, 0.03f, 6, kPanel);
+        panelBg(box, 0.03f);
         const Rectangle view{box.x, box.y + 6, box.width, box.height - 12};
         const float x = kPanelX, w = gfx::W - kPanelX - 30, gap = 8;
         float y = view.y + 4 - inspScroll_;
@@ -5530,7 +5550,7 @@ private:
             return Rectangle{x + i * (qw + 4), y, qw, 30};
         };
         auto heading = [&](const std::string& s) {
-            gfx::text(FontId::Ui, s, x, y, 18, kAccent);
+            gfx::text(FontId::Ui, s, x, y, 18, kHead);
             y += 26;
         };
         auto note = [&](const std::string& s) {
@@ -5854,7 +5874,7 @@ private:
         const bool ctrl = ui_.in && (ui_.in->isDown(KEY_LEFT_CONTROL) || ui_.in->isDown(KEY_RIGHT_CONTROL));
         const bool shift = ui_.in && (ui_.in->isDown(KEY_LEFT_SHIFT) || ui_.in->isDown(KEY_RIGHT_SHIFT));
         const bool alt = ui_.in && (ui_.in->isDown(KEY_LEFT_ALT) || ui_.in->isDown(KEY_RIGHT_ALT));
-        DrawRectangleRounded({8, top, gfx::W - 16, gfx::H - 8 - top}, 0.02f, 6, kPanel);
+        panelBg({8, top, gfx::W - 16, gfx::H - 8 - top}, 0.02f);
         // The tracks: the song's own scripts first (issue #102: when each one
         // runs), then one for each event name.
         const int nS = int(scriptClips_.size()), nRows = int(tlNames_.size()), nAll = nS + nRows;

@@ -287,6 +287,9 @@ public:
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
              "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge "
              "Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.", &s.psychMenus},
+            {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
+             "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
+             "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
              "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
              &s.pulseForgeDownload},

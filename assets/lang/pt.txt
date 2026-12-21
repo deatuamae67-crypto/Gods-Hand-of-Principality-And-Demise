@@ -1277,3 +1277,5 @@ A/D line   W/S expression   O remove   P add   SPACE type again   TAB panel   CT
 TAB panel   CTRL+S save   ESC back	TAB painel   CTRL+S gravar   ESC voltar
 A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice save   ESC back	A/D nota   setas offset   W/S animação   Q/E frame   ESPAÇO outra vez   ENTER duas vezes gravar   ESC voltar
 WEEK EDITOR	EDITOR DE SEMANAS
+Editor look	Aspeto dos editores
+The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or Pulseforge Rewrite's own purple ones.	Os botões, campos, caixas e separadores dos editores: os da Psych Engine, como a Psych 1.0 e o H-Slice os desenham (botões cinzentos que ficam brancos sob o rato, campos brancos, caixas pretas, o separador escolhido branco), ou os roxos do próprio Pulseforge Rewrite.

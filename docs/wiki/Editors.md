@@ -17,6 +17,8 @@ Main menu `7` (on a phone or tablet: **EDITORS**, top right) opens the editors, 
 
 In the editors' panels, the `-` and `+` buttons and the mouse wheel step a number (SHIFT: 10 steps). A click on the number types a value in: ENTER or a click elsewhere keeps it, ESC drops it.
 
+The editors look as Psych Engine's (issue #114): Psych 1.0's PsychUI, as H-Slice has it — grey buttons going white under the mouse and black while held, white fields with black text, a number's `+` and `-` squares on its right, Psych's check boxes and drop-down buttons, and boxes black at 60% with the chosen tab white. Options → INTERFACE → **Editor look** (or **Buttons** on the chart editor's Charting tab) gives them the game's own purple look instead.
+
 ## Chart Editor
 
 A Psych / JS Engine style grid: the events lane, the opponent's lanes, then the player's, with time flowing down past a fixed line. It saves Psych JSON that Pulseforge Rewrite, Psych Engine and JS Engine all read, keeping the original file as `.bak`. It stays smooth on charts of millions of notes: it draws only what is on screen, at most one note per pixel row, texture by texture. Since 2.7.0 it has the options of JS Engine's, Threadripper's and Psych Engine 1.0's chart editors (issue #86) and an [advanced event editor](#advanced-event-editor) on a timeline (issue #87). `F1` lists every key and what the mouse does.

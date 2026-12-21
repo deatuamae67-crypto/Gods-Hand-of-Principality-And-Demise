@@ -429,6 +429,7 @@ private:
     void feedUi() {
         App& a = app();
         ui_.in = &a.input;
+        ui_.gameLook = true;  // a screen of the game's, not an editor
         ui_.mouse = gfx::toCanvas(GetMousePosition());
         ui_.click = a.input.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()));
         ui_.rclick = a.input.mousePressed(MOUSE_BUTTON_RIGHT);

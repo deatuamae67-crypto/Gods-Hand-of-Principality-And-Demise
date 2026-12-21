@@ -65,10 +65,44 @@ inline void popUtf8(std::string& s) {
     }
 }
 
-inline const Color kPanel{12, 8, 20, 232};
-inline const Color kInk{232, 226, 246, 255};
-inline const Color kDim{170, 160, 196, 255};
+// The editors' look (issue #114: "make the buttons be like those engines"):
+// Psych Engine 1.0's PsychUI - boxes black at 60%, grey buttons going white
+// under the mouse and black while held, white fields with black text, the
+// tab chosen white - or the game's own, PulseForge's purple (Options >
+// Editor look). The App sets it before each frame is drawn.
+enum class Look { Psych, PulseForge };
+inline Look gLook = Look::Psych;
+inline bool psychLook() { return gLook == Look::Psych; }
+
+// The game's look's colours, and Psych's.
+inline const Color kPfPanel{12, 8, 20, 232}, kPfInk{232, 226, 246, 255}, kPfDim{170, 160, 196, 255};
+inline const Color kPsGrey{170, 170, 170, 255};   // PsychUIButton's 0xFFAAAAAA
+inline const Color kPsLight{178, 178, 178, 255};  // its pictures' greys
+inline const Color kPsDark{102, 102, 102, 255};
+inline const Color kPsPick{0, 102, 255, 255};     // a drop-down's item under the mouse (0xFF0066FF)
+
+// What is chosen (notes, events, the play line), in both looks.
 inline const Color kAccent{255, 214, 120, 255};
+// The panels, their text, notes and headings, in the look in use.
+inline Color kPanel{0, 0, 0, 153};
+inline Color kInk{255, 255, 255, 255};
+inline Color kDim{200, 200, 200, 255};
+inline Color kHead{255, 255, 255, 255};
+
+inline void setLook(Look l) {
+    gLook = l;
+    const bool p = l == Look::Psych;
+    kPanel = p ? Color{0, 0, 0, 153} : kPfPanel;
+    kInk = p ? Color{255, 255, 255, 255} : kPfInk;
+    kDim = p ? Color{200, 200, 200, 255} : kPfDim;
+    kHead = p ? Color{255, 255, 255, 255} : kAccent;
+}
+
+// A panel's background: Psych's square box, or the game's rounded one.
+inline void panelBg(Rectangle r, float round = 0.03f) {
+    if (psychLook()) DrawRectangleRec(r, kPanel);
+    else DrawRectangleRounded(r, round, 6, kPanel);
+}
 
 struct Ui {
     Vector2 mouse{};
@@ -121,14 +155,99 @@ struct Ui {
         clipOn = false;
         EndScissorMode();
     }
+    // The game's box (the screens with buttons of their own draw it too).
     void box(Rectangle r, bool on = false, bool hot = false) const {
         DrawRectangleRounded(r, 0.25f, 6, on ? Color{90, 66, 140, 255} : hot ? Color{58, 44, 88, 255} : Color{36, 28, 56, 255});
         DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.5f, on ? kAccent : Color{110, 92, 150, 200});
     }
+    // Screens with big buttons of their own (SNIFF, AutoChart, JSON merging)
+    // keep the game's look whatever the editors' is.
+    bool gameLook = false;
+    bool ps() const { return psychLook() && !gameLook; }
+    Color ink() const { return ps() ? WHITE : kPfInk; }
+    Color dim() const { return ps() ? Color{200, 200, 200, 255} : kPfDim; }
+    static bool held(bool hot) { return hot && IsMouseButtonDown(MOUSE_BUTTON_LEFT); }
+    // A button's face: PsychUIButton's - grey, white under the mouse, black
+    // while held, and one that is on (a tool chosen) white in a black frame -
+    // or the game's box.
+    void face(Rectangle r, bool on, bool hot) const {
+        if (!ps()) return box(r, on, hot);
+        const bool down = held(hot);
+        DrawRectangleRec(r, down ? BLACK : (on || hot) ? WHITE : kPsGrey);
+        if (on && !down) DrawRectangleLinesEx(r, 2, BLACK);
+    }
+    Color faceInk(bool hot) const { return !ps() ? kPfInk : held(hot) ? WHITE : BLACK; }
+    // A field typed or chosen in: PsychUIInputText's white in a black line, or the game's box.
+    void field(Rectangle r, bool on, bool hot) const {
+        if (!ps()) return box(r, on, hot);
+        DrawRectangleRec(r, BLACK);
+        DrawRectangleRec({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, WHITE);
+    }
+    Color fieldInk() const { return ps() ? BLACK : kPfInk; }
+    // PsychUI's check box: white in a grey frame, shaded black at the top and
+    // left and lit at the bottom and right, its tick black.
+    static void psCheckBox(Rectangle b, bool v) {
+        const float s = b.width / 16.0f;  // the picture's 16 pixels
+        DrawRectangleRec(b, kPsDark);
+        DrawRectangleRec({b.x + s, b.y + s, 14 * s, 14 * s}, kPsLight);
+        DrawRectangleRec({b.x + s, b.y + s, 13 * s, 13 * s}, BLACK);
+        DrawRectangleRec({b.x + 2 * s, b.y + 2 * s, 12 * s, 12 * s}, WHITE);
+        if (v) {
+            const float t = 2.2f * s;
+            DrawLineEx({b.x + 3.4f * s, b.y + 7.6f * s}, {b.x + 6.2f * s, b.y + 10.6f * s}, t, BLACK);
+            DrawLineEx({b.x + 5.6f * s, b.y + 10.6f * s}, {b.x + 12.6f * s, b.y + 3.6f * s}, t, BLACK);
+        }
+    }
+    // PsychUI's small square buttons (a stepper's + and -): light grey in a
+    // black line, dark grey while held, the sign black.
+    bool psSquare(Rectangle r, bool plus) {
+        const bool h = hover(r);
+        DrawRectangleRec(r, BLACK);
+        DrawRectangleRec({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, held(h) ? kPsDark : kPsLight);
+        const float s = std::min(r.width, r.height) / 16.0f, cx = r.x + r.width * 0.5f, cy = r.y + r.height * 0.5f;
+        DrawRectangleRec({cx - 3 * s, cy - s, 6 * s, 2 * s}, BLACK);
+        if (plus) DrawRectangleRec({cx - s, cy - 3 * s, 2 * s, 6 * s}, BLACK);
+        if (h && click) {
+            used = true;
+            focus.clear();
+            return true;
+        }
+        return false;
+    }
+    bool stepButton(Rectangle r, bool plus) { return ps() ? psSquare(r, plus) : button(r, plus ? "+" : "-"); }
+    // PsychUI's drop-down button: light grey, lit at the top and left (dark,
+    // lit at the bottom and right, while its list is open), its arrow black.
+    static void psDropButton(Rectangle r, bool open) {
+        const float s = std::min(r.width, r.height) / 20.0f;
+        DrawRectangleRec(r, BLACK);
+        DrawRectangleRec({r.x + s, r.y + s, r.width - 2 * s, r.height - 2 * s}, open ? kPsLight : WHITE);
+        DrawRectangleRec({r.x + 2 * s, r.y + 2 * s, r.width - 3 * s, r.height - 3 * s}, open ? BLACK : kPsDark);
+        DrawRectangleRec({r.x + 2 * s, r.y + 2 * s, r.width - 4 * s, r.height - 4 * s}, open ? kPsDark : kPsLight);
+        const float cx = r.x + r.width * 0.5f, top = r.y + r.height * 0.5f - 4 * s + (open ? s : 0);
+        DrawRectangleRec({cx - 6 * s, top, 12 * s, 3 * s}, BLACK);
+        DrawTriangle({cx - 6 * s, top + 3 * s}, {cx, top + 8 * s}, {cx + 6 * s, top + 3 * s}, BLACK);
+    }
     bool button(Rectangle r, const std::string& label, bool on = false) {
         const bool h = hover(r);
-        box(r, on, h);
-        gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        face(r, on, h);
+        gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, faceInk(h), Align::Center);
+        if (h && click) {
+            used = true;
+            focus.clear();
+            return true;
+        }
+        return false;
+    }
+    // A panel's tab: PsychUIBox's - white with black text when chosen, black
+    // at 60% with white text, white at 60% under the mouse - or a button.
+    void tabFace(Rectangle r, bool on, bool hot, const std::string& label) const {
+        DrawRectangleRec(r, on ? WHITE : hot ? Color{255, 255, 255, 153} : Color{0, 0, 0, 153});
+        gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, on || hot ? BLACK : WHITE, Align::Center);
+    }
+    bool tab(Rectangle r, const std::string& label, bool on) {
+        if (!ps()) return button(r, label, on);
+        const bool h = hover(r);
+        tabFace(r, on, h, label);
         if (h && click) {
             used = true;
             focus.clear();
@@ -139,9 +258,13 @@ struct Ui {
     bool check(Rectangle r, const std::string& label, bool& v) {
         const Rectangle b{r.x, r.y + (r.height - 18) * 0.5f, 18, 18};
         const bool h = hover(r);
-        box(b, v, h);
-        if (v) gfx::text(FontId::Ui, "x", b.x + 9, b.y - 1, 18, kAccent, Align::Center);
-        gfx::text(FontId::Ui, label, r.x + 28, r.y + (r.height - 18) * 0.5f, 18, kInk);
+        if (ps()) {
+            psCheckBox(b, v);
+        } else {
+            box(b, v, h);
+            if (v) gfx::text(FontId::Ui, "x", b.x + 9, b.y - 1, 18, kAccent, Align::Center);
+        }
+        gfx::text(FontId::Ui, label, r.x + 28, r.y + (r.height - 18) * 0.5f, 18, ink());
         if (h && click) {
             v = !v;
             used = true;
@@ -151,16 +274,31 @@ struct Ui {
         return false;
     }
     // label  [-] value [+]   (the wheel over it works too)
+    // Where a stepper's parts are: PsychUINumericStepper's value, + and -,
+    // or the game's - value +.
+    void stepperParts(Rectangle r, Rectangle& minus, Rectangle& mid, Rectangle& plus) const {
+        const float vx = r.x + r.width - 150;
+        if (ps()) {
+            const float bw = r.height;
+            plus = {r.x + r.width - 2 * bw, r.y, bw, r.height};
+            minus = {r.x + r.width - bw, r.y, bw, r.height};
+            mid = {vx, r.y, plus.x - 2 - vx, r.height};
+        } else {
+            const float bw = 28;
+            minus = {vx, r.y, bw, r.height};
+            plus = {r.x + r.width - bw, r.y, bw, r.height};
+            mid = {vx + bw + 2, r.y, 150 - 2 * bw - 4, r.height};
+        }
+    }
     bool stepper(Rectangle r, const std::string& label, double& v, double step, double lo, double hi, const char* fmt) {
-        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
-        const float bw = 28, vx = r.x + r.width - 150;
-        const Rectangle minus{vx, r.y, bw, r.height}, plus{r.x + r.width - bw, r.y, bw, r.height};
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
+        Rectangle minus, mid, plus;
+        stepperParts(r, minus, mid, plus);
         bool changed = false;
         const bool shift = in && (in->isDown(KEY_LEFT_SHIFT) || in->isDown(KEY_RIGHT_SHIFT));
         const double s = shift ? step * 10 : step;
-        if (button(minus, "-")) { v -= s; changed = true; }
-        if (button(plus, "+")) { v += s; changed = true; }
-        const Rectangle mid{vx + bw + 2, r.y, 150 - 2 * bw - 4, r.height};
+        if (stepButton(minus, false)) { v -= s; changed = true; }
+        if (stepButton(plus, true)) { v += s; changed = true; }
         // A click on the value types one in (ENTER or a click elsewhere
         // keeps it, ESC drops it); the wheel or the buttons step it.
         const std::string id = "num:" + label + "@" + std::to_string(int(r.x)) + "," + std::to_string(int(r.y));
@@ -209,18 +347,18 @@ struct Ui {
             used = true;
         }
         v = clampv(v, lo, hi);
-        box(mid, typing);
+        field(mid, typing, false);
         const std::string shown = typing ? numText + (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "") : std::string(TextFormat(fmt, v));
-        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
         return changed;
     }
     // A count of any size (issue #36: the editor has no top): [-] value [+],
     // or typed - digits, as many as wanted, or a power and what is added or
     // taken away (2^65536-1, 10^100+7). At least 1.
     bool countStepper(Rectangle r, const std::string& label, Count& v) {
-        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
-        const float bw = 28, vx = r.x + r.width - 150;
-        const Rectangle minus{vx, r.y, bw, r.height}, plus{r.x + r.width - bw, r.y, bw, r.height};
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
+        Rectangle minus, mid, plus;
+        stepperParts(r, minus, mid, plus);
         bool changed = false;
         const bool shift = in && (in->isDown(KEY_LEFT_SHIFT) || in->isDown(KEY_RIGHT_SHIFT));
         const Count s(shift ? 10 : 1);
@@ -228,12 +366,11 @@ struct Ui {
             v = v > s ? v - s : Count(1);
             changed = true;
         };
-        if (button(minus, "-")) down();
-        if (button(plus, "+")) {
+        if (stepButton(minus, false)) down();
+        if (stepButton(plus, true)) {
             v += s;
             changed = true;
         }
-        const Rectangle mid{vx + bw + 2, r.y, 150 - 2 * bw - 4, r.height};
         const std::string id = "cnt:" + label + "@" + std::to_string(int(r.x)) + "," + std::to_string(int(r.y));
         auto commit = [&] {
             Count c;
@@ -291,13 +428,13 @@ struct Ui {
             }
             used = true;
         }
-        box(mid, typing);
+        field(mid, typing, false);
         // Typed digits show their last few as they come; a count its first
         // digits and its power of ten when it has more than fit.
         const std::string shown = typing ? (numText.size() > 8 ? "..." + numText.substr(numText.size() - 8) : numText) +
                                                (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "")
                                          : v.shown(8, 0);
-        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
         return changed;
     }
     std::string numId, numText;  // the number box being typed into, and what was typed
@@ -313,7 +450,7 @@ struct Ui {
     bool text(const std::string& id, Rectangle r, const std::string& label, std::string& s, float labelW = 92) {
         float fx = r.x;
         if (!label.empty()) {
-            gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
+            gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
             fx = r.x + labelW;
         }
         const Rectangle f{fx, r.y, r.x + r.width - fx, r.height};
@@ -339,7 +476,7 @@ struct Ui {
             }
         }
         const bool on = focus == id;
-        box(f, on, h);
+        field(f, on, h);
         if (on && in) {
             for (char32_t c : in->typed())
                 if (c >= 32 && c != 127) {
@@ -356,7 +493,7 @@ struct Ui {
         const std::string shown = s + (on && std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "");
         const i18n::Untranslated asTyped;  // what the player typed, as typed
         const float tw = gfx::measure(FontId::Ui, shown, 18).x;
-        gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, kInk);
+        gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
         unscissor();
         return changed;
     }
@@ -371,17 +508,19 @@ struct Ui {
             idx = dropPicked;
             changed = true;
         }
-        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
         const Rectangle f{r.x + labelW, r.y, r.width - labelW, r.height};
         idx = clampv(idx, 0, int(opts.size()) - 1);
         const bool open = dropId == id;
         const bool h = hover(f);
-        box(f, open, h);
+        field(f, open, h);
         const std::string& o = opts[size_t(idx)];
-        scissor({f.x + 4, f.y, f.width - 30, f.height});
-        gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, f.x + 8, f.y + (f.height - 18) * 0.5f, 18, kInk);
+        const float bw = ps() ? f.height : 30;  // PsychUIDropDownMenu's button at the right
+        scissor({f.x + 4, f.y, f.width - bw - 4, f.height});
+        gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, f.x + 8, f.y + (f.height - 18) * 0.5f, 18, fieldInk());
         unscissor();
-        gfx::text(FontId::Ui, open ? "^" : "v", f.x + f.width - 14, f.y + (f.height - 18) * 0.5f, 18, kAccent, Align::Center);
+        if (ps()) psDropButton({f.x + f.width - bw, f.y, bw, f.height}, open);
+        else gfx::text(FontId::Ui, open ? "^" : "v", f.x + f.width - 14, f.y + (f.height - 18) * 0.5f, 18, kAccent, Align::Center);
         if (h && click) {
             used = true;
             focus.clear();
@@ -411,8 +550,12 @@ struct Ui {
         const int picked = listPicked(id);
         const bool open = dropId == id;
         const bool h = CheckCollisionPointRec(mouse, r) && (!clipOn || CheckCollisionPointRec(mouse, clip));
-        box(r, open, h);
-        gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk, Align::Center);
+        if (ps()) {  // Psych's File, Edit and View: the tabs of a box
+            tabFace(r, open, h, label);
+        } else {
+            box(r, open, h);
+            gfx::text(FontId::Ui, label, r.x + r.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kPfInk, Align::Center);
+        }
         const bool switchTo = h && !open && dropMenu && !dropId.empty();
         if ((h && click) || switchTo) {
             used = used || click;
@@ -447,8 +590,14 @@ struct Ui {
         const int n = int(dropOpts.size()), rows = std::min(dropRows, n);
         const bool over = CheckCollisionPointRec(mouse, dropRect);
         if (over && wheel != 0) dropScroll = std::clamp(dropScroll - wheel * 3, 0.0f, float(std::max(0, n - rows)));
-        DrawRectangleRec({dropRect.x - 2, dropRect.y - 2, dropRect.width + 4, dropRect.height + 4}, Color{6, 4, 12, 255});
-        DrawRectangleLinesEx(dropRect, 1.5f, kAccent);
+        const bool p = ps();
+        if (p) {  // Psych's lists: white items (a menu's grey buttons) in a black frame
+            DrawRectangleRec({dropRect.x - 1, dropRect.y - 1, dropRect.width + 2, dropRect.height + 2}, BLACK);
+            DrawRectangleRec(dropRect, dropMenu ? Color{20, 20, 20, 255} : WHITE);
+        } else {
+            DrawRectangleRec({dropRect.x - 2, dropRect.y - 2, dropRect.width + 4, dropRect.height + 4}, Color{6, 4, 12, 255});
+            DrawRectangleLinesEx(dropRect, 1.5f, kAccent);
+        }
         const float rh = 24;
         const int first = int(dropScroll);
         for (int k = 0; k < rows && first + k < n; ++k) {
@@ -456,18 +605,34 @@ struct Ui {
             const Rectangle it{dropRect.x + 3, dropRect.y + 3 + k * rh, dropRect.width - 6, rh};
             const std::string& o = dropOpts[size_t(i)];
             if (dropMenu && o == "-") {  // a line between groups
-                DrawRectangleRec({it.x + 6, it.y + rh * 0.5f - 0.5f, it.width - 12, 1}, Color{110, 92, 150, 200});
+                DrawRectangleRec({it.x + 6, it.y + rh * 0.5f - 0.5f, it.width - 12, 1}, p ? kPsDark : Color{110, 92, 150, 200});
                 continue;
             }
             const bool h = CheckCollisionPointRec(mouse, it);
-            if (i == dropCur || h) DrawRectangleRec(it, i == dropCur ? Color{90, 66, 140, 255} : Color{58, 44, 88, 255});
+            // Psych: a menu's items are grey buttons going white under the
+            // mouse; a list's white, blue under it (the one shown light grey).
+            Color txt = kPfInk, keyC = kPfDim;
+            if (p) {
+                const Rectangle row{it.x - 2, it.y + 0.5f, it.width + 4, rh - 1};
+                if (dropMenu) DrawRectangleRec(row, held(h) ? BLACK : h ? WHITE : kPsGrey);
+                else if (h) DrawRectangleRec(row, kPsPick);
+                else if (i == dropCur) DrawRectangleRec(row, Color{214, 214, 214, 255});
+                txt = dropMenu ? (held(h) ? WHITE : BLACK) : h ? WHITE : BLACK;
+                keyC = dropMenu && !held(h) ? Color{60, 60, 60, 255} : Color{230, 230, 230, 255};
+            } else if (i == dropCur || h) {
+                DrawRectangleRec(it, i == dropCur ? Color{90, 66, 140, 255} : Color{58, 44, 88, 255});
+            }
             if (dropMenu) {
                 std::string label = o, keys;
                 float tx = it.x + 8;
                 if (label.rfind("[x] ", 0) == 0 || label.rfind("[ ] ", 0) == 0) {
                     const Rectangle b{it.x + 6, it.y + 4, 16, 16};
-                    DrawRectangleRoundedLinesEx(b, 0.25f, 4, 1.5f, Color{150, 130, 200, 230});
-                    if (label[1] == 'x') DrawRectangleRounded({b.x + 4, b.y + 4, 8, 8}, 0.3f, 4, kAccent);
+                    if (p) {
+                        psCheckBox(b, label[1] == 'x');
+                    } else {
+                        DrawRectangleRoundedLinesEx(b, 0.25f, 4, 1.5f, Color{150, 130, 200, 230});
+                        if (label[1] == 'x') DrawRectangleRounded({b.x + 4, b.y + 4, 8, 8}, 0.3f, 4, kAccent);
+                    }
                     label.erase(0, 4);
                     tx = it.x + 30;
                 }
@@ -475,10 +640,10 @@ struct Ui {
                     keys = label.substr(tab + 1);
                     label.erase(tab);
                 }
-                gfx::text(FontId::Ui, label, tx, it.y + 3, 18, kInk);
-                if (!keys.empty()) gfx::text(FontId::Ui, keys, it.x + it.width - 8, it.y + 5, 15, kDim, Align::Right);
+                gfx::text(FontId::Ui, label, tx, it.y + 3, 18, txt);
+                if (!keys.empty()) gfx::text(FontId::Ui, keys, it.x + it.width - 8, it.y + 5, 15, keyC, Align::Right);
             } else {
-                gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, it.x + 6, it.y + 3, 18, kInk);
+                gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, it.x + 6, it.y + 3, 18, txt);
             }
             if (h && click) {
                 dropPicked = i;
@@ -490,7 +655,7 @@ struct Ui {
         }
         if (n > rows) {  // where the list is
             const float bh = dropRect.height * rows / n, by = dropRect.y + (dropRect.height - bh) * (dropScroll / float(n - rows));
-            DrawRectangleRec({dropRect.x + dropRect.width - 5, by, 3, bh}, kDim);
+            DrawRectangleRec({dropRect.x + dropRect.width - 5, by, 3, bh}, p ? kPsDark : kPfDim);
         }
         if (over && click) used = true;
         if ((click && !over && !dropJustOpened) || (in && in->pressed(KEY_ESCAPE))) {
@@ -503,7 +668,7 @@ struct Ui {
     // label  < option >   (click the arrows, or the wheel over it)
     bool choice(Rectangle r, const std::string& label, const std::vector<std::string>& opts, int& idx, float labelW = 92) {
         if (opts.empty()) return false;
-        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, kDim);
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
         const float x0 = r.x + labelW, bw = 28;
         const Rectangle prev{x0, r.y, bw, r.height}, next{r.x + r.width - bw, r.y, bw, r.height};
         const Rectangle mid{x0 + bw + 2, r.y, r.width - labelW - 2 * bw - 4, r.height};
@@ -517,9 +682,9 @@ struct Ui {
         }
         if (d) idx = ((idx + d) % n + n) % n;
         idx = clampv(idx, 0, n - 1);
-        box(mid);
+        field(mid, false, false);
         const std::string& o = opts[size_t(idx)];
-        gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, kInk,
+        gfx::text(FontId::Ui, o.empty() ? "(normal)" : o, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(),
                   Align::Center);
         return d != 0;
     }

@@ -361,8 +361,8 @@ void cross(Vector2 c, float r, Color col) {
 }
 
 void panelBox(float y0, float y1) {
-    DrawRectangleRounded({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, kPanel);
-    DrawRectangleRoundedLinesEx({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
+    panelBg({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f);
+    if (!psychLook()) DrawRectangleRoundedLinesEx({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
 }
 
 void feedUi(Ui& ui) {
@@ -1450,8 +1450,8 @@ private:
         panelBox(8, gfx::H - 40);
         float y = 16;
         const float x = kPanelX, w = kPanelW, rh = 30;
-        if (ui_.button({x, y, w * 0.5f - 4, rh}, "Character", tab_ == 0)) tab_ = 0;
-        if (ui_.button({x + w * 0.5f + 4, y, w * 0.5f - 4, rh}, "Animations", tab_ == 1)) tab_ = 1;
+        if (ui_.tab({x, y, w * 0.5f - 4, rh}, "Character", tab_ == 0)) tab_ = 0;
+        if (ui_.tab({x + w * 0.5f + 4, y, w * 0.5f - 4, rh}, "Animations", tab_ == 1)) tab_ = 1;
         y += rh + 12;
         if (tab_ == 0) drawCharacterTab(x, y, w, rh);
         else drawAnimTab(x, y, w, rh);
@@ -2067,7 +2067,7 @@ private:
         const float x = kPanelX, w = kPanelW, rh = 30;
         static const char* tabs[5] = {"Stage", "BF", "GF", "Dad", "Objects"};
         for (int i = 0; i < 5; ++i)
-            if (ui_.button({x + i * (w / 5), y, w / 5 - 4, rh}, tabs[i], tab_ == i)) tab_ = i;
+            if (ui_.tab({x + i * (w / 5), y, w / 5 - 4, rh}, tabs[i], tab_ == i)) tab_ = i;
         y += rh + 12;
         if (tab_ == 0) drawStageTab(x, y, w, rh);
         else if (tab_ == 4) drawObjectsTab(x, y, w, rh);
@@ -2461,7 +2461,7 @@ private:
 
     void drawList() {
         const Rectangle box{40, 104, 400, gfx::H - 160};
-        DrawRectangleRounded(box, 0.02f, 6, kPanel);
+        panelBg(box, 0.02f);
         const float row = 26;
         const int rows = int((box.height - 8) / row), n = int(names_.size());
         if (CheckCollisionPointRec(ui_.mouse, box) && ui_.wheel != 0) scroll_ = clampv(scroll_ - ui_.wheel * 3, 0.0f, float(std::max(0, n - rows)));
@@ -2483,7 +2483,7 @@ private:
     void drawForm() {
         const float x = 470, w = gfx::W - x - 40, rh = 30;
         float y = 104;
-        DrawRectangleRounded({x - 10, y - 8, w + 20, gfx::H - 152}, 0.02f, 6, kPanel);
+        panelBg({x - 10, y - 8, w + 20, gfx::H - 152}, 0.02f);
         ui_.text("name", {x, y, w, rh}, "Name", name_);
         y += rh + 8;
         ui_.text("desc", {x, y, w, rh}, "Description", desc_);
@@ -2977,7 +2977,7 @@ private:
         static const char* const tabs[3] = {"Week", "Other", "Freeplay"};
         const float tw = (w - 8) / 3;
         for (int i = 0; i < 3; ++i)
-            if (ui_.button({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i)) tab_ = i;
+            if (ui_.tab({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i)) tab_ = i;
         y += rh + 14;
         auto changed = [&] {
             dirty_ = true;
@@ -3337,7 +3337,7 @@ private:
     void drawPanel() {
         const float x = kPanelX, w = kPanelW, rh = 26;
         float y = 14;
-        DrawRectangleRounded({x - 6, 8, w + 12, 356}, 0.03f, 6, kPanel);
+        panelBg({x - 6, 8, w + 12, 356}, 0.03f);
         DrawRectangleRoundedLinesEx({x - 6, 8, w + 12, 356}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
         std::vector<std::string> names;
         for (const DialogueFileRef& f : files_) names.push_back(f.song + "/" + f.name);
@@ -3648,13 +3648,13 @@ private:
 
     void drawPanel() {
         const float x = kPanelX, w = kPanelW, rh = 26;
-        DrawRectangleRounded({x - 6, 8, w + 12, 420}, 0.03f, 6, kPanel);
+        panelBg({x - 6, 8, w + 12, 420}, 0.03f);
         DrawRectangleRoundedLinesEx({x - 6, 8, w + 12, 420}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
         float y = 14;
         static const char* const tabs[3] = {"Type", "Animations", "Character"};
         const float tw = (w - 8) / 3;
         for (int i = 0; i < 3; ++i)
-            if (ui_.button({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i) && tab_ != i) {
+            if (ui_.tab({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i) && tab_ != i) {
                 tab_ = i;
                 rebuild();
             }
@@ -4030,7 +4030,7 @@ private:
 
     void drawWidgets() {
         const float x = 40, w = 400, rh = 26;
-        DrawRectangleRounded({x - 8, 470, w + 16, 238}, 0.04f, 6, kPanel);
+        panelBg({x - 8, 470, w + 16, 238}, 0.04f);
         float y = 478;
         if (ui_.text("img", {x, y, w, rh}, "Image name", imageEdit_, 140) && false) {
         }
