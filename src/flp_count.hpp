@@ -65,6 +65,10 @@ struct FlpCountResult {
     uint64_t otherClips = 0;   // its audio and automation clips
     Count played, uniquePlayed, everyClip;
     uint64_t bars = 0;  // to the end of the last clip that plays
+    uint64_t ticks = 0, barTicks = 1;  // the same in ticks, and a bar's
+    int beatsPerBar = 4;
+    double bpm = 0;     // the project's tempo (0: not in it)
+    Count timesClips;   // each pattern's notes times its clips (Note Counter TD's "Pattern x Repeats")
     std::vector<FlpPatternCount> patterns;  // the patterns with notes or clips, by number
     std::vector<int> unused;       // patterns with notes that no clip plays
     std::vector<int> emptyPlayed;  // patterns the playlist plays that have no notes
@@ -82,8 +86,16 @@ struct FlpCountOptions {
 bool flpCountNotes(const std::string& path, FlpCountResult& out, std::string& err, const FlpCountOptions& opt = {},
                    const std::function<void(double)>& progress = {});
 
+// The order of the report's pattern lines (issue #110, as Note Counter TD
+// orders them): by number, name, notes, clips, notes x clips or the notes
+// played, each low to high or (the odd ones) high to low.
+enum class FlpOrder { Number, Name, NotesUp, NotesDown, ClipsUp, ClipsDown, TimesUp, TimesDown, PlayedUp, PlayedDown, kCount };
+const char* flpOrderName(FlpOrder o);
+void flpSortPatterns(std::vector<FlpPatternCount>& v, FlpOrder o);
+
 // The report, a line of text each, in the game's language (the command line
 // prints it in English, SNIFF shows it); the patterns' lines last, one each.
-std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::string& fileName, bool perPattern = true);
+std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::string& fileName, bool perPattern = true,
+                                        FlpOrder order = FlpOrder::Number);
 
 }  // namespace gh

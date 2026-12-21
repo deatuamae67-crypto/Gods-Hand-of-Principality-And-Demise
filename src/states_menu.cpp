@@ -8,6 +8,7 @@
 #include <map>
 #include <cmath>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "app.hpp"
@@ -18,11 +19,16 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "platform.hpp"
+#include "psych.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
 #include "raylib.h"
+#include "rlgl.h"
+#include "scene.hpp"
+#include "scene_draw.hpp"
 #include "song_icons.hpp"
 #include "video.hpp"
+#include "weeks.hpp"
 
 #include "display_version.hpp"
 
@@ -438,39 +444,183 @@ private:
 
 // ------------------------------------------------------------------ Story --
 
+// A week of Story Mode (issue #104): the game's own, or a mod's
+// weeks/<file>.json (Psych's WeekData), with its pictures read when it is
+// first shown.
+struct StoryWeek {
+    bool builtin = false;
+    weeks::Week w;
+    std::vector<std::string> songIds;  // the library's ids of its songs found, in its order
+    std::vector<std::string> tracks;   // its songs' names, as it lists them
+    std::vector<std::string> diffs;
+    bool locked = false;
+    // Psych's look: storymenu/<file>, menubackgrounds/menu_<background>,
+    // images/menucharacters/<name>.json and menudifficulties/<difficulty>,
+    // the mod's own first.
+    scene::Files files;
+    scene::GraphicCache gfx{files};
+    bool loaded = false;
+    scene::Sprite item, bg;
+    std::array<scene::Sprite, 3> chars;
+    std::array<bool, 3> shown{}, confirm{};
+    std::map<std::string, scene::Sprite> diffPics;  // by lower-case name; no picture: no graphic
+    float itemH = 110, y = 0, targetY = 0;          // Psych's MenuItem
+    std::string scoreKey() const { return "week:" + (builtin ? std::string("ascension") : w.id()); }
+    std::string label() const {
+        if (builtin) return std::string(i18n::trText("WEEK 1"));
+        return pf::upper(w.storyName.empty() ? prettyName(w.file) : w.storyName);
+    }
+};
+
+// The weeks: the game's own first, then every enabled mod's in the songs'
+// order (Psych's mods/weeks/ last). Psych's rules: hideStoryMode leaves a
+// week out; a week is locked until the one its weekBefore names is done
+// (a score for any of its difficulties) unless startUnlocked - one the mod
+// does not have locks nothing here (Psych's base game weeks are not here) -
+// and hiddenUntilUnlocked hides it while locked.
+std::vector<std::unique_ptr<StoryWeek>> storyWeeks() {
+    App& a = app();
+    std::vector<std::unique_ptr<StoryWeek>> out;
+    {
+        auto own = std::make_unique<StoryWeek>();
+        own->builtin = true;
+        own->w.file = "ascension";
+        own->w.storyName = "THE BIG SHOW";
+        own->songIds = {"builtin:principality", "builtin:godshand", "builtin:demise"};
+        own->tracks = {"Principality", "Godshand", "Demise"};
+        own->diffs = {"Easy", "Normal", "Hard"};
+        out.push_back(std::move(own));
+    }
+    std::vector<weeks::Root> roots;
+    std::set<std::string> packs;
+    for (const SongEntry& e : a.library.songs())
+        if (!e.builtin && !e.pack.empty() && !e.modRoot.empty() && packs.insert(e.pack).second) roots.push_back({e.modRoot, e.pack});
+    roots.push_back({a.base + "mods/", ""});
+    const std::vector<weeks::Week> found = weeks::scan(roots);
+    auto done = [&](const weeks::Week& w) {
+        for (const std::string& d : weeks::difficultiesOf(w))
+            if (a.scores.get(Scores::key("week:" + w.id(), d))) return true;
+        return false;
+    };
+    for (const weeks::Week& w : found) {
+        if (w.hideStoryMode) continue;
+        bool locked = false;
+        if (!w.startUnlocked && !w.before.empty())
+            for (const weeks::Week& b : found)
+                if ((b.pack == w.pack || b.pack.empty()) && equalsI(b.file, w.before)) {
+                    locked = !done(b);
+                    break;
+                }
+        if (locked && w.hiddenUntilUnlocked) continue;
+        auto sw = std::make_unique<StoryWeek>();
+        sw->w = w;
+        sw->locked = locked;
+        sw->diffs = weeks::difficultiesOf(w);
+        for (const weeks::Song& song : w.songs) {
+            sw->tracks.push_back(song.name);
+            const std::string key = weeks::songKey(song.name);
+            const SongEntry* hit = nullptr;
+            for (const SongEntry& e : a.library.songs()) {
+                if (e.builtin || key.empty() || weeks::songKey(e.songKey) != key) continue;
+                if (e.pack == w.pack) {
+                    hit = &e;
+                    break;
+                }
+                if (!hit) hit = &e;
+            }
+            if (hit) sw->songIds.push_back(hit->id);
+        }
+        out.push_back(std::move(sw));
+    }
+    return out;
+}
+
 class StoryState : public State {
 public:
+    StoryState() {
+        App& a = app();
+        weeks_ = storyWeeks();
+        for (size_t i = 0; i < weeks_.size(); ++i)
+            if (weeks_[i]->scoreKey() == "week:" + a.storyWeekId) sel_ = int(i);
+        float targetY = 0;
+        for (auto& p : weeks_) {
+            setRoots(*p);
+            if (!p->builtin)
+                if (auto g = p->gfx.image("storymenu/" + p->w.file)) p->item.setGraphic(g);
+            p->itemH = p->item.graphic ? p->item.height : 64;
+            p->targetY = targetY;  // Psych: each under the last, at least 110 apart, and 10 more
+            targetY += std::max(p->itemH, 110.0f) + 10;
+        }
+        for (auto& p : weeks_) p->y = p->targetY - weeks_[size_t(sel_)]->targetY + 480;
+        pickDiff();
+        lerpScore_ = intended();
+    }
     bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
-    void update(double) override {
+    void update(double dt) override {
         App& a = app();
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        int& d = a.storyDiff;
-        d = clampv(d, 0, 2);
+        StoryWeek& w = cur();
+        loadPictures(w);
+        for (int i = 0; i < 3; ++i)
+            if (w.shown[size_t(i)]) w.chars[size_t(i)].updateAnim(dt);
+        // Psych's MenuItem: the chosen week slides to 480.
+        const float offY = w.targetY, k = float(std::exp(-dt * 10.2));
+        for (auto& p : weeks_) {
+            const float to = p->targetY - offY + 480;
+            p->y = to + (p->y - to) * k;
+        }
+        // The score counts up to the week's (Psych's lerpScore).
+        const long long want = intended();
+        lerpScore_ = (long long)std::floor(double(lerpScore_) + (double(want) - double(lerpScore_)) * std::clamp(dt * 30.0, 0.0, 1.0));
+        if (std::llabs(want - lerpScore_) < 10) lerpScore_ = want;
         if (go_) {  // Psych: the week flashes for a second, then the first song
-            if (a.now - goAt_ > 1.0) startWeek(diffs[d]);
+            if (a.now - goAt_ > 1.0) startWeek();
             return;
         }
-        if (a.input.left()) { d = (d + 2) % 3; sfxPlay(Sfx::Scroll); }
-        if (a.input.right()) { d = (d + 1) % 3; sfxPlay(Sfx::Scroll); }
-        if (a.input.back()) { sfxPlay(Sfx::Cancel); a.change(makeMainMenu()); }
+        const int n = int(weeks_.size());
+        if (a.input.up() || a.input.down()) {
+            sel_ = (sel_ + (a.input.up() ? n - 1 : 1)) % n;
+            a.storyWeekId = cur().scoreKey().substr(5);
+            sfxPlay(Sfx::Scroll);
+            pickDiff();
+        }
+        const int nd = int(cur().diffs.size());
+        if (nd > 0 && (a.input.left() || a.input.right())) {
+            diff_ = (diff_ + (a.input.left() ? nd - 1 : 1)) % nd;
+            a.storyDiffName = cur().diffs[size_t(diff_)];
+            diffAt_ = a.now;
+            sfxPlay(Sfx::Scroll);
+        }
+        if (a.input.back()) {
+            sfxPlay(Sfx::Cancel);
+            a.change(makeMainMenu());
+            return;
+        }
         if (a.input.accept()) {
+            StoryWeek& c = cur();
+            if (c.locked || c.songIds.empty()) {  // Psych: a locked week only says no
+                sfxPlay(Sfx::Cancel);
+                if (!c.locked) a.notify(std::string(i18n::tr("None of this week's songs is installed.")));
+                return;
+            }
             go_ = true;
             goAt_ = a.now;
             sfxPlay(Sfx::Confirm);
-            if (!pm::on()) startWeek(diffs[d]);
+            for (size_t i = 0; i < 3; ++i)
+                if (c.confirm[i]) c.chars[i].play("confirm", true);
+            if (!pm::on()) startWeek();
         }
     }
-    void startWeek(const char* diff) {
+    void startWeek() {
         App& a = app();
-        {
-            PlayRequest r;
-            r.songId = "builtin:principality";
-            r.diff = diff;
-            r.story = true;
-            r.storyQueue = {"builtin:godshand", "builtin:demise"};
-            a.change(makePlay(r));
-        }
+        const StoryWeek& w = cur();
+        PlayRequest r;
+        r.songId = w.songIds.front();
+        r.diff = diffName();
+        r.story = true;
+        r.storyQueue.assign(w.songIds.begin() + 1, w.songIds.end());
+        r.storyWeek = w.scoreKey().substr(5);
+        a.change(makePlay(r));
     }
     void draw() override {
         if (pm::on()) drawPsych();
@@ -478,91 +628,293 @@ public:
     }
 
 private:
-    // PulseForge's story mode: the week as a row of its campaign grid, its
-    // tracks, the difficulty between arrows and the week's score.
+    StoryWeek& cur() { return *weeks_[size_t(clampv(sel_, 0, int(weeks_.size()) - 1))]; }
+    const StoryWeek& cur() const { return *weeks_[size_t(clampv(sel_, 0, int(weeks_.size()) - 1))]; }
+    std::string diffName() const {
+        const StoryWeek& w = cur();
+        return w.diffs.empty() ? std::string("Normal") : w.diffs[size_t(clampv(diff_, 0, int(w.diffs.size()) - 1))];
+    }
+    long long intended() const {
+        const ScoreEntry* best = app().scores.get(Scores::key(cur().scoreKey(), diffName()));
+        return best ? best->score : 0;
+    }
+    // Psych: the last difficulty's name when the week has it, else Normal,
+    // else its first.
+    void pickDiff() {
+        App& a = app();
+        const StoryWeek& w = cur();
+        diff_ = 0;
+        bool found = false;
+        for (size_t i = 0; i < w.diffs.size() && !found; ++i)
+            if (equalsI(w.diffs[i], a.storyDiffName)) { diff_ = int(i); found = true; }
+        for (size_t i = 0; i < w.diffs.size() && !found; ++i)
+            if (equalsI(w.diffs[i], "Normal")) { diff_ = int(i); found = true; }
+        diffAt_ = a.now;
+    }
+    void setRoots(StoryWeek& w) {
+        if (w.builtin) return;
+        App& a = app();
+        std::vector<std::string> own;
+        if (auto it = a.library.packRoots().find(w.w.pack); it != a.library.packRoots().end()) own = it->second;
+        if (own.empty() && !w.w.root.empty()) own.push_back(w.w.root);
+        w.files.setRoots(own);
+        std::vector<std::string> shared = a.library.allAssetRoots();
+        if (!a.psychFolderInUse.empty()) {  // Psych's own menu characters (bf, gf, dad...)
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""})
+                if (DirectoryExists((base + sub).c_str())) shared.push_back(base + sub);
+        }
+        w.files.setSharedRoots(shared);
+    }
+    // Psych's MenuCharacter: images/menucharacters/<name>.json, its atlas
+    // menucharacters/<image>, idle looping at 24 fps and the confirm once,
+    // scaled, flipped and offset by its position; a name with no file shows
+    // bf's in black at 0.6, and "" none.
+    void loadPictures(StoryWeek& w) {
+        if (w.loaded) return;
+        w.loaded = true;
+        if (w.builtin) return;
+        App& a = app();
+        if (!w.w.background.empty())
+            if (auto g = w.gfx.image("menubackgrounds/menu_" + w.w.background)) {
+                w.bg.setGraphic(g);
+                w.bg.x = 0;
+                w.bg.y = 56;
+            }
+        for (size_t i = 0; i < 3; ++i) {
+            const std::string& name = w.w.chars[i];
+            if (name.empty()) continue;
+            std::string path = w.files.find("images/menucharacters/" + name + ".json");
+            const bool stand = path.empty();
+            if (stand) path = w.files.find("images/menucharacters/bf.json");
+            std::string text;
+            weeks::MenuCharacter mc;
+            if (path.empty() || !scene::readFile(path, text) || !weeks::parseMenuCharacter(text, mc)) continue;
+            scene::GraphicPtr g = w.gfx.atlas("menucharacters/" + mc.image);
+            if (!g) continue;
+            scene::Sprite& s = w.chars[i];
+            s.setGraphic(g);
+            s.addAnim(scene::Anim{"idle", psych::framesByPrefix(g->frames, mc.idleAnim), 24, true});
+            if (!mc.confirmAnim.empty() && mc.confirmAnim != mc.idleAnim) {
+                std::vector<int> f = psych::framesByPrefix(g->frames, mc.confirmAnim);
+                if (!f.empty()) {
+                    s.addAnim(scene::Anim{"confirm", std::move(f), 24, false});
+                    w.confirm[i] = true;
+                }
+            }
+            s.flipX = mc.flipX;
+            if (mc.scale != 1) {
+                s.scaleX = s.scaleY = mc.scale;
+                s.updateHitbox();
+            }
+            s.offsetX = mc.x;
+            s.offsetY = mc.y;
+            s.x = 320.0f * float(i + 1) - 150;
+            s.y = 70;
+            s.antialiasing = a.settings.antialiasing && mc.antialiasing;
+            if (stand) {
+                s.color = 0x000000;
+                s.alpha = 0.6f;
+            }
+            s.play("idle", true);
+            w.shown[i] = true;
+        }
+    }
+    const scene::Sprite* diffPicture(StoryWeek& w, const std::string& name) {
+        const std::string key = toLower(name);
+        auto it = w.diffPics.find(key);
+        if (it == w.diffPics.end()) {
+            scene::Sprite s;
+            if (!w.builtin)
+                if (auto g = w.gfx.image("menudifficulties/" + weeks::songPath(name))) s.setGraphic(g);
+            it = w.diffPics.emplace(key, std::move(s)).first;
+        }
+        return it->second.graphic ? &it->second : nullptr;
+    }
+    // A week's three menu characters in the 1280x720 frame, moved and scaled.
+    void drawMenuChars(StoryWeek& w, Vector2 at, float k) {
+        rlDrawRenderBatchActive();
+        rlPushMatrix();
+        rlTranslatef(at.x, at.y, 0);
+        rlScalef(k, k, 1);
+        SceneRenderer::smoothScaling = app().settings.antialiasing;
+        for (size_t i = 0; i < 3; ++i)
+            if (w.shown[i]) renderer_.drawLoose(w.chars[i]);
+        rlDrawRenderBatchActive();
+        rlPopMatrix();
+    }
+
+    // PulseForge's story mode: the weeks as rows of its campaign grid, the
+    // chosen one's tracks, the difficulty between arrows and the week's score.
     void drawPulseForge() {
         App& a = app();
         const double now = a.now;
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
+        StoryWeek& w = cur();
+        const std::string d = diffName();
         const pf::Palette p = pf::palette();
         gfx::beginCanvas();
         pf::background(now);
         pf::surface(pf::Surface::Story, now);
         pf::title("STORY MODE");
-        pf::hint("LEFT/RIGHT difficulty   ENTER start the week   ESC back");
+        pf::hint("UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back");
         pf::volume();
         pf::panel({150, 118, 980, 540});
-        pf::list({std::string(i18n::trText("WEEK 1")) + "  //  " + std::string(i18n::trText("THE BIG SHOW"))}, 0, {150, 118, 980, 60}, 40,
-                 1.45f, now, pf::kAccent, 1.0f, go_);
-        pf::text("TRACKS", 210, 200, 1.15f, p.muted);
-        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
-        for (int i = 0; i < 3; ++i) pf::text(tracks[i], 230, 232.0f + float(i) * 34, 1.45f, p.text);
-        pf::text("DIFFICULTY", 210, 370, 1.15f, p.muted);
-        const float bob = std::sin(float(now) * 4.0f) * 3.0f;
-        const std::string dn = pf::upper(i18n::trText(d));
+        pf::list(int(weeks_.size()), [&](int i) {
+            const StoryWeek& r = *weeks_[size_t(i)];
+            std::string row = r.label();
+            if (r.builtin) row += "  //  " + std::string(i18n::trText("THE BIG SHOW"));
+            else if (!r.w.pack.empty()) row += "  //  " + r.w.pack;
+            if (r.locked) row += "  (" + std::string(i18n::trText("LOCKED")) + ")";
+            return row;
+        }, sel_, {150, 118, 450, 540}, 40, 1.2f, now, pf::kAccent, 0.75f, go_);
+        const float x0 = 640;
+        pf::text("TRACKS", x0, 140, 1.15f, p.muted);
+        const size_t shownTracks = std::min<size_t>(w.tracks.size(), 6);
+        for (size_t i = 0; i < shownTracks; ++i) {
+            i18n::Untranslated already;
+            pf::text(w.tracks[i], x0 + 20, 172.0f + float(i) * 34, 1.45f, p.text);
+        }
+        if (w.tracks.size() > shownTracks) {
+            i18n::Untranslated already;
+            pf::text("+" + std::to_string(w.tracks.size() - shownTracks), x0 + 20, 172.0f + float(shownTracks) * 34, 1.3f, p.muted);
+        }
+        pf::text("DIFFICULTY", x0, 400, 1.15f, p.muted);
+        if (w.locked) {
+            pf::text("LOCKED", x0 + 20, 432, 2.0f, pf::kBad);
+        } else {
+            const float bob = std::sin(float(now) * 4.0f) * 3.0f;
+            const std::string dn = pf::upper(i18n::trText(d));
+            i18n::Untranslated already;
+            pf::text("<  " + dn + "  >", x0 + 20 + bob, 432, 2.0f, diffColor(d));
+        }
+        const ScoreEntry* best = a.scores.get(Scores::key(w.scoreKey(), d));
         {
             i18n::Untranslated already;
-            pf::text("<  " + dn + "  >", 230 + bob, 402, 2.0f, diffColor(d));
+            pf::text(std::string(i18n::trText("WEEK SCORE:")) + " " + (best ? fmtScore(best->score) : std::string("-")), x0, 490, 1.45f, p.accent);
         }
-        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        pf::text(best ? ("WEEK SCORE: " + fmtScore(best->score)) : std::string("WEEK SCORE: -"), 210, 470, 1.45f, p.accent);
-        // The week's three, small, at the right of the panel.
-        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-        const double bt = lastBeatTime();
-        for (int i = 0; i < 3; ++i) {
-            CharacterState c;
-            c.id = ids[i];
-            c.beatAt = bt;
-            drawCharacter(c, {720.0f + float(i) * 140.0f, 560}, 0.34f, now, false);
+        // The week's three, small, at the bottom right of the panel.
+        if (w.builtin) {
+            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
+            const double bt = lastBeatTime();
+            for (int i = 0; i < 3; ++i) {
+                CharacterState c;
+                c.id = ids[i];
+                c.beatAt = bt;
+                drawCharacter(c, {700.0f + float(i) * 140.0f, 645}, 0.3f, now, false);
+            }
+        } else {
+            drawMenuChars(w, {x0 - 20, 520}, 0.38f);
         }
-        pf::statusBar(std::string("Week 1  //  ") + std::string(i18n::trText(d)) + "  //  3 tracks", pf::kGood);
+        {
+            i18n::Untranslated already;
+            const std::string tracksN = std::to_string(w.tracks.size()) + " " + std::string(i18n::trText(w.tracks.size() == 1 ? "track" : "tracks"));
+            pf::statusBar(w.label() + "  //  " + std::string(i18n::trText(d)) + "  //  " + tracksN, w.locked ? pf::kBad : pf::kGood);
+        }
         gfx::endCanvas();
     }
 
-    // Psych's StoryMenuState: a black bar with the week's score and title,
-    // the yellow band (0xF9CF51) with the week's characters, the week under
-    // it, the difficulty between its arrows on the right, and the tracks in
-    // pink under Menu_Tracks.
+    // Psych's StoryMenuState: the weeks' pictures sliding under the yellow
+    // band (0xF9CF51) with the chosen week's characters and background, the
+    // black bar with the week's score and name over them, the difficulty
+    // between its arrows on the right, and the tracks in pink under
+    // Menu_Tracks.
     void drawPsych() {
         App& a = app();
         const double now = a.now;
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
+        StoryWeek& w = cur();
+        const std::string d = diffName();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
         gfx::beginCanvas();
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, BLACK);
-        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        pm::vcr("WEEK SCORE: " + std::to_string(best ? best->score : 0), 10, 10, 32, WHITE, -1, 0);
-        pm::vcr("THE BIG SHOW", gfx::W - 10, 10, 32, fade(WHITE, 0.7f), 1, 0);
-        DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
-        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-        const double bt = lastBeatTime();
-        for (int i = 0; i < 3; ++i) {  // Psych: at a quarter of the width apart
-            CharacterState c;
-            c.id = ids[i];
-            c.beatAt = bt;
-            drawCharacter(c, {gfx::W * 0.25f * float(i + 1), 420}, i == 2 ? 0.56f : 0.6f, now, false);
+        // The weeks (storymenu/<file>.png; lettered without one), the chosen
+        // one at full alpha unless locked, flashing when picked.
+        pm::Sheet& ui = pm::assets().arrows;
+        const std::vector<int> lockAnim = ui.ok() ? ui.anim("lock") : std::vector<int>{};
+        for (size_t i = 0; i < weeks_.size(); ++i) {
+            StoryWeek& r = *weeks_[i];
+            if (r.y > gfx::H || r.y + r.itemH < 56) continue;
+            const float alpha = (int(i) == sel_ && !r.locked) ? 1.0f : 0.6f;
+            const bool flash = go_ && int(i) == sel_ && std::fmod((now - goAt_) * 10.0, 2.0) < 1.0;
+            float right = 0;
+            if (r.item.graphic) {
+                r.item.x = (gfx::W - r.item.width) * 0.5f;
+                r.item.y = r.y;
+                r.item.alpha = alpha;
+                r.item.color = flash ? 0x33FFFF : 0xFFFFFF;
+                renderer_.drawLoose(r.item);
+                right = r.item.x + r.item.width;
+            } else {
+                const std::string label = r.label();
+                const float ww = pm::boldWidth(label, 64);
+                pm::bold(label, (gfx::W - ww) * 0.5f, r.y, 64, alpha * (flash ? 0.35f : 1.0f));
+                right = (gfx::W + ww) * 0.5f;
+            }
+            if (r.locked) {
+                if (!lockAnim.empty()) {
+                    const Vector2 ls = ui.size(lockAnim[0]);
+                    ui.draw(lockAnim[0], {right + 10, r.y + r.itemH * 0.5f - ls.y * 0.5f}, 1.0f, WHITE);
+                } else {
+                    i18n::Untranslated already;
+                    pm::vcr("LOCKED", right + 10, r.y + r.itemH * 0.5f - 16, 32, WHITE, -1, 1.25f);
+                }
+            }
         }
-        // The week (storymenu/<week>.png in Psych; lettered here, it has no picture).
-        const float ww = pm::boldWidth("WEEK 1", 64);  // chosen: it flashes, as Psych's
-        pm::bold("WEEK 1", (gfx::W - ww) * 0.5f, 466, 64, go_ && std::fmod((now - goAt_) * 10.0, 2.0) < 1.0 ? 0.35f : 1.0f);
-        // Difficulty: < picture >
-        const Vector2 as = pm::storyArrowSize();
-        const float lx = 850, ly = 476;
-        pm::storyArrow(true, a.input.isDown(KEY_LEFT), {lx, ly});
-        pm::storyArrow(false, a.input.isDown(KEY_RIGHT), {lx + 376, ly});
-        pm::difficulty(d, {lx + as.x + (376 - as.x) * 0.5f, ly + as.y * 0.5f}, 1.0f, diffColor(d));
+        DrawRectangleRec({0, 0, gfx::W, 56}, BLACK);
+        // Difficulty: < picture >, hidden while the week is locked.
+        if (!w.locked) {
+            const Vector2 as = pm::storyArrowSize();
+            const float lx = 850, ly = 462;
+            pm::storyArrow(true, a.input.isDown(KEY_LEFT), {lx, ly});
+            pm::storyArrow(false, a.input.isDown(KEY_RIGHT), {lx + 376, ly});
+            // Psych: it drops 30 pixels into place and fades in, in 0.07 s.
+            const float t = float(std::clamp((a.now - diffAt_) / 0.07, 0.0, 1.0));
+            if (const scene::Sprite* pic = diffPicture(w, d)) {
+                scene::Sprite s = *pic;
+                s.x = lx + 60 + (308 - s.width) / 3;
+                s.y = ly - s.height + 50 + 30 * t;
+                s.alpha = t;
+                renderer_.drawLoose(s);
+            } else {
+                pm::difficulty(d, {lx + as.x + (376 - as.x) * 0.5f, ly + as.y * 0.5f}, t, diffColor(d));
+            }
+        }
+        DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
+        if (w.bg.graphic) renderer_.drawLoose(w.bg);
+        if (w.builtin) {
+            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
+            const double bt = lastBeatTime();
+            for (int i = 0; i < 3; ++i) {  // Psych: at a quarter of the width apart
+                CharacterState c;
+                c.id = ids[i];
+                c.beatAt = bt;
+                drawCharacter(c, {gfx::W * 0.25f * float(i + 1), 420}, i == 2 ? 0.56f : 0.6f, now, false);
+            }
+        } else {
+            for (size_t i = 0; i < 3; ++i)
+                if (w.shown[i]) renderer_.drawLoose(w.chars[i]);
+        }
         // Tracks
-        const Assets& pa = pm::assets();
-        if (pa.tracks.id) DrawTexture(pa.tracks, int(gfx::W * 0.07f + 100), 56 + 425, WHITE);
-        else pm::vcr("TRACKS", gfx::W * 0.07f + 200, 56 + 430, 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
-        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
-        for (int i = 0; i < 3; ++i)
-            pm::vcr(tracks[i], gfx::W * 0.5f - gfx::W * 0.35f, 56 + 485 + 32.0f * float(i), 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+        const pm::Assets& pa = pm::assets();
+        if (pa.tracks.id) DrawTexture(pa.tracks, int(gfx::W * 0.07f + 100 - pa.tracks.width * 0.5f), 56 + 425, WHITE);
+        else pm::vcr("TRACKS", gfx::W * 0.07f + 100, 56 + 430, 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+        {
+            i18n::Untranslated already;
+            for (size_t i = 0; i < w.tracks.size() && i < 8; ++i)
+                pm::vcr(pf::upper(w.tracks[i]), gfx::W * 0.5f - gfx::W * 0.35f, 56 + 485 + 32.0f * float(i), 32,
+                        Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+            pm::vcr(std::string(i18n::trText("WEEK SCORE:")) + std::to_string(lerpScore_), 10, 10, 32, WHITE, -1, 0);
+            const std::string title = w.builtin ? std::string(i18n::trText("THE BIG SHOW")) : pf::upper(w.w.storyName);
+            pm::vcr(title, gfx::W - 10, 10, 32, fade(WHITE, 0.7f), 1, 0);
+        }
         gfx::endCanvas();
     }
-    using Assets = pm::Assets;
 
+    std::vector<std::unique_ptr<StoryWeek>> weeks_;
+    SceneRenderer renderer_;
+    int sel_ = 0, diff_ = 0;
+    double diffAt_ = 0;
+    long long lerpScore_ = 0;
     bool go_ = false;
     double goAt_ = 0;
 };

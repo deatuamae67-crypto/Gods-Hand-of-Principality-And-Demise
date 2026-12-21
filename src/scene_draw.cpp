@@ -653,8 +653,9 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             if (sp->visible && (sp->shader || !sp->moreShaders.empty())) prepareTextLayers(sc, *sp, any);
             continue;
         }
-        const Sprite& s = *sp;
+        Sprite& s = *sp;
         if (s.moreShaders.empty() || !s.visible || s.kind == scene::Kind::Marker) continue;
+        scene::checkEmptyFrame(s);  // issue #121
         if (!s.graphic || s.graphic->frames.empty()) continue;
         std::vector<std::pair<CompiledShader*, const scene::ShaderInstance*>> chain;
         auto addLayer = [&](const scene::ShaderPtr& p) {
@@ -1013,6 +1014,7 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             drawText(s, cam);
             continue;
         }
+        scene::checkEmptyFrame(s);  // a shader's sprite with no picture (issue #121)
         if (s.kind == scene::Kind::Character) {
             const auto& c = static_cast<const scene::Character&>(s);
             if (c.builtin) {

@@ -915,6 +915,7 @@ std::string makeFlpCount(int current, bool playlists, bool emptyList = false) {
         return d;
     };
     array(0xC7, "26.1.3.5570");
+    ev += char(0x9C) + le(145500, 4);  // the tempo, 145.5 BPM (x 1000)
     ev += char(0xAC) + le(7, 4) + char(4) + std::string("\1\2\3\4", 4);  // FL Studio 25+: a dword, then 4 bytes
     word(0x41, 1);
     array(0xC1, utf16("Lead"));
@@ -968,7 +969,19 @@ void testFlpCount() {
     };
     SCHECK(has("Notes FL Studio plays: 15") && has("Unique notes: 13 (2 stacked copies") && has("Muted clips: 1 (left out") &&
            has("1 play nothing, 1 play only past it") && has(": 31") && has("never play: 2") && has("with no notes: 3") &&
-           has("Length: 10 bars") && has("Pattern 1 \"Lead\": 6 notes (5 unique), 6 clips, 1 muted, 1 silent, 1 cut - plays 15 (13 unique)"));
+           has("Length: 10 bars (39.58 beats, 3,800 ticks)") && has("Tempo: 145.5 BPM") && has("times its clips (trims left out): 36") &&
+           has("Pattern 1 \"Lead\": 6 notes (5 unique), 6 clips, 1 muted, 1 silent, 1 cut (x clips: 36) - plays 15 (13 unique)"));
+    // The patterns' lines in another order (issue #110, as Note Counter TD's).
+    auto order = [&](FlpOrder o) {
+        const std::vector<std::string> l = flpCountReport(r, "song.flp", true, o);
+        std::string firsts;
+        for (size_t i = l.size() - 3; i < l.size(); ++i) firsts += l[i].substr(8, 1);
+        return firsts;
+    };
+    SCHECK(order(FlpOrder::Number) == "123" && order(FlpOrder::NotesUp) == "321" && order(FlpOrder::NotesDown) == "123" &&
+           order(FlpOrder::ClipsUp) == "231" && order(FlpOrder::ClipsDown) == "132" && order(FlpOrder::Name) == "123" &&
+           order(FlpOrder::TimesDown) == "123" && order(FlpOrder::PlayedUp) == "231");
+    SCHECK(std::string(flpOrderName(FlpOrder::TimesUp)) == "notes x clips low to high" && std::string(flpOrderName(FlpOrder::kCount)) == "pattern number");
     // Muted clips counted when asked: the muted one plays its 6 notes (5 unique).
     FlpCountOptions withMuted;
     withMuted.skipMuted = false;

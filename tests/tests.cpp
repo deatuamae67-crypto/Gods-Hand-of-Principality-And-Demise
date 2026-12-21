@@ -1711,6 +1711,31 @@ static void testGameModifiers() {
         s.press(0, 1000);
         CHECK(near(s.health, 0.73));
     }
+    {  // Every note of a stack gives its health and drains (issue #161): Over Health goes on with stacked notes
+        Chart c = simpleChart();
+        c.multiplyNotes(3);
+        SessionConfig o;
+        o.overBf = true;
+        Session s;
+        s.init(c, o);
+        s.health = 2.0;
+        s.press(0, 1000);
+        CHECK(near(s.health, 2.0 + 3 * 0.023));
+        Session d;
+        d.init(c, SessionConfig{});
+        d.setDrain(0.1, 0, false);
+        d.health = 1.0;
+        d.update(1001);  // the opponent's stack of three at 1000
+        CHECK(near(d.health, 0.7));
+        Chart huge = simpleChart();
+        huge.multiplyNotes(5000000000ull);  // a big count stays finite
+        Session h;
+        h.init(huge, o);
+        h.health = 1.0;
+        h.press(0, 1000);
+        CHECK(std::isfinite(h.health) && h.health > 1e6);
+        CHECK(h.settleOver() > 1e6 && h.health == 2.0);
+    }
     {  // Held notes (issue #104): Psych 0.6.3's sustain pieces, a step apart - floor(1000 / 125) + 1 of
        // them at 120 BPM, each a note's 0.023 - and none with Act as one hit for holds
         Chart c = simpleChart();

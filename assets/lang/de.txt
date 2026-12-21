@@ -1231,3 +1231,30 @@ Storage type: %s from the next start	Speicherort: %s ab dem nächsten Start
 UP/DOWN: preset   ENTER or click it again: import   ESC back	HOCH/RUNTER: Preset   ENTER oder erneut klicken: importieren   ESC zurück
 No presets yet: Export settings writes one	Noch keine Presets: Einstellungen exportieren schreibt eins
 IMPORT SETTINGS	EINSTELLUNGEN IMPORTIEREN
+%s = %.2f Hz: %s notes over %.4g steps	%s = %.2f Hz: %s Noten über %.4g Steps
+%s notes of %s (%.2f Hz) in lane %d%s	%s Noten von %s (%.2f Hz) in Bahn %d%s
+Could not save %s	%s konnte nicht gespeichert werden
+ (%.2f beats, %s ticks)	 (%.2f Beats, %s Ticks)
+ (x clips: %s)	 (x Clips: %s)
+Each pattern's notes times its clips (trims left out): %s	Noten jedes Patterns mal seine Clips (ohne Kürzungen): %s
+LOCKED	GESPERRT
+None of this week's songs is installed.	Keiner der Songs dieser Woche ist installiert.
+ORDER: %s (O)	REIHENFOLGE: %s (O)
+Patterns ordered by %s	Patterns sortiert nach %s
+Press BACK to Skip	ZURÜCK drücken zum Überspringen
+The report is saved: %s	Der Bericht ist gespeichert: %s
+UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back	HOCH/RUNTER Woche   LINKS/RECHTS Schwierigkeit   ENTER Woche starten   ESC zurück
+WEEK SCORE:	WOCHENPUNKTE:
+track	Lied
+tracks	Lieder
+pattern number	Pattern-Nummer
+pattern name A-Z	Pattern-Name A-Z
+notes low to high	Noten aufsteigend
+notes high to low	Noten absteigend
+clips low to high	Clips aufsteigend
+clips high to low	Clips absteigend
+notes x clips low to high	Noten x Clips aufsteigend
+notes x clips high to low	Noten x Clips absteigend
+notes played low to high	gespielte Noten aufsteigend
+notes played high to low	gespielte Noten absteigend
+Lanes 1-%d: the opponent's, %d-%d: yours	Bahnen 1-%d: die des Gegners, %d-%d: deine

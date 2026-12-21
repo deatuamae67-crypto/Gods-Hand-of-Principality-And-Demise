@@ -119,6 +119,9 @@ struct PlayRequest {
     // Psych's startOnTime; no score or replay is kept. -1: from the start.
     double startOnMs = -1;
     std::vector<std::string> storyQueue;  // songs still to play after this one
+    // The week's score is kept as "week:<this>": the game's own week is
+    // "ascension", a mod's "<its folder>/<its file>" (Psych's weeks/<file>.json).
+    std::string storyWeek = "ascension";
     long long storyScore = 0;
     long long storyMisses = 0;
     int storySongs = 0;
@@ -210,6 +213,9 @@ public:
 
     // remembered menu positions
     int mainSel = 0, freeplaySel = 0, freeplayDiff = 1, storyDiff = 1;
+    // Story Mode: the week chosen and the last difficulty's name (Psych keeps
+    // it from week to week when the week has it).
+    std::string storyWeekId, storyDiffName = "Normal";
     // What FREEPLAY, RENDER MODE or AUTOCHART on the main menu opened the song list for.
     enum class SongListMode { Play, Render, AutoChart, Sniff } songListMode = SongListMode::Play;
 

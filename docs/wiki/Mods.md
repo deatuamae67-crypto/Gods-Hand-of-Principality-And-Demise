@@ -34,7 +34,7 @@ The Psych Engine layout:
 | `sounds/`, `music/`, `fonts/`, `videos/`, `shaders/` | What scripts and stages load by name |
 | `scripts/` | Scripts that run in every song of the mod |
 | `custom_events/`, `custom_notetypes/` | Events and note types: a `.txt` description and a script |
-| `weeks/` | Psych's week files. Pulseforge Rewrite lists every song of the mod in Freeplay; its Story mode has the game's own songs |
+| `weeks/` | Psych's week files: the mod's weeks in Story Mode, after the game's own, in `weekList.txt`'s order (`weekBefore` locks a week until that one is beaten; `hideStoryMode`, `hiddenUntilUnlocked`, `difficulties`, `storyName`, `weekBackground` and `weekCharacters` as Psych's). Freeplay still lists every song of the mod. Made and changed in the Week Editor |
 | `data/settings.json` | The mod's settings: chosen in MODS → SETTINGS, read with `getModSetting` |
 
 ### Characters for the game's own songs

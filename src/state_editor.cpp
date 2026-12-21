@@ -3784,6 +3784,33 @@ private:
                                      fmtThousands((long long)u.flattened).c_str()));
                 }
                 note("Taps closer than that on a lane go; stacks become one note.");
+                // Spam tuning (issue #110): FL Studio's way of hearing a spam -
+                // its notes at a note's frequency sound as that note with the
+                // hitsounds on (A4: 440 notes a second).
+                y += 4;
+                heading("Spam tuning (as in FL Studio)");
+                {
+                    static const std::vector<std::string> names = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                    ui_.choice(row(), "Note", names, tuneNote_, 128);
+                }
+                ui_.stepper(row(), "Octave", tuneOct_, 1, 0, 9, "%.0f");
+                ui_.stepper(row(), "Rows (steps)", tuneSteps_, 1, 0.0625, kNoTop, "%.4g");
+                tuneLane_ = clampv(tuneLane_, 1.0, double(2 * keys_));
+                ui_.stepper(row(), "Lane", tuneLane_, 1, 1, double(2 * keys_), "%.0f");
+                note(TextFormat(i18n::trf("Lanes 1-%d: the opponent's, %d-%d: yours"), keys_, keys_ + 1, 2 * keys_));
+                {
+                    const double hz = edtools::tuneHz(tuneNote_, int(tuneOct_));
+                    const double lenMs = tuneSteps_ * sectionStepMs(sectionAt(cur_));
+                    note(TextFormat(i18n::trf("%s = %.2f Hz: %s notes over %.4g steps"), edtools::tuneName(tuneNote_, int(tuneOct_)).c_str(), hz,
+                                    fmtThousands((long long)(std::floor(lenMs * hz / 1000.0 - 1e-9) + 1)).c_str(), tuneSteps_));
+                }
+                if (ui_.button(row(), "Place Tuned Spam")) placeTunedSpam();
+                if (ui_.button(row(), hitPlayer_ && hitOpponent_ ? "Hitsounds: on" : "Hitsounds: turn on")) {
+                    hitPlayer_ = hitOpponent_ = true;
+                    flash("Hitsounds on: play the chart to hear the tuned spam");
+                }
+                note("From the line, in that lane: played with the hitsounds,");
+                note("the spam is heard as that note.");
                 break;
             }
             case 7: {  // Echo: Threadripper's (issue #86)
@@ -6554,6 +6581,22 @@ private:
         dirty_ = statsDirty_ = true;
         flash(TextFormat("%s notes added%s", fmtThousands((long long)n).c_str(), n >= 5000000 ? " (5,000,000 at most a click)" : ""));
     }
+    // Spam tuning (issue #110): the tab's note as a spam from the line, in
+    // its lane, Rows steps long (the section's steps).
+    void placeTunedSpam() {
+        const double hz = edtools::tuneHz(tuneNote_, int(tuneOct_));
+        const double lenMs = tuneSteps_ * sectionStepMs(sectionAt(cur_));
+        const int col = std::clamp(int(tuneLane_) - 1, 0, 2 * keys_ - 1);
+        snapshotRange(cur_ - 1, cur_ + lenMs + 1);
+        constexpr size_t kMaxAdded = 5000000;
+        const size_t before = notes_.size();
+        const double made = edtools::tunedSpam(notes_, cur_, lenMs, hz, col, kMaxAdded);
+        dirty_ = statsDirty_ = true;
+        flash(TextFormat(i18n::trf("%s notes of %s (%.2f Hz) in lane %d%s"), fmtThousands((long long)made).c_str(),
+                         edtools::tuneName(tuneNote_, int(tuneOct_)).c_str(), hz, col + 1,
+                         notes_.size() - before >= kMaxAdded ? " (5,000,000 at most a click)" : ""));
+    }
+
     // EZ Spam Mode: a note placed at (t, col) brings Spam Count x Spam
     // Multiplier - 1 more, each 1/Multiplier step later and Scroll Amount
     // lanes over (wrapping round both sides' lanes).
@@ -6816,6 +6859,10 @@ private:
     int spamRange_ = 0;
     double laneShift_ = 1, unstackMs_ = 1;
     bool laneCap_ = false;
+    // Spam tuning (issue #110): the note (0 C .. 11 B), its octave, how many
+    // steps and which lane (1-based).
+    int tuneNote_ = 9;
+    double tuneOct_ = 4, tuneSteps_ = 16, tuneLane_ = 5;
     // Echo tab (Threadripper's)
     edtools::EchoOptions echo_;
     int echoSource_ = 0;

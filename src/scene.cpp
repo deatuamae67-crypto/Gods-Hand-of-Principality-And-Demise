@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "scene.hpp"
+#include "flixel_default.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -695,6 +696,9 @@ void Character::dance() {
 
 static uint64_t gAnimSerial = 0;
 uint64_t animSerial() { return gAnimSerial; }
+static double gFrameStamp = 0;
+void setFrameStamp(double t) { gFrameStamp = t; }
+double frameStamp() { return gFrameStamp; }
 
 void Character::playAnim(const std::string& n, bool force, bool rev, int startFrame) {
     specialAnim = false;
@@ -710,24 +714,16 @@ void Character::playAnim(const std::string& n, bool force, bool rev, int startFr
     }
 }
 
-void Character::sing(const std::string& anim) {
+void Character::sing(const std::string& anim, double noteMs) {
     holdTimer = 0;
-    // Every note starts the pose over, as Psych and JS Engine do (issue #92:
-    // spam shows as spam). The same pose twice in one frame is one start.
-    if (!builtin && anim == lastAnim && now == lastAnimAt && !specialAnim) return;
-    // Dense spam (a note of the same direction every frame) would keep the
-    // pose on its first frame, so the character looks frozen (issue #153).
-    // The same pose only starts over once it has shown a little of itself:
-    // half its length, at least two of its frames and at most 0.125 s.
-    // A new direction still switches at once.
-    if (!builtin && !specialAnim && !finished && anim == lastAnim && anim == curAnimName()) {
-        if (const Anim* a = curAnim(); a && a->fps > 0 && a->frames.size() > 2) {
-            const double frameLen = 1.0 / a->fps;
-            const double len = double(a->frames.size()) * frameLen;
-            const double gap = std::max(2.0 * frameLen, std::min(len * 0.5, 0.125));
-            if (now - lastAnimAt < gap) return;
-        }
-    }
+    // Every note starts the pose over (issue #92: spam shows as spam), once a
+    // frame: the frame's first note's (H-Slice's bfHit, issues #153 and #163).
+    // Spam in several directions then changes pose every frame as in
+    // H-Slice+JS, instead of the last lane hit taking it every frame.
+    if (!builtin && !specialAnim && now == singFrame && gFrameStamp == singStamp && !(noteMs < singNoteMs)) return;
+    singFrame = now;
+    singStamp = gFrameStamp;
+    singNoteMs = noteMs;
     playAnim(anim, true);
 }
 
@@ -1464,7 +1460,33 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     }
 }
 
+const char* const kFlixelDefaultFile = "embedded:flixel/images/logo/default.png";
+
+GraphicPtr flixelDefaultGraphic() {
+    static const GraphicPtr g = [] {
+        auto p = std::make_shared<Graphic>();
+        p->files.push_back(kFlixelDefaultFile);
+        p->sizes.push_back({16, 16});
+        psych::AtlasFrame f;
+        f.name = "default";
+        f.w = f.fw = 16;
+        f.h = f.fh = 16;
+        p->frames.push_back(f);
+        return p;
+    }();
+    return g;
+}
+
+void checkEmptyFrame(Sprite& s) {
+    if (s.graphic || s.kind != Kind::Sprite || (!s.shader && s.moreShaders.empty())) return;
+    s.setGraphic(flixelDefaultGraphic());
+}
+
 bool readFile(const std::string& path, std::string& out) {
+    if (path == kFlixelDefaultFile) {
+        out.assign(reinterpret_cast<const char*>(kFlixelDefaultPng), kFlixelDefaultPngSize);
+        return true;
+    }
     std::ifstream f(toPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());

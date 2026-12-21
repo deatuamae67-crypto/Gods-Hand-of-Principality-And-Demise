@@ -213,6 +213,7 @@ void PlayState::update(double dt) {
     noteRaster_.prepare();
     App& a = app();
     const double now = a.now;
+    scene::setFrameStamp(now);  // one sing pose start a frame (issues #153 and #163)
     if (phase_ == Phase::Loading) {
         if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             prep_ = job_.get();
@@ -254,6 +255,7 @@ void PlayState::update(double dt) {
         }
     }
     if (psych_ && updateVideos(dt)) return;  // a cutscene holds the game
+    if (psych_ && dialogue_) updateDialogue(dt);
     if (psych_ && substate_.active) {
         const std::string name = substate_.name;
         if (scripts_) scripts_->call("onCustomSubstateUpdate", {scene::Value(name), scene::Value(dt)});
@@ -287,6 +289,7 @@ void PlayState::update(double dt) {
         // cannot play what it waits for.
         if (psych_) psychUpdate(dt);
         if (phase_ != Phase::Waiting) return;  // a script started it
+        if (dialogue_) return;                 // the dialogue starts it when it ends
         if (req_.preview) { startPreview(); return; }
         const auto asked = [&](int code) { return std::find(scriptKeys_.begin(), scriptKeys_.end(), code) != scriptKeys_.end(); };
         if (a.input.back() && !asked(KEY_ESCAPE) && !asked(KEY_BACKSPACE)) { exitToMenu(); return; }
@@ -296,6 +299,7 @@ void PlayState::update(double dt) {
     }
     if (phase_ == Phase::Ending) {
         if (psych_) psychUpdate(dt);
+        if (dialogue_) return;  // the song's closing dialogue ends it
         if (!req_.preview && (now - endWaitStart_ > 8.0 || a.input.accept())) { endRequested_ = true; finish(); }
         return;
     }
@@ -407,10 +411,11 @@ void PlayState::update(double dt) {
     for (int side = 0; side < 2; ++side)
         for (int l = 0; l < chart_.keys; ++l)
             if (session_.isHolding(side, l)) {
+                const long long h = session_.activeHold(side, l);
                 // Rainbow (#104): the receptor lit in the colour of the hold's
                 // piece passing it now - each step of a hold has its own, as JS
                 // Engine's hold pieces light the receptor one after another.
-                if (const long long h = session_.activeHold(side, l); rainbow && h >= 0 && size_t(h) < session_.lane(side, l).size()) {
+                if (rainbow && h >= 0 && size_t(h) < session_.lane(side, l).size()) {
                     const LaneNote& n = session_.lane(side, l)[size_t(h)];
                     const double stepMs = std::max(1.0, chart_.stepMs(n.t));
                     const double piece = n.t + std::floor(std::max(0.0, songMs_ - n.t) / stepMs) * stepMs;
@@ -419,7 +424,7 @@ void PlayState::update(double dt) {
                 // Psych hits a hold's pieces one step apart, each starting the
                 // receptor's animation over; JS Engine's own style (Sustain
                 // animation: Once) keeps the first one lit to the end.
-                if (holdOnce) strumKeepLit(side, l);
+                if (holdOnce) strumKeepLit(side, l, h);
                 else if (now - confirmAt_[side][l] >= chart_.stepMs(songMs_) / 1000.0 / rate_) strumConfirm(side, l);
                 CharacterState& c = charOf(side);
                 c.singUntil = std::max(c.singUntil, now + 0.12);
@@ -928,6 +933,7 @@ void PlayState::restart() {
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
             confirmAt_[s][l] = confirmUntil_[s][l] = 0;
+            keptHold_[s][l] = -1;
             confirmColor_[s][l] = notecolor::kOwn;
         }
     for (bool& b : confirmHeld_) b = false;
@@ -1198,18 +1204,24 @@ void PlayState::strumConfirm(int side, int lane) {
     confirmUntil_[side][lane] = now + lit;
 }
 
-// A held note's receptor stays lit without starting its hit over.
-void PlayState::strumKeepLit(int side, int lane) {
+// A held note's receptor stays lit without starting its hit over (Sustain
+// animation: Once, JS Engine's): its hit plays once and its last picture
+// stays to the end of the hold. A frame slower than the light (a dense
+// chart) never starts it over while the same hold goes on (issue #160).
+void PlayState::strumKeepLit(int side, int lane, long long hold) {
     if (lane < 0 || lane >= kMaxKeys) return;
     const double now = app().now;
     if (side == 1 && heldCount_[lane] > 0 && !cfg_.botplay) {
         confirmHeld_[lane] = true;
+        keptHold_[side][lane] = hold;
         return;
     }
-    if (now >= confirmUntil_[side][lane]) {  // not lit (a script or the start of the hold): lit as a hit
+    if (now >= confirmUntil_[side][lane] && keptHold_[side][lane] != hold) {  // not lit (a script, a new hold): lit as a hit
         strumConfirm(side, lane);
+        keptHold_[side][lane] = hold;
         return;
     }
+    keptHold_[side][lane] = hold;
     confirmUntil_[side][lane] = std::max(confirmUntil_[side][lane], now + chart_.stepMs(songMs_) * 1.25 / 1000.0 / rate_);
 }
 
@@ -1469,7 +1481,7 @@ void PlayState::handleNoteEvents() {
                 const int who = singerOf(ev.flags);  // Play Both Sides: the opponent sings its own notes
                 strumHit(1, ev.lane, ev.time, ev.flags);
                 vis_.hit(int(ev.rating));
-                if (!(ev.flags & kFlagNoAnim)) charOf(who).sing(dir, now, ev.length / 1000.0 / rate_);
+                if (!(ev.flags & kFlagNoAnim)) charOf(who).sing(dir, now, ev.length / 1000.0 / rate_, ev.time);
                 fileCharSing(who, ev, 1);
                 mixer().setTrackVolume(who == 1 ? Mixer::kVoicePlayer : Mixer::kVoiceOpponent, 1.0f);
                 const RatingInfo& ri = ratingInfo(ev.rating);
@@ -1546,7 +1558,7 @@ void PlayState::handleNoteEvents() {
                     if (ev.length > 0 && a.settings.opponentHoldSplashes)
                         startHoldCover(0, ev.lane, ev.time + ev.length, confirmColor_[0][ev.lane]);
                 }
-                if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_);
+                if (!(ev.flags & kFlagNoAnim)) charOf(0).sing(dir, now, ev.length / 1000.0 / rate_, ev.time);
                 fileCharSing(0, ev);
                 if (psych_) psychNoteHit(ev, true);
                 break;
@@ -2074,7 +2086,7 @@ void PlayState::finish() {
         r.req.storySongs += 1;
         if (r.req.storyQueue.empty()) {
             ScoreEntry w{r.req.storyScore, r.req.storyAccSum / r.req.storySongs, r.req.storyMisses, "", ""};
-            a.scores.submit(Scores::key("week:ascension", req_.diff), w);
+            a.scores.submit(Scores::key("week:" + req_.storyWeek, req_.diff), w);
         }
     }
 #ifdef GH_ENABLE_GHX

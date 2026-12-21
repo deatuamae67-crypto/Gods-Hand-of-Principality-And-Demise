@@ -103,6 +103,18 @@ struct Unstacked {
 };
 Unstacked removeStacked(Notes& notes, double a, double b, double ms);
 
+// Spam tuning (issue #110, FL Studio's way of hearing spam): a spam's notes
+// at `hz` a second sound as that pitch with the hitsounds on (a note of A4
+// is 440 notes a second). tuneHz: the frequency of `semitone` (0 C .. 11 B)
+// in `octave` (A4 = 440 Hz, equal temperament); tuneName: "C#5".
+double tuneHz(int semitone, int octave);
+std::string tuneName(int semitone, int octave);
+// The notes of lane `col` from t0 for lenMs, 1000/hz ms apart, each a note
+// of its own; the ones of a millisecond are one stack (what the editor
+// keeps; saving writes each one). Returns the notes made (stacks counted
+// whole); at most maxAdd notes of the editor are added.
+double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size_t maxAdd);
+
 // Threadripper's Repeat Sections: each section from `first` to `last` gets
 // the notes of the section `back` before it (what was there goes), timed to
 // its tempo; with swap the copies change sides. flags < 0 takes the

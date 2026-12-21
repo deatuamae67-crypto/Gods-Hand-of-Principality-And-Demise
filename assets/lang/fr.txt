@@ -1214,3 +1214,30 @@ Storage type: %s from the next start	Type de stockage : %s dès le prochain dém
 UP/DOWN: preset   ENTER or click it again: import   ESC back	HAUT/BAS : preset   ENTRÉE ou reclique : importer   ÉCHAP retour
 No presets yet: Export settings writes one	Pas encore de presets : Exporter les paramètres en écrit un
 IMPORT SETTINGS	IMPORTER LES PARAMÈTRES
+%s = %.2f Hz: %s notes over %.4g steps	%s = %.2f Hz : %s notes sur %.4g steps
+%s notes of %s (%.2f Hz) in lane %d%s	%s notes de %s (%.2f Hz) dans la piste %d%s
+Could not save %s	Impossible d'enregistrer %s
+ (%.2f beats, %s ticks)	 (%.2f temps, %s ticks)
+ (x clips: %s)	 (x clips : %s)
+Each pattern's notes times its clips (trims left out): %s	Notes de chaque motif fois ses clips (sans les coupes) : %s
+LOCKED	VERROUILLÉE
+None of this week's songs is installed.	Aucun morceau de cette semaine n'est installé.
+ORDER: %s (O)	ORDRE : %s (O)
+Patterns ordered by %s	Motifs triés par %s
+Press BACK to Skip	Appuie sur RETOUR pour passer
+The report is saved: %s	Le rapport est enregistré : %s
+UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back	HAUT/BAS semaine   GAUCHE/DROITE difficulté   ENTRÉE lancer la semaine   ÉCHAP revenir
+WEEK SCORE:	SCORE DE LA SEMAINE :
+track	morceau
+tracks	morceaux
+pattern number	numéro du motif
+pattern name A-Z	nom du motif A-Z
+notes low to high	notes croissantes
+notes high to low	notes décroissantes
+clips low to high	clips croissants
+clips high to low	clips décroissants
+notes x clips low to high	notes x clips croissantes
+notes x clips high to low	notes x clips décroissantes
+notes played low to high	notes jouées croissantes
+notes played high to low	notes jouées décroissantes
+Lanes 1-%d: the opponent's, %d-%d: yours	Pistes 1-%d : celles de l'adversaire, %d-%d : les tiennes

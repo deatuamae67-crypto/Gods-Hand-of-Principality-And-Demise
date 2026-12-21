@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -1177,14 +1178,66 @@ private:
             FlpCountOptions o;
             o.stop = &countStop_;
             const bool ok = flpCountNotes(path, r, err, o, [this](double p) { countProgress_ = p; });
-            std::vector<std::string> lines = ok ? flpCountReport(r, name) : std::vector<std::string>{name + ": " + std::string(i18n::tr(err))};
             std::lock_guard<std::mutex> lk(mtx_);
-            countFirstPattern_ = lines.size() - (ok ? r.patterns.size() : 0);
-            countLines_ = std::move(lines);
-            countWrapped_.clear();
-            countKinds_.clear();
+            countOk_ = ok;
+            countResult_ = std::move(r);
+            if (ok) {
+                rebuildCountLocked();
+            } else {
+                countLines_ = {name + ": " + std::string(i18n::tr(err))};
+                countFirstPattern_ = countLines_.size();
+                countWrapped_.clear();
+                countKinds_.clear();
+            }
             counting_ = false;
         });
+    }
+    // The report again, its patterns in the order chosen (under mtx_).
+    void rebuildCountLocked() {
+        countLines_ = flpCountReport(countResult_, countName_, true, FlpOrder(countOrder_));
+        countFirstPattern_ = countLines_.size() - countResult_.patterns.size();
+        countWrapped_.clear();
+        countKinds_.clear();
+    }
+    // ORDER (O): the patterns by number, name, notes, clips, notes x clips or
+    // the notes played, each way (issue #110, as Note Counter TD orders them).
+    void cycleCountOrder() {
+        if (counting_.load() || !countOk_) return;
+        std::lock_guard<std::mutex> lk(mtx_);
+        countOrder_ = (countOrder_ + 1) % int(FlpOrder::kCount);
+        rebuildCountLocked();
+        status_ = TextFormat(i18n::trf("Patterns ordered by %s"), std::string(i18n::tr(flpOrderName(FlpOrder(countOrder_)))).c_str());
+        sfxPlay(Sfx::Scroll);
+    }
+    // SAVE (S): the report as a text file in saves/ (Note Counter TD's Save report).
+    void saveCountReport() {
+        if (counting_.load()) return;
+        std::string all, name;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (countLines_.empty()) return;
+            for (const std::string& l : countLines_) all += l + "\n";
+            name = countName_;
+        }
+        const size_t dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0) name.resize(dot);
+        for (char& c : name)
+            if (std::strchr("\\/:*?\"<>|", c)) c = '_';
+        namespace fs = std::filesystem;
+        const std::string dir = app().userDir + "saves/";
+        const std::string path = dir + name + " note count.txt";
+        std::error_code ec;
+        fs::create_directories(fs::path(std::u8string(dir.begin(), dir.end())), ec);
+        std::ofstream f(fs::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+        f << all;
+        f.close();
+        if (f) {
+            status_ = TextFormat(i18n::trf("The report is saved: %s"), path.c_str());
+            sfxPlay(Sfx::Confirm);
+        } else {
+            status_ = TextFormat(i18n::trf("Could not save %s"), path.c_str());
+            sfxPlay(Sfx::Cancel);
+        }
     }
     static constexpr int kCountRows = 22;  // report lines shown at once
     void countKeys() {
@@ -1202,6 +1255,8 @@ private:
         if (in.pressed(KEY_END)) countScroll_ = rows;
         countScroll_ -= int(ui_.wheel) * 3;
         countScroll_ = std::clamp(countScroll_, 0, std::max(0, rows - kCountRows));
+        if (in.pressed(KEY_O)) cycleCountOrder();
+        if (in.pressed(KEY_S)) saveCountReport();
         if (in.back() || in.pressed(KEY_C) || in.enter()) closeCount();
     }
     void closeCount() {
@@ -1296,6 +1351,13 @@ private:
                 SetClipboardText(all.c_str());
                 status_ = "The count's report is on the clipboard.";
             });
+        if (!counting_.load() && !countLines_.empty()) {
+            const float bx = p.x + (platform::touchFirst() ? p.width - 326 : p.width - 484);
+            if (button({bx, by, 150, 34}, "SAVE (S)")) later([this] { saveCountReport(); });
+            if (countOk_ && button({p.x + 18, by, 330, 34}, TextFormat(i18n::trf("ORDER: %s (O)"),
+                                                                     std::string(i18n::tr(flpOrderName(FlpOrder(countOrder_)))).c_str())))
+                later([this] { cycleCountOrder(); });
+        }
     }
 
     // -------------------------------------------------------------- draw --
@@ -1660,6 +1722,9 @@ private:
     std::vector<std::string> countLines_, countWrapped_;
     std::vector<uint8_t> countKinds_;  // each wrapped line's: 0 the file, 1 a total, 2 a pattern
     size_t countFirstPattern_ = 0;     // the report's first pattern line
+    FlpCountResult countResult_;       // the last count, for ORDER (under mtx_)
+    bool countOk_ = false;
+    int countOrder_ = 0;               // FlpOrder
     std::string countName_;
     bool countShown_ = false;
     int countScroll_ = 0;

@@ -337,7 +337,7 @@ void PlayState::fileCharSing(int side, const GameEvent& ev, int laneSide) {
     const int ls = laneSide < 0 ? side : laneSide;
     std::string anim = singAnim(ls, ev.lane, ev.flags);
     if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(ls, ev.lane, 0);
-    ch->sing(anim);
+    ch->sing(anim, ev.time);
     if ((ev.flags & kFlagHey) && ch->hasAnim("hey")) {
         ch->playAnim("hey", true);
         ch->specialAnim = true;
@@ -963,14 +963,14 @@ void PlayState::holdPose(Character& ch, int side, int lane, uint8_t flags) {
         // JS Engine: the note's pose stays, not started over. A character
         // with a "-hold" pose (Psych 1.0's) holds in that, played once and
         // kept to the end (issue #155) - not the whole sing animation.
-        if (hasHold && !inHold) ch.sing(hold);
+        if (hasHold && !inHold) ch.sing(hold, songMs_);
         else ch.holdTimer = 0;
         return;
     }
     // Psych: each piece starts the pose over, or plays the character's
     // "-hold" pose once (Psych 1.0).
     if (inHold) ch.holdTimer = 0;
-    else ch.sing(hasHold ? hold : anim);
+    else ch.sing(hasHold ? hold : anim, songMs_);
 }
 
 void PlayState::psychHoldRefresh() {
@@ -1002,7 +1002,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
     if (ch && !(ev.flags & kFlagNoAnim)) {
         std::string anim = singAnim(side, ev.lane, ev.flags);
         if ((ev.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
-        if (!doubleGhostHit(ev, side, *ch, anim)) ch->sing(anim);
+        if (!doubleGhostHit(ev, side, *ch, anim)) ch->sing(anim, ev.time);
         if (ev.flags & kFlagHey) {
             const char* chk = ch == sc.gf.get() ? "cheer" : "hey";
             if (ch->hasAnim(chk)) {
@@ -1105,7 +1105,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
     const bool newRow = ch.ghostRow != row;
     if (newRow) {
         const std::string firstAnim = singAnim(side, first, 0);
-        ch.sing(ch.hasAnim(firstAnim) ? firstAnim : anim);
+        ch.sing(ch.hasAnim(firstAnim) ? firstAnim : anim, ev.time);
     }
     if (side == 1 || newRow) {
         auto up = [](uint32_t c, int sh) { return std::min(255u, ((c >> sh) & 255u) + 50u) << sh; };
@@ -2239,6 +2239,7 @@ void PlayState::psychDraw() {
     for (const scene::Cam c : cams) {
         if (c != scene::Cam::Game) {
             pass(c, sc.cam(c), c == scene::Cam::Hud);
+            if (c == scene::Cam::Hud && dialogue_) dialogue_->draw(renderer_);  // Psych puts it on camHUD
             continue;
         }
         if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
@@ -2399,6 +2400,69 @@ bool PlayState::startVideo(const std::string& name, bool canSkip) {
     cutscene_ = std::move(slot);
     inCutscene_ = true;
     return true;
+}
+
+bool PlayState::startDialogue(const std::string& file, const std::string& music) {
+    if (!psych_ || req_.preview || !entry_) {  // no cutscenes in the editor's preview
+        startAndEnd();
+        return false;
+    }
+    if (dialogue_) return false;  // one at a time, as Psych
+    std::string name = file;
+    if (endsWithI(name, ".json")) name.resize(name.size() - 5);
+    const std::string dir = "data/" + entry_->songKey + "/";
+    // Psych 1.0 tries the language's own first (<file>_<lang>.json).
+    std::string path;
+    if (!app().settings.language.empty() && app().settings.language != "auto")
+        path = scene_->files.find(dir + name + "_" + app().settings.language + ".json");
+    if (path.empty()) path = scene_->files.find(dir + name + ".json");
+    if (path.empty()) {
+        debugNotice("startDialogue: Dialogue file not found", true, false);
+        startAndEnd();
+        return false;
+    }
+    std::string text;
+    dialogue::File d;
+    if (!scene::readFile(path, text) || !dialogue::parse(text, d) || d.lines.empty()) {
+        debugNotice("startDialogue: Your dialogue file is badly formatted!", true, false);
+        return false;
+    }
+    dialogue::Box::Hooks h;
+    h.sound = [this](const std::string& s, float v) { playSound(s, v, "", false); };
+    h.next = [this](int n) { if (scripts_) scripts_->call("onNextDialogue", {Value(double(n))}); };
+    h.skip = [this](int n) { if (scripts_) scripts_->call("onSkipDialogue", {Value(double(n))}); };
+    const bool withMusic = !music.empty();
+    h.fadeOutMusic = [this, withMusic] { if (withMusic) soundCommand("__music", "fadeOut", 1, 0, 0); };
+    if (withMusic) {
+        playSound(music, 0, "__music", true);
+        soundCommand("__music", "fadeIn", 2, 0, 1);
+    }
+    dialogue_ = std::make_unique<dialogue::Box>(scene_->files, std::move(d), std::move(h));
+    dialogueIdle_ = 0;
+    inCutscene_ = true;
+    return true;
+}
+
+void PlayState::updateDialogue(double dt) {
+    App& a = app();
+    // Nobody to press ENTER (a video being made, a run by itself): a line
+    // goes on 1.5 s after it is typed.
+    const bool alone = rendering_ || a.autoRun.enabled;
+    bool accept = !alone && a.input.accept(), back = !alone && a.input.back();
+    if (alone) {
+        dialogueIdle_ = dialogue_->lineTyped() ? dialogueIdle_ + dt : 0;
+        if (dialogueIdle_ > 1.5) {
+            accept = true;
+            dialogueIdle_ = 0;
+        }
+    }
+    dialogue_->update(dt, accept, back);
+    if (!dialogue_->finished()) return;
+    dialogue_.reset();
+    soundCommand("__music", "stop", 0, 0, 0);
+    inCutscene_ = false;
+    waitStart_ = a.now;
+    startAndEnd();
 }
 
 bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,

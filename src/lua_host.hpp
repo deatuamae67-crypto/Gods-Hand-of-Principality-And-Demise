@@ -71,6 +71,13 @@ public:
     virtual void changeCharacter(int who, const std::string& name) {}
     // Videos: false when the video cannot play (the script then moves on).
     virtual bool startVideo(const std::string& name, bool canSkip) { return false; }
+    // Psych's startDialogue: data/<song>/<file>.json as DialogueBoxPsych,
+    // `music` (music/<name>) faded in under it. Without the file the
+    // countdown (or the song's end) goes on, as in Psych.
+    virtual bool startDialogue(const std::string& file, const std::string& music) {
+        startAndEnd();
+        return false;
+    }
     virtual bool makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,
                                  bool loop) { return false; }
     virtual std::string saveDir() { return ""; }  // where initSaveData files live ("" = memory only)

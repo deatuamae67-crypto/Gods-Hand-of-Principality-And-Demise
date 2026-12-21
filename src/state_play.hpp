@@ -23,6 +23,7 @@
 #include "note_splash.hpp"
 #include "app.hpp"
 #include "characters.hpp"
+#include "dialogue.hpp"
 #include "gfx.hpp"
 #include "keys.hpp"
 #include "lua_host.hpp"
@@ -113,6 +114,7 @@ public:
     void healthBarColors(uint32_t left, uint32_t right) override;
     void timeBarColors(uint32_t left, uint32_t right) override;
     bool startVideo(const std::string& name, bool canSkip) override;
+    bool startDialogue(const std::string& file, const std::string& music) override;
     std::string saveDir() override;
     void precacheCharacter(const std::string& name, int who) override;
     void openCustomSubstate(const std::string& name, bool pauseGame) override;
@@ -467,7 +469,8 @@ private:
     // direction's own.
     uint32_t confirmColor_[2][kMaxKeys] = {};
     void strumConfirm(int side, int lane);
-    void strumKeepLit(int side, int lane);
+    void strumKeepLit(int side, int lane, long long hold);
+    long long keptHold_[2][kMaxKeys];  // the hold whose receptor strumKeepLit keeps lit (issue #160)
     void strumHit(int side, int lane, double noteMs, uint8_t flags);  // a note hit: lit in its colour
     // The preset's colour for a note of this song (notecolor::of; flags: the
     // note's, kFlagGF for Girlfriend's), kOwn with Normal.
@@ -750,6 +753,11 @@ private:
     bool openVideo(VideoSlot& v);
     bool updateVideos(double dt);  // true while a cutscene holds the game
     void drawCutscene();
+    // Psych's DialogueBoxPsych (startDialogue): drawn over the HUD; its end
+    // starts the countdown (or ends the song).
+    std::unique_ptr<dialogue::Box> dialogue_;
+    double dialogueIdle_ = 0;  // a line typed for this long goes on by itself when nobody plays (rendering)
+    void updateDialogue(double dt);
     bool capturing_ = false;
     std::unique_ptr<ScriptHost> scripts_;
     SceneRenderer renderer_;

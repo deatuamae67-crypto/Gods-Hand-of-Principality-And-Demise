@@ -214,9 +214,14 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             p.chart.autoCharted = true;  // the shame watermark (issue #36)
         }
     } else {
-        size_t idx = 0;
+        // The difficulty by its name; in any letter case when no name is
+        // exactly it (a Psych week's "Hard" is a song's hard chart).
+        size_t idx = e.diffs.size();
         for (size_t i = 0; i < e.diffs.size(); ++i)
             if (e.diffs[i] == diff) idx = i;
+        for (size_t i = 0; i < e.diffs.size() && idx == e.diffs.size(); ++i)
+            if (equalsI(e.diffs[i], diff)) idx = i;
+        if (idx == e.diffs.size()) idx = 0;
         if (idx >= e.chartPaths.size() && !given) { p.error = "no chart for difficulty " + diff; return p; }
         if (given) {
             if (!override()) return p;

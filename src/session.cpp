@@ -145,8 +145,9 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot,const EventV
     if (maxCombo < combo) maxCombo = combo;
     counts[r] += k;
     // Times the note multiplier, as the opponent's drain is (issue #104: a
-    // side hitting far more notes than the opponent keeps its health).
-    if (info.health >= 0) gainHealth(info.health * double(mul));
+    // side hitting far more notes than the opponent keeps its health), and
+    // for every note of the stack (issue #161); a bad hit's loss once, as a miss.
+    if (info.health >= 0) gainHealth(stackHealth(n, info.health * double(mul)));
     else loseHealth(-info.health);
     // Timing errors for the results graph: past kMaxHitErrors hits only every
     // other one is kept (then every fourth...), so memory stays bounded.
@@ -345,8 +346,9 @@ void Session::holdPieces(LaneNote& n, double songMs) {
     if (n.len < step) return;  // no pieces: shorter than a step
     // floor(length / step) + 1 pieces (a hair's leeway: the step is kept as a float).
     const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    const double piece = stackHealth(n, 0.023);  // each held note of the stack (issue #161)
     while (n.pieces < total && n.t + step * n.pieces <= songMs) {
-        gainHealth(0.023 * double(multAt(1, n.t + step * n.pieces)));
+        gainHealth(piece * double(multAt(1, n.t + step * n.pieces)));
         ++n.pieces;
     }
 }
@@ -359,10 +361,11 @@ void Session::drainPieces(LaneNote& n, double songMs) {
     const double step = pieceStep(n);
     if (n.len < step) return;
     const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    const double piece = stackHealth(n, cfg_.drain);  // each held note of the stack (issue #161)
     while (n.pieces < total && n.t + step * n.pieces <= songMs) {
         const double mul = double(multAt(0, n.t + step * n.pieces));
         if (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * mul)
-            drainHealth(cfg_.drain * mul);
+            drainHealth(piece * mul);
         ++n.pieces;
     }
 }
@@ -433,9 +436,10 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                     const long long mul = multAt(0, n.t);
                     opponentHits.addTimes(c, uint64_t(mul));
                     if (!n.seen) skipped_.addTimes(c, uint64_t(mul));
-                    // JS Engine's health drain: once a note (a stack once, as a miss), times the multiplier.
+                    // JS Engine's health drain: each note (every note of a stack, issue
+                    // #161, as JS Engine's opponentNoteHit drains for each), times the multiplier.
                     if (cfg_.drain != 0 && (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * double(mul)))
-                        drainHealth(cfg_.drain * double(mul));
+                        drainHealth(stackHealth(n, cfg_.drain * double(mul)));
                     n.state = n.len > 0 ? kHolding : kHit;
                     if (n.len > 0) startHold(0, lane, oc, songMs,visitor);  // a sustain still running goes on
                     GameEvent e{};

@@ -4,6 +4,7 @@
 #include "flp_count.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -274,6 +275,8 @@ bool flpCountNotes(const std::string& path, FlpCountResult& out, std::string& er
             case 0x64: current = int(value); break;      // the arrangement FL Studio has open
             case 0x11: if (value >= 1 && value <= 64) beatsPerBar = int(value); break;   // time signature: beats per bar
             case 0x12: if (value >= 1 && value <= 64) stepsPerBeat = int(value); break;  // and steps per beat
+            case 0x9C: if (value >= 10000 && value <= 999000000) out.bpm = value / 1000.0; break;  // tempo x 1000
+            case 0x42: if (out.bpm <= 0 && value >= 10 && value <= 999) out.bpm = value; break;    // old versions' whole tempo
             default: break;
         }
     }
@@ -531,17 +534,61 @@ bool flpCountNotes(const std::string& path, FlpCountResult& out, std::string& er
         out.played += pc.played;
         out.uniquePlayed += pc.uniquePlayed;
         out.everyClip += pc.everyClip;
+        out.timesClips.addTimes(Count(pc.notes), out.playlist ? pc.clips : 1);
         out.patterns.push_back(std::move(pc));
     }
     const uint64_t ticks = out.playlist ? endTick : songTicks;
     out.bars = (ticks + bar - 1) / bar;
+    out.ticks = ticks;
+    out.barTicks = bar;
+    out.beatsPerBar = beatsPerBar;
     if (opt.sha256 && !sha256File(path, out.sha256, &err)) return false;
     report(1.0);
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return true;
 }
 
-std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::string& fileName, bool perPattern) {
+const char* flpOrderName(FlpOrder o) {
+    static const char* names[] = {"pattern number",          "pattern name A-Z",       "notes low to high",
+                                  "notes high to low",       "clips low to high",      "clips high to low",
+                                  "notes x clips low to high", "notes x clips high to low", "notes played low to high",
+                                  "notes played high to low"};
+    const int i = int(o);
+    return i >= 0 && i < int(FlpOrder::kCount) ? names[i] : names[0];
+}
+
+void flpSortPatterns(std::vector<FlpPatternCount>& v, FlpOrder o) {
+    auto lower = [](std::string s) {
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    auto times = [](const FlpPatternCount& p) {
+        Count c;
+        c.addTimes(Count(p.notes), p.clips);
+        return c;
+    };
+    // Ties keep the pattern numbers' order.
+    std::stable_sort(v.begin(), v.end(), [&](const FlpPatternCount& a, const FlpPatternCount& b) {
+        switch (o) {
+            case FlpOrder::Name: {
+                const std::string x = lower(a.name), y = lower(b.name);
+                if (x.empty() != y.empty()) return y.empty();  // the named ones first
+                return x < y;
+            }
+            case FlpOrder::NotesUp: return a.notes < b.notes;
+            case FlpOrder::NotesDown: return b.notes < a.notes;
+            case FlpOrder::ClipsUp: return a.clips < b.clips;
+            case FlpOrder::ClipsDown: return b.clips < a.clips;
+            case FlpOrder::TimesUp: return times(a) < times(b);
+            case FlpOrder::TimesDown: return times(b) < times(a);
+            case FlpOrder::PlayedUp: return a.played < b.played;
+            case FlpOrder::PlayedDown: return b.played < a.played;
+            default: return a.number < b.number;
+        }
+    });
+}
+
+std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::string& fileName, bool perPattern, FlpOrder order) {
     std::vector<std::string> v;
     auto num = [](const Count& c) { return c.shown(80, ','); };
     auto n64 = [](uint64_t x) { return Count(x).grouped(','); };
@@ -575,13 +622,26 @@ std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::stri
     if (r.playlist && r.everyClip != r.played)
         v.push_back(fmt("Every clip counted whole, muted and stacked ones too (as SNIFF's whole-song conversion reads the playlist): %s",
                         num(r.everyClip).c_str()));
-    v.push_back(fmt(r.bars == 1 ? "Length: %s bar" : "Length: %s bars", n64(r.bars).c_str()));
+    if (r.playlist && r.timesClips != r.everyClip)
+        v.push_back(fmt("Each pattern's notes times its clips (trims left out): %s", num(r.timesClips).c_str()));
+    {
+        const double beats = double(r.ticks) / std::max(1.0, double(r.barTicks)) * double(r.beatsPerBar);
+        std::string len = fmt(r.bars == 1 ? "Length: %s bar" : "Length: %s bars", n64(r.bars).c_str());
+        if (r.ticks) len += fmt(" (%.2f beats, %s ticks)", beats, n64(r.ticks).c_str());
+        v.push_back(len);
+    }
+    if (r.bpm > 0) v.push_back(fmt("Tempo: %.6g BPM", r.bpm));
     if (!r.unused.empty()) v.push_back(fmt("Patterns with notes that never play: %s", numbersText(r.unused).c_str()));
     if (!r.emptyPlayed.empty()) v.push_back(fmt("Patterns played with no notes: %s", numbersText(r.emptyPlayed).c_str()));
     if (!r.sha256.empty()) v.push_back("SHA-256: " + r.sha256);
     v.push_back(fmt("Counted in %.2f s", r.seconds));
+    std::vector<FlpPatternCount> sorted;
+    if (perPattern && order != FlpOrder::Number) {
+        sorted = r.patterns;
+        flpSortPatterns(sorted, order);
+    }
     if (perPattern)
-        for (const FlpPatternCount& p : r.patterns) {
+        for (const FlpPatternCount& p : order != FlpOrder::Number ? sorted : r.patterns) {
             std::string l = fmt("Pattern %d", p.number);
             if (!p.name.empty()) l += " \"" + p.name + "\"";
             l += fmt(": %s notes", n64(p.notes).c_str());
@@ -591,6 +651,11 @@ std::vector<std::string> flpCountReport(const FlpCountResult& r, const std::stri
                 if (p.muted) l += fmt(", %s muted", n64(p.muted).c_str());
                 if (p.silent) l += fmt(", %s silent", n64(p.silent).c_str());
                 if (p.cut) l += fmt(", %s cut", n64(p.cut).c_str());
+            }
+            if (r.playlist && p.clips > 1 && p.notes) {
+                Count t;
+                t.addTimes(Count(p.notes), p.clips);
+                l += fmt(" (x clips: %s)", num(t).c_str());
             }
             l += fmt(" - plays %s", num(p.played).c_str());
             if (p.uniquePlayed != p.played) l += fmt(" (%s unique)", num(p.uniquePlayed).c_str());

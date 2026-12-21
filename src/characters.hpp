@@ -25,7 +25,10 @@ struct CharacterState {
     double beatAt = -10;   // time of the last idle bop
     bool dead = false;
 
-    void sing(int dir, double now, double holdSec);
+    // Every note starts the pose over (issue #92), once a frame: the frame's
+    // first note's (noteMs, issues #153 and #163, as H-Slice).
+    void sing(int dir, double now, double holdSec, double noteMs = -1e300);
+    double singNoteMs = 0;
     void miss(int dir, double now);
     void beat(double now);
 };

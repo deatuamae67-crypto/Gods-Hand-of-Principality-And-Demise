@@ -114,6 +114,9 @@ Every version
   - Lua 5.4: MIT license, Copyright (C) 1994-2024 Lua.org, PUC-Rio
   - miniz: MIT license, Copyright 2013-2014 RAD Game Tools and Valve Software
   - pl_mpeg: MIT license, Copyright Dominic Szablewski
+  - HaxeFlixel's default sprite picture in src/flixel_default.hpp: MIT
+    license, Copyright (c) 2009 Adam 'Atomic' Saltsman, (c) 2012 Matt
+    Tuttle, (c) 2013 HaxeFlixel Team, see licenses/HaxeFlixel-MIT.txt
   - Zstandard (fetched at build time; the .thr charts): BSD license,
     Copyright (c) Meta Platforms, Inc. and affiliates, see
     licenses/zstd-BSD.txt

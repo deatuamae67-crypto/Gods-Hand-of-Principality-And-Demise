@@ -191,6 +191,9 @@ public:
     // How wide alphabet() / alphabetNormal() draw s (-1 without the alphabet).
     float alphabetWidth(const std::string& s, float height, bool bold = true) const;
     bool hasAlphabet() const { return alphabet_.id != 0; }
+    // The height of Alphabet's "A" at scale 1 (the `height` that draws its
+    // letters at Flixel's scale 1), or -1 without the alphabet.
+    float alphabetLetterHeight(bool bold) const;
     // The engine copy's folders the interface was read from (with the song's
     // own mod first while a song plays): the menus read their pictures there too.
     const std::vector<std::string>& roots() const { return roots_; }

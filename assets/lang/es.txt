@@ -1237,3 +1237,30 @@ Storage type: %s from the next start	Tipo de almacenamiento: %s desde el próxim
 UP/DOWN: preset   ENTER or click it again: import   ESC back	ARRIBA/ABAJO: preset   ENTER o vuelve a pulsarlo: importar   ESC volver
 No presets yet: Export settings writes one	Aún no hay presets: Exportar ajustes escribe uno
 IMPORT SETTINGS	IMPORTAR AJUSTES
+%s = %.2f Hz: %s notes over %.4g steps	%s = %.2f Hz: %s notas en %.4g steps
+%s notes of %s (%.2f Hz) in lane %d%s	%s notas de %s (%.2f Hz) en el carril %d%s
+Could not save %s	No se pudo guardar %s
+ (%.2f beats, %s ticks)	 (%.2f golpes, %s ticks)
+ (x clips: %s)	 (x clips: %s)
+Each pattern's notes times its clips (trims left out): %s	Notas de cada patrón por sus clips (sin los recortes): %s
+LOCKED	BLOQUEADA
+None of this week's songs is installed.	Ninguna canción de esta semana está instalada.
+ORDER: %s (O)	ORDEN: %s (O)
+Patterns ordered by %s	Patrones ordenados por %s
+Press BACK to Skip	Pulsa VOLVER para saltar
+The report is saved: %s	El informe está guardado: %s
+UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back	ARRIBA/ABAJO semana   IZQUIERDA/DERECHA dificultad   ENTER empezar la semana   ESC volver
+WEEK SCORE:	PUNTUACIÓN DE LA SEMANA:
+track	canción
+tracks	canciones
+pattern number	número de patrón
+pattern name A-Z	nombre de patrón A-Z
+notes low to high	notas, de menos a más
+notes high to low	notas, de más a menos
+clips low to high	clips, de menos a más
+clips high to low	clips, de más a menos
+notes x clips low to high	notas x clips, de menos a más
+notes x clips high to low	notas x clips, de más a menos
+notes played low to high	notas tocadas, de menos a más
+notes played high to low	notas tocadas, de más a menos
+Lanes 1-%d: the opponent's, %d-%d: yours	Carriles 1-%d: los del rival, %d-%d: los tuyos

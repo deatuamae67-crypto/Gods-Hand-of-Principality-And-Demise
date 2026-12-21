@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -262,6 +263,15 @@ private:
     // Health a hit or a held note gives (times Health Gain), a miss takes
     // (times Health Loss); a miss with Instakill on Miss ends the run.
     void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
+    // How many notes a stack is, for health (issue #161): every note of a
+    // stack gives its health and drains as a note of its own does, as Psych
+    // and JS Engine hit each of them (Over Health goes on past the top with
+    // them); kept finite.
+    double stackHealth(const LaneNote& n, double perNote) const {
+        Count small;
+        const double v = perNote * countRef(n, small).toDouble();
+        return std::isfinite(v) ? std::clamp(v, -1e300, 1e300) : (v > 0 ? 1e300 : -1e300);
+    }
     void holdPieces(LaneNote& n, double songMs);  // the held note's pieces up to songMs
     void drainPieces(LaneNote& n, double songMs);  // the opponent's, draining (issue #143)
     double pieceStep(LaneNote& n) const;  // a held note's piece length, kept on it

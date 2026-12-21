@@ -1411,6 +1411,13 @@ float PsychUi::alphabetNormal(const std::string& s, float x, float y, float heig
     return drawLetters(s, x, y, height, alpha, false, true);
 }
 
+float PsychUi::alphabetLetterHeight(bool bold) const {
+    if (!active_ || !alphabet_.id) return -1;
+    const Frame* ref = letter('A', bold);
+    if (!ref) ref = letter('A', true);
+    return ref ? ref->fh : 70.0f;
+}
+
 float PsychUi::alphabetWidth(const std::string& s, float height, bool bold) const {
     return drawLetters(s, 0, 0, height, 1, bold, false);
 }

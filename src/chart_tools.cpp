@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <map>
 #include <numeric>
+#include <string>
 #include <unordered_set>
 
 #include "chart.hpp"
@@ -382,6 +383,37 @@ size_t duplicateSelected(Notes& notes, long long copies, double steps, const Gri
     }
     addSorted(notes, add);
     return add.size();
+}
+
+double tuneHz(int semitone, int octave) {
+    const int midi = 12 * (octave + 1) + std::clamp(semitone, 0, 11);
+    return 440.0 * std::pow(2.0, (midi - 69) / 12.0);
+}
+
+std::string tuneName(int semitone, int octave) {
+    static const char* names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return std::string(names[std::clamp(semitone, 0, 11)]) + std::to_string(octave);
+}
+
+double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size_t maxAdd) {
+    if (!(hz > 0) || !(lenMs > 0) || col < 0) return 0;
+    const double gap = 1000.0 / hz;
+    const double total = std::floor(lenMs / gap - 1e-9) + 1;  // notes from t0 on, before t0 + lenMs
+    Notes add;
+    double made = 0;
+    for (double j = 0; j < total && add.size() < maxAdd;) {
+        // The note j and those after it within its millisecond: one stack.
+        const double inMs = std::min(total - j, std::floor((1.0 - 1e-9) / gap) + 1);
+        EdNote n;
+        n.t = t0 + gap * j;
+        n.col = uint16_t(col);
+        n.stack = uint32_t(inMs);
+        add.push_back(n);
+        made += inMs;
+        j += inMs;
+    }
+    addSorted(notes, add);
+    return made;
 }
 
 Unstacked removeStacked(Notes& notes, double a, double b, double ms) {

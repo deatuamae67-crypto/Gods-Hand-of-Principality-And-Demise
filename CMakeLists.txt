@@ -213,6 +213,8 @@ add_library(gh_core STATIC
   src/replay.cpp
   src/mod_install.cpp
   src/sevenzip.cpp
+  src/dialogue.cpp
+  src/weeks.cpp
   src/mod_sync.cpp
   src/mods_list.cpp
   src/char_files.cpp
@@ -725,6 +727,7 @@ if(GH_BUILD_GAME)
     src/platform.cpp
     src/folder_picker.cpp
     src/psych_ui.cpp
+    src/dialogue_box.cpp
     src/note_renderer.cpp
     src/sysinfo.cpp
     src/touch_ui.cpp

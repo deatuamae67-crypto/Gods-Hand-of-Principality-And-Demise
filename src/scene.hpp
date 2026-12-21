@@ -85,6 +85,17 @@ private:
     std::map<std::string, GraphicPtr> cache_;
 };
 
+// Flixel's checkEmptyFrame: a sprite drawn with no picture takes HaxeFlixel's
+// default one (16 by 16), and its size and origin from it; its scale and
+// offset stay as they were. Done for the sprites with a shader alone, which
+// paint over it (issue #121: Amphotercity Reformed's tunnel is a
+// makeLuaSprite with no image, scaled 250 times, with a shader); the game
+// draws nothing for the others, as before (Flixel shows its logo there).
+extern const char* const kFlixelDefaultFile;  // the picture's name for readFile
+GraphicPtr flixelDefaultGraphic();
+class Sprite;
+void checkEmptyFrame(Sprite& s);
+
 // Psych's three cameras, then those the scripts make (new FlxCamera):
 // Cam(kScriptCam0 + i) is Scene::scriptCams[i].
 enum class Cam : uint8_t { Game = 0, Hud = 1, Other = 2 };
@@ -228,11 +239,13 @@ public:
     void recalcDance(bool initial);
     void dance();
     void playAnim(const std::string& n, bool force = false, bool rev = false, int startFrame = 0);
-    // A note's sing pose (the engine's; scripts call playAnim). Paced so that
-    // fast songs and spam charts still show poses (issue #36): the same pose
-    // starts over only after two frames of it, and a new direction comes at
-    // most once a frame (the latest one waits for its turn).
-    void sing(const std::string& anim);
+    // A note's sing pose (the engine's; scripts call playAnim), started over
+    // by every note as Psych and JS Engine do (issue #92) - once a frame, by
+    // the frame's first note (noteMs: its time), as H-Slice's one hit a frame
+    // (issues #153 and #163): dense spam shows each frame the direction it
+    // starts with, not the last lane's every frame (which looked frozen).
+    void sing(const std::string& anim, double noteMs = -1e300);
+    double singFrame = -1, singStamp = -1, singNoteMs = 0;  // the frame (now, frameStamp()) and note time of the last start
     // JS Engine's Double Note Ghosts (issue #74): the row (a 48th of a beat)
     // of the chord it sang last, so it takes a chord's first pose once
     // (Character.mostRecentRow).
@@ -248,6 +261,11 @@ public:
 using CharacterPtr = std::shared_ptr<Character>;
 // The count of poses every character has taken so far (Character::lastAnimSerial).
 uint64_t animSerial();
+// The game's frame (its clock, set once a frame by the play state): two
+// sing poses in one frame are one start (Character::sing), even for a
+// character whose own clock is not running.
+void setFrameStamp(double t);
+double frameStamp();
 
 // JS Engine's afterimages of a singer (issue #74): a copy of its pose, drawn
 // just behind it, that fades away. Double Note Ghosts: one a singer, in its

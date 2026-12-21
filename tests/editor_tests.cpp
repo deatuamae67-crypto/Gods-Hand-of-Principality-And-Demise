@@ -6,10 +6,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
 
 #include "chart.hpp"
 #include "chart_tools.hpp"
+#include "dialogue.hpp"
+#include "weeks.hpp"
 
 using namespace gh;
 using namespace gh::edtools;
@@ -139,6 +143,17 @@ void testSpamTools() {
     n[3].stack = 9;
     const Unstacked u = removeStacked(n, 0, 1e9, 1);
     CHECK(u.removed == 1 && u.flattened == 1 && n.size() == 3 && n[2].stack == 1);
+    // Spam tuning (issue #110): A4 is 440 notes a second, C4 261.63.
+    CHECK(std::fabs(tuneHz(9, 4) - 440.0) < 1e-9 && std::fabs(tuneHz(0, 4) - 261.6256) < 1e-3 &&
+          std::fabs(tuneHz(9, 5) - 880.0) < 1e-9 && tuneName(1, 5) == "C#5" && tuneName(11, 0) == "B0");
+    n.clear();
+    CHECK(tunedSpam(n, 1000, 1000, 440, 3, 1000000) == 440 && n.size() == 440 && sorted(n) && n.front().t == 1000 &&
+          n.back().col == 3 && std::fabs(n[1].t - n[0].t - 1000.0 / 440) < 1e-9);
+    n.clear();
+    // 4,000 a second: four notes a millisecond, one stack each.
+    CHECK(tunedSpam(n, 0, 10, 4000, 0, 1000000) == 40 && n.size() == 10 && n[0].stack == 4);
+    CHECK(tunedSpam(n, 0, 1000, 440, 0, 5) == 5 && n.size() == 15);  // at most maxAdd
+    CHECK(tunedSpam(n, 0, 0, 440, 0, 5) == 0 && tunedSpam(n, 0, 10, 0, 0, 5) == 0);
 }
 
 void testRepeat() {
@@ -399,7 +414,120 @@ void testSectionsOf() {
     CHECK(s.size() == 4 && s[3].bpm == 120);
 }
 
+// Psych's dialogue files and Alphabet's rows (issue #104).
+void testDialogueFiles() {
+    namespace dl = gh::dialogue;
+    dl::File f;
+    CHECK(dl::parse(R"({"dialogue":[{"expression":"talk","text":"Hey","boxState":"normal","speed":0.05,"portrait":"bf"},)"
+                    R"({"portrait":"gf","expression":"angry","text":"Beep \"you\"!\nOk","boxState":"angry","speed":0.1,"sound":"beep"},3,{}]})",
+                    f));
+    CHECK(f.lines.size() == 3);
+    if (f.lines.size() == 3) {
+        CHECK(f.lines[0].portrait == "bf" && f.lines[0].text == "Hey" && f.lines[0].sound.empty());
+        CHECK(f.lines[1].portrait == "gf" && f.lines[1].boxState == "angry" && f.lines[1].speed == 0.1 && f.lines[1].sound == "beep" &&
+              f.lines[1].text == "Beep \"you\"!\nOk");
+        // An empty line takes Psych's defaults.
+        CHECK(f.lines[2].portrait == "bf" && f.lines[2].expression == "talk" && f.lines[2].boxState == "normal" && f.lines[2].speed == 0.05);
+    }
+    dl::File back;
+    CHECK(dl::parse(dl::write(f), back) && back.lines.size() == f.lines.size());
+    for (size_t i = 0; i < back.lines.size() && i < f.lines.size(); ++i)
+        CHECK(back.lines[i].portrait == f.lines[i].portrait && back.lines[i].expression == f.lines[i].expression &&
+              back.lines[i].text == f.lines[i].text && back.lines[i].boxState == f.lines[i].boxState &&
+              back.lines[i].speed == f.lines[i].speed && back.lines[i].sound == f.lines[i].sound);
+    CHECK(dl::parse(dl::write(dl::File{}), back) && back.lines.empty());
+    CHECK(!dl::parse("[]", back) && !dl::parse(R"({"lines":[]})", back) && !dl::parse("{", back));
+
+    dl::Character c;
+    CHECK(dl::parseCharacter(R"({"animations":[{"anim":"talk","loop_name":"BF Talk","loop_offsets":[0,0],"idle_name":"BF Idle","idle_offsets":[5,-3]},)"
+                             R"({"loop_name":"no name"}],"no_antialiasing":true,"image":"GF_Dialogue","position":[10,20.5],"dialogue_pos":"right",)"
+                             R"("scale":0.9,"modder":{"a":[1,2]}})",
+                             c));
+    CHECK(c.image == "GF_Dialogue" && c.pos == "right" && c.noAntialiasing && c.x == 10 && c.y == 20.5f && std::fabs(c.scale - 0.9f) < 1e-6f);
+    CHECK(c.anims.size() == 1 && c.anims[0].loopName == "BF Talk" && c.anims[0].idleX == 5 && c.anims[0].idleY == -3);
+    const std::string saved = dl::writeCharacter(c, R"({"image":"old","modder":{"a":[1,2]}})");
+    CHECK(saved.find("\"modder\"") != std::string::npos && saved.find("\"old\"") == std::string::npos);
+    dl::Character c2;
+    CHECK(dl::parseCharacter(saved, c2) && c2.image == c.image && c2.pos == c.pos && c2.anims.size() == 1 && c2.anims[0].idleY == -3 &&
+          c2.y == 20.5f && c2.noAntialiasing);
+    CHECK(dl::parseCharacter("{}", c2) && c2.image == "BF_Dialogue" && c2.pos == "left" && c2.scale == 1 && c2.anims.empty());
+
+    // Rows: a word that would start at 65% of the screen (832 pixels) or
+    // past it goes to the next row; '\n' starts one.
+    auto w = [](const std::string& s) { return 20.0f * float(s.size()); };
+    std::string text;
+    for (int i = 0; i < 20; ++i) text += i ? " ab" : "ab";
+    std::vector<std::string> rows = dl::wrapRows(text, 1, w);
+    CHECK(rows.size() == 2 && rows[0].size() == 13 * 3 - 1 && rows[1].size() == 7 * 3 - 1);
+    rows = dl::wrapRows("a\n\nb\n", 1, w);
+    CHECK(rows.size() == 3 && rows[0] == "a" && rows[1].empty() && rows[2] == "b");
+    CHECK(dl::wrapRows("", 1, w).size() == 1);
+    CHECK(dl::letterCount("Hey you!") == 7 && dl::letterCount("can\xc3\xa7\xc3\xa3o") == 6 && dl::letterCount(" \n") == 0);
+}
+
+// Psych's weeks: the files, the difficulties and the scan's order (issue #104).
+void testWeekFiles() {
+    namespace wk = gh::weeks;
+    wk::Week w;
+    w.file = "week1";
+    CHECK(wk::parse(R"({"songs":[["Bopeebo","dad",[146,113,253]],["Fresh","dad"],"Dad Battle",7,["Pico","pico",[300,-5,"x"]]],)"
+                    R"("weekCharacters":["dad","bf"],"weekBackground":"stage","weekBefore":"tutorial","storyName":"DADDY DEAREST",)"
+                    R"("weekName":"Week 1","startUnlocked":false,"hideFreeplay":true,"difficulties":" Easy ,, Erect,","modder":[1]})",
+                    w));
+    CHECK(w.file == "week1" && w.songs.size() == 4 && w.storyName == "DADDY DEAREST" && !w.startUnlocked && w.hideFreeplay && !w.hideStoryMode);
+    if (w.songs.size() == 4) {
+        CHECK(w.songs[0].name == "Bopeebo" && w.songs[0].icon == "dad" && w.songs[0].color == 0x9271FD);
+        CHECK(w.songs[1].icon == "dad" && w.songs[2].name == "Dad Battle" && w.songs[2].icon == "face");
+        CHECK(w.songs[3].color == 0xFF71FD);  // 300 is 255, -5 and "x" keep the default's parts
+    }
+    CHECK(w.chars[0] == "dad" && w.chars[1] == "bf" && w.chars[2].empty());
+    const std::vector<std::string> diffs = wk::difficultiesOf(w);
+    CHECK(diffs.size() == 2 && diffs[0] == "Easy" && diffs[1] == "Erect");
+    wk::Week none;
+    CHECK(wk::difficultiesOf(none).size() == 3 && wk::difficultiesOf(none)[2] == "Hard");
+    const std::string saved = wk::write(w, R"({"songs":[],"modder":[1]})");
+    CHECK(saved.find("\"modder\": [1]") != std::string::npos);
+    wk::Week back;
+    CHECK(wk::parse(saved, back) && back.songs.size() == 4 && back.songs[3].color == 0xFF71FD && back.chars[2].empty() &&
+          back.difficulties == w.difficulties && !back.startUnlocked && back.weekName == "Week 1");
+    CHECK(!wk::parse("[1]", back) && !wk::parse("", back));
+    wk::Week fresh;
+    CHECK(wk::parse("{}", fresh) && fresh.songs.size() == 3 && fresh.chars[0] == "dad" && fresh.startUnlocked);
+    CHECK(wk::songPath("Dad Battle") == "dad-battle" && wk::songPath("Who's There?!") == "whos-there" && wk::songPath("a:b#c") == "a-b-c");
+    CHECK(wk::songKey("Dad_Battle") == wk::songKey("dad-battle") && wk::songKey("Dad Battle") == "dadbattle");
+    wk::MenuCharacter mc;
+    CHECK(wk::parseMenuCharacter(R"({"image":"Menu_BF","scale":1.1,"position":[15,-40],"idle_anim":"M BF Idle","confirm_anim":"M bf HEY","flipX":true})", mc));
+    CHECK(mc.image == "Menu_BF" && mc.x == 15 && mc.y == -40 && mc.flipX && mc.confirmAnim == "M bf HEY" && std::fabs(mc.scale - 1.1f) < 1e-6f);
+    CHECK(!wk::parseMenuCharacter(R"({"scale":1})", mc));
+
+    // The scan: weekList.txt's order first, then the rest by name.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "gh_weeks_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "a" / "weeks", ec);
+    fs::create_directories(root / "b" / "weeks", ec);
+    auto put = [](const fs::path& p, const std::string& t) { std::ofstream(p, std::ios::binary) << t; };
+    put(root / "a" / "weeks" / "zeta.json", R"({"storyName":"Z"})");
+    put(root / "a" / "weeks" / "Alpha.json", R"({"storyName":"A"})");
+    put(root / "a" / "weeks" / "mid.json", R"({"storyName":"M"})");
+    put(root / "a" / "weeks" / "broken.json", "{");
+    put(root / "a" / "weeks" / "weekList.txt", "zeta\r\n\r\nnothing\nMID\n");
+    put(root / "b" / "weeks" / "alpha.json", R"({"storyName":"B"})");
+    std::vector<std::string> bad;
+    const std::string ra = (root / "a").string(), rb = (root / "b").string();
+    std::vector<wk::Week> found = wk::scan({{ra, "modA"}, {ra, "modA"}, {rb, "modB"}, {rb, "modB"}}, &bad);
+    CHECK(found.size() == 4 && bad.size() == 1);
+    if (found.size() == 4) {
+        CHECK(found[0].storyName == "Z" && found[1].storyName == "M" && found[2].storyName == "A" && found[3].storyName == "B");
+        CHECK(found[0].pack == "modA" && found[3].pack == "modB" && found[3].id() == "modB/alpha" && found[2].file == "Alpha");
+    }
+    fs::remove_all(root, ec);
+}
+
 void runEditorTests() {
+    testWeekFiles();
+    testDialogueFiles();
     testNoteAt();
     testSectionsOf();
     testSides();

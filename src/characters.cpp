@@ -61,8 +61,14 @@ Color charColor(CharId id) {
     }
 }
 
-void CharacterState::sing(int dir, double now, double holdSec) {
-    // Every note starts the pose over (issue #92: spam shows as spam).
+void CharacterState::sing(int dir, double now, double holdSec, double noteMs) {
+    // Every note starts the pose over (issue #92: spam shows as spam), the
+    // frame's first note's when several come in one (issues #153 and #163).
+    if (now == singStart && missUntil < now && !(noteMs < singNoteMs)) {
+        singUntil = std::max(singUntil, now + std::max(0.32, holdSec + 0.18));
+        return;
+    }
+    singNoteMs = noteMs;
     singDir = dir;
     singStart = now;
     singUntil = now + std::max(0.32, holdSec + 0.18);

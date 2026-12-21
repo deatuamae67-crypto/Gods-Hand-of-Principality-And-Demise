@@ -1255,8 +1255,9 @@ int l_makeVideoSprite(lua_State* L) {
                                            str(L, 5, "camGame"), boolean(L, 6, false)));
 }
 int l_startDialogue(lua_State* L) {
-    G(L).startAndEnd();
-    return retBool(L, false);
+    const std::string file = lua_type(L, 1) == LUA_TSTRING ? str(L, 1) : std::string();
+    const std::string music = lua_type(L, 2) == LUA_TSTRING ? str(L, 2) : std::string();
+    return retBool(L, G(L).startDialogue(file, music));
 }
 
 int l_changeCharacter(lua_State* L) {

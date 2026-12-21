@@ -350,7 +350,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `insertToCustomSubstate(tag)` | Puts an object in the open custom substate. |
 | `makeVideoSprite(tag, video, x, y, camera, loop)` | A video as a sprite. |
 | `openCustomSubstate(name, pause)` | A substate of your own (its callbacks: onCustomSubstate...). |
-| `startDialogue(file, music)` | No dialogue boxes yet: the song goes on as if the dialogue had been read. |
+| `startDialogue(file, music)` | Psych's dialogue box: `data/<song>/<file>.json` (`<file>_<language>.json` first), portraits from `images/dialogue/<name>.json`, the speech bubble, each line typed at its speed with its sound; ENTER next line, ESC skip (`onNextDialogue(count)`, `onSkipDialogue(count)`). `music` plays under it, fading in. When it ends the countdown starts (or the song ends, after the song). Returns false when the file is missing or badly formatted. |
 | `startVideo(name)` | Plays `videos/<name>.mp4` (onVideoFinished when done). |
 
 ## Strings, numbers and colours

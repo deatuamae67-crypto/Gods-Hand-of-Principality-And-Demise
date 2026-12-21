@@ -237,6 +237,27 @@ scene::GraphicPtr fakeAtlas(int frames, float w, float h) {
 }
 
 void testSceneModel() {
+    {
+        // Issue #121: a sprite with no picture and a shader gets Flixel's
+        // default 16x16 one when drawn (checkEmptyFrame), its scale and
+        // offset kept; without a shader it stays empty.
+        scene::Sprite e;
+        e.scaleX = e.scaleY = 250;
+        e.updateHitbox();
+        scene::checkEmptyFrame(e);
+        PCHECK(!e.graphic);
+        e.shader = std::make_shared<scene::ShaderInstance>();
+        scene::checkEmptyFrame(e);
+        PCHECK(e.graphic && e.graphic->frames.size() == 1 && pnear(e.frameW, 16) && pnear(e.width, 16));
+        PCHECK(pnear(e.originX, 8) && pnear(e.scaleX, 250) && pnear(e.offsetX, 0));
+        std::string png;
+        PCHECK(scene::readFile(scene::kFlixelDefaultFile, png) && png.size() == 484 && png.compare(1, 3, "PNG") == 0);
+        scene::Sprite t;
+        t.kind = scene::Kind::Text;
+        t.shader = e.shader;
+        scene::checkEmptyFrame(t);
+        PCHECK(!t.graphic);
+    }
     scene::Sprite s;
     s.setGraphic(fakeAtlas(4, 100, 50));
     PCHECK(pnear(s.width, 100) && pnear(s.originX, 50) && pnear(s.originY, 25));
@@ -307,15 +328,25 @@ void testSceneModel() {
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 2);  // it moved on
         k.sing("singLEFT");  // the next note: from the start
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
-        // Issue #153: a note of the same direction before the pose showed
-        // two of its frames (half its length) does not start it over again,
-        // so dense spam moves instead of freezing on the first frame.
+        // Issues #153 and #163: every frame's notes start it over, as H-Slice
+        // (no waiting for part of the pose: spam acted as one hit)...
         tick(0.05);
         k.sing("singLEFT");
-        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 1 && k.holdTimer == 0);
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0 && k.holdTimer == 0);
         tick(0.06);
         k.sing("singRIGHT");  // another direction: at once
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0);
+        // ...the frame's first note taking the pose, not the last lane hit
+        // (which kept dense spam in all four directions on one pose).
+        tick(0.02);
+        k.sing("singRIGHT", 300);
+        k.sing("singLEFT", 100);
+        k.sing("singRIGHT", 200);
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
+        scene::setFrameStamp(1);  // the game's next frame, the character's own clock still: a new start
+        k.sing("singRIGHT", 400);
+        PCHECK(k.curAnimName() == "singRIGHT");
+        scene::setFrameStamp(0);
         tick(0.09);
         k.sing("singRIGHT");
         k.sing("singRIGHT");  // twice in one frame: still one start
