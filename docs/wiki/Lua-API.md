@@ -274,6 +274,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `setScore(value)` | Sets it. |
 | `setTimeBarColors(left, right)` | The time bar's colours. |
 | `startCountdown()` | Starts the countdown (after onStartCountdown returned Function_Stop). |
+| `setProperty('skipCountdown', true)` | Set in `onCreate` (or before the countdown starts): the song starts without the countdown, at its first beat, as Psych's `skipCountdown`; `getProperty('skipCountdown')` reads it. |
 | `triggerEvent(name, value1, value2)` | Runs a chart event now. |
 
 ## Input

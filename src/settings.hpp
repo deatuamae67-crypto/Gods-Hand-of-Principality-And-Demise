@@ -223,6 +223,11 @@ struct Settings {
     // of the notes still to play are drawn, the nearest ones over every lane
     // (0: no limit). Every note is still played and counted.
     int maxNotesShown = 0;
+    // Render mode videos (#104): the video's sound kept under full scale by a
+    // limiter (off: what goes past it is cut off), and the countdown's sounds
+    // (the mod's or the Psych copy's own when it has them) in it.
+    bool renderLimiter = true;
+    bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -550,6 +555,8 @@ struct Settings {
         f("listenFromStart", listenFromStart);
         f("sortNotes", sortNotes, 0, 4);
         f("maxNotesShown", maxNotesShown, 0, 20000);
+        f("renderLimiter", renderLimiter);
+        f("renderCountdown", renderCountdown);
     }
 
     Settings();

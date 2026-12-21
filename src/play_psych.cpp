@@ -2564,7 +2564,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "healthGain") return num(session_.healthGain());
     if (path == "healthLoss") return num(session_.healthLoss());
     if (path == "showRating" || path == "showCombo" || path == "showComboNum") return flag(true);
-    if (path == "skipCountdown") return flag(false);
+    if (path == "skipCountdown") return flag(skipCountdown_);
     if (path == "guitarHeroSustains") return flag(false);
     if (path == "spawnTime") return num(2000);
     if (path.rfind("class:", 0) != 0) return false;
@@ -2751,6 +2751,7 @@ bool PlayState::setGameProp(std::string_view path, const Value& v) {
     if (path == "healthLoss") { session_.setHealthLoss(d); return true; }
     if (path == "instakillOnMiss") { session_.setInstakill(scene::toBool(v)); return true; }
     if (path == "inCutscene") { inCutscene_ = scene::toBool(v); return true; }
+    if (path == "skipCountdown") { skipCountdown_ = scene::toBool(v); return true; }
     if (path.rfind("class:", 0) != 0) return false;
     const std::string_view c = path.substr(6);
     if (c == "FlxG.sound.music.volume") { mixer().setTrackVolume(Mixer::kInst, float(d)); return true; }

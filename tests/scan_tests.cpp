@@ -3407,6 +3407,15 @@ void testPulseForgeStyle() {
             Settings m;
             SCHECK(m.load(str(base / "listen.cfg")) && !m.autoListen && m.listenFromStart);
         }
+        // Render mode videos (issue #104): the limiter and the countdown in them by default; both kept.
+        SCHECK(Settings().renderLimiter && Settings().renderCountdown);
+        {
+            Settings l;
+            l.renderLimiter = l.renderCountdown = false;
+            SCHECK(l.save(str(base / "render.cfg")));
+            Settings m;
+            SCHECK(m.load(str(base / "render.cfg")) && !m.renderLimiter && !m.renderCountdown);
+        }
         // Sort notes and Max notes shown (issue #104): Normal and no limit by default; kept; held in range.
         SCHECK(Settings().sortNotes == 0 && Settings().maxNotesShown == 0);
         {

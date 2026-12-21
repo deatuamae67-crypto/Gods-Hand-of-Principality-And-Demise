@@ -1340,6 +1340,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;
     o.audio = settings.renderAudio;
+    o.limiter = settings.renderLimiter;
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);

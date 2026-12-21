@@ -34,6 +34,33 @@ struct RenderOptions {
     int encoder = 0;  // index into renderEncoders()
     int bitrateMbps = 20;  // 0: lossless
     bool audio = true;
+    bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
+};
+
+// Render mode videos (issue #104): a look-ahead peak limiter for the video's
+// sound. The gain falls over the 3 ms before a peak, so no sample passes the
+// ceiling and nothing is cut off, and comes back over about 100 ms. Its sound
+// comes out 3 ms late: the first 3 ms out are dropped and flush() gives the
+// last ones, so every sample of the video stays in its place.
+class AudioLimiter {
+public:
+    static constexpr unsigned kLook = 132;  // 3 ms at 44.1 kHz
+    explicit AudioLimiter(float ceiling = 0.891f);  // -1 dBFS: room for the encoder's overshoot
+    // Stereo frames in; `out` gets the ones ready (as many as come in, less
+    // the first kLook of all).
+    void process(const float* in, unsigned frames, std::vector<float>& out);
+    void flush(std::vector<float>& out);  // the last kLook frames
+    float gain() const { return gain_; }   // the last frame's
+
+private:
+    void step(float l, float r, std::vector<float>& out);
+    float ceiling_, release_;
+    float gain_ = 1.0f;
+    uint64_t n_ = 0;               // frames in so far
+    std::vector<float> delay_;     // the last kLook + 1 frames in (stereo)
+    std::vector<float> mins_;      // the last kLook window minima, averaged
+    double minSum_ = kLook;
+    std::deque<std::pair<uint64_t, float>> window_;  // the gains wanted, rising: their sliding minimum
 };
 
 // The encoders on offer: the label in the options and the container they use.
@@ -94,6 +121,9 @@ private:
     FILE* wav_ = nullptr;
     uint64_t audioFrames_ = 0;
     std::vector<int16_t> pcm_;
+    std::unique_ptr<AudioLimiter> limiter_;
+    std::vector<float> limited_;
+    void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
 
     // The encoder's thread: frames (and, on Android, sound) wait here, at

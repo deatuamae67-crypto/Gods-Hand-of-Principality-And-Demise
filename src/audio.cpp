@@ -317,7 +317,10 @@ void Mixer::audioCallback(float* out, unsigned frames) {
     const double pos0 = pos;
     const bool stalled = mixTracks(out, frames, pos);
     stalled_.store(stalled);
-    if (!stalled) mixHits(out, frames, pos0, rate_.load());
+    if (!stalled) {
+        mixHits(out, frames, pos0, rate_.load());
+        mixCues(out, frames, pos0, rate_.load());
+    }
     publish(pos);
 }
 
@@ -336,6 +339,7 @@ void Mixer::mixOffline(float* out, unsigned frames) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     mixHits(out, frames, pos0, rate_.load());
+    mixCues(out, frames, pos0, rate_.load());
     pos_.store(pos);
 }
 
@@ -401,10 +405,63 @@ void Mixer::setHitSound(std::vector<float> mono) {
 }
 
 void Mixer::clearHits() {
-    std::lock_guard<std::mutex> lk(hitMtx_);
-    hits_[0].clear();
-    hits_[1].clear();
-    clearVoices_.store(true);  // the voices sounding stop too (the audio thread clears them)
+    {
+        std::lock_guard<std::mutex> lk(hitMtx_);
+        hits_[0].clear();
+        hits_[1].clear();
+        clearVoices_.store(true);  // the voices sounding stop too (the audio thread clears them)
+    }
+    clearCues();
+}
+
+void Mixer::cueAt(double songSec, std::shared_ptr<const std::vector<float>> mono, float volume) {
+    if (!mono || mono->empty() || !(volume > 0) || !std::isfinite(songSec)) return;
+    std::lock_guard<std::mutex> lk(cueMtx_);
+    cues_.push_back({songSec * kRate, std::move(mono), volume, 0, false});
+}
+
+void Mixer::clearCues() {
+    std::lock_guard<std::mutex> lk(cueMtx_);
+    cues_.clear();
+    clearCues_.store(true);  // the ones sounding stop too (the audio thread clears them)
+}
+
+// The cues of this buffer: each from the output frame its song frame falls
+// in, one sample of it a frame (a quarter of a second late at most: else dropped).
+void Mixer::mixCues(float* out, unsigned frames, double pos0, double rate) {
+    if (clearCues_.exchange(false)) cuesOn_.clear();
+    const double end = pos0 + double(frames) * rate;
+    {
+        std::unique_lock<std::mutex> lk(cueMtx_, std::try_to_lock);  // the audio thread never waits
+        if (lk.owns_lock() && !cues_.empty()) {
+            for (size_t i = 0; i < cues_.size();) {
+                if (cues_[i].at < end) {
+                    if (cues_[i].at >= pos0 - 0.25 * kRate) cuesOn_.push_back(std::move(cues_[i]));
+                    cues_.erase(cues_.begin() + long(i));
+                } else {
+                    ++i;
+                }
+            }
+        }
+    }
+    if (cuesOn_.empty()) return;
+    const double r = rate > 0 ? rate : 1.0;
+    for (Cue& c : cuesOn_) {
+        unsigned f = 0;
+        if (!c.on) {
+            c.on = true;
+            if (c.at > pos0) f = unsigned(std::min<double>(frames, std::ceil((c.at - pos0) / r)));
+            else c.pos = size_t((pos0 - c.at) / r);  // started late: from where it would be
+        }
+        const std::vector<float>& p = *c.pcm;
+        for (; f < frames && c.pos < p.size(); ++f, ++c.pos) {
+            const float v = p[c.pos] * c.vol;
+            out[2 * f] += v;
+            out[2 * f + 1] += v;
+        }
+    }
+    cuesOn_.erase(std::remove_if(cuesOn_.begin(), cuesOn_.end(), [](const Cue& c) { return c.pos >= c.pcm->size(); }),
+                  cuesOn_.end());
 }
 
 void Mixer::mixHits(float* out, unsigned frames, double pos0, double rate) {
@@ -813,6 +870,7 @@ void sfxShutdown() {
 }
 
 void sfxSetVolume(float v) { g_sfxVol = v; }
+float sfxVolume() { return g_sfxVol; }
 
 static bool g_sfxMuted = false;
 void sfxMute(bool on) { g_sfxMuted = on; }

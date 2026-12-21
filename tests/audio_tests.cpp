@@ -421,6 +421,81 @@ void testHitBatch(){
     }
 }
 
+// Render mode videos (issue #104): the limiter keeps every sample under its
+// ceiling, leaves sound under it as it is and in its place (the 3 ms it holds
+// back come out of flush), and moves the gain smoothly.
+void testAudioLimiter() {
+    const unsigned n = 44100;
+    std::vector<float> in(size_t(n) * 2);
+    for (unsigned i = 0; i < n; ++i) {
+        float v = float(0.5 * std::sin(2 * 3.14159265358979 * 440.0 * double(i) / 44100.0));
+        if (i >= 20000 && i < 24000) v *= 3.0f;  // a burst far past full scale
+        in[size_t(i) * 2] = v;
+        in[size_t(i) * 2 + 1] = -0.8f * v;
+    }
+    AudioLimiter lim;
+    std::vector<float> out, part;
+    for (unsigned at = 0; at < n; at += 735) {  // a video frame's worth at a time, as the renderer gives it
+        lim.process(in.data() + size_t(at) * 2, std::min(735u, n - at), part);
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    lim.flush(part);
+    out.insert(out.end(), part.begin(), part.end());
+    ACHECK(out.size() == in.size());
+    float most = 0;
+    for (float v : out) most = std::max(most, std::fabs(v));
+    ACHECK(most <= 0.891f + 1e-4f && most > 0.85f);
+    bool same = true;  // before the burst comes near: untouched, sample for sample
+    for (size_t i = 0; i < size_t(19000) * 2; ++i) same = same && std::fabs(out[i] - in[i]) < 1e-6f;
+    ACHECK(same);
+    float jump = 0, last = -1;  // the gain, where there is sound to tell it
+    for (unsigned i = 19000; i < 30000; ++i) {
+        const float x = in[size_t(i) * 2];
+        if (std::fabs(x) < 0.25f) {
+            last = -1;
+            continue;
+        }
+        const float g = out[size_t(i) * 2] / x;
+        if (last >= 0) jump = std::max(jump, std::fabs(g - last));
+        last = g;
+    }
+    ACHECK(jump < 0.01f);
+    // A quiet stream of fewer frames than it holds back still comes out whole.
+    AudioLimiter shortOne;
+    const float few[6] = {0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f};
+    shortOne.process(few, 3, part);
+    ACHECK(part.empty());
+    shortOne.flush(part);
+    ACHECK(part.size() == 6 && std::fabs(part[4] - 0.3f) < 1e-6f);
+}
+
+// Cues (issue #104: the countdown in render mode videos): each starts on its
+// very sample of the song and plays at its own speed whatever the rate; a
+// stop clears them.
+void testCues() {
+    auto run = [](double rate, double at, bool clear) {
+        Mixer m;
+        m.setOffline(true);
+        auto silent = std::make_shared<Pcm>();
+        silent->channels = 2;
+        silent->data.assign(size_t(2) * 44100 * 4, 0);
+        m.setTracks(silent, nullptr, nullptr);
+        m.setRate(rate);
+        m.play(0);
+        m.cueAt(at, std::make_shared<const std::vector<float>>(std::vector<float>(100, 0.5f)), 0.5f);
+        if (clear) m.clearHits();
+        std::vector<float> out(size_t(44100) * 2);
+        for (size_t f = 0; f < 44100; f += 512) m.mixOffline(out.data() + f * 2, unsigned(std::min<size_t>(512, 44100 - f)));
+        size_t first = 0, count = 0;
+        while (first < 44100 && out[first * 2] == 0) ++first;
+        for (size_t f = first; f < 44100 && out[f * 2] != 0; ++f) count += std::fabs(out[f * 2] - 0.25f) < 1e-6f;
+        return std::make_pair(first, count);
+    };
+    ACHECK((run(1.0, 0.25, false) == std::make_pair(size_t(11025), size_t(100))));
+    ACHECK((run(2.0, 0.5, false) == std::make_pair(size_t(11025), size_t(100))));  // the song twice as fast, the sound as it is
+    ACHECK(run(1.0, 0.25, true).first == 44100);  // cleared: nothing
+}
+
 // The chart editor's preview window is kept between sessions (issue #36).
 void testEditorPreviewSettings(const std::string& dir) {
     const std::string path = dir + "/settings.cfg";
@@ -492,6 +567,8 @@ void runAudioTests() {
     testRenderMode(d);
     testHitsounds();
     testHitBatch();
+    testAudioLimiter();
+    testCues();
     testEditorPreviewSettings(d);
     testSystemFigures();
     stopAudioDecoders();

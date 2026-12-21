@@ -230,6 +230,8 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     frames_ = 0;
     audioFrames_ = 0;
     failed_ = false;
+    limiter_.reset();
+    if (opt_.audio && opt_.limiter) limiter_ = std::make_unique<AudioLimiter>();
     if (platform::kAndroid) {
         // Straight into the finished .mp4, sound included.
         android_ = std::make_unique<AndroidEncoder>();
@@ -436,8 +438,63 @@ bool VideoRenderer::captureFrame() {
     return !failed_;
 }
 
+AudioLimiter::AudioLimiter(float ceiling)
+    : ceiling_(ceiling), release_(float(1.0 - std::exp(-1.0 / (0.1 * 44100.0)))),
+      delay_(size_t(kLook + 1) * 2, 0.0f), mins_(kLook, 1.0f) {}
+
+// Input frame n: the gain each frame wants (to bring it to the ceiling), its
+// minimum over the last kLook + 1 frames, and that averaged over the last kLook
+// frames - no more than any wanted in the kLook frames before it, so frame
+// n - kLook, which goes out now, is under the ceiling, and the gain moves
+// smoothly. Rising, it comes back slowly (the release).
+void AudioLimiter::step(float l, float r, std::vector<float>& out) {
+    const float peak = std::max(std::fabs(l), std::fabs(r));
+    const float want = peak > ceiling_ ? ceiling_ / peak : 1.0f;
+    while (!window_.empty() && window_.back().second >= want) window_.pop_back();
+    window_.emplace_back(n_, want);
+    while (window_.front().first + kLook < n_) window_.pop_front();
+    const size_t m = size_t(n_ % kLook);
+    minSum_ += double(window_.front().second) - double(mins_[m]);
+    mins_[m] = window_.front().second;
+    const size_t d = size_t(n_ % (kLook + 1)) * 2;
+    delay_[d] = l;
+    delay_[d + 1] = r;
+    if (n_ >= kLook) {  // frame n - kLook goes out
+        const float g = float(std::min(1.0, minSum_ / double(kLook)));
+        gain_ = g < gain_ ? g : gain_ + (g - gain_) * release_;
+        const size_t o = size_t((n_ - kLook) % (kLook + 1)) * 2;
+        out.push_back(delay_[o] * gain_);
+        out.push_back(delay_[o + 1] * gain_);
+    }
+    if ((++n_ & 0xFFFFu) == 0) {  // the running sum, added up afresh now and then
+        minSum_ = 0;
+        for (float v : mins_) minSum_ += double(v);
+    }
+}
+
+void AudioLimiter::process(const float* in, unsigned frames, std::vector<float>& out) {
+    out.clear();
+    out.reserve(size_t(frames) * 2);
+    for (unsigned i = 0; i < frames; ++i) step(in[2 * i], in[2 * i + 1], out);
+}
+
+void AudioLimiter::flush(std::vector<float>& out) {
+    out.clear();
+    for (unsigned i = 0; i < kLook; ++i) step(0.0f, 0.0f, out);  // as many out in all as came in
+}
+
 void VideoRenderer::addAudio(const float* stereo, unsigned frames) {
     if (!active_ || frames == 0 || !(wav_ || (android_ && opt_.audio))) return;
+    if (limiter_) {
+        limiter_->process(stereo, frames, limited_);
+        if (limited_.empty()) return;
+        writeAudio(limited_.data(), unsigned(limited_.size() / 2));
+        return;
+    }
+    writeAudio(stereo, frames);
+}
+
+void VideoRenderer::writeAudio(const float* stereo, unsigned frames) {
     pcm_.resize(size_t(frames) * 2);
     for (size_t i = 0; i < pcm_.size(); ++i) pcm_[i] = int16_t(std::lround(std::clamp(stereo[i], -1.0f, 1.0f) * 32767.0f));
     audioFrames_ += frames;
@@ -464,6 +521,11 @@ void VideoRenderer::closeWav() {
 std::string VideoRenderer::finish(std::string& err) {
     err.clear();
     if (!active_) return "";
+    if (limiter_ && (wav_ || (android_ && opt_.audio))) {  // the limiter's last 3 ms
+        limiter_->flush(limited_);
+        if (!limited_.empty()) writeAudio(limited_.data(), unsigned(limited_.size() / 2));
+    }
+    limiter_.reset();
     active_ = false;
     while (usePbo_ && pboPending_ > 0) collectPbo();  // the last frames, still in pixel buffers
     stopWorker();  // everything queued reaches the encoder

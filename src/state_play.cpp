@@ -379,7 +379,13 @@ void PlayState::update(double dt) {
     if (const int64_t cb = clockIndex(chart_.beatAt(songMs_ - countdownToMs())); cb != lastCount_) {
         for (int64_t b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
             if (b >= -4 && b <= -1) {
-                sfxPlay(Sfx(int(Sfx::Count3) + int(b + 4)));
+                const Sfx tick = Sfx(int(Sfx::Count3) + int(b + 4));
+                sfxPlay(tick);
+                // Render mode videos (#104, Include countdown audio): in the
+                // video's sound too, on its very beat.
+                if (rendering_ && a.settings.renderCountdown && a.settings.renderAudio)
+                    mixer().cueAt((chart_.msAtBeat(double(b)) + countdownToMs() - chart_.songOffsetMs) / 1000.0,
+                                  std::make_shared<const std::vector<float>>(sfxSamples(tick)), sfxVolume());
                 if (b == -1) tauntOnGo();  // "Go!"
                 if (scripts_) scripts_->call("onCountdownTick", {scene::Value(double(b + 4))});
             }
@@ -1000,6 +1006,23 @@ void PlayState::beginCountdown() {
     }
     countdownStarted_ = true;
     platform::log("song " + req_.songId + " " + req_.diff);
+    // A script's skipCountdown (Psych's; skipcountdown.lua): no countdown, nor
+    // its sounds and pictures - the song from its start at once.
+    if (skipCountdown_ && !req_.preview) {
+        const double at = countdownToMs();
+        mixer().play((at - chart_.songOffsetMs) / 1000.0);
+        songMs_ = at;
+        const double beatF = chart_.beatAt(std::max(0.0, at));
+        lastBeat_ = clockIndex(beatF) - 1;
+        lastCount_ = clockIndex(chart_.beatAt(0.0));  // no ticks left
+        lastStep_ = clockIndex(beatF * 4.0) - 1;
+        phase_ = Phase::Playing;
+        if (scripts_) {
+            scripts_->setGlobal("startedCountdown", true);
+            scripts_->call("onCountdownStarted");
+        }
+        return;
+    }
     // Five beats before what comes first, the music or the chart: a positive
     // song offset (the music after the chart's start) adds its time to the
     // audio's lead-in, so no note comes before the player can play it.
