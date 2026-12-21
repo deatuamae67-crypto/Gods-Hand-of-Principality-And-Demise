@@ -2901,9 +2901,9 @@ bool PlayState::showcaseHides(const char* n) const {
         case kShowcaseJsV2:
         case kShowcaseJsV2White: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseHaxePixel:
-        case kShowcaseMegaOllz:
-        case kShowcaseMegaOllzWhite:
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseMegaOllz:  // the time bar over its counts, as in MegaOllz's videos (issue #145)
+        case kShowcaseMegaOllzWhite: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseHSlice:
         case kShowcaseHSliceColored: return any({"scoreTxt", "botplayTxt"});
         default: return false;
@@ -3277,13 +3277,15 @@ void sheared(float pivotY, float k, F&& draw) {
 }  // namespace
 
 // MegaOllz's Version (issue #109), over the whole picture as the watermark
-// (a video's HUD): in the top middle all notes hit, both sides' notes per
-// second against their most together, "TOTAL NM:" with note multipliers and
-// the rendered notes (Options: or in their usual place); under it, in the
-// top corners, each side's notes hit and notes per second "| its most" -
-// the left character's left, the right one's right - in italics, each side
-// in its health bar colour and the middle in yours (White Text: all white).
-// Along the top in downscroll too.
+// (a video's HUD), where MegaOllz's videos have them (issue #145): in the
+// middle under the time bar all notes hit, both sides' notes per second
+// against their most together, "TOTAL NM:" with note multipliers and the
+// rendered notes (Options: or in their usual place); under each side's
+// receptors its notes hit and notes per second "| its most" - the left
+// character's from the left, the right one's to the right - in italics,
+// each side in its health bar colour and the middle in yours (White Text:
+// all white). Downscroll turns it upside down: over the time bar and the
+// receptors at the bottom.
 void PlayState::drawShowcaseMega() const {
     const Settings& s = app().settings;
     const bool white = showcase_ == kShowcaseMegaOllzWhite;
@@ -3300,28 +3302,34 @@ void PlayState::drawShowcaseMega() const {
     if (s.showcaseRendered && s.renderedNotes > 0) mid[nMid++] = renderedLineText();
     const PsychUi& ui = psychUi();
     const bool vcr = ui.active() && ui.font();
-    constexpr float kMid = 28, kSide = 22, kTop = 4, kMargin = 30, kLean = 0.2f;
+    // As the 1280x720 picture of issue #145: the middle's first line at 112
+    // (under the time bar), each side's at 204 (under the receptors), 64 from
+    // the screen's sides.
+    constexpr float kMid = 28, kSide = 22, kMidTop = 112, kSideTop = 204, kMargin = 64, kLean = 0.2f;
     auto lineH = [&](float size) { return vcr ? ui.lineHeight(size) : 26.0f * size / 24.0f; };
+    // A block of lines from top (upscroll), or as far from the bottom (downscroll).
+    auto blockTop = [&](float top, int lines, float lh) { return s.downscroll ? float(gfx::H) - top - lh * float(lines) : top; };
     auto line = [&](const std::string& t, float x, float y, float size, Color c, int align) {
         const float lh = lineH(size);
         sheared(y + lh * 0.5f, kLean, [&] {
             if (!(vcr && ui.text(t, x, y, size, c, align, 1.5f)))
-                gfx::text(FontId::Ui, t, x, y + 2, size * 0.8f, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center, 2.0f);
+                gfx::text(FontId::Ui, t, x, y + 2, size, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center, 2.0f);
         });
     };
     const Color midColour = white ? WHITE : sideColour(1);
-    const float lhMid = lineH(kMid);
-    for (int i = 0; i < nMid; ++i) line(mid[i], gfx::W * 0.5f, kTop + lhMid * float(i), kMid, midColour, 0);
-    // Each side under the middle's first three lines, whatever it holds.
-    const float sideTop = kTop + lhMid * 3.0f + 4.0f, lhSide = lineH(kSide);
+    const float lhMid = lineH(kMid), midTop = blockTop(kMidTop, nMid, lhMid);
+    for (int i = 0; i < nMid; ++i) line(mid[i], gfx::W * 0.5f, midTop + lhMid * float(i), kMid, midColour, 0);
+    const float lhSide = lineH(kSide);
     for (int k = 0; k < 2; ++k) {
         const int sd = k == 0 ? L : R;
         const Color c = white ? WHITE : sideColour(sd);
         const float x = k == 0 ? kMargin : gfx::W - kMargin;
         const int align = k == 0 ? -1 : 1;
-        line("NOTES: " + fmtThousands(hits[sd]), x, sideTop, kSide, c, align);
-        line("NPS: " + fmtThousands(*nps[sd]) + " | " + fmtThousands(*most[sd]), x, sideTop + lhSide, kSide, c, align);
-        if (showcaseNm(sd)) line("NM: " + m[sd], x, sideTop + 2.0f * lhSide, kSide, c, align);
+        const bool nm = showcaseNm(sd);
+        const float top = blockTop(kSideTop, nm ? 3 : 2, lhSide);
+        line("NOTES: " + fmtThousands(hits[sd]), x, top, kSide, c, align);
+        line("NPS: " + fmtThousands(*nps[sd]) + " | " + fmtThousands(*most[sd]), x, top + lhSide, kSide, c, align);
+        if (nm) line("NM: " + m[sd], x, top + 2.0f * lhSide, kSide, c, align);
     }
 }
 
@@ -4492,13 +4500,17 @@ void PlayState::updateVisualizer(double dt) {
     vis_.update(dt, a.mixer, size_t(ahead * Mixer::kRate / std::max(0.05, rate_)), st);
 }
 
+// A video's HUD, as the watermark (issue #148): over the whole picture, the
+// HUD camera's fades and hiding leave it be, and the green screen keeps it
+// with every showcase preset - AMZ, Notes Only and Notes and Time Only show
+// it there with their counts (and not without it: issues #85 and #109).
 void PlayState::drawVisualizer() const {
     const App& a = app();
     const Settings& s = a.settings;
-    // Not in Showcase AMZ, Notes Only or Notes and Time Only (issues #85 and #109).
-    if (!s.visualizer || s.hideHud || showcaseNotesAlone() || phase_ == Phase::Paused || phase_ == Phase::Dead || cutscene_) return;
-    float alpha = 1;
-    if (psych_ && scene_) alpha = scene_->camHud.visible ? std::clamp(scene_->camHud.alpha, 0.0f, 1.0f) : 0.0f;
+    if (!s.visualizer || s.hideHud || (showcaseNotesAlone() && !greenScreen_) || phase_ == Phase::Paused || phase_ == Phase::Dead ||
+        cutscene_)
+        return;
+    constexpr float alpha = 1;
     // The time into the song and its length (#104), as the time bar counts
     // them (the song's own time) - or not (Options: Visualizer time).
     std::string time;
