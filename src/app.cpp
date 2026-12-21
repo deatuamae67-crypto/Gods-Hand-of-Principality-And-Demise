@@ -208,6 +208,9 @@ void App::applyNotePalette() {
         const Settings psych;
         psychUi().setPalette(psych.noteColors);
     }
+    // Psych 0.6.3's (issue #150), for skins with colours of their own.
+    const int none[4][3] = {};
+    psychUi().setArrowHsv(settings.noteColorsOn ? settings.noteHsv : none);
     // Quant-Based's colours (issue #104): the division's main one for any
     // note, its highlight and outline for a colour-template skin's.
     notecolor::setQuantColors(settings.quantColors);
@@ -733,6 +736,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "converter") state_ = makeChartConverter();
     else if (autoRun.state == "json-merge") state_ = makeJsonMerge();
     else if (autoRun.state == "note-colors") state_ = makeNoteColors();
+    else if (autoRun.state == "note-colors-063") state_ = makeNoteColors063();
     else if (autoRun.state == "note-skins") state_ = makeNoteSkins();
     else if (autoRun.state == "characters") state_ = makeCharacters();
     else if (autoRun.state == "key-bindings") state_ = makeKeyBindings();
@@ -1355,6 +1359,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
         return false;
     }
     mixer.setOffline(true);
+    mixer.setRawTracks(o.audio && o.limiter);  // the limiter alone brings the peaks down (issue #157)
     renderClock_ = now;
     renderT0_ = now;
     renderStartReal_ = nowSec();
@@ -1370,6 +1375,7 @@ void App::stopRender() {
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
+    mixer.setRawTracks(false);
     // The game's clock goes on from where the video ended - for the audio
     // thread, the keys and the touches too (issue #66).
     clockShift().store(clockShift().load() + (now - nowSec()));

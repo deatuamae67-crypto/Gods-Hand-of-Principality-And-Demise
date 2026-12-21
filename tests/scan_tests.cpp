@@ -3503,6 +3503,46 @@ void testPulseForgeStyle() {
             Settings o;
             SCHECK(o.load(str(base / "old.cfg")) && !o.hitPopups && o.comboPopups);
         }
+        // Psych 0.6.3's Note Colors (issue #150): none by default, kept within 0.6.3's ranges.
+        {
+            const Settings d;
+            bool zero = true;
+            for (int i = 0; i < 12; ++i) zero = zero && d.noteHsv[i / 3][i % 3] == 0;
+            SCHECK(zero);
+            std::ofstream(str(base / "hsv.cfg")) << "noteHsv=40,-20,10,-500,0,0,0,300,-300,180,-100,100\n";
+            Settings h;
+            SCHECK(h.load(str(base / "hsv.cfg")) && h.noteHsv[0][0] == 40 && h.noteHsv[0][1] == -20 && h.noteHsv[0][2] == 10 &&
+                   h.noteHsv[1][0] == -180 && h.noteHsv[2][1] == 100 && h.noteHsv[2][2] == -100 && h.noteHsv[3][0] == 180);
+            SCHECK(h.save(str(base / "hsv.cfg")));
+            Settings h2;
+            SCHECK(h2.load(str(base / "hsv.cfg")) && std::equal(&h.noteHsv[0][0], &h.noteHsv[0][0] + 12, &h2.noteHsv[0][0]));
+        }
+        // A song's mod folder is searched first whatever the name: its 0.6.3
+        // images/NOTE_assets.png before a 0.7 copy's images/noteSkins/ one.
+        {
+            fs::create_directories(base / "m063" / "images");
+            fs::create_directories(base / "copy" / "images" / "noteSkins");
+            std::ofstream(str(base / "m063" / "images" / "NOTE_assets.png")) << "x";
+            std::ofstream(str(base / "copy" / "images" / "noteSkins" / "NOTE_assets.png")) << "x";
+            scene::Files f;
+            f.setRoots({str(base / "m063") + "/", str(base / "copy") + "/"});
+            const std::string first = f.findFirst({"images/noteSkins/NOTE_assets.png", "images/NOTE_assets.png"}, 1);
+            const std::string names = f.findFirst({"images/noteSkins/NOTE_assets.png", "images/NOTE_assets.png"}, 0);
+            SCHECK(first.find("m063") != std::string::npos && names.find("copy") != std::string::npos);
+            SCHECK(f.findFirst({"images/none.png"}, 2).empty());
+        }
+        // Export name (issue #154): a plain file name for saves/<name>.json.
+        SCHECK(exportNameClean("my/pre:set.json") == "mypreset" && exportNameClean(" .. ").empty() &&
+               exportNameClean("Android (60 FPS) ") == "Android (60 FPS)" && s.exportName == "settings");
+        {
+            Settings e;
+            e.exportName = "recording";
+            e.poseLengthOpp = 3;
+            const fs::path pc = base / "presets.cfg";
+            SCHECK(e.save(str(pc)));
+            Settings r;
+            SCHECK(r.load(str(pc)) && r.exportName == "recording" && r.poseLengthOpp == 3 && r.poseLengthBf == 0);
+        }
         s.hitPopups = true;
         s.comboPopups = false;
         s.simplePopups = s.perfectJudge = s.comboNotes = true;

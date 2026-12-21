@@ -247,6 +247,9 @@ private:
     std::vector<uint8_t> crossFadeSections_;  // the chart's sections with crossFade on (JS Engine 2026)
     int crossFadeTypes_[2] = {-1, -1};        // the "Cross Fade" and "GF Cross Fade" note types (-1: none)
     void handleBuiltinEvent(const psych::ChartEvent& e);
+    void applyNoteMultiplier(const psych::ChartEvent& e);  // Change Note Multiplier at the event's time (issue #151)
+    void presetNoteMultipliers();
+    bool pixelNotes_ = false;  // Psych's pixel notes put in for this pixel stage                         // every one of the chart's, before the song plays
     bool handleSliceEvent(const psych::ChartEvent& e);  // V-Slice and P-Slice camera and scroll events
     void moveCameraFollow(float x, float y, const std::string& ease, double seconds);
     scene::Character* charForSide(int side);

@@ -364,6 +364,26 @@ size_t duplicate(Notes& notes, double a, double b, long long copies, double step
     return add.size();
 }
 
+size_t duplicateSelected(Notes& notes, long long copies, double steps, const Grid& g, size_t maxAdd) {
+    size_t sel = 0;
+    for (const EdNote& n : notes) sel += n.sel ? 1 : 0;
+    if (copies < 1 || sel == 0) return 0;
+    copies = std::min<long long>(copies, (long long)(maxAdd / sel));
+    Notes add;
+    for (const EdNote& src : notes) {
+        if (!src.sel) continue;
+        const double gap = steps * g.stepMs(g.at(src.t));
+        for (long long c = 1; c <= copies; ++c) {
+            EdNote n = src;
+            n.t = std::max(0.0, src.t + gap * double(c));
+            n.sel = false;
+            add.push_back(n);
+        }
+    }
+    addSorted(notes, add);
+    return add.size();
+}
+
 Unstacked removeStacked(Notes& notes, double a, double b, double ms) {
     Unstacked r;
     const auto [lo, hi] = span(notes, a, b);

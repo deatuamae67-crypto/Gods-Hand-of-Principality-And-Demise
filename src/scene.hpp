@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -45,6 +46,10 @@ public:
     const std::vector<std::string>& sharedRoots() const { return shared_; }
     std::string find(const std::string& rel) const;  // full path or ""
     std::string findOwn(const std::string& rel) const;  // the song's own roots only
+    // The first of `rels` found, each of the first `rootFirst` roots tried
+    // with every name before the next (a mod's own file, whatever its name,
+    // before a later root's), then as find() does with each name.
+    std::string findFirst(std::initializer_list<std::string> rels, size_t rootFirst) const;
     // Files directly inside relDir (across roots, first root wins per name).
     std::vector<std::string> list(const std::string& relDir, const std::string& ext) const;
 
@@ -234,6 +239,9 @@ public:
     long long ghostRow = -(1LL << 62);
     // Psych Character.update: hey/special/miss endings, hold timer, -loop anims.
     void updateChar(double dt, double stepMs, bool playerHolding);
+    // How long poses are kept (Options: Sing pose length, #104): the player's
+    // characters' and the others', 0 BPM-Based ... 4 Fast (Settings::poseLengthBf).
+    static void setPoseLengths(int player, int others);
     bool get(std::string_view field, Value& out) const override;
     bool set(std::string_view field, const Value& v) override;
 };

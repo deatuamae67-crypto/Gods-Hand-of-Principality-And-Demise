@@ -4,6 +4,7 @@
 // Persistent options, key bindings and best scores (plain text files).
 #pragma once
 
+#include <cctype>
 #include <cstdint>
 #include <iosfwd>
 #include <map>
@@ -69,6 +70,19 @@ inline std::string ytWatermarkClean(const std::string& in) {
             if (out.size() - (lead - 1) < need) out.resize(lead - 1);
         }
     }
+    return out;
+}
+// Options > Export name (issue #154): a file name for saves/<name>.json -
+// letters, digits, spaces, '-', '_', '.' and '(' ')' (other characters go),
+// 60 bytes at most, never empty ("settings") or starting with a dot.
+inline std::string exportNameClean(const std::string& in) {
+    std::string out;
+    for (unsigned char c : in)
+        if (std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')') out += char(c);
+    while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
+    if (out.size() > 60) out.resize(60);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.size() > 5 && out.compare(out.size() - 5, 5, ".json") == 0) out.resize(out.size() - 5);
     return out;
 }
 // The time a popup's rating stays before fading (its digits twice that), at `bpm`.
@@ -278,6 +292,12 @@ struct Settings {
     // Sustain Note Style"); 1 they play once and stay until the note ends,
     // as JS Engine.
     int sustainAnim = 0;
+    // How long a singer keeps its pose after a note (#104, Threadripper's Sing
+    // Pose Length), yours and the opponent's: 0 BPM-Based (Psych's steps x
+    // 0.0011 x sing duration), 1 Full-Animation (and to the end of its
+    // animation), 2 Slow (as at 100 BPM, Threadripper's Fixed), 3 Medium (150
+    // BPM), 4 Fast (250 BPM).
+    int poseLengthBf = 0, poseLengthOpp = 0;
     // Held notes' trails (issue #91): whole instead of Psych's 60%, and
     // under the receptors (the receptor drawn over its hold).
     bool holdsOpaque = false;
@@ -341,6 +361,11 @@ struct Settings {
                                  {0x00FFFF, 0xFFFFFF, 0x1542B7},
                                  {0x12FA05, 0xFFFFFF, 0x0A4447},
                                  {0xF9393F, 0xFFFFFF, 0x651038}};
+    // Psych 0.6.3's Note Colors (issue #150): for a note skin with colours
+    // of its own (0.6.3's NOTE_assets), each direction's hue (-180 to 180),
+    // saturation and brightness (-100 to 100) shifts, as its arrowHSV. The
+    // colours above are for colour-template skins (0.7.3 and later).
+    int noteHsv[4][3] = {};
     // The Quant-Based preset's colours (issue #104, JS Engine's quantRGB):
     // for each beat division, 4th to 6144th, the main colour, the highlight
     // and the outline (notecolor::kDefaultQuantColors until changed).
@@ -485,6 +510,14 @@ struct Settings {
     // big (letters' height in the 1280x720 screen) and how opaque.
     bool ytWatermark = false;
     std::string ytWatermarkText = "YT: @YourChannel";
+    // Options > Shader resolution (issue #149): the cameras with shaders drawn
+    // at 0 the screen's resolution, 1 the game's 1280x720 at most, 2 half that.
+    int shaderRes = 1;
+    // Psych's pixel notes on pixel stages (#104, Thorns).
+    bool pixelNotes = true;
+    // Options > Export name (issue #154): Export settings writes
+    // saves/<exportName>.json, so several presets can be kept side by side.
+    std::string exportName = "settings";
     int ytWatermarkPlace = 0;
     float ytWatermarkSize = 28.0f;
     float ytWatermarkAlpha = 0.6f;
@@ -557,6 +590,11 @@ struct Settings {
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
         f("renderCountdown", renderCountdown);
+        f("poseLengthBf", poseLengthBf, 0, 4);
+        f("poseLengthOpp", poseLengthOpp, 0, 4);
+        f("exportName", exportName);
+        f("shaderRes", shaderRes, 0, 2);
+        f("pixelNotes", pixelNotes);
     }
 
     Settings();

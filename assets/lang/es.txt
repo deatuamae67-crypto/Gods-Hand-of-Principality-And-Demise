@@ -1121,7 +1121,6 @@ Top left	Arriba a la izquierda
 Bottom left	Abajo a la izquierda
 Top middle	Arriba en el centro
 Bottom middle	Abajo en el centro
-The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets.	Los colores de las notas de la interfaz de Psych, como en el menú Note Colors de Psych, y los colores por cuantización de JS Engine (TAB): cópialos y pégalos, escríbelos en hex, elígelos de una paleta y guárdalos como preajustes.
 ARROWS	FLECHAS
 QUANTS	CUANTOS
 PRESETS	PREAJUSTES
@@ -1131,7 +1130,6 @@ PASTE	PEGAR
 RESET COLOR	RESTABLECER COLOR
 RESET NOTE	RESTABLECER NOTA
 TYPE HEX	ESCRIBIR HEX
-TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB grupo   Q/E nota   FLECHAS barras   C/V copiar/pegar   H hex   R restablecer (SHIFT nota, T todo)   S/L/DEL preajuste   ESC volver
 Enable note colors is off: songs show Psych's colours.	Activar colores de las notas está apagado: las canciones muestran los colores de Psych.
 Songs show these with Note color preset: Quant-Based.	Las canciones muestran estos con Preajuste de colores de las notas: Por cuantización.
 Songs show these with Note color preset: Normal.	Las canciones muestran estos con Preajuste de colores de las notas: Normal.
@@ -1208,3 +1206,9 @@ The countdown's "3, 2, 1, Go!" in the video, on its beats: the mod's own sounds 
 As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past them, then comes back to the end. BF Only: what your hits give past the top. Opponent Only: what the opponent's drain takes past an empty bar (the drain never ends the run; a miss there does). Both: the two.	Como en H-Slice+JS: la salud pasa de los extremos de la barra durante un fotograma, llevando los iconos más allá, y luego vuelve al extremo. Solo BF: lo que tus aciertos dan más allá del máximo. Solo oponente: lo que el drenaje del oponente quita más allá de una barra vacía (el drenaje nunca termina la partida; un fallo ahí sí). Ambos: los dos.
 How far the song is, in percent: left or right of the time bar, in the middle under its time (over it in downscroll), or where Percentage X and Y put it. Not with the time bar off.	Cuánto lleva la canción, en porcentaje: a la izquierda o a la derecha de la barra de tiempo, en el centro bajo su tiempo (encima en downscroll), o donde lo pongan Porcentaje X e Y. No con la barra de tiempo desactivada.
 A splash on the receptor while you hold a note, and a burst when the hold ends, as H-Slice+JS's Hold Splashes: Psych's hold splash picture (noteSplashes/holdSplashes) or H-Slice's holdCover when your Psych copy or the mod has one.	Un splash en el receptor mientras mantienes una nota, y un estallido cuando termina, como los Hold Splashes de H-Slice+JS: la imagen de hold splash de Psych (noteSplashes/holdSplashes) o el holdCover de H-Slice cuando tu copia de Psych o el mod la tiene.
+The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets. A note skin with colours of its own (Psych 0.6.3's) takes 0.6.3's hue, saturation and brightness instead (the 0.6.3 tab, opened first while such a skin is in use).	Los colores de las notas de la interfaz de Psych, como en el menú Note Colors de Psych, y los colores quant de JS Engine (TAB): cópialos y pégalos, escríbelos en hex, elígelos de una paleta y guárdalos como preajustes. Un skin de notas con colores propios (el de Psych 0.6.3) usa en su lugar el tono, la saturación y el brillo de 0.6.3 (la pestaña 0.6.3, abierta primero mientras se usa un skin así).
+TAB set (then 0.6.3)   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB conjunto (luego 0.6.3)   Q/E nota   FLECHAS barras   C/V copiar/pegar   H hex   R restablecer (SHIFT nota, T todo)   S/L/DEL preajuste   ESC volver
+UP/DOWN arrow   Q/E value   LEFT/RIGHT change (SHIFT x10)   R reset (SHIFT arrow, T all)   TAB 0.7.3+   ESC back	ARRIBA/ABAJO flecha   Q/E valor   IZQ/DER cambiar (SHIFT x10)   R restablecer (SHIFT flecha, T todo)   TAB 0.7.3+   ESC volver
+This skin has its own colours: songs use the 0.6.3 tab's.	Este skin tiene colores propios: las canciones usan los de la pestaña 0.6.3.
+For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's.	Para skins con colores propios (los de 0.6.3); este usa los de la pestaña 0.7.3+.
+VALUE	VALOR

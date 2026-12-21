@@ -127,6 +127,13 @@ void testSpamTools() {
     CHECK(duplicate(n, 0, 1e9, 3, 2, g, 1000) == 6 && n.size() == 8 && has(n, 750, 0) && has(n, 875, 1) && sorted(n));
     n = {note(0, 0), note(125, 1)};
     CHECK(duplicate(n, 0, 1e9, 100, 1, g, 7) == 6);  // 3 copies each fit in 7
+    // Issue #144: the selected notes alone, wherever they are.
+    n = {note(0, 0), note(125, 1), note(5000, 2)};
+    n[0].sel = n[2].sel = true;
+    CHECK(duplicateSelected(n, 2, 1, g, 1000) == 4 && n.size() == 7 && has(n, 250, 0) && has(n, 5250, 2) && !has(n, 250, 1) &&
+          sorted(n));
+    n = {note(0, 0)};
+    CHECK(duplicateSelected(n, 5, 1, g, 1000) == 0 && n.size() == 1);  // nothing selected: nothing
     // Stacked: notes of a lane within the gap go, stacks become one note.
     n = {note(0, 0), note(0.4, 0), note(5, 0), note(5, 1)};
     n[3].stack = 9;

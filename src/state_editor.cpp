@@ -6520,16 +6520,19 @@ private:
     }
     // Notes per hit: each note of the range ezPerHit_ notes, its stack times
     // that (the game plays a stack as one hit of all its notes).
+    // With notes selected (Ctrl+A: all of them), Multiply and Duplicate act
+    // on those, wherever they are, not on the Spam tab's range (issue #144).
     void ezMultiplyNotes() {
         const double k = std::floor(std::clamp(ezPerHit_, 1.0, 1.8e19));
         if (k <= 1) return;
         double a = 0, b = 0;
         spamSpan(a, b);
+        const bool selOnly = anySelected();
         snapshot();
         size_t n = 0;
         Count total;
         for (EdNote& e : notes_) {
-            if (e.t < a || e.t >= b) continue;
+            if (selOnly ? !e.sel : (e.t < a || e.t >= b)) continue;
             const Count c = stackOf(e).times(uint64_t(k));
             setStack(e, c);
             total += c;
@@ -6546,7 +6549,8 @@ private:
         // Each copy "Steps to Shift By" further, as in JS Engine; as many as
         // memory holds (5,000,000 notes of the editor a click).
         const double dupes = std::floor(std::clamp(ezDupes_, 0.0, 9e15));
-        const size_t n = edtools::duplicate(notes_, a, b, (long long)dupes, ezShift_, grid(), 5000000);
+        const size_t n = anySelected() ? edtools::duplicateSelected(notes_, (long long)dupes, ezShift_, grid(), 5000000)
+                                       : edtools::duplicate(notes_, a, b, (long long)dupes, ezShift_, grid(), 5000000);
         dirty_ = statsDirty_ = true;
         flash(TextFormat("%s notes added%s", fmtThousands((long long)n).c_str(), n >= 5000000 ? " (5,000,000 at most a click)" : ""));
     }

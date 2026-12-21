@@ -176,6 +176,22 @@ std::string Files::find(const std::string& relIn) const {
     return found;
 }
 
+std::string Files::findFirst(std::initializer_list<std::string> rels, size_t rootFirst) const {
+    for (size_t i = 0; i < std::min(rootFirst, roots_.size()); ++i)
+        for (const std::string& relIn : rels) {
+            std::string rel = relIn;
+            while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) rel.erase(0, 1);
+            if (rel.empty() || rel.find("..") != std::string::npos) continue;
+            std::string f = resolveIn(roots_[i], rel);
+            if (!f.empty()) return f;
+        }
+    for (const std::string& rel : rels) {
+        std::string f = find(rel);
+        if (!f.empty()) return f;
+    }
+    return "";
+}
+
 std::string Files::findOwn(const std::string& relIn) const {
     std::string rel = relIn;
     while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) rel.erase(0, 1);
@@ -699,7 +715,26 @@ void Character::sing(const std::string& anim) {
     // Every note starts the pose over, as Psych and JS Engine do (issue #92:
     // spam shows as spam). The same pose twice in one frame is one start.
     if (!builtin && anim == lastAnim && now == lastAnimAt && !specialAnim) return;
+    // Dense spam (a note of the same direction every frame) would keep the
+    // pose on its first frame, so the character looks frozen (issue #153).
+    // The same pose only starts over once it has shown a little of itself:
+    // half its length, at least two of its frames and at most 0.125 s.
+    // A new direction still switches at once.
+    if (!builtin && !specialAnim && !finished && anim == lastAnim && anim == curAnimName()) {
+        if (const Anim* a = curAnim(); a && a->fps > 0 && a->frames.size() > 2) {
+            const double frameLen = 1.0 / a->fps;
+            const double len = double(a->frames.size()) * frameLen;
+            const double gap = std::max(2.0 * frameLen, std::min(len * 0.5, 0.125));
+            if (now - lastAnimAt < gap) return;
+        }
+    }
     playAnim(anim, true);
+}
+
+static int gPoseLength[2] = {0, 0};  // Options: Sing pose length (yours, the others')
+void Character::setPoseLengths(int player, int others) {
+    gPoseLength[0] = std::clamp(player, 0, 4);
+    gPoseLength[1] = std::clamp(others, 0, 4);
 }
 
 void Character::updateChar(double dt, double stepMs, bool playerHolding) {
@@ -724,9 +759,17 @@ void Character::updateChar(double dt, double stepMs, bool playerHolding) {
     else if (isPlayer) holdTimer = 0;
     // Psych's stepCrochet * 0.0011 * singDuration, but never under 0.2 s: past
     // ~330 BPM a pose would flick back to idle between notes (JS Engine
-    // lengthens it from 500 BPM for the same reason).
-    const double limit = std::max(stepMs * 0.0011 * singDuration, 0.2);
-    if (singing && holdTimer >= limit) {
+    // lengthens it from 500 BPM for the same reason). Options: Sing pose length
+    // (#104) - Slow, Medium and Fast as at 100, 150 and 250 BPM whatever the
+    // song's (Slow is Threadripper's Fixed); Full-Animation to the end of the
+    // pose's animation too.
+    const int mode = isPlayer ? gPoseLength[0] : gPoseLength[1];
+    static constexpr double kFixedStep[5] = {0, 0, 150.0, 100.0, 60.0};
+    const double step = mode >= 2 && mode <= 4 ? kFixedStep[mode] : stepMs;
+    const double limit = std::max(step * 0.0011 * singDuration, 0.2);
+    const Anim* ca = builtin ? nullptr : curAnim();
+    const bool waitAnim = mode == 1 && ca && !ca->loop && !finished;
+    if (singing && holdTimer >= limit && !waitAnim) {
         const bool missAnim = an.size() >= 4 && an.compare(an.size() - 4, 4, "miss") == 0;
         if (!isPlayer || (!playerHolding && !missAnim)) {
             dance();

@@ -589,6 +589,7 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
     const double ls = loopStart_.load(), le = loopEnd_.load();
     const float vol = volume_.load();
     const float fTarget = fadeTarget_.load(), fStep = fadeStep_.load();
+    const bool raw = rawTracks_.load() && offline_.load();  // the render's limiter takes the peaks (issue #157)
     float tv[kTrackCount];
     // A track's samples: all in `flat`, or in the blocks of a stream (the
     // two blocks used last are remembered for this callback).
@@ -679,8 +680,8 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
         if (fadeGain_ < fTarget) fadeGain_ = std::min(fTarget, fadeGain_ + fStep);
         else if (fadeGain_ > fTarget) fadeGain_ = std::max(fTarget, fadeGain_ - fStep);
         const float g = vol * fadeGain_;
-        out[2 * f] = softClip(l * g);
-        out[2 * f + 1] = softClip(r * g);
+        out[2 * f] = raw ? l * g : softClip(l * g);
+        out[2 * f + 1] = raw ? r * g : softClip(r * g);
         pos += rate;
         if (loop && le > ls && pos >= le) pos -= (le - ls);
     }

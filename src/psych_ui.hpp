@@ -45,9 +45,19 @@ public:
     // the rest again (the Note skin screen's preview). False when it is off
     // or no NOTE_assets was found.
     bool changeNoteSkin(const std::string& skin);
+    // Psych's pixel notes for a pixel stage (#104, Thorns): the copy's or
+    // mod's pixelUI/NOTE_assets.png and its ENDS (grids of 4 x 5 and 4 x 2
+    // pictures) as the note skin, unsmoothed; off, the usual skin again. The
+    // atlas they become is written to cacheDir. True while they are in use.
+    bool usePixelNotes(bool on, const std::string& cacheDir);
+    bool pixelNotes() const { return pixel_; }
     // Where else a note skin may be: every installed mod's folders.
     void setSkinRoots(std::vector<std::string> roots) { skinRoots_ = std::move(roots); }
     void setPalette(const uint32_t colors[4][3]);
+    // Psych 0.6.3's Note Colors (issue #150): each direction's hue (degrees),
+    // saturation and brightness (percent) shifts, what a skin with colours of
+    // its own takes instead of the palette above (that is a template's).
+    void setArrowHsv(const int hsv[4][3]);
     // Note color presets' Quant-Based (issue #104): each beat division's
     // colours (main, highlight, outline; notecolor::kQuantCount of them) and
     // whether notes drawn between beginTinted and endDir take them: a note
@@ -60,6 +70,8 @@ public:
     bool active() const { return active_; }
     // The note skin in use is a colour template (Psych 0.7's noteSkins/): its notes show the note colours.
     bool colourTemplate() const { return active_ && template_; }
+    // The note skin in use has colours of its own (Psych 0.6.3's NOTE_assets).
+    bool fixedColours() const { return active_ && notes_.id && !template_; }
     // Changes whenever the notes may look different (loaded, skin, colours,
     // smoothing): pictures of notes made before are out of date.
     uint32_t generation() const { return generation_; }
@@ -72,9 +84,9 @@ public:
     // Psych 0.7 / JS Engine note skins are colour templates: the notes of a
     // direction are drawn between beginDir and endDir to get their colours.
     // A skin with colours of its own (Psych 0.6.3's, JS Engine's Classic):
-    // beginDir turns its arrows' colours to Note colors' main ones, and
-    // beginTinted to each note's preset colour, as 0.6.3's colour swap does
-    // (issue #104); nothing while they are Psych's own.
+    // beginDir shifts its arrows by 0.6.3's Note Colors (setArrowHsv), as
+    // 0.6.3's colour swap does (issue #150), and beginTinted turns them to
+    // each note's preset colour (issue #104); nothing while unshifted.
     void beginDir(int dir) const;
     // Note color presets (issue #50): between beginTinted and endDir the notes,
     // holds and receptors of a colour template take the colour each one is
@@ -87,8 +99,8 @@ public:
     void beginTinted(int dir = -1) const;
     void endDir() const;
     // Whether beginDir/beginTinted put a shader on a skin with colours of its
-    // own: a note color preset is on (`preset`), or Note colors are set away
-    // from Psych's own (false for colour templates, which always have one).
+    // own: a note color preset is on (`preset`), or 0.6.3's Note Colors
+    // shift an arrow (false for colour templates, which always have one).
     bool fixedSkinShaded(bool preset) const;
     // skin: one of extraSkin()'s, -1 the note skin in use.
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
@@ -108,6 +120,8 @@ public:
     float holdAlpha = 0.6f;
     bool hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb = 0xFF000000u, bool cap = true,
               int skin = -1) const;
+    // How tall hold()'s end is drawn at `width` (0 without the skin's pieces).
+    float holdEndLength(int dir, float width, int skin = -1) const;
 
     // Other note skins a song uses (issue #79): note types' textures, JS
     // Engine characters' noteskins, receptors' scripted textures. extraSkin
@@ -238,10 +252,14 @@ private:
     std::string root_, skin_;
     std::vector<std::string> skinRoots_;
     std::vector<std::string> roots_;  // where load() looked (changeNoteSkin looks there again)
+    bool pixel_ = false;     // usePixelNotes: the pixel notes in use
+    std::string pixelPng_;   // their atlas (loadNotes takes it first)
+    size_t ownRoots_ = 0;  // the first of them: the song's mod folders (found first whatever the name)
     uint32_t palette_[4][3] = {{0xC24B99, 0xFFFFFF, 0x3C1F56},
                                {0x00FFFF, 0xFFFFFF, 0x1542B7},
                                {0x12FA05, 0xFFFFFF, 0x0A4447},
                                {0xF9393F, 0xFFFFFF, 0x651038}};
+    float arrowHsv_[4][3] = {};  // 0.6.3's shifts: hue in turns, saturation and brightness as fractions
     bool smooth_ = true;
     Texture2D notes_{};
     bool template_ = false;  // RGB template skin (recoloured per direction)

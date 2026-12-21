@@ -104,6 +104,10 @@ public:
     void setOffline(bool on);
     bool offline() const { return offline_.load(); }
     void mixOffline(float* out, unsigned frames);  // the next `frames` stereo frames
+    // Render Mode's limiter (issue #157): the song's tracks summed as they
+    // are, not softened past 0.9 (that bent loud songs before the limiter
+    // could bring them down whole).
+    void setRawTracks(bool on) { rawTracks_.store(on); }
 
     // The song as it was last mixed (the tracks in mono, before the music
     // volume), for the audio visualizer: copies the `n` samples that end
@@ -129,6 +133,7 @@ private:
     std::atomic<bool> loop_{false};
     std::atomic<bool> stalled_{false};
     std::atomic<bool> offline_{false};
+    std::atomic<bool> rawTracks_{false};
     void hintStreams(double sec);  // tells streamed tracks where playing goes on
     // The hitsounds of this buffer, from song frame pos0 on (audio thread).
     void mixHits(float* out, unsigned frames, double pos0, double rate);

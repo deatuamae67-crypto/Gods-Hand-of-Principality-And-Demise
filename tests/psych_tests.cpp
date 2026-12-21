@@ -303,14 +303,20 @@ void testSceneModel() {
             k.updateChar(dt, 15.0, false);  // 1000 BPM
         };
         k.sing("singLEFT");
-        tick(0.06);
-        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 1);  // it moved on
+        tick(0.09);
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 2);  // it moved on
         k.sing("singLEFT");  // the next note: from the start
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
+        // Issue #153: a note of the same direction before the pose showed
+        // two of its frames (half its length) does not start it over again,
+        // so dense spam moves instead of freezing on the first frame.
+        tick(0.05);
+        k.sing("singLEFT");
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 1 && k.holdTimer == 0);
         tick(0.06);
         k.sing("singRIGHT");  // another direction: at once
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0);
-        tick(0.06);
+        tick(0.09);
         k.sing("singRIGHT");
         k.sing("singRIGHT");  // twice in one frame: still one start
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0 && k.holdTimer == 0);

@@ -337,6 +337,29 @@ static void testRenderedNotes() {
     s.update(2500);
     CHECK(s.takeSkipped() == Count(101 + 10 * 3));  // 2000..2500 unseen; the opponent's ten, three each
     CHECK(s.takeSkipped().isZero());
+    // Issue #151: a multiplier counts from its own time on, whichever frame
+    // plays past it - one long frame, many short ones or a stop just before
+    // it count the same, on a restart too.
+    {
+        Session a, b, d;
+        for (Session* x : {&a, &b, &d}) x->init(c, bot);
+        for (Session* x : {&a, &b}) {
+            x->setNoteMultiplier(0, 7, 1000.0);
+            x->setNoteMultiplier(1, 7, 1000.0);
+        }
+        a.update(9500);
+        for (double at = 0; at < 9500; at += 16.7) b.update(at);
+        b.update(9500);
+        d.update(999.9);
+        d.setNoteMultiplier(0, 7);
+        d.setNoteMultiplier(1, 7);
+        d.update(9500);
+        CHECK(a.judged() == d.judged() && b.judged() == d.judged());
+        CHECK(a.opponentHits == d.opponentHits && b.opponentHits == d.opponentHits);
+        CHECK(a.noteMultiplier(1) == 7 && a.multAt(1, 999.0) == 1 && a.multAt(0, 1000.0) == 7);
+        a.init(c, bot);  // a restart starts from no multiplier
+        CHECK(a.noteMultiplier(0) == 1 && a.multAt(1, 5000.0) == 1);
+    }
 
     // A key plays a note past a mine still waiting: the mine counts, the note does not.
     Chart h;

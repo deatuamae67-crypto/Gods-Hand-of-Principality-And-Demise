@@ -96,6 +96,8 @@ size_t stretch(Notes& notes, double a, double b, double by, const Grid& g);
 size_t shiftSteps(Notes& notes, double a, double b, double steps, const Grid& g);
 size_t shiftLanes(Notes& notes, double a, double b, int by, int keys, bool cap);
 size_t duplicate(Notes& notes, double a, double b, long long copies, double steps, const Grid& g, size_t maxAdd);
+// The same for the selected notes alone, wherever they are (issue #144).
+size_t duplicateSelected(Notes& notes, long long copies, double steps, const Grid& g, size_t maxAdd);
 struct Unstacked {
     size_t removed = 0, flattened = 0;
 };

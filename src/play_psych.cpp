@@ -955,16 +955,21 @@ void PlayState::psychUpdate(double dt) {
 void PlayState::holdPose(Character& ch, int side, int lane, uint8_t flags) {
     std::string anim = singAnim(side, lane, flags);
     if ((flags & kFlagAlt) && !ch.builtin && !ch.hasAnim(anim)) anim = singAnim(side, lane, 0);
+    const std::string hold = anim + "-hold";
+    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
+    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
+    const bool inHold = hasHold && (cur == hold || cur == hold + "-loop");
     if (app().settings.sustainAnim == 1) {
-        ch.holdTimer = 0;  // JS Engine: the note's pose stays, not started over
+        // JS Engine: the note's pose stays, not started over. A character
+        // with a "-hold" pose (Psych 1.0's) holds in that, played once and
+        // kept to the end (issue #155) - not the whole sing animation.
+        if (hasHold && !inHold) ch.sing(hold);
+        else ch.holdTimer = 0;
         return;
     }
     // Psych: each piece starts the pose over, or plays the character's
     // "-hold" pose once (Psych 1.0).
-    const std::string hold = anim + "-hold";
-    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
-    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
-    if (hasHold && (cur == hold || cur == hold + "-loop")) ch.holdTimer = 0;
+    if (inHold) ch.holdTimer = 0;
     else ch.sing(hasHold ? hold : anim);
 }
 
@@ -1660,6 +1665,26 @@ bool PlayState::handleDekEvent(const psych::ChartEvent& e) {
 
 // ------------------------------------------------------ JS Engine events --
 
+// JS Engine's Change Note Multiplier, from the event's own time on: a note
+// counts with the multiplier of its time, whichever frame plays it (issue #151).
+void PlayState::applyNoteMultiplier(const psych::ChartEvent& e) {
+    const std::string v1 = trim(e.v1), v2 = trim(e.v2);
+    const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
+    if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m, e.timeMs);
+    if (v2.empty() || v2 == "2") session_.setNoteMultiplier(playerLeft_ ? 0 : 1, m, e.timeMs);
+}
+
+// The chart's multipliers go to the session up front, each at its event's
+// time, so the notes a frame plays past one count as they should and every
+// play (a restart too) counts the same (issue #151). A mod's own script for
+// the event, WR mode and Note multipliers OFF leave them out, as the event.
+void PlayState::presetNoteMultipliers() {
+    static const std::string kName = "Change Note Multiplier";
+    if (noMultipliers() || std::find(scriptedEvents_.begin(), scriptedEvents_.end(), kName) != scriptedEvents_.end()) return;
+    for (const psych::ChartEvent& e : chart_.events)
+        if (e.name == kName) applyNoteMultiplier(e);
+}
+
 bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     App& a = app();
     const std::string& n = e.name;
@@ -1741,9 +1766,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     }
     if (n == "Change Note Multiplier" && noMultipliers()) return true;  // WR mode / Note multipliers OFF: every hit counts its own notes
     if (n == "Change Note Multiplier") {
-        const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
-        if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m);
-        if (v2.empty() || v2 == "2") session_.setNoteMultiplier(playerLeft_ ? 0 : 1, m);
+        applyNoteMultiplier(e);
         return true;
     }
     if (n == "Fake Song Length") {
@@ -2171,10 +2194,21 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         const float s = gfx::canvasScale();
         const Vector2 origin = gfx::canvasOrigin();
-        const int rw = std::max(1, int(gfx::W * s)), rh = std::max(1, int(gfx::H * s));
+        const int fw = std::max(1, int(gfx::W * s)), fh = std::max(1, int(gfx::H * s));
+        // Options > Shader resolution (issue #149): the camera and its shaders
+        // at the game's 1280x720 at most (Half: 640x360), drawn back over the
+        // whole screen - a big phone screen's shaders cost a fraction. A video
+        // being recorded keeps every pixel.
+        float q = 1.0f;
+        if (!rendering_ && app().settings.shaderRes > 0) {
+            q = std::min(1.0f, 1.0f / std::max(1e-3f, s));
+            if (app().settings.shaderRes == 2) q *= 0.5f;
+        }
+        const int rw = std::max(1, int(float(fw) * q)), rh = std::max(1, int(float(fh) * q));
         if (!camRt_.id || camRt_.texture.width != rw || camRt_.texture.height != rh) {
             if (camRt_.id) UnloadRenderTexture(camRt_);
             camRt_ = LoadRenderTexture(rw, rh);
+            if (rw < fw) SetTextureFilter(camRt_.texture, TEXTURE_FILTER_BILINEAR);  // smooth when drawn bigger
         }
         gfx::beginTexture(camRt_);
         ClearBackground(BLANK);
@@ -2189,7 +2223,7 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         gfx::setRenderTargetSize(0, 0);
         gfx::endTexture();
-        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(rw), float(rh)});
+        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(fw), float(fh)});
         gfx::beginCanvas();
     };
     // The cameras in FlxG.cameras' order, bottom first: Psych's three and

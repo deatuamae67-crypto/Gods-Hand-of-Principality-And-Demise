@@ -146,6 +146,8 @@ PlayState::PlayState(PlayRequest r) : req_(std::move(r)) {
 }
 
 PlayState::~PlayState() {
+    scene::Character::setPoseLengths(0, 0);  // menus' characters keep Psych's
+    if (pixelNotes_) psychUi().usePixelNotes(false, "");
     stopRendering();
     if (titleSet_ && IsWindowReady()) SetWindowTitle(kWindowTitle);  // the game's own name again
     if (uiFromMod_) app().psychUiForSong({});  // the interface as it was
@@ -895,6 +897,9 @@ double PlayState::scrollSpeed() const {
 
 void PlayState::restart() {
     App& a = app();
+    scene::Character::setPoseLengths(a.settings.poseLengthBf, a.settings.poseLengthOpp);  // Options: Sing pose length (#104)
+    if (psych_ && scene_ && scene_->stage.pixel && a.settings.pixelNotes && !pixelNotes_)
+        pixelNotes_ = psychUi().usePixelNotes(true, a.userDir + "cache/");  // Psych's pixel notes on a pixel stage (#104)
     if (!sessionFresh_) {
 #ifdef GH_ENABLE_GHX
         if(paged_) {
@@ -936,6 +941,7 @@ void PlayState::restart() {
     lastSection_ = !chart_.hasSections() ? -100000 : 0;  // Psych: sectionHit from section 1 on
     lastFocus_ = -1;
     eventIdx_ = 0;
+    presetNoteMultipliers();
     if (!req_.preview) {
         for (int t = 0; t < Mixer::kTrackCount; ++t) mixer().setTrackVolume(t, 1.0f);
         mixer().fadeTo(1.0f, 0.0f);
@@ -2125,7 +2131,13 @@ void PlayState::adaptNoteGap() {
     if (!a.settings.vsync && a.settings.fpsCap > 0) target = std::min(target, double(a.settings.fpsCap));
     int k = 0;  // noteGap_ = 2^k
     while (k < 5 && float(1 << k) < noteGap_) ++k;
-    if (fps < target * 0.85 && drawn > 600 && k < 5) {
+    // Never coarser than an eighth of a note (issue #152): notes further apart
+    // than that show as notes of their own, so a dense lane keeps its look at
+    // a high scroll speed (a 100-pixel note: 8 pixels at most, not 32).
+    int most = 0;
+    while (most < 5 && float(2 << most) <= noteSize() * 0.125f) ++most;
+    if (k > most) noteGap_ = float(1 << (k = most));
+    if (fps < target * 0.85 && drawn > 600 && k < most) {
         gapTooMuch_[k] = cand;  // this many notes were too many with this gap
         noteGap_ = float(1 << (k + 1));
     } else if (k > 0 && cand < gapTooMuch_[k - 1] * 0.6) {
@@ -2560,16 +2572,21 @@ void PlayState::drawLanes() {
                             if (step * pxMs < 3.0) step *= std::ceil(3.0 / (step * pxMs));
                             if ((hi - lo) / step > 256.0) step = (hi - lo) / 256.0;
                             auto yAt = [&](double t) { return t <= startT ? y0 : c.y + dirSign * float((t - songMs_) * pxMs); };
+                            // The hold's end whole (issue #156): the piece before
+                            // a last one shorter than the end goes on to the end
+                            // itself, so the end is never squashed into a sliver.
+                            const float endPx = std::max(ui.holdEndLength(dir, size * 0.3f, look ? look->skin : -1), size * 0.15f);
                             for (double k = std::floor((lo - n.t) / step); hi > lo; k += 1.0) {
                                 const double a = n.t + k * step, b = a + step;
                                 if (a >= hi) break;
-                                const bool cap = b >= endT;
+                                const bool cap = b >= endT || (endT - b) * pxMs < endPx;
                                 const float ya = yAt(std::max(a, startT)), yb = cap ? y1 : yAt(b);
                                 const uint32_t pc = presetColor(side, lane, a, n.flags);
                                 uint32_t pr = pc;
                                 const int sk = prepare(look, dir, pc, pr);
                                 if (!ui.hold(dir, hx, ya, yb, size * 0.3f, al, pr, cap, sk))
                                     gfx::drawSustain(rgbColor(pc), hx, ya, yb, size * 0.3f, ha, cap);
+                                if (cap) break;
                             }
                         } else {
                             const uint32_t hc = presetColor(side, lane, n.t, n.flags);
@@ -3516,17 +3533,22 @@ void PlayState::bopIcons(int64_t beat) {
     }
     // Icon strength (issue #104, H-Slice's Icon Strength on HP): each icon's
     // bounce raised to the power of its side's health (0 to 2, Psych's): the
-    // player's icon the health, the opponent's 2 less it.
+    // player's icon the health, the opponent's 2 less it. Over health keeps
+    // making it stronger past the bar's ends, as H-Slice+JS's (issue #159):
+    // yours past the top, the opponent's past an empty bar - up to ten times
+    // the icon's size, so it stays on the screen.
     if (app().settings.iconStrength) {
-        const float frac = std::clamp(healthShown_ / float(std::max(1e-9, session_.maxHealth)), 0.0f, 1.0f);
+        const float frac = healthShown_ / float(std::max(1e-9, session_.maxHealth));
         const int playerIcon = playerLeft_ ? 0 : 1;
+        static constexpr float kMostScale = 10.0f, kMostPower = 40.0f;
+        auto strong = [](float v, float r) { return std::min(kMostScale, std::pow(std::max(0.01f, v), r)); };
         for (int i = 0; i < 2; ++i) {
             IconPose& p = iconPose_[i];
-            const float r = i == playerIcon ? 2 * frac : 2 - 2 * frac;
-            p.sx = std::pow(std::max(0.01f, p.sx), r);
-            p.sy = std::pow(std::max(0.01f, p.sy), r);
-            if (p.tsx.on) p.tsx.from = std::pow(std::max(0.01f, p.tsx.from), r);
-            if (p.tsy.on) p.tsy.from = std::pow(std::max(0.01f, p.tsy.from), r);
+            const float r = std::clamp(i == playerIcon ? 2 * frac : 2 - 2 * frac, 0.0f, kMostPower);
+            p.sx = strong(p.sx, r);
+            p.sy = strong(p.sy, r);
+            if (p.tsx.on) p.tsx.from = strong(p.tsx.from, r);
+            if (p.tsy.on) p.tsy.from = strong(p.tsy.from, r);
             if (p.tangle.on) p.tangle.from *= r;
             else p.angle *= r;
         }
@@ -4259,7 +4281,9 @@ void PlayState::drawUnderNotes() {
                         ui.text(shown, gfx::W * 0.35f - 90.0f + off[2], (gfx::H - 60.0f) * 0.5f + 80.0f - off[3] - 40.0f * tau + 60.0f * tau * tau,
                                 40, fade(WHITE, da * comboAlpha), -1, 2.0f);
                 } else {
-                    constexpr float kDigitW = 43.0f, kCommaW = 18.0f;
+                    // A comma has a slot of its own, centred in the gap between
+                    // the digits round it (issue #158), not against the one before.
+                    constexpr float kDigitW = 43.0f, kCommaW = 30.0f;
                     float cx = 0, vx = 0, vy = 0, ay = 0;
                     int line = 0;
                     for (size_t i = 0; i < shown.size(); ++i) {
@@ -4282,9 +4306,11 @@ void PlayState::drawUnderNotes() {
                             const float nk = std::floor(ns.x * 0.5f) / ns.x;
                             const float x = gfx::W * 0.35f + cx - 90.0f + off[2] + vx * tau;
                             const float y = (gfx::H - ns.y) * 0.5f + 80.0f + ns.y * 0.5f * float(line) - off[3] + vy * tau + 0.5f * ay * tau * tau;
+                            // The gap: from the digit before's right edge to the next one's left.
+                            const float mid = x + (ns.x * nk - kDigitW + kCommaW) * 0.5f;
                             if (!comma) ui.numAt(shown[i] - '0', x, y, nk, da * comboAlpha);
-                            else if (s.comboComma == 0) ui.commaAt(x - 6.0f, y, ns.y * nk, da * comboAlpha);
-                            else ui.text(",", x - 4.0f, y + ns.y * nk * 0.42f, ns.y * nk * 0.62f, fade(WHITE, da * comboAlpha), -1, 2.0f);
+                            else if (s.comboComma == 0) ui.commaAt(mid - ns.y * nk * 0.11f - 3.0f, y, ns.y * nk, da * comboAlpha);
+                            else ui.text(",", mid, y + ns.y * nk * 0.42f, ns.y * nk * 0.62f, fade(WHITE, da * comboAlpha), 0, 2.0f);
                         }
                         cx += w;
                     }

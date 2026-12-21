@@ -201,6 +201,12 @@ bool Settings::loadFrom(std::istream& f) {
                             &c[9], &c[10], &c[11]) == 12)
                 for (int i = 0; i < 12; ++i) noteColors[i / 3][i % 3] = c[i] & 0xFFFFFFu;
         }
+        else if (k == "noteHsv") {
+            int c[12] = {};
+            if (std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8],
+                            &c[9], &c[10], &c[11]) == 12)
+                for (int i = 0; i < 12; ++i) noteHsv[i / 3][i % 3] = clampv(c[i], i % 3 ? -100 : -180, i % 3 ? 100 : 180);
+        }
         else if (k == "psychFolder") psychFolder = v;
         else if (k == "fullscreen") fullscreen = b;
         else if (k == "showTimings") showTimings = b;
@@ -272,6 +278,12 @@ static std::string editorCustomText(const Settings& s) {
     return b;
 }
 
+static std::string noteHsvText(const Settings& s) {
+    std::string out;
+    for (int i = 0; i < 12; ++i) out += (i ? "," : "") + std::to_string(s.noteHsv[i / 3][i % 3]);
+    return out;
+}
+
 static std::string noteColorText(const Settings& s) {
     std::string out;
     char b[8];
@@ -311,7 +323,7 @@ void Settings::writeTo(std::ostream& f) const {
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]
-      << "," << comboOffset[2] << "," << comboOffset[3] << "\nnoteSkin=" << noteSkin << "\nnoteColors=" << noteColorText(*this)
+      << "," << comboOffset[2] << "," << comboOffset[3] << "\nnoteSkin=" << noteSkin << "\nnoteColors=" << noteColorText(*this) << "\nnoteHsv=" << noteHsvText(*this)
       << "\nquantColors=" << notecolor::hexText(&quantColors[0][0], notecolor::kQuantCount * 3)
       << "\nfullscreen=" << fullscreen << "\nshowTimings=" << showTimings << "\nopponentStrums=" << opponentStrums 
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed

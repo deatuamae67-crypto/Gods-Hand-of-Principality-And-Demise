@@ -143,6 +143,15 @@ public:
              "and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: "
              "they play once and stay until the note ends, as JS Engine.", nullptr, nullptr, 0, 0, 0, &s.sustainAnim, {0, 1},
              {"Every step", "Once"}},
+            {Row::Choice, "Sing pose length (yours)", "How long your character keeps its pose after a note, as Threadripper's "
+             "Sing Pose Length. BPM-Based: Psych's, a few steps of the song (a fast song's poses are short). Full Animation: "
+             "that long and to the end of the pose's animation too. Slow, Medium and Fast: as long as at 100, 150 and 250 BPM, "
+             "whatever the song's tempo (Slow is Threadripper's Fixed).", nullptr, nullptr, 0, 0, 0, &s.poseLengthBf,
+             {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Choice, "Sing pose length (opponent)", "The same for the opponent's characters (and the others singing).",
+             nullptr, nullptr, 0, 0, 0, &s.poseLengthOpp, {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Bool, "Pixel notes", "Pixel stages (Thorns, Senpai...) use Psych's pixel notes and receptors, as Psych.",
+             &s.pixelNotes},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
              "the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
@@ -222,6 +231,10 @@ public:
             {Row::Choice, "  Opponent CrossFade limit", "How many CrossFade copies of the opponent, and of GF, can show at once.",
              nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitOpp, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
             {Row::Bool, "Shaders", "Mod shaders and screen effects. OFF is faster on weak devices.", &s.shaders},
+            {Row::Choice, "  Shader resolution", "How many pixels the screen's shaders (a camera's) work on. Screen: every pixel "
+             "of the screen. 720p: the game's 1280x720 at most, drawn back over the whole screen - a big phone screen's "
+             "shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest.", nullptr, nullptr,
+             0, 0, 0, &s.shaderRes, {0, 1, 2}, {"Screen", "720p", "Half"}},
             {Row::Bool, "Anti-aliasing", "Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).",
              &s.antialiasing},
             {Row::Choice, "Motion blur", "Songs: each frame keeps a little of the ones before, so fast notes leave a trail and "
@@ -423,7 +436,9 @@ public:
              "Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the "
              "Psych interface."},
             {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant "
-             "colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets."},
+             "colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets. A note skin "
+             "with colours of its own (Psych 0.6.3's) takes 0.6.3's hue, saturation and brightness instead (the 0.6.3 tab, "
+             "opened first while such a skin is in use)."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
              "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
@@ -488,10 +503,12 @@ public:
             {Row::Bool, "Lua note callbacks", "Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam "
              "charts: plain notes are not passed on, but notes with a note type always are.", &s.luaNoteCallbacks},
             {Row::Header, "SETTINGS FILE", ""},
-            {Row::Action, "Export settings", "Writes every setting to settings.json in the saves folder (JSON), to keep them or "
-             "to take them to another device."},
-            {Row::Action, "Import settings", "Reads the settings back from settings.json in the saves folder, as Export settings "
-             "wrote it (here or on another device)."},
+            {Row::Action, "  Export name...", "The name Export settings gives its file in the saves folder (ENTER to type it), "
+             "so several presets can be kept side by side: settings, android, recording..."},
+            {Row::Action, "Export settings", "Writes every setting to a JSON file of that name in the saves folder, to keep them "
+             "or to take them to another device."},
+            {Row::Action, "Import settings...", "Lists the presets in the saves folder (the JSON files Export settings wrote, here "
+             "or on another device): the one you choose becomes your settings."},
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
@@ -511,18 +528,20 @@ public:
             if (r.label == "  YT watermark text...") {
                 r.action = [this, &s] {
                     gOptionsSubScreen = false;  // typed here, no screen opened
+                    textTarget_ = &s.ytWatermarkText;
+                    textClean_ = ytWatermarkClean;
                     textBuf_ = s.ytWatermarkText;
                     if (platform::kMobile && platform::askText(std::string(i18n::tr("YT watermark")), textBuf_)) askingText_ = true;
                     else typingText_ = true;
                 };
                 r.value = [this, &s] {
-                    if (typingText_) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+                    if (typingText_ && textTarget_ == &s.ytWatermarkText) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
                     return s.ytWatermarkText.empty() ? std::string("-") : s.ytWatermarkText;
                 };
             }
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
             if (r.label == "Adjust Delay and Combo...") r.action = [] { app().change(makeAdjustCombo()); };
-            if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
+            if (r.label == "Note colors...") r.action = [] { app().change(psychUi().fixedColours() ? makeNoteColors063() : makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Characters...") {
                 r.action = [] { app().change(makeCharacters()); };
@@ -539,11 +558,27 @@ public:
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
             }
-            if (r.label == "Export settings" || r.label == "Import settings") {
-                r.value = [] { return std::string("saves/settings.json"); };
-                r.action = r.label[0] == 'E' ? std::function<void()>([] { exportSettings(); }) : std::function<void()>([this] {
-                    if (importSettings()) reload_ = true;  // the rows again, after this frame
-                });
+            if (r.label == "Export settings") {
+                r.value = [] { return "saves/" + exportFileName(); };
+                r.action = [] { exportSettings(); };
+            }
+            if (r.label == "Import settings...") {
+                r.value = [] { return std::string("saves/"); };
+                r.action = [] { app().change(makeSettingsPresets()); };
+            }
+            if (r.label == "  Export name...") {
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;  // typed here, no screen opened
+                    textTarget_ = &s.exportName;
+                    textClean_ = exportNameClean;
+                    textBuf_ = s.exportName;
+                    if (platform::kMobile && platform::askText(std::string(i18n::tr("Export name")), textBuf_)) askingText_ = true;
+                    else typingText_ = true;
+                };
+                r.value = [this, &s] {
+                    if (typingText_ && textTarget_ == &s.exportName) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+                    return exportFileName();
+                };
             }
             if (r.label == "Reset controls")
                 r.action = [&s] {
@@ -601,7 +636,7 @@ public:
         Input& in = a.input;
         if (reload_) {  // settings imported: every row as it is now
             reload_ = false;
-            gLastOptionsRow = "Import settings";
+            gLastOptionsRow = "Import settings...";
             enter();
         }
         anim_ = approach(anim_, float(sel_), 12.0f, float(dt));
@@ -625,15 +660,16 @@ public:
         }
         refreshFolderHelp();
         Row& r = rows_[size_t(sel_)];
-        // The YT watermark's text (issue #104): typed here, or in the system's text box on phones and tablets.
+        // The YT watermark's text (issue #104) and the export name (issue
+        // #154): typed here, or in the system's text box on phones and tablets.
         if (askingText_) {
             std::string text;
             const platform::TextAsk st = platform::textStatus(&text);
             if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
                 askingText_ = false;
                 platform::resetText();
-                if (st == platform::TextAsk::Done) {
-                    a.settings.ytWatermarkText = ytWatermarkClean(text);
+                if (st == platform::TextAsk::Done && textTarget_) {
+                    *textTarget_ = textClean_ ? textClean_(text) : text;
                     a.saveSettings();
                 }
             }
@@ -643,13 +679,13 @@ public:
             for (char32_t c : in.typed())
                 if (c >= 32 && c != 127) textBuf_ += edui::utf8(c);
             if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(textBuf_);
-            textBuf_ = ytWatermarkClean(textBuf_);
+            if (textClean_ == ytWatermarkClean) textBuf_ = ytWatermarkClean(textBuf_);  // the name is cleaned once typed
             if (in.pressed(KEY_ESCAPE)) {
                 typingText_ = false;
                 sfxPlay(Sfx::Cancel);
             } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
                 typingText_ = false;
-                a.settings.ytWatermarkText = textBuf_;
+                if (textTarget_) *textTarget_ = textClean_ ? textClean_(textBuf_) : textBuf_;
                 a.saveSettings();
                 sfxPlay(Sfx::Confirm);
             }
@@ -1090,8 +1126,13 @@ private:
     std::string search_;
     bool searching_ = false, askingSearch_ = false;
     bool reload_ = false;  // settings imported: the rows built again
-    // Export settings and Import settings (issue #104): saves/settings.json.
-    static std::string settingsJson() { return app().userDir + "saves/settings.json"; }
+public:
+    // Export settings and Import settings (issue #104): saves/<Export name>.json
+    // (issue #154: several presets side by side, Import picks one).
+    static std::string exportFileName() {
+        const std::string n = exportNameClean(app().settings.exportName);
+        return (n.empty() ? std::string("settings") : n) + ".json";
+    }
     static void exportSettings() {
         gOptionsSubScreen = false;  // no screen opened
         App& a = app();
@@ -1099,16 +1140,15 @@ private:
         std::error_code ec;
         const std::string dir = a.userDir + "saves";
         std::filesystem::create_directories(std::filesystem::path(std::u8string(dir.begin(), dir.end())), ec);
-        const std::string path = settingsJson();
+        const std::string path = a.userDir + "saves/" + exportFileName();
         if (a.settings.exportJson(path, GH_DISPLAY_VERSION))
             a.notify(TextFormat(i18n::trf("Settings exported to %s"), platform::displayPath(path).c_str()));
         else
             a.notify(TextFormat(i18n::trf("Could not write %s"), platform::displayPath(path).c_str()));
     }
-    static bool importSettings() {
+    static bool importSettings(const std::string& path) {
         gOptionsSubScreen = false;
         App& a = app();
-        const std::string path = settingsJson();
         Settings next = a.settings;
         std::string err;
         if (!next.importJson(path, &err)) {
@@ -1133,6 +1173,8 @@ private:
         a.notify(TextFormat(i18n::trf("Settings imported from %s"), platform::displayPath(path).c_str()));
         return true;
     }
+
+private:
     double noMatchAt_ = -10;  // when a search last found nothing ("No options found")
     static std::string lowered(std::string s) {
         for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -1346,7 +1388,9 @@ private:
     }
     float anim_ = 1;
     bool waiting_ = false;
-    bool typingText_ = false, askingText_ = false;  // the YT watermark's text being typed
+    bool typingText_ = false, askingText_ = false;  // the YT watermark's text or the export name being typed
+    std::string* textTarget_ = nullptr;                 // which of the two
+    std::string (*textClean_)(const std::string&) = nullptr;
     bool typingNumber_ = false, askingNumber_ = false;  // a frame rate being typed (textBuf_)
     // The number typed into such a row, within its choices: 1 to 1000 FPS, 1
     // to 20,000 notes (Unlimited / No limit for nothing or 0 where the row has it).
@@ -1742,7 +1786,13 @@ public:
             a.change(makeOptions());
             return;
         }
-        if (in.pressed(KEY_TAB)) switchSet();
+        if (in.pressed(KEY_TAB)) {
+            if (quants_) {  // then Psych 0.6.3's (issue #150)
+                to063();
+                return;
+            }
+            switchSet();
+        }
         if (in.pressed(KEY_Q) || in.pressed(KEY_PAGE_UP)) pick(sel() - 1);
         if (in.pressed(KEY_E) || in.pressed(KEY_PAGE_DOWN)) pick(sel() + 1);
         // The arrows alone (W/A/S/D and the other letters are shortcuts here).
@@ -1776,7 +1826,7 @@ public:
         const pf::Palette fp = pf::palette();
         const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
         const char* keys =
-            "TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back";
+            "TAB set (then 0.6.3)   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back";
         if (forge) {
             pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
         } else {
@@ -1787,17 +1837,18 @@ public:
         const Vector2 m = gfx::toCanvas(GetMousePosition());
 
         // The two sets, and what songs show of them now.
-        static const char* tabs[2] = {"ARROWS", "QUANTS"};
-        for (int t = 0; t < 2; ++t) button(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), (t == 1) == quants_);
+        static const char* tabs[3] = {"ARROWS", "QUANTS", "0.6.3"};
+        for (int t = 0; t < 3; ++t) button(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), t < 2 && (t == 1) == quants_);
         const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
+                           : !quants_ && ui.fixedColours() ? "This skin has its own colours: songs use the 0.6.3 tab's."
                            : quants_ && s.colorPreset() != notecolor::kQuant ? "Songs show these with Note color preset: Quant-Based."
                            : !quants_ && s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
                                                                                 : "";
         if (*note) {
             i18n::Untranslated already;
-            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr(note)), 16, 480);
+            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr(note)), 16, 320);
             for (size_t k = 0; k < lines.size() && k < 2; ++k)
-                label(lines[k], 400, tabBox(0).y + (lines.size() > 1 ? 0.0f : 8.0f) + 18.0f * float(k), 16, fade(ivory, 0.8f), Align::Left, 1.0f);
+                label(lines[k], 560, tabBox(0).y + (lines.size() > 1 ? 0.0f : 8.0f) + 18.0f * float(k), 16, fade(ivory, 0.8f), Align::Left, 1.0f);
         }
 
         // The notes: the four directions, or the twenty divisions (seven at a time).
@@ -1816,7 +1867,7 @@ public:
             const int dir = i % 4;
             const float size = b.width * 0.8f;
             bool drawn = false;
-            if (!quants_) {
+            if (!quants_ && !ui.fixedColours()) {
                 ui.beginDir(dir);
                 drawn = ui.note(dir, c, size, 1, 0);
                 ui.endDir();
@@ -2091,6 +2142,13 @@ private:
         hsvAt(i, ch) = toHsv(rgbValue);
         if (!quants_) psychUi().setPalette(app().settings.noteColors);
     }
+    void to063() {
+        App& a = app();
+        a.saveSettings();
+        a.applyNotePalette();
+        sfxPlay(Sfx::Scroll);
+        a.change(makeNoteColors063());
+    }
     void switchSet() {
         quants_ = !quants_;
         loadHsv();
@@ -2255,6 +2313,10 @@ private:
             auto hit = [&](Rectangle r) { return CheckCollisionPointRec(m, r); };
             for (int t = 0; t < 2; ++t)
                 if (hit(tabBox(t)) && (t == 1) != quants_) switchSet();
+            if (hit(tabBox(2))) {
+                to063();
+                return;
+            }
             if (hit(stripArea()))
                 for (int i = 0; i < count(); ++i)
                     if (hit(noteBox(i)) && i != sel()) pick(i);
@@ -2310,6 +2372,154 @@ private:
 // holds and the receptors' hit animation. UP/DOWN (or a click on a name)
 // change it at once; P turns the Psych Engine interface, which the skins
 // belong to, on or off; ENTER or ESC save and go back.
+// Psych 0.6.3's Note Colors (issue #150): each arrow's hue, saturation and
+// brightness shifts, what a note skin with colours of its own takes (Note
+// colors' RGB colours are a colour template's, 0.7.3 and later).
+class NoteColors063State : public State {
+public:
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.keys = {{"VALUE", KEY_E}, {"RESET", KEY_R}, {"0.7.3+", KEY_TAB}};
+        return t;
+    }
+    void update(double) override {
+        App& a = app();
+        Input& in = a.input;
+        Settings& s = a.settings;
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        if (in.back() && !in.pressed(KEY_BACKSPACE)) {
+            a.saveSettings();
+            a.applyNotePalette();
+            sfxPlay(Sfx::Cancel);
+            a.change(makeOptions());
+            return;
+        }
+        if (in.pressed(KEY_TAB)) {  // the colour templates' colours
+            a.saveSettings();
+            a.applyNotePalette();
+            sfxPlay(Sfx::Scroll);
+            a.change(makeNoteColors());
+            return;
+        }
+        if (in.arrowUp()) { dir_ = (dir_ + 3) % 4; sfxPlay(Sfx::Scroll); }
+        if (in.arrowDown()) { dir_ = (dir_ + 1) % 4; sfxPlay(Sfx::Scroll); }
+        if (in.pressed(KEY_Q)) { part_ = (part_ + 2) % 3; sfxPlay(Sfx::Scroll); }
+        if (in.pressed(KEY_E)) { part_ = (part_ + 1) % 3; sfxPlay(Sfx::Scroll); }
+        const int step = in.arrowLeft() ? -1 : in.arrowRight() ? 1 : 0;
+        if (step) set(dir_, part_, s.noteHsv[dir_][part_] + step * (shift ? 10 : 1));
+        if (in.pressed(KEY_R)) {  // as 0.6.3's RESET: the value (SHIFT the arrow, T all)
+            for (int d = 0; d < 4; ++d)
+                for (int k = 0; k < 3; ++k)
+                    if (d == dir_ && (k == part_ || shift)) set(d, k, 0);
+            sfxPlay(Sfx::Cancel);
+        }
+        if (in.pressed(KEY_T)) {
+            for (int d = 0; d < 4; ++d)
+                for (int k = 0; k < 3; ++k) set(d, k, 0);
+            sfxPlay(Sfx::Cancel);
+        }
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            for (int d = 0; d < 4; ++d)
+                for (int k = 0; k < 3; ++k)
+                    if (CheckCollisionPointRec(m, cell(d, k))) dir_ = d, part_ = k;
+            if (CheckCollisionPointRec(m, tabBox(0))) {
+                a.saveSettings();
+                a.applyNotePalette();
+                a.change(makeNoteColors());
+                return;
+            }
+        }
+        const float wheel = in.wheel();
+        if (wheel != 0) set(dir_, part_, s.noteHsv[dir_][part_] + (wheel > 0 ? 1 : -1) * (shift ? 10 : 1));
+    }
+    void draw() override {
+        App& a = app();
+        const Settings& s = a.settings;
+        const PsychUi& ui = psychUi();
+        gfx::beginCanvas();
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
+        const char* keys = "UP/DOWN arrow   Q/E value   LEFT/RIGHT change (SHIFT x10)   R reset (SHIFT arrow, T all)   TAB 0.7.3+   ESC back";
+        if (forge) {
+            pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
+            gfx::text(FontId::Title, "NOTE COLORS", 60, 18, 44, kGold, Align::Left, 2.0f);
+        }
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        static const char* tabs[2] = {"0.7.3+", "0.6.3"};
+        for (int t = 0; t < 2; ++t) tab(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), t == 1);
+        const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
+                           : !ui.fixedColours() ? "For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's."
+                           : s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
+                                                                   : "";
+        if (*note) text(note, 400, tabBox(0).y + 8, 16, fade(ivory, 0.8f), Align::Left);
+        static const char* parts[3] = {"Hue", "Saturation", "Brightness"};
+        for (int k = 0; k < 3; ++k) text(parts[k], cell(0, k).x + cell(0, k).width * 0.5f, cell(0, 0).y - 40, 22, k == part_ ? gold : ivory, Align::Center);
+        for (int d = 0; d < 4; ++d) {
+            const Rectangle c0 = cell(d, 0);
+            const Vector2 c{c0.x - 110, c0.y + c0.height * 0.5f};
+            bool drawn = false;
+            ui.beginDir(d);
+            drawn = ui.note(d, c, 100, 1, 0);
+            ui.endDir();
+            if (!drawn) gfx::drawNote(d, c, 100, 1, 1, 0);
+            for (int k = 0; k < 3; ++k) {
+                const Rectangle b = cell(d, k);
+                const bool on = d == dir_ && k == part_;
+                if (forge) {
+                    DrawRectangleRec(b, on ? fp.selected : fp.header);
+                    DrawRectangleLinesEx(b, 1, fp.accent);
+                } else {
+                    DrawRectangleRounded(b, 0.25f, 6, on ? Color{100, 71, 220, 220} : Color{0, 0, 0, 150});
+                    DrawRectangleRoundedLinesEx(b, 0.25f, 6, on ? 2.5f : 1.0f, fade(kGold, on ? 0.95f : 0.4f));
+                }
+                i18n::Untranslated number;
+                text(std::to_string(s.noteHsv[d][k]), b.x + b.width * 0.5f, b.y + (b.height - 34) * 0.5f, 34, on ? gold : ivory, Align::Center);
+            }
+        }
+        if (!a.touchMode && !forge) {
+            DrawRectangleRec({0, gfx::H - 34, gfx::W, 34}, Color{0, 0, 0, 150});
+            const std::string shown(i18n::trText(keys));
+            i18n::Untranslated already;
+            const float w = gfx::measure(FontId::Ui, shown, 18).x, size = w > gfx::W - 40 ? std::max(12.0f, 18 * (gfx::W - 40) / w) : 18;
+            gfx::text(FontId::Ui, shown, gfx::W / 2, gfx::H - 17 - size * 0.67f, size, Color{220, 214, 235, 255}, Align::Center);
+        }
+        gfx::endCanvas();
+    }
+
+private:
+    int dir_ = 0, part_ = 0;
+    static float below() { return pf::on() ? 28.0f : 0.0f; }
+    static Rectangle tabBox(int t) { return {60.0f + 160.0f * float(t), 78 + below(), 150, 34}; }
+    static Rectangle cell(int d, int k) { return {420.0f + 220.0f * float(k), 200.0f + below() + 118.0f * float(d), 190, 84}; }
+    static void set(int d, int k, int v) {
+        Settings& s = app().settings;
+        s.noteHsv[d][k] = clampv(v, k ? -100 : -180, k ? 100 : 180);
+        psychUi().setArrowHsv(s.noteHsv);
+    }
+    static void text(std::string_view t, float x, float y, float size, Color c, Align al) {
+        if (pf::on()) pf::sized(t, x, y, size, c, al);
+        else gfx::text(FontId::Ui, t, x, y, size, c, al, 1.0f);
+    }
+    static void tab(Rectangle b, const char* t, bool hot, bool on) {
+        const bool forge = pf::on();
+        if (forge) {
+            const pf::Palette fp = pf::palette();
+            DrawRectangleRec(b, on ? fp.selected : hot ? fade(fp.selected, 0.6f) : fp.header);
+            DrawRectangleLinesEx(b, 1, fp.accent);
+            pf::sized(i18n::tr(t), b.x + b.width * 0.5f, b.y + (b.height - 16) * 0.5f, 16, on ? fp.title : fp.text, Align::Center);
+            return;
+        }
+        DrawRectangleRounded(b, 0.3f, 6, on ? Color{100, 71, 220, 220} : hot ? Color{70, 50, 150, 200} : Color{0, 0, 0, 150});
+        DrawRectangleRoundedLinesEx(b, 0.3f, 6, 1.5f, fade(kGold, on || hot ? 0.9f : 0.5f));
+        gfx::text(FontId::Ui, i18n::tr(t), b.x + b.width * 0.5f, b.y + (b.height - 20) * 0.5f, 20, on ? kGold : kIvory, Align::Center, 1.0f);
+    }
+};
+
 class NoteSkinState : public State {
 public:
     TouchLayout touchLayout() const override {
@@ -2590,8 +2800,125 @@ private:
     }
 };
 
+// Options > Import settings... (issue #154, as H-Slice+JS's): the presets
+// in the saves folder - the JSON files Export settings wrote, under any
+// Export name - to choose the one that becomes the settings.
+class SettingsPresetsState : public State {
+public:
+    void enter() override {
+        App& a = app();
+        dir_ = a.userDir + "saves/";
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(std::u8string(dir_.begin(), dir_.end())), ec)) {
+            if (ec) break;
+            const std::u8string u = e.path().filename().u8string();
+            const std::string name(u.begin(), u.end());
+            if (e.is_regular_file(ec) && name.size() > 5 && toLower(name.substr(name.size() - 5)) == ".json") names_.push_back(name);
+        }
+        std::sort(names_.begin(), names_.end(), [](const std::string& x, const std::string& y) { return toLower(x) < toLower(y); });
+        // The one Export settings writes now first under the cursor.
+        for (size_t i = 0; i < names_.size(); ++i)
+            if (names_[i] == OptionsState::exportFileName()) sel_ = int(i);
+        anim_ = float(sel_);
+    }
+    void update(double dt) override {
+        App& a = app();
+        Input& in = a.input;
+        anim_ = approach(anim_, float(sel_), 14.0f, float(dt));
+        if (in.back() && !in.pressed(KEY_BACKSPACE)) {
+            sfxPlay(Sfx::Cancel);
+            back();
+            return;
+        }
+        const int n = int(names_.size());
+        if (n == 0) return;
+        int to = sel_;
+        if (in.up()) to = (sel_ + n - 1) % n;
+        if (in.down()) to = (sel_ + 1) % n;
+        const float wheel = in.wheel();
+        if (wheel > 0.5f) to = std::max(0, sel_ - 1);
+        if (wheel < -0.5f) to = std::min(n - 1, sel_ + 1);
+        bool pick = in.accept();
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            const Vector2 m = gfx::toCanvas(GetMousePosition());
+            for (int i = 0; i < n; ++i)
+                if (CheckCollisionPointRec(m, rowBox(i))) {
+                    pick = pick || i == sel_;  // a second click on it chooses it
+                    to = i;
+                }
+        }
+        if (to != sel_) {
+            sel_ = to;
+            sfxPlay(Sfx::Scroll);
+        } else if (pick) {
+            const bool ok = OptionsState::importSettings(dir_ + names_[size_t(sel_)]);
+            sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);
+            if (ok) back();
+        }
+    }
+    void draw() override {
+        App& a = app();
+        gfx::beginCanvas();
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = "UP/DOWN: preset   ENTER or click it again: import   ESC back";
+        const std::string info = names_.empty() ? std::string(i18n::tr("No presets yet: Export settings writes one"))
+                                                : std::string(TextFormat(i18n::trf("%d to choose from"), int(names_.size())));
+        const std::string where = platform::displayPath(dir_);
+        if (forge) {
+            pf::frame("IMPORT SETTINGS", pf::Surface::Generic, keys, a.now);
+            i18n::Untranslated already;
+            pf::statusBar(info + "  //  " + where, names_.empty() ? pf::kBad : pf::kGood);
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.3f));
+            gfx::text(FontId::Title, "IMPORT SETTINGS", 60, 22, 48, kGold, Align::Left, 2.0f);
+            i18n::Untranslated already;
+            gfx::text(FontId::Ui, info + "  //  " + where, 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
+        }
+        const float top = 120, bottom = a.touchMode ? 390.0f : 640.0f, mid = (top + bottom) * 0.5f - 22;
+        for (int i = 0; i < int(names_.size()); ++i) {
+            const Rectangle b = rowBox(i);
+            if (b.y < top - 4 || b.y + b.height > bottom + 4) continue;
+            const bool on = i == sel_;
+            const float alpha = saturate(1.0f - std::fabs(b.y - mid) / (bottom - top) * 1.2f) * 0.7f + 0.3f;
+            const std::string& name = names_[size_t(i)];
+            i18n::Untranslated already;
+            if (forge) {
+                if (on) {
+                    DrawRectangleRec(b, fp.selected);
+                    DrawRectangleLinesEx(b, 1, fp.accent);
+                    DrawRectangleRec({b.x, b.y, 4, b.height}, fp.accent);
+                }
+                pf::text(pf::fit((on ? "> " : "  ") + name, 1.6f, b.width - 24), b.x + 16, b.y + 15, 1.6f, fade(on ? fp.title : fp.text, alpha));
+                continue;
+            }
+            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{100, 71, 220, 110});
+            gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
+        }
+        if (!forge) gfx::text(FontId::Ui, keys, gfx::W * 0.5f, gfx::H - 34, 20, fade(kIvory, 0.7f), Align::Center, 1.0f);
+        gfx::endCanvas();
+    }
+
+private:
+    std::string dir_;
+    std::vector<std::string> names_;
+    int sel_ = 0;
+    float anim_ = 0;
+    Rectangle rowBox(int i) const {
+        const float mid = (120.0f + (app().touchMode ? 390.0f : 640.0f)) * 0.5f - 22;
+        return {80, mid + (float(i) - anim_) * 48, 900, 44};
+    }
+    static void back() {
+        gLastOptionsRow = "Import settings...";
+        app().change(makeOptions());
+    }
+};
+
 std::unique_ptr<State> makeNoteSkins() { return std::make_unique<NoteSkinState>(); }
+std::unique_ptr<State> makeSettingsPresets() { return std::make_unique<SettingsPresetsState>(); }
 std::unique_ptr<State> makeNoteColors() { return std::make_unique<NoteColorsState>(); }
+std::unique_ptr<State> makeNoteColors063() { return std::make_unique<NoteColors063State>(); }
 std::unique_ptr<State> makeKeyBindings() { return std::make_unique<KeyBindState>(); }
 
 std::unique_ptr<State> makeOptions() { return std::make_unique<OptionsState>(); }

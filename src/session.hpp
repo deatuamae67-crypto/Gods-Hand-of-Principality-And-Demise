@@ -155,9 +155,14 @@ public:
     void setBotplay(bool b) { cfg_.botplay = b; }
     // Lanes the bot plays for the player (JS Engine bot energy), one bit per lane.
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
-    // Each player/opponent hit counts this many notes (JS Engine "Change Note Multiplier").
-    void setNoteMultiplier(int side, long long m) { if(paged_ && m!=1) throw std::runtime_error("multipliers forbidden in paged GHX"); mult_[side & 1] = std::max(1LL, m); }
-    long long noteMultiplier(int side) const { return mult_[side & 1]; }
+    // Each player/opponent hit counts this many notes (JS Engine "Change Note
+    // Multiplier") from `atMs` of the song on (now when left out). A note
+    // counts with the multiplier set at its own time, not at the frame that
+    // plays it, so the counts come out the same every play (issue #151).
+    void setNoteMultiplier(int side, long long m) { setNoteMultiplier(side, m, lastMs_); }
+    void setNoteMultiplier(int side, long long m, double atMs);
+    long long noteMultiplier(int side) const { return multAt(side, lastMs_); }
+    long long multAt(int side, double t) const;
     void setPractice(bool b) { cfg_.practice = b; }
     // Scripts' healthGain, healthLoss and instakillOnMiss (PlayState's).
     void setHealthGain(double v) { cfg_.healthGain = v; }
@@ -296,7 +301,8 @@ private:
     double lastMs_ = -1e18;
     LaneMask autoLanes_;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
-    long long mult_[2] = {1, 1};
+    struct MultStep { double t; long long m; };
+    std::vector<MultStep> multSteps_[2];  // each side's note multipliers by time
     std::vector<Count> bigCounts_;  // the chart's counts too large for a note
     // Each lane's counts before every kSumStep-th note (sums_[s][l][b]: notes
     // [0, b * kSumStep)), so pendingUntil adds up any number of notes in a
