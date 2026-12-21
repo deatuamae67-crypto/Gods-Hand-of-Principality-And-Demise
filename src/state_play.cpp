@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <limits>
 #include <string_view>
 
@@ -357,6 +358,11 @@ void PlayState::update(double dt) {
         const double ahead = songMs_ + 1500.0 * rate_ / std::max(1e-3, scrollSpeed());
         rendered_ = session_.pendingUntil(0, ahead);
         rendered_ += session_.pendingUntil(1, ahead);
+        if (a.settings.maxNotesShown > 0) {  // Max notes shown (#104): no more come on screen
+            const Count most = Count(uint64_t(a.settings.maxNotesShown))
+                                   .times(uint64_t(std::max(session_.noteMultiplier(0), session_.noteMultiplier(1))));
+            if (most < rendered_) rendered_ = most;
+        }
         if (maxRendered_ < rendered_) maxRendered_ = rendered_;
         if (maxSkipped_ < skippedNow_) maxSkipped_ = skippedNow_;
     }
@@ -2406,6 +2412,24 @@ void PlayState::drawLanes() {
     // Options > Splashes over notes (#104): JS Engine's layers, the splashes
     // (and the hold splashes) over the notes; off, Psych's, under them.
     const bool splashesOver = s.splashesOverNotes;
+    // Options > Max notes shown (#104, H-Slice+JS's and JS Engine's): only the
+    // nearest notes still to play, that many over every lane, are drawn; the
+    // next ones come on as these go. Every note is still played and counted.
+    const bool limited = s.maxNotesShown > 0 && nearestNotes(size_t(s.maxNotesShown), songMs_ + reach);
+    // Options > Sort notes (#104, H-Slice+JS's): the order of each lane's
+    // heads this frame. Normal: the farthest first, the nearer ones over them;
+    // Reversed: the nearest first; Chaotic: the two in turn, a frame each;
+    // Random: one of the two at random; Shuffle: an order of the frame's own.
+    // A frame's choice comes from its number, so a recording is the same each time.
+    const int sortMode = s.sortNotes;
+    auto mix64 = [](uint64_t x) {
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    };
+    const uint64_t frameSeed = mix64(frameNo_);
+    const bool reversedNow = sortMode == 1 || (sortMode == 2 && (frameNo_ & 1u)) || (sortMode == 4 && (frameSeed >> 63));
     for (int pass = holdsUnder ? -1 : 0; pass < 2; ++pass) {
         if (pass == 1) {
             if (!recs.empty()) drawRecGroups();
@@ -2455,6 +2479,8 @@ void PlayState::drawLanes() {
                     const double tEnd = songMs_ + reach;
                     auto lo = std::lower_bound(v.begin(), v.end(), tStart, [](const LaneNote& n, double t) { return n.t < t; });
                     auto hi = std::upper_bound(lo, v.end(), tEnd, [](double t, const LaneNote& n) { return t < n.t; });
+                    if (limited && size_t(lane) < drawEnd_[side].size())
+                        hi = std::max(lo, std::min(hi, v.begin() + long(std::min(drawEnd_[side][size_t(lane)], v.size()))));
                     const bool anyVis = !noteVis_.empty();
                     GhxLaneBatch batch(chart_.preserveIndividualNotes, s.noteDetail == 0, anyVis);
                     auto visOf = [&](const LaneNote& n) -> const NoteVis* {
@@ -2598,6 +2624,32 @@ void PlayState::drawLanes() {
                     // not "skipped", and, of its look, not drawn again (a hold's
                     // head too: its trail is drawn once above).
                     const LaneNote* head = nullptr;
+                    auto drawHead = [&](const LaneNote& n, const NoteVis* nv, Vector2 p, float al) {
+                        const NoteLook* look = lookFor(side, n);
+                        if (look && !ui.hasPiece(look->skin, dir, 0)) look = nullptr;
+                        if (n.kind == kMine && !look) {  // the game's own mine, in its own colours
+                            keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f});
+                            useSh(LaneSh::None);
+                            drawMine(p, size, al, st.angle);
+                        } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
+                                   !look && laneCpu && !(nv && nv->angleFrame) && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
+                        } else {
+                            keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size});
+                            uint32_t nr = nc;
+                            const int sk = prepare(look, dir, nc, nr);
+                            // A script's own angle for it (the lane is turned by the direction already).
+                            const float na = nv && (nv->angleFrame == frameNo_ || (!nv->copyAngle && nv->angleFrame))
+                                                 ? nv->angle - (st.direction - 90.0f)
+                                                 : st.angle;
+                            if (ui.note(dir, p, size, al, na, nr, sk)) {
+                            } else if (nc == notecolor::kOwn) {
+                                gfx::drawNote(dir, p, size, al, 1.0f, na);
+                            } else {
+                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, na);
+                            }
+                        }
+                    };
+                    sortedHeads_.clear();
                     for (auto it = hi; it != lo;) {
                         --it;
                         const LaneNote& n = *it;
@@ -2637,29 +2689,21 @@ void PlayState::drawLanes() {
                         if (al <= 0.002f) continue;
                         batch.submitted(n);
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
-                        const NoteLook* look = lookFor(side, n);
-                        if (look && !ui.hasPiece(look->skin, dir, 0)) look = nullptr;
-                        if (n.kind == kMine && !look) {  // the game's own mine, in its own colours
-                            keepOrder({p.x - size * 0.4f, p.y - size * 0.4f, size * 0.8f, size * 0.8f});
-                            useSh(LaneSh::None);
-                            drawMine(p, size, al, st.angle);
-                        } else if (const uint32_t nc = presetColor(side, lane, n.t, n.flags);
-                                   !look && laneCpu && !(nv && nv->angleFrame) && noteRaster_.note(dir, p, size, al, ui.active(), nc)) {
-                        } else {
-                            keepOrder({p.x - size * 0.5f, p.y - size * 0.5f, size, size});
-                            uint32_t nr = nc;
-                            const int sk = prepare(look, dir, nc, nr);
-                            // A script's own angle for it (the lane is turned by the direction already).
-                            const float na = nv && (nv->angleFrame == frameNo_ || (!nv->copyAngle && nv->angleFrame))
-                                                 ? nv->angle - (st.direction - 90.0f)
-                                                 : st.angle;
-                            if (ui.note(dir, p, size, al, na, nr, sk)) {
-                            } else if (nc == notecolor::kOwn) {
-                                gfx::drawNote(dir, p, size, al, 1.0f, na);
-                            } else {
-                                gfx::drawNoteColored(dir, p, size, rgbColor(nc), al, 1.0f, na);
+                        if (sortMode == 0) drawHead(n, nv, p, al);
+                        else sortedHeads_.push_back({&n, nv, p, al});
+                    }
+                    if (!sortedHeads_.empty()) {  // Options > Sort notes: collected farthest first
+                        if (sortMode == 3) {  // Shuffle
+                            uint64_t r = frameSeed ^ mix64(uint64_t(side) << 32 | uint64_t(lane));
+                            for (size_t i = sortedHeads_.size(); i > 1; --i) {
+                                r = mix64(r);
+                                std::swap(sortedHeads_[i - 1], sortedHeads_[size_t(r % i)]);
                             }
+                        } else if (reversedNow) {
+                            std::reverse(sortedHeads_.begin(), sortedHeads_.end());
                         }
+                        for (const SortedHead& h : sortedHeads_) drawHead(*h.n, h.nv, h.p, h.al);
+                        sortedHeads_.clear();
                     }
                     if (trailsLast) drawTrails();
                     shLeave();
@@ -2678,6 +2722,30 @@ void PlayState::drawLanes() {
         drawHoldCovers();
     }
     if (cpuNotes) noteRaster_.endFrame();
+}
+
+// Options > Max notes shown (#104): the `count` nearest notes still to play
+// (from each lane's first unplayed one, up to untilMs), over every lane shown;
+// drawEnd_ gets each lane's first note past them. False: no more than that
+// many are coming, nothing to cut.
+bool PlayState::nearestNotes(size_t count, double untilMs) {
+    std::vector<const std::vector<LaneNote>*> lanes;
+    std::vector<size_t> from, end;
+    for (int side = 0; side < 2; ++side) {
+        if (side == 0 && !oppStrumsShown()) continue;
+        for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
+            lanes.push_back(&session_.lane(side, lane));
+            from.push_back(session_.laneCursor(side, lane));
+        }
+    }
+    if (!nearestNoteEnds(lanes, from, count, untilMs, end)) return false;
+    size_t k = 0;
+    for (int side = 0; side < 2; ++side) {
+        drawEnd_[side].assign(size_t(std::max(0, chart_.keysOf(side))), SIZE_MAX);  // a side not shown: not cut
+        if (side == 0 && !oppStrumsShown()) continue;
+        for (size_t lane = 0; lane < drawEnd_[side].size() && k < end.size(); ++lane) drawEnd_[side][lane] = end[k++];
+    }
+    return true;
 }
 
 bool PlayState::hudShown(const char* name, float* alpha) const {

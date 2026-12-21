@@ -245,7 +245,7 @@ public:
 #endif
         if (busy) t.keys = {{"STOP", KEY_ESCAPE}};
         else if (loaded_ && error_.empty())
-            t.keys = {{"PLAY", KEY_SPACE}, {"SAVE", KEY_F2}, {"UNDO", KEY_F3}, {"BACK", KEY_ESCAPE}};
+            t.keys = {{"START", KEY_HOME}, {"END", KEY_END}, {"PLAY", KEY_SPACE}, {"SAVE", KEY_F2}, {"UNDO", KEY_F3}, {"BACK", KEY_ESCAPE}};
         return t;
     }
 
@@ -455,8 +455,14 @@ public:
         if (in.pressed(KEY_A) && !ctrl) gotoSection(std::max(0, sectionAt(cur_) - jump));
         if (in.pressed(KEY_D) || in.pressed(KEY_PAGE_DOWN)) gotoSection(sectionAt(cur_) + jump);
         if (in.pressed(KEY_PAGE_UP)) gotoSection(sectionAt(cur_) - 1);
-        if (in.pressed(KEY_HOME)) cur_ = 0;
-        if (in.pressed(KEY_END)) cur_ = songLength();
+        if (in.pressed(KEY_HOME)) {  // the start or the end of the song (touch: START / END, issue #104)
+            if (playing_) stopPlay();
+            cur_ = 0;
+        }
+        if (in.pressed(KEY_END)) {
+            if (playing_) stopPlay();
+            cur_ = songLength();
+        }
         if (in.pressed(KEY_LEFT)) snapIdx_ = std::max(0, snapIdx_ - 1);
         if (in.pressed(KEY_RIGHT)) snapIdx_ = std::min(int(std::size(kSnaps)) - 1, snapIdx_ + 1);
         if (in.pressed(KEY_Z) && !ctrl) zoom_ = std::max(0.25f, zoom_ / 1.25f);

@@ -3407,6 +3407,19 @@ void testPulseForgeStyle() {
             Settings m;
             SCHECK(m.load(str(base / "listen.cfg")) && !m.autoListen && m.listenFromStart);
         }
+        // Sort notes and Max notes shown (issue #104): Normal and no limit by default; kept; held in range.
+        SCHECK(Settings().sortNotes == 0 && Settings().maxNotesShown == 0);
+        {
+            Settings l;
+            l.sortNotes = 3;
+            l.maxNotesShown = 12345;
+            SCHECK(l.save(str(base / "sort.cfg")));
+            Settings m;
+            SCHECK(m.load(str(base / "sort.cfg")) && m.sortNotes == 3 && m.maxNotesShown == 12345);
+            std::ofstream(str(base / "sort2.cfg")) << "sortNotes=9\nmaxNotesShown=99999\n";
+            Settings o;
+            SCHECK(o.load(str(base / "sort2.cfg")) && o.sortNotes == 4 && o.maxNotesShown == 20000);
+        }
         // Export settings and Import settings (issue #104): every setting as JSON and back, over
         // the settings as they are; the file's colour presets, text with quotes, numbers.
         {

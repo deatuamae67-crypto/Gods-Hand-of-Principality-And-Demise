@@ -213,6 +213,16 @@ struct Settings {
     // LISTEN, plays it), and from its start instead of its middle.
     bool autoListen = true;
     bool listenFromStart = false;
+    // H-Slice+JS's Sort Notes (#104): the order each lane's notes are drawn
+    // in. 0 Normal (the farthest first, the nearer ones over them), 1 Reversed
+    // (the nearest first), 2 Chaotic (the two in turn, a frame each), 3 Shuffle
+    // (every frame an order of its own), 4 Random (Normal or Reversed, at
+    // random each frame).
+    int sortNotes = 0;
+    // H-Slice+JS's and JS Engine's Max Notes Shown (#104): at most this many
+    // of the notes still to play are drawn, the nearest ones over every lane
+    // (0: no limit). Every note is still played and counted.
+    int maxNotesShown = 0;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -538,6 +548,8 @@ struct Settings {
         f("holdsOverNotes", holdsOverNotes);
         f("autoListen", autoListen);
         f("listenFromStart", listenFromStart);
+        f("sortNotes", sortNotes, 0, 4);
+        f("maxNotesShown", maxNotesShown, 0, 20000);
     }
 
     Settings();

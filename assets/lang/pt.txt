@@ -1193,3 +1193,13 @@ PAUSED: 	EM PAUSA:
 LOADING: 	A CARREGAR: 
 This song's audio could not be read	Não foi possível ler o áudio desta música
 RESUME	RETOMAR
+Sort notes	Ordenar notas
+The order each lane's notes are drawn in (H-Slice+JS's Sort Notes). Normal: the farthest first, the nearer ones over them. Reversed: the nearest first. Chaotic: the two in turn, a frame each. Shuffle: every frame an order of its own. Random: Normal or Reversed, at random each frame.	A ordem em que as notas de cada faixa são desenhadas (o Sort Notes da H-Slice+JS). Normal: as mais longe primeiro, as mais perto por cima delas. Invertido: as mais perto primeiro. Caótico: as duas à vez, uma por imagem. Baralhado: cada imagem com uma ordem sua. Aleatório: Normal ou Invertido, ao acaso em cada imagem.
+Reversed	Invertido
+Chaotic	Caótico
+Shuffle	Baralhado
+Random	Aleatório
+Max notes shown	Máximo de notas mostradas
+At most this many notes on screen, the nearest ones still to play over every lane (H-Slice+JS's and JS Engine's Max Notes Shown); the next ones come on as these go. Every note is still played and counted. No limit, or 1 to 20,000: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	No máximo estas notas no ecrã, as mais próximas ainda por tocar em todas as faixas (o Max Notes Shown da H-Slice+JS e da JS Engine); as seguintes aparecem à medida que estas passam. Todas as notas continuam a ser tocadas e contadas. Sem limite, ou de 1 a 20.000: ESQUERDA/DIREITA (SHIFT: 10 de cada vez), ou ENTER para o escrever.
+START	INÍCIO
+END	FIM

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 namespace gh {
@@ -571,6 +572,44 @@ Count Session::pendingUntil(int side, double toMs) const {
         if (b.side == side) addNote(lanes_[b.side][b.lane][b.idx]);
     tally.addTo(total);
     return mult_[side] == 1 ? total : total.times(uint64_t(mult_[side]));
+}
+
+bool nearestNoteEnds(const std::vector<const std::vector<LaneNote>*>& lanes, const std::vector<size_t>& from,
+                     size_t count, double untilMs, std::vector<size_t>& end) {
+    struct Next {
+        double t;
+        size_t lane;
+        bool operator>(const Next& o) const { return t > o.t || (t == o.t && lane > o.lane); }
+    };
+    std::vector<Next> heap;
+    heap.reserve(lanes.size());
+    std::vector<size_t> at(lanes.size());
+    size_t total = 0;
+    for (size_t i = 0; i < lanes.size(); ++i) {
+        const std::vector<LaneNote>& v = *lanes[i];
+        const size_t c = std::min(i < from.size() ? from[i] : 0, v.size());
+        const auto stop = std::upper_bound(v.begin() + long(c), v.end(), untilMs,
+                                           [](double t, const LaneNote& n) { return t < n.t; });
+        at[i] = c;
+        total += size_t(stop - v.begin()) - c;
+        if (v.begin() + long(c) != stop) heap.push_back({v[c].t, i});
+    }
+    if (total <= count) return false;
+    // A merge of the lanes, nearest first, until `count` notes are taken.
+    std::make_heap(heap.begin(), heap.end(), std::greater<Next>());
+    for (size_t taken = 0; taken < count && !heap.empty(); ++taken) {
+        std::pop_heap(heap.begin(), heap.end(), std::greater<Next>());
+        Next& n = heap.back();
+        const std::vector<LaneNote>& v = *lanes[n.lane];
+        if (++at[n.lane] < v.size() && v[at[n.lane]].t <= untilMs) {
+            n.t = v[at[n.lane]].t;
+            std::push_heap(heap.begin(), heap.end(), std::greater<Next>());
+        } else {
+            heap.pop_back();
+        }
+    }
+    end = std::move(at);
+    return true;
 }
 
 bool Session::allResolved() const {

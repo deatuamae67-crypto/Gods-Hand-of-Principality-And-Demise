@@ -136,6 +136,7 @@ public:
     // Accessors used for rendering.
     int keys() const { return keys_; }
     const std::vector<LaneNote>& lane(int side, int lane) const { return lanes_[side][lane]; }
+    size_t laneCursor(int side, int lane) const { return cursor_[side & 1][lane]; }  // the lane's first note not played yet
     // Visibility alone cannot invalidate the per-group sustain endpoints.
     void markRendered(int side, int lane, size_t index) { lanes_[side][lane][index].seen = 1; }
     std::vector<LaneNote>& laneMut(int side, int lane) {
@@ -303,5 +304,12 @@ private:
     static constexpr size_t kMaxHitErrors = size_t(1) << 21;
     uint64_t errStride_ = 1, errTick_ = 0;
 };
+
+// Options > Max notes shown (#104): the `count` nearest notes of these lanes,
+// each lane's from its note `from[i]` on, up to untilMs. `end[i]` becomes each
+// lane's first note past them. False (end untouched): no more than `count`
+// notes there, nothing to cut.
+bool nearestNoteEnds(const std::vector<const std::vector<LaneNote>*>& lanes, const std::vector<size_t>& from,
+                     size_t count, double untilMs, std::vector<size_t>& end);
 
 }  // namespace gh

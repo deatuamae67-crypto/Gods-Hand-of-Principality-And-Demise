@@ -540,6 +540,19 @@ private:
     bool uiFromMod_ = false;  // the Psych interface took pieces from this song's mod
     void stopRendering();
     int drawnNotes_ = 0, candidateNotes_ = 0;  // last frame: notes drawn / that 1 px would draw
+    // Options > Max notes shown (#104): each lane's first note not drawn this
+    // frame, the nearest notes still to play over every lane being that many
+    // (false: no limit this frame).
+    bool nearestNotes(size_t count, double untilMs);
+    std::vector<size_t> drawEnd_[2];
+    // Options > Sort notes (#104): a lane's heads, drawn in the order chosen.
+    struct SortedHead {
+        const LaneNote* n;
+        const NoteVis* nv;
+        Vector2 p;
+        float al;
+    };
+    std::vector<SortedHead> sortedHeads_;
     double drawnSum_ = 0, candidateSum_ = 0, gapTime_ = 0;
     int gapFrames_ = 0;
     double gapTooMuch_[6] = {};  // notes on screen with which gap 2^k was too slow

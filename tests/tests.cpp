@@ -363,6 +363,60 @@ static void testRenderedNotes() {
     CHECK(s.takeSkipped() == 1);
 }
 
+// Options > Max notes shown (#104): the nearest notes over every lane, each
+// lane's from its first unplayed one, and no more.
+static void testNearestNoteEnds() {
+    auto lane = [](std::initializer_list<double> ts) {
+        std::vector<LaneNote> v;
+        for (double t : ts) v.push_back(LaneNote{t});
+        return v;
+    };
+    const std::vector<LaneNote> a = lane({0, 10, 20, 30}), b = lane({5, 15, 25}), c;
+    std::vector<size_t> end{7, 7, 7};
+    CHECK(nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 3, 100, end));
+    CHECK((end == std::vector<size_t>{2, 2, 0}));  // b's 5, a's 10, b's 15 (a's 0 is played)
+    end = {7, 7, 7};
+    CHECK(!nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 6, 100, end) && end[0] == 7);  // six coming: nothing cut
+    CHECK(nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 1, 12, end));                    // up to 12 ms: a's 10 and b's 5
+    CHECK((end == std::vector<size_t>{1, 1, 0}));
+    const std::vector<LaneNote> d = lane({10, 10}), e = lane({10});
+    CHECK(nearestNoteEnds({&d, &e}, {0, 0}, 2, 100, end) && end[0] + end[1] == 2);  // a stack: just two of the three
+    // Against every note sorted, on random lanes: `count` notes, none farther than one left out.
+    uint64_t r = 12345;
+    auto rnd = [&] { return (r = r * 6364136223846793005ull + 1442695040888963407ull) >> 33; };
+    bool same = true;
+    for (int round = 0; round < 200; ++round) {
+        std::vector<std::vector<LaneNote>> ls(1 + rnd() % 6);
+        std::vector<size_t> from;
+        for (auto& l : ls) {
+            double t = 0;
+            for (size_t k = rnd() % 40; k > 0; --k) l.push_back(LaneNote{t += double(rnd() % 4)});
+            from.push_back(l.empty() ? 0 : rnd() % (l.size() + 1));
+        }
+        std::vector<const std::vector<LaneNote>*> ptrs;
+        for (auto& l : ls) ptrs.push_back(&l);
+        const double until = double(rnd() % 120);
+        size_t coming = 0;
+        for (size_t i = 0; i < ls.size(); ++i)
+            for (size_t k = from[i]; k < ls[i].size(); ++k) coming += ls[i][k].t <= until;
+        const size_t count = 1 + rnd() % 30;
+        std::vector<size_t> got;
+        const bool cut = nearestNoteEnds(ptrs, from, count, until, got);
+        same = same && cut == (coming > count);
+        if (!cut) continue;
+        size_t taken = 0;
+        double farIn = -1, nearOut = 1e300;
+        for (size_t i = 0; i < ls.size(); ++i) {
+            same = same && got[i] >= from[i] && got[i] <= ls[i].size();
+            taken += got[i] - from[i];
+            if (got[i] > from[i]) farIn = std::max(farIn, ls[i][got[i] - 1].t);
+            if (got[i] < ls[i].size() && ls[i][got[i]].t <= until) nearOut = std::min(nearOut, ls[i][got[i]].t);
+        }
+        same = same && taken == count && farIn <= nearOut;
+    }
+    CHECK(same);
+}
+
 // Psych Extra Keys up to 18 keys (mania 17), Denpa's "options" mania and
 // Leather Engine's own key count for each side.
 
@@ -1856,6 +1910,7 @@ int main(int argc, char** argv) {
     testNoteColors();
     testColorblind();
     testRenderedNotes();
+    testNearestNoteEnds();
     testDiscord();
     testSession();
     testGameModifiers();

@@ -3,6 +3,7 @@
 
 // Options menu and audio offset calibration.
 #include <array>
+#include <climits>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -229,6 +230,15 @@ public:
             {Row::Choice, "Note detail", "Spam charts: Adaptive draws notes stacked a few pixels apart once while the frame rate is "
              "under 60 (every note is still played). Full: every pixel.", nullptr, nullptr, 0, 0, 0, &s.noteDetail, {0, 1},
              {"Adaptive", "Full"}},
+            {Row::Choice, "Sort notes", "The order each lane's notes are drawn in (H-Slice+JS's Sort Notes). Normal: the farthest "
+             "first, the nearer ones over them. Reversed: the nearest first. Chaotic: the two in turn, a frame each. Shuffle: "
+             "every frame an order of its own. Random: Normal or Reversed, at random each frame.", nullptr, nullptr, 0, 0, 0,
+             &s.sortNotes, {0, 1, 2, 3, 4}, {"Normal", "Reversed", "Chaotic", "Shuffle", "Random"}},
+            {Row::Choice, "Max notes shown", "At most this many notes on screen, the nearest ones still to play over every lane "
+             "(H-Slice+JS's and JS Engine's Max Notes Shown); the next ones come on as these go. Every note is still played and "
+             "counted. No limit, or 1 to 20,000: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0,
+             0, &s.maxNotesShown, rangeChoices(0, 20000), {},
+             [](float v) { return v <= 0 ? std::string("No limit") : fmtCountLL((long long)v); }},
             {Row::Choice, "Note renderer", "What draws the notes. Auto: the graphics card, or the processor's assembly when "
              "OpenGL itself runs on the processor (llvmpipe, SwiftShader...), where that is faster. GPU: the graphics card. "
              "CPU (ASM): the processor, with assembly (SSE2 on x86-64, NEON on ARM64 phones and Macs; other processors use "
@@ -662,9 +672,11 @@ public:
                 sfxPlay(Sfx::Cancel);
                 return;
             }
-            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {  // done: this ENTER does not change the option too
                 searching_ = false;
                 sfxPlay(Sfx::Confirm);
+                if (q != search_) setSearch(q);
+                return;
             }
             if (q != search_) setSearch(q);
             if (searching_) {
@@ -932,6 +944,7 @@ private:
                         if (r.choices[k] == *r.i) return r.names[k];
                     return "";
                 }
+                if (r.fmt) return r.fmt(float(*r.i));
                 return *r.i == 0 ? std::string("Unlimited") : std::string(TextFormat("%d FPS", *r.i));
             case Row::Action: return r.value ? r.value() : std::string();
             case Row::Key: {
@@ -1297,7 +1310,12 @@ private:
         if (unlimited) v.push_back(0);
         return v;
     }
-    // A row of frames per second, typed with ENTER.
+    static std::vector<int> rangeChoices(int from, int to) {
+        std::vector<int> v(size_t(to - from + 1));
+        for (int k = from; k <= to; ++k) v[size_t(k - from)] = k;
+        return v;
+    }
+    // A row of numbers typed with ENTER: frames per second, Max notes shown.
     static bool fpsRow(const Row& r) { return r.kind == Row::Choice && r.names.empty() && r.choices.size() >= 1000; }
     static std::vector<int> indexChoices(size_t n) {
         std::vector<int> v(n);
@@ -1323,15 +1341,20 @@ private:
     bool waiting_ = false;
     bool typingText_ = false, askingText_ = false;  // the YT watermark's text being typed
     bool typingNumber_ = false, askingNumber_ = false;  // a frame rate being typed (textBuf_)
-    // The frame rate typed into an FPS row: 1 to 1000 (Unlimited for nothing
-    // or 0 where the row has it).
+    // The number typed into such a row, within its choices: 1 to 1000 FPS, 1
+    // to 20,000 notes (Unlimited / No limit for nothing or 0 where the row has it).
     void setTypedFps(Row& r, const std::string& text) {
         App& a = app();
         long long v = 0;
         for (char c : text)
-            if (c >= '0' && c <= '9') v = std::min(v * 10 + (c - '0'), 1000000LL);
-        const bool unlimited = std::find(r.choices.begin(), r.choices.end(), 0) != r.choices.end();
-        *r.i = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, 1LL, 1000LL));
+            if (c >= '0' && c <= '9') v = std::min(v * 10 + (c - '0'), 100000000LL);
+        bool unlimited = false;
+        long long lo = LLONG_MAX, hi = 1;
+        for (int c : r.choices) {
+            if (c == 0) unlimited = true;
+            else lo = std::min(lo, (long long)c), hi = std::max(hi, (long long)c);
+        }
+        *r.i = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, std::min(lo, hi), hi));
         sfxPlay(Sfx::Confirm);
         a.saveSettings();
     }

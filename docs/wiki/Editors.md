@@ -24,7 +24,7 @@ A Psych / JS Engine style grid: the events lane, the opponent's lanes, then the 
 | `SPACE` | Play / pause |
 | Wheel, `UP` / `DOWN`, `W` / `S` | Move by one snap (`SHIFT`: 4 snaps) |
 | `A` / `D`, `PAGE UP` / `PAGE DOWN` | Previous / next section (`SHIFT`: 4 sections) |
-| `HOME` / `END` | Start / end of the song |
+| `HOME` / `END` | Start / end of the song (**START** / **END** on touch screens; the playback stops) |
 | `LEFT` / `RIGHT` | Snap (1/4 to 1/192 of a bar) |
 | `Z` / `X` | Zoom out / in |
 | Click | As in Psych Engine: on an empty cell, a note there (the cell under the mouse: its top on the cell's time); on a note, remove it. A note is clicked where it is drawn, so a note off the snap is clicked too |

@@ -362,14 +362,14 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--state")) { autoRun.enabled = true; autoRun.state = next(); }
         else if (!std::strcmp(a, "--shots")) autoRun.shots = parseList(next());
         else if (!std::strcmp(a, "--press")) {
-            // "seconds:key,...": enter, esc, up, down, left, right, space, or a letter / digit.
+            // "seconds:key,...": enter, esc, up, down, left, right, space, tab, del, bksp, home, end, f1-f12, or a letter / digit.
             for (const std::string& item : splitCommas(next())) {
                 const size_t c = item.find(':');
                 if (c == std::string::npos) continue;
                 const std::string k = toLower(trim(item.substr(c + 1)));
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
                          : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
-                         : k == "del" ? KEY_DELETE : k == "bksp" ? KEY_BACKSPACE : 0;
+                         : k == "del" ? KEY_DELETE : k == "bksp" ? KEY_BACKSPACE : k == "home" ? KEY_HOME : k == "end" ? KEY_END : 0;
                 if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
                     code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
