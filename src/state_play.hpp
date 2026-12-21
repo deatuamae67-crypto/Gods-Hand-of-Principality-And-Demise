@@ -526,6 +526,7 @@ private:
     void drawSongPercent(Rectangle bar, float frac, float alpha) const;  // Options > Song percentage (#104)
     float timeBounceScale(double now) const;                             // Options > Time text bounce (#104)
     std::string renderedLineText() const;  // "Rendered Notes: ..." or "Rendered/Skipped: ...", as Options > Show rendered notes says
+    std::string renderedTail(const char* sep) const;  // " | NM: ..." and " [WR Mode]" after the rendered notes
     // Spam charts (S2X's adaptive note budget): notes of a lane closer than
     // noteGap_ pixels are drawn once. 1 = every pixel; doubled while the frame
     // rate stays under its target with thousands of notes on screen, halved

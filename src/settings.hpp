@@ -201,6 +201,9 @@ struct Settings {
     // JS (V2) (#104): both sides' counts in the middle get smaller letters to
     // fit between the receptors (true), or keep their size whatever the counts.
     bool showcaseShrink = true;
+    // JS (V2) (#104): each side's counts follow its receptors where scripts
+    // move them (true), or stay where the receptors start (false).
+    bool showcaseFollow = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -480,6 +483,7 @@ struct Settings {
         f("showcaseFont", showcaseFont);
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
+        f("showcaseFollow", showcaseFollow);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);

@@ -238,7 +238,7 @@ public:
             {Row::Choice, "  Rendered notes", "The notes coming on screen, every note of a stack times the note multiplier, as H-Slice "
              "and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over "
              "the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the "
-             "most of each (H-Slice's).",
+             "most of each (H-Slice's). Each ends with the note multipliers (NM) when a song sets them and [WR Mode] in WR mode.",
              nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
@@ -334,6 +334,9 @@ public:
             {Row::Bool, "  JS (V2)'s middle shrinks", "In JS (V2) and JS (V2 White Text): ON, both sides' counts in the middle "
              "get smaller letters (down to half their size) where they would cover receptors; OFF, they keep their size however "
              "big the counts and the notes per second get.", &s.showcaseShrink},
+            {Row::Bool, "  JS (V2)'s counts follow notes", "In JS (V2) and JS (V2 White Text): ON, each side's counts move "
+             "with its receptors when a song's scripts move them (a modchart), as in JS Engine; OFF, they stay at their fixed "
+             "place, where the receptors start, whatever the receptors do.", &s.showcaseFollow},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
             {Row::Bool, "YT watermark", "A text of your own - your channel's name - over songs and the videos Render Mode records, "

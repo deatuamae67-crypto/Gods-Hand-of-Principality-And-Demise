@@ -2845,9 +2845,25 @@ std::string PlayState::showcaseBotText() const {
 // Engine's Rendered/Max, or H-Slice's Rendered/Skipped (now / hit unseen this
 // frame / the most of each).
 std::string PlayState::renderedLineText() const {
-    return app().settings.renderedNotes <= 2 ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
-                                             : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
-                                                   fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_);
+    return (app().settings.renderedNotes <= 2 ? "Rendered Notes: " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_)
+                                              : "Rendered/Skipped: " + fmtThousands(rendered_) + "/" + fmtThousands(skippedNow_) + "/" +
+                                                    fmtThousands(maxRendered_) + "/" + fmtThousands(maxSkipped_)) +
+           renderedTail(" | ");
+}
+
+// What follows the rendered notes (issue #104): the note multipliers ("NM:
+// the left side's / the right side's" when they differ) unless the showcase
+// has its own count of them, and "[WR Mode]" at the right in WR mode, as
+// Threadripper's and H-Slice+JS's lines end.
+std::string PlayState::renderedTail(const char* sep) const {
+    std::string t;
+    if ((showcase_ == kShowcaseOff || showcaseNotesAlone()) && (showcaseNm(0) || showcaseNm(1))) {
+        const int L = playerLeft_ ? 1 : 0, R = 1 - L;
+        const std::string m[2] = {fmtThousands(session_.noteMultiplier(0)), fmtThousands(session_.noteMultiplier(1))};
+        t += sep + std::string("NM: ") + totalMultiplierText(m[L], m[R], " / ");
+    }
+    if (!req_.preview && app().settings.wrMode) t += " [WR Mode]";
+    return t;
 }
 
 // Pieces of a line one after the other, each in its colour: centred on x
@@ -2959,14 +2975,17 @@ void PlayState::drawShowcaseSides() {
     };
     static std::vector<Lane> lanes, all;  // kept from frame to frame: no allocation once they have grown
     all.clear();
+    // Options (#104): following the receptors where scripts move, scale or
+    // hide them, or where they start (their place before any script).
+    const bool follow = s.showcaseFollow;
     for (int side = 0; side < 2; ++side) {
         if (side == 0 && !oppStrumsShown()) continue;  // Options: opponent notes off (or Play Both Sides) - no receptors to go under
         lanes.clear();
         for (int lane = 0; lane < chart_.keysOf(side); ++lane) {
             const scene::Strum& st = strum(side, lane);
-            if (!st.visible || st.alpha <= 0.002f) continue;
-            const Vector2 c = strumCenter(side, lane);
-            lanes.push_back({c.x, c.y, ns * std::fabs(st.scaleX / 0.7f) * 0.5f});
+            if (follow ? !st.visible || st.alpha <= 0.002f : side == 0 && bothSides_) continue;
+            const Vector2 c = follow ? strumCenter(side, lane) : Vector2{st.defX + 56.0f, st.defY + 56.0f};
+            lanes.push_back({c.x, c.y, ns * std::fabs((follow ? st.scaleX : st.defScale) / 0.7f) * 0.5f});
         }
         if (lanes.empty()) continue;
         all.insert(all.end(), lanes.begin(), lanes.end());
@@ -3748,7 +3767,7 @@ void PlayState::drawHud() {
                     fmtThousands(maxNps_) + ")";
         else
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
-        if (s.renderedNotes == 1) line += "   |   Rendered " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_);
+        if (s.renderedNotes == 1) line += "   |   Rendered " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_) + renderedTail("   |   ");
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
         counterLines = wrapHud(line, gfx::W - 40.0f, [&](const std::string& t) {
             return psychText ? ui.textWidth(t, counterSize) : gfx::measure(FontId::Ui, t, counterSize).x;
@@ -3863,8 +3882,11 @@ void PlayState::drawHud() {
         const float th = psychText ? ui.lineHeight(32) : 30.0f;
         if (blockBottom > blockTop && y < blockBottom + 2.0f && y + th > blockTop - 2.0f)
             y = s.downscroll ? blockBottom + 4.0f : blockTop - th - 4.0f;
-        if (psychText) ui.text(text, gfx::W * 0.5f, y, 32, fade(WHITE, alpha), 0, 1.25f);
-        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y, 26, fade(kIvory, alpha), Align::Center, 2.0f);
+        // Smaller when it grows wider than the screen (huge counts, NM, WR Mode).
+        const float most = psychText ? 32.0f : 26.0f, w = psychText ? ui.textWidth(text, most) : gfx::measure(FontId::Ui, text, most).x;
+        const float size = w > gfx::W - 16.0f ? most * (gfx::W - 16.0f) / w : most;
+        if (psychText) ui.text(text, gfx::W * 0.5f, y + (most - size) * 0.5f, size, fade(WHITE, alpha), 0, 1.25f);
+        else gfx::text(FontId::Ui, text, gfx::W * 0.5f, y + (most - size) * 0.5f, size, fade(kIvory, alpha), Align::Center, 2.0f);
         renderedTop = y;
         renderedBottom = y + th;
     }

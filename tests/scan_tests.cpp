@@ -3376,7 +3376,7 @@ void testPulseForgeStyle() {
                std::string(kShowcaseNames[kShowcaseHSlice]) == "H-Slice+JS Version" &&
                std::string(kShowcaseNames[kShowcaseHSliceColored]) == "H-Slice+JS Version Colored" &&
                std::string(kShowcaseNames[kShowcaseJsV1Colored]) == "JS (V1) Colored");
-        SCHECK(Settings().showcaseRendered && Settings().showcaseShrink);
+        SCHECK(Settings().showcaseRendered && Settings().showcaseShrink && Settings().showcaseFollow);
         // Over Health (issue #104) and the audio visualizer's look (#108): off, Modern, time shown by default.
         SCHECK(Settings().overHealth == kOverHealthOff && Settings().visualizerStyle == 0 && !Settings().visualizerScope &&
                Settings().visualizerTime);
@@ -3386,9 +3386,10 @@ void testPulseForgeStyle() {
         s.visualizerScope = true;
         s.visualizerTime = false;
         s.showcase = kShowcaseHSliceColored;
-        s.showcaseRendered = s.showcaseShrink = false;
+        s.showcaseRendered = s.showcaseShrink = s.showcaseFollow = false;
         SCHECK(s.save(str(base / "settings.cfg")));
-        SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseHSliceColored && !r.showcaseRendered && !r.showcaseShrink);
+        SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseHSliceColored && !r.showcaseRendered && !r.showcaseShrink &&
+               !r.showcaseFollow);
         SCHECK(r.overHealth == kOverHealthBoth && r.visualizerStyle == 2 && r.visualizerScope && !r.visualizerTime);
         std::ofstream(str(base / "old.cfg")) << "showcase=99\n";  // a preset this copy does not have: the last one
         {
