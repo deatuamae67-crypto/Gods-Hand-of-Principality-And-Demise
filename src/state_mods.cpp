@@ -772,7 +772,7 @@ private:
         pf::panel(kForgeInfo);
         if (n == 0) {
             pf::text("NO MODS INSTALLED", kForgeList.x + kForgeList.width * 0.5f, kForgeList.y + 230, 1.6f, p.title, Align::Center);
-            pf::text("Put mods in the mods folder (or a .zip),", kForgeList.x + kForgeList.width * 0.5f, kForgeList.y + 270, 1.0f, p.text,
+            pf::text("Put mods in the mods folder (or a .zip or .7z),", kForgeList.x + kForgeList.width * 0.5f, kForgeList.y + 270, 1.0f, p.text,
                      Align::Center);
             pf::text("then RELOAD.", kForgeList.x + kForgeList.width * 0.5f, kForgeList.y + 286, 1.0f, p.text, Align::Center);
             forgeButtonBox(kReloadButton, "RELOAD", {0, 0, 0, 0});

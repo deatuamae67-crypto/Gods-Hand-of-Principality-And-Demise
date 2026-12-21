@@ -1,0 +1,9 @@
+7-Zip's C decoder (LZMA SDK), used to install mods from .7z archives
+=====================================================================
+
+The files of 7-Zip 25.01's C/ folder that Pulseforge Rewrite builds (7zAlloc,
+7zArcIn, 7zBuf, 7zBuf2, 7zCrc, 7zCrcOpt, 7zDec, 7zFile, 7zStream, Alloc, Bcj2,
+Bra, Bra86, BraIA64, CpuArch, Delta, Lzma2Dec, LzmaDec, Ppmd7, Ppmd7Dec) are
+written and placed in the public domain by Igor Pavlov, as each file states.
+
+Source: https://github.com/ip7z/7zip (tag 25.01), https://www.7-zip.org/sdk.html

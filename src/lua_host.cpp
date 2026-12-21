@@ -1766,16 +1766,21 @@ scene::Camera* effectCamera(scene::Scene& sc, const std::string& name) {
 
 // Adds a built-in effect to a camera (camhud/hud, camother/other,
 // camgame/game) or puts it on a sprite (a Lua tag or a PlayState object such
-// as dad); anything else goes on the game camera.
+// as dad). Anything else is left alone, as JS Engine's addShaderToCamera
+// does: Lost-Chart's death stage calls addGlitchEffect('hbl', 420, 420) on a
+// name that is nothing, and a wave that strong over the game camera hid BF
+// (issue #131).
 scene::ShaderPtr addEffect(lua_State* L, const std::string& name, bool timed, const std::string& timeName = "uTime",
                            float start = 0.0f) {
     if (!G(L).shadersEnabled()) return nullptr;
+    const std::string target = lua_type(L, 1) == LUA_TSTRING ? str(L, 1) : std::string();
+    scene::Camera* cam = effectCamera(SC(L), target);
+    Sprite* spr = cam ? nullptr : obj(L, target);
+    if (!cam && !spr) return nullptr;
     scene::ShaderPtr e = fx::make(SC(L), name, timed, timeName, start);
     if (!e) return nullptr;
-    const std::string target = lua_type(L, 1) == LUA_TSTRING ? str(L, 1) : std::string();
-    if (scene::Camera* c = effectCamera(SC(L), target)) c->filters.push_back(e);
-    else if (Sprite* s = obj(L, target)) s->shader = e;
-    else SC(L).camGame.filters.push_back(e);
+    if (cam) cam->filters.push_back(e);
+    else spr->shader = e;
     return e;
 }
 

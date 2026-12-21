@@ -409,7 +409,11 @@ void resetText() {
     j.env->DeleteLocalRef(cls);
 }
 
-std::string dataDir() {
+namespace {
+
+// The app's own folder (Android/data/<package>/files), where the storage
+// choice itself is kept.
+std::string appDir() {
     android_app* app = GetAndroidApp();
     const char* p = app && app->activity ? app->activity->externalDataPath : nullptr;
     std::string s = p ? p : "";
@@ -417,6 +421,110 @@ std::string dataDir() {
     if (!s.empty()) fs::create_directories(s, ec);
     if (s.empty() || ec) s = app && app->activity && app->activity->internalDataPath ? app->activity->internalDataPath : ".";
     if (s.back() != '/') s += '/';
+    return s;
+}
+
+int gStorageInUse = 0;
+
+void setStaticString(const char* name, const std::string& v) {
+    Jni j;
+    if (!j.env) return;
+    jclass cls = activityClass(j.env);
+    if (!cls) return;
+    if (jfieldID f = j.env->GetStaticFieldID(cls, name, "Ljava/lang/String;")) {
+        jstring js = j.env->NewStringUTF(v.c_str());
+        j.env->SetStaticObjectField(cls, f, js);
+        j.env->DeleteLocalRef(js);
+    }
+    j.env->ExceptionClear();
+    j.env->DeleteLocalRef(cls);
+}
+
+bool callBool(const char* method) {
+    Jni j;
+    if (!j.env) return false;
+    jclass cls = activityClass(j.env);
+    if (!cls) return false;
+    bool r = false;
+    if (jmethodID m = j.env->GetMethodID(cls, method, "()Z")) {
+        r = j.env->CallBooleanMethod(GetAndroidApp()->activity->clazz, m) == JNI_TRUE;
+        std::string err;
+        if (j.failed(err, method)) r = false;
+    }
+    j.env->ExceptionClear();
+    j.env->DeleteLocalRef(cls);
+    return r;
+}
+
+// Can the game write there (All files access given)?
+bool writable(const std::string& dir) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) return false;
+    const std::string probe = dir + ".write-test";
+    FILE* f = std::fopen(probe.c_str(), "wb");
+    if (!f) return false;
+    std::fclose(f);
+    fs::remove(probe, ec);
+    return true;
+}
+
+}  // namespace
+
+std::string externalStorageDir() {
+    const char* e = std::getenv("EXTERNAL_STORAGE");
+    std::string s = e && *e ? e : "/storage/emulated/0";
+    if (s.back() != '/') s += '/';
+    return s + ".PulseforgeRewrite/";
+}
+
+int storageChoice() {
+    std::string had;
+    if (FILE* f = std::fopen((appDir() + "storage-type.txt").c_str(), "rb")) {
+        char b[32];
+        had.assign(b, std::fread(b, 1, sizeof b, f));
+        std::fclose(f);
+    }
+    return had.rfind("external", 0) == 0 ? 1 : 0;
+}
+
+bool setStorageChoice(int type) {
+    FILE* f = std::fopen((appDir() + "storage-type.txt").c_str(), "wb");
+    if (!f) return false;
+    std::fputs(type == 1 ? "external\n" : "data\n", f);
+    std::fclose(f);
+    return true;
+}
+
+int storageType() { return gStorageInUse; }
+bool storageAccess() { return callBool("hasAllFilesAccess"); }
+void askStorageAccess() { callBool("askAllFilesAccess"); }
+
+std::string dataDir() {
+    std::string s = appDir();
+    gStorageInUse = 0;
+    // Options > Storage type: External, .PulseforgeRewrite in the phone's
+    // own storage (issue #104), once the game may write there.
+    if (storageChoice() == 1) {
+        const std::string ext = externalStorageDir();
+        if (writable(ext)) {
+            // The first time, the settings and saves come along (the mods,
+            // songs and the rest stay where they were: copy them over in a
+            // file manager when wanted).
+            std::error_code ec;
+            if (!fs::exists(ext + "settings.cfg", ec) && fs::exists(s + "settings.cfg", ec)) {
+                fs::copy_file(s + "settings.cfg", ext + "settings.cfg", fs::copy_options::skip_existing, ec);
+                for (const char* d : {"saves", "replays"})
+                    if (fs::is_directory(s + d, ec))
+                        fs::copy(s + d, ext + d, fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+            }
+            s = ext;
+            gStorageInUse = 1;
+        } else {
+            logInfo("storage: External chosen but " + ext + " cannot be written (All files access?): Data used");
+        }
+    }
+    setStaticString("gameBase", s);  // where the Java side copies what it imports
     logInfo("data folder: " + s);
     return s;
 }
@@ -666,6 +774,16 @@ bool askText(const std::string&, const std::string&) { return false; }
 TextAsk textStatus(std::string*) { return TextAsk::Idle; }
 void resetText() {}
 
+#endif
+
+#if !defined(__ANDROID__)
+// Storage type: Android's alone.
+std::string externalStorageDir() { return ""; }
+int storageChoice() { return 0; }
+bool setStorageChoice(int) { return false; }
+int storageType() { return 0; }
+bool storageAccess() { return false; }
+void askStorageAccess() {}
 #endif
 
 }  // namespace gh::platform

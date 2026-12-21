@@ -671,7 +671,7 @@ public:
         // Android: mod zips picked in the system file browser are copied to mods/.
         if (platform::kMobile && in.pressed(KEY_I) && !importing_) {
             importing_ = platform::pickModZips();
-            note(importing_ ? "Pick one or more mod .zip files" : "The file picker is not available");
+            note(importing_ ? "Pick one or more mod .zip or .7z files" : "The file picker is not available");
         }
         bool rescan = in.pressed(KEY_R);
         if (importing_) {
@@ -682,9 +682,9 @@ public:
                 platform::resetImport();
                 if (st == platform::Import::Done) {
                     rescan = true;
-                    note(TextFormat(i18n::trf("Imported %d mod zip(s)"), count));
+                    note(TextFormat(i18n::trf("Imported %d mod archive(s)"), count));
                 } else {
-                    note("Nothing imported (mods must be .zip files)");
+                    note("Nothing imported (mods must be .zip or .7z files)");
                 }
             } else if (st == platform::Import::Copying) {
                 note("Copying...");

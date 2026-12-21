@@ -50,7 +50,7 @@ include(FetchContent)
 
 # The complete source package ships every library in third_party/: use those
 # copies instead of downloading (the game then builds without internet).
-foreach(dep IN ITEMS lua miniz pl_mpeg raylib zstd)
+foreach(dep IN ITEMS lua miniz pl_mpeg raylib sevenzip zstd)
   string(TOUPPER ${dep} dep_upper)
   if(NOT FETCHCONTENT_SOURCE_DIR_${dep_upper} AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/${dep})
     set(FETCHCONTENT_SOURCE_DIR_${dep_upper} ${CMAKE_SOURCE_DIR}/third_party/${dep})
@@ -107,6 +107,31 @@ if(MSVC)
   target_compile_definitions(gh_miniz PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
   target_compile_options(gh_miniz PRIVATE -w)
+endif()
+
+# ---- 7-Zip's C decoder (installing mods from .7z, issue #104) ----------------------
+# Igor Pavlov's LZMA SDK in 7-Zip's sources: the .7z reader with LZMA, LZMA2,
+# PPMd, BCJ/BCJ2 and Delta (public domain). Set FETCHCONTENT_SOURCE_DIR_SEVENZIP
+# to use a local checkout.
+FetchContent_Declare(sevenzip
+  GIT_REPOSITORY https://github.com/ip7z/7zip.git
+  GIT_TAG 25.01
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR do-not-add)  # its C decoder alone, compiled below
+FetchContent_MakeAvailable(sevenzip)
+set(GH_7Z_C ${sevenzip_SOURCE_DIR}/C)
+add_library(gh_7z STATIC
+  ${GH_7Z_C}/7zAlloc.c ${GH_7Z_C}/7zArcIn.c ${GH_7Z_C}/7zBuf.c ${GH_7Z_C}/7zBuf2.c ${GH_7Z_C}/7zCrc.c
+  ${GH_7Z_C}/7zCrcOpt.c ${GH_7Z_C}/7zDec.c ${GH_7Z_C}/7zFile.c ${GH_7Z_C}/7zStream.c ${GH_7Z_C}/Alloc.c
+  ${GH_7Z_C}/Bcj2.c ${GH_7Z_C}/Bra.c ${GH_7Z_C}/Bra86.c ${GH_7Z_C}/BraIA64.c ${GH_7Z_C}/CpuArch.c
+  ${GH_7Z_C}/Delta.c ${GH_7Z_C}/Lzma2Dec.c ${GH_7Z_C}/LzmaDec.c ${GH_7Z_C}/Ppmd7.c ${GH_7Z_C}/Ppmd7Dec.c)
+target_include_directories(gh_7z PUBLIC ${GH_7Z_C})
+target_compile_definitions(gh_7z PUBLIC Z7_PPMD_SUPPORT Z7_EXTRACT_ONLY)
+if(MSVC)
+  target_compile_definitions(gh_7z PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(gh_7z PRIVATE /W0)
+else()
+  target_compile_options(gh_7z PRIVATE -w)
 endif()
 
 # ---- zstd (reading .thr charts packed with Zstandard) ------------------------------
@@ -187,6 +212,7 @@ add_library(gh_core STATIC
   src/lua_host.cpp
   src/replay.cpp
   src/mod_install.cpp
+  src/sevenzip.cpp
   src/mod_sync.cpp
   src/mods_list.cpp
   src/char_files.cpp
@@ -236,7 +262,7 @@ elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aar
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
   message(STATUS "Note renderer: ARM64 assembly")
 endif()
-target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd)
+target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_7z gh_zstd)
 if(GH_ENABLE_GHX)
   find_package(ZLIB REQUIRED)
   find_package(BZip2 REQUIRED)

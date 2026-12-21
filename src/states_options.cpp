@@ -509,6 +509,10 @@ public:
              "or to take them to another device."},
             {Row::Action, "Import settings...", "Lists the presets in the saves folder (the JSON files Export settings wrote, here "
              "or on another device): the one you choose becomes your settings."},
+            {Row::Action, "Storage type", "Where the game keeps its folders (mods, songs, saves...). Data: the app's own folder "
+             "(Android/data). External: .PulseforgeRewrite in the phone's own storage, where any file manager reaches it "
+             "(Android asks for All files access). From the next start; the settings and saves come along, the mods and "
+             "songs stay where they were."},
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
@@ -580,6 +584,30 @@ public:
                     return exportFileName();
                 };
             }
+            if (r.label == "Storage type") {  // Android (#104)
+                static int chosen = -1;
+                r.value = [] {
+                    if (chosen < 0) chosen = platform::storageChoice();
+                    std::string v(i18n::tr(chosen == 1 ? "External" : "Data"));
+                    if (chosen != platform::storageType()) v += " " + std::string(i18n::tr("(next start)"));
+                    return v;
+                };
+                r.action = [] {
+                    gOptionsSubScreen = false;  // no screen opened
+                    App& a = app();
+                    if (chosen < 0) chosen = platform::storageChoice();
+                    const int next = 1 - chosen;
+                    if (next == 1 && !platform::storageAccess()) platform::askStorageAccess();
+                    if (!platform::setStorageChoice(next)) {
+                        a.notify(std::string(i18n::tr("Could not keep the storage type")));
+                        return;
+                    }
+                    chosen = next;
+                    const std::string where = next == 1 ? platform::displayPath(platform::externalStorageDir())
+                                                        : std::string(i18n::tr("Data"));
+                    a.notify(TextFormat(i18n::trf("Storage type: %s from the next start"), where.c_str()));
+                };
+            }
             if (r.label == "Reset controls")
                 r.action = [&s] {
                     const Settings d;
@@ -606,6 +634,11 @@ public:
                 if (r.label == "Fullscreen" || r.label == "Video encoder") continue;
                 kept.push_back(std::move(r));
             }
+            rows_ = std::move(kept);
+        } else {  // the storage type is Android's alone
+            std::vector<Row> kept;
+            for (Row& r : rows_)
+                if (r.label != "Storage type") kept.push_back(std::move(r));
             rows_ = std::move(kept);
         }
         sel_ = 1;

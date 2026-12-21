@@ -250,10 +250,10 @@ Choosing a song (Freeplay)	Sceglie una canzone (Freeplay)
 CHART EDITOR	EDITOR DEI CHART
 IMPORT ZIP	IMPORTA ZIP
 Search songs	Cerca canzoni
-Pick one or more mod .zip files	Scegli uno o più file .zip di mod
+Pick one or more mod .zip or .7z files	Scegli uno o più file .zip o .7z di mod
 The file picker is not available	Il selettore di file non è disponibile
-Imported %d mod zip(s)	%d zip di mod importati
-Nothing imported (mods must be .zip files)	Niente importato (i mod devono essere file .zip)
+Imported %d mod archive(s)	%d archivi di mod importati
+Nothing imported (mods must be .zip or .7z files)	Niente importato (i mod devono essere file .zip o .7z)
 Copying...	Copia...
 Tip: get mods in MOD PACKS, or copy them to 	Consiglio: trova mod in PACCHETTI DI MOD, o copiali in 
  and tap RESCAN	 e tocca RESCAN
@@ -924,7 +924,7 @@ No Limit	No Limit
 MODS	MOD
 UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	SU/GIÙ mod   DESTRA/SINISTRA pulsanti   INVIO attiva/disattiva   ESC salva e torna
 NO MODS INSTALLED	NESSUNA MOD INSTALLATA
-Put mods in the mods folder (or a .zip),	Metti le mod nella cartella mods (o uno .zip),
+Put mods in the mods folder (or a .zip or .7z),	Metti le mod nella cartella mods (o uno .zip o .7z),
 then RELOAD.	poi RICARICA.
 RELOAD	RICARICA
 No mods  //  %s	Nessuna mod  //  %s
@@ -1209,3 +1209,28 @@ UP/DOWN arrow   Q/E value   LEFT/RIGHT change (SHIFT x10)   R reset (SHIFT arrow
 This skin has its own colours: songs use the 0.6.3 tab's.	Questo skin ha colori propri: le canzoni usano quelli della scheda 0.6.3.
 For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's.	Per skin con colori propri (quelli di 0.6.3); questo usa quelli della scheda 0.7.3+.
 VALUE	VALORE
+Sing pose length (yours)	Durata della posa (tua)
+How long your character keeps its pose after a note, as Threadripper's Sing Pose Length. BPM-Based: Psych's, a few steps of the song (a fast song's poses are short). Full Animation: that long and to the end of the pose's animation too. Slow, Medium and Fast: as long as at 100, 150 and 250 BPM, whatever the song's tempo (Slow is Threadripper's Fixed).	Quanto a lungo il tuo personaggio tiene la posa dopo una nota, come il Sing Pose Length di Threadripper. BPM-Based: quello di Psych, qualche passo della canzone (le pose di una canzone veloce sono brevi). Full Animation: quel tempo e anche fino alla fine dell'animazione della posa. Slow, Medium e Fast: quanto a 100, 150 e 250 BPM, qualunque sia il tempo della canzone (Slow è il Fixed di Threadripper).
+Sing pose length (opponent)	Durata della posa (avversario)
+The same for the opponent's characters (and the others singing).	Lo stesso per i personaggi dell'avversario (e gli altri che cantano).
+Pixel notes	Note pixel
+Pixel stages (Thorns, Senpai...) use Psych's pixel notes and receptors, as Psych.	I palchi pixel (Thorns, Senpai...) usano le note e i recettori pixel di Psych, come in Psych.
+  Shader resolution	  Risoluzione degli shader
+How many pixels the screen's shaders (a camera's) work on. Screen: every pixel of the screen. 720p: the game's 1280x720 at most, drawn back over the whole screen - a big phone screen's shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest.	Su quanti pixel lavorano gli shader dello schermo (quelli di una telecamera). Screen: ogni pixel dello schermo. 720p: al massimo i 1280x720 del gioco, ridisegnati su tutto lo schermo - gli shader del grande schermo di un telefono costano una frazione (i video in registrazione tengono ogni pixel). Half: 640x360, il più veloce.
+Half	Metà
+  Export name...	  Nome dell'esportazione...
+The name Export settings gives its file in the saves folder (ENTER to type it), so several presets can be kept side by side: settings, android, recording...	Il nome che Esporta impostazioni dà al suo file nella cartella saves (INVIO per scriverlo), per tenere più preset fianco a fianco: settings, android, recording...
+Writes every setting to a JSON file of that name in the saves folder, to keep them or to take them to another device.	Scrive ogni impostazione in un file JSON con quel nome nella cartella saves, per tenerle o portarle su un altro dispositivo.
+Import settings...	Importa impostazioni...
+Lists the presets in the saves folder (the JSON files Export settings wrote, here or on another device): the one you choose becomes your settings.	Elenca i preset nella cartella saves (i file JSON scritti da Esporta impostazioni, qui o su un altro dispositivo): quello che scegli diventa le tue impostazioni.
+Storage type	Tipo di archiviazione
+Where the game keeps its folders (mods, songs, saves...). Data: the app's own folder (Android/data). External: .PulseforgeRewrite in the phone's own storage, where any file manager reaches it (Android asks for All files access). From the next start; the settings and saves come along, the mods and songs stay where they were.	Dove il gioco tiene le sue cartelle (mods, songs, saves...). Data: la cartella dell'app stessa (Android/data). External: .PulseforgeRewrite nella memoria del telefono, dove qualsiasi file manager ci arriva (Android chiede l'accesso a tutti i file). Dal prossimo avvio; le impostazioni e i salvataggi vengono con sé, le mod e le canzoni restano dov'erano.
+Export name	Nome dell'esportazione
+External	Esterno
+Data	Dati
+(next start)	(prossimo avvio)
+Could not keep the storage type	Impossibile salvare il tipo di archiviazione
+Storage type: %s from the next start	Tipo di archiviazione: %s dal prossimo avvio
+UP/DOWN: preset   ENTER or click it again: import   ESC back	SU/GIÙ: preset   INVIO o clicca di nuovo: importa   ESC indietro
+No presets yet: Export settings writes one	Ancora nessun preset: Esporta impostazioni ne scrive uno
+IMPORT SETTINGS	IMPORTA IMPOSTAZIONI

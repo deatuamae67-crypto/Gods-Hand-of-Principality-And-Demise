@@ -631,10 +631,24 @@ const PsychUi::DirFrames* PsychUi::dirsOf(int skin, int dir) const {
     return &extra_[size_t(skin)].dirs[dir];
 }
 
-float PsychUi::refWidth(int dir, float own, bool receptor) const {
-    if (active_ && notes_.id && dir >= 0 && dir < 4) {
-        const std::vector<Frame>& v = receptor ? dirFrames_[dir].idle : dirFrames_[dir].note;
-        if (!v.empty()) return std::max(1.0f, v[0].fw);
+// One width for the whole skin, as Psych scales every strum and note by the
+// same 0.7: the widest receptor of the four. Each direction measured by its
+// own frame made a skin's narrower arrows bigger than its wide ones (the
+// "future" skin's up and down 11% bigger than left and right, #104), and its
+// notes the size of its receptors whatever their pictures. Another skin is
+// measured by the interface's own when there is one (its pictures keep their
+// size next to it, as in Psych).
+float PsychUi::refWidth(int skin, float own) const {
+    const DirFrames* d = active_ && notes_.id ? dirFrames_
+                         : skin >= 0 && size_t(skin) < extra_.size() && extra_[size_t(skin)].tex.id ? extra_[size_t(skin)].dirs
+                                                                                                    : nullptr;
+    if (d) {
+        float widest = 0;
+        for (int k = 0; k < 4; ++k) {
+            const std::vector<Frame>& v = !d[k].idle.empty() ? d[k].idle : d[k].note;
+            if (!v.empty()) widest = std::max(widest, v[0].fw);
+        }
+        if (widest > 0) return widest;
     }
     return std::max(1.0f, own);
 }
@@ -915,7 +929,7 @@ bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uin
     const DirFrames* df = dirsOf(skin, dir);
     if (!df || df->note.empty()) return false;
     const Frame& f = df->note[0];
-    return drawFrame(texOf(skin), tmplOf(skin), f, c, size / refWidth(dir, f.fw, false), alpha, angle, false, rgb);
+    return drawFrame(texOf(skin), tmplOf(skin), f, c, size / refWidth(skin, f.fw), alpha, angle, false, rgb);
 }
 
 Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
@@ -923,7 +937,7 @@ Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
     if (!df || df->note.empty()) return {0, 0};
     // As drawFrame places it: the stored part, moved by its trim offsets.
     const Frame& f = df->note[0];
-    const float scale = size / refWidth(dir, f.fw, false);
+    const float scale = size / refWidth(skin, f.fw);
     const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
     const float ox = (-f.fx + w * 0.5f - f.fw * 0.5f) * scale, oy = (-f.fy + h * 0.5f - f.fh * 0.5f) * scale;
     return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
@@ -932,7 +946,7 @@ Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
 float PsychUi::strumReach(int dir, float size, int skin) const {
     const DirFrames* df = dirsOf(skin, dir);
     if (!df || df->idle.empty()) return 0;
-    const float scale = size / refWidth(dir, df->idle[0].fw, true);
+    const float scale = size / refWidth(skin, df->idle[0].fw);
     float reach = 0;
     auto take = [&](const Frame& f) {
         // As drawFrame places it: the stored part, moved by its trim offsets.
@@ -957,7 +971,7 @@ bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, floa
     const DirFrames& df = *dfp;
     const Texture2D& tex = texOf(skin);
     const bool tmpl = tmplOf(skin);
-    const float scale = size / refWidth(dir, df.idle[0].fw, true);
+    const float scale = size / refWidth(skin, df.idle[0].fw);
     if (state == 2) {  // as Psych: 24 frames a second from the hit, then the last one held
         const std::vector<Frame>& hit = df.confirm;
         if (!hit.empty())
@@ -977,7 +991,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
     const std::vector<Frame>& noteFr = df->note;
     if (piece.empty() || end.empty() || noteFr.empty()) return false;
     const Texture2D& tex = texOf(skin);  // this skin's picture
-    const float scale = (width / 0.3f) / refWidth(dir, noteFr[0].fw, false);  // callers pass 0.3 x the note size
+    const float scale = (width / 0.3f) / refWidth(skin, noteFr[0].fw);  // callers pass 0.3 x the note size
     const Frame& p = piece[0];
     const Frame& e = end[0];
     const float pw = p.src.width * scale, eh = e.src.height * scale;
@@ -1020,7 +1034,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
 float PsychUi::holdEndLength(int dir, float width, int skin) const {
     const DirFrames* df = dirsOf(skin, dir);
     if (!df || df->piece.empty() || df->end.empty() || df->note.empty()) return 0.0f;
-    const float scale = (width / 0.3f) / refWidth(dir, df->note[0].fw, false);
+    const float scale = (width / 0.3f) / refWidth(skin, df->note[0].fw);
     return df->end[0].src.height * scale;
 }
 

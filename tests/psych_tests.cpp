@@ -942,6 +942,7 @@ int runPsychCorpus(const char* dir) {
 #include "composer.hpp"
 #include "miniz.h"
 #include "mod_install.hpp"
+#include "sevenzip.hpp"
 #include "replay.hpp"
 #include "session.hpp"
 
@@ -1893,6 +1894,7 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
             addWiggleEffect('game', 'flag', 1, 2, 0.05)
             addVCREffect('dad')
             clearEffects('v2')
+            addGlitchEffect('hbl', 420, 420)  -- issue #131: a name that is nothing gets no effect
         end)LUA"));
     host.call("onCreatePost");
     for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
@@ -1902,7 +1904,7 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
                return kv.second->kind == scene::Kind::Character && pnear(kv.second->x, 100);
            }));
     PCHECK(sc.camHud.filters.size() == 1 && sc.camHud.filters[0]->name == "__fx_chromatic");
-    PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears the game camera
+    PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears it; 'hbl' went nowhere (#131)
     host.dispatchCompletions();
     PCHECK(scene::toBool(sc.vars["videoDone"]));  // no video player in tests: the callback still runs
 
@@ -2045,6 +2047,48 @@ void testZipInstall() {
     PCHECK(!fs::exists(root / "evil.txt") && !fs::exists(root / "mods" / "evil.txt"));
     PCHECK(fs::exists(root / "mods" / ".installed" / "loose.zip") && !fs::exists(root / "mods" / "loose.zip"));
     PCHECK(report.find("skipped") != std::string::npos);
+
+    // Mods that come as .7z (issue #104): turned into a zip of the same
+    // files, then installed as one. Made with 7-Zip 25: LZMA2 (solid) and PPMd,
+    // a name with accents in it.
+    static const unsigned char kLzma2[] = {
+        55,122,188,175,39,28,0,4,175,198,252,25,203,0,0,0,0,0,0,0,34,0,0,0,0,0,0,0,1,213,85,139,1,0,28,123,34,115,111,110,
+        103,34,58,49,125,112,110,103,123,34,110,97,109,101,34,58,34,83,101,118,101,110,34,125,0,0,0,129,51,7,174,15,208,
+        29,210,124,159,63,71,65,45,30,160,214,51,8,50,239,249,111,30,206,223,174,20,204,171,167,72,30,228,154,41,37,129,
+        143,17,240,114,103,63,22,175,91,177,236,53,1,227,114,5,16,220,247,89,92,195,147,46,222,185,114,22,176,107,84,107,
+        141,178,164,188,88,215,187,136,101,175,130,82,216,233,150,40,234,18,100,179,247,199,125,218,33,191,9,218,81,81,
+        172,48,97,109,223,5,33,4,59,121,73,239,190,223,169,225,212,10,127,202,209,69,245,161,115,100,113,34,249,250,178,
+        94,242,85,108,26,198,119,1,18,77,162,246,238,210,220,81,115,54,107,57,71,186,146,9,229,149,48,254,125,164,62,179,
+        225,64,0,0,0,23,6,33,1,9,128,170,0,7,11,1,0,1,35,3,1,1,5,93,0,16,0,0,12,129,186,10,1,198,11,178,150,0,0};
+    static const unsigned char kPpmd[] = {
+        55,122,188,175,39,28,0,4,73,125,153,35,203,0,0,0,0,0,0,0,34,0,0,0,0,0,0,0,190,211,242,10,0,122,167,35,71,129,251,
+        34,205,0,57,120,188,148,103,162,121,89,123,163,136,90,193,119,244,106,253,29,128,0,0,129,51,7,174,15,207,217,111,
+        188,15,235,234,158,1,14,232,196,170,79,173,94,77,99,153,17,194,43,152,10,106,58,161,214,61,24,115,14,192,121,189,
+        22,83,219,177,243,7,213,234,124,217,19,80,61,155,233,106,163,53,211,221,57,37,56,143,58,196,235,229,111,159,93,
+        117,50,13,165,45,220,35,201,41,35,175,53,105,158,169,72,170,178,150,220,97,157,29,93,50,14,104,152,197,181,210,
+        194,83,78,248,17,34,231,248,83,242,10,149,219,182,252,137,87,101,234,60,71,48,152,151,60,75,115,71,168,197,118,
+        101,8,117,62,26,40,158,43,81,81,133,138,225,241,216,17,192,102,142,212,137,170,241,36,120,90,176,156,115,222,164,
+        233,112,115,230,246,192,0,0,23,6,29,1,9,128,174,0,7,11,1,0,1,35,3,1,1,5,93,0,16,0,0,12,129,186,10,1,10,113,35,20,
+        0,0};
+    auto write7z = [&](const fs::path& out, const unsigned char* d, size_t n) {
+        std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(d), std::streamsize(n));
+    };
+    write7z(root / "mods" / "seven.7z", kLzma2, sizeof kLzma2);
+    write7z(root / "mods" / "ppmd.7z", kPpmd, sizeof kPpmd);
+    write7z(root / "mods" / "cut.7z", kLzma2, sizeof kLzma2 - 40);
+    report.clear();
+    PCHECK(installModZips((root / "mods").string(), report) == 2);
+    const fs::path song = root / "mods" / "Seven Mod" / "data" / fs::path(u8"can\u00e7\u00e3o") / fs::path(u8"can\u00e7\u00e3o.json");
+    std::ifstream sf(song, std::ios::binary);
+    const std::string songText((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+    PCHECK(songText == R"({"song":1})");
+    PCHECK(fs::exists(root / "mods" / "Seven Mod" / "images" / "b.png") && fs::exists(root / "mods" / "Seven Mod" / "pack.json"));
+    PCHECK(fs::exists(root / "mods" / ".installed" / "seven.7z") && fs::exists(root / "mods" / ".installed" / "ppmd.7z"));
+    PCHECK(fs::exists(root / "mods" / ".installed" / "seven.zip") && !fs::exists(root / "mods" / "seven.7z"));
+    PCHECK(fs::exists(root / "mods" / "cut.7z") && !fs::exists(root / "mods" / "cut.zip") && !fs::exists(root / "mods" / "cut.zip.part"));
+    PCHECK(report.find("cut.7z: failed") != std::string::npos);
+    std::string err;
+    PCHECK(!sevenZipToZip((root / "mods" / "nothing.7z").string(), (root / "mods" / "nothing.zip").string(), err) && !err.empty());
     fs::remove_all(root, ec);
 }
 

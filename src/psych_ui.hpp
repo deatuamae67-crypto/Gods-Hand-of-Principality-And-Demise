@@ -238,7 +238,7 @@ private:
     bool tmplOf(int skin) const { return skin < 0 ? template_ : extra_[size_t(skin)].tmpl; }
     // The width a picture of width `own` is scaled from: the skin in use's
     // arrow (Psych scales every note picture by the same 0.7).
-    float refWidth(int dir, float own, bool receptor) const;
+    float refWidth(int skin, float own) const;
     mutable Shader colourShader_{}, swapShader_{}, swapTintShader_{};
     mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1, swapTintLoc_ = -1;
     // beginDir/beginTinted began a shader (endDir ends it); swapTint_: the

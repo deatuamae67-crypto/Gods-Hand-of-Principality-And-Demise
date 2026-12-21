@@ -2608,18 +2608,33 @@ void PlayState::drawLanes() {
                     // Options > Show holds behind notes (#104): the trails over
                     // the heads (drawn after them), as H-Slice+JS's can show.
                     const bool trailsLast = s.holdsOverNotes && !holdsUnder && pass == 1;
+                    // With Note detail "Adaptive", holds of one look that
+                    // overlap in a lane are drawn as one trail, from the first
+                    // one's start to the furthest end (issue #146: a spam
+                    // chart's hundreds of holds on each lane, one over the
+                    // other, cost a draw each for the same pixels).
                     auto drawTrails = [&, trailLo = lo, trailHi = hi] {
                         size_t stackBest = SIZE_MAX;
                         double stackT = 0, stackEnd = 0;
+                        bool merged = false;
+                        auto flush = [&] {
+                            if (stackBest == SIZE_MAX) return;
+                            if (!merged) return drawTrail(v[stackBest]);
+                            LaneNote m = v[stackBest];
+                            m.t = stackT;
+                            m.len = stackEnd - stackT;
+                            drawTrail(m);
+                        };
                         for (size_t i = nextTrailCandidate(size_t(trailLo - v.begin()));
                              (pass == -1 || !holdsUnder) && i < size_t(trailHi - v.begin());
                              i = nextTrailCandidate(i + 1)) {
                             const LaneNote& n = v[i];
                             if (n.len <= 0) continue;
                             if (n.state == kHeldDone || n.state == kHit || n.state == kMineHit || n.state == kMinePassed) continue;
-                            if (stackBest != SIZE_MAX && adaptive && !anyVis && n.t - stackT < 1.0) {
+                            if (stackBest != SIZE_MAX && adaptive && !anyVis && (n.t - stackT < 1.0 || n.t < stackEnd)) {
                                 const LaneNote& b = v[stackBest];
                                 if (n.state == b.state && n.kind == b.kind && n.type == b.type && n.flags == b.flags) {
+                                    if (n.t - stackT >= 1.0) merged = true;
                                     if (n.t + n.len > stackEnd) {
                                         stackBest = i;
                                         stackEnd = n.t + n.len;
@@ -2627,12 +2642,13 @@ void PlayState::drawLanes() {
                                     continue;
                                 }
                             }
-                            if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
+                            flush();
                             stackBest = i;
                             stackT = n.t;
                             stackEnd = n.t + n.len;
+                            merged = false;
                         }
-                        if (stackBest != SIZE_MAX) drawTrail(v[stackBest]);
+                        flush();
                     };
                     if (!trailsLast) drawTrails();
                     // Notes less than a pixel apart look the same drawn once, so a
@@ -2720,7 +2736,9 @@ void PlayState::drawLanes() {
                             lastY1 = y;
                         }
                         const double gap = std::floor(n.t * gapsPerMs * mult);
-                        if ((gap == lastGap && n.len <= 0) || sameLook) {
+                        // A hold's head shares its gap too with Note detail
+                        // "Adaptive" (its trail is drawn above either way).
+                        if ((gap == lastGap && (n.len <= 0 || adaptive)) || sameLook) {
                             if (stacked) session_.markRendered(side, lane, size_t(it - v.begin()));
                             continue;
                         }
