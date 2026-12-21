@@ -140,7 +140,6 @@ Char-Based	Per personaggio
 Quant-Based	Per quantizzazione
 Grayscale	Scala di grigi
 Rainbow	Arcobaleno
-The Psych interface's note colours, as in Psych's Note Colors menu.	I colori delle note dell'interfaccia di Psych, come nel menu Note Colors di Psych.
 Rating position X	Posizione X delle valutazioni
 Where the ratings pop up (Psych's Adjust Combo).	Dove compaiono le valutazioni (l'Adjust Combo di Psych).
 Rating position Y	Posizione Y delle valutazioni
@@ -1122,3 +1121,38 @@ Top left	In alto a sinistra
 Bottom left	In basso a sinistra
 Top middle	In alto al centro
 Bottom middle	In basso al centro
+The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets.	I colori delle note dell'interfaccia di Psych, come nel menu Note Colors di Psych, e i colori per quantizzazione di JS Engine (TAB): copiali e incollali, scrivili in hex, prendili da una tavolozza e tienili come preimpostazioni.
+ARROWS	FRECCE
+QUANTS	QUANTI
+PRESETS	PREIMPOSTAZIONI
+LOAD	CARICA
+DELETE	ELIMINA
+PASTE	INCOLLA
+RESET COLOR	RIPRISTINA COLORE
+RESET NOTE	RIPRISTINA NOTA
+TYPE HEX	SCRIVI HEX
+TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB gruppo   Q/E nota   FRECCE barre   C/V copia/incolla   H hex   R ripristina (SHIFT nota, T tutto)   S/L/DEL preimpostazione   ESC indietro
+Enable note colors is off: songs show Psych's colours.	Attiva colori delle note è spento: le canzoni mostrano i colori di Psych.
+Songs show these with Note color preset: Quant-Based.	Le canzoni mostrano questi con Preimpostazione colori delle note: Per quantizzazione.
+Songs show these with Note color preset: Normal.	Le canzoni mostrano questi con Preimpostazione colori delle note: Normale.
+No presets yet: S saves these colours as one.	Ancora nessuna preimpostazione: S salva questi colori come una.
+Hex colour (RRGGBB):	Colore in hex (RRGGBB):
+Preset name:	Nome della preimpostazione:
+ENTER keep   ESC cancel	INVIO tieni   ESC annulla
+Copied the note's colours: %s	Copiati i colori della nota: %s
+Copied #%s	Copiato #%s
+Pasted #%06X	Incollato #%06X
+Set #%06X	Impostato #%06X
+Not a colour: %s	Non è un colore: %s
+Preset %d	Preimpostazione %d
+Saved the preset "%s".	Preimpostazione "%s" salvata.
+Loaded the preset "%s".	Preimpostazione "%s" caricata.
+DELETE again to delete "%s".	CANC di nuovo per eliminare "%s".
+Deleted the preset "%s".	Preimpostazione "%s" eliminata.
+The clipboard has no colour.	Gli appunti non hanno nessun colore.
+Pasted the note's colours.	Incollati i colori della nota.
+The colour is back to its default.	Il colore è tornato quello predefinito.
+The note's colours are back to their defaults.	I colori della nota sono tornati quelli predefiniti.
+Every note's colours are back to their defaults.	I colori di tutte le note sono tornati quelli predefiniti.
+No preset to load: S saves these colours as one.	Nessuna preimpostazione da caricare: S salva questi colori come una.
+1,000 presets is the most: DELETE one first.	1.000 preimpostazioni sono il massimo: eliminane una prima (CANC).

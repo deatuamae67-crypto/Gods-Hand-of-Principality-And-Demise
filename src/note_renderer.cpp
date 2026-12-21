@@ -115,7 +115,7 @@ raster::Sprite NoteRenderer::bake(const Want& w) const {
     const bool own = w.color > 0xFFFFFFu;
     if (w.psych) {
         if (own) ui.beginDir(w.dir);
-        else ui.beginTinted();
+        else ui.beginTinted(w.dir);
         drawn = ui.note(w.dir, c, float(w.px), 1.0f, 0.0f, w.color);
         ui.endDir();
     }

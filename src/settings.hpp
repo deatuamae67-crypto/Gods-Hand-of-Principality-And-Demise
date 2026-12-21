@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "note_colors.hpp"
+
 namespace gh {
 
 constexpr int kPadBase = 1000;  // gamepad buttons are mapped to codes 1000+button
@@ -312,6 +314,13 @@ struct Settings {
                                  {0x00FFFF, 0xFFFFFF, 0x1542B7},
                                  {0x12FA05, 0xFFFFFF, 0x0A4447},
                                  {0xF9393F, 0xFFFFFF, 0x651038}};
+    // The Quant-Based preset's colours (issue #104, JS Engine's quantRGB):
+    // for each beat division, 4th to 6144th, the main colour, the highlight
+    // and the outline (notecolor::kDefaultQuantColors until changed).
+    uint32_t quantColors[notecolor::kQuantCount][3] = {};
+    // Note colors' saved presets (Save/Load), in the order they were saved.
+    static constexpr size_t kMostColorPresets = 1000;
+    std::vector<notecolor::SavedPreset> colorPresets;
     std::string psychFolder;   // a Psych Engine / JS Engine copy to take that interface from
     bool fullscreen = false;
     bool showTimings = true;

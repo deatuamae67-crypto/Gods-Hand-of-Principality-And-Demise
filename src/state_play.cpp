@@ -2121,7 +2121,7 @@ void PlayState::drawLanes() {
     const int preset = app().settings.colorPreset();
     auto beginLane = [&](int laneDir) {
         if (preset == notecolor::kNormal) ui.beginDir(laneDir);
-        else ui.beginTinted();
+        else ui.beginTinted(laneDir);
     };
     // Note types' own looks (issue #79): the shader a lane's notes are drawn
     // under - the lane's (beginLane: the note skin in use), none (a picture
@@ -2130,6 +2130,9 @@ void PlayState::drawLanes() {
     refreshNoteLooks();
     const bool anyLooks = !noteLooks_.empty();
     const bool mainTmpl = ui.skinTemplate(-1);
+    // A skin with colours of its own (Psych 0.6.3's) takes the preset's
+    // colours, or Note colors', through a shader too (issue #104).
+    const bool fixedShaded = ui.fixedSkinShaded(preset != notecolor::kNormal);
     enum class LaneSh : uint8_t { Off, Lane, None, Colours, Swap };
     LaneSh cur = LaneSh::Off;
     int curDir = -1;
@@ -2145,7 +2148,7 @@ void PlayState::drawLanes() {
         else if (cur == LaneSh::Swap) ui.beginSwap(curH);
     };
     auto useSh = [&](LaneSh want, const uint32_t* c = nullptr, const float* h = nullptr) {
-        if (want == LaneSh::None && !mainTmpl) want = LaneSh::Lane;  // no shader in either
+        if (want == LaneSh::None && !mainTmpl && !fixedShaded) want = LaneSh::Lane;  // no shader in either
         if (want == cur && (want != LaneSh::Colours || std::equal(c, c + 3, curC)) && (want != LaneSh::Swap || std::equal(h, h + 3, curH)))
             return;
         shLeave();
@@ -2160,7 +2163,7 @@ void PlayState::drawLanes() {
     auto lookColours = [&](int laneDir, uint32_t nc, const NoteLook& L, uint32_t c[3]) {
         if (nc > 0xFFFFFFu) {
             for (int k = 0; k < 3; ++k) c[k] = ui.paletteColor(laneDir, k);
-        } else {
+        } else if (preset != notecolor::kQuant || !notecolor::quantPalette(nc, c)) {  // Quant-Based: the division's own three
             c[0] = nc;
             c[1] = 0xFFFFFF;
             c[2] = ((((nc >> 16) & 255) * 3 / 10) << 16) | ((((nc >> 8) & 255) * 3 / 10) << 8) | ((nc & 255) * 3 / 10);
@@ -2251,7 +2254,7 @@ void PlayState::drawLanes() {
     auto recBegin = [&](const Rec& r) {
         if (r.sh == 1) {
             if (r.lit == notecolor::kOwn) ui.beginDir(r.dir);
-            else ui.beginTinted();
+            else ui.beginTinted(r.dir);
         } else if (r.sh == 2) {
             ui.beginColours(r.cc);
         }
@@ -2340,8 +2343,9 @@ void PlayState::drawLanes() {
             auto square = [&](float half) { return Rectangle{r.c.x - half, r.c.y - half, half * 2, half * 2}; };
             if (ui.hasPiece(r.sk, r.dir, 1)) {
                 Piece p{int(i), false, 0, 0, 0, 0, square(std::max(r.size * 0.5f, ui.strumReach(r.dir, r.size, r.sk)))};
-                if (r.sh == 1 && ui.colourTemplate()) {
-                    if (r.lit != notecolor::kOwn) p.kind = 2;
+                if (r.sh == 1 && (ui.colourTemplate() || fixedShaded)) {
+                    // A skin with colours of its own swaps from each direction's: a group a direction.
+                    if (r.lit != notecolor::kOwn) p.kind = 2, p.a = ui.colourTemplate() ? 0u : uint32_t(r.dir);
                     else if (r.dir >= 0 && r.dir <= 3) p.kind = 1, p.a = uint32_t(r.dir);
                 } else if (r.sh == 2) {
                     p.kind = 3, p.a = r.cc[0], p.b = r.cc[1], p.c = r.cc[2];
@@ -2380,7 +2384,7 @@ void PlayState::drawLanes() {
             const Piece& first = pcs[size_t(groupFirst[g])];
             const uint32_t cc[3] = {first.a, first.b, first.c};
             if (first.kind == 1) ui.beginDir(int(first.a));
-            else if (first.kind == 2) ui.beginTinted();
+            else if (first.kind == 2) ui.beginTinted(int(first.a));
             else if (first.kind == 3) ui.beginColours(cc);
             else if (first.kind == 4) BeginBlendMode(BLEND_ADDITIVE);
             for (int i : members[g]) {

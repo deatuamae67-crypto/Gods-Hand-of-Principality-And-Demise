@@ -872,6 +872,64 @@ static void testNoteColors() {
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02) == 0xFF1F00);
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 6.0) == 0xFF1900 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 15.0) == r0);
     CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
+
+    // Issue #104: the quants' colours set in Note colors (three each, JS
+    // Engine's quantRGB until changed), their names, and the division a
+    // main colour belongs to.
+    CHECK(std::string(nc::quantName(0)) == "4th" && std::string(nc::quantName(10)) == "192nd" && std::string(nc::quantName(19)) == "6144th" &&
+          std::string(nc::quantName(20)).empty() && std::string(nc::quantName(-1)).empty());
+    CHECK(nc::quantIndex(4) == 0 && nc::quantIndex(3072) == 18 && nc::quantIndex(6144) == 19 && nc::quantIndex(5) == -1);
+    CHECK(nc::kDefaultQuantColors[1][0] == 0x3A48F5 && nc::kDefaultQuantColors[1][2] == 0x0C3D60 && nc::kDefaultQuantColors[18][2] == 0x45442F);
+    {
+        uint32_t mine[nc::kQuantCount][3];
+        for (int i = 0; i < nc::kQuantCount; ++i)
+            for (int k = 0; k < 3; ++k) mine[i][k] = nc::kDefaultQuantColors[i][k];
+        mine[0][0] = 0x00FF00, mine[0][2] = 0x0000FF;
+        nc::setQuantColors(mine);
+        uint32_t got[3] = {0, 0, 0};
+        CHECK(nc::quantColor(4) == 0x00FF00 && nc::of(nc::kQuant, 1, 0, 2.0, 0, 0) == 0x00FF00 && nc::quantColor(8) == 0x3A48F5);
+        CHECK(nc::quantPalette(0x00FF00, got) && got[0] == 0x00FF00 && got[1] == 0xFFFFFF && got[2] == 0x0000FF);
+        // 32nd and 6144th share a colour: the first one's.
+        CHECK(nc::quantPalette(0xFF6A00, got) && got[2] == 0x652800 && !nc::quantPalette(0x123456, got));
+        nc::setQuantColors(nc::kDefaultQuantColors);
+        CHECK(nc::quantColor(4) == 0xF9393F);
+    }
+    // Copy and paste: colours as text and back.
+    {
+        const uint32_t two[2] = {0x123456, 0xABCDEF};
+        CHECK(nc::hexText(two, 2) == "123456,ABCDEF" && nc::hexText(two, 1) == "123456");
+        std::vector<uint32_t> c;
+        CHECK(nc::parseHexColors("#FF0000", c) && c.size() == 1 && c[0] == 0xFF0000);
+        CHECK(nc::parseHexColors("0xff00ff", c) && c.size() == 1 && c[0] == 0xFF00FF);
+        CHECK(nc::parseHexColors("0xFF12ab34", c) && c.size() == 1 && c[0] == 0x12AB34);  // FlxColor's: the alpha dropped
+        CHECK(nc::parseHexColors(" FF0000, 00FF00;0000FF\n", c) && c.size() == 3 && c[1] == 0x00FF00 && c[2] == 0x0000FF);
+        c = {7};
+        CHECK(!nc::parseHexColors("GG0000", c) && !nc::parseHexColors("", c) && !nc::parseHexColors("12345", c) &&
+              !nc::parseHexColors("FF0000,nope", c) && c.size() == 1 && c[0] == 7);
+    }
+    // Saved presets: names cleaned (no "|", no control characters, 40 bytes
+    // of whole letters), one line each, and back.
+    {
+        CHECK(nc::cleanPresetName("  a|b\tc  ") == "abc" && nc::cleanPresetName("") == "Preset" && nc::cleanPresetName("|||") == "Preset");
+        CHECK(nc::cleanPresetName(std::string(41, 'a')).size() == 40);
+        std::string cedillas;
+        for (int k = 0; k < 20; ++k) cedillas += "\xC3\xA7";  // 40 bytes
+        CHECK(nc::cleanPresetName(cedillas) == cedillas && nc::cleanPresetName("a" + cedillas).size() == 39 &&
+              nc::cleanPresetName(cedillas + "a") == cedillas);
+        nc::SavedPreset p;
+        p.name = "Warm";
+        for (int i = 0; i < 12; ++i) p.colors.push_back(uint32_t(i) * 0x111111u);
+        const std::string line = nc::presetText(p);
+        CHECK(line.rfind("A|Warm|000000,111111,", 0) == 0);
+        nc::SavedPreset back;
+        CHECK(nc::parsePreset(line, back) && back.name == "Warm" && !back.quants && back.colors == p.colors);
+        p.quants = true;  // a quants' preset has 60 colours, not 12
+        CHECK(!nc::parsePreset(nc::presetText(p), back) && !nc::parsePreset("X|a|FF0000", back) && !nc::parsePreset("A|", back));
+        p.colors.assign(size_t(nc::kQuantCount * 3), 0xFEDCBA);
+        CHECK(nc::parsePreset(nc::presetText(p), back) && back.quants && back.colors.size() == 60 && back.colors[59] == 0xFEDCBA);
+    }
+    // The palette to pick from (JS Engine's noteColorMenu/palette.png).
+    CHECK(nc::kPalette[0][0] == 0x000000 && nc::kPalette[0][2] == 0xFF0000 && nc::kPalette[1][0] == 0xFFFFFF && nc::kPalette[3][15] == 0x7F3F4D);
 }
 
 // Issue #104: Options > Colorblind filter - Machado's simulation and the

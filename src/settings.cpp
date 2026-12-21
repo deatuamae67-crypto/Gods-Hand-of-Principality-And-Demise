@@ -21,6 +21,8 @@ Settings::Settings() {
     const int def[4][2] = {{KEY_D, KEY_LEFT}, {KEY_F, KEY_DOWN}, {KEY_J, KEY_UP}, {KEY_K, KEY_RIGHT}};
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) keys4[i][j] = def[i][j];
+    for (int i = 0; i < notecolor::kQuantCount; ++i)
+        for (int k = 0; k < 3; ++k) quantColors[i][k] = notecolor::kDefaultQuantColors[i][k];
 }
 
 namespace {
@@ -56,6 +58,7 @@ struct ExtraSaver {
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
+    colorPresets.clear();  // the file's own list
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
     bool hasComboPopups = false;  // written by 2.9.0 or later
@@ -177,6 +180,15 @@ bool Settings::load(const std::string& path) {
         else if (k == "splashAlpha") splashAlpha = clampv(float(d), 0.0f, 1.0f);
         else if (k == "comboOffset") std::sscanf(v.c_str(), "%f,%f,%f,%f", &comboOffset[0], &comboOffset[1], &comboOffset[2], &comboOffset[3]);
         else if (k == "noteSkin") noteSkin = v;
+        else if (k == "quantColors") {
+            std::vector<uint32_t> c;
+            if (notecolor::parseHexColors(v, c) && c.size() == size_t(notecolor::kQuantCount * 3))
+                for (int i = 0; i < notecolor::kQuantCount * 3; ++i) quantColors[i / 3][i % 3] = c[size_t(i)];
+        }
+        else if (k == "colorPreset") {
+            notecolor::SavedPreset p;
+            if (notecolor::parsePreset(v, p) && colorPresets.size() < kMostColorPresets) colorPresets.push_back(std::move(p));
+        }
         else if (k == "noteColors") {
             unsigned c[12] = {};
             if (std::sscanf(v.c_str(), "%x,%x,%x,%x,%x,%x,%x,%x,%x,%x,%x,%x", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8],
@@ -289,6 +301,7 @@ bool Settings::save(const std::string& path) const {
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]
       << "," << comboOffset[2] << "," << comboOffset[3] << "\nnoteSkin=" << noteSkin << "\nnoteColors=" << noteColorText(*this)
+      << "\nquantColors=" << notecolor::hexText(&quantColors[0][0], notecolor::kQuantCount * 3)
       << "\nfullscreen=" << fullscreen << "\nshowTimings=" << showTimings << "\nopponentStrums=" << opponentStrums 
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
@@ -308,6 +321,7 @@ bool Settings::save(const std::string& path) const {
       << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
       << "\n";
     const_cast<Settings*>(this)->forEachExtra(ExtraSaver{f});
+    for (const notecolor::SavedPreset& p : colorPresets) f << "colorPreset=" << notecolor::presetText(p) << "\n";
     return bool(f);
 }
 

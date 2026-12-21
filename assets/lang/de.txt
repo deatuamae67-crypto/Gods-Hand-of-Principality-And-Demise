@@ -140,7 +140,6 @@ Char-Based	Nach Figur
 Quant-Based	Nach Quantisierung
 Grayscale	Graustufen
 Rainbow	Regenbogen
-The Psych interface's note colours, as in Psych's Note Colors menu.	Die Notenfarben der Psych-Oberfläche, wie in Psychs Note-Colors-Menü.
 Rating position X	Bewertungsposition X
 Where the ratings pop up (Psych's Adjust Combo).	Wo die Bewertungen erscheinen (Psychs Adjust Combo).
 Rating position Y	Bewertungsposition Y
@@ -1119,3 +1118,38 @@ Top left	Oben links
 Bottom left	Unten links
 Top middle	Oben Mitte
 Bottom middle	Unten Mitte
+The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets.	Die Notenfarben der Psych-Oberfläche, wie in Psychs Note-Colors-Menü, und die Quant-Farben der JS Engine (TAB): kopiere und füge sie ein, tippe sie als Hex, nimm sie aus einer Palette und behalte sie als Vorlagen.
+ARROWS	PFEILE
+QUANTS	QUANTS
+PRESETS	VORLAGEN
+LOAD	LADEN
+DELETE	LÖSCHEN
+PASTE	EINFÜGEN
+RESET COLOR	FARBE ZURÜCK
+RESET NOTE	NOTE ZURÜCK
+TYPE HEX	HEX TIPPEN
+TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB Satz   Q/E Note   PFEILE Leisten   C/V kopieren/einfügen   H Hex   R zurück (SHIFT Note, T alle)   S/L/DEL Vorlage   ESC zurück
+Enable note colors is off: songs show Psych's colours.	Notenfarben aktivieren ist aus: Die Songs zeigen Psychs Farben.
+Songs show these with Note color preset: Quant-Based.	Die Songs zeigen diese mit Notenfarben-Vorlage: Nach Quantisierung.
+Songs show these with Note color preset: Normal.	Die Songs zeigen diese mit Notenfarben-Vorlage: Normal.
+No presets yet: S saves these colours as one.	Noch keine Vorlagen: S speichert diese Farben als eine.
+Hex colour (RRGGBB):	Hex-Farbe (RRGGBB):
+Preset name:	Name der Vorlage:
+ENTER keep   ESC cancel	ENTER behalten   ESC abbrechen
+Copied the note's colours: %s	Die Farben der Note kopiert: %s
+Copied #%s	#%s kopiert
+Pasted #%06X	#%06X eingefügt
+Set #%06X	#%06X gesetzt
+Not a colour: %s	Keine Farbe: %s
+Preset %d	Vorlage %d
+Saved the preset "%s".	Vorlage "%s" gespeichert.
+Loaded the preset "%s".	Vorlage "%s" geladen.
+DELETE again to delete "%s".	Noch einmal ENTF, um "%s" zu löschen.
+Deleted the preset "%s".	Vorlage "%s" gelöscht.
+The clipboard has no colour.	In der Zwischenablage ist keine Farbe.
+Pasted the note's colours.	Die Farben der Note eingefügt.
+The colour is back to its default.	Die Farbe ist wieder wie zu Beginn.
+The note's colours are back to their defaults.	Die Farben der Note sind wieder wie zu Beginn.
+Every note's colours are back to their defaults.	Die Farben aller Noten sind wieder wie zu Beginn.
+No preset to load: S saves these colours as one.	Keine Vorlage zum Laden: S speichert diese Farben als eine.
+1,000 presets is the most: DELETE one first.	1.000 Vorlagen sind das Höchste: Lösche zuerst eine (ENTF).

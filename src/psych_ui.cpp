@@ -163,6 +163,68 @@ void main() {
     GH_FRAG = vec4(min(c.r * col + vec3(c.g) + c.b * 0.3 * col, vec3(1.0)), c.a * fragColor.a) * colDiffuse;
 }
 )GLSL";
+// A skin with colours of its own under a note color preset (issue #104):
+// each note's colour comes in the vertex colour and the picture is turned to
+// it as Psych 0.6.3's ColorSwap does - the hue turned, the saturation added
+// to, the brightness multiplied - from the direction's own arrow colour
+// (`own`, as hue in turns, saturation, brightness).
+const char* kSwapTintBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 own;
+vec3 rgb2hsv(vec3 c) {
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    float e = 1.0e-10;
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+    vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+void main() {
+    vec4 c = GH_TEX(texture0, fragTexCoord);
+    vec3 to = rgb2hsv(fragColor.rgb);
+    vec3 h = rgb2hsv(c.rgb);
+    h.x = h.x + (to.x - own.x);
+    h.y = clamp(h.y + (to.y - own.y), 0.0, 1.0);
+    h.z = h.z * (own.z > 0.0 ? to.z / own.z : 1.0);
+    GH_FRAG = vec4(min(hsv2rgb(h), vec3(1.0)), c.a * fragColor.a) * colDiffuse;
+}
+)GLSL";
+// Quant-Based (issue #104): as the tint, but a colour that is one of the
+// divisions' main ones takes that division's highlight and outline (JS
+// Engine's quantRGB). A loop over the 20: OpenGL ES 2 only indexes a uniform
+// array by a loop's counter in a fragment shader.
+const char* kQuantTintBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 qm[20];
+uniform vec3 qh[20];
+uniform vec3 qo[20];
+void main() {
+    vec4 c = GH_TEX(texture0, fragTexCoord);
+    vec3 col = fragColor.rgb;
+    vec3 hi = vec3(1.0);
+    vec3 lo = col * 0.3;
+    for (int i = 0; i < 20; i++) {
+        vec3 d = abs(qm[i] - col);
+        if (d.r + d.g + d.b < 0.006) {
+            hi = qh[i];
+            lo = qo[i];
+            break;
+        }
+    }
+    GH_FRAG = vec4(min(c.r * col + c.g * hi + c.b * lo, vec3(1.0)), c.a * fragColor.a) * colDiffuse;
+}
+)GLSL";
 // Psych 0.6.3's ColorSwap: the hue turned, the saturation added to, the
 // brightness multiplied by 1 + b (note types' colorSwap, issue #79).
 const char* kSwapBody = R"GLSL(
@@ -194,6 +256,25 @@ void main() {
 }
 )GLSL";
 const char* kDirs[4] = {"left", "down", "up", "right"};
+// Psych's arrows' own colours (left, down, up, right): what a skin with
+// colours of its own shows, and what Note colors start from.
+constexpr uint32_t kArrowOwn[4] = {0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F};
+
+// Hue (in turns), saturation and brightness of 0xRRGGBB, as the shaders' rgb2hsv.
+void hsvOf(uint32_t c, float out[3]) {
+    const float r = float((c >> 16) & 255) / 255.0f, g = float((c >> 8) & 255) / 255.0f, b = float(c & 255) / 255.0f;
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    float h = 0;
+    if (d > 0) {
+        if (mx == r) h = (g - b) / d / 6.0f;
+        else if (mx == g) h = ((b - r) / d + 2.0f) / 6.0f;
+        else h = ((r - g) / d + 4.0f) / 6.0f;
+        if (h < 0) h += 1.0f;
+    }
+    out[0] = h;
+    out[1] = mx > 0 ? d / mx : 0.0f;
+    out[2] = mx;
+}
 const char* kArrows[4] = {"arrowLEFT", "arrowDOWN", "arrowUP", "arrowRIGHT"};
 
 }  // namespace
@@ -202,6 +283,22 @@ void PsychUi::setPalette(const uint32_t colors[4][3]) {
     ++generation_;
     for (int d = 0; d < 4; ++d)
         for (int k = 0; k < 3; ++k) palette_[d][k] = colors[d][k] & 0xFFFFFFu;
+}
+
+void PsychUi::setQuantPalette(const uint32_t colors[][3], bool on) {
+    float rgb[3][20 * 3];
+    for (int i = 0; i < 20; ++i)
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t c = colors[i][k];
+            rgb[k][i * 3 + 0] = float((c >> 16) & 255) / 255.0f;
+            rgb[k][i * 3 + 1] = float((c >> 8) & 255) / 255.0f;
+            rgb[k][i * 3 + 2] = float(c & 255) / 255.0f;
+        }
+    if (on == quantOn_ && std::equal(&rgb[0][0], &rgb[0][0] + 3 * 60, &quantRgb_[0][0])) return;
+    std::copy(&rgb[0][0], &rgb[0][0] + 3 * 60, &quantRgb_[0][0]);
+    quantOn_ = on;
+    quantSent_ = false;
+    ++generation_;  // pictures of notes made before may show other colours
 }
 
 void PsychUi::setSmooth(bool smooth) {
@@ -437,6 +534,12 @@ bool PsychUi::loadNotes(const scene::Files& f) {
             locB_ = GetShaderLocation(paletteShader_, "b");
             tintShader_ = gfx::loadFragmentShader(kTintBody);
             if (!paletteShader_.id || !tintShader_.id) template_ = false;
+            // Quant-Based's own colours; the tint (a white highlight, the
+            // outline a third as bright) where this one can't be made.
+            quantShader_ = template_ ? gfx::loadFragmentShader(kQuantTintBody) : Shader{};
+            const char* names[3] = {"qm", "qh", "qo"};
+            for (int k = 0; k < 3; ++k) quantLoc_[k] = quantShader_.id ? GetShaderLocation(quantShader_, names[k]) : -1;
+            quantSent_ = false;
         }
         findDirFrames(atlas_, dirFrames_);
     }
@@ -529,9 +632,11 @@ bool PsychUi::loadExtraShaders() const {
     extraShaders_ = true;
     colourShader_ = gfx::loadFragmentShader(kPaletteBody);
     swapShader_ = gfx::loadFragmentShader(kSwapBody);
+    swapTintShader_ = gfx::loadFragmentShader(kSwapTintBody);
     const char* names[3] = {"r", "g", "b"};
     for (int k = 0; k < 3; ++k) colourLoc_[k] = colourShader_.id ? GetShaderLocation(colourShader_, names[k]) : -1;
     swapLoc_ = swapShader_.id ? GetShaderLocation(swapShader_, "hsb") : -1;
+    swapTintLoc_ = swapTintShader_.id ? GetShaderLocation(swapTintShader_, "own") : -1;
     return colourShader_.id != 0;
 }
 
@@ -556,7 +661,7 @@ void PsychUi::endColours() const { EndShaderMode(); }
 void PsychUi::unloadNotes() {
     ++generation_;
     unloadTex(notes_);
-    for (Shader* sh : {&paletteShader_, &tintShader_}) {
+    for (Shader* sh : {&paletteShader_, &tintShader_, &quantShader_}) {
         if (sh->id && sh->id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(*sh);
         *sh = Shader{};
     }
@@ -580,7 +685,7 @@ bool PsychUi::changeNoteSkin(const std::string& skin) {
 void PsychUi::unload() {
     unloadNotes();
     clearExtraSkins();
-    for (Shader* sh : {&colourShader_, &swapShader_}) {
+    for (Shader* sh : {&colourShader_, &swapShader_, &swapTintShader_}) {
         if (sh->id && sh->id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(*sh);
         *sh = Shader{};
     }
@@ -629,7 +734,7 @@ std::vector<PsychUi::Frame> PsychUi::frames(const AtlasList& atlas, const std::s
 }
 
 Color PsychUi::tintOf(float alpha, uint32_t rgb, bool tmpl) const {
-    if (rgb > 0xFFFFFFu || !tmpl) return gfx::fade(WHITE, alpha);
+    if (rgb > 0xFFFFFFu || !(tmpl || swapTint_)) return gfx::fade(WHITE, alpha);
     return Color{(unsigned char)(rgb >> 16), (unsigned char)(rgb >> 8), (unsigned char)rgb,
                  (unsigned char)std::lround(255.0f * std::clamp(alpha, 0.0f, 1.0f))};
 }
@@ -656,22 +761,69 @@ bool PsychUi::drawFrame(const Texture2D& tex, bool tmpl, const Frame& f, Vector2
 }
 
 void PsychUi::beginDir(int dir) const {
-    if (!active_ || !template_ || dir < 0 || dir > 3) return;
-    BeginShaderMode(paletteShader_);
-    const int locs[3] = {locR_, locG_, locB_};
-    for (int k = 0; k < 3; ++k) {
-        const unsigned c = palette_[dir][k];
-        const float v[3] = {float((c >> 16) & 255) / 255.0f, float((c >> 8) & 255) / 255.0f, float(c & 255) / 255.0f};
-        if (locs[k] >= 0) SetShaderValue(paletteShader_, locs[k], v, SHADER_UNIFORM_VEC3);
+    if (!active_ || dir < 0 || dir > 3) return;
+    if (template_) {
+        BeginShaderMode(paletteShader_);
+        const int locs[3] = {locR_, locG_, locB_};
+        for (int k = 0; k < 3; ++k) {
+            const unsigned c = palette_[dir][k];
+            const float v[3] = {float((c >> 16) & 255) / 255.0f, float((c >> 8) & 255) / 255.0f, float(c & 255) / 255.0f};
+            if (locs[k] >= 0) SetShaderValue(paletteShader_, locs[k], v, SHADER_UNIFORM_VEC3);
+        }
+        laneShader_ = true;
+        return;
     }
+    // Colours of its own: turned to Note colors' main one, as Psych
+    // 0.6.3's colour swap; nothing to do while that is Psych's own.
+    const uint32_t to = palette_[dir][0] & 0xFFFFFFu;
+    if (to == kArrowOwn[dir] || !loadExtraShaders() || !swapShader_.id) return;
+    float a[3], b[3];
+    hsvOf(kArrowOwn[dir], a);
+    hsvOf(to, b);
+    const float hsb[3] = {b[0] - a[0], b[1] - a[1], a[2] > 0 ? b[2] / a[2] - 1.0f : 0.0f};
+    BeginShaderMode(swapShader_);
+    if (swapLoc_ >= 0) SetShaderValue(swapShader_, swapLoc_, hsb, SHADER_UNIFORM_VEC3);
+    laneShader_ = true;
 }
 
-void PsychUi::beginTinted() const {
-    if (active_ && template_) BeginShaderMode(tintShader_);
+void PsychUi::beginTinted(int dir) const {
+    if (!active_) return;
+    if (template_) {
+        laneShader_ = true;
+        if (!quantOn_ || !quantShader_.id) {
+            BeginShaderMode(tintShader_);
+            return;
+        }
+        BeginShaderMode(quantShader_);
+        if (!quantSent_) {  // the uniforms stay in the program until they change
+            for (int k = 0; k < 3; ++k)
+                if (quantLoc_[k] >= 0) SetShaderValueV(quantShader_, quantLoc_[k], quantRgb_[k], SHADER_UNIFORM_VEC3, 20);
+            quantSent_ = true;
+        }
+        return;
+    }
+    // Colours of its own: each note's colour (the vertex's) reached from
+    // the direction's own arrow colour by 0.6.3's colour swap.
+    if (dir < 0 || dir > 3 || !loadExtraShaders() || !swapTintShader_.id) return;
+    float own[3];
+    hsvOf(kArrowOwn[dir], own);
+    BeginShaderMode(swapTintShader_);
+    if (swapTintLoc_ >= 0) SetShaderValue(swapTintShader_, swapTintLoc_, own, SHADER_UNIFORM_VEC3);
+    laneShader_ = swapTint_ = true;
 }
 
 void PsychUi::endDir() const {
-    if (active_ && template_) EndShaderMode();
+    if (!laneShader_) return;
+    EndShaderMode();
+    laneShader_ = swapTint_ = false;
+}
+
+bool PsychUi::fixedSkinShaded(bool preset) const {
+    if (!active_ || template_ || !notes_.id) return false;
+    if (preset) return true;
+    for (int d = 0; d < 4; ++d)
+        if ((palette_[d][0] & 0xFFFFFFu) != kArrowOwn[d]) return true;
+    return false;
 }
 
 bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb, int skin) const {

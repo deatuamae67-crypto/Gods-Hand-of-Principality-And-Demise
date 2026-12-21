@@ -208,6 +208,10 @@ void App::applyNotePalette() {
         const Settings psych;
         psychUi().setPalette(psych.noteColors);
     }
+    // Quant-Based's colours (issue #104): the division's main one for any
+    // note, its highlight and outline for a colour-template skin's.
+    notecolor::setQuantColors(settings.quantColors);
+    psychUi().setQuantPalette(settings.quantColors, settings.colorPreset() == notecolor::kQuant);
 }
 
 std::vector<std::string> App::skinRoots() const {

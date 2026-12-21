@@ -402,7 +402,8 @@ public:
             {Row::Action, "Note skin...", "The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, "
              "Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the "
              "Psych interface."},
-            {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant "
+             "colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
              "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
@@ -677,6 +678,7 @@ public:
                         if (r.choices[k] == *r.i) idx = k;
                     idx = (idx + r.choices.size() + size_t(dir)) % r.choices.size();
                     *r.i = r.choices[idx];
+                    if (r.i == &a.settings.notePreset) a.applyNotePalette();  // Quant-Based's own colours on or off
                     changed = true;
                 }
                 break;
@@ -1361,28 +1363,66 @@ private:
 // Psych's Note Colors: each direction's main colour, highlight and outline
 // (the three channels of Psych 0.7's colour-template note skins), changed by
 // hue, saturation and brightness. The notes show the Psych interface's skin
-// when it is on.
+// when it is on. Issue #104 adds JS Engine's quants - the Quant-Based
+// preset's colours, three for each beat division (TAB switches the set) -
+// a palette to pick from, copy and paste, a hex code typed in, resets of a
+// colour, a note or all, and presets of the player's own (top right).
 class NoteColorsState : public State {
 public:
-    // Touchscreens (issue #55): RESET for the note picked (R) or for all four
-    // (T), and BACK. A tap on a note picks it, a finger on a bar sets it (the
-    // arrows would cover the colours on the left).
+    // Touchscreens (issue #55): every action has a button on the screen; a
+    // tap on a note picks it, a finger on a bar or the palette sets a colour.
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
-        t.keys = {{"RESET", KEY_R}, {"RESET ALL", KEY_T}, {"BACK", KEY_ESCAPE}};
+        t.keys = {{"BACK", KEY_ESCAPE}};
         return t;
     }
+    // Typing a hex code or a preset's name: the keys are the text's.
+    bool keyReserved(int) const override { return typing_ != Typing::None; }
     void enter() override {
         const Settings& s = app().settings;
-        for (int d = 0; d < 4; ++d)
-            for (int k = 0; k < 3; ++k) hsv_[d][k] = toHsv(s.noteColors[d][k]);
+        quants_ = s.colorPreset() == notecolor::kQuant;  // the set songs show now
+        loadHsv();
         psychUi().setPalette(s.noteColors);  // the colours being set, even with Enable note colors off
+        strip_ = float(firstShown());
     }
-    void update(double) override {
+    void update(double dt) override {
         App& a = app();
         Input& in = a.input;
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        strip_ = approach(strip_, float(firstShown()), 12.0f, float(dt));
+        if (asking_) {  // phones and tablets: the system's text box
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                asking_ = false;
+                platform::resetText();
+                const Typing what = typing_;
+                typing_ = Typing::None;
+                if (st == platform::TextAsk::Done) finishTyping(what, text);
+            }
+            return;
+        }
+        if (typing_ != Typing::None) {
+            for (const char32_t c : in.typed()) {
+                if (typing_ == Typing::Hex) {
+                    if (c < 128 && std::isxdigit(int(c)) && buf_.size() < 6) buf_ += char(std::toupper(int(c)));
+                } else if (c >= 32 && c != 127 && c != '|') {
+                    buf_ += edui::utf8(c);
+                    while (buf_.size() > 40) edui::popUtf8(buf_);
+                }
+            }
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(buf_);
+            if (in.pressed(KEY_ESCAPE)) {
+                typing_ = Typing::None;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                const Typing what = typing_;
+                typing_ = Typing::None;
+                finishTyping(what, buf_);
+            }
+            return;
+        }
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             a.saveSettings();
             a.applyNotePalette();
@@ -1390,116 +1430,235 @@ public:
             a.change(makeOptions());
             return;
         }
-        if (in.pressed(KEY_Q) || in.pressed(KEY_PAGE_UP)) { dir_ = (dir_ + 3) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.pressed(KEY_E) || in.pressed(KEY_PAGE_DOWN)) { dir_ = (dir_ + 1) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.up()) { row_ = (row_ + 8) % 9; sfxPlay(Sfx::Scroll); }
-        if (in.down()) { row_ = (row_ + 1) % 9; sfxPlay(Sfx::Scroll); }
-        const int step = in.left() ? -1 : in.right() ? 1 : 0;
+        if (in.pressed(KEY_TAB)) switchSet();
+        if (in.pressed(KEY_Q) || in.pressed(KEY_PAGE_UP)) pick(sel() - 1);
+        if (in.pressed(KEY_E) || in.pressed(KEY_PAGE_DOWN)) pick(sel() + 1);
+        // The arrows alone (W/A/S/D and the other letters are shortcuts here).
+        if (in.arrowUp()) { row_ = (row_ + 8) % 9; sfxPlay(Sfx::Scroll); }
+        if (in.arrowDown()) { row_ = (row_ + 1) % 9; sfxPlay(Sfx::Scroll); }
+        const int step = in.arrowLeft() ? -1 : in.arrowRight() ? 1 : 0;
         if (step) {
-            float& v = hsv_[dir_][row_ / 3][row_ % 3];
+            float& v = hsvAt(sel(), row_ / 3)[size_t(row_ % 3)];
             v = row_ % 3 == 0 ? std::fmod(v + step * (shift ? 30.0f : 3.0f) + 360.0f, 360.0f)
                               : clampv(v + step * (shift ? 0.1f : 0.02f), 0.0f, 1.0f);
             apply();
         }
-        if (in.pressed(KEY_R) || in.pressed(KEY_T)) {  // this direction (T: all four) back to Psych's colours
-            const Settings d;
-            const int picked = dir_;
-            for (int dir = 0; dir < 4; ++dir) {
-                if (dir != picked && !in.pressed(KEY_T)) continue;
-                dir_ = dir;
-                for (int k = 0; k < 3; ++k) hsv_[dir][k] = toHsv(d.noteColors[dir][k]);
-                apply();
-            }
-            dir_ = picked;
-            sfxPlay(Sfx::Confirm);
-        }
-        // The mouse: a click on a note picks it; dragging a bar sets it.
-        const Vector2 m = gfx::toCanvas(GetMousePosition());
-        if (in.mousePressed(MOUSE_BUTTON_LEFT))
-            for (int d = 0; d < 4; ++d)
-                if (CheckCollisionPointRec(m, noteBox(d))) dir_ = d;
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
-            for (int r = 0; r < 9; ++r) {
-                const Rectangle b = bar(r);
-                if (!CheckCollisionPointRec(m, {b.x - 4, b.y - 6, b.width + 8, b.height + 12})) continue;
-                row_ = r;
-                const float f = saturate((m.x - b.x) / b.width);
-                hsv_[dir_][r / 3][r % 3] = r % 3 == 0 ? f * 359.9f : f;
-                apply();
-            }
+        if (in.pressed(KEY_C)) copy(shift);
+        if (in.pressed(KEY_V)) paste();
+        if (in.pressed(KEY_H)) startHex();
+        if (in.pressed(KEY_R)) reset(shift ? Reset::Note : Reset::Colour);
+        if (in.pressed(KEY_T)) reset(Reset::All);
+        if (in.pressed(KEY_S)) startSave();
+        if (in.pressed(KEY_L)) loadPreset();
+        if (in.pressed(KEY_DELETE)) deletePreset();
+        if (in.pressed(KEY_LEFT_BRACKET)) pickPreset(presetSel_ - 1);
+        if (in.pressed(KEY_RIGHT_BRACKET)) pickPreset(presetSel_ + 1);
+        mouse(in);
     }
     void draw() override {
         App& a = app();
+        const Settings& s = a.settings;
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
         const bool forge = pf::on();
         const pf::Palette fp = pf::palette();
         const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
-        // A label in the screen's letters: PulseForge's 8 x 8 ones, or God's Hand's.
-        auto label = [&](std::string_view t, float x, float y, float size, Color c, Align al, float spacing) {
-            if (forge) pf::sized(t, x, y, size, c, al);
-            else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
-        };
-        const char* keys = "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back";
+        const char* keys =
+            "TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back";
         if (forge) {
             pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
         } else {
             drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
             DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
-            gfx::text(FontId::Title, "NOTE COLORS", 60, 22, 48, kGold, Align::Left, 2.0f);
+            gfx::text(FontId::Title, "NOTE COLORS", 60, 18, 44, kGold, Align::Left, 2.0f);
         }
-        static const char* dirs[4] = {"LEFT", "DOWN", "UP", "RIGHT"};
-        for (int d = 0; d < 4; ++d) {
-            const Rectangle b = noteBox(d);
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+
+        // The two sets, and what songs show of them now.
+        static const char* tabs[2] = {"ARROWS", "QUANTS"};
+        for (int t = 0; t < 2; ++t) button(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), (t == 1) == quants_);
+        const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
+                           : quants_ && s.colorPreset() != notecolor::kQuant ? "Songs show these with Note color preset: Quant-Based."
+                           : !quants_ && s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
+                                                                                : "";
+        if (*note) {
+            i18n::Untranslated already;
+            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr(note)), 16, 480);
+            for (size_t k = 0; k < lines.size() && k < 2; ++k)
+                label(lines[k], 400, tabBox(0).y + (lines.size() > 1 ? 0.0f : 8.0f) + 18.0f * float(k), 16, fade(ivory, 0.8f), Align::Left, 1.0f);
+        }
+
+        // The notes: the four directions, or the twenty divisions (seven at a time).
+        const Vector2 o = gfx::canvasOrigin();
+        const float cs = gfx::canvasScale();
+        const Rectangle strip = stripArea();
+        BeginScissorMode(int(o.x + strip.x * cs), int(o.y + strip.y * cs), int(strip.width * cs), int(strip.height * cs));
+        for (int i = 0; i < count(); ++i) {
+            const Rectangle b = noteBox(i);
+            if (b.x + b.width < strip.x || b.x > strip.x + strip.width) continue;
             const Vector2 c{b.x + b.width * 0.5f, b.y + b.height * 0.5f};
-            if (d == dir_ && forge) DrawRectangleLinesEx(b, 2, gold);
-            else if (d == dir_) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
-            ui.beginDir(d);
-            const bool drawn = ui.note(d, c, 120, 1, 0);
-            ui.endDir();
-            if (!drawn) {  // no Psych skin: the three colours as rings
-                DrawCircleV(c, 52, rgb(a.settings.noteColors[d][2]));
-                DrawCircleV(c, 44, rgb(a.settings.noteColors[d][0]));
-                DrawCircleV({c.x - 14, c.y - 14}, 10, rgb(a.settings.noteColors[d][1]));
+            const bool on = i == sel();
+            if (on && forge) DrawRectangleLinesEx(b, 2, gold);
+            else if (on) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
+            const uint32_t* col = colorsOf(i);
+            const int dir = i % 4;
+            const float size = b.width * 0.8f;
+            bool drawn = false;
+            if (!quants_) {
+                ui.beginDir(dir);
+                drawn = ui.note(dir, c, size, 1, 0);
+                ui.endDir();
+            } else if (ui.colourTemplate()) {
+                ui.beginColours(col);
+                drawn = ui.note(dir, c, size, 1, 0);
+                ui.endColours();
+            } else if (ui.active()) {  // colours of its own: swapped to the main one
+                ui.beginTinted(dir);
+                drawn = ui.note(dir, c, size, 1, 0, col[0]);
+                ui.endDir();
             }
-            label(dirs[d], c.x, b.y + b.height + 6, 20, d == dir_ ? gold : ivory, Align::Center, 1.5f);
+            if (!drawn) {  // no Psych skin: the three colours as rings
+                DrawCircleV(c, size * 0.43f, rgb(col[2]));
+                DrawCircleV(c, size * 0.37f, rgb(col[0]));
+                DrawCircleV({c.x - size * 0.12f, c.y - size * 0.12f}, size * 0.08f, rgb(col[1]));
+            }
+            static const char* dirs[4] = {"LEFT", "DOWN", "UP", "RIGHT"};
+            i18n::Untranslated names;  // 4th, 8th... as JS Engine writes them
+            const std::string name = quants_ ? notecolor::quantName(i) : std::string(i18n::tr(dirs[i]));
+            label(name, c.x, b.y + b.height + 4, 18, on ? gold : ivory, Align::Center, 1.0f);
         }
+        EndScissorMode();
+        if (quants_) {  // more on either side
+            if (strip_ > 0.05f) label("<", strip.x - 18, strip.y + 40, 30, gold, Align::Center, 1.0f);
+            if (strip_ < float(count() - kShown) - 0.05f) label(">", strip.x + strip.width + 18, strip.y + 40, 30, gold, Align::Center, 1.0f);
+        }
+
+        // The selected note's colours and their bars.
         static const char* channels[3] = {"Main", "Highlight", "Outline"};
         static const char* parts[3] = {"Hue", "Saturation", "Brightness"};
         for (int r = 0; r < 9; ++r) {
             const Rectangle b = bar(r);
             const int ch = r / 3, part = r % 3;
             if (part == 0) {
-                const uint32_t c = a.settings.noteColors[dir_][ch];
-                label(channels[ch], 120, b.y - 4, 24, ivory, Align::Left, 1.5f);
-                DrawRectangleRounded({120, b.y + 26, 120, 40}, 0.3f, 6, rgb(c));
-                label(TextFormat("#%06X", unsigned(c)), 180, b.y + 72, 16, ivory, Align::Center, 1.0f);
+                const uint32_t c = colorsOf(sel())[ch];
+                label(channels[ch], 60, b.y - 4, 24, row_ / 3 == ch ? gold : ivory, Align::Left, 1.5f);
+                const Rectangle sw = swatchBox(ch);
+                DrawRectangleRounded(sw, 0.3f, 6, rgb(c));
+                if (row_ / 3 == ch) DrawRectangleRoundedLinesEx(sw, 0.3f, 6, 2, gold);
+                i18n::Untranslated hex;
+                label(TextFormat("#%06X", unsigned(c)), sw.x + sw.width * 0.5f, sw.y + sw.height + 6, 16, ivory, Align::Center, 1.0f);
             }
             // The bar shows what each value would give.
-            const Vector3 h = {hsv_[dir_][ch][0], hsv_[dir_][ch][1], hsv_[dir_][ch][2]};
+            const std::array<float, 3>& h = hsvAt(sel(), ch);
             for (int i = 0; i < 48; ++i) {
                 const float f = (i + 0.5f) / 48.0f;
-                Vector3 q = h;
+                Vector3 q{h[0], h[1], h[2]};
                 if (part == 0) q.x = f * 360.0f;
                 else if (part == 1) q.y = f;
                 else q.z = f;
                 DrawRectangleRec({b.x + b.width * i / 48.0f, b.y, b.width / 48.0f + 1, b.height}, ColorFromHSV(q.x, q.y, q.z));
             }
-            const float v = part == 0 ? h.x / 360.0f : part == 1 ? h.y : h.z;
+            const float v = part == 0 ? h[0] / 360.0f : h[size_t(part)];
             DrawRectangleLinesEx(b, r == row_ ? 2.5f : 1.0f, r == row_ ? gold : fade(ivory, 0.5f));
             DrawRectangleRec({b.x + b.width * v - 3, b.y - 5, 6, b.height + 10}, WHITE);
             label(parts[part], b.x - 14, b.y - 1, 18, r == row_ ? gold : fade(ivory, 0.8f), Align::Right, 1.0f);
         }
+
+        // Presets, top right: the saved ones of this set.
+        const Rectangle pl = presetPanel();
+        if (forge) pf::panel(pl);
+        else DrawRectangleRounded(pl, 0.06f, 8, Color{0, 0, 0, 140});
+        label("PRESETS", pl.x + 12, pl.y + 6, 20, gold, Align::Left, 1.5f);
+        const std::vector<int> rows = presetRows();
+        if (rows.empty()) {
+            i18n::Untranslated already;
+            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr("No presets yet: S saves these colours as one.")), 18, pl.width - 24);
+            for (size_t k = 0; k < lines.size() && k < 4; ++k) label(lines[k], pl.x + 12, pl.y + 40 + 22.0f * float(k), 18, fade(ivory, 0.7f), Align::Left, 1.0f);
+        }
+        const int top = presetTop(int(rows.size()));
+        for (int k = 0; k < kPresetRows && top + k < int(rows.size()); ++k) {
+            const Rectangle rb = presetRow(k);
+            const bool on = top + k == presetSel_;
+            if (on) DrawRectangleRec(rb, forge ? fp.selected : Color{100, 71, 220, 150});
+            i18n::Untranslated name;
+            label(fitWidth(a.settings.colorPresets[size_t(rows[size_t(top + k)])].name, rb.width - 16), rb.x + 8, rb.y + 2, 18,
+                  on ? gold : ivory, Align::Left, 1.0f);
+        }
+        static const char* presetButtons[3] = {"SAVE", "LOAD", "DELETE"};
+        for (int k = 0; k < 3; ++k) button(presetButton(k), presetButtons[k], CheckCollisionPointRec(m, presetButton(k)), false);
+
+        // The palette (JS Engine's), and the buttons.
+        for (int r = 0; r < notecolor::kPaletteRows; ++r)
+            for (int c = 0; c < notecolor::kPaletteColumns; ++c) DrawRectangleRec(paletteBox(r, c), rgb(notecolor::kPalette[r][c]));
+        const Rectangle pa = paletteArea();
+        DrawRectangleLinesEx({pa.x - 2, pa.y - 2, pa.width + 4, pa.height + 4}, 1.5f, fade(ivory, 0.6f));
+        for (int r = 0; r < notecolor::kPaletteRows; ++r)
+            for (int c = 0; c < notecolor::kPaletteColumns; ++c)
+                if (CheckCollisionPointRec(m, paletteBox(r, c))) DrawRectangleLinesEx(paletteBox(r, c), 2, WHITE);
+        for (int k = 0; k < kButtons; ++k) button(actionButton(k), kButtonNames[k], CheckCollisionPointRec(m, actionButton(k)), false);
+
+        // What the last action did.
+        if (!status_.empty() && a.now - statusAt_ < 4.0) {
+            const float al = saturate(float(4.0 - (a.now - statusAt_)));
+            i18n::Untranslated already;  // in the player's language already, with names they typed
+            const std::vector<std::string> lines = wrapPlain(status_, 18, 340);
+            for (size_t k = 0; k < lines.size() && k < 3; ++k) label(lines[k], 900, statusY() + 22.0f * float(k), 18, fade(statusOk_ ? ivory : Color{255, 154, 154, 255}, al), Align::Left, 1.0f);
+        }
+
+        // Typing a hex code or a name.
+        if (typing_ != Typing::None) {
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.55f));
+            const Rectangle box{gfx::W * 0.5f - 300, gfx::H * 0.5f - 70, 600, 140};
+            if (forge) pf::panel(box);
+            else {
+                DrawRectangleRounded(box, 0.1f, 8, Color{12, 16, 40, 240});
+                DrawRectangleRoundedLinesEx(box, 0.1f, 8, 2, kGold);
+            }
+            label(typing_ == Typing::Hex ? "Hex colour (RRGGBB):" : "Preset name:", box.x + 24, box.y + 18, 22, gold, Align::Left, 1.0f);
+            {
+                i18n::Untranslated typed;
+                label(buf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " "), box.x + 24, box.y + 56, 28, ivory, Align::Left, 1.0f);
+            }
+            label("ENTER keep   ESC cancel", box.x + box.width - 24, box.y + box.height - 30, 18, fade(ivory, 0.7f), Align::Right, 1.0f);
+        }
+
         if (!a.touchMode && !forge) {
-            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
+            DrawRectangleRec({0, gfx::H - 34, gfx::W, 34}, Color{0, 0, 0, 150});
+            // Smaller when a language makes it wider than the screen.
+            const std::string shown(i18n::trText(keys));
+            i18n::Untranslated already;
+            const float w = gfx::measure(FontId::Ui, shown, 18).x, size = w > gfx::W - 40 ? std::max(12.0f, 18 * (gfx::W - 40) / w) : 18;
+            gfx::text(FontId::Ui, shown, gfx::W / 2, gfx::H - 17 - size * 0.67f, size, Color{220, 214, 235, 255}, Align::Center);
         }
         gfx::endCanvas();
     }
 
 private:
-    std::array<float, 3> hsv_[4][3] = {};
-    int dir_ = 0, row_ = 0;
+    enum class Typing { None, Hex, Name };
+    enum class Reset { Colour, Note, All };
+    static constexpr int kShown = 7;       // quants in view at once
+    static constexpr int kPresetRows = 6;  // presets in view at once
+    static constexpr int kButtons = 6;
+    static constexpr const char* kButtonNames[kButtons] = {"COPY", "PASTE", "RESET COLOR", "RESET NOTE", "RESET ALL", "TYPE HEX"};
+
+    bool quants_ = false;  // the quants' colours (else the arrows')
+    int sel_[2] = {0, 0};  // the note picked in each set
+    int row_ = 0;          // the bar: channel x 3 + hue/saturation/brightness
+    // Each note's channels as hue (degrees), saturation and brightness: a
+    // grey keeps the hue it had while its saturation is 0.
+    std::vector<std::array<float, 3>> hsv_;
+    float strip_ = 0;  // the first quant in view (eased)
+    int presetSel_ = 0;
+    int deleteArmed_ = -1;  // DEL once: the preset a second DEL deletes
+    double deleteAt_ = -10;
+    Typing typing_ = Typing::None;
+    bool asking_ = false;
+    std::string buf_;
+    std::string status_;
+    bool statusOk_ = true;
+    double statusAt_ = -10;
+    // The game's own clipboard: phones have no system one the game can reach.
+    static inline std::string clip_;
 
     static Color rgb(uint32_t c) { return Color{(unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c, 255}; }
     static std::array<float, 3> toHsv(uint32_t c) {
@@ -1507,16 +1666,327 @@ private:
         return {v.x, v.y, v.z};
     }
     static float below() { return pf::on() ? 28.0f : 0.0f; }  // under PulseForge's header band
-    Rectangle noteBox(int d) const { return {300.0f + d * 180.0f, 90 + below(), 150, 150}; }
-    Rectangle bar(int r) const { return {470, 300.0f + below() + (r / 3) * 120.0f + (r % 3) * 34.0f, 640, 22}; }
-    void apply() {
+    int count() const { return quants_ ? notecolor::kQuantCount : 4; }
+    int sel() const { return sel_[quants_ ? 1 : 0]; }
+    uint32_t* colorsOf(int i) const {
         Settings& s = app().settings;
-        for (int k = 0; k < 3; ++k) {
-            const float* q = hsv_[dir_][k].data();
-            const Color c = ColorFromHSV(q[0], q[1], q[2]);
-            s.noteColors[dir_][k] = uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b;
+        return quants_ ? s.quantColors[i] : s.noteColors[i];
+    }
+    const uint32_t* defaultsOf(int i) const {
+        static const Settings psych;
+        return quants_ ? notecolor::kDefaultQuantColors[i] : psych.noteColors[i];
+    }
+    std::array<float, 3>& hsvAt(int i, int ch) { return hsv_[size_t(i * 3 + ch)]; }
+    const std::array<float, 3>& hsvAt(int i, int ch) const { return hsv_[size_t(i * 3 + ch)]; }
+    void loadHsv() {
+        hsv_.assign(size_t(count() * 3), {0, 0, 0});
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) hsvAt(i, k) = toHsv(colorsOf(i)[k]);
+    }
+
+    // Layout (1280 x 720).
+    Rectangle tabBox(int t) const { return {60.0f + 160.0f * float(t), 78 + below(), 150, 34}; }
+    Rectangle stripArea() const { return {60, 120 + below(), 800, 156}; }
+    Rectangle noteBox(int i) const {
+        const Rectangle s = stripArea();
+        if (!quants_) return {s.x + 95.0f + 160.0f * float(i), s.y + 6, 130, 130};
+        return {s.x + 8.0f + 114.0f * (float(i) - strip_), s.y + 14, 100, 100};
+    }
+    int firstShown() const { return quants_ ? std::clamp(sel() - 3, 0, count() - kShown) : 0; }
+    Rectangle bar(int r) const { return {380, 300.0f + below() + float(r / 3) * 120.0f + float(r % 3) * 34.0f, 480, 22}; }
+    Rectangle swatchBox(int ch) const { return {60, 326.0f + below() + float(ch) * 120.0f, 120, 40}; }
+    Rectangle presetPanel() const { return {900, 78 + below(), 340, 232}; }
+    Rectangle presetRow(int k) const { return {908, 112 + below() + 24.0f * float(k), 324, 24}; }
+    Rectangle presetButton(int k) const { return {908.0f + 110.0f * float(k), 268 + below(), 104, 32}; }
+    Rectangle paletteArea() const { return {902, 324 + below(), 336, 84}; }
+    Rectangle paletteBox(int r, int c) const { return {902.0f + 21.0f * float(c), 324 + below() + 21.0f * float(r), 21, 21}; }
+    Rectangle actionButton(int k) const { return {900.0f + 172.0f * float(k % 2), 422 + below() + 42.0f * float(k / 2), 166, 34}; }
+    float statusY() const { return 546 + below(); }
+    int presetTop(int n) const { return std::clamp(presetSel_ - kPresetRows / 2, 0, std::max(0, n - kPresetRows)); }
+
+    void label(std::string_view t, float x, float y, float size, Color c, Align al, float spacing) const {
+        if (pf::on()) pf::sized(t, x, y, size, c, al);
+        else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
+    }
+    // How wide a text is as label() draws it (PulseForge's letters or the game's).
+    static float textWidth(const std::string& t, float size) {
+        return pf::on() ? pf::width(t, size / 13.0f) : gfx::measure(FontId::Ui, t, size).x;
+    }
+    // Words on lines within `width`, as they are (not translated again).
+    static std::vector<std::string> wrapPlain(const std::string& text, float size, float width) {
+        std::vector<std::string> lines;
+        std::string cur;
+        size_t i = 0;
+        while (i < text.size()) {
+            size_t j = text.find(' ', i);
+            if (j == std::string::npos) j = text.size();
+            const std::string word = text.substr(i, j - i);
+            const std::string tryLine = cur.empty() ? word : cur + " " + word;
+            if (!cur.empty() && textWidth(tryLine, size) > width) {
+                lines.push_back(cur);
+                cur = word;
+            } else {
+                cur = tryLine;
+            }
+            i = j + 1;
         }
-        psychUi().setPalette(s.noteColors);
+        if (!cur.empty()) lines.push_back(cur);
+        return lines;
+    }
+    static std::string fitWidth(const std::string& t, float w) {
+        if (textWidth(t, 18) <= w) return t;
+        std::string s = t;
+        while (!s.empty() && textWidth(s + "...", 18) > w) edui::popUtf8(s);
+        return s + "...";
+    }
+    void button(Rectangle b, const char* text, bool hot, bool on) const {
+        const bool forge = pf::on();
+        // Smaller when a language makes the word wider than the button.
+        const std::string shown(i18n::tr(text));
+        i18n::Untranslated already;
+        const float most = forge ? 16.0f : 20.0f, w = textWidth(shown, most);
+        const float size = w > b.width - 10 ? std::max(9.0f, most * (b.width - 10) / w) : most;
+        if (forge) {
+            const pf::Palette fp = pf::palette();
+            DrawRectangleRec(b, on ? fp.selected : hot ? fade(fp.selected, 0.6f) : fp.header);
+            DrawRectangleLinesEx(b, 1, fp.accent);
+            pf::sized(shown, b.x + b.width * 0.5f, b.y + (b.height - size) * 0.5f, size, on ? fp.title : fp.text, Align::Center);
+            return;
+        }
+        DrawRectangleRounded(b, 0.3f, 6, on ? Color{100, 71, 220, 220} : hot ? Color{70, 50, 150, 200} : Color{0, 0, 0, 150});
+        DrawRectangleRoundedLinesEx(b, 0.3f, 6, 1.5f, fade(kGold, on || hot ? 0.9f : 0.5f));
+        gfx::text(FontId::Ui, shown, b.x + b.width * 0.5f, b.y + (b.height - size) * 0.5f, size, on ? kGold : kIvory, Align::Center, 1.0f);
+    }
+    void say(std::string text, bool ok) {
+        status_ = std::move(text);
+        statusOk_ = ok;
+        statusAt_ = app().now;
+        sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);
+    }
+
+    // The selected note's colours from its bars, into the settings.
+    void apply() {
+        uint32_t* c = colorsOf(sel());
+        for (int k = 0; k < 3; ++k) {
+            const std::array<float, 3>& q = hsvAt(sel(), k);
+            const Color v = ColorFromHSV(q[0], q[1], q[2]);
+            c[k] = uint32_t(v.r) << 16 | uint32_t(v.g) << 8 | v.b;
+        }
+        if (!quants_) psychUi().setPalette(app().settings.noteColors);
+    }
+    void setColour(int i, int ch, uint32_t rgbValue) {
+        colorsOf(i)[ch] = rgbValue & 0xFFFFFFu;
+        hsvAt(i, ch) = toHsv(rgbValue);
+        if (!quants_) psychUi().setPalette(app().settings.noteColors);
+    }
+    void switchSet() {
+        quants_ = !quants_;
+        loadHsv();
+        strip_ = float(firstShown());
+        presetSel_ = 0;
+        deleteArmed_ = -1;
+        sfxPlay(Sfx::Scroll);
+    }
+    void pick(int i) {
+        const int n = count();
+        sel_[quants_ ? 1 : 0] = ((i % n) + n) % n;
+        sfxPlay(Sfx::Scroll);
+    }
+
+    void copy(bool whole) {
+        const uint32_t* c = colorsOf(sel());
+        clip_ = whole ? notecolor::hexText(c, 3) : notecolor::hexText(c + row_ / 3, 1);
+        if (!platform::kMobile) SetClipboardText(clip_.c_str());
+        say(whole ? TextFormat(i18n::trf("Copied the note's colours: %s"), clip_.c_str()) : TextFormat(i18n::trf("Copied #%s"), clip_.c_str()), true);
+    }
+    // Three colours or more: the whole note; one or two: the colour picked.
+    void paste() {
+        std::vector<uint32_t> c;
+        const char* sys = platform::kMobile ? nullptr : GetClipboardText();
+        if (!(sys && notecolor::parseHexColors(sys, c)) && !notecolor::parseHexColors(clip_, c)) {
+            say(std::string(i18n::tr("The clipboard has no colour.")), false);
+            return;
+        }
+        if (c.size() >= 3) {
+            for (int k = 0; k < 3; ++k) setColour(sel(), k, c[size_t(k)]);
+            say(std::string(i18n::tr("Pasted the note's colours.")), true);
+        } else {
+            setColour(sel(), row_ / 3, c[0]);
+            say(TextFormat(i18n::trf("Pasted #%06X"), unsigned(c[0])), true);
+        }
+    }
+    void reset(Reset what) {
+        for (int i = 0; i < count(); ++i) {
+            if (what != Reset::All && i != sel()) continue;
+            for (int k = 0; k < 3; ++k)
+                if (what != Reset::Colour || k == row_ / 3) setColour(i, k, defaultsOf(i)[k]);
+        }
+        say(std::string(i18n::tr(what == Reset::Colour ? "The colour is back to its default."
+                                 : what == Reset::Note ? "The note's colours are back to their defaults."
+                                                       : "Every note's colours are back to their defaults.")),
+            true);
+    }
+
+    void startTyping(Typing what, const std::string& initial, const char* title) {
+        typing_ = what;
+        buf_ = initial;
+        if (platform::kMobile && platform::askText(std::string(i18n::tr(title)), initial)) asking_ = true;
+        sfxPlay(Sfx::Scroll);
+    }
+    void startHex() {
+        char b[8];
+        std::snprintf(b, sizeof b, "%06X", unsigned(colorsOf(sel())[row_ / 3] & 0xFFFFFFu));
+        startTyping(Typing::Hex, b, "Hex colour (RRGGBB):");
+    }
+    void startSave() { startTyping(Typing::Name, TextFormat(i18n::trf("Preset %d"), int(presetRows().size()) + 1), "Preset name:"); }
+    void finishTyping(Typing what, const std::string& text) {
+        if (what == Typing::Hex) {
+            std::vector<uint32_t> c;
+            if (!notecolor::parseHexColors(text, c)) {
+                i18n::Untranslated typed;
+                say(TextFormat(i18n::trf("Not a colour: %s"), text.c_str()), false);
+                return;
+            }
+            setColour(sel(), row_ / 3, c[0]);
+            say(TextFormat(i18n::trf("Set #%06X"), unsigned(c[0])), true);
+            return;
+        }
+        savePreset(notecolor::cleanPresetName(text));
+    }
+
+    // The saved presets of the set in view: indices into Settings::colorPresets.
+    std::vector<int> presetRows() const {
+        std::vector<int> r;
+        const std::vector<notecolor::SavedPreset>& all = app().settings.colorPresets;
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].quants == quants_) r.push_back(int(i));
+        return r;
+    }
+    void pickPreset(int k) {
+        const int n = int(presetRows().size());
+        if (n == 0) return;
+        presetSel_ = std::clamp(k, 0, n - 1);
+        deleteArmed_ = -1;
+        sfxPlay(Sfx::Scroll);
+    }
+    void savePreset(const std::string& name) {
+        App& a = app();
+        notecolor::SavedPreset p;
+        p.name = name;
+        p.quants = quants_;
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) p.colors.push_back(colorsOf(i)[k]);
+        std::vector<notecolor::SavedPreset>& all = a.settings.colorPresets;
+        auto same = std::find_if(all.begin(), all.end(), [&](const notecolor::SavedPreset& q) { return q.quants == quants_ && q.name == name; });
+        if (same != all.end()) {
+            *same = p;  // the same name: saved over
+        } else if (all.size() >= Settings::kMostColorPresets) {
+            say(std::string(i18n::tr("1,000 presets is the most: DELETE one first.")), false);
+            return;
+        } else {
+            all.push_back(p);
+        }
+        a.saveSettings();
+        const std::vector<int> rows = presetRows();
+        for (size_t k = 0; k < rows.size(); ++k)
+            if (all[size_t(rows[k])].name == name) presetSel_ = int(k);
+        i18n::Untranslated typed;
+        say(TextFormat(i18n::trf("Saved the preset \"%s\"."), name.c_str()), true);
+    }
+    void loadPreset() {
+        const std::vector<int> rows = presetRows();
+        if (rows.empty() || presetSel_ >= int(rows.size())) {
+            say(std::string(i18n::tr("No preset to load: S saves these colours as one.")), false);
+            return;
+        }
+        const notecolor::SavedPreset& p = app().settings.colorPresets[size_t(rows[size_t(presetSel_)])];
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) setColour(i, k, p.colors[size_t(i * 3 + k)]);
+        i18n::Untranslated named;
+        say(TextFormat(i18n::trf("Loaded the preset \"%s\"."), p.name.c_str()), true);
+    }
+    void deletePreset() {
+        App& a = app();
+        const std::vector<int> rows = presetRows();
+        if (rows.empty() || presetSel_ >= int(rows.size())) return;
+        const int at = rows[size_t(presetSel_)];
+        const std::string name = a.settings.colorPresets[size_t(at)].name;
+        i18n::Untranslated named;
+        if (deleteArmed_ != at || a.now - deleteAt_ > 3.0) {  // twice, to be sure
+            deleteArmed_ = at;
+            deleteAt_ = a.now;
+            status_ = TextFormat(i18n::trf("DELETE again to delete \"%s\"."), name.c_str());
+            statusOk_ = true;
+            statusAt_ = a.now;
+            sfxPlay(Sfx::Scroll);
+            return;
+        }
+        a.settings.colorPresets.erase(a.settings.colorPresets.begin() + at);
+        a.saveSettings();
+        deleteArmed_ = -1;
+        presetSel_ = std::max(0, std::min(presetSel_, int(presetRows().size()) - 1));
+        say(TextFormat(i18n::trf("Deleted the preset \"%s\"."), name.c_str()), true);
+    }
+
+    // The mouse (and a finger): a click on a set, a note, a colour, the
+    // palette, a preset or a button; dragging a bar sets it; the wheel moves
+    // through the notes, or the presets when over them.
+    void mouse(Input& in) {
+        App& a = app();
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        const float wheel = in.wheel();
+        if (wheel != 0) {
+            if (CheckCollisionPointRec(m, presetPanel())) pickPreset(presetSel_ + (wheel > 0 ? -1 : 1));
+            else if (CheckCollisionPointRec(m, stripArea())) pick(sel() + (wheel > 0 ? -1 : 1));
+        }
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            auto hit = [&](Rectangle r) { return CheckCollisionPointRec(m, r); };
+            for (int t = 0; t < 2; ++t)
+                if (hit(tabBox(t)) && (t == 1) != quants_) switchSet();
+            if (hit(stripArea()))
+                for (int i = 0; i < count(); ++i)
+                    if (hit(noteBox(i)) && i != sel()) pick(i);
+            for (int ch = 0; ch < 3; ++ch) {
+                const Rectangle sw = swatchBox(ch);
+                if (hit(sw)) row_ = ch * 3;
+                if (hit({sw.x, sw.y + sw.height, sw.width, 26})) {  // its hex code: typed in
+                    row_ = ch * 3;
+                    startHex();
+                }
+            }
+            for (int r = 0; r < notecolor::kPaletteRows; ++r)
+                for (int c = 0; c < notecolor::kPaletteColumns; ++c)
+                    if (hit(paletteBox(r, c))) {
+                        setColour(sel(), row_ / 3, notecolor::kPalette[r][c]);
+                        sfxPlay(Sfx::Scroll);
+                    }
+            const int n = int(presetRows().size()), top = presetTop(n);
+            for (int k = 0; k < kPresetRows && top + k < n; ++k)
+                if (hit(presetRow(k))) pickPreset(top + k);
+            if (hit(presetButton(0))) startSave();
+            if (hit(presetButton(1))) loadPreset();
+            if (hit(presetButton(2))) deletePreset();
+            for (int k = 0; k < kButtons; ++k) {
+                if (!hit(actionButton(k))) continue;
+                switch (k) {
+                    case 0: copy(false); break;
+                    case 1: paste(); break;
+                    case 2: reset(Reset::Colour); break;
+                    case 3: reset(Reset::Note); break;
+                    case 4: reset(Reset::All); break;
+                    default: startHex(); break;
+                }
+            }
+        }
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && typing_ == Typing::None)
+            for (int r = 0; r < 9; ++r) {
+                const Rectangle b = bar(r);
+                if (!CheckCollisionPointRec(m, {b.x - 4, b.y - 6, b.width + 8, b.height + 12})) continue;
+                row_ = r;
+                const float f = saturate((m.x - b.x) / b.width);
+                hsvAt(sel(), r / 3)[size_t(r % 3)] = r % 3 == 0 ? f * 359.9f : f;
+                apply();
+            }
     }
 };
 

@@ -48,6 +48,13 @@ public:
     // Where else a note skin may be: every installed mod's folders.
     void setSkinRoots(std::vector<std::string> roots) { skinRoots_ = std::move(roots); }
     void setPalette(const uint32_t colors[4][3]);
+    // Note color presets' Quant-Based (issue #104): each beat division's
+    // colours (main, highlight, outline; notecolor::kQuantCount of them) and
+    // whether notes drawn between beginTinted and endDir take them: a note
+    // given a division's main colour gets that division's highlight and
+    // outline. Other colours keep a white highlight and an outline a third as
+    // bright; so does every note where the graphics card can't run it.
+    void setQuantPalette(const uint32_t colors[][3], bool on);
     // The note colours in use: direction dir's main colour (k 0), highlight (1) and outline (2), 0xRRGGBB.
     uint32_t paletteColor(int dir, int k) const { return palette_[dir & 3][std::clamp(k, 0, 2)]; }
     bool active() const { return active_; }
@@ -64,6 +71,10 @@ public:
     // Each returns false when that piece is missing (draw the game's own).
     // Psych 0.7 / JS Engine note skins are colour templates: the notes of a
     // direction are drawn between beginDir and endDir to get their colours.
+    // A skin with colours of its own (Psych 0.6.3's, JS Engine's Classic):
+    // beginDir turns its arrows' colours to Note colors' main ones, and
+    // beginTinted to each note's preset colour, as 0.6.3's colour swap does
+    // (issue #104); nothing while they are Psych's own.
     void beginDir(int dir) const;
     // Note color presets (issue #50): between beginTinted and endDir the notes,
     // holds and receptors of a colour template take the colour each one is
@@ -72,8 +83,13 @@ public:
     // notes of many colours are still drawn together. Skins with fixed colours
     // keep theirs; `rgb` past 0xFFFFFF (notecolor::kOwn): the direction's own,
     // with beginDir.
-    void beginTinted() const;
+    // dir: the lane's direction (a skin with colours of its own needs it).
+    void beginTinted(int dir = -1) const;
     void endDir() const;
+    // Whether beginDir/beginTinted put a shader on a skin with colours of its
+    // own: a note color preset is on (`preset`), or Note colors are set away
+    // from Psych's own (false for colour templates, which always have one).
+    bool fixedSkinShaded(bool preset) const;
     // skin: one of extraSkin()'s, -1 the note skin in use.
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
@@ -209,8 +225,11 @@ private:
     // The width a picture of width `own` is scaled from: the skin in use's
     // arrow (Psych scales every note picture by the same 0.7).
     float refWidth(int dir, float own, bool receptor) const;
-    mutable Shader colourShader_{}, swapShader_{};
-    mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1;
+    mutable Shader colourShader_{}, swapShader_{}, swapTintShader_{};
+    mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1, swapTintLoc_ = -1;
+    // beginDir/beginTinted began a shader (endDir ends it); swapTint_: the
+    // vertex colour is the colour a fixed-colour skin's note is swapped to.
+    mutable bool laneShader_ = false, swapTint_ = false;
     mutable bool extraShaders_ = false;
     bool loadExtraShaders() const;
 
@@ -228,6 +247,11 @@ private:
     bool template_ = false;  // RGB template skin (recoloured per direction)
     Shader paletteShader_{};
     Shader tintShader_{};  // note color presets: the colour in each vertex
+    Shader quantShader_{};  // and Quant-Based's: each division's three colours
+    int quantLoc_[3] = {-1, -1, -1};
+    float quantRgb_[3][20 * 3] = {};  // main, highlight, outline: 20 colours each, 0..1
+    bool quantOn_ = false;
+    mutable bool quantSent_ = false;  // quantRgb_ is in quantShader_'s uniforms
     int locR_ = -1, locG_ = -1, locB_ = -1;
     std::vector<std::pair<std::string, Frame>> atlas_;  // NOTE_assets frames by name
     // Rating pictures: sick, good, bad, shit and (when the copy or mod has one) perfect (#104).

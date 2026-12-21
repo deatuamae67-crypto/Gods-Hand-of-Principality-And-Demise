@@ -3493,6 +3493,36 @@ void testPulseForgeStyle() {
             SCHECK(o.load(str(base / "old.cfg")) && o.ytWatermarkPlace == kYtPlaceCount - 1 && o.ytWatermarkSize == 96.0f &&
                    std::fabs(o.ytWatermarkAlpha - 0.1f) < 1e-6f);
         }
+        // Note colors (issue #104): JS Engine's quant colours by default, three for each of the
+        // 20 divisions; changed ones and saved presets kept; a file without presets has none.
+        {
+            const Settings d;
+            SCHECK(d.quantColors[0][0] == 0xF9393Fu && d.quantColors[0][1] == 0xFFFFFFu && d.quantColors[0][2] == 0x651038u &&
+                   d.quantColors[19][0] == 0xFF6A00u && d.quantColors[16][0] == 0x000000u && d.colorPresets.empty());
+        }
+        s.quantColors[0][0] = 0x00FF00;
+        s.quantColors[3][2] = 0x123456;
+        notecolor::SavedPreset arrows, quants;
+        arrows.name = "Warm";
+        for (int i = 0; i < 12; ++i) arrows.colors.push_back(0x101010u * uint32_t(i % 15 + 1));
+        quants.name = "Quant | mine";
+        quants.quants = true;
+        for (int i = 0; i < notecolor::kQuantCount * 3; ++i) quants.colors.push_back(uint32_t(i) * 0x040201u);
+        s.colorPresets = {arrows, quants};
+        SCHECK(s.save(str(base / "settings.cfg")));
+        r.colorPresets.push_back(arrows);  // what the file says replaces what was there
+        SCHECK(r.load(str(base / "settings.cfg")) && r.quantColors[0][0] == 0x00FF00u && r.quantColors[3][2] == 0x123456u &&
+               r.quantColors[1][0] == 0x3A48F5u && r.colorPresets.size() == 2);
+        if (r.colorPresets.size() == 2) {
+            SCHECK(r.colorPresets[0].name == "Warm" && !r.colorPresets[0].quants && r.colorPresets[0].colors == arrows.colors);
+            SCHECK(r.colorPresets[1].name == "Quant  mine" && r.colorPresets[1].quants && r.colorPresets[1].colors == quants.colors);
+        }
+        std::ofstream(str(base / "old.cfg")) << "quantColors=FF0000,00FF00\ncolorPreset=A|short|FF0000\ncolorPreset=Z|x|FF0000\n";
+        {
+            Settings o;
+            o.colorPresets.push_back(arrows);
+            SCHECK(o.load(str(base / "old.cfg")) && o.quantColors[0][0] == 0xF9393Fu && o.colorPresets.empty());
+        }
     }
 #endif
     // Every character of the language tables has a letter.

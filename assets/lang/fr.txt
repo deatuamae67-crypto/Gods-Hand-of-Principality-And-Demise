@@ -140,7 +140,6 @@ Char-Based	Par personnage
 Quant-Based	Par quantification
 Grayscale	Niveaux de gris
 Rainbow	Arc-en-ciel
-The Psych interface's note colours, as in Psych's Note Colors menu.	Les couleurs des notes de l'interface de Psych, comme dans le menu Note Colors de Psych.
 Rating position X	Position X des évaluations
 Where the ratings pop up (Psych's Adjust Combo).	Où apparaissent les évaluations (l'Adjust Combo de Psych).
 Rating position Y	Position Y des évaluations
@@ -1102,3 +1101,38 @@ Top left	En haut à gauche
 Bottom left	En bas à gauche
 Top middle	En haut au milieu
 Bottom middle	En bas au milieu
+The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets.	Les couleurs des notes de l'interface de Psych, comme dans le menu Note Colors de Psych, et les couleurs par quantification de JS Engine (TAB) : copie-les et colle-les, tape-les en hex, prends-les dans une palette et garde-les en préréglages.
+ARROWS	FLÈCHES
+QUANTS	QUANTS
+PRESETS	PRÉRÉGLAGES
+LOAD	CHARGER
+DELETE	SUPPRIMER
+PASTE	COLLER
+RESET COLOR	COULEUR PAR DÉFAUT
+RESET NOTE	NOTE PAR DÉFAUT
+TYPE HEX	TAPER EN HEX
+TAB set   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB jeu   Q/E note   FLÈCHES barres   C/V copier/coller   H hex   R réinitialiser (SHIFT note, T tout)   S/L/DEL préréglage   ÉCHAP retour
+Enable note colors is off: songs show Psych's colours.	Activer les couleurs des notes est désactivé : les chansons montrent les couleurs de Psych.
+Songs show these with Note color preset: Quant-Based.	Les chansons montrent celles-ci avec Préréglage des couleurs des notes : Par quantification.
+Songs show these with Note color preset: Normal.	Les chansons montrent celles-ci avec Préréglage des couleurs des notes : Normal.
+No presets yet: S saves these colours as one.	Pas encore de préréglages : S enregistre ces couleurs comme un.
+Hex colour (RRGGBB):	Couleur en hex (RRGGBB) :
+Preset name:	Nom du préréglage :
+ENTER keep   ESC cancel	ENTRÉE garder   ÉCHAP annuler
+Copied the note's colours: %s	Couleurs de la note copiées : %s
+Copied #%s	#%s copié
+Pasted #%06X	#%06X collé
+Set #%06X	#%06X mis
+Not a colour: %s	Pas une couleur : %s
+Preset %d	Préréglage %d
+Saved the preset "%s".	Préréglage "%s" enregistré.
+Loaded the preset "%s".	Préréglage "%s" chargé.
+DELETE again to delete "%s".	SUPPR encore pour supprimer "%s".
+Deleted the preset "%s".	Préréglage "%s" supprimé.
+The clipboard has no colour.	Le presse-papiers n'a pas de couleur.
+Pasted the note's colours.	Couleurs de la note collées.
+The colour is back to its default.	La couleur est revenue à celle par défaut.
+The note's colours are back to their defaults.	Les couleurs de la note sont revenues à celles par défaut.
+Every note's colours are back to their defaults.	Les couleurs de toutes les notes sont revenues à celles par défaut.
+No preset to load: S saves these colours as one.	Pas de préréglage à charger : S enregistre ces couleurs comme un.
+1,000 presets is the most: DELETE one first.	1 000 préréglages, c'est le maximum : supprimes-en un d'abord (SUPPR).

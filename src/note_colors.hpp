@@ -10,6 +10,9 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace gh::notecolor {
 
@@ -26,8 +29,51 @@ constexpr uint32_t kOwn = 0xFF000000u;
 int quantOf(double beatsSinceChange);
 // JS Engine's colour for that division (0xRRGGBB): 4th red, 8th blue, 12th
 // purple, 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, 96th
-// salmon, 128th lilac, 192nd mint...
+// salmon, 128th lilac, 192nd mint... - or the player's own (setQuantColors).
 uint32_t quantColor(int quant);
+
+// The divisions, coarsest first (4th ... 6144th), each with three colours as
+// a note of a colour template shows them: the main one, the highlight and
+// the outline (JS Engine's ClientPrefs.quantRGB, issue #104).
+constexpr int kQuantCount = 20;
+extern const int kQuantDivisions[kQuantCount];
+extern const uint32_t kDefaultQuantColors[kQuantCount][3];
+// "4th", "8th", "12th" ... "3072nd", "6144th" (index 0 to 19).
+const char* quantName(int index);
+// Where a division is in the list (-1: none of them).
+int quantIndex(int quant);
+// The colours quantColor() gives from now on (Options > Note colors...).
+void setQuantColors(const uint32_t colors[kQuantCount][3]);
+// The three colours of the division whose main colour is `main` (the first
+// such one); false when it is no division's.
+bool quantPalette(uint32_t main, uint32_t out[3]);
+
+// Note colors' copy and paste (issue #104): colours as text, "RRGGBB"
+// each, comma-separated; and back - "#RRGGBB", "0xRRGGBB", "RRGGBB" or
+// JS Engine's "0xFFRRGGBB", separated by commas, spaces or semicolons. false
+// (out untouched) when any of them is not a colour.
+std::string hexText(const uint32_t* colors, int count);
+bool parseHexColors(std::string_view text, std::vector<uint32_t>& out);
+
+// A saved colour preset (Note colors' Save/Load): the arrows' 4 x 3 colours
+// or the quants' 20 x 3, under a name the player gave.
+struct SavedPreset {
+    std::string name;
+    bool quants = false;
+    std::vector<uint32_t> colors;  // 12 or 60, main/highlight/outline of each
+};
+// The name as kept: no control characters or "|", at most 40 bytes (whole
+// letters), "Preset" when nothing is left.
+std::string cleanPresetName(std::string_view name);
+// One line of settings.cfg ("A|name|RRGGBB,..." or "Q|..."), and back
+// (false: not a preset, or the wrong number of colours).
+std::string presetText(const SavedPreset& p);
+bool parsePreset(std::string_view text, SavedPreset& out);
+
+// Paint.NET's palette, as JS Engine's Note Colors shows it to pick from
+// (noteColorMenu/palette.png): 16 columns, 4 rows.
+constexpr int kPaletteColumns = 16, kPaletteRows = 4;
+extern const uint32_t kPalette[kPaletteRows][kPaletteColumns];
 
 // The colour (0xRRGGBB) `preset` gives a note of `side` (0 opponent, 1
 // player) in `lane`, `beatsSinceChange` beats after the tempo change before
