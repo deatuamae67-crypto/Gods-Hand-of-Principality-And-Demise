@@ -91,6 +91,9 @@ public:
         std::function<void(int count)> next;                                // onNextDialogue (1 for the first line)
         std::function<void(int count)> skip;                                // onSkipDialogue
         std::function<void()> fadeOutMusic;                                 // the dialogue's music, faded out on closing
+        // The editors: a dialogue character as it is being edited instead of
+        // its file (false: its file).
+        std::function<bool(const std::string& name, Character& out)> character;
     };
     // `files`: where its pictures and JSON files are found (the song's mod,
     // then the copy's). An empty dialogue is finished at once.
@@ -105,6 +108,11 @@ public:
     // The editors: show line i at once (typed again), without the sounds.
     void showLine(int i);
     void setMuted(bool m) { muted_ = m; }
+    // The editors: no white fade or "Press BACK to Skip", and the speech
+    // bubble shown or not (JS Engine's H).
+    void setEditorLook(bool on) { editorLook_ = on; }
+    void setBubble(bool on) { noBubble_ = !on; }
+    static constexpr const char* kIdleSuffix = "-IDLE";  // a portrait's idle animation: its name and this
     const std::vector<std::unique_ptr<Portrait>>& portraits() const { return chars_; }
     static constexpr float kTextX = 175, kTextY = 460, kLongTextAdd = 24, kTextScale = 0.7f;
 
@@ -126,7 +134,7 @@ private:
     int current_ = 0, last_ = -1, count_ = 0;
     std::string lastBoxType_;
     float fade_ = 0;
-    bool ended_ = false, done_ = false, ignoreFrame_ = true, muted_ = false;
+    bool ended_ = false, done_ = false, ignoreFrame_ = true, muted_ = false, editorLook_ = false, noBubble_ = false;
     // The line being typed.
     std::string text_, textSound_ = "dialogue";
     std::vector<std::string> rows_;

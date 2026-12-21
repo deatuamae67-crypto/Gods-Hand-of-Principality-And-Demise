@@ -1261,3 +1261,17 @@ notes x clips high to low	note x clip decrescenti
 notes played low to high	note suonate crescenti
 notes played high to low	note suonate decrescenti
 Lanes 1-%d: the opponent's, %d-%d: yours	Corsie 1-%d: quelle dell'avversario, %d-%d: le tue
+Week Editor	Editor delle settimane
+Dialogue Editor	Editor dei dialoghi
+Dialogue Portrait Editor	Editor dei ritratti dei dialoghi
+Note Splash Debug	Debug degli splash
+Story Mode's weeks of this mod: songs, characters, background, locks, Freeplay colours	Le settimane della Modalità Storia di questa mod: brani, personaggi, sfondo, blocchi, colori del Freeplay
+A song's dialogue: each line's character, expression, box, speed, sound and text	Il dialogo di un brano: personaggio, espressione, riquadro, velocità, suono e testo di ogni battuta
+Dialogue characters: picture, place, scale and animations with their offsets	Personaggi dei dialoghi: immagine, posizione, scala e animazioni con i loro offset
+Note splash skins: each splash's animation, frame rates and offsets	Skin degli splash: animazione, frame rate e offset di ogni splash
+CTRL+S save   ESC back	CTRL+S salva   ESC torna
+UP/DOWN song   CTRL+S save   ESC back	SU/GIÙ brano   CTRL+S salva   ESC torna
+A/D line   W/S expression   O remove   P add   SPACE type again   TAB panel   CTRL+S save   ESC back	A/D battuta   W/S espressione   O rimuovi   P aggiungi   SPAZIO riscrivi   TAB pannello   CTRL+S salva   ESC torna
+TAB panel   CTRL+S save   ESC back	TAB pannello   CTRL+S salva   ESC torna
+A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice save   ESC back	A/D nota   frecce offset   W/S animazione   Q/E frame   SPAZIO di nuovo   INVIO due volte salva   ESC torna
+WEEK EDITOR	EDITOR DELLE SETTIMANE

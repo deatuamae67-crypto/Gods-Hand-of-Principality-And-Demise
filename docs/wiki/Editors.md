@@ -9,6 +9,10 @@ Main menu `7` (on a phone or tablet: **EDITORS**, top right) opens the editors, 
 | [Stage Editor](#stage-editor) | `stages/<name>.json` |
 | [Event Editor](#event-editor) | `custom_events/<name>.txt` and `.lua` |
 | [Script Editor](#script-editor) | The mod's Lua and HScript scripts and its shaders |
+| [Week Editor](#week-editor) | `weeks/<file>.json`: Story Mode's weeks and their Freeplay colours |
+| [Dialogue Editor](#dialogue-editor) | `data/<song>/<name>.json`: a song's dialogue |
+| [Dialogue Portrait Editor](#dialogue-portrait-editor) | `images/dialogue/<name>.json`: a dialogue character |
+| [Note Splash Debug](#note-splash-debug) | `images/noteSplashes/<name>.txt`: a note splash skin's animations and offsets |
 | [Chart Converter](#chart-converter) | The mod's charts, in any format, to `.ghx`, Psych JSON or a format of before (`.ghc`, `.ghb`, `.ghn`, `.thr`, iutk `.bin`) |
 
 In the editors' panels, the `-` and `+` buttons and the mouse wheel step a number (SHIFT: 10 steps). A click on the number types a value in: ENTER or a click elsewhere keeps it, ESC drops it.
@@ -109,6 +113,39 @@ New events for charts from templates (flash, HUD fade, shake, zoom, sound, scrol
 ## Script Editor
 
 The mod's scripts (`.lua`, `.hx`, `.hxs`, `.hscript`) and shaders (`.frag`, `.vert`) in a file list, edited in the game, with line numbers, colours for keywords, strings and comments, and undo (`CTRL+Z`). A click picks a file or places the cursor; the arrows, `HOME`, `END`, `PAGE UP` and `PAGE DOWN` move it; `TAB` puts in four spaces. `CTRL+S` saves and keeps the file as it was in `.bak`. `CTRL+N` makes a new Lua script. `CTRL+PAGE UP` / `CTRL+PAGE DOWN` switch files.
+
+## Week Editor
+
+JS Engine's Week Editor (issue #104): a week of Story Mode, shown as Story Mode draws it - its picture (`images/storymenu/<file>.png`, or the MISSING FILE line), the yellow band with its background (`images/menubackgrounds/menu_<name>.png`) and its three menu characters, the tracks and its name - with the week's file, difficulties, lock and the songs the game has not got under it.
+
+- **Week**: the songs (their names with commas between them), the opponent, boyfriend and girlfriend of the menu (`images/menucharacters/<name>.json`; a name with no file shows bf in black), the background, the display name, the week name (for the Reset Score menu), the file name, and *Hide week from Story Mode*.
+- **Other**: *Week starts locked* (until the *Week before* is beaten), *Hidden until unlocked*, and the difficulties (empty: Easy, Normal and Hard).
+- **Freeplay**: each song's icon and background colour (red, green, blue; copy, paste, or the icon's own colour), over Freeplay's look with the week's songs (`UP`/`DOWN` choose the song), and *Hide week from Freeplay*.
+- **Open** lists the mod's weeks; **New week** starts one as Psych's (Bopeebo, Fresh and Dad Battle); **Save week** or `CTRL+S` writes `weeks/<file>.json` in the mod, keeping the fields it does not know.
+
+## Dialogue Editor
+
+JS Engine's Dialogue Editor: a song's dialogue (`data/<song>/<name>.json`, Psych's `dialogue.json` and the like), played line by line in Psych's dialogue box as it is edited.
+
+- `A` / `D` choose the line, `W` / `S` its character's expression (their animations), `O` removes the line and `P` adds one after it, `SPACE` types the line again, `TAB` hides the panel.
+- The panel: **Open** (the mod's dialogue files), the song's folder and the file's name, **New dialogue** and **Save dialogue** (`CTRL+S`); then the line's **Character** (`images/dialogue/<name>.json`), **Speed** (seconds a letter), **Angry Textbox**, **Sound** (`sounds/<name>`; empty: `dialogue`) and **Text** (`\n` for a new line).
+
+## Dialogue Portrait Editor
+
+JS Engine's Dialogue Portrait Editor: a dialogue character (`images/dialogue/<name>.json`) in Psych's dialogue box, saying "Lorem ipsum dolor sit amet".
+
+- **Type**: where it stands when it speaks - left, center or right.
+- **Animations**: each expression's name and its two parts in the picture's XML (*Loop name*: its talking frames; *Idle name*: when the line is typed); **Add/Update** and **Remove**. Here the character is shown twice, its talking part in red and its idle part in blue: `W` `A` `S` `D` move the talking part's offsets, the arrows the idle part's (`SHIFT`: 10 at a time), `H` shows both, the red one or the blue one.
+- **Character**: its picture (`images/dialogue/<image>`), position, scale and antialiasing; **Load** a character of the mod and **Save** it (`CTRL+S`) under the name typed, keeping the fields it does not know.
+- `J` `K` `L` `I` move the view (`SHIFT`: 4 times faster), `Q` / `E` zoom, `R` puts it back; `H` (not on Animations) shows or hides the speech bubble; `SPACE` types the line again; `W` / `S` (not on Animations) change the expression shown; `TAB` hides the panel.
+
+## Note Splash Debug
+
+JS Engine's (Psych 0.7's) Note Splash Debug: a note splash skin (`images/noteSplashes/<name>.png` and its XML) splashing over the four receptors in your note colours.
+
+- `A` / `D` choose the note; the arrows move its splash's offset (`SHIFT`: 10 at a time), `CTRL+C` / `CTRL+V` copy and paste it; `W` / `S` change the animation (its splash of each note), `SPACE` plays it again, `Q` / `E` hold it on one frame.
+- **Image name** (or **Skins**) picks the skin, **Min framerate** and **Max framerate** the speed each splash takes at random, **Animation name** the animation's name in the XML (`note splash`: `note splash purple 1`...).
+- `ENTER` twice saves Psych 0.7's `images/noteSplashes/<name>.txt` in the mod: the animation's name, the frame rates and each splash's offsets, which the game uses when it plays that skin.
 
 ## Chart Converter
 

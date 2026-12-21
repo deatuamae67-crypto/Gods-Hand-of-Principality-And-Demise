@@ -448,6 +448,10 @@ std::unique_ptr<State> makeEditorMenu();
 std::unique_ptr<State> makeCharacterEditor();
 std::unique_ptr<State> makeStageEditor();
 std::unique_ptr<State> makeEventEditor();
+std::unique_ptr<State> makeWeekEditor();              // JS Engine's Week Editor (issue #104)
+std::unique_ptr<State> makeDialogueEditor();          // JS Engine's Dialogue Editor
+std::unique_ptr<State> makeDialoguePortraitEditor();  // JS Engine's Dialogue Portrait Editor
+std::unique_ptr<State> makeSplashDebug();             // JS Engine's Note Splash Debug
 std::unique_ptr<State> makeScriptEditor();
 std::unique_ptr<State> makeChartConverter();
 

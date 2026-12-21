@@ -21,7 +21,7 @@ namespace {
 
 constexpr float kLeftCharX = -60, kRightCharX = -100, kCharY = 60, kOffsetPos = -600, kScroll = 4000;
 constexpr float kDefaultScale = 0.7f;
-constexpr const char* kIdle = "-IDLE";
+constexpr const char* kIdle = Box::kIdleSuffix;
 const char* const kBoxTypes[2] = {"normal", "angry"};
 
 bool endsWith(const std::string& s, std::string_view e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
@@ -83,10 +83,12 @@ void Box::spawnCharacters() {
     for (const std::string& n : names) {
         auto p = std::make_unique<Portrait>();
         p->name = n;
-        std::string text;
-        std::string path = files_.find("images/dialogue/" + n + ".json");
-        if (path.empty()) path = files_.find("images/dialogue/bf.json");
-        if (!path.empty() && scene::readFile(path, text)) parseCharacter(text, p->def);
+        if (!(hooks_.character && hooks_.character(n, p->def))) {
+            std::string text;
+            std::string path = files_.find("images/dialogue/" + n + ".json");
+            if (path.empty()) path = files_.find("images/dialogue/bf.json");
+            if (!path.empty() && scene::readFile(path, text)) parseCharacter(text, p->def);
+        }
         scene::Sprite& s = p->sprite;
         s.x = kLeftCharX + kOffsetPos;
         s.y = kCharY;
@@ -323,10 +325,10 @@ void Box::update(double dt, bool accept, bool back) {
 
 void Box::draw(SceneRenderer& r) const {
     if (done_) return;
-    if (fade_ > 0) DrawRectangleRec({-10, -10, gfx::W + 20, gfx::H + 20}, gfx::fade(WHITE, fade_));
+    if (fade_ > 0 && !editorLook_) DrawRectangleRec({-10, -10, gfx::W + 20, gfx::H + 20}, gfx::fade(WHITE, fade_));
     for (const auto& p : chars_)
         if (p->sprite.alpha > 0.001f && p->sprite.graphic) r.drawLoose(p->sprite);
-    if (boxShown_) {
+    if (boxShown_ && !noBubble_) {
         if (haveBox_) {
             r.drawLoose(box_);
         } else if (!ended_) {  // without the copy's speech bubble: a plain one
@@ -356,9 +358,11 @@ void Box::draw(SceneRenderer& r) const {
             --left;
         }
         i18n::Untranslated asIs;  // a mod's own words
-        pm::plain(part, kTextX, textY_ + float(i) * 85.0f * kTextScale, h);
+        // Psych's Alphabet: plain letters stand on a line 110 (times the
+        // scale) under the text's y, the letter A reaching up from it.
+        pm::plain(part, kTextX, textY_ + (110.0f - (fh > 0 ? fh : 70.0f)) * kTextScale + float(i) * 85.0f * kTextScale, h);
     }
-    {
+    if (!editorLook_) {
         i18n::Untranslated asIs;
         pm::vcr(std::string(i18n::tr("Press BACK to Skip")), gfx::W - 20, gfx::H - 30, 16, WHITE, 1, 2);
     }
