@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "note_splash.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
+#include "script3d.hpp"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -831,6 +833,161 @@ void testIssue22Haxe() {
     PCHECK(mover && pnear(mover->x, 50));
 }
 
+// The scripts' 3D (issue #114): what the Lua API asks of the game's views,
+// recorded by a stand-in (the views themselves need the graphics card).
+struct Fake3D : Script3D {
+    std::map<std::string, std::pair<int, int>, std::less<>> views;
+    std::map<std::string, std::string, std::less<>> models;  // tag -> "view|what"
+    std::map<std::string, double, std::less<>> props;        // "tag.field"
+    std::map<std::string, uint32_t, std::less<>> colors;     // "tag.which"
+    std::vector<std::string> log;
+    static std::string key(std::string_view t, std::string_view f) { return std::string(t) + "." + std::string(f); }
+    bool makeView(const std::string& t, int w, int h) override {
+        views[t] = {w, h};
+        return true;
+    }
+    bool hasView(std::string_view t) const override { return views.count(t) != 0; }
+    bool loadModel(const std::string& t, const std::string& v, const std::string& path, std::string& err) override {
+        if (!hasView(v)) { err = "no view"; return false; }
+        models[t] = v + "|" + path;
+        return true;
+    }
+    bool makeShape(const std::string& t, const std::string& v, std::string_view shape, float a, float b, float c,
+                   std::string& err) override {
+        if (!hasView(v)) { err = "no view"; return false; }
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "%s|%s %g %g %g", v.c_str(), std::string(shape).c_str(), a, b, c);
+        models[t] = buf;
+        return true;
+    }
+    bool hasModel(std::string_view t) const override { return models.count(t) != 0; }
+    void removeModel(std::string_view t) override {
+        if (auto it = models.find(t); it != models.end()) models.erase(it);
+    }
+    bool setTexture(std::string_view t, const std::string& png, std::string&) override {
+        log.push_back("texture " + std::string(t) + " " + std::to_string(png.size()));
+        return hasModel(t);
+    }
+    bool setModelProp(std::string_view t, std::string_view f, double v) override {
+        if (!hasModel(t)) return false;
+        props[key(t, f)] = v;
+        return true;
+    }
+    bool getModelProp(std::string_view t, std::string_view f, double& v) const override {
+        auto it = props.find(key(t, f));
+        if (it == props.end()) return false;
+        v = it->second;
+        return true;
+    }
+    bool setModelColor(std::string_view t, uint32_t rgb) override {
+        colors[key(t, "color")] = rgb;
+        return hasModel(t);
+    }
+    bool setViewProp(std::string_view t, std::string_view f, double v) override {
+        if (!hasView(t)) return false;
+        props[key(t, f)] = v;
+        return true;
+    }
+    bool getViewProp(std::string_view t, std::string_view f, double& v) const override { return getModelProp(t, f, v); }
+    bool setViewColor(std::string_view t, std::string_view which, uint32_t argb) override {
+        colors[key(t, which)] = argb;
+        return hasView(t);
+    }
+    std::vector<std::string> animations(std::string_view t) const override {
+        return hasModel(t) ? std::vector<std::string>{"idle", "walk"} : std::vector<std::string>{};
+    }
+    bool playAnimation(std::string_view t, const std::string& which, bool loop, float fps) override {
+        log.push_back("play " + std::string(t) + " " + which + (loop ? " loop " : " once ") + std::to_string(int(fps)));
+        return which == "walk" || which == "1";
+    }
+    void stopAnimation(std::string_view t) override { log.push_back("stop " + std::string(t)); }
+    bool animationFinished(std::string_view) const override { return false; }
+};
+struct Game3D : StubGame {
+    Fake3D fake;
+    Script3D* views3d() override { return &fake; }
+};
+
+void testScript3D() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    Game3D game;
+    ScriptHost host(sc, game);
+    PCHECK(host.loadString("three.lua", R"LUA(
+        function onCreate()
+            local made = makeLuaView3D('v', 100, 50, 320, 200)
+            addLuaSprite('v', true)
+            makeLuaView3D('w', 0, 0, 64, 64)
+            local box = makeShape3D('box', 'v', 'cube', 2, 1, 3)
+            local bad = makeShape3D('bad', 'nope', 'cube')
+            local missing = makeModel3D('m', 'v', 'missing')
+            setModel3DPosition('box', 1, 2, 3)
+            setModel3DRotation('box', 10, 20, 30)
+            setModel3DScale('box', 2)
+            setModel3DProperty('box', 'color', 'FF8000')
+            setModel3DProperty('box', 'visible', false)
+            setView3DCamera('v', 0, 5, 10, 0, 1, 0, 60)
+            setView3DLight('v', 0, -1, 0, '00FF00', '101010')
+            setView3DBackground('v', '80FFFFFF')
+            setView3DBackground('w', '000000')
+            local anims = getModel3DAnimations('box')
+            local played = playModel3DAnimation('box', 1, false, 24)
+            local exists = model3DExists('box') and view3DExists('v') and not model3DExists('nope')
+            debugPrint(tostring(made) .. tostring(box) .. tostring(bad) .. tostring(missing))
+            debugPrint(getModel3DProperty('box', 'y') .. ' ' .. tostring(getModel3DProperty('box', 'visible')) .. ' ' ..
+                       getView3DProperty('v', 'fov') .. ' ' .. tostring(getModel3DProperty('box', 'nothing')))
+            debugPrint(#anims .. anims[2] .. tostring(played) .. tostring(exists))
+            removeModel3D('box')
+            debugPrint(tostring(model3DExists('box')))
+        end)LUA"));
+    PCHECK(host.errors.empty());
+    if (!host.errors.empty()) std::printf("  %s\n", host.errors[0].c_str());
+    const Fake3D& f = game.fake;
+    std::vector<std::string> said;
+    for (const std::string& p : game.prints)
+        if (p.find("3D") == std::string::npos && p.find("makeShape3D") == std::string::npos && p.find("makeModel3D") == std::string::npos)
+            said.push_back(p);
+    PCHECK(said.size() == 4);
+    if (said.size() == 4) {
+        PCHECK(said[0] == "truetruefalsefalse");
+        PCHECK(said[1] == "2 false 60 nil");
+        PCHECK(said[2] == "2walktruetrue");
+        PCHECK(said[3] == "false");
+    }
+    // The view's sprite shows its picture, the size it was made.
+    PCHECK(sc.objects.count("v") && sc.objects["v"]->graphic && sc.objects["v"]->graphic->files.size() == 1);
+    if (sc.objects.count("v") && sc.objects["v"]->graphic) {
+        const scene::Sprite& v = *sc.objects["v"];
+        PCHECK(v.graphic->files[0] == Script3D::textureKey("v") && pnear(v.frameW, 320) && pnear(v.frameH, 200) &&
+               pnear(v.x, 100) && pnear(v.y, 50) && v.inScene);
+    }
+    PCHECK(f.views.count("v") && f.views.at("v") == std::make_pair(320, 200));
+    PCHECK(!f.models.count("bad") && !f.models.count("m") && !f.models.count("box"));
+    auto prop = [&](const char* k) { auto it = f.props.find(k); return it == f.props.end() ? -999.0 : it->second; };
+    PCHECK(pnear(prop("box.x"), 1) && pnear(prop("box.y"), 2) && pnear(prop("box.z"), 3));
+    PCHECK(pnear(prop("box.angleX"), 10) && pnear(prop("box.angleY"), 20) && pnear(prop("box.angleZ"), 30));
+    PCHECK(pnear(prop("box.scaleX"), 2) && pnear(prop("box.scaleY"), 2) && pnear(prop("box.scaleZ"), 2) && pnear(prop("box.visible"), 0));
+    PCHECK(pnear(prop("v.camY"), 5) && pnear(prop("v.camZ"), 10) && pnear(prop("v.targetY"), 1) && pnear(prop("v.fov"), 60) &&
+           pnear(prop("v.lightY"), -1));
+    auto color = [&](const char* k) { auto it = f.colors.find(k); return it == f.colors.end() ? 0x12345678u : it->second; };
+    PCHECK((color("box.color") & 0xFFFFFF) == 0xFF8000 && (color("v.light") & 0xFFFFFF) == 0x00FF00 &&
+           (color("v.ambient") & 0xFFFFFF) == 0x101010);
+    PCHECK(color("v.background") == 0x80FFFFFFu && color("w.background") == 0xFF000000u);  // six digits: opaque
+    PCHECK(std::find(f.log.begin(), f.log.end(), "play box 1 once 24") != f.log.end());
+
+    // Where the game has no 3D (no stage): nothing made, no error.
+    scene::Scene sc2;
+    StubGame plain;
+    ScriptHost host2(sc2, plain);
+    PCHECK(host2.loadString("none.lua", R"LUA(
+        function onCreate()
+            debugPrint(tostring(makeLuaView3D('v', 0, 0, 10, 10)) .. #getModel3DAnimations('x') .. tostring(model3DExists('x')))
+        end)LUA"));
+    PCHECK(host2.errors.empty() && !sc2.objects.count("v"));
+    PCHECK(std::find(plain.prints.begin(), plain.prints.end(), "false0false") != plain.prints.end());
+}
+
 void runPsychTests() {
     testAtlas();
     testCharacterAndStage();
@@ -839,6 +996,7 @@ void runPsychTests() {
     testLua();
     testIssue22Scripts();
     testIssue22Haxe();
+    testScript3D();
 }
 
 // Loads every atlas, character, stage and Lua script under dir.

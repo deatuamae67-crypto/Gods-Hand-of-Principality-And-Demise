@@ -24,11 +24,16 @@ namespace gh {
 // read (fixes: how many changes, 0 when it is returned as it was).
 std::string repairLuaEnds(lua_State* L, const std::string& code, const std::string& chunk, int* fixes);
 
+class Script3D;
+
 // Gameplay side of the API, implemented by the play state (and by a stub in
 // the tests).
 class ScriptGame {
 public:
     virtual ~ScriptGame() = default;
+    // The scripts' 3D views and models (issue #114); none where the game
+    // draws no stage (the tests).
+    virtual Script3D* views3d() { return nullptr; }
     virtual double songPosition() const = 0;  // ms
     // os.clock: the seconds the game's clock has run since the game started
     // (issue #127): in Rendering mode the video's, so shaders animated with

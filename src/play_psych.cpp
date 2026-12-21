@@ -2173,6 +2173,13 @@ void PlayState::psychDraw() {
     auto marker = [&](const scene::Sprite& m) {
         if (hudPass && &m == sc.hudMarker.get()) drawHudLayer();
     };
+    // The scripts' 3D views (issue #114) draw their pictures first, outside
+    // the canvas, for their sprites (and their shaders) to show.
+    if (views3d_ && views3d_->any()) {
+        gfx::endCanvas();
+        views3d_->render(sc, renderer_);
+        gfx::beginCanvas();
+    }
     // Sprites with several shaders (addSpriteShader), and texts with any
     // (issue #137), go through them first, outside the canvas.
     if (std::any_of(sc.order.begin(), sc.order.end(), [](const scene::SpritePtr& p) {
@@ -2479,6 +2486,12 @@ void PlayState::updateDialogue(double dt) {
     inCutscene_ = false;
     waitStart_ = a.now;
     startAndEnd();
+}
+
+Script3D* PlayState::views3d() {
+    if (!psych_ || !scene_) return nullptr;
+    if (!views3d_) views3d_ = std::make_unique<Views3D>();
+    return views3d_.get();
 }
 
 bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,

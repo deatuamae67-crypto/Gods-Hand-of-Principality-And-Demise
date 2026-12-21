@@ -33,6 +33,7 @@
 #include "scene.hpp"
 #include "scene_draw.hpp"
 #include "video.hpp"
+#include "view3d.hpp"
 #include "visualizer.hpp"
 #include "stage.hpp"
 
@@ -124,6 +125,7 @@ public:
     bool loadSong(const std::string& name, int difficulty) override;
     bool makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,
                          bool loop) override;
+    Script3D* views3d() override;
 
 private:
     enum class Phase { Loading, Waiting, Playing, Paused, Dead, Ending, Error };
@@ -763,6 +765,8 @@ private:
     bool capturing_ = false;
     std::unique_ptr<ScriptHost> scripts_;
     SceneRenderer renderer_;
+    // The scripts' 3D views and models (issue #114), made on their first use.
+    std::unique_ptr<Views3D> views3d_;
     std::vector<NoteRef> noteOrder_;  // every note in time order (script note ids)
     std::map<uint64_t, NoteVis> noteVis_;
     std::map<std::string, ScriptSound> sounds_;

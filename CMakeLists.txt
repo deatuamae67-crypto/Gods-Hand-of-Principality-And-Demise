@@ -712,6 +712,7 @@ if(GH_BUILD_GAME)
     src/scene_draw.cpp
     src/video.cpp
     src/media_player.cpp
+    src/view3d.cpp
     src/state_results.cpp
     src/state_editor.cpp
     src/state_editors.cpp

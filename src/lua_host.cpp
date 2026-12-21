@@ -21,6 +21,7 @@
 #include "lua.h"
 #include "lualib.h"
 #include "mods_list.hpp"
+#include "script3d.hpp"
 
 namespace gh {
 
@@ -423,6 +424,254 @@ int l_makeLuaSprite(lua_State* L) {
         else warn(L, "image not found: " + image);
     }
     return 0;
+}
+
+// ---- 3D (issue #114) -------------------------------------------------------
+// A view is a sprite showing a 3D space (addLuaSprite puts it on the stage);
+// models from files (models/ of the mod, or a path under it) or shapes, lit,
+// animated and seen through the view's camera.
+
+Script3D* V3(lua_State* L, const char* what) {
+    Script3D* v = G(L).views3d();
+    if (!v) warn(L, std::string(what) + ": 3D needs a song's stage");
+    return v;
+}
+
+int l_makeLuaView3D(lua_State* L) {
+    const std::string tag = cleanTag(str(L, 1));
+    const int w = int(num(L, 4, 640)), h = int(num(L, 5, 360));
+    Script3D* v = V3(L, "makeLuaView3D");
+    if (!v || tag.empty()) return retBool(L, false);
+    if (w <= 0 || h <= 0 || !v->makeView(tag, w, h)) {
+        warn(L, "makeLuaView3D: a view needs a width and a height");
+        return retBool(L, false);
+    }
+    SpritePtr s = newSprite(L, tag);
+    s->x = float(num(L, 2));
+    s->y = float(num(L, 3));
+    auto g = std::make_shared<scene::Graphic>();
+    g->files.push_back(Script3D::textureKey(tag));
+    const int pw = std::min(w, Script3D::kMaxSide), ph = std::min(h, Script3D::kMaxSide);
+    g->sizes.push_back({pw, ph});
+    psych::AtlasFrame f;
+    f.w = f.fw = float(pw);
+    f.h = f.fh = float(ph);
+    g->frames.push_back(f);
+    s->setGraphic(g);
+    return retBool(L, true);
+}
+
+// A model's file: as given under the mod's folders, else in models/ (with
+// any of the endings when it has none).
+std::string modelPath(lua_State* L, const std::string& name) {
+    const scene::Files& fs = SC(L).files;
+    if (name.empty() || name.find("..") != std::string::npos) return "";
+    std::vector<std::string> tries = {name, "models/" + name};
+    const std::string low = toLower(name);
+    if (low.find('.') == std::string::npos)
+        for (const char* e : {".glb", ".gltf", ".obj", ".iqm", ".m3d", ".vox"}) tries.push_back("models/" + name + e);
+    for (const std::string& t : tries)
+        if (std::string p = fs.find(t); !p.empty()) return p;
+    return "";
+}
+
+int l_makeModel3D(lua_State* L) {
+    const std::string tag = cleanTag(str(L, 1)), view = str(L, 2), file = str(L, 3);
+    Script3D* v = V3(L, "makeModel3D");
+    if (!v) return retBool(L, false);
+    const std::string path = modelPath(L, file);
+    std::string err = path.empty() ? std::string("not found") : std::string();
+    if (path.empty() || !v->loadModel(tag, view, path, err)) {
+        warn(L, "makeModel3D " + tag + " (" + file + "): " + err);
+        return retBool(L, false);
+    }
+    return retBool(L, true);
+}
+
+int l_makeShape3D(lua_State* L) {
+    const std::string tag = cleanTag(str(L, 1)), view = str(L, 2), shape = str(L, 3, "cube");
+    Script3D* v = V3(L, "makeShape3D");
+    if (!v) return retBool(L, false);
+    std::string err;
+    if (!v->makeShape(tag, view, shape, float(num(L, 4)), float(num(L, 5)), float(num(L, 6)), err)) {
+        warn(L, "makeShape3D " + tag + ": " + err);
+        return retBool(L, false);
+    }
+    return retBool(L, true);
+}
+
+int l_removeModel3D(lua_State* L) {
+    if (Script3D* v = V3(L, "removeModel3D")) v->removeModel(str(L, 1));
+    return 0;
+}
+
+int l_model3DExists(lua_State* L) {
+    Script3D* v = G(L).views3d();
+    return retBool(L, v && v->hasModel(str(L, 1)));
+}
+
+int l_view3DExists(lua_State* L) {
+    Script3D* v = G(L).views3d();
+    return retBool(L, v && v->hasView(str(L, 1)));
+}
+
+int l_setModel3DTexture(lua_State* L) {
+    const std::string tag = str(L, 1), image = str(L, 2);
+    Script3D* v = V3(L, "setModel3DTexture");
+    if (!v) return retBool(L, false);
+    std::string file = SC(L).files.find("images/" + image + ".png");
+    if (file.empty()) file = SC(L).files.find("images/" + image);
+    std::string bytes, err = "image not found: " + image;
+    if (file.empty() || !scene::readFile(file, bytes) || !v->setTexture(tag, bytes, err)) {
+        warn(L, "setModel3DTexture " + tag + ": " + err);
+        return retBool(L, false);
+    }
+    return retBool(L, true);
+}
+
+// "x", "angleY", "scale"... or "color" (a colour as Psych writes them).
+int l_setModel3DProperty(lua_State* L) {
+    const std::string tag = str(L, 1), field = str(L, 2);
+    Script3D* v = V3(L, "setModel3DProperty");
+    if (!v) return retBool(L, false);
+    bool ok;
+    if (field == "color") ok = v->setModelColor(tag, lua_type(L, 3) == LUA_TNUMBER ? uint32_t(lua_tointeger(L, 3)) : psych::parseColor(str(L, 3)));
+    else ok = v->setModelProp(tag, field, lua_type(L, 3) == LUA_TBOOLEAN ? (lua_toboolean(L, 3) ? 1.0 : 0.0) : num(L, 3));
+    if (!ok) warn(L, "setModel3DProperty: no " + field + " on 3D model " + tag);
+    return retBool(L, ok);
+}
+
+int l_getModel3DProperty(lua_State* L) {
+    const std::string tag = str(L, 1), field = str(L, 2);
+    Script3D* v = G(L).views3d();
+    double d = 0;
+    if (!v || !v->getModelProp(tag, field, d)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (field == "visible") lua_pushboolean(L, d != 0);
+    else push(L, Value(d));
+    return 1;
+}
+
+int l_setModel3DPosition(lua_State* L) {
+    Script3D* v = V3(L, "setModel3DPosition");
+    const std::string tag = str(L, 1);
+    bool ok = v && v->hasModel(tag);
+    if (ok)
+        for (int i = 0; i < 3; ++i) v->setModelProp(tag, std::string(1, char('x' + i)), num(L, 2 + i));
+    return retBool(L, ok);
+}
+
+int l_setModel3DRotation(lua_State* L) {
+    Script3D* v = V3(L, "setModel3DRotation");
+    const std::string tag = str(L, 1);
+    bool ok = v && v->hasModel(tag);
+    if (ok)
+        for (int i = 0; i < 3; ++i) v->setModelProp(tag, std::string("angle") + char('X' + i), num(L, 2 + i));
+    return retBool(L, ok);
+}
+
+int l_setModel3DScale(lua_State* L) {
+    Script3D* v = V3(L, "setModel3DScale");
+    const std::string tag = str(L, 1);
+    bool ok = v && v->hasModel(tag);
+    if (ok) {
+        const double x = num(L, 2, 1);
+        v->setModelProp(tag, "scaleX", x);
+        v->setModelProp(tag, "scaleY", lua_isnoneornil(L, 3) ? x : num(L, 3));
+        v->setModelProp(tag, "scaleZ", lua_isnoneornil(L, 4) ? x : num(L, 4));
+    }
+    return retBool(L, ok);
+}
+
+int l_playModel3DAnimation(lua_State* L) {
+    const std::string tag = str(L, 1);
+    Script3D* v = V3(L, "playModel3DAnimation");
+    if (!v) return retBool(L, false);
+    const std::string which = lua_type(L, 2) == LUA_TNUMBER ? std::to_string(lua_tointeger(L, 2)) : str(L, 2);
+    const bool ok = v->playAnimation(tag, which, boolean(L, 3, true), float(num(L, 4, 0)));
+    if (!ok) warn(L, "playModel3DAnimation: " + tag + " has no animation " + which);
+    return retBool(L, ok);
+}
+
+int l_stopModel3DAnimation(lua_State* L) {
+    if (Script3D* v = V3(L, "stopModel3DAnimation")) v->stopAnimation(str(L, 1));
+    return 0;
+}
+
+int l_model3DAnimationFinished(lua_State* L) {
+    Script3D* v = G(L).views3d();
+    return retBool(L, !v || v->animationFinished(str(L, 1)));
+}
+
+int l_getModel3DAnimations(lua_State* L) {
+    lua_newtable(L);
+    if (Script3D* v = G(L).views3d()) {
+        int i = 0;
+        for (const std::string& n : v->animations(str(L, 1))) {
+            lua_pushlstring(L, n.data(), n.size());
+            lua_rawseti(L, -2, ++i);
+        }
+    }
+    return 1;
+}
+
+int l_setView3DCamera(lua_State* L) {
+    const std::string tag = str(L, 1);
+    Script3D* v = V3(L, "setView3DCamera");
+    if (!v || !v->hasView(tag)) return retBool(L, false);
+    static const char* const kFields[] = {"camX", "camY", "camZ", "targetX", "targetY", "targetZ", "fov"};
+    for (int i = 0; i < 7; ++i)
+        if (!lua_isnoneornil(L, 2 + i)) v->setViewProp(tag, kFields[i], num(L, 2 + i));
+    return retBool(L, true);
+}
+
+int l_setView3DLight(lua_State* L) {
+    const std::string tag = str(L, 1);
+    Script3D* v = V3(L, "setView3DLight");
+    if (!v || !v->hasView(tag)) return retBool(L, false);
+    for (int i = 0; i < 3; ++i)
+        if (!lua_isnoneornil(L, 2 + i)) v->setViewProp(tag, std::string("light") + char('X' + i), num(L, 2 + i));
+    if (!lua_isnoneornil(L, 5)) v->setViewColor(tag, "light", psych::parseColor(str(L, 5)));
+    if (!lua_isnoneornil(L, 6)) v->setViewColor(tag, "ambient", psych::parseColor(str(L, 6)));
+    return retBool(L, true);
+}
+
+// "00000000" (the default) leaves the stage seen through it; "FF000000" black.
+int l_setView3DBackground(lua_State* L) {
+    const std::string tag = str(L, 1);
+    Script3D* v = V3(L, "setView3DBackground");
+    if (!v || !v->hasView(tag)) return retBool(L, false);
+    std::string c = str(L, 2, "00000000");
+    uint32_t argb = psych::parseColor(c);
+    std::string hex = c;
+    if (hex.rfind("0x", 0) == 0 || hex.rfind("0X", 0) == 0) hex = hex.substr(2);
+    if (hex.rfind("#", 0) == 0) hex = hex.substr(1);
+    if (hex.size() <= 6) argb |= 0xFF000000u;  // no alpha given: opaque
+    return retBool(L, v->setViewColor(tag, "background", argb));
+}
+
+int l_setView3DProperty(lua_State* L) {
+    const std::string tag = str(L, 1), field = str(L, 2);
+    Script3D* v = V3(L, "setView3DProperty");
+    if (!v) return retBool(L, false);
+    const bool ok = v->setViewProp(tag, field, lua_type(L, 3) == LUA_TBOOLEAN ? (lua_toboolean(L, 3) ? 1.0 : 0.0) : num(L, 3));
+    if (!ok) warn(L, "setView3DProperty: no " + field + " on 3D view " + tag);
+    return retBool(L, ok);
+}
+
+int l_getView3DProperty(lua_State* L) {
+    Script3D* v = G(L).views3d();
+    double d = 0;
+    const std::string field = str(L, 2);
+    if (!v || !v->getViewProp(str(L, 1), field, d)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (field == "ortho" || field == "lit") lua_pushboolean(L, d != 0);
+    else push(L, Value(d));
+    return 1;
 }
 
 int l_makeAnimatedLuaSprite(lua_State* L) {
@@ -2479,6 +2728,15 @@ const Fn kFunctions[] = {
     {"setRatingPercent", l_setRatingPercent}, {"setRatingName", l_setRatingName}, {"setRatingFC", l_setRatingFC},
     {"endSong", l_endSong}, {"restartSong", l_restartSong}, {"exitSong", l_exitSong},
     {"startCountdown", l_startCountdown}, {"startVideo", l_startVideo}, {"makeVideoSprite", l_makeVideoSprite}, {"startDialogue", l_startDialogue},
+    {"makeLuaView3D", l_makeLuaView3D}, {"makeModel3D", l_makeModel3D}, {"makeShape3D", l_makeShape3D},
+    {"removeModel3D", l_removeModel3D}, {"model3DExists", l_model3DExists}, {"view3DExists", l_view3DExists},
+    {"setModel3DTexture", l_setModel3DTexture}, {"setModel3DProperty", l_setModel3DProperty},
+    {"getModel3DProperty", l_getModel3DProperty}, {"setModel3DPosition", l_setModel3DPosition},
+    {"setModel3DRotation", l_setModel3DRotation}, {"setModel3DScale", l_setModel3DScale},
+    {"playModel3DAnimation", l_playModel3DAnimation}, {"stopModel3DAnimation", l_stopModel3DAnimation},
+    {"model3DAnimationFinished", l_model3DAnimationFinished}, {"getModel3DAnimations", l_getModel3DAnimations},
+    {"setView3DCamera", l_setView3DCamera}, {"setView3DLight", l_setView3DLight}, {"setView3DBackground", l_setView3DBackground},
+    {"setView3DProperty", l_setView3DProperty}, {"getView3DProperty", l_getView3DProperty},
     {"addCharacterToList", l_addCharacterToList}, {"changeCharacter", l_changeCharacter},
     {"initSaveData", l_initSaveData}, {"flushSaveData", l_flushSaveData}, {"eraseSaveData", l_eraseSaveData},
     {"setDataFromSave", l_setDataFromSave}, {"getDataFromSave", l_getDataFromSave},

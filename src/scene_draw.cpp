@@ -508,11 +508,13 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
     const psych::AtlasFrame& f = g.frames[size_t(clampv(s.frame, 0, int(g.frames.size()) - 1))];
 
     Texture2D* tex = nullptr;
+    bool upsideDown = false;  // a 3D view's render texture
     if (!g.solid) {
         if (f.tex >= g.files.size()) return;
         const std::string& file = g.files[f.tex];
         tex = texture(file);
         if (!tex) return;
+        upsideDown = !upsideDown_.empty() && upsideDown_.count(file);
         const int want = s.antialiasing && smoothScaling ? 1 : 0;
         int& cur = filter_[file];
         if (cur != want) {
@@ -566,6 +568,8 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         } else {  // stored rotated 90 degrees clockwise
             u[0] = x1; v[0] = y0; u[1] = x1; v[1] = y1; u[2] = x0; v[2] = y1; u[3] = x0; v[3] = y0;
         }
+        if (upsideDown)
+            for (float& t : v) t = 1.0f - t;
     } else {
         // makeGraphic: a bitmap of its own in Flixel, so a shader on it sees
         // openfl_TextureCoordv run from 0 to 1 across the sprite (sampling the
@@ -686,10 +690,12 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         const scene::Graphic& g = *s.graphic;
         const psych::AtlasFrame& f = g.frames[size_t(clampv(s.frame, 0, int(g.frames.size()) - 1))];
         Texture2D* tex = nullptr;
+        bool upsideDown = false;
         if (!g.solid) {
             if (f.tex >= g.files.size()) continue;
             tex = texture(g.files[f.tex]);
             if (!tex) continue;
+            upsideDown = !upsideDown_.empty() && upsideDown_.count(g.files[f.tex]);
         }
         // The frame's part of the image (cut to it, as drawSprite does).
         float rx = f.x, ry = f.y, rw = f.w, rh = f.h;
@@ -726,6 +732,8 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             } else {
                 u[0] = x1; v[0] = y0; u[1] = x1; v[1] = y1; u[2] = x0; v[2] = y1; u[3] = x0; v[3] = y0;
             }
+            if (upsideDown)
+                for (float& t : v) t = 1.0f - t;
         } else {
             u[0] = 0; v[0] = 0; u[1] = 1; v[1] = 0; u[2] = 1; v[2] = 1; u[3] = 0; v[3] = 1;
         }

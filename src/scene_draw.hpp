@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -57,9 +58,17 @@ public:
     static Vector2 toScreen(const scene::Camera& c, float x, float y, float sfx, float sfy);
     Texture2D* texture(const std::string& file);
     bool takeKept(const std::string& file);  // a kept picture of this file, if it has not changed
-    // Textures owned elsewhere (video frames), drawn for graphics whose file is `key`.
-    void setDynamicTexture(const std::string& key, const Texture2D& t) { dynamic_[key] = t; }
-    void removeDynamicTexture(const std::string& key) { dynamic_.erase(key); }
+    // Textures owned elsewhere (video frames, 3D views), drawn for graphics
+    // whose file is `key`; upsideDown: a render texture's (its first row at the bottom).
+    void setDynamicTexture(const std::string& key, const Texture2D& t, bool upsideDown = false) {
+        dynamic_[key] = t;
+        if (upsideDown) upsideDown_.insert(key);
+        else upsideDown_.erase(key);
+    }
+    void removeDynamicTexture(const std::string& key) {
+        dynamic_.erase(key);
+        upsideDown_.erase(key);
+    }
     void clear();
     // Draws `src` (a camera rendered to a texture) through the camera's
     // shaders into `dest` on the current target.
@@ -129,6 +138,7 @@ private:
     Font* font(const std::string& file);
     std::map<std::string, Texture2D> tex_;
     std::map<std::string, Texture2D> dynamic_;
+    std::set<std::string, std::less<>> upsideDown_;
     std::map<std::string, int> filter_;
     std::map<std::string, Font> fonts_;
     int blend_ = 0;

@@ -353,6 +353,47 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `startDialogue(file, music)` | Psych's dialogue box: `data/<song>/<file>.json` (`<file>_<language>.json` first), portraits from `images/dialogue/<name>.json`, the speech bubble, each line typed at its speed with its sound; ENTER next line, ESC skip (`onNextDialogue(count)`, `onSkipDialogue(count)`). `music` plays under it, fading in. When it ends the countdown starts (or the song ends, after the song). Returns false when the file is missing or badly formatted. |
 | `startVideo(name)` | Plays `videos/<name>.mp4` (onVideoFinished when done). |
 
+## 3D (Pulseforge Rewrite)
+
+3D in the stage (issue #114, the Source engine's 3D): a **view** is a picture of a 3D space - models from files or shapes, lit by a sun and an ambient light, animated as their files say, seen through the view's camera - shown by a sprite of its tag like any other (`addLuaSprite`, cameras, scroll factor, alpha, scale, blend, shaders, tweens on its `x`, `y`, `angle`...). Everything is redrawn each frame from what the script set, so moving a model is setting its property in `onUpdate`.
+
+```lua
+function onCreate()
+  makeLuaView3D('room', 240, 60, 800, 450)   -- 800x450 pixels at (240, 60)
+  setScrollFactor('room', 0, 0)
+  addLuaSprite('room', true)
+  setView3DCamera('room', 0, 2.5, 6.5, 0, 0.6, 0, 45)
+  makeShape3D('floor', 'room', 'plane', 9, 5)
+  makeModel3D('statue', 'room', 'statue.glb')   -- models/statue.glb of the mod
+  playModel3DAnimation('statue', 'idle')
+end
+function onUpdate(elapsed)
+  setModel3DProperty('statue', 'angleY', getSongPosition() / 1000 * 45)
+end
+```
+
+| Function | What it does |
+|---|---|
+| `makeLuaView3D(tag, x, y, width, height)` | A 3D view and the sprite showing it (width x height pixels, up to 4096; default 640 x 360). See-through where nothing is drawn. |
+| `makeModel3D(tag, view, file)` | A model in the view: glTF (`.glb`, `.gltf`), OBJ (with its `.mtl` and pictures), IQM, M3D or MagicaVoxel `.vox`, as given under the mod's folders or in `models/` (any of those endings when the name has none). |
+| `makeShape3D(tag, view, shape, a, b, c)` | A shape: `cube` (width, height, depth), `sphere` and `hemisphere` (radius), `plane` (width, depth; facing up), `cylinder` and `cone` (radius, height), `torus` (radius, the tube's radius), `knot` (width, the tube's thickness 0.5 to 3). |
+| `removeModel3D(tag)` | Removes the model. |
+| `model3DExists(tag)`, `view3DExists(tag)` | Whether there is one of that tag. |
+| `setModel3DTexture(tag, image)` | `images/<image>.png` over the model (its every material). |
+| `setModel3DPosition(tag, x, y, z)` | Where it stands (Y up). |
+| `setModel3DRotation(tag, x, y, z)` | Its angles about X, Y and Z, in degrees. |
+| `setModel3DScale(tag, x, y, z)` | Its size (one number: all three). |
+| `setModel3DProperty(tag, field, value)`, `getModel3DProperty(tag, field)` | `x`, `y`, `z`, `angleX`, `angleY`, `angleZ`, `scaleX`, `scaleY`, `scaleZ`, `scale`, `alpha`, `visible`, `color` (a colour, as `'FF8000'`); `animations` (how many) to read. |
+| `getModel3DAnimations(tag)` | The names of the model's animations (glTF, IQM, M3D), in order. |
+| `playModel3DAnimation(tag, name, loop, fps)` | Plays an animation by name or number (0 the first); loop true by default; fps 0: the file's (60 for glTF and M3D, 30 for IQM). |
+| `stopModel3DAnimation(tag)`, `model3DAnimationFinished(tag)` | Stops it where it is; whether one not looping has ended. |
+| `setView3DCamera(view, x, y, z, targetX, targetY, targetZ, fov)` | Where the camera is, the point it looks at, and its field of view in degrees (45 by default). |
+| `setView3DLight(view, dirX, dirY, dirZ, color, ambient)` | Where the sun shines to (`-0.4, -1, -0.6` by default), its colour (`'FFFFFF'`) and the ambient light's (`'4C4C4C'`). |
+| `setView3DBackground(view, color)` | The view's own background: `'00000000'` (the default) shows the stage through it, six digits are opaque (`'000000'`), eight give the alpha first (`'80000020'`). |
+| `setView3DProperty(view, field, value)`, `getView3DProperty(view, field)` | `camX`, `camY`, `camZ`, `targetX`, `targetY`, `targetZ`, `upX`, `upY`, `upZ`, `fov` (the height seen when `ortho`), `ortho` (true: no perspective), `lightX`, `lightY`, `lightZ`, `lit` (false: the models' own colours, unlit); `width` and `height` to read. |
+
+The models are lit per pixel (the ambient light, and the sun on each face by how much it faces it) with OpenGL 3.3, ES 2 (phones and tablets) and 2.1 alike; a glTF's skeleton animations move its mesh on the processor. The views are drawn only while their sprite is on the stage and visible, and Render Mode's videos have them as the screen does.
+
 ## Strings, numbers and colours
 
 | Function | What it does |

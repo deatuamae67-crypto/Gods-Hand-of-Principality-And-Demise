@@ -154,6 +154,8 @@ PlayState::~PlayState() {
     stopPauseMusic();
     freePauseShot();
     scripts_.reset();
+    if (views3d_ && IsWindowReady()) views3d_->clear(&renderer_);
+    views3d_.reset();
     releaseAudio();
     if (hudRt_.id && IsWindowReady()) UnloadRenderTexture(hudRt_);
     if (camRt_.id && IsWindowReady()) UnloadRenderTexture(camRt_);
@@ -263,6 +265,7 @@ void PlayState::update(double dt) {
         }
     }
     if (psych_ && updateVideos(dt)) return;  // a cutscene holds the game
+    if (views3d_) views3d_->update(dt);      // the 3D models' animations
     if (psych_ && dialogue_) updateDialogue(dt);
     if (psych_ && substate_.active) {
         const std::string name = substate_.name;
