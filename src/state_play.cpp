@@ -448,7 +448,9 @@ void PlayState::update(double dt) {
     updateVisualizer(dt);
     beatPulse_ = std::max(0.0f, beatPulse_ - float(dt) * 4.0f);
     minePulse_ = std::max(0.0f, minePulse_ - float(dt) * 3.0f);
-    // The bar shows what is inside it: Over Health past either end shows it full or empty.
+    // The bar shows what is inside it. Over Health (issue #140, H-Slice's):
+    // the frame's health past either end (with its side's Over Health) takes
+    // the icons past it, then the health comes back to the end.
     // Options > Smooth health bar (issue #104, JS Engine's Health Tweening): eased, else where the health is.
     // Denpa Engine's health bug: what the opponent's hits took from the bar alone, going back to the health.
     const float barTop = float(std::max(0.0, session_.maxHealth));
@@ -456,7 +458,9 @@ void PlayState::update(double dt) {
         drainShown_ = std::clamp(approach(drainShown_, 0.0f, 6.0f, float(dt)), -barTop, barTop);
         if (std::fabs(drainShown_) < 1e-5f) drainShown_ = 0;
     }
-    const float healthNow = std::clamp(float(std::clamp(session_.health, 0.0, double(barTop))) - drainShown_, 0.0f, barTop);
+    const float lowest = cfg_.overOpp ? -kOverShown * barTop : 0.0f, highest = cfg_.overBf ? kOverShown * barTop : barTop;
+    const double frameHealth = session_.settleOver();
+    const float healthNow = std::clamp(float(std::clamp(frameHealth, double(lowest), double(highest))) - drainShown_, lowest, highest);
     healthShown_ = a.settings.smoothHealth ? approach(healthShown_, healthNow, 10.0f, float(dt)) : healthNow;
     if (speedTweenDur_ > 0) {
         speedTweenT_ = std::min(speedTweenDur_, speedTweenT_ + dt);
@@ -3599,7 +3603,7 @@ void PlayState::updateHudObjects(double dt) {
     updateIconBounce(dt);
     if (const scene::Sprite* bar = hudObject("healthBar")) {
         const float inset = psychUi().healthBarSize().x > 0 ? psychUi().barInset() : 3.0f;
-        const float hp = std::clamp(healthShown_ / float(session_.maxHealth), 0.0f, 1.0f), leftFrac = playerLeft_ ? hp : 1.0f - hp;
+        const float hp = iconHealth(), leftFrac = playerLeft_ ? hp : 1.0f - hp;
         const float center = bar->x + inset + (bar->width - 2 * inset) * leftFrac;
         if (p1) p1->x = iconHomeX_[1] = center + (150 * p1->scaleX - 150) * 0.5f - 26;
         if (p2) p2->x = iconHomeX_[0] = center - 150 * p2->scaleX * 0.5f - 52;
@@ -3749,6 +3753,8 @@ void PlayState::drawHud() {
     const float hp = std::clamp(healthShown_ / float(session_.maxHealth), 0.0f, 1.0f);
     const float leftFrac = playerLeft_ ? hp : 1.0f - hp;
     const float split = bx + bw * leftFrac;  // Psych's barCenter
+    const float iconHp = iconHealth();  // past the ends with Over Health (#140)
+    const float iconSplit = bx + bw * (playerLeft_ ? iconHp : 1.0f - iconHp);
     // Health bar opacity: Psych songs start healthBar and the icons at that alpha.
     const float barOpacity = psych_ ? 1.0f : s.healthBarAlpha;
     const scene::Sprite* barObj = hudObject("healthBar");
@@ -3795,8 +3801,8 @@ void PlayState::drawHud() {
                 sx = iconPose_[i].sx;
                 sy = iconPose_[i].sy;
             }
-            pos = look ? Vector2{i == 0 ? split - 75.0f * sx + 23.0f : split + 75.0f * sx - 26.0f, frame.y}
-                       : Vector2{split + (i == 0 ? -36.0f : 36.0f), by + bh * 0.5f};
+            pos = look ? Vector2{i == 0 ? iconSplit - 75.0f * sx + 23.0f : iconSplit + 75.0f * sx - 26.0f, frame.y}
+                       : Vector2{iconSplit + (i == 0 ? -36.0f : 36.0f), by + bh * 0.5f};
             if (io) {
                 pos.x += io->x - iconHomeX_[i] - barMoved.x;
                 pos.y += io->y - hudHome_[name].y - barMoved.y;
@@ -4120,12 +4126,16 @@ void PlayState::drawHud() {
                           fade(WHITE, 0.85f * ttAlpha), Align::Center, 1.5f);
         }
     }
-    drawSongPercent(barFrame, prog, timeIn);
+    // The time bar's: not with it off, nor where a script or a showcase hid
+    // it and its time (issue #147).
+    if (s.timeBar != kTimeOff && (tbShown || ttShown))
+        drawSongPercent(barFrame, prog, timeIn * std::max(tbShown ? tbAlpha : 0.0f, ttShown ? ttAlpha : 0.0f));
 }
 
 // Options > Song percentage (#104): how far the song is, left or right of
 // the time bar, in the middle under its time (over it in downscroll), or
-// where Options put it - beside where the bar would be when it is off.
+// where Options put it - beside where the bar would be when only its time
+// shows (the No Bar types).
 void PlayState::drawSongPercent(Rectangle bar, float frac, float alpha) const {
     const Settings& s = app().settings;
     if (s.songPercent <= kPercentOff || s.songPercent >= kPercentPlaceCount || cutscene_ || showcaseHides("timeBar") || showcaseNotesAlone()) return;

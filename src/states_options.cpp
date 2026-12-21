@@ -99,9 +99,9 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
-            {Row::Choice, "Over health", "As H-Slice+JS's: health past the bar's ends is kept. BF Only: what your hits give past "
-             "the top stays (the bar shows it full while that is used up first). Opponent Only: the opponent's drain goes on past "
-             "an empty bar without ending the run - hit notes to climb back; a miss there ends it. Both: the two.", nullptr,
+            {Row::Choice, "Over health", "As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past "
+             "them, then comes back to the end. BF Only: what your hits give past the top. Opponent Only: what the opponent's "
+             "drain takes past an empty bar (the drain never ends the run; a miss there does). Both: the two.", nullptr,
              nullptr, 0, 0, 0, &s.overHealth, {0, 1, 2, 3}, {"Off", "BF Only", "Opponent Only", "Both"}},
             {Row::Bool, "Act as one hit for holds", "As Psych 1.0's Sustains as One Note: a held note gives health only when "
              "hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).",
@@ -295,7 +295,7 @@ public:
              {"0:12", "0:12.3", "0:12.34", "0:12.345"}},
             {Row::Bool, "  Time text bounce", "The time bar's time bounces on each beat of the song.", &s.timeBounce},
             {Row::Choice, "Song percentage", "How far the song is, in percent: left or right of the time bar, in the middle under its "
-             "time (over it in downscroll), or where Percentage X and Y put it.", nullptr, nullptr, 0, 0, 0, &s.songPercent, {0, 1, 2, 3, 4},
+             "time (over it in downscroll), or where Percentage X and Y put it. Not with the time bar off.", nullptr, nullptr, 0, 0, 0, &s.songPercent, {0, 1, 2, 3, 4},
              {"Off", "Left", "Middle", "Right", "Custom"}},
             {Row::Choice, "  Percentage decimals", "", nullptr, nullptr, 0, 0, 0, &s.songPercentDecimals, {0, 1, 2, 3},
              {"42%", "42.5%", "42.57%", "42.571%"}},

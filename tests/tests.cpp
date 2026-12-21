@@ -1620,7 +1620,7 @@ static void testGameModifiers() {
         s.update(1800);
         CHECK(!s.dead);
     }
-    {  // Over Health (issue #104): yours past the bar's top is kept
+    {  // Over Health (issues #104 and #140, H-Slice's): yours past the bar's top for the frame, then back to it
         Chart c = simpleChart();
         SessionConfig o;
         o.overBf = true;
@@ -1631,9 +1631,12 @@ static void testGameModifiers() {
         s.press(0, 1000);
         plain.press(0, 1000);
         CHECK(near(s.health, 2.023) && plain.health == 2.0);
+        CHECK(near(s.settleOver(), 2.023) && s.health == 2.0);  // the frame's, for the icons; then the top
+        CHECK(plain.settleOver() == 2.0 && plain.health == 2.0);
         s.scriptHealth(5);  // a script's too
-        s.setMaxHealth(1);  // and a lower top leaves it be
+        s.setMaxHealth(1);  // and a lower top leaves it be to the frame's end
         CHECK(near(s.health, 5));
+        CHECK(near(s.settleOver(), 5) && s.health == 1.0);
         plain.setMaxHealth(1);
         CHECK(plain.health == 1.0);
     }
@@ -1654,7 +1657,7 @@ static void testGameModifiers() {
         s.update(1001);
         CHECK(near(s.health, 0.3));
     }
-    {  // The opponent's Over Health: the drain goes on under 0; hits climb back, a miss there ends the run
+    {  // The opponent's Over Health: the drain goes on under 0 for the frame; hits climb back, a miss there ends the run
         Chart c = simpleChart();
         SessionConfig o;
         o.overOpp = true;
@@ -1668,6 +1671,7 @@ static void testGameModifiers() {
         CHECK(near(s.health, -0.177) && !s.dead);
         s.scriptHealth(-0.1);  // a script raising it: no end either
         CHECK(near(s.health, -0.1) && !s.dead);
+        CHECK(near(s.settleOver(), -0.1) && s.health == 0.0 && !s.dead);  // back to 0 after the frame
         s.update(1800);  // the note at 1500 missed
         CHECK(s.dead);
         Session z;
@@ -1735,6 +1739,44 @@ static void testGameModifiers() {
         m.update(3100);
         mo.update(3100);
         CHECK(near(m.health - mo.health, 2 * 13 * 0.023));  // floor(1000 / 83.3) + 1 = 13, each twice
+    }
+    {  // Issue #143: the opponent's held notes drain piece by piece as yours give health (Act as one hit for holds off)
+        Chart c;
+        c.keys = 4;
+        Note h;
+        h.time = 1000;
+        h.lane = 0;
+        h.side = 0;
+        h.length = 1000;
+        c.notes.push_back(h);
+        c.finalize(120);
+        SessionConfig o;
+        o.stepMsAt = [&c](double ms) { return c.stepMs(ms); };
+        Session s, one;
+        s.init(c, o);
+        o.holdsOneHit = true;
+        one.init(c, o);
+        for (Session* p : {&s, &one}) {
+            p->setDrain(0.01, 0.1, false);
+            p->health = 1.5;
+        }
+        s.update(1001);  // the head, and the piece at 1000
+        one.update(1001);
+        CHECK(near(one.health, 1.49) && near(s.health, 1.48));
+        s.update(1400);  // the pieces at 1125, 1250 and 1375
+        CHECK(near(s.health, 1.45));
+        s.update(2100);  // held to its end: all nine
+        one.update(2100);
+        CHECK(near(s.health, 1.5 - 0.01 - 9 * 0.01) && near(one.health, 1.49));
+        // The drain's floor stops the pieces too, and the note multiplier counts each.
+        o.holdsOneHit = false;
+        Session f;
+        f.init(c, o);
+        f.setDrain(0.01, 0.1, false);
+        f.setNoteMultiplier(0, 10);
+        f.health = 1.15;
+        f.update(2100);
+        CHECK(near(f.health, 1.15 - 2 * 0.1));  // over 1.0 twice (the head and one piece), then stopped
     }
 }
 

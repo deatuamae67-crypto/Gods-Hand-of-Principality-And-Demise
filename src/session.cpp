@@ -94,9 +94,10 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
 }
 
 void Session::addHealth(double v) {
-    // Over Health (issue #104): yours past the top is kept; under 0 - where
-    // only the opponent's drain takes it (drainHealth) - a gain climbs back
-    // from where it is, and a loss ends the run as at 0.
+    // Over Health (issues #104 and #140): yours past the top to the end of
+    // the frame (settleOver); under 0 - where only the opponent's drain takes
+    // it (drainHealth) - a gain climbs back from where it is, and a loss ends
+    // the run as at 0.
     const double top = cfg_.overBf ? std::max(maxHealth, health + v) : maxHealth;
     const double bottom = std::min(0.0, health);
     health = std::clamp(health + v, bottom, std::max(bottom, top));
@@ -104,7 +105,8 @@ void Session::addHealth(double v) {
 }
 
 // The opponent's drain (issue #104): it empties the bar down to 0 at most -
-// on past it with the opponent's Over Health - and never ends the run itself.
+// past it for the frame with the opponent's Over Health - and never ends the
+// run itself.
 void Session::drainHealth(double v) {
     if (v < 0) return addHealth(-v);  // a negative drain gives health
     health = std::max(cfg_.overOpp ? -std::numeric_limits<double>::infinity() : std::min(0.0, health), health - v);
@@ -327,13 +329,17 @@ void Session::startHold(int side, int lane, size_t idx, double songMs,const Even
     ah = (long long)idx;
 }
 
-void Session::holdPieces(LaneNote& n, double songMs) {
-    if (cfg_.holdsOneHit || n.len <= 0) return;
+double Session::pieceStep(LaneNote& n) const {
     if (!(n.pieceStep > 0)) {
         const double step = cfg_.stepMsAt ? cfg_.stepMsAt(n.t) : 125.0;
         n.pieceStep = float(step > 0.01 && std::isfinite(step) ? step : 125.0);
     }
-    const double step = n.pieceStep;
+    return n.pieceStep;
+}
+
+void Session::holdPieces(LaneNote& n, double songMs) {
+    if (cfg_.holdsOneHit || n.len <= 0) return;
+    const double step = pieceStep(n);
     if (n.len < step) return;  // no pieces: shorter than a step
     // floor(length / step) + 1 pieces (a hair's leeway: the step is kept as a float).
     const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
@@ -343,10 +349,25 @@ void Session::holdPieces(LaneNote& n, double songMs) {
     }
 }
 
+// The opponent's held notes (issue #143): with Act as one hit for holds off,
+// each of their pieces drains as a note of its own does - as your pieces
+// give health, and JS Engine's sustain pieces drain it.
+void Session::drainPieces(LaneNote& n, double songMs) {
+    if (cfg_.holdsOneHit || n.len <= 0 || cfg_.drain == 0) return;
+    const double step = pieceStep(n);
+    if (n.len < step) return;
+    const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    while (n.pieces < total && n.t + step * n.pieces <= songMs) {
+        if (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * double(mult_[0]))
+            drainHealth(cfg_.drain * double(mult_[0]));
+        ++n.pieces;
+    }
+}
+
 void Session::finishHold(int side, int lane, size_t idx,const EventVisitor* visitor) {
     LaneNote& n = lanes_[side][lane][idx];
     n.state = kHeldDone;
-    if (side != 1) return;
+    if (side != 1) return drainPieces(n, std::numeric_limits<double>::infinity());
     holdPieces(n, std::numeric_limits<double>::infinity());  // held to its end: every piece
     GameEvent e{};
     e.type = GameEvent::HoldDone;
@@ -427,9 +448,15 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
             }
             ++oc;
         }
-        if (oh >= 0 && songMs >= o[size_t(oh)].t + o[size_t(oh)].len) {
-            o[size_t(oh)].state = kHeldDone;
-            oh = -1;
+        if (oh >= 0) {
+            LaneNote& n = o[size_t(oh)];
+            if (songMs >= n.t + n.len) {
+                drainPieces(n, std::numeric_limits<double>::infinity());
+                n.state = kHeldDone;
+                oh = -1;
+            } else {
+                drainPieces(n, songMs);
+            }
         }
     }
     // Holds overlapped by a later one in their lane, each to its own end.
@@ -444,6 +471,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
             finishHold(b.side, b.lane, b.idx,visitor);
         } else {
             if (b.side == 1) holdPieces(n, songMs);
+            else drainPieces(n, songMs);
             bgHolds_[kept++] = b;
         }
     }

@@ -97,10 +97,11 @@ struct SessionConfig {
     // any of those misses ends the run (not in practice or botplay).
     double healthGain = 1.0, healthLoss = 1.0;
     bool instakill = false;
-    // Over Health (issue #104, H-Slice+JS's): overBf keeps what your hits
-    // give past the bar's top (the bar shows it full while the rest is used
-    // up first); overOpp lets the opponent's drain go on past its bottom -
-    // the drain never ends a run, a miss there does.
+    // Over Health (issues #104 and #140, H-Slice+JS's): overBf lets what
+    // your hits give go past the bar's top, overOpp the opponent's drain past
+    // its bottom, for the frame it happens in (settleOver brings it back to
+    // the end after the frame's icons went past it); the drain never ends a
+    // run, a miss there does.
     bool overBf = false, overOpp = false;
     // Options > Act as one hit for holds (issue #104, Psych 1.0's Sustains
     // as One Note): a held note gives no health past its hit. Off: Psych
@@ -202,10 +203,19 @@ public:
         else setHealth(v);
     }
     // JS Engine's changeMaxHealth: health kept under the new top (with your
-    // Over Health, what is past it stays).
+    // Over Health, what is past it stays to the end of the frame).
     void setMaxHealth(double v) {
         maxHealth = v;
         if (health > v && !cfg_.overBf) health = v;
+    }
+    // Over Health (issue #140, H-Slice's "it returns to 100% immediately
+    // after 1 frame"): the frame's health, past the bar's ends where Over
+    // Health let it, then health back inside them.
+    double settleOver() {
+        const double was = health;
+        if (health > maxHealth) health = std::max(0.0, maxHealth);
+        if (health < 0.0) health = 0.0;
+        return was;
     }
     bool dead = false;
     Count judged() const;
@@ -248,6 +258,8 @@ private:
     // (times Health Loss); a miss with Instakill on Miss ends the run.
     void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
     void holdPieces(LaneNote& n, double songMs);  // the held note's pieces up to songMs
+    void drainPieces(LaneNote& n, double songMs);  // the opponent's, draining (issue #143)
+    double pieceStep(LaneNote& n) const;  // a held note's piece length, kept on it
     void drainHealth(double v);  // the opponent's drain: never ends the run (issue #104)
     void loseHealth(double v) { addHealth(-v * cfg_.healthLoss); }
     void missed() {

@@ -426,6 +426,15 @@ private:
     std::vector<bool> gfSection_;  // sections whose notes GF mostly sings (the camera goes to her)
     void findGfSections();
     float camZoom_ = 1, hudZoom_ = 1, beatPulse_ = 0, minePulse_ = 0, healthShown_ = 1;
+    // Over Health (issue #140): how far past the bar's ends the icons go at
+    // most, in bars (H-Slice's have no end; this keeps them in a float's reach).
+    static constexpr float kOverShown = 1000.0f;
+    // Where the icons stand on the bar, 0 to 1 (the player's side full at 1),
+    // past its ends where the frame's health went with Over Health.
+    float iconHealth() const {
+        const float top = float(std::max(1e-9, session_.maxHealth));
+        return std::clamp(healthShown_ / top, cfg_.overOpp ? -kOverShown : 0.0f, cfg_.overBf ? kOverShown : 1.0f);
+    }
     // Denpa Engine's health bug (issue #104): what each opponent hit takes
     // from the bar alone (0: off), and what the bar shows taken, going back.
     double denpaDrain_ = 0;
