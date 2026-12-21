@@ -20,6 +20,7 @@
 #include "session.hpp"
 #include "discord_rpc.hpp"
 #include "forge_fetch.hpp"
+#include "media_player.hpp"
 #include "settings.hpp"
 #include "touch_ui.hpp"
 #include "mod_sync.hpp"
@@ -273,6 +274,8 @@ public:
     // folder when no copy has them (issue #64; Options > Download PulseForge
     // music): started by chooseMenuMusic() in the PulseForge style.
     ForgeFetch forgeFetch;
+    // The media player (issue #114): the player's songs and videos over every screen (CTRL+M).
+    MediaPlayer media;
     void findForgeMusic();
     void chooseMenuMusic();  // Psych's, PulseForge's or ours, as the style and the copies found say
     void applyVolumes();
@@ -400,6 +403,7 @@ private:
     float fade_ = 0;
     int fadeDir_ = 0;
     bool menuMusic_ = false;
+    bool menuHushed_ = false;  // muted for the media player
     double menuBpm_ = 100, menuLoop_ = 0;
     PcmPtr menuPcm_;
     std::future<PcmPtr> menuJob_;

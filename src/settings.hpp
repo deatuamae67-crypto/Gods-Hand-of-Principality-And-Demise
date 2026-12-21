@@ -518,6 +518,13 @@ struct Settings {
     // 3 Auto: 1280x720 at most, fewer pixels while the shaders make the game
     // lag (AutoShaderRes).
     int shaderRes = 3;
+    // The media player (issue #114): its volume (0-100), shuffle, repeat
+    // (0 off, 1 the list, 2 the track), and a video's picture in the corner
+    // while the player is hidden.
+    int mediaVolume = 70;
+    bool mediaShuffle = false;
+    int mediaRepeat = 1;
+    bool mediaCorner = true;
     // Psych's pixel notes on pixel stages (#104, Thorns).
     bool pixelNotes = true;
     // Options > Export name (issue #154): Export settings writes
@@ -600,6 +607,10 @@ struct Settings {
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);
         f("shaderRes", shaderRes, 0, 3);
+        f("mediaVolume", mediaVolume, 0, 100);
+        f("mediaShuffle", mediaShuffle);
+        f("mediaRepeat", mediaRepeat, 0, 2);
+        f("mediaCorner", mediaCorner);
         f("pixelNotes", pixelNotes);
     }
 

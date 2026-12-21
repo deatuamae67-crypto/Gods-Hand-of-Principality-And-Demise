@@ -1257,3 +1257,48 @@ A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice
 WEEK EDITOR	ÉDITEUR DE SEMAINES
 Editor look	Apparence des éditeurs
 The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or Pulseforge Rewrite's own purple ones.	Les boutons, champs, boîtes et onglets des éditeurs : ceux de Psych Engine, tels que Psych 1.0 et H-Slice les dessinent (boutons gris qui blanchissent sous la souris, champs blancs, boîtes noires, l'onglet choisi blanc), ou les violets de Pulseforge Rewrite lui-même.
+# The media player (issue #114)
+MEDIA PLAYER	LECTEUR MULTIMÉDIA
+Media player	Lecteur multimédia
+Your own songs and videos while you play, chart or look around (CTRL+M anywhere): the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays only in YouTube's own apps.	Tes propres chansons et vidéos pendant que tu joues, fais des charts ou explores (CTRL+M partout) : celles du dossier multimédia, ou un fichier téléchargé par son lien direct. YouTube Music ne peut pas être lu ici : sa musique ne se lit que dans les applications de YouTube.
+converting with ffmpeg...	conversion avec ffmpeg...
+No songs or videos yet	Pas encore de chansons ni de vidéos
+Nothing playing	Aucune lecture
+Previous	Précédent
+Play	Lire
+Pause	Pause
+Next	Suivant
+Repeat: Off	Répéter : Non
+Repeat: List	Répéter : Liste
+Repeat: Track	Répéter : Piste
+Put songs and videos in the media folder	Mets des chansons et des vidéos dans le dossier multimédia
+A song: no picture	Une chanson : pas d'image
+Videos show here	Les vidéos s'affichent ici
+Video in the corner: ON	Vidéo dans le coin : ACTIVÉ
+Video in the corner: OFF	Vidéo dans le coin : DÉSACTIVÉ
+Open the media folder	Ouvrir le dossier multimédia
+Look again	Chercher à nouveau
+%d file	%d fichier
+%d files	%d fichiers
+Link	Lien
+Download	Télécharger
+Downloading	Téléchargement
+Downloading...	Téléchargement...
+Songs and videos:	Chansons et vidéos :
+CTRL+M shows and hides the player. YouTube Music cannot play here: its music plays only in YouTube's own apps.	CTRL+M affiche et masque le lecteur. YouTube Music ne peut pas être lu ici : sa musique ne se lit que dans les applications de YouTube.
+Paused	En pause
+Playing	En lecture
+Could not play	Lecture impossible
+Could not read	Lecture du fichier impossible
+Saved	Enregistré
+No songs or videos yet: put them in the media folder, or download one by its link	Pas encore de chansons ni de vidéos : mets-les dans le dossier multimédia, ou télécharges-en un par son lien
+YouTube links cannot be downloaded: its music and videos play only in its own apps. A direct link to a file works.	Les liens YouTube ne peuvent pas être téléchargés : sa musique et ses vidéos ne se lisent que dans ses propres applications. Un lien direct vers un fichier marche.
+A link starts with https://	Un lien commence par https://
+A download is on its way already	Un téléchargement est déjà en cours
+No way to download here (curl was not found)	Impossible de télécharger ici (curl est introuvable)
+The download failed	Le téléchargement a échoué
+That link is not a song or a video (a page, or a file the player does not know)	Ce lien n'est ni une chanson ni une vidéo (une page, ou un fichier que le lecteur ne connaît pas)
+Could not keep it in the media folder	Impossible de le garder dans le dossier multimédia
+The media folder	Le dossier multimédia
+Needs ffmpeg to play (install it, or put ffmpeg next to the game)	Il faut ffmpeg pour le lire (installe-le, ou mets ffmpeg à côté du jeu)
+Could not convert with ffmpeg	Conversion impossible avec ffmpeg

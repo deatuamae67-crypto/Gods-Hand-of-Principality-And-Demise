@@ -226,6 +226,7 @@ add_library(gh_core STATIC
   src/note_splash.cpp
   src/chart_tools.cpp
   src/planck_time.cpp
+  src/media_files.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp
@@ -366,7 +367,8 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp
+                 tests/media_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
   if(MSVC)
     target_compile_options(gh_tests PRIVATE /utf-8)
@@ -709,6 +711,7 @@ if(GH_BUILD_GAME)
     src/play_splash.cpp
     src/scene_draw.cpp
     src/video.cpp
+    src/media_player.cpp
     src/state_results.cpp
     src/state_editor.cpp
     src/state_editors.cpp

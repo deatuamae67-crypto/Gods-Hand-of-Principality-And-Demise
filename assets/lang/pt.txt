@@ -1279,3 +1279,48 @@ A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice
 WEEK EDITOR	EDITOR DE SEMANAS
 Editor look	Aspeto dos editores
 The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or Pulseforge Rewrite's own purple ones.	Os botões, campos, caixas e separadores dos editores: os da Psych Engine, como a Psych 1.0 e o H-Slice os desenham (botões cinzentos que ficam brancos sob o rato, campos brancos, caixas pretas, o separador escolhido branco), ou os roxos do próprio Pulseforge Rewrite.
+# The media player (issue #114)
+MEDIA PLAYER	LEITOR DE MULTIMÉDIA
+Media player	Leitor de multimédia
+Your own songs and videos while you play, chart or look around (CTRL+M anywhere): the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays only in YouTube's own apps.	As tuas músicas e vídeos enquanto jogas, fazes charts ou exploras (CTRL+M em qualquer lado): os da pasta de multimédia, ou um ficheiro descarregado pela sua ligação direta. O YouTube Music não pode tocar aqui: a sua música só toca nas aplicações do próprio YouTube.
+converting with ffmpeg...	a converter com o ffmpeg...
+No songs or videos yet	Ainda não há músicas nem vídeos
+Nothing playing	Nada a tocar
+Previous	Anterior
+Play	Tocar
+Pause	Pausa
+Next	Seguinte
+Repeat: Off	Repetir: Não
+Repeat: List	Repetir: Lista
+Repeat: Track	Repetir: Faixa
+Put songs and videos in the media folder	Põe músicas e vídeos na pasta de multimédia
+A song: no picture	Uma música: sem imagem
+Videos show here	Os vídeos aparecem aqui
+Video in the corner: ON	Vídeo no canto: LIGADO
+Video in the corner: OFF	Vídeo no canto: DESLIGADO
+Open the media folder	Abrir a pasta de multimédia
+Look again	Procurar de novo
+%d file	%d ficheiro
+%d files	%d ficheiros
+Link	Ligação
+Download	Descarregar
+Downloading	A descarregar
+Downloading...	A descarregar...
+Songs and videos:	Músicas e vídeos:
+CTRL+M shows and hides the player. YouTube Music cannot play here: its music plays only in YouTube's own apps.	CTRL+M mostra e esconde o leitor. O YouTube Music não pode tocar aqui: a sua música só toca nas aplicações do próprio YouTube.
+Paused	Em pausa
+Playing	A tocar
+Could not play	Não foi possível tocar
+Could not read	Não foi possível ler
+Saved	Guardado
+No songs or videos yet: put them in the media folder, or download one by its link	Ainda não há músicas nem vídeos: põe-nos na pasta de multimédia, ou descarrega um pela sua ligação
+YouTube links cannot be downloaded: its music and videos play only in its own apps. A direct link to a file works.	As ligações do YouTube não se podem descarregar: a sua música e os seus vídeos só tocam nas aplicações dele. Uma ligação direta a um ficheiro funciona.
+A link starts with https://	Uma ligação começa por https://
+A download is on its way already	Já há uma transferência a decorrer
+No way to download here (curl was not found)	Não há forma de descarregar aqui (o curl não foi encontrado)
+The download failed	A transferência falhou
+That link is not a song or a video (a page, or a file the player does not know)	Essa ligação não é uma música nem um vídeo (é uma página, ou um ficheiro que o leitor não conhece)
+Could not keep it in the media folder	Não foi possível guardá-lo na pasta de multimédia
+The media folder	A pasta de multimédia
+Needs ffmpeg to play (install it, or put ffmpeg next to the game)	Precisa do ffmpeg para tocar (instala-o, ou põe o ffmpeg ao lado do jogo)
+Could not convert with ffmpeg	Não foi possível converter com o ffmpeg

@@ -3,6 +3,8 @@
 
 #include "input.hpp"
 
+#include <algorithm>
+
 #include "raylib.h"
 
 namespace gh {
@@ -109,6 +111,15 @@ void Input::clear() {
     wheel_ = wheelPend_ = 0;
     for (bool& n : nav_) n = false;
     for (bool& n : arrow_) n = false;
+}
+
+void Input::swallow() {
+    frame_.erase(std::remove_if(frame_.begin(), frame_.end(), [](const InputEvent& e) { return e.down; }), frame_.end());
+    for (int b = 0; b < 3; ++b) mouse_[b] = (unsigned char)(mouse_[b] & 2);  // releases kept: drags end
+    wheel_ = 0;
+    for (bool& n : nav_) n = false;
+    for (bool& n : arrow_) n = false;
+    chars_.clear();
 }
 
 bool Input::pressed(int code) const {

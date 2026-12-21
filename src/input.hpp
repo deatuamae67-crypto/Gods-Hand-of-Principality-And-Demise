@@ -30,6 +30,10 @@ public:
     void poll(double now);   // call right after raylib's PollInputEvents()
     void beginFrame(double dt);
     void clear();
+    // This frame's presses, clicks, wheel and typing taken by the media
+    // player's panel (issue #114): what is held stays held, and keys let go
+    // are still let go.
+    void swallow();
     // On-screen buttons: hold or release a key as if it were pressed for real.
     void setVirtual(int code, bool down, double now);
     // Testing (--click): a press and release of a mouse button, or wheel notches, this frame.

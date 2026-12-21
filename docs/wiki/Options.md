@@ -222,6 +222,20 @@ While a song is recorded, the bar at the top shows the video's length so far, wh
 | Hit sound polyphony | Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone). | Limiter, Unlimited, One at a time |
 | Auto listen song | Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE (LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its speed, R from the start at 1x, ESC stop. | on / off |
 | Listen from the start | Freeplay plays the song from its start, not from its middle: the song chosen and the one listened to (SPACE). | on / off |
+| Media player | Opens the media player (also `CTRL+M` on any screen). | - |
+
+### Media player
+
+Your own songs and videos while you play, chart or look around: `CTRL+M` on any screen opens the player over it (ESC, `CTRL+M` again, X or a click outside closes it).
+
+- **The media folder**: `media/` beside your settings (the game's folder when it is portable). OGG, MP3, WAV, QOA, XM and MOD play as they are; FLAC, M4A, AAC, Opus, WMA and AIFF, and MP4, WebM, MOV, MKV and AVI videos, are converted once with ffmpeg (kept in `cache/`); MPEG-1 videos (`.mpg`) play as they are. Folders inside it are listed too, two deep. **Open the media folder** opens it; **Look again** lists it again.
+- **Controls**: Previous (back to the start first after 3 seconds), Play/Pause, Next, Shuffle, Repeat (Off: stops at the end of the list; List; Track), the volume (- and +, kept apart from the game's) and the bar to jump in the song or video. With nothing typed, SPACE plays or pauses and LEFT/RIGHT go 5 seconds back or on.
+- **Videos** show in the panel and, with **Video in the corner** on, in the screen's bottom-right corner when it is closed (a click there opens the panel).
+- **In songs** opening the player pauses the song (the pause menu waits under it); in the menus, their music is muted while yours plays. Render Mode's videos never show or hear it.
+- **Download**: a direct link to a song or video file (`https://...`) is downloaded into the media folder, named by the link; a link with no file name gets its type from the file's first bytes, and a page or an unknown file is not kept.
+- **YouTube and YouTube Music** links are refused: their music and videos play only in YouTube's own apps, whose terms forbid downloading them, so the game neither streams nor keeps them.
+
+Settings: `mediaVolume` (0-100), `mediaShuffle`, `mediaRepeat` (0 Off, 1 List, 2 Track), `mediaCorner`.
 
 ## Debug
 

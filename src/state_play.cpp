@@ -254,6 +254,14 @@ void PlayState::update(double dt) {
             return;
         }
     }
+    // The media player's panel opened mid-song (issue #114): the song waits
+    // under it, in the pause menu.
+    if (a.media.shown() && !req_.preview && phase_ == Phase::Playing && !rendering_) {
+        if (!(scripts_ && scripts_->callStops("onPause"))) {
+            pause();
+            return;
+        }
+    }
     if (psych_ && updateVideos(dt)) return;  // a cutscene holds the game
     if (psych_ && dialogue_) updateDialogue(dt);
     if (psych_ && substate_.active) {

@@ -486,6 +486,9 @@ public:
              "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
              "has none.", &s.renderCountdown},
             {Row::Header, "AUDIO", ""},
+            {Row::Action, "Media player", "Your own songs and videos while you play, chart or look around (CTRL+M anywhere): "
+             "the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays "
+             "only in YouTube's own apps."},
             {Row::Number, "Master volume", "", nullptr, &s.masterVol, 0, 1, 0.05f},
             {Row::Number, "Music volume", "", nullptr, &s.musicVol, 0, 1, 0.05f},
             {Row::Number, "Sound effects", "", nullptr, &s.sfxVol, 0, 1, 0.05f},
@@ -566,6 +569,10 @@ public:
             if (r.label == "Note skin...") {
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
+            }
+            if (r.label == "Media player") {
+                r.value = [] { return std::string("CTRL+M"); };
+                r.action = [] { app().media.show(true); };
             }
             if (r.label == "Export settings") {
                 r.value = [] { return "saves/" + exportFileName(); };

@@ -51,6 +51,9 @@ extern unsigned int GhAudioPeriodMs, GhAudioPeriods;
 
 namespace gh {
 
+// --press "ctrl+<key>": the key with CTRL held (a bit above every key code).
+constexpr int kAutoCtrl = 1 << 20;
+
 static App* g_app = nullptr;
 App& app() { return *g_app; }
 
@@ -111,6 +114,10 @@ void App::stopMenuMusic() {
     mixer.stop();
     mixer.clear();
     menuMusic_ = false;
+    if (menuHushed_) {  // the media player's hush ends with it
+        mixer.setTrackVolume(Mixer::kInst, 1.0f);
+        menuHushed_ = false;
+    }
 }
 
 double App::menuBeat() {
@@ -370,14 +377,16 @@ int App::run(int argc, char** argv) {
             for (const std::string& item : splitCommas(next())) {
                 const size_t c = item.find(':');
                 if (c == std::string::npos) continue;
-                const std::string k = toLower(trim(item.substr(c + 1)));
+                std::string k = toLower(trim(item.substr(c + 1)));
+                const bool ctrl = k.rfind("ctrl+", 0) == 0;  // "ctrl+m": with CTRL held
+                if (ctrl) k = k.substr(5);
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
                          : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
                          : k == "del" ? KEY_DELETE : k == "bksp" ? KEY_BACKSPACE : k == "home" ? KEY_HOME : k == "end" ? KEY_END : 0;
                 if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
                     code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
-                if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code});
+                if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code | (ctrl ? kAutoCtrl : 0)});
             }
         }
         else if (!std::strcmp(a, "--click")) {
@@ -702,6 +711,9 @@ int App::run(int argc, char** argv) {
 
     menuBpm_ = menuTheme().bpm;
     findForgeMusic();
+    // The media player's folder (issue #114): beside the settings and saves
+    // (the game's own folder when it is portable, or with --base).
+    if (!userDir.empty()) media.setup(userDir + "media/", base);
     if (settings.psychUi) applyPsychUi();  // chooses the menu music too
     else chooseMenuMusic();
 
@@ -830,6 +842,7 @@ int App::run(int argc, char** argv) {
     // waited for: the game's App is never destroyed, and the thread would
     // otherwise run on into the exit's teardown (a crash in CI).
     if (menuJob_.valid()) menuJob_.wait();
+    media.shutdown();
     mixer.shutdown();
     psychUi().unload();
     sfxShutdown();
@@ -875,6 +888,14 @@ void App::frame() {
     if (input.pressed(KEY_F11) || (input.pressed(KEY_ENTER) && (input.isDown(KEY_LEFT_ALT) || input.isDown(KEY_RIGHT_ALT))))
         toggleFullscreen();
     volumeKeys();
+    // The media player (issue #114): CTRL+M anywhere; its panel takes the
+    // frame's presses while it is shown, and the menus' music waits, muted,
+    // while it plays.
+    if (media.update(input, dt)) input.swallow();
+    if (const bool hush = menuMusic_ && media.playing(); hush != menuHushed_) {
+        mixer.setTrackVolume(Mixer::kInst, hush ? 0.0f : 1.0f);
+        menuHushed_ = hush;
+    }
 
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
@@ -1017,6 +1038,7 @@ void App::frame() {
     }
     gfx::beginCanvas();
     if (fade_ > 0) DrawRectangleRec({-10, -10, gfx::W + 20, gfx::H + 20}, gfx::fade(BLACK, fade_));
+    media.draw();
     drawVolumeTray();
     if (renderer.active()) drawRenderBadge();
     const std::string msg = VideoRenderer::takeMessage();
@@ -1415,13 +1437,15 @@ bool App::colorblindTarget(int w, int h) {
 // --press: one key at a time, held for a frame.
 void App::autoPress() {
     if (autoRun.held) {
-        input.setVirtual(autoRun.held, false, now);
+        input.setVirtual(autoRun.held & ~kAutoCtrl, false, now);
+        if (autoRun.held & kAutoCtrl) input.setVirtual(KEY_LEFT_CONTROL, false, now);
         autoRun.held = 0;
         return;
     }
     if (autoRun.pressIndex < autoRun.presses.size() && now - startTime >= autoRun.presses[autoRun.pressIndex].first) {
         autoRun.held = autoRun.presses[autoRun.pressIndex++].second;
-        input.setVirtual(autoRun.held, true, now);
+        if (autoRun.held & kAutoCtrl) input.setVirtual(KEY_LEFT_CONTROL, true, now);
+        input.setVirtual(autoRun.held & ~kAutoCtrl, true, now);
     }
     while (autoRun.typeIndex < autoRun.typing.size() && now - startTime >= autoRun.typing[autoRun.typeIndex].first)
         input.injectText(autoRun.typing[autoRun.typeIndex++].second);

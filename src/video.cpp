@@ -3,12 +3,14 @@
 
 #include "video.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "common.hpp"
 #include "process.hpp"
@@ -144,6 +146,22 @@ void VideoPlayer::syncTo(double t) {
 }
 
 bool VideoPlayer::ended() const { return !plm_ || plm_has_ended(plm_); }
+double VideoPlayer::time() const { return plm_ ? plm_get_time(plm_) : 0.0; }
+void VideoPlayer::seek(double t) {
+    if (!plm_) return;
+    const double end = plm_get_duration(plm_);
+    plm_seek(plm_, std::max(0.0, end > 0 ? std::min(t, end) : t), 1);
+    pending_.clear();
+    if (frameDirty_ && tex_.id) {
+        UpdateTexture(tex_, rgba_.data());
+        frameDirty_ = false;
+    }
+}
+void VideoPlayer::pause(bool on) {
+    if (!audio_ || !IsAudioStreamValid(stream_)) return;
+    if (on) PauseAudioStream(stream_);
+    else ResumeAudioStream(stream_);
+}
 double VideoPlayer::duration() const { return plm_ ? plm_get_duration(plm_) : 0.0; }
 
 void VideoPlayer::setVolume(float v) {
@@ -187,6 +205,75 @@ std::string findBackgroundVideo(const std::vector<std::string>& places) {
     return {};
 }
 
+namespace {
+
+// `src` converted once with ffmpeg into baseDir/cache/<sub>/, named by its
+// path, size and time (an edited file converts again); `out` ffmpeg's
+// options for the copy.
+VideoSource ffmpegCopy(const std::string& src, const std::string& shown, const std::string& baseDir, const char* sub,
+                       const char* ext, const std::vector<std::string>& out, const char* what) {
+    VideoSource res;
+    std::error_code ec;
+    const auto size = fs::file_size(toPath(src), ec);
+    // (libc++ counts file times in __int128: narrow it before formatting.)
+    const long long time = (long long)fs::last_write_time(toPath(src), ec).time_since_epoch().count();
+    const size_t key = std::hash<std::string>{}(src + "|" + std::to_string((unsigned long long)size) + "|" + std::to_string(time));
+    const fs::path cacheDir = toPath(baseDir) / "cache" / sub;
+    char hex[32];
+    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)key);
+    const std::string dest = pathStr(cacheDir / (std::string(hex) + ext));
+    {
+        std::lock_guard<std::mutex> lk(g_jobsMtx);
+        auto it = g_jobs.find(dest);
+        if (it != g_jobs.end()) {
+            if (it->second->running) { res.converting = true; return res; }
+            if (!it->second->ok) { res.error = "could not convert " + shown + " with ffmpeg"; return res; }
+            res.playable = dest;
+            return res;
+        }
+    }
+    if (fs::exists(toPath(dest), ec)) {
+        res.playable = dest;
+        return res;
+    }
+    const std::string ffmpeg = findFfmpeg(baseDir);
+    if (ffmpeg.empty()) {
+        res.error = std::string(what) + " " + shown + " needs ffmpeg to play (install it or put ffmpeg next to the game)";
+        return res;
+    }
+    fs::create_directories(cacheDir, ec);
+    auto job = std::make_shared<Job>();
+    {
+        std::lock_guard<std::mutex> lk(g_jobsMtx);
+        g_jobs[dest] = job;
+    }
+    std::vector<std::string> args = {"-hide_banner", "-loglevel", "error", "-y", "-i", src};
+    args.insert(args.end(), out.begin(), out.end());
+    std::thread([ffmpeg, args, dest, job]() mutable {
+        const std::string part = dest + ".part";
+        args.push_back(part);
+        const int rc = runProcess(ffmpeg, args);
+        std::error_code e2;
+        bool ok = rc == 0 && fs::exists(toPath(part), e2) && fs::file_size(toPath(part), e2) > 0;
+        if (ok) fs::rename(toPath(part), toPath(dest), e2);
+        ok = ok && !e2;
+        if (!ok) fs::remove(toPath(part), e2);
+        std::lock_guard<std::mutex> lk(g_jobsMtx);
+        job->ok = ok;
+        job->running = false;
+    }).detach();
+    res.converting = true;
+    return res;
+}
+
+const std::vector<std::string>& mpegOptions() {
+    static const std::vector<std::string> o = {"-vf", "scale='trunc(min(1280,iw)/2)*2':-2", "-r", "30", "-c:v", "mpeg1video", "-q:v", "4",
+                                               "-bf", "0", "-c:a", "mp2", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-f", "mpeg"};
+    return o;
+}
+
+}  // namespace
+
 VideoSource findVideo(const scene::Files& files, const std::string& nameIn, const std::string& baseDir) {
     VideoSource out;
     std::string name = nameIn;
@@ -204,58 +291,21 @@ VideoSource findVideo(const scene::Files& files, const std::string& nameIn, cons
         out.error = "video not found: " + nameIn;
         return out;
     }
-    // Cache key: source path, size and time, so an edited video converts again.
-    std::error_code ec;
-    const auto size = fs::file_size(toPath(src), ec);
-    // (libc++ counts file times in __int128: narrow it before formatting.)
-    const long long time = (long long)fs::last_write_time(toPath(src), ec).time_since_epoch().count();
-    const size_t key = std::hash<std::string>{}(src + "|" + std::to_string((unsigned long long)size) + "|" + std::to_string(time));
-    const fs::path cacheDir = toPath(baseDir) / "cache" / "videos";
-    char hex[32];
-    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)key);
-    const std::string dest = pathStr(cacheDir / (std::string(hex) + ".mpg"));
-    {
-        std::lock_guard<std::mutex> lk(g_jobsMtx);
-        auto it = g_jobs.find(dest);
-        if (it != g_jobs.end()) {
-            if (it->second->running) { out.converting = true; return out; }
-            if (!it->second->ok) { out.error = "could not convert " + nameIn + " with ffmpeg"; return out; }
-            out.playable = dest;
+    return ffmpegCopy(src, nameIn, baseDir, "videos", ".mpg", mpegOptions(), "video");
+}
+
+VideoSource playableMedia(const std::string& path, bool video, const std::string& baseDir) {
+    const std::string shown = pathStr(toPath(path).filename());
+    if (video) {
+        if (endsWithI(path, ".mpg") || endsWithI(path, ".mpeg")) {
+            VideoSource out;
+            out.playable = path;
             return out;
         }
+        return ffmpegCopy(path, shown, baseDir, "videos", ".mpg", mpegOptions(), "video");
     }
-    if (fs::exists(toPath(dest), ec)) {
-        out.playable = dest;
-        return out;
-    }
-    const std::string ffmpeg = findFfmpeg(baseDir);
-    if (ffmpeg.empty()) {
-        out.error = "video " + nameIn + " needs ffmpeg to play (install it or put ffmpeg next to the game)";
-        return out;
-    }
-    fs::create_directories(cacheDir, ec);
-    auto job = std::make_shared<Job>();
-    {
-        std::lock_guard<std::mutex> lk(g_jobsMtx);
-        g_jobs[dest] = job;
-    }
-    std::thread([ffmpeg, src, dest, job] {
-        const std::string part = dest + ".part";
-        const int rc = runProcess(ffmpeg, {"-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vf",
-                                           "scale='trunc(min(1280,iw)/2)*2':-2", "-r", "30", "-c:v", "mpeg1video", "-q:v",
-                                           "4", "-bf", "0", "-c:a", "mp2", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-f",
-                                           "mpeg", part});
-        std::error_code e2;
-        bool ok = rc == 0 && fs::exists(toPath(part), e2) && fs::file_size(toPath(part), e2) > 0;
-        if (ok) fs::rename(toPath(part), toPath(dest), e2);
-        ok = ok && !e2;
-        if (!ok) fs::remove(toPath(part), e2);
-        std::lock_guard<std::mutex> lk(g_jobsMtx);
-        job->ok = ok;
-        job->running = false;
-    }).detach();
-    out.converting = true;
-    return out;
+    static const std::vector<std::string> ogg = {"-vn", "-c:a", "libvorbis", "-q:a", "6", "-ar", "44100", "-f", "ogg"};
+    return ffmpegCopy(path, shown, baseDir, "media", ".ogg", ogg, "song");
 }
 
 }  // namespace gh
