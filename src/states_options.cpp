@@ -154,7 +154,8 @@ public:
             {Row::Bool, "  Opponent note splashes", "The opponent's hits splash on its receptors too, as H-Slice+JS's Opponent "
              "Note Splash.", &s.opponentSplashes},
             {Row::Bool, "  Hold note splashes", "A splash on the receptor while you hold a note, and a burst when the hold ends, "
-             "as H-Slice+JS's Hold Splashes (its holdCover picture when your Psych copy or the mod has one).", &s.holdSplashes},
+             "as H-Slice+JS's Hold Splashes: Psych's hold splash picture (noteSplashes/holdSplashes) or H-Slice's holdCover when "
+             "your Psych copy or the mod has one.", &s.holdSplashes},
             {Row::Bool, "  Opponent hold splashes", "The same on the opponent's receptors while it holds its notes.",
              &s.opponentHoldSplashes},
             {Row::Choice, "  Splash count", "How many splashes a receptor shows at once (No limit: every one). A skin's splash "

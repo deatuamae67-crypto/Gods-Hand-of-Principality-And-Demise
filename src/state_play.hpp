@@ -693,9 +693,9 @@ private:
     void splashLimit(int side, int lane);
     // Hold note splashes (issue #104, H-Slice+JS's): one a receptor while its
     // notes are held (until: the song ms the last of them ends), then the end
-    // burst - H-Slice's holdCover picture when the Psych copy or a mod has
-    // one (its loop and end animations, in the note's colours), else the
-    // game's own glow and sparks.
+    // burst - Psych's hold splash (issue #142) or H-Slice's holdCover picture
+    // when the Psych copy or a mod has one (its start, loop and end
+    // animations, in the note's colours), else the game's own glow and sparks.
     struct HoldCover {
         bool on = false, ending = false;
         double until = 0, since = 0;  // song ms: the holds' end; the loop's (or the end's) start
@@ -704,7 +704,8 @@ private:
     };
     HoldCover holdCovers_[2][kMaxKeys];
     int holdCoverSheet_ = -2;  // -2: not looked for yet; -1: none (the game's own)
-    std::vector<int> holdCoverLoop_, holdCoverEnd_;
+    std::vector<int> holdCoverStart_, holdCoverLoop_, holdCoverEnd_;
+    Vector2 holdCoverAnchor_{};  // the point of its frames on the receptor's middle
     void startHoldCover(int side, int lane, double until, uint32_t colour);
     void dropHoldCover(int side, int lane) { holdCovers_[side & 1][lane].on = false; }
     void drawHoldCovers();

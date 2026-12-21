@@ -232,6 +232,7 @@ void PlayState::setupSplashes() {
     splashSheetOf_.clear();
     splashes_.clear();
     holdCoverSheet_ = -2;  // looked for again (its sheet went with the others)
+    holdCoverStart_.clear();
     holdCoverLoop_.clear();
     holdCoverEnd_.clear();
     for (auto& side : holdCovers_)
@@ -596,10 +597,14 @@ void PlayState::startHoldCover(int side, int lane, double until, uint32_t colour
     h.colour = colour;
 }
 
-// H-Slice's SustainSplash: the hold cover at its receptor (its frame's corner
-// 106.25 and 100 pixels from the receptor's), its loop at 24 frames a second
-// while the notes are held, its end animation once they end; held notes let
-// go of early just stop it. The game's own: a glow and sparks, then a burst.
+// The hold splash at its receptor: its start, then its loop at 24 frames a
+// second while the notes are held, its end animation once they end; held
+// notes let go of early just stop it. Psych's hold splashes (issue #142,
+// Psych 1.0 forks' SustainSplash: noteSplashes/holdSplashes/holdSplash, the
+// note splash skin's own first, "start", "hold" and "end" in a 300x400
+// frame round its middle), else H-Slice's hold cover (its frame's corner
+// 106.25 and 100 pixels from the receptor's). The game's own: a glow and
+// sparks, then a burst.
 void PlayState::drawHoldCovers() {
     const Settings& s = app().settings;
     bool any = false;
@@ -609,22 +614,37 @@ void PlayState::drawHoldCovers() {
     if (holdCoverSheet_ == -2) {
         holdCoverSheet_ = -1;
         if (psychUi().active() && splashGfx_) {
-            const std::string key = "holdCovers/holdCover-Vanilla";
-            const scene::GraphicPtr g = splashGfx_->atlas(key);
-            if (g && !g->files.empty() && !g->frames.empty()) {
-                holdCoverLoop_ = psych::framesByPrefix(g->frames, "holdCover0");
-                holdCoverEnd_ = psych::framesByPrefix(g->frames, "holdCoverEnd0");
-                if (!holdCoverLoop_.empty()) {
-                    SplashSheet sh;
-                    sh.key = key;
-                    sh.files = g->files;
-                    sh.frames = g->frames;
-                    for (const std::string& file : sh.files)
-                        if (Texture2D* tx = renderer_.texture(file))
-                            SetTextureFilter(*tx, s.antialiasing ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
-                    holdCoverSheet_ = int(splashSheets_.size());
-                    splashSheets_.push_back(std::move(sh));
-                }
+            struct Look {
+                std::string key;
+                const char *start, *loop, *end;
+                Vector2 anchor;
+            };
+            std::vector<Look> looks;
+            const std::string psychKey = "noteSplashes/holdSplashes/holdSplash";
+            for (bool psych1 : {true, false})
+                if (const std::string post = splashSkinPostfix(s.splashSkin, psych1); !post.empty())
+                    looks.push_back({psychKey + post, "start", "hold", "end", {160.0f, 150.0f}});
+            looks.push_back({psychKey, "start", "hold", "end", {160.0f, 150.0f}});
+            looks.push_back({"holdCovers/holdCover-Vanilla", nullptr, "holdCover0", "holdCoverEnd0", {106.25f + kSwag * 0.5f, 100.0f + kSwag * 0.5f}});
+            for (const Look& l : looks) {
+                const scene::GraphicPtr g = splashGfx_->atlas(l.key);
+                if (!g || g->files.empty() || g->frames.empty()) continue;
+                std::vector<int> loop = psych::framesByPrefix(g->frames, l.loop);
+                if (loop.empty()) continue;
+                holdCoverStart_ = l.start ? psych::framesByPrefix(g->frames, l.start) : std::vector<int>{};
+                holdCoverLoop_ = std::move(loop);
+                holdCoverEnd_ = psych::framesByPrefix(g->frames, l.end);
+                holdCoverAnchor_ = l.anchor;
+                SplashSheet sh;
+                sh.key = l.key;
+                sh.files = g->files;
+                sh.frames = g->frames;
+                for (const std::string& file : sh.files)
+                    if (Texture2D* tx = renderer_.texture(file))
+                        SetTextureFilter(*tx, s.antialiasing ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
+                holdCoverSheet_ = int(splashSheets_.size());
+                splashSheets_.push_back(std::move(sh));
+                break;
             }
         }
     }
@@ -692,14 +712,21 @@ void PlayState::drawHoldCovers() {
                 continue;
             }
             const SplashSheet& S = splashSheets_[size_t(holdCoverSheet_)];
-            const std::vector<int>& frames = h.ending ? holdCoverEnd_ : holdCoverLoop_;
             const size_t step = size_t(t * 24.0);
-            if (frames.empty() || (h.ending && step >= frames.size())) {
+            int frame = -1;
+            if (h.ending) {
+                if (step < holdCoverEnd_.size()) frame = holdCoverEnd_[step];
+            } else if (step < holdCoverStart_.size()) {
+                frame = holdCoverStart_[step];
+            } else {
+                frame = holdCoverLoop_[(step - holdCoverStart_.size()) % holdCoverLoop_.size()];
+            }
+            if (frame < 0 || size_t(frame) >= S.frames.size()) {
                 h.on = false;
                 continue;
             }
             if (hidden || alpha <= 0.002f) continue;
-            const psych::AtlasFrame& f = S.frames[size_t(frames[h.ending ? step : step % frames.size()])];
+            const psych::AtlasFrame& f = S.frames[size_t(frame)];
             if (f.tex >= S.files.size()) continue;
             Texture2D* tex = renderer_.texture(S.files[f.tex]);
             if (!tex) continue;
@@ -721,7 +748,7 @@ void PlayState::drawHoldCovers() {
                 for (int j = 0; j < 3; ++j)
                     if (splashLoc_[j] >= 0) SetShaderValue(splashPalette_, splashLoc_[j], &p[3 * j], SHADER_UNIFORM_VEC3);
             }
-            const float tlx = c.x - k * (kSwag * 0.5f + 106.25f), tly = c.y - k * (kSwag * 0.5f + 100.0f);
+            const float tlx = c.x - k * holdCoverAnchor_.x, tly = c.y - k * holdCoverAnchor_.y;
             const float x = tlx - k * f.fx, y = tly - k * f.fy;
             const float dw = (f.rotated ? f.h : f.w) * k, dh = (f.rotated ? f.w : f.h) * k;
             const Color tint = gfx::fade(WHITE, alpha);
