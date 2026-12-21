@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -1347,6 +1348,71 @@ long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, do
         }
     }
     return best;
+}
+
+// ------------------------------------------------ exact times (issue #114) --
+PreciseTime ExactTimes::sixDecimals(double ms) {
+    char b[400];
+    std::snprintf(b, sizeof b, "%.6f", ms);
+    PreciseTime p;
+    if (!PreciseTime::parse(b, p)) p = PreciseTime::fromDouble(ms);  // past 10^29 ms
+    return p;
+}
+PreciseTime ExactTimes::of(const EdNote& n) const {
+    const uint32_t f = n.fine();
+    if (f && f <= v_.size() && v_[f - 1].ms == n.t) return v_[f - 1].exact;
+    return PreciseTime::fromDouble(n.t);
+}
+bool ExactTimes::has(const EdNote& n) const {
+    const uint32_t f = n.fine();
+    return f && f <= v_.size() && v_[f - 1].ms == n.t;
+}
+bool ExactTimes::set(EdNote& n, const PreciseTime& p) {
+    n.t = p.toMs();
+    n.setFine(0);
+    if (sixDecimals(n.t) == p) return true;  // the chart holds it as it is
+    if (v_.size() >= kMax) return false;
+    v_.push_back({p, n.t});
+    n.setFine(uint32_t(v_.size()));
+    return true;
+}
+
+std::string exactTimesJson(const Notes& notes, const ExactTimes& ex) {
+    std::string o;
+    if (!ex.size()) return o;
+    for (const EdNote& n : notes)
+        if (ex.has(n)) o += std::string(o.empty() ? "[" : ", ") + "[" + std::to_string(n.col) + ", \"" + ex.of(n).str() + "\"]";
+    if (!o.empty()) o += "]";
+    return o;
+}
+
+size_t restoreExactTimes(std::string_view list, Notes& notes, ExactTimes& ex) {
+    json::Document d;
+    if (!d.parse(list)) return 0;
+    const json::Value& r = d.root();
+    if (r.type != json::Type::Array) return 0;
+    size_t got = 0;
+    bool moved = false;
+    for (size_t i = 0; i < d.size(r); ++i) {
+        const json::Value& e = d.at(r, i);
+        if (e.type != json::Type::Array || d.size(e) < 2) continue;
+        const json::Value& c = d.at(e, 0);
+        const json::Value& s = d.at(e, 1);
+        PreciseTime p;
+        if (c.type != json::Type::Number || s.type != json::Type::String || !PreciseTime::parse(d.str(s), p) || p.negative()) continue;
+        const double ms = p.toMs(), tol = 1e-6 + std::fabs(ms) * 1e-15;
+        auto it = std::lower_bound(notes.begin(), notes.end(), ms - tol, [](const EdNote& n, double t) { return n.t < t; });
+        EdNote* best = nullptr;
+        for (; it != notes.end() && it->t <= ms + tol; ++it)
+            if (double(it->col) == c.num && !ex.has(*it) && (!best || std::fabs(it->t - ms) < std::fabs(best->t - ms))) best = &*it;
+        if (!best) continue;
+        const double was = best->t;
+        if (!ex.set(*best, p)) break;
+        moved = moved || best->t != was;
+        ++got;
+    }
+    if (moved) sortNotes(notes);
+    return got;
 }
 
 }  // namespace edtools

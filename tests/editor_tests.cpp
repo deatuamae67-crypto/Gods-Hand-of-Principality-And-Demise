@@ -12,6 +12,7 @@
 
 #include "chart.hpp"
 #include "chart_tools.hpp"
+#include "planck_time.hpp"
 #include "dialogue.hpp"
 #include "weeks.hpp"
 
@@ -525,7 +526,114 @@ void testWeekFiles() {
     fs::remove_all(root, ec);
 }
 
+// Issue #114: "Allow a precision of planck time" - note times held exactly
+// to 10^-47 ms, a Planck time (5.391247e-44 s) being 5,391,247 of those units.
+void testPreciseTime() {
+    PreciseTime a;
+    CHECK(PreciseTime::parse("1000", a) && a.str() == "1000" && a.toMs() == 1000.0);
+    CHECK(PreciseTime::parse("-12.5", a) && a.str() == "-12.5" && a.negative());
+    CHECK(PreciseTime::parse("  0.000  ", a) && a.str() == "0" && a.isZero() && !a.negative());
+    CHECK(PreciseTime::parse("-0", a) && a.str() == "0" && !a.negative());
+    CHECK(PreciseTime::parse("1.5e3", a) && a.str() == "1500");
+    CHECK(PreciseTime::parse("5.391247e-41", a) && a == PreciseTime::planck());
+    CHECK(PreciseTime::planck().str() == "0.00000000000000000000000000000000000000005391247");
+    // One Planck time past a second: every digit kept, the game playing the nearest double.
+    PreciseTime b;
+    CHECK(PreciseTime::parse("1000", b));
+    const PreciseTime c = b + PreciseTime::planck();
+    CHECK(c.str() == "1000.00000000000000000000000000000000000000005391247");
+    CHECK(c.toMs() == 1000.0 && c != b && c > b && b < c);
+    CHECK(c - PreciseTime::planck() == b);
+    PreciseTime back;
+    CHECK(PreciseTime::parse(c.str(), back) && back == c);
+    // Past the 47th decimal: rounded half away from zero; past the range: refused.
+    CHECK(PreciseTime::parse("0.000000000000000000000000000000000000000000000004", a) && a.isZero());
+    CHECK(PreciseTime::parse("0.000000000000000000000000000000000000000000000005", a) && a.str() == "0.00000000000000000000000000000000000000000000001");
+    CHECK(PreciseTime::parse("-0.000000000000000000000000000000000000000000000005", a) && a.str() == "-0.00000000000000000000000000000000000000000000001");
+    CHECK(!PreciseTime::parse("1e40", a) && !PreciseTime::parse("abc", a) && !PreciseTime::parse("1.2.3", a) && !PreciseTime::parse("", a) &&
+          !PreciseTime::parse("1e", a) && !PreciseTime::parse("--1", a));
+    CHECK(PreciseTime::parse("1e28", a) && a.str() == "10000000000000000000000000000");
+    // A double as a JSON writer writes it (its shortest digits), exactly.
+    CHECK(PreciseTime::fromDouble(0.1).str() == "0.1");
+    CHECK(PreciseTime::fromDouble(1234.567891).str() == "1234.567891");
+    CHECK(PreciseTime::fromDouble(-2.5).str() == "-2.5");
+    CHECK(PreciseTime::fromDouble(1e-300).isZero());
+    for (double d : {0.0, 1.0, 0.1, 1234.567891, 99999.999999, 1.0 / 3.0, 6000000.125}) CHECK(PreciseTime::fromDouble(d).toMs() == d);
+    // Steps from a millisecond down to a quectosecond, and multiples.
+    CHECK(PreciseTime::pow10ms(0).str() == "1" && PreciseTime::pow10ms(-3).str() == "0.001");
+    CHECK(PreciseTime::pow10ms(-27).str() == "0.000000000000000000000000001");
+    bool ok = false;
+    CHECK(PreciseTime::planck().times(-3, &ok).str() == "-0.00000000000000000000000000000000000000016173741" && ok);
+    PreciseTime huge;
+    CHECK(PreciseTime::parse("10000000000000000000000000000", huge));
+    huge.times(1000000000, &ok);
+    CHECK(!ok);
+    // The nearest multiple of a step (ties away from zero).
+    PreciseTime r;
+    CHECK(PreciseTime::parse("1000.00000000000000000000000000000000000000008", r));
+    CHECK(r.roundTo(PreciseTime::planck()).str() == "1000.00000000000000000000000000000000000000008177814");  // the nearest whole number of Planck times
+    CHECK(PreciseTime::parse("7.5", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "8");
+    CHECK(PreciseTime::parse("-7.5", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "-8");
+    CHECK(PreciseTime::parse("7.4", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "7");
+    // Order across signs.
+    PreciseTime n1, n2;
+    CHECK(PreciseTime::parse("-1", n1) && PreciseTime::parse("0.5", n2) && n1 < n2 && -n1 > n2);
+}
+
+// The editor's exact times (issue #114): kept beside the notes, written as
+// the song's "exactTimes" and put back on the notes read again.
+void testExactTimes() {
+    ExactTimes ex;
+    Notes ns = {note(500, 1), note(1000, 0), note(1000, 5), note(2000, 3)};
+    PreciseTime p, q, r, later;
+    CHECK(PreciseTime::parse("1000.00000000000000000000000000000000000000005391247", p));
+    CHECK(ex.set(ns[2], p) && ex.has(ns[2]) && ns[2].t == 1000.0 && ex.of(ns[2]) == p && ex.size() == 1);
+    // Six decimals or fewer: the chart holds them as they are, no entry.
+    CHECK(PreciseTime::parse("2000.125", q) && ex.set(ns[3], q) && !ex.has(ns[3]) && ns[3].t == 2000.125 && ex.size() == 1);
+    // A double finer than the chart's six decimals: kept too.
+    CHECK(PreciseTime::parse("500.0000001", r) && ex.set(ns[0], r) && ex.has(ns[0]) && ns[0].t == 500.0000001);
+    // A note moved some other way: its double again.
+    EdNote moved = ns[2];
+    moved.t = 1250;
+    CHECK(!ex.has(moved) && ex.of(moved).str() == "1250");
+    const std::string list = exactTimesJson(ns, ex);
+    CHECK(list == "[[1, \"500.0000001\"], [5, \"1000.00000000000000000000000000000000000000005391247\"]]");
+    // Read back on the chart as it was written (six decimals).
+    Notes back = {note(500.0, 1), note(1000, 0), note(1000, 5), note(2000.125, 3)};
+    ExactTimes ex2;
+    CHECK(restoreExactTimes(list, back, ex2) == 2);
+    CHECK(ex2.of(back[0]) == r && ex2.of(back[2]) == p && !ex2.has(back[1]) && !ex2.has(back[3]) && sorted(back));
+    CHECK(exactTimesJson(back, ex2) == list);
+    // A list that does not fit the notes (moved, other columns) puts nothing back.
+    Notes other = {note(700, 1), note(1000, 4)};
+    ExactTimes ex3;
+    CHECK(restoreExactTimes(list, other, ex3) == 0 && ex3.size() == 0 && exactTimesJson(other, ex3).empty());
+    CHECK(restoreExactTimes("not json", other, ex3) == 0 && restoreExactTimes("{}", other, ex3) == 0);
+    // Entries are never taken away: an undo step's copy keeps its time.
+    const EdNote copy = ns[2];
+    CHECK(PreciseTime::parse("3000.5", later) && ex.set(ns[2], later));
+    CHECK(ex.of(copy) == p && ns[2].t == 3000.5 && !ex.has(ns[2]));
+    // Through the chart reader: the song's "exactTimes" kept as written, every digit.
+    const std::string json = std::string("{\"song\": {\"song\": \"t\", \"bpm\": 120, \"speed\": 1, \"player1\": \"bf\", \"player2\": \"dad\", ") +
+                             "\"notes\": [{\"sectionBeats\": 4, \"mustHitSection\": true, \"sectionNotes\": [[500.0, 1, 0], [1000.0, 0, 0], [1000.0, 5, 0]]}], " +
+                             "\"exactTimes\": " + list + "}}";
+    Chart c;
+    std::string err;
+    CHECK(parseChart(json, "normal", c, err));
+    bool found = false;
+    for (const auto& [k, v] : c.songExtras)
+        if (k == "exactTimes") {
+            found = true;
+            Notes fromChart = {note(500.0, 1), note(1000, 0), note(1000, 5)};
+            ExactTimes ex4;
+            CHECK(restoreExactTimes(v, fromChart, ex4) == 2 && ex4.of(fromChart[2]) == p);
+        }
+    CHECK(found);
+}
+
 void runEditorTests() {
+    testPreciseTime();
+    testExactTimes();
     testWeekFiles();
     testDialogueFiles();
     testNoteAt();

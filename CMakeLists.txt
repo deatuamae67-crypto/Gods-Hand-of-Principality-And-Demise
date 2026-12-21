@@ -225,6 +225,7 @@ add_library(gh_core STATIC
   src/note_colors.cpp
   src/note_splash.cpp
   src/chart_tools.cpp
+  src/planck_time.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp

@@ -447,6 +447,65 @@ struct Ui {
         return true;
     }
     // A text field: click to type, ENTER or a click elsewhere to finish.
+    // A number typed in full (issue #114: a note's exact time, any number of
+    // decimals): `shown` while not typed into; a click starts typing it over.
+    // Enter, Tab or a click elsewhere hands what was typed to `typed` (true);
+    // Escape drops it. The end shows when it is longer than the box.
+    bool exactField(Rectangle r, const std::string& label, const std::string& shown, std::string& typed, float labelW = 92) {
+        gfx::text(FontId::Ui, label, r.x, r.y + (r.height - 18) * 0.5f, 18, dim());
+        const Rectangle f{r.x + labelW, r.y, r.width - labelW, r.height};
+        const std::string id = "exact:" + label + "@" + std::to_string(int(r.x)) + "," + std::to_string(int(r.y));
+        bool done = false;
+        if (numId == id && focus != id) {  // left by a click elsewhere: keep what was typed
+            typed = numText;
+            done = true;
+            numId.clear();
+        }
+        const bool h = hover(f);
+        if (h && click) {
+            focus = numId = id;
+            numText = shown;
+            used = true;
+            if (platform::kMobile && platform::askText(label, shown)) askId = id;
+        }
+        if (askId == id) {
+            std::string t;
+            const platform::TextAsk st = platform::textStatus(&t);
+            if (st != platform::TextAsk::Asking) {
+                if (st == platform::TextAsk::Done) {
+                    typed = t;
+                    done = true;
+                }
+                focus.clear();
+                numId.clear();
+                askId.clear();
+                platform::resetText();
+            }
+        }
+        const bool on = focus == id;
+        if (on && in) {
+            for (char32_t c : in->typed())
+                if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E') numText += char(c);
+            if (in->pressed(KEY_BACKSPACE) && !numText.empty()) numText.pop_back();
+            if (in->pressed(KEY_ESCAPE)) {
+                focus.clear();
+                numId.clear();
+            } else if (in->pressed(KEY_ENTER) || in->pressed(KEY_KP_ENTER) || in->pressed(KEY_TAB)) {
+                typed = numText;
+                done = true;
+                focus.clear();
+                numId.clear();
+            }
+        }
+        field(f, on, h);
+        scissor({f.x + 4, f.y, f.width - 8, f.height});
+        const std::string v = on ? numText + (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "") : shown;
+        const i18n::Untranslated asTyped;  // digits
+        const float tw = gfx::measure(FontId::Ui, v, 18).x;
+        gfx::text(FontId::Ui, v, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
+        unscissor();
+        return done;
+    }
     bool text(const std::string& id, Rectangle r, const std::string& label, std::string& s, float labelW = 92) {
         float fx = r.x;
         if (!label.empty()) {

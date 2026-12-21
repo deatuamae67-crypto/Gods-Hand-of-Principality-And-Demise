@@ -660,6 +660,13 @@ private:
             notes_.push_back(e);
         }
         sortNotes();
+        // The exact times the editor wrote (issue #114: a Planck time's precision).
+        for (size_t i = 0; i < songExtras_.size(); ++i)
+            if (songExtras_[i].first == "exactTimes") {
+                edtools::restoreExactTimes(songExtras_[i].second, notes_, exact_);
+                songExtras_.erase(songExtras_.begin() + long(i));
+                break;
+            }
         events_ = c.events;
         sortEvents();
         rebuildStarts();
@@ -1039,6 +1046,11 @@ private:
         sortNotes();
         dirty_ = statsDirty_ = true;
         statsDirty_ = true;
+    }
+    // A note to an exact time (issue #114), not before the song's start.
+    void moveExact(EdNote& e, PreciseTime p) {
+        if (p.negative()) p = PreciseTime();
+        if (!exact_.set(e, p)) flash("Too many exact times: this one is to the nearest double");
     }
     void selectSection() {
         const int s = sectionAt(cur_);
@@ -1801,6 +1813,8 @@ private:
         }
         o += "\n  ]";
         if (shortHolds) o += ",\n  \"shortHolds\": true";
+        // Times finer than the notes' six decimals (issue #114), every digit.
+        if (const std::string ex = edtools::exactTimesJson(notes_, exact_); !ex.empty()) o += ",\n  \"exactTimes\": " + ex;
         o += "\n}}\n";
         if (bin) bin->finish();
         return o;
@@ -3545,7 +3559,35 @@ private:
                     double t = n->t;
                     if (ui_.stepper(row(), "Time (ms)", t, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f")) {
                         const double d = t - n->t;
-                        applyToSelection([&](EdNote& e) { e.t = std::max(0.0, e.t + d); });
+                        // Exact times move by the step exactly (to the chart's six decimals).
+                        const PreciseTime dp = edtools::ExactTimes::sixDecimals(d);
+                        applyToSelection([&](EdNote& e) {
+                            if (exact_.has(e)) moveExact(e, exact_.of(e) + dp);
+                            else e.t = std::max(0.0, e.t + d);
+                        });
+                    }
+                    // Issue #114: the time to a Planck time - typed, or nudged by a step.
+                    std::string typedT;
+                    if (ui_.exactField(row(), "Exact time", exact_.of(*n).str(), typedT)) {
+                        PreciseTime p;
+                        if (PreciseTime::parse(typedT, p)) {
+                            const PreciseTime d = p - exact_.of(*n);
+                            if (!d.isZero()) applyToSelection([&](EdNote& e) { moveExact(e, exact_.of(e) + d); });
+                        } else {
+                            flash("Not a time in milliseconds: " + typedT);
+                        }
+                    }
+                    static const std::vector<std::string> nudges = {"1 ms", "1 us", "1 ns", "1 ps", "1 fs", "1 as",
+                                                                    "1 zs", "1 ys", "1 rs", "1 qs", "Planck time"};
+                    {
+                        const Rectangle r = row();
+                        ui_.choice({r.x, r.y, r.width - 72, r.height}, "Nudge", nudges, nudge_);
+                        const PreciseTime step = nudge_ >= 10 ? PreciseTime::planck() : PreciseTime::pow10ms(-3 * nudge_);
+                        // + then -, as the steppers have them.
+                        if (ui_.button({r.x + r.width - 68, r.y, 32, r.height}, "+"))
+                            applyToSelection([&](EdNote& e) { moveExact(e, exact_.of(e) + step); });
+                        if (ui_.button({r.x + r.width - 32, r.y, 32, r.height}, "-"))
+                            applyToSelection([&](EdNote& e) { moveExact(e, exact_.of(e) - step); });
                     }
                     double len = n->len;
                     if (ui_.stepper(row(), "Hold (ms)", len, 60000.0 / bpmAt(n->t) * snapBeats(), 0, kNoTop, "%.1f"))
@@ -6703,6 +6745,10 @@ private:
     const SongEntry* entry_ = nullptr;
     std::future<Prepared> job_;
     bool loaded_ = false, playing_ = false, dirty_ = false, dragging_ = false, backedUp_ = false, typing_ = false;
+    // Notes' exact times (issue #114: "Allow a precision of planck time"),
+    // and the Note tab's nudge step.
+    edtools::ExactTimes exact_;
+    int nudge_ = 10;
     double dragT_ = 0;  // the note being stretched into a hold
     int dragCol_ = 0;
     bool needsVoices_ = true, eventsSeparate_ = true, boxing_ = false;

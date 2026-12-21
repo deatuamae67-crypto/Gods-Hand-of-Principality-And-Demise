@@ -486,7 +486,8 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
             if (own) continue;
             std::string v;
             doc.dump(doc.valAt(s, i), v);
-            if (v.size() <= (size_t(1) << 20)) out.songExtras.emplace_back(std::string(k), std::move(v));
+            // (The chart editor's exact times, issue #114, at any length.)
+            if (v.size() <= (size_t(1) << 20) || k == "exactTimes") out.songExtras.emplace_back(std::string(k), std::move(v));
         }
     }
     const size_t sectionCount = lone ? 1 : doc.size(*sections);
