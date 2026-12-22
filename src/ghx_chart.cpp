@@ -241,12 +241,11 @@ void progressCheck(){if(activeProgress&&activeProgress->cancel.load())throw std:
 #ifdef GH_ENABLE_GHX
 std::string number(double n){
     require(std::isfinite(n),"nonfinite chart note");
-#ifdef __APPLE__
-    std::ostringstream stream;
-    stream.imbue(std::locale::classic());
-    stream << std::setprecision(std::numeric_limits<double>::max_digits10) << n;
-    require(bool(stream),"cannot serialize chart number");
-    return stream.str();
+#if defined(__APPLE__) || !defined(__cpp_lib_to_chars)
+    // No floating-point to_chars in Apple's libc++ for the systems supported,
+    // the Android NDK's or GCC 10's (the Windows Vista and 7 builds): the
+    // same text made with printf (json::generalNumber).
+    return json::generalNumber(n);
 #else
     char buffer[64];auto result=std::to_chars(buffer,buffer+sizeof(buffer),n,std::chars_format::general);
     require(result.ec==std::errc{},"cannot serialize chart number");

@@ -732,8 +732,9 @@ void testListed(const fs::path& base) {
         if (k % 7 == 0) n.length = 120;
         if (k % 11 == 0) n.type = 1;
         mix.notes.push_back(n);
-        // (After the last long run, notes apart: a block of codec 1 or 4.)
-        const uint64_t c = k > 2500 ? 1 : k % 97 == 0 || k == 2500 ? 150000 : k % 13 == 0 ? 300 : k < 600 ? 4 : 1;
+        // (After the last long run - long at 8 MiB blocks - notes apart: a
+        // block of codec 1 or 4.)
+        const uint64_t c = k > 2500 ? 1 : k == 2500 ? 1000000 : k % 97 == 0 ? 150000 : k % 13 == 0 ? 300 : k < 600 ? 4 : 1;
         mix.setCount(mix.notes.back(), Count(c));
     }
     mix.finalize(120);
@@ -802,7 +803,7 @@ void testListed(const fs::path& base) {
         setGhxProgress(&prog);
         const bool wrote = writeOwnChart(str(base / "p.ghx"), sk, sn, out, err, &st);
         setGhxProgress(nullptr);
-        CHECK(plan.pastBillion && !plan.tooBig && plan.total == total && plan.blockTarget == (1u << 20) && wrote &&
+        CHECK(plan.pastBillion && !plan.tooBig && plan.total == total && plan.blockTarget == (8u << 20) && wrote &&
               prog.total.load() == total.sat64() && prog.written.load() == total.sat64() && prog.fraction() == 1.0 &&
               plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2);
         if (!(plan.estimate > st.bytes / 2 && plan.estimate < st.bytes * 2))

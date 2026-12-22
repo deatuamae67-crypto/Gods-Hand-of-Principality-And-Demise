@@ -12,6 +12,7 @@
 #include <cfloat>
 #include <climits>
 #include <cstdio>
+#include <charconv>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -65,7 +66,35 @@ int runPsychCorpus(const char* dir);
 
 static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= eps; }
 
+// json::generalNumber, the text of to_chars(general) where the standard
+// library has no floating-point to_chars: the same as to_chars here.
+static void testGeneralNumber() {
+#ifdef __cpp_lib_to_chars
+    uint64_t x = 0x9E3779B97F4A7C15ull;
+    int differ = 0;
+    auto one = [&](double d) {
+        if (!std::isfinite(d)) return;
+        char b[64];
+        const auto r = std::to_chars(b, b + sizeof b, d, std::chars_format::general);
+        if (json::generalNumber(d) != std::string(b, r.ptr)) ++differ;
+    };
+    for (double d : {0.0, -0.0, 0.1, 1e-7, 1e-4, 9.999999999999999e-5, 100.0, 1000.5, 37.5, 123456.0, 999999.5, 1234567.0,
+                     1e15, 1e16, 1e21, 1e22, 1e100, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308})
+        one(d);
+    for (int i = 0; i < 200000; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        double d;
+        std::memcpy(&d, &x, sizeof d);
+        one(d);
+        one(double(x % 100000000) / double(1 + (x >> 40) % 1000));
+        one(double(int64_t(x % 2000001) - 1000000) * 0.125);
+    }
+    CHECK(differ == 0);
+#endif
+}
+
 static void testJson() {
+    testGeneralNumber();
     json::Document d;
     CHECK(d.parse(R"({"a": [1, 2.5, -3e2], "s": "x\"yé", "t": true, "n": null, "o": {"k": false},})"));
     const json::Value& r = d.root();

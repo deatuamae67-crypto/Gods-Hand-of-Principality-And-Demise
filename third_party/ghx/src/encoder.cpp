@@ -482,12 +482,13 @@ std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false
     return result;
 }
 // Apple libc++ in supported SDKs lacks floating-point from_chars, and so
-// does the Android NDK's libc++ (LLVM 18; it is not there before LLVM 20).
+// do the Android NDK's libc++ (LLVM 18) and GCC 10's libstdc++ (MinGW for
+// Windows Vista and 7): __cpp_lib_to_chars says when it is there.
 // This is only a candidate parser; the caller checks exact token rendering
 // before admitting any IEEE encoding, so parsing differences cannot change
 // stored note bytes. A classic locale avoids decimal-comma dependence.
 bool parse_ieee_token(V token,double& d) {
-#if defined(__APPLE__) || defined(_LIBCPP_VERSION)
+#if defined(__APPLE__) || !defined(__cpp_lib_to_chars)
     std::istringstream input{S(token)};
     input.imbue(std::locale::classic());
     input >> std::noskipws >> d;

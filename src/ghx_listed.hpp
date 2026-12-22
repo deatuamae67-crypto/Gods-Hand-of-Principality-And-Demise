@@ -15,7 +15,8 @@
 // block, every block there with its own SHA-256). Past a billion notes
 // (issue #124) revision 3, whose paged directory finds any number of blocks
 // ("PGD1" pages of 4096 offsets, each by a 56-byte entry with its SHA-256;
-// a "GHP3" footer), blocks of 1 MiB - 8 MiB when that would pass 16 GB.
+// a "GHP3" footer), blocks of 8 MiB (GHX's largest: fewer headers, hashes
+// and directory entries; 1 MiB below a billion notes).
 //
 // Reading (readListedGhx): run by run - each block checked as GHX checks it
 // (a block the same, byte for byte, as the one before is that block again;

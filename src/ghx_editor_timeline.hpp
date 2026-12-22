@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string_view>
 #include <vector>
-#if defined(_LIBCPP_VERSION)
+#if !defined(__cpp_lib_to_chars)
 #include <locale>
 #include <sstream>
 #include <string>
@@ -14,10 +14,10 @@
 
 namespace gh {
 // A record's number as a double, for display only. Apple's and the Android
-// NDK's libc++ have no floating-point from_chars: there a classic-locale
-// stream reads it (no decimal comma), the same number for any chart token.
+// NDK's libc++ and GCC 10's libstdc++ have no floating-point from_chars:
+// there a classic-locale stream reads it (no decimal comma).
 inline bool ghxTimelineDouble(std::string_view text,double& value){
-#if defined(_LIBCPP_VERSION)
+#if !defined(__cpp_lib_to_chars)
     std::istringstream in{std::string(text)};
     in.imbue(std::locale::classic());
     in>>std::noskipws>>value;

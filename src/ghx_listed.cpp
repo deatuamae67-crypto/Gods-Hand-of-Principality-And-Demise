@@ -53,6 +53,12 @@ FILE* openFile(const std::string& path, const char* mode) {
 }
 
 constexpr size_t kBlockTarget = 1u << 20;  // raw bytes a block (GHX allows 8 MiB)
+// Past a billion (revision 3), blocks of 8 MiB, the most GHX takes (big
+// pages, 2.9.0): each block's header, SHA-256 and directory entry carry 8
+// times the notes they did at 1 MiB - AMFOTERNOST's listing 1.80 GB instead
+// of 11.0 GB. Its first read takes longer (240 s instead of 39): each
+// different block is checked whole, 8 MiB of SHA-256 for 1.
+constexpr size_t kListedBlock = 8u << 20;
 constexpr size_t kMaxNoteJson = 1u << 20;
 constexpr uint32_t kNoArray = UINT32_MAX;
 
@@ -1350,8 +1356,9 @@ enum class Past { Refuse, ListAll };
 double listedBytes(const StreamedNotes& sn, size_t target) {
     // A long run: its frames, each the record once and its ids in bits. The
     // notes of shorter runs share blocks: each record about a third of its
-    // bytes (packed), each of its copies a few bits (codec 35's ids, packed).
-    double bytes = 4096, frames = 0, mixedRecs = 0, mixedCopies = 0, mixedRaw = 0;
+    // bytes (packed), each of its copies a few bits (codec 35's ids, packed)
+    // - a run of many copies, the same id again, deflated a thousand to one.
+    double bytes = 4096, frames = 0, mixedRecs = 0, mixedIds = 0, mixedRaw = 0;
     // (Notes read one by one, the same record again: one run, as written.)
     std::string json, next;
     for (size_t i = 0; i < sn.notes.size(); ++i) {
@@ -1371,11 +1378,11 @@ double listedBytes(const StreamedNotes& sn, size_t target) {
             bytes += f * (94 + rec + double(per) / 8000);
         } else {
             mixedRecs += rec;
-            mixedCopies += double(c);
+            mixedIds += std::min(double(c) / 20, 8 + double(c) / 1000);
             mixedRaw += double(c) * rec;
         }
     }
-    return bytes + mixedRecs / 3 + mixedCopies / 20 + (mixedRaw / double(target) + 1) * 52 + frames * 2.06;
+    return bytes + mixedRecs / 3 + mixedIds + (mixedRaw / double(target) + 1) * 52 + frames * 2.06;
 }
 
 std::string sizeText(double bytes) {
@@ -1390,8 +1397,8 @@ std::string sizeText(double bytes) {
     return b;
 }
 
-// Past a billion, every note listed (issue #124): blocks of 1 MiB - or
-// 8 MiB when that would pass 16 GB - when there are fewer than 2^64 notes
+// Past a billion, every note listed (issue #124): blocks of 8 MiB (big
+// pages, 2.9.0; 1 MiB before) - when there are fewer than 2^64 notes
 // and the disk holds them (with 1 GiB to spare). False: nothing written,
 // why saying why (without the count, which err has too).
 bool planListed(const std::string& path, const StreamedNotes& sn, const Count& total, size_t& target, double& need,
@@ -1403,8 +1410,7 @@ bool planListed(const std::string& path, const StreamedNotes& sn, const Count& t
         err = "this chart counts " + total.shown(30) + " notes: " + why;
         return false;
     }
-    need = listedBytes(sn, target);
-    if (need > 16e9) need = listedBytes(sn, target = 8u << 20);
+    need = listedBytes(sn, target = kListedBlock);
     std::error_code sec;
     const fs::path dir = u8path(path).parent_path();
     const fs::space_info sp = fs::space(dir.empty() ? fs::path(".") : dir, sec);
@@ -1445,8 +1451,7 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
         return false;
     }
     // Every note listed past a billion (issue #124): revision 3 (a paged
-    // directory finds the blocks), blocks of 1 MiB - or 8 MiB when that
-    // would pass 16 GB - if the disk holds it.
+    // directory finds the blocks), blocks of 8 MiB, if the disk holds it.
     const bool paged = beyond && past == Past::ListAll;
     size_t target = kBlockTarget;
     if (paged) {
