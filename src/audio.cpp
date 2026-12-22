@@ -651,6 +651,8 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
                 if (!w.n || curVol_[t] < 1e-4f || i >= w.n) continue;
                 const size_t j = (i + 1 < w.n) ? i + 1 : i;
                 const int16_t *a, *b;
+                const float g = curVol_[t] * (1.0f / 32768.0f);
+                float ga = g, gb = g;
                 if (w.s) {
                     const int16_t* qa = w.block(i / B);
                     const int16_t* qb = j / B == i / B ? qa : w.block(j / B);
@@ -660,16 +662,20 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
                     }
                     a = qa + (i % B) * size_t(w.ch);
                     b = qb + (j % B) * size_t(w.ch);
+                    // A block past full scale is kept smaller (PcmStream::newBlock).
+                    ga = g * PcmStream::gainOf(qa);
+                    gb = qb == qa ? ga : g * PcmStream::gainOf(qb);
                 } else {
                     a = w.flat + i * size_t(w.ch);
                     b = w.flat + j * size_t(w.ch);
                 }
-                const float g = curVol_[t] * (1.0f / 32768.0f);
                 if (w.ch == 2) {
-                    l += (a[0] + (b[0] - a[0]) * fr) * g;
-                    r += (a[1] + (b[1] - a[1]) * fr) * g;
+                    const float al = a[0] * ga, ar = a[1] * ga;
+                    l += al + (b[0] * gb - al) * fr;
+                    r += ar + (b[1] * gb - ar) * fr;
                 } else {
-                    const float s = (a[0] + (b[0] - a[0]) * fr) * g;
+                    const float am = a[0] * ga;
+                    const float s = am + (b[0] * gb - am) * fr;
                     l += s;
                     r += s;
                 }

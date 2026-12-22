@@ -39,22 +39,35 @@ struct RenderOptions {
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
 // sound. The gain falls over the 3 ms before a peak, so no sample passes the
-// ceiling and nothing is cut off, and comes back over about 100 ms. Its sound
-// comes out 3 ms late: the first 3 ms out are dropped and flush() gives the
+// ceiling and nothing is cut off, and comes back over about 100 ms. The peaks
+// it keeps under the ceiling are the true ones (issue #165): the wave between
+// the samples too, four times as fine, as an AAC decoder rebuilds it, so the
+// encoded sound does not go past full scale either. Its sound comes out
+// kLatency frames late: the first ones out are dropped and flush() gives the
 // last ones, so every sample of the video stays in its place.
 class AudioLimiter {
 public:
     static constexpr unsigned kLook = 132;  // 3 ms at 44.1 kHz
-    explicit AudioLimiter(float ceiling = 0.891f);  // -1 dBFS: room for the encoder's overshoot
+    static constexpr unsigned kTaps = 12, kAhead = 6;  // the between-samples filter: 12 frames, 6 of them ahead
+    static constexpr unsigned kLatency = kLook + kAhead;
+    explicit AudioLimiter(float ceiling = 0.891f);  // -1 dBTP: room for the encoder's overshoot
     // Stereo frames in; `out` gets the ones ready (as many as come in, less
-    // the first kLook of all).
+    // the first kLatency of all).
     void process(const float* in, unsigned frames, std::vector<float>& out);
-    void flush(std::vector<float>& out);  // the last kLook frames
+    void flush(std::vector<float>& out);  // the last kLatency frames
     float gain() const { return gain_; }   // the last frame's
+    // The true peak of a stereo stream (the samples and four points between
+    // each two, the first and last kAhead frames read but not measured): what
+    // the limiter keeps under its ceiling. For the tests.
+    static float truePeak(const float* stereo, size_t frames);
 
 private:
     void step(float l, float r, std::vector<float>& out);
+    void limit(float l, float r, float peak, std::vector<float>& out);
     float ceiling_, release_;
+    float ring_[2][16] = {};       // the last kTaps frames in, for the filter
+    uint64_t in_ = 0;              // frames in so far
+    float segBefore_ = 0;          // the true peak between the frame limited last and the one before it
     float gain_ = 1.0f;
     uint64_t n_ = 0;               // frames in so far
     std::vector<float> delay_;     // the last kLook + 1 frames in (stereo)

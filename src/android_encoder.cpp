@@ -275,20 +275,29 @@ bool AndroidEncoder::start(const std::string& path, int width, int height, int f
         return false;
     }
     if (audio) {
-        d.aenc = AMediaCodec_createEncoderByType("audio/mp4a-latm");
-        AMediaFormat* f = AMediaFormat_new();
-        AMediaFormat_setString(f, "mime", "audio/mp4a-latm");
-        AMediaFormat_setInt32(f, "sample-rate", 44100);
-        AMediaFormat_setInt32(f, "channel-count", 2);
-        AMediaFormat_setInt32(f, "bitrate", 192000);
-        AMediaFormat_setInt32(f, "aac-profile", 2);  // AAC-LC
-        AMediaFormat_setInt32(f, "max-input-size", 16384);
-        const bool ok = d.aenc && AMediaCodec_configure(d.aenc, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK &&
-                        AMediaCodec_start(d.aenc) == AMEDIA_OK;
-        AMediaFormat_delete(f);
-        if (!ok) {  // a video without its sound is still a video
+        // 320 kbps keeps loud songs clean (issue #165); an encoder that cannot
+        // gets the next rate down.
+        bool ok = false;
+        for (const int rate : {320000, 256000, 192000}) {
+            d.aenc = AMediaCodec_createEncoderByType("audio/mp4a-latm");
+            AMediaFormat* f = AMediaFormat_new();
+            AMediaFormat_setString(f, "mime", "audio/mp4a-latm");
+            AMediaFormat_setInt32(f, "sample-rate", 44100);
+            AMediaFormat_setInt32(f, "channel-count", 2);
+            AMediaFormat_setInt32(f, "bitrate", rate);
+            AMediaFormat_setInt32(f, "aac-profile", 2);  // AAC-LC
+            AMediaFormat_setInt32(f, "max-input-size", 16384);
+            ok = d.aenc && AMediaCodec_configure(d.aenc, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK &&
+                 AMediaCodec_start(d.aenc) == AMEDIA_OK;
+            AMediaFormat_delete(f);
+            if (ok) {
+                logLine("rendering mode: AAC at " + std::to_string(rate / 1000) + " kbps");
+                break;
+            }
             if (d.aenc) AMediaCodec_delete(d.aenc);
             d.aenc = nullptr;
+        }
+        if (!ok) {  // a video without its sound is still a video
             d.wantAudio = false;
             logLine("rendering mode: no AAC encoder, the video has no sound");
         }

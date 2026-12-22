@@ -133,12 +133,76 @@ void testResample(const std::string& dir) {
     for (size_t o = 0; o + 2 < frames * 2 && same; ++o) {
         const size_t i = o / 2;
         const int a = sampleM(i), b = sampleM(i + 1);
-        const int want = (o % 2) ? a + ((b - a) * 22050) / 44100 : a;
+        const int want = (o % 2) ? int(std::lround((a + b) / 2.0)) : a;  // half way, rounded
         const int16_t* p = pcm->stream->get(o / PcmStream::kBlockFrames);
         same = p && p[o % PcmStream::kBlockFrames] == want;
         if (!same) std::printf("  resample differs at %zu: %d vs %d\n", o, p ? p[o % PcmStream::kBlockFrames] : -1, want);
     }
     ACHECK(same);
+}
+
+// A float WAV past full scale (issue #165: a song mastered past 0 dBFS). The
+// stream keeps its peaks (those blocks at a shift), the mixer's raw sum (what
+// Render Mode's limiter gets) has them whole, the mixer's own sum softens
+// them under full scale, and a 16-bit decode cuts them off as a 16-bit file would.
+void testOverFullScale(const std::string& dir) {
+    const std::string path = dir + "/hot.wav";
+    const size_t frames = 44100, quiet = 20000;
+    auto wave = [&](size_t k) { return float((k < quiet ? 0.5 : 2.5) * std::sin(2 * 3.14159265358979 * 441.0 * double(k) / 44100.0)); };
+    {
+        FILE* f = std::fopen(path.c_str(), "wb");
+        ACHECK(f);
+        if (!f) return;
+        const uint32_t bytes = uint32_t(frames * 2 * 4);
+        auto w32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+        auto w16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+        std::fwrite("RIFF", 1, 4, f);
+        w32(36 + bytes);
+        std::fwrite("WAVEfmt ", 1, 8, f);
+        w32(16); w16(3); w16(2); w32(44100); w32(44100 * 8); w16(8); w16(32);  // IEEE float, stereo
+        std::fwrite("data", 1, 4, f);
+        w32(bytes);
+        std::vector<float> d(frames * 2);
+        for (size_t k = 0; k < frames; ++k) d[2 * k] = d[2 * k + 1] = wave(k);
+        std::fwrite(d.data(), 4, d.size(), f);
+        ACHECK(std::fclose(f) == 0);
+    }
+    auto pcm = openAudioStream(path);
+    ACHECK(pcm && pcm->stream);
+    if (!pcm || !pcm->stream) return;
+    const PcmStream& s = *pcm->stream;
+    ACHECK(waitFinished(s));
+    ACHECK(s.get(0) && PcmStream::shiftOf(s.get(0)) == 0);  // under full scale: as before
+    ACHECK(s.get(2) && PcmStream::shiftOf(s.get(2)) == 2);  // 2.5: kept at a quarter
+    bool close = true;
+    for (size_t k = 0; k < frames && close; k += 37) {
+        const int16_t* p = s.get(k / PcmStream::kBlockFrames);
+        const float got = p[(k % PcmStream::kBlockFrames) * 2] * PcmStream::gainOf(p) / 32768.0f;
+        close = std::fabs(got - wave(k)) <= 7e-5f;  // half a step at shift 2
+    }
+    ACHECK(close);
+
+    auto mix = [&](bool raw) {
+        Mixer m;  // offline: no sound device needed
+        m.setOffline(true);
+        m.setRawTracks(raw);
+        m.setTracks(pcm, nullptr, nullptr);
+        m.play(0);
+        std::vector<float> out(frames * 2);
+        for (size_t at = 0; at < frames; at += 512) m.mixOffline(out.data() + at * 2, unsigned(std::min<size_t>(512, frames - at)));
+        float before = 0, after = 0;
+        for (size_t k = 2000; k < frames; ++k) (k < quiet ? before : after) = std::max(k < quiet ? before : after, std::fabs(out[2 * k]));
+        return std::pair<float, float>(before, after);
+    };
+    const auto raw = mix(true), soft = mix(false);
+    ACHECK(std::fabs(raw.first - 0.5f) < 0.01f && std::fabs(raw.second - 2.5f) < 0.01f);  // whole, for the limiter
+    ACHECK(std::fabs(soft.first - 0.5f) < 0.01f && soft.second > 0.95f && soft.second <= 1.0f);  // softened
+
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    const auto mm = std::minmax_element(whole.data.begin(), whole.data.end());
+    ACHECK(mm.first != whole.data.end() && *mm.first == -32768 && *mm.second == 32767);
 }
 
 void testWindow(const std::string& dir) {
@@ -462,6 +526,24 @@ void testAudioLimiter() {
         last = g;
     }
     ACHECK(jump < 0.01f);
+    // Peaks between the samples (issue #165): a tone at a quarter of the rate
+    // whose samples sit at 0.85 and its wave at 1.2 between them. The encoded
+    // video's decoder rebuilds that wave, so it is brought under the ceiling.
+    const unsigned m = 8000;
+    std::vector<float> tone(size_t(m) * 2), toneOut;
+    for (unsigned i = 0; i < m; ++i)
+        tone[size_t(i) * 2] = tone[size_t(i) * 2 + 1] = float(1.2 * std::sin(3.14159265358979 * (0.5 * i + 0.25)));
+    ACHECK(AudioLimiter::truePeak(tone.data() + 200, m - 200) > 1.19f);
+    AudioLimiter between;
+    between.process(tone.data(), m, part);
+    toneOut = part;
+    between.flush(part);
+    toneOut.insert(toneOut.end(), part.begin(), part.end());
+    ACHECK(toneOut.size() == tone.size());
+    const float tp = AudioLimiter::truePeak(toneOut.data() + 2000, 4000);
+    ACHECK(tp <= 0.891f * 1.003f && tp > 0.87f);
+    std::printf("  limiter: tone with samples at 0.85 and true peak %.3f comes out at %.3f\n",
+                AudioLimiter::truePeak(tone.data() + 200, m - 200), tp);
     // A quiet stream of fewer frames than it holds back still comes out whole.
     AudioLimiter shortOne;
     const float few[6] = {0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f};
@@ -642,6 +724,7 @@ void runAudioTests() {
     startAudioDecoders();
     testStreamExact(d);
     testResample(d);
+    testOverFullScale(d);
     testWindow(d);
     testLoopHold(d);
     testNotAudio(d);

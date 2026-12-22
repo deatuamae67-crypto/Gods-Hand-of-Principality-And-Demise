@@ -480,8 +480,9 @@ public:
              {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "Lossless"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
             {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
-             "hit sounds together would go past it, the sound is brought down smoothly for a moment instead of being cut off "
-             "(crackling). OFF: as it is mixed.", &s.renderLimiter},
+             "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
+             "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
+             "OFF: as it is mixed.", &s.renderLimiter},
             {Row::Bool, "  Include countdown audio", "The countdown's \"3, 2, 1, Go!\" in the video, on its beats: the mod's "
              "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
              "has none.", &s.renderCountdown},

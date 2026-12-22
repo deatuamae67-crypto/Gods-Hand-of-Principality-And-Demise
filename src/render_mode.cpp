@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -190,7 +191,7 @@ std::vector<std::string> renderMuxArgs(const RenderOptions& o, const std::string
     const bool lossless = o.bitrateMbps <= 0;  // the sound too: Apple Lossless (a WebM holds only Opus)
     if (webm) a.insert(a.end(), {"-c:a", "libopus", "-b:a", lossless ? "320k" : "160k"});
     else if (lossless) a.insert(a.end(), {"-c:a", "alac", "-movflags", "+faststart"});
-    else a.insert(a.end(), {"-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"});
+    else a.insert(a.end(), {"-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"});  // loud songs stay clean (issue #165)
     a.insert(a.end(), {"-shortest", out});
     return a;
 }
@@ -442,13 +443,80 @@ AudioLimiter::AudioLimiter(float ceiling)
     : ceiling_(ceiling), release_(float(1.0 - std::exp(-1.0 / (0.1 * 44100.0)))),
       delay_(size_t(kLook + 1) * 2, 0.0f), mins_(kLook, 1.0f) {}
 
+namespace {
+// The points a quarter, a half and three quarters of the way from frame c to
+// c + 1: frames c - 5 .. c + 6 weighed by a Lanczos kernel (sinc windowed by a
+// wider sinc), each phase's weights adding up to 1.
+struct TruePeakFilter {
+    float h[3][AudioLimiter::kTaps];
+    TruePeakFilter() {
+        const double pi = 3.14159265358979323846, a = AudioLimiter::kAhead;
+        auto sinc = [&](double x) { return x == 0 ? 1.0 : std::sin(pi * x) / (pi * x); };
+        for (int p = 0; p < 3; ++p) {
+            double sum = 0, w[AudioLimiter::kTaps];
+            for (unsigned k = 0; k < AudioLimiter::kTaps; ++k) {
+                const double t = (p + 1) / 4.0 - (double(k) - (a - 1));  // frame c - 5 + k from the point
+                w[k] = std::fabs(t) < a ? sinc(t) * sinc(t / a) : 0.0;
+                sum += w[k];
+            }
+            for (unsigned k = 0; k < AudioLimiter::kTaps; ++k) h[p][k] = float(w[k] / sum);
+        }
+    }
+    // The loudest of the three points; x: frames c - 5 .. c + 6 of one channel.
+    float between(const float* x) const {
+        float m = 0;
+        for (const auto& ph : h) {
+            float y = 0;
+            for (unsigned k = 0; k < AudioLimiter::kTaps; ++k) y += ph[k] * x[k];
+            m = std::max(m, std::fabs(y));
+        }
+        return m;
+    }
+};
+const TruePeakFilter& truePeakFilter() {
+    static const TruePeakFilter f;
+    return f;
+}
+}  // namespace
+
+float AudioLimiter::truePeak(const float* stereo, size_t frames) {
+    const TruePeakFilter& f = truePeakFilter();
+    float m = 0, x[kTaps];
+    for (size_t c = kAhead - 1; c + kAhead < frames; ++c)  // the wave from frame c to c + 1, with its neighbours
+        for (size_t ch = 0; ch < 2; ++ch) {
+            m = std::max(m, std::fabs(stereo[2 * c + ch]));
+            for (unsigned k = 0; k < kTaps; ++k) x[k] = stereo[2 * (c - (kAhead - 1) + k) + ch];
+            m = std::max(m, f.between(x));
+        }
+    return m;
+}
+
+// Frame n in: frame c = n - kAhead is limited now, with its true peak - its
+// samples and the wave between it and its neighbours (frames up to n).
+void AudioLimiter::step(float l, float r, std::vector<float>& out) {
+    const uint64_t n = in_++;
+    ring_[0][n & 15] = l;
+    ring_[1][n & 15] = r;
+    if (n < kAhead) return;
+    const uint64_t c = n - kAhead;
+    const TruePeakFilter& f = truePeakFilter();
+    float seg = 0, x[kTaps];
+    for (int ch = 0; ch < 2; ++ch) {
+        for (unsigned k = 0; k < kTaps; ++k) x[k] = ring_[ch][(c - (kAhead - 1) + k) & 15];  // before frame 0: zeros
+        seg = std::max(seg, f.between(x));
+    }
+    const float cl = ring_[0][c & 15], cr = ring_[1][c & 15];
+    const float peak = std::max({std::fabs(cl), std::fabs(cr), seg, segBefore_});
+    segBefore_ = seg;
+    limit(cl, cr, peak, out);
+}
+
 // Input frame n: the gain each frame wants (to bring it to the ceiling), its
 // minimum over the last kLook + 1 frames, and that averaged over the last kLook
 // frames - no more than any wanted in the kLook frames before it, so frame
 // n - kLook, which goes out now, is under the ceiling, and the gain moves
 // smoothly. Rising, it comes back slowly (the release).
-void AudioLimiter::step(float l, float r, std::vector<float>& out) {
-    const float peak = std::max(std::fabs(l), std::fabs(r));
+void AudioLimiter::limit(float l, float r, float peak, std::vector<float>& out) {
     const float want = peak > ceiling_ ? ceiling_ / peak : 1.0f;
     while (!window_.empty() && window_.back().second >= want) window_.pop_back();
     window_.emplace_back(n_, want);
@@ -480,7 +548,7 @@ void AudioLimiter::process(const float* in, unsigned frames, std::vector<float>&
 
 void AudioLimiter::flush(std::vector<float>& out) {
     out.clear();
-    for (unsigned i = 0; i < kLook; ++i) step(0.0f, 0.0f, out);  // as many out in all as came in
+    for (unsigned i = 0; i < kLatency; ++i) step(0.0f, 0.0f, out);  // as many out in all as came in
 }
 
 void VideoRenderer::addAudio(const float* stereo, unsigned frames) {

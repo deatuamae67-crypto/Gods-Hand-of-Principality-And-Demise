@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -26,7 +27,9 @@ namespace {
 constexpr uint64_t kRate = 44100;
 
 // ------------------------------------------------------------- sources --
-// A decoder of one file: interleaved 16-bit frames at the file's own rate.
+// A decoder of one file: interleaved float frames at the file's own rate,
+// full scale at 1 and past it where the file goes (issue #165: an Ogg Vorbis
+// file mastered past 0 dBFS keeps those peaks; 16-bit decoding cut them off).
 // The files are opened here and handed to the decoders: inside raylib,
 // fopen() on Android only looks in the APK, and the mods are outside it.
 
@@ -42,7 +45,7 @@ struct Source {
     unsigned rate = 0, channels = 0;
     uint64_t frames = 0;
     virtual ~Source() = default;
-    virtual size_t read(int16_t* out, size_t n) = 0;
+    virtual size_t read(float* out, size_t n) = 0;
     virtual bool seek(uint64_t frame) = 0;
 };
 
@@ -63,11 +66,11 @@ struct OggSource final : Source {
         frames = stb_vorbis_stream_length_in_samples(v);
         return rate > 0 && channels > 0 && frames > 0;
     }
-    size_t read(int16_t* out, size_t n) override {
+    size_t read(float* out, size_t n) override {
         size_t got = 0;
         while (got < n) {
             const size_t want = std::min<size_t>(n - got, size_t(1) << 20);
-            const int k = stb_vorbis_get_samples_short_interleaved(v, int(channels), out + got * channels,
+            const int k = stb_vorbis_get_samples_float_interleaved(v, int(channels), out + got * channels,
                                                                    int(want * channels));
             if (k <= 0) break;
             got += size_t(k);
@@ -99,7 +102,7 @@ struct Mp3Source final : Source {
         drmp3_seek_to_pcm_frame(&m, 0);
         return rate > 0 && channels > 0 && frames > 0;
     }
-    size_t read(int16_t* out, size_t n) override { return size_t(drmp3_read_pcm_frames_s16(&m, n, out)); }
+    size_t read(float* out, size_t n) override { return size_t(drmp3_read_pcm_frames_f32(&m, n, out)); }
     bool seek(uint64_t f) override { return drmp3_seek_to_pcm_frame(&m, f) != 0; }
 };
 
@@ -124,7 +127,7 @@ struct WavSource final : Source {
         frames = w.totalPCMFrameCount;
         return rate > 0 && channels > 0 && frames > 0;
     }
-    size_t read(int16_t* out, size_t n) override { return size_t(drwav_read_pcm_frames_s16(&w, n, out)); }
+    size_t read(float* out, size_t n) override { return size_t(drwav_read_pcm_frames_f32(&w, n, out)); }
     bool seek(uint64_t f) override { return drwav_seek_to_pcm_frame(&w, f) != 0; }
 };
 
@@ -161,6 +164,7 @@ std::unique_ptr<Source> openSource(const std::string& path) {
 // ----------------------------------------------------------- converter --
 // Frames of a source at 44.1 kHz (linear interpolation, as the game's mixer
 // does), mono kept mono and anything wider taken as its first two channels.
+// Floats, as the source gives them: toInt16() and toBlock() make 16-bit of them.
 
 class Converter {
 public:
@@ -174,7 +178,7 @@ public:
     uint64_t total() const { return total_; }
 
     // Output frames [first, first + count): past the end of the file, silence.
-    void decode(uint64_t first, size_t count, int16_t* dst) {
+    void decode(uint64_t first, size_t count, float* dst) {
         if (src_->rate == kRate) direct(first, count, dst);
         else resample(first, count, dst);
     }
@@ -182,9 +186,9 @@ public:
 private:
     static constexpr size_t kChunk = 8192;
 
-    void put(const int16_t* in, size_t frames, int16_t* out) const {
+    void put(const float* in, size_t frames, float* out) const {
         if (inCh_ == outCh_) {
-            std::memcpy(out, in, frames * outCh_ * sizeof(int16_t));
+            std::memcpy(out, in, frames * outCh_ * sizeof(float));
             return;
         }
         for (size_t f = 0; f < frames; ++f) {
@@ -193,11 +197,11 @@ private:
         }
     }
 
-    void direct(uint64_t first, size_t count, int16_t* dst) {
+    void direct(uint64_t first, size_t count, float* dst) {
         if (pos_ != first) {
             bufLen_ = 0;
             if (first >= src_->frames || !src_->seek(first)) {
-                std::memset(dst, 0, count * outCh_ * sizeof(int16_t));
+                std::fill(dst, dst + count * outCh_, 0.0f);
                 pos_ = ~0ull;
                 return;
             }
@@ -211,7 +215,7 @@ private:
             count -= got;
             pos_ += got;
             if (got < n) {  // the file ends early
-                std::memset(dst, 0, count * outCh_ * sizeof(int16_t));
+                std::fill(dst, dst + count * outCh_, 0.0f);
                 pos_ = ~0ull;
                 return;
             }
@@ -226,7 +230,7 @@ private:
         if (i >= bufStart_ && need <= end) return true;
         if (pos_ == end && i >= bufStart_ && i <= end && end - i < kChunk) {
             const size_t keep = size_t(end - i);
-            std::memmove(buf_.data(), buf_.data() + (i - bufStart_) * inCh_, keep * inCh_ * sizeof(int16_t));
+            std::memmove(buf_.data(), buf_.data() + (i - bufStart_) * inCh_, keep * inCh_ * sizeof(float));
             bufStart_ = i;
             bufLen_ = keep;
         } else if (pos_ == end && i > end && i - end < kChunk / 2) {
@@ -243,30 +247,62 @@ private:
         return i >= bufStart_ && i < bufStart_ + bufLen_;
     }
 
-    void resample(uint64_t first, size_t count, int16_t* dst) {
+    void resample(uint64_t first, size_t count, float* dst) {
         const uint64_t rate = src_->rate;
         for (size_t k = 0; k < count; ++k) {
             const uint64_t num = (first + k) * rate;
             const uint64_t i = num / kRate;
-            const int64_t fr = int64_t(num % kRate);
+            const float fr = float(num % kRate) / float(kRate);
             if (!load(i)) {
-                std::memset(dst + k * outCh_, 0, (count - k) * outCh_ * sizeof(int16_t));
+                std::fill(dst + k * outCh_, dst + count * outCh_, 0.0f);
                 return;
             }
-            const int16_t* a = buf_.data() + (i - bufStart_) * inCh_;
-            const int16_t* b = i + 1 < bufStart_ + bufLen_ ? a + inCh_ : a;
-            for (unsigned c = 0; c < outCh_; ++c)
-                dst[k * outCh_ + c] = int16_t(a[c] + ((int64_t(b[c]) - a[c]) * fr) / int64_t(kRate));
+            const float* a = buf_.data() + (i - bufStart_) * inCh_;
+            const float* b = i + 1 < bufStart_ + bufLen_ ? a + inCh_ : a;
+            for (unsigned c = 0; c < outCh_; ++c) dst[k * outCh_ + c] = a[c] + (b[c] - a[c]) * fr;
         }
     }
 
     std::unique_ptr<Source> src_;
     unsigned inCh_ = 2, outCh_ = 2;
     uint64_t total_ = 0;
-    std::vector<int16_t> buf_;
+    std::vector<float> buf_;
     uint64_t bufStart_ = 0, pos_ = 0;  // buf_ holds input frames [bufStart_, bufStart_ + bufLen_); pos_: the source's next
     size_t bufLen_ = 0;
 };
+
+// ---------------------------------------------------------- to 16-bit --
+
+// One sample to 16-bit at `scale` (32768 / 2^shift), rounded, cut off at full scale.
+inline int16_t quantize(float x, float scale) {
+    float y = x * scale;
+    y = y > -32768.0f ? y : -32768.0f;  // a NaN too
+    y = y < 32767.0f ? y : 32767.0f;
+    return int16_t(int(y + (y >= 0.0f ? 0.5f : -0.5f)));
+}
+
+// As a 16-bit file holds them: cut off at full scale.
+void toInt16(const float* in, size_t n, int16_t* out) {
+    for (size_t i = 0; i < n; ++i) out[i] = quantize(in[i], 32768.0f);
+}
+
+// The smallest shift (up to kMaxShift) whose block holds the loudest sample.
+int blockShift(const float* in, size_t n) {
+    float m = 0.0f;
+    for (size_t i = 0; i < n; ++i) m = std::max(m, std::fabs(in[i]));
+    int k = 0;
+    while (k < PcmStream::kMaxShift && m > float(1 << k)) ++k;
+    return k;
+}
+
+// A stream's block: 16-bit at 1 / 2^shift (PcmStream::newBlock).
+int16_t* toBlock(const float* in, size_t n) {
+    const int shift = blockShift(in, n);
+    int16_t* p = PcmStream::newBlock(n, shift);
+    const float scale = 32768.0f / float(1 << shift);
+    for (size_t i = 0; i < n; ++i) p[i] = quantize(in[i], scale);
+    return p;
+}
 
 // -------------------------------------------------------------- threads --
 
@@ -310,7 +346,7 @@ void evictFar(PcmStream& s, size_t pb, size_t end, std::vector<int16_t*>& doomed
     }
     if (doomed.empty()) return;
     waitForReaders();
-    for (int16_t* p : doomed) delete[] p;
+    for (int16_t* p : doomed) PcmStream::freeBlock(p);
     s.inMemory.fetch_sub(doomed.size(), std::memory_order_relaxed);
     doomed.clear();
 }
@@ -318,6 +354,7 @@ void evictFar(PcmStream& s, size_t pb, size_t end, std::vector<int16_t*>& doomed
 void decodeLoop(std::weak_ptr<PcmStream> weak, std::unique_ptr<Converter> conv) {
     size_t next = ~size_t(0);
     std::vector<int16_t*> doomed;
+    std::vector<float> wave;
     while (!g_stop.load(std::memory_order_relaxed)) {
         std::shared_ptr<PcmStream> s = weak.lock();
         if (!s) break;  // nobody plays this track any more
@@ -352,9 +389,9 @@ void decodeLoop(std::weak_ptr<PcmStream> weak, std::unique_ptr<Converter> conv) 
         }
         if (s->windowed) evictFar(*s, pb, end, doomed);
         const size_t count = s->framesIn(target);
-        int16_t* buf = new int16_t[count * size_t(s->channels)];
-        conv->decode(uint64_t(target) * B, count, buf);
-        s->block[target].store(buf, std::memory_order_release);
+        wave.resize(count * size_t(s->channels));
+        conv->decode(uint64_t(target) * B, count, wave.data());
+        s->block[target].store(toBlock(wave.data(), wave.size()), std::memory_order_release);
         s->inMemory.fetch_add(1, std::memory_order_relaxed);
         next = target + 1;
     }
@@ -368,7 +405,7 @@ void decodeLoop(std::weak_ptr<PcmStream> weak, std::unique_ptr<Converter> conv) 
 
 PcmStream::~PcmStream() {
     if (!block) return;
-    for (size_t b = 0; b < blocks; ++b) delete[] block[b].load();
+    for (size_t b = 0; b < blocks; ++b) freeBlock(block[b].load());
 }
 
 bool PcmStream::ready(size_t from, size_t to) const {
@@ -416,8 +453,14 @@ bool decodeAudioFile(const std::string& path, Pcm& out, std::string& err, size_t
     out.stream.reset();
     out.streamFrames = 0;
     out.channels = conv.channels();
-    out.data.resize(size_t(conv.total()) * size_t(out.channels));
-    conv.decode(0, size_t(conv.total()), out.data.data());
+    const size_t ch = size_t(out.channels), total = size_t(conv.total());
+    out.data.resize(total * ch);
+    std::vector<float> wave(PcmStream::kBlockFrames * ch);
+    for (size_t at = 0; at < total; at += PcmStream::kBlockFrames) {
+        const size_t n = std::min(PcmStream::kBlockFrames, total - at);
+        conv.decode(at, n, wave.data());
+        toInt16(wave.data(), n * ch, out.data.data() + at * ch);
+    }
     return true;
 }
 
@@ -450,9 +493,11 @@ bool writeWavFile(const std::string& path, const Pcm& p) {
     bool ok = true;
     if (conv) {
         std::vector<int16_t> buf(size_t(PcmStream::kBlockFrames * ch));
+        std::vector<float> wave(buf.size());
         for (uint64_t at = 0; at < frames && ok; at += PcmStream::kBlockFrames) {
             const size_t n = size_t(std::min<uint64_t>(PcmStream::kBlockFrames, frames - at));
-            conv->decode(at, n, buf.data());
+            conv->decode(at, n, wave.data());
+            toInt16(wave.data(), n * ch, buf.data());
             ok = std::fwrite(buf.data(), 2, n * ch, f) == n * ch;
         }
     } else {
