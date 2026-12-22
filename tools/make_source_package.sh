@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds the complete source package: the game's own code plus the exact
 # sources of every library it uses (raylib 5.5, Lua 5.4.7, miniz 3.0.2,
-# 7-Zip 25.01's C decoder, pl_mpeg, zstd 1.5.6; the GHX reader is in the repository), in third_party/,
+# 7-Zip 25.01's C decoder, pl_mpeg, zstd 1.5.6, RapidJSON 297637b; the GHX library is in the repository), in third_party/,
 # so it builds anywhere without internet.
 #
 #   tools/make_source_package.sh [out.zip]
 #
 # The libraries are cloned from GitHub, or copied from local checkouts given in
-# GH_RAYLIB_DIR, GH_LUA_DIR, GH_MINIZ_DIR, GH_SEVENZIP_DIR, GH_PL_MPEG_DIR and GH_ZSTD_DIR.
+# GH_RAYLIB_DIR, GH_LUA_DIR, GH_MINIZ_DIR, GH_SEVENZIP_DIR, GH_PL_MPEG_DIR, GH_ZSTD_DIR and GH_RAPIDJSON_DIR.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,6 +46,9 @@ get pl_mpeg "${GH_PL_MPEG_DIR:-}" https://github.com/phoboslab/pl_mpeg.git c871f
 get zstd "${GH_ZSTD_DIR:-}" https://github.com/facebook/zstd.git v1.5.6
 # zstd: only lib/ is built (its decompressor); its tests, programs and docs stay out.
 rm -rf "$stage/third_party/zstd/"{tests,programs,contrib,doc,examples,zlibWrapper,build,.github}
+# RapidJSON (header-only, GHX's JSON): only include/ is built.
+get rapidjson "${GH_RAPIDJSON_DIR:-}" https://github.com/Tencent/rapidjson.git 297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
+find "$stage/third_party/rapidjson" -mindepth 1 -maxdepth 1 ! -name include ! -name license.txt ! -name readme.md -exec rm -rf {} +
 # raylib's examples and IDE projects are not needed to build the game.
 rm -rf "$stage/third_party/raylib/"{examples,projects,logo,parser}
 
@@ -59,13 +62,14 @@ CMakeLists.txt uses these folders automatically, so nothing is downloaded.
   sevenzip 25.01      installing mods from .7z           public domain  https://github.com/ip7z/7zip (its C/ folder: the LZMA SDK decoder)
   pl_mpeg  c871f2b    cutscene videos (MPEG-1)           MIT license    https://github.com/phoboslab/pl_mpeg
   zstd     1.5.6      reading .thr and .ghx charts       BSD license    https://github.com/facebook/zstd
+  rapidjson 297637b   GHX's JSON (.ghx charts)           MIT license    https://github.com/Tencent/rapidjson
 
 raylib's examples/, projects/, logo/ and parser/ folders, and zstd's tests/,
-programs/, contrib/, doc/, examples/, zlibWrapper/ and build/, and all of 7-Zip but its C/ and DOC/ folders, were left out.
+programs/, contrib/, doc/, examples/, zlibWrapper/ and build/, all of 7-Zip but its C/ and DOC/ folders, and all of RapidJSON but its include/ folder and license, were left out.
 
-  ghx      11fc0bf    reading .ghx charts                the engine owner's own GHX repository
+  ghx      11fc0bf    reading and writing .ghx charts    the engine owner's own GHX repository
                       (deatuamae67-crypto/ghx---gods-hand-extreme-chart): its
-                      native reader, with the changes and library stand-ins
+                      native reader and writer, with the changes and library stand-ins
                       listed in ghx/UPSTREAM.md. It is part of the game's
                       repository, not downloaded.
 EOF

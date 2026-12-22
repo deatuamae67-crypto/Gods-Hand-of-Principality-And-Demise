@@ -60,7 +60,7 @@ include(FetchContent)
 
 # The complete source package ships every library in third_party/: use those
 # copies instead of downloading (the game then builds without internet).
-foreach(dep IN ITEMS lua miniz pl_mpeg raylib sevenzip zstd)
+foreach(dep IN ITEMS lua miniz pl_mpeg raylib sevenzip zstd rapidjson)
   string(TOUPPER ${dep} dep_upper)
   if(NOT FETCHCONTENT_SOURCE_DIR_${dep_upper} AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/${dep})
     set(FETCHCONTENT_SOURCE_DIR_${dep_upper} ${CMAKE_SOURCE_DIR}/third_party/${dep})
