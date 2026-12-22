@@ -392,7 +392,7 @@ end
 | `setView3DBackground(view, color)` | The view's own background: `'00000000'` (the default) shows the stage through it, six digits are opaque (`'000000'`), eight give the alpha first (`'80000020'`). |
 | `setView3DProperty(view, field, value)`, `getView3DProperty(view, field)` | `camX`, `camY`, `camZ`, `targetX`, `targetY`, `targetZ`, `upX`, `upY`, `upZ`, `fov` (the height seen when `ortho`), `ortho` (true: no perspective), `lightX`, `lightY`, `lightZ`, `lit` (false: the models' own colours, unlit); `width` and `height` to read. |
 
-The models are lit per pixel (the ambient light, and the sun on each face by how much it faces it) with OpenGL 3.3, ES 2 (phones and tablets) and 2.1 alike; a glTF's skeleton animations move its mesh on the processor. The views are drawn only while their sprite is on the stage and visible, and Render Mode's videos have them as the screen does.
+The models are lit per pixel (the ambient light, and the sun on each face by how much it faces it) with OpenGL 3.3, ES 2 (phones and tablets) and 2.1 alike; a glTF's skeleton animations move its mesh on the processor. The views are drawn only while their sprite is on the stage and visible, and only again when something in them changed (a model moved, an animation's next frame, the camera...), so a still 3D scene costs nothing after its first frame; Render Mode's videos have them as the screen does.
 
 ## Strings, numbers and colours
 

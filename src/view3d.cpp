@@ -130,7 +130,12 @@ bool Views3D::makeView(const std::string& tag, int w, int h) {
     ViewSlot& v = views_[tag];
     v.w = std::min(w, kMaxSide);
     v.h = std::min(h, kMaxSide);
+    v.dirty = true;
     return true;
+}
+
+void Views3D::touch(std::string_view view) {
+    if (auto it = views_.find(view); it != views_.end()) it->second.dirty = true;
 }
 
 Views3D::ModelSlot* Views3D::model(std::string_view tag) {
@@ -193,7 +198,9 @@ bool Views3D::addModel(const std::string& tag, const std::string& view, Model m,
     }
     slot->textures.assign(ids.begin(), ids.end());
     useLighting(slot->model);
-    views_[view].order.push_back(tag);
+    ViewSlot& v = views_[view];
+    v.order.push_back(tag);
+    v.dirty = true;
     models_[tag] = std::move(slot);
     return true;
 }
@@ -261,6 +268,7 @@ void Views3D::removeModel(std::string_view tag) {
     if (auto v = views_.find(it->second->view); v != views_.end()) {
         auto& o = v->second.order;
         o.erase(std::remove(o.begin(), o.end(), it->first), o.end());
+        v->second.dirty = true;
     }
     freeModel(*it->second);
     models_.erase(it);
@@ -288,6 +296,7 @@ bool Views3D::setTexture(std::string_view tag, const std::string& pngBytes, std:
     for (int i = 0; i < m->model.materialCount; ++i)
         if (m->model.materials[i].maps) m->model.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = t;
     m->textures.push_back(t.id);
+    touch(m->view);
     return true;
 }
 
@@ -295,13 +304,19 @@ bool Views3D::setModelProp(std::string_view tag, std::string_view f, double v) {
     ModelSlot* m = model(tag);
     if (!m || !std::isfinite(v)) return false;
     const float x = float(std::clamp(v, -1e9, 1e9));
-    if (f == "x" || f == "y" || f == "z") m->pos[f[0] - 'x'] = x;
-    else if (int a = axisOf(f, "angle"); a >= 0) m->rot[a] = x;
-    else if (int s = axisOf(f, "scale"); s >= 0) m->scale[s] = x;
-    else if (f == "scale") m->scale[0] = m->scale[1] = m->scale[2] = x;
-    else if (f == "alpha") m->alpha = std::clamp(x, 0.0f, 1.0f);
-    else if (f == "visible") m->visible = v != 0;
-    else return false;
+    bool changed = false;  // the same value again (a script setting it each frame) draws nothing new
+    auto put = [&](float& to, float val) {
+        if (to != val) to = val, changed = true;
+    };
+    if (f == "x" || f == "y" || f == "z") put(m->pos[f[0] - 'x'], x);
+    else if (int a = axisOf(f, "angle"); a >= 0) put(m->rot[a], x);
+    else if (int s = axisOf(f, "scale"); s >= 0) put(m->scale[s], x);
+    else if (f == "scale") put(m->scale[0], x), put(m->scale[1], x), put(m->scale[2], x);
+    else if (f == "alpha") put(m->alpha, std::clamp(x, 0.0f, 1.0f));
+    else if (f == "visible") {
+        if (m->visible != (v != 0)) m->visible = v != 0, changed = true;
+    } else return false;
+    if (changed) touch(m->view);
     return true;
 }
 
@@ -323,7 +338,7 @@ bool Views3D::getModelProp(std::string_view tag, std::string_view f, double& v) 
 bool Views3D::setModelColor(std::string_view tag, uint32_t rgb) {
     ModelSlot* m = model(tag);
     if (!m) return false;
-    m->color = rgb & 0xFFFFFF;
+    if (m->color != (rgb & 0xFFFFFF)) m->color = rgb & 0xFFFFFF, touch(m->view);
     return true;
 }
 
@@ -332,14 +347,22 @@ bool Views3D::setViewProp(std::string_view tag, std::string_view f, double v) {
     if (it == views_.end() || !std::isfinite(v)) return false;
     ViewSlot& w = it->second;
     const float x = float(std::clamp(v, -1e9, 1e9));
-    if (int a = axisOf(f, "cam"); a >= 0) w.cam[a] = x;
-    else if (int t = axisOf(f, "target"); t >= 0) w.target[t] = x;
-    else if (int u = axisOf(f, "up"); u >= 0) w.up[u] = x;
-    else if (int l = axisOf(f, "light"); l >= 0) w.lightDir[l] = x;
-    else if (f == "fov") w.fov = std::clamp(x, 0.01f, w.ortho ? 1e9f : 179.0f);
-    else if (f == "ortho") w.ortho = v != 0;
-    else if (f == "lit") w.lit = v != 0;
+    bool changed = false;
+    auto put = [&](float& to, float val) {
+        if (to != val) to = val, changed = true;
+    };
+    auto flag = [&](bool& to, bool val) {
+        if (to != val) to = val, changed = true;
+    };
+    if (int a = axisOf(f, "cam"); a >= 0) put(w.cam[a], x);
+    else if (int t = axisOf(f, "target"); t >= 0) put(w.target[t], x);
+    else if (int u = axisOf(f, "up"); u >= 0) put(w.up[u], x);
+    else if (int l = axisOf(f, "light"); l >= 0) put(w.lightDir[l], x);
+    else if (f == "fov") put(w.fov, std::clamp(x, 0.01f, w.ortho ? 1e9f : 179.0f));
+    else if (f == "ortho") flag(w.ortho, v != 0);
+    else if (f == "lit") flag(w.lit, v != 0);
     else return false;
+    if (changed) w.dirty = true;
     return true;
 }
 
@@ -363,10 +386,11 @@ bool Views3D::getViewProp(std::string_view tag, std::string_view f, double& v) c
 bool Views3D::setViewColor(std::string_view tag, std::string_view which, uint32_t argb) {
     auto it = views_.find(tag);
     if (it == views_.end()) return false;
-    if (which == "background") it->second.background = argb;
-    else if (which == "light") it->second.light = argb & 0xFFFFFF;
-    else if (which == "ambient") it->second.ambient = argb & 0xFFFFFF;
-    else return false;
+    ViewSlot& w = it->second;
+    uint32_t* to = which == "background" ? &w.background : which == "light" ? &w.light : which == "ambient" ? &w.ambient : nullptr;
+    if (!to) return false;
+    const uint32_t val = which == "background" ? argb : argb & 0xFFFFFF;
+    if (*to != val) *to = val, w.dirty = true;
     return true;
 }
 
@@ -422,26 +446,26 @@ void Views3D::update(double dt) {
         if (int(f) != m.animFrame) {
             UpdateModelAnimation(m.model, a, int(f));
             m.animFrame = int(f);
+            touch(m.view);
         }
     }
 }
 
 void Views3D::render(const scene::Scene& sc, SceneRenderer& r) {
-    bool flushed = false;
     for (auto& [tag, v] : views_) {
         auto it = sc.objects.find(tag);
         if (it == sc.objects.end() || !it->second->inScene || !it->second->visible || it->second->alpha <= 0) continue;
-        if (!flushed) {
-            rlDrawRenderBatchActive();
-            flushed = true;
-        }
         if (!v.rt.id || v.rt.texture.width != v.w || v.rt.texture.height != v.h) {
             if (v.rt.id) UnloadRenderTexture(v.rt);
-            v.rt = LoadRenderTexture(v.w, v.h);
+            v.rt = LoadRenderTexture(v.w, v.h);  // (it leaves the window's framebuffer bound)
+            gfx::resumeTarget();
             if (!v.rt.id) continue;
             SetTextureFilter(v.rt.texture, TEXTURE_FILTER_BILINEAR);
+            v.dirty = true;
         }
         r.setDynamicTexture(textureKey(tag), v.rt.texture, true);
+        if (!v.dirty) continue;  // the same picture as last frame
+        v.dirty = false;
         gfx::beginTexture(v.rt);
         ClearBackground(Color{(unsigned char)((v.background >> 16) & 255), (unsigned char)((v.background >> 8) & 255),
                               (unsigned char)(v.background & 255), (unsigned char)(v.background >> 24)});

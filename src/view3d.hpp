@@ -95,7 +95,9 @@ private:
         float lightDir[3] = {-0.4f, -1.0f, -0.6f};
         uint32_t background = 0, light = 0xFFFFFF, ambient = 0x4C4C4C;
         std::vector<std::string> order;  // its models, in the order they came
+        bool dirty = true;               // drawn again only when something in it changed
     };
+    void touch(std::string_view view);
     bool addModel(const std::string& tag, const std::string& view, Model m, std::string& err);
     void freeModel(ModelSlot& m);
     void useLighting(Model& m);
