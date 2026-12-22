@@ -68,6 +68,9 @@ float bold(const std::string& s, float x, float y, float height, float alpha = 1
 float plain(const std::string& s, float x, float y, float height, float alpha = 1.0f);
 float boldWidth(const std::string& s, float height);
 float plainWidth(const std::string& s, float height);
+// Psych 0.6.3's bold letters at Flixel's `scale`, each letter's box with its
+// top at y (Note Colors' values, issue #169); the game's font without them.
+float bold063(const std::string& s, float x, float y, float scale, float alpha = 1.0f);
 
 // vcr.ttf as a FlxText of that size (align -1 left, 0 centre, 1 right) with
 // its outline; the game's font without the copy's.

@@ -21,6 +21,7 @@
 #include "audio.hpp"
 #include "audio_decode.hpp"
 #include "process.hpp"
+#include "android_encoder.hpp"
 #include "render_mode.hpp"
 #include "settings.hpp"
 #include "sysinfo.hpp"
@@ -312,6 +313,14 @@ void testRenderMode(const std::string& dir) {
     std::vector<std::string> a = renderVideoArgs(o, "out.mp4");
     auto has = [&](const std::string& x) { return std::find(a.begin(), a.end(), x) != a.end(); };
     ACHECK(has("1920x1080") && has("libx264") && has("20M") && has("vflip") && a.back() == "out.mp4");
+    // 100 Mbps (issue #171): x264's top rate with a buffer twice that; a
+    // phone's encoder offered it, then the lower choices.
+    o.bitrateMbps = 100;
+    a = renderVideoArgs(o, "out.mp4");
+    ACHECK(has("100M") && has("200M"));
+    ACHECK((androidBitrates(100) == std::vector<int>{100, 80, 40, 20, 10, 5}) && (androidBitrates(40) == std::vector<int>{40, 20, 10, 5}));
+    ACHECK((androidBitrates(0) == std::vector<int>{150, 100, 80, 40}) && (androidBitrates(5) == std::vector<int>{5}));
+    o.bitrateMbps = 20;
     o.encoder = 2;
     a = renderVideoArgs(o, "out.webm");
     ACHECK(has("libvpx-vp9"));

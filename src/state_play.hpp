@@ -800,7 +800,6 @@ private:
     bool camZoomOnBeat_ = true, cameraZoomsSet_ = false, inCutscene_ = false;
     bool skipCountdown_ = false;  // a script's skipCountdown (Psych's): the song starts at once, no countdown
     bool zoomingOn_ = false;  // built-in camera: bops and zoom easing start at the first note hit
-    double bopEvery_ = 4;         // the camera bops every this many beats (0: never)
     bool zoomEventBoost_ = false;  // a zoom event is easing defaultCamZoom: the camera follows it 7x faster
     bool vsliceFocus_ = false;     // the chart moves the camera with V-Slice FocusCamera events
     // JS Engine events

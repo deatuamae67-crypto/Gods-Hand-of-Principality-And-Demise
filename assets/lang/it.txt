@@ -214,7 +214,6 @@ Outline	Contorno
 Hue	Tonalità
 Saturation	Saturazione
 Brightness	Luminosità
-Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back	Q/E o clic: nota   SU/GIÙ: barra   SINISTRA/DESTRA cambia (SHIFT più veloce)   R ripristina   T ripristina tutto   ESC torna
 PSYCH UI: ON	INTERFACCIA PSYCH: ATTIVA
 PSYCH UI: OFF	INTERFACCIA PSYCH: DISATTIVA
 NOTE SKIN	SKIN DELLE NOTE
@@ -1217,7 +1216,6 @@ How far the song is, in percent: left or right of the time bar, in the middle un
 A splash on the receptor while you hold a note, and a burst when the hold ends, as H-Slice+JS's Hold Splashes: Psych's hold splash picture (noteSplashes/holdSplashes) or H-Slice's holdCover when your Psych copy or the mod has one.	Uno splash sul ricettore mentre tieni una nota, e uno scoppio quando finisce, come gli Hold Splashes di H-Slice+JS: l'immagine di hold splash di Psych (noteSplashes/holdSplashes) o l'holdCover di H-Slice quando la tua copia di Psych o la mod ne ha una.
 The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets. A note skin with colours of its own (Psych 0.6.3's) takes 0.6.3's hue, saturation and brightness instead (the 0.6.3 tab, opened first while such a skin is in use).	I colori delle note dell'interfaccia di Psych, come nel menu Note Colors di Psych, e i colori quant di JS Engine (TAB): copiali e incollali, scrivili in hex, sceglili da una tavolozza e tienili come preset. Uno skin di note con colori propri (quello di Psych 0.6.3) usa invece tonalità, saturazione e luminosità di 0.6.3 (la scheda 0.6.3, aperta per prima finché si usa uno skin così).
 TAB set (then 0.6.3)   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB set (poi 0.6.3)   Q/E nota   FRECCE barre   C/V copia/incolla   H hex   R reimposta (SHIFT nota, T tutto)   S/L/DEL preset   ESC indietro
-UP/DOWN arrow   Q/E value   LEFT/RIGHT change (SHIFT x10)   R reset (SHIFT arrow, T all)   TAB 0.7.3+   ESC back	SU/GIÙ freccia   Q/E valore   SINISTRA/DESTRA cambia (SHIFT x10)   R reimposta (SHIFT freccia, T tutto)   TAB 0.7.3+   ESC indietro
 This skin has its own colours: songs use the 0.6.3 tab's.	Questo skin ha colori propri: le canzoni usano quelli della scheda 0.6.3.
 For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's.	Per skin con colori propri (quelli di 0.6.3); questo usa quelli della scheda 0.7.3+.
 VALUE	VALORE

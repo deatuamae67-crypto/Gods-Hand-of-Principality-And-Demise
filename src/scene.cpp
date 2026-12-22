@@ -1147,32 +1147,93 @@ bool Scene::crossFade(const Character& c, uint8_t group, int limit, int mode, bo
     return true;
 }
 
+int Scene::memberCount() const { return memberIndex(order.size()); }
+
+int Scene::memberIndex(size_t pos) const {
+    int m = 0;
+    for (size_t i = 0; i < pos && i < order.size(); ++i)
+        if (!inGfGroup(i)) ++m;
+    return m;
+}
+
+size_t Scene::insertPos(int member) const {
+    // The first place with that many members before it that is not inside
+    // gfGroup: inserting just past gfGroup goes after gf too.
+    int m = 0;
+    size_t i = 0;
+    for (; i < order.size(); ++i) {
+        if (inGfGroup(i)) continue;
+        if (m >= member) break;
+        ++m;
+    }
+    return i;
+}
+
+SpritePtr Scene::member(int index) const {
+    if (index < 0) return nullptr;
+    int m = 0;
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (inGfGroup(i)) continue;
+        if (m++ == index) return order[i];
+    }
+    return nullptr;
+}
+
+void Scene::insertMember(int member, const SpritePtr& s) {
+    remove(s);
+    order.insert(order.begin() + std::ptrdiff_t(insertPos(std::max(0, member))), s);
+    s->inScene = true;
+}
+
+void Scene::addCrossFadeGroups() {
+    // JS Engine adds grpCrossFade, grpGFCrossFade and grpBFCrossFade just
+    // before gfGroup, so its mods count them: Stillborn Dawn's setObjectOrder('1', 3)
+    // puts the ember glow behind the white backdrop added at gfGroup's place.
+    size_t at = order.size();
+    for (size_t i = 0; i < order.size(); ++i)
+        if (order[i] == gfMarker) { at = i; break; }
+    for (const char* tag : {"grpCrossFade", "grpGFCrossFade", "grpBFCrossFade"}) {
+        auto m = std::make_shared<Sprite>();
+        m->kind = Kind::Marker;
+        m->tag = tag;
+        m->inScene = true;
+        objects[tag] = m;
+        order.insert(order.begin() + std::ptrdiff_t(at++), m);
+    }
+}
+
 int Scene::indexOf(std::string_view name) const {
     const Sprite* target = nullptr;
     const std::string l = toLower(name);
     if (l == "gfgroup") target = gfMarker.get();
     else target = find(name);
     for (size_t i = 0; i < order.size(); ++i)
-        if (order[i].get() == target) return int(i);
+        if (order[i].get() == target) return memberIndex(inGfGroup(i) ? i - 1 : i);  // gf: gfGroup's index
     return -1;
 }
 
 void Scene::setOrder(std::string_view name, int pos) {
     // Psych: remove(obj) then insert(position, obj), so a sprite made but
     // never added (makeAnimatedLuaSprite without addLuaSprite, as extra
-    // character scripts do) joins the scene there.
-    SpritePtr s;
-    if (const int i = indexOf(name); i >= 0) {
-        s = order[size_t(i)];
-        order.erase(order.begin() + i);
-    } else {
+    // character scripts do) joins the scene there. gfGroup moves with gf.
+    const std::string l = toLower(name);
+    const Sprite* target = l == "gfgroup" ? gfMarker.get() : find(name);
+    std::vector<SpritePtr> moving;
+    for (size_t i = 0; target && i < order.size(); ++i) {
+        if (order[i].get() != target) continue;
+        const bool withGf = order[i] == gfMarker && inGfGroup(i + 1);
+        moving.assign(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(i + (withGf ? 2 : 1)));
+        order.erase(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(i + moving.size()));
+        break;
+    }
+    if (moving.empty()) {
         const auto it = objects.find(name);
         if (it == objects.end() || !it->second) return;
-        s = it->second;
+        moving.push_back(it->second);
     }
-    pos = clampv(pos, 0, int(order.size()));
-    order.insert(order.begin() + pos, s);
-    s->inScene = true;
+    const size_t at = insertPos(clampv(pos, 0, memberCount()));
+    order.insert(order.begin() + std::ptrdiff_t(at), moving.begin(), moving.end());
+    for (const SpritePtr& s : moving) s->inScene = true;
 }
 
 Strum* Scene::strumByGroup(std::string_view group, int index) {
@@ -1212,7 +1273,8 @@ bool Scene::getProp(std::string_view path, Value& out) const {
     if (path == "defaultCamZoom") { out = defaultCamZoom; return true; }
     if (path == "cameraSpeed") { out = cameraSpeed; return true; }
     if (path == "camZooming") { out = camZooming; return true; }
-    if (path == "camZoomingMult") { out = camZoomingMult; return true; }
+    if (path == "camZoomingMult" || path == "camBopIntensity") { out = camZoomingMult; return true; }
+    if (path == "camBopInterval") { out = camBopInterval; return true; }
     if (path == "camZoomingDecay") { out = camZoomingDecay; return true; }
     if (path == "isCameraOnForcedPos") { out = camForced; return true; }
     if (path == "gfSpeed") { out = gfSpeed; return true; }
@@ -1269,7 +1331,12 @@ bool Scene::setProp(std::string_view path, const Value& v) {
     if (path == "defaultCamZoom") { defaultCamZoom = toNum(v, defaultCamZoom); return true; }
     if (path == "cameraSpeed") { cameraSpeed = toNum(v, 1); return true; }
     if (path == "camZooming") { camZooming = toBool(v); return true; }
-    if (path == "camZoomingMult") { camZoomingMult = toNum(v, 1); return true; }
+    if (path == "camZoomingMult" || path == "camBopIntensity") { camZoomingMult = toNum(v, 1); return true; }
+    if (path == "camBopInterval") {
+        const double d = toNum(v, 4);
+        camBopInterval = std::isfinite(d) ? std::max(0.0, d) : 4.0;
+        return true;
+    }
     if (path == "camZoomingDecay") { camZoomingDecay = toNum(v, 1); return true; }
     if (path == "isCameraOnForcedPos") { camForced = toBool(v); return true; }
     if (path == "gfSpeed") { gfSpeed = std::max(1.0, toNum(v, 1)); return true; }

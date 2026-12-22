@@ -932,6 +932,13 @@ bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uin
     return drawFrame(texOf(skin), tmplOf(skin), f, c, size / refWidth(skin, f.fw), alpha, angle, false, rgb);
 }
 
+bool PsychUi::noteSprite(int dir, Vector2 pos, float scale, float alpha) const {
+    const DirFrames* df = dirsOf(-1, dir);
+    if (!df || df->note.empty()) return false;
+    const Frame& f = df->note[0];
+    return drawFrame(texOf(-1), tmplOf(-1), f, {pos.x + f.fw * 0.5f, pos.y + f.fh * 0.5f}, scale, alpha, 0, false);
+}
+
 Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
     const DirFrames* df = dirsOf(skin, dir);
     if (!df || df->note.empty()) return {0, 0};
@@ -1420,6 +1427,38 @@ float PsychUi::alphabetLetterHeight(bool bold) const {
 
 float PsychUi::alphabetWidth(const std::string& s, float height, bool bold) const {
     return drawLetters(s, 0, 0, height, 1, bold, false);
+}
+
+float PsychUi::alphabet063(const std::string& s, float x, float y, float scale, float alpha) const {
+    if (!active_ || !alphabet_.id) return -1;
+    float pen = x;
+    for (char c : s) {
+        if (c == ' ' || c == '_') { pen += 28.0f * scale; continue; }
+        const Frame* f = letter(c, true);
+        if (!f) f = letter('?', true);
+        if (!f) { pen += 28.0f * scale; continue; }
+        // AlphaCharacter.allLetters' offsetsBold (y: up), as 0.6.3 has them.
+        float oy = 0;
+        switch (c) {
+            case '&': oy = 2; break;
+            case '(': case ')': oy = 5; break;
+            case '+': oy = -12; break;
+            case '-': oy = -30; break;
+            case '<': case '>': case '?': oy = 4; break;
+            case '!': oy = 10; break;
+            case '.': oy = -44; break;
+            default: break;
+        }
+        const float w = f->rotated ? f->src.height : f->src.width, h = f->rotated ? f->src.width : f->src.height;
+        const float dx = pen - f->fx * scale, dy = y - oy * scale - f->fy * scale;
+        if (f->rotated)
+            DrawTexturePro(alphabet_, f->src, {dx + w * scale * 0.5f, dy + h * scale * 0.5f, f->src.width * scale, f->src.height * scale},
+                           {f->src.width * scale * 0.5f, f->src.height * scale * 0.5f}, -90.0f, gfx::fade(WHITE, alpha));
+        else
+            DrawTexturePro(alphabet_, f->src, {dx, dy, w * scale, h * scale}, {0, 0}, 0, gfx::fade(WHITE, alpha));
+        pen += f->fw * scale;
+    }
+    return pen - x;
 }
 
 // Latin letters with accents (a translation's) as Alphabet's letters without

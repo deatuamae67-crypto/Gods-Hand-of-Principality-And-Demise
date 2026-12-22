@@ -823,6 +823,10 @@ bool PlayState::setupPsych() {
         if (sc.dad && std::find(sc.order.begin(), sc.order.end(), sc.dad) == sc.order.end()) sc.order.push_back(sc.dad);
         if (sc.bf && std::find(sc.order.begin(), sc.order.end(), sc.bf) == sc.order.end()) sc.order.push_back(sc.bf);
     }
+    // JS Engine's charts (its editor writes these keys) get its three CrossFade
+    // groups in front of gfGroup: its stage scripts count them (issue #172).
+    for (const char* k : {"specialAudioName", "specialEventsName", "event7", "event7Value", "songCreditBarPath", "songCreditIcon", "windowName"})
+        if (chart_.extra(k)) { sc.addCrossFadeGroups(); break; }
     for (const char* hudName : {"iconP1", "iconP2", "healthBar", "healthBarBG", "scoreTxt", "timeBar", "timeBarBG", "timeTxt",
                                 "botplayTxt", "comboGroup", "grpNoteSplashes"}) {
         auto s = std::make_shared<scene::Sprite>();
@@ -1220,7 +1224,7 @@ void PlayState::psychBeat(int64_t b) {
         const std::string an = c->builtin ? c->lastAnim : c->curAnimName();
         if (((b % every) + every) % every == 0 && an.rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
-    if (b >= 0 && bopEvery_ > 0 && std::fmod(double(b), bopEvery_) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
+    if (b >= 0 && sc.camBopInterval > 0 && std::fmod(double(b), sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
         a.settings.camZoom) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
@@ -1524,7 +1528,7 @@ bool PlayState::handleSliceEvent(const psych::ChartEvent& e) {
     if (n == "Set Camera Bopping" || n == "SetCameraBop" || n == "__vslice_bop") {
         // Every value 1 beats (0: no bops), value 2 times as strong.
         const double every = numOr(e.v1, 4), mult = numOr(e.v2, 1);
-        bopEvery_ = std::isfinite(every) ? std::max(0.0, every) : 4.0;
+        sc.camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
         sc.camZoomingMult = std::isfinite(mult) ? mult : 1.0;
         return true;
     }
@@ -1742,8 +1746,8 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         return true;
     }
     if (n == "Camera Bopping") {
-        bopEvery_ = std::max(1, int(numOr(v1, 4)));
-        if (sc) sc->camZoomingMult = numOr(v2, 1);
+        scene_->camBopInterval = std::max(1, int(numOr(v1, 4)));
+        scene_->camZoomingMult = numOr(v2, 1);
         return true;
     }
     if (n == "Camera Twist") {  // JS Engine: value 1 camTwistIntensity, value 2 camTwistIntensity2 (0 stops)
@@ -1850,7 +1854,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     if (n == "Change Zoom Interval") {
         // Denpa Engine: the camera bops every value 1 beats (0: never).
         const double every = numOr(v1, 4);
-        bopEvery_ = std::isfinite(every) ? std::max(0.0, every) : 4.0;
+        scene_->camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
         return true;
     }
     if (n == "Popup" || n == "Popup (No Pause)") {

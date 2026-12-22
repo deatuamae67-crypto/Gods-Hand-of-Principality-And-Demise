@@ -98,6 +98,14 @@ void rgbaToYuv420(const uint8_t* src, int w, int h, uint8_t* y, int yStride, uin
     }
 }
 
+std::vector<int> androidBitrates(int mbps) {
+    if (mbps <= 0) return {150, 100, 80, 40};
+    std::vector<int> v{mbps};
+    for (const int lower : {100, 80, 40, 20, 10, 5})
+        if (lower < mbps) v.push_back(lower);
+    return v;
+}
+
 #if defined(__ANDROID__)
 
 namespace {
@@ -240,10 +248,11 @@ bool AndroidEncoder::start(const std::string& path, int width, int height, int f
         d.release();
         return false;
     }
-    // The pixel layouts every Android encoder takes: NV12, else I420. Lossless
+    // The pixel layouts every Android encoder takes: NV12, else I420, at the
+    // bitrate chosen or, refused, the next lower one (issue #171). Lossless
     // (0, issue #94): phones' encoders have none, so the most they take.
     bool configured = false;
-    for (const int mbps : bitrateMbps > 0 ? std::vector<int>{bitrateMbps} : std::vector<int>{150, 80, 40}) {
+    for (const int mbps : androidBitrates(bitrateMbps)) {
         if (d.configureVideo(kColorSemiPlanar, mbps)) {
             d.semiPlanar = configured = true;
         } else if (d.configureVideo(kColorPlanar, mbps)) {

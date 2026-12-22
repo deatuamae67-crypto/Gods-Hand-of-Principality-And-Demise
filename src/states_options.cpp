@@ -481,8 +481,8 @@ public:
             {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every "
              "frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and "
              "YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.",
-             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 0},
-             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "Lossless"}},
+             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 100, 0},
+             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "100 Mbps", "Lossless"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
             {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
@@ -2439,26 +2439,29 @@ private:
 // belong to, on or off; ENTER or ESC save and go back.
 // Psych 0.6.3's Note Colors (issue #150): each arrow's hue, saturation and
 // brightness shifts, what a note skin with colours of its own takes (Note
-// colors' RGB colours are a colour template's, 0.7.3 and later).
+// colors' RGB colours are a colour template's, 0.7.3 and later). Laid out and
+// worked as 0.6.3's NotesSubState, as JS Engine had it before 0.7.3's colours
+// (issue #169): the four arrows down the left over menuDesat in pink, the
+// chosen one whole and the rest smaller and faded, the black bar behind it
+// with "Hue Saturation Brightness" and the three values in bold letters.
+// UP/DOWN the arrow, LEFT/RIGHT the value, ENTER changes it (LEFT/RIGHT, held
+// faster after half a second; ENTER or ESC stop), RESET (R) puts the arrow's
+// three (while changing, the value) back to 0. Beyond 0.6.3: SHIFT steps by
+// 10, the wheel changes the value, a click picks it (again: changes it), T
+// resets every arrow, TAB opens the 0.7.3+ tab.
 class NoteColors063State : public State {
 public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
-        t.keys = {{"VALUE", KEY_E}, {"RESET", KEY_R}, {"0.7.3+", KEY_TAB}};
+        t.keys = {{"RESET", KEY_R}, {"0.7.3+", KEY_TAB}};
         return t;
     }
-    void update(double) override {
+    void enter() override { value_ = app().settings.noteHsv[dir_][part_]; }
+    void update(double dt) override {
         App& a = app();
         Input& in = a.input;
         Settings& s = a.settings;
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
-        if (in.back() && !in.pressed(KEY_BACKSPACE)) {
-            a.saveSettings();
-            a.applyNotePalette();
-            sfxPlay(Sfx::Cancel);
-            a.change(makeOptions());
-            return;
-        }
         if (in.pressed(KEY_TAB)) {  // the colour templates' colours
             a.saveSettings();
             a.applyNotePalette();
@@ -2466,122 +2469,191 @@ public:
             a.change(makeNoteColors());
             return;
         }
-        if (in.arrowUp()) { dir_ = (dir_ + 3) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.arrowDown()) { dir_ = (dir_ + 1) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.pressed(KEY_Q)) { part_ = (part_ + 2) % 3; sfxPlay(Sfx::Scroll); }
-        if (in.pressed(KEY_E)) { part_ = (part_ + 1) % 3; sfxPlay(Sfx::Scroll); }
-        const int step = in.arrowLeft() ? -1 : in.arrowRight() ? 1 : 0;
-        if (step) set(dir_, part_, s.noteHsv[dir_][part_] + step * (shift ? 10 : 1));
-        if (in.pressed(KEY_R)) {  // as 0.6.3's RESET: the value (SHIFT the arrow, T all)
-            for (int d = 0; d < 4; ++d)
-                for (int k = 0; k < 3; ++k)
-                    if (d == dir_ && (k == part_ || shift)) set(d, k, 0);
-            sfxPlay(Sfx::Cancel);
-        }
         if (in.pressed(KEY_T)) {
             for (int d = 0; d < 4; ++d)
                 for (int k = 0; k < 3; ++k) set(d, k, 0);
+            value_ = 0;
             sfxPlay(Sfx::Cancel);
         }
         const Vector2 m = gfx::toCanvas(GetMousePosition());
         if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
-            for (int d = 0; d < 4; ++d)
+            for (int d = 0; d < 4; ++d) {
                 for (int k = 0; k < 3; ++k)
-                    if (CheckCollisionPointRec(m, cell(d, k))) dir_ = d, part_ = k;
-            if (CheckCollisionPointRec(m, tabBox(0))) {
+                    if (CheckCollisionPointRec(m, numberBox(d, k))) {
+                        if (d == dir_ && k == part_ && !changing_) {
+                            changing_ = true;
+                            hold_ = 0;
+                        } else {
+                            changing_ = false;
+                            dir_ = d, part_ = k;
+                        }
+                        value_ = s.noteHsv[dir_][part_];
+                        sfxPlay(Sfx::Scroll);
+                    }
+                if (!changing_ && CheckCollisionPointRec(m, Rectangle{kPosX, rowY(d), 157, 157}) && d != dir_) {
+                    dir_ = d;
+                    value_ = s.noteHsv[dir_][part_];
+                    sfxPlay(Sfx::Scroll);
+                }
+            }
+        }
+        if (changing_) {
+            const bool l = navDown(in, 2), r = navDown(in, 3);
+            if (hold_ < 0.5) {
+                const double step = shift ? 10 : 1;
+                if (navPressed(in, 2)) {
+                    change(-step);
+                    sfxPlay(Sfx::Scroll);
+                } else if (navPressed(in, 3)) {
+                    change(step);
+                    sfxPlay(Sfx::Scroll);
+                } else if (in.pressed(KEY_R)) {
+                    set(dir_, part_, 0);
+                    value_ = 0;
+                    sfxPlay(Sfx::Scroll);
+                }
+                hold_ = l || r ? hold_ + dt : 0;
+            } else {  // held: 90 a second for the hue, 50 for the others
+                const double add = part_ ? 50 : 90;
+                if (l) change(-dt * add);
+                else if (r) change(dt * add);
+                if (!l && !r) {
+                    sfxPlay(Sfx::Scroll);
+                    hold_ = 0;
+                }
+            }
+            if (in.back() || in.accept()) {
+                changing_ = false;
+                sfxPlay(Sfx::Cancel);
+            }
+        } else {
+            if (navPressed(in, 0)) pick((dir_ + 3) % 4, part_);
+            if (navPressed(in, 1)) pick((dir_ + 1) % 4, part_);
+            if (navPressed(in, 2) || in.pressed(KEY_Q)) pick(dir_, (part_ + 2) % 3);
+            if (navPressed(in, 3) || in.pressed(KEY_E)) pick(dir_, (part_ + 1) % 3);
+            if (in.pressed(KEY_R)) {
+                for (int k = 0; k < 3; ++k) set(dir_, k, 0);
+                value_ = 0;
+                sfxPlay(Sfx::Scroll);
+            }
+            if (in.accept()) {
+                changing_ = true;
+                hold_ = 0;
+                sfxPlay(Sfx::Scroll);
+            } else if (in.back()) {
                 a.saveSettings();
                 a.applyNotePalette();
-                a.change(makeNoteColors());
+                sfxPlay(Sfx::Cancel);
+                a.change(makeOptions());
                 return;
             }
         }
         const float wheel = in.wheel();
-        if (wheel != 0) set(dir_, part_, s.noteHsv[dir_][part_] + (wheel > 0 ? 1 : -1) * (shift ? 10 : 1));
+        if (wheel != 0) {
+            value_ = s.noteHsv[dir_][part_];
+            change((wheel > 0 ? 1 : -1) * (shift ? 10 : 1));
+        }
     }
     void draw() override {
         App& a = app();
         const Settings& s = a.settings;
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
-        const bool forge = pf::on();
-        const pf::Palette fp = pf::palette();
-        const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
-        const char* keys = "UP/DOWN arrow   Q/E value   LEFT/RIGHT change (SHIFT x10)   R reset (SHIFT arrow, T all)   TAB 0.7.3+   ESC back";
-        if (forge) {
-            pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
-        } else {
-            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
-            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
-            gfx::text(FontId::Title, "NOTE COLORS", 60, 18, 44, kGold, Align::Left, 2.0f);
+        const auto bg = [&] { pm::background(pm::kDesat, Color{0xEA, 0x71, 0xFD, 255}); };
+        if (s.menuBlur) gfx::drawBlurred(bg);
+        else bg();
+        const float selY = rowY(dir_);
+        DrawRectangleRec({kPosX - 25, selY - 20, 870, 200}, fade(BLACK, 0.4f));
+        for (int d = 0; d < 4; ++d) {
+            const bool on = d == dir_;
+            const float alpha = on ? 1.0f : changing_ ? 0.0f : 0.6f, scale = on ? 1.0f : 0.75f;
+            if (alpha <= 0) continue;
+            ui.beginDir(d);
+            const bool drawn = ui.noteSprite(d, {kPosX, rowY(d)}, scale, alpha);
+            ui.endDir();
+            if (!drawn) gfx::drawNote(d, {kPosX + 78.5f, rowY(d) + 78.5f}, 150.0f * scale, alpha);
+            for (int k = 0; k < 3; ++k) {
+                const bool picked = on && k == part_;
+                const float na = picked ? 1.0f : changing_ ? 0.0f : 0.6f;
+                if (na > 0) pm::bold063(std::to_string(s.noteHsv[d][k]), numberBox(d, k).x, rowY(d) + 60, 1.0f, na);
+            }
         }
-        const Vector2 m = gfx::toCanvas(GetMousePosition());
-        static const char* tabs[2] = {"0.7.3+", "0.6.3"};
-        for (int t = 0; t < 2; ++t) tab(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), t == 1);
+        // "Hue    Saturation  Brightness", Alphabet's plain letters at 0.6:
+        // set_scaleX scales the letters' places from the screen's left edge,
+        // so the words begin at 0.6 x 790 and sit on a line 110 under the bar's
+        // top + 50 (spaces 28, 2 between letters, all at 0.6).
+        const float A = ui.alphabetLetterHeight(false), h = (A > 0 ? A : 60.0f) * 0.6f, base = selY + 40;
+        static const char* words[3] = {"Hue", "Saturation", "Brightness"};
+        static const int spaces[3] = {4, 2, 0};
+        float x = 0.6f * (kPosX + 560);
+        for (int k = 0; k < 3; ++k) {
+            const std::string w = i18n::trText(words[k]);
+            i18n::Untranslated already;
+            pm::plain(w, x, base - h, h);
+            x += pm::plainWidth(w, h) + 0.6f * (2.0f * float(w.size()) + 28.0f * float(spaces[k]));
+        }
+        // What 0.6.3 leaves out: when these won't show in songs, why.
         const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
                            : !ui.fixedColours() ? "For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's."
                            : s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
                                                                    : "";
-        if (*note) text(note, 400, tabBox(0).y + 8, 16, fade(ivory, 0.8f), Align::Left);
-        static const char* parts[3] = {"Hue", "Saturation", "Brightness"};
-        for (int k = 0; k < 3; ++k) text(parts[k], cell(0, k).x + cell(0, k).width * 0.5f, cell(0, 0).y - 40, 22, k == part_ ? gold : ivory, Align::Center);
-        for (int d = 0; d < 4; ++d) {
-            const Rectangle c0 = cell(d, 0);
-            const Vector2 c{c0.x - 110, c0.y + c0.height * 0.5f};
-            bool drawn = false;
-            ui.beginDir(d);
-            drawn = ui.note(d, c, 100, 1, 0);
-            ui.endDir();
-            if (!drawn) gfx::drawNote(d, c, 100, 1, 1, 0);
-            for (int k = 0; k < 3; ++k) {
-                const Rectangle b = cell(d, k);
-                const bool on = d == dir_ && k == part_;
-                if (forge) {
-                    DrawRectangleRec(b, on ? fp.selected : fp.header);
-                    DrawRectangleLinesEx(b, 1, fp.accent);
-                } else {
-                    DrawRectangleRounded(b, 0.25f, 6, on ? Color{100, 71, 220, 220} : Color{0, 0, 0, 150});
-                    DrawRectangleRoundedLinesEx(b, 0.25f, 6, on ? 2.5f : 1.0f, fade(kGold, on ? 0.95f : 0.4f));
-                }
-                i18n::Untranslated number;
-                text(std::to_string(s.noteHsv[d][k]), b.x + b.width * 0.5f, b.y + (b.height - 34) * 0.5f, 34, on ? gold : ivory, Align::Center);
-            }
-        }
-        if (!a.touchMode && !forge) {
-            DrawRectangleRec({0, gfx::H - 34, gfx::W, 34}, Color{0, 0, 0, 150});
-            const std::string shown(i18n::trText(keys));
+        if (*note) {
+            const std::string t(i18n::trText(note));
             i18n::Untranslated already;
-            const float w = gfx::measure(FontId::Ui, shown, 18).x, size = w > gfx::W - 40 ? std::max(12.0f, 18 * (gfx::W - 40) / w) : 18;
-            gfx::text(FontId::Ui, shown, gfx::W / 2, gfx::H - 17 - size * 0.67f, size, Color{220, 214, 235, 255}, Align::Center);
+            const float tw = pm::vcrWidth(t, 18);
+            DrawRectangleRec({(gfx::W - tw) * 0.5f - 8, gfx::H - 26, tw + 16, 26}, fade(BLACK, 0.6f));
+            pm::vcr(t, gfx::W * 0.5f, gfx::H - 23, 18, WHITE, 0, 1.25f);
         }
         gfx::endCanvas();
     }
 
 private:
-    int dir_ = 0, part_ = 0;
-    static float below() { return pf::on() ? 28.0f : 0.0f; }
-    static Rectangle tabBox(int t) { return {60.0f + 160.0f * float(t), 78 + below(), 150, 34}; }
-    static Rectangle cell(int d, int k) { return {420.0f + 220.0f * float(k), 200.0f + below() + 118.0f * float(d), 190, 84}; }
+    static constexpr float kPosX = 230;
+    inline static int dir_ = 0, part_ = 0;  // as 0.6.3's, kept between visits
+    bool changing_ = false;
+    double hold_ = 0, value_ = 0;
+    static float rowY(int d) { return 165.0f * float(d) + 35.0f; }
+    // Where a value's bold letters go: 225 apart from 480, moved left by 20 a
+    // letter past the first (and 10 for a minus) as 0.6.3 centres them.
+    static Rectangle numberBox(int d, int k) {
+        const int v = app().settings.noteHsv[d][k];
+        const std::string t = std::to_string(v);
+        const float x = kPosX + 225.0f * float(k) + 250.0f - 20.0f * float(t.size() - 1) - (v < 0 ? 10.0f : 0.0f);
+        const float w = pm::boldWidth(t, 68);
+        return {x, rowY(d) + 60, std::max(60.0f, w), 70};
+    }
+    static bool navPressed(const Input& in, int d) {
+        static const int keys[4][3] = {{KEY_UP, KEY_W, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_UP},
+                                       {KEY_DOWN, KEY_S, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_DOWN},
+                                       {KEY_LEFT, KEY_A, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_LEFT},
+                                       {KEY_RIGHT, KEY_D, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT}};
+        return in.pressed(keys[d][0]) || in.pressed(keys[d][1]) || in.pressed(keys[d][2]);
+    }
+    static bool navDown(const Input& in, int d) {
+        static const int keys[4][3] = {{KEY_UP, KEY_W, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_UP},
+                                       {KEY_DOWN, KEY_S, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_DOWN},
+                                       {KEY_LEFT, KEY_A, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_LEFT},
+                                       {KEY_RIGHT, KEY_D, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT}};
+        return in.isDown(keys[d][0]) || in.isDown(keys[d][1]) || in.isDown(keys[d][2]);
+    }
+    void pick(int d, int k) {
+        dir_ = d, part_ = k;
+        value_ = app().settings.noteHsv[d][k];
+        sfxPlay(Sfx::Scroll);
+    }
+    // 0.6.3's updateValue: the value moved, held at -180..180 (hue) or
+    // -100..100, kept rounded.
+    void change(double by) {
+        const double most = part_ ? 100 : 180;
+        value_ += by;
+        if (std::floor(value_ + 0.5) < -most) value_ = -most;
+        else if (std::floor(value_ + 0.5) > most) value_ = most;
+        set(dir_, part_, int(std::floor(value_ + 0.5)));
+    }
     static void set(int d, int k, int v) {
         Settings& s = app().settings;
         s.noteHsv[d][k] = clampv(v, k ? -100 : -180, k ? 100 : 180);
         psychUi().setArrowHsv(s.noteHsv);
-    }
-    static void text(std::string_view t, float x, float y, float size, Color c, Align al) {
-        if (pf::on()) pf::sized(t, x, y, size, c, al);
-        else gfx::text(FontId::Ui, t, x, y, size, c, al, 1.0f);
-    }
-    static void tab(Rectangle b, const char* t, bool hot, bool on) {
-        const bool forge = pf::on();
-        if (forge) {
-            const pf::Palette fp = pf::palette();
-            DrawRectangleRec(b, on ? fp.selected : hot ? fade(fp.selected, 0.6f) : fp.header);
-            DrawRectangleLinesEx(b, 1, fp.accent);
-            pf::sized(i18n::tr(t), b.x + b.width * 0.5f, b.y + (b.height - 16) * 0.5f, 16, on ? fp.title : fp.text, Align::Center);
-            return;
-        }
-        DrawRectangleRounded(b, 0.3f, 6, on ? Color{100, 71, 220, 220} : hot ? Color{70, 50, 150, 200} : Color{0, 0, 0, 150});
-        DrawRectangleRoundedLinesEx(b, 0.3f, 6, 1.5f, fade(kGold, on || hot ? 0.9f : 0.5f));
-        gfx::text(FontId::Ui, i18n::tr(t), b.x + b.width * 0.5f, b.y + (b.height - 20) * 0.5f, 20, on ? kGold : kIvory, Align::Center, 1.0f);
     }
 };
 

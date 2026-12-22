@@ -367,6 +367,9 @@ public:
     float followX = 0, followY = 0;
     bool camForced = false, camZooming = false;
     double defaultCamZoom = 1.05, cameraSpeed = 1, camZoomingMult = 1, camZoomingDecay = 1;
+    // The camera bops every this many beats (0: never), camZoomingMult times
+    // as hard: JS Engine's camBopInterval and camBopIntensity (issue #170).
+    double camBopInterval = 4;
     double gfSpeed = 1;
     std::vector<Strum> strums;  // opponent 0..K-1 then player K..2K-1
     int keys = 4;
@@ -409,6 +412,20 @@ public:
     // setObjectOrder, say) do not move it: the Lua and HScript adds ask this.
     bool contains(const SpritePtr& s) const { return std::find(order.begin(), order.end(), s) != order.end(); }
     void remove(const SpritePtr& s);
+    // Psych's member indices (getObjectOrder, setObjectOrder, game.members):
+    // gf sits inside gfGroup there, one member, where the order lists the
+    // group's marker and gf one after the other, so the gf just after its
+    // marker takes no index of its own. JS Engine charts also have the three
+    // CrossFade groups in front of gfGroup (issue #172): see addCrossFadeGroups.
+    bool inGfGroup(size_t pos) const {
+        return pos > 0 && pos < order.size() && gf && order[pos] == gf && order[pos - 1] == gfMarker;
+    }
+    int memberCount() const;
+    int memberIndex(size_t pos) const;     // the member index of order[pos]
+    size_t insertPos(int member) const;    // where insert(member, obj) puts obj in order
+    SpritePtr member(int index) const;     // members[index], null outside
+    void insertMember(int member, const SpritePtr& s);  // FlxGroup.insert
+    void addCrossFadeGroups();             // JS Engine's grpCrossFade, grpGFCrossFade, grpBFCrossFade
     int indexOf(std::string_view name) const;
     void setOrder(std::string_view name, int pos);
 

@@ -106,6 +106,10 @@ public:
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
     Vector2 noteExtent(int dir, float size, int skin = -1) const;
+    // The note as a FlxSprite of the skin draws it (no setGraphicSize): its
+    // frame's box with the top-left corner at `pos`, scaled by `scale` about
+    // the box's centre (Psych 0.6.3's Note Colors, issue #169).
+    bool noteSprite(int dir, Vector2 pos, float scale, float alpha) const;
     // How far from its centre a receptor of that size may draw: its biggest
     // picture (idle, pressed or any lit frame) turned any way (0: none).
     float strumReach(int dir, float size, int skin = -1) const;
@@ -194,6 +198,11 @@ public:
     // The height of Alphabet's "A" at scale 1 (the `height` that draws its
     // letters at Flixel's scale 1), or -1 without the alphabet.
     float alphabetLetterHeight(bool bold) const;
+    // Psych 0.6.3's bold letters (JS Engine's before 0.7.3's colours, issue
+    // #169) at Flixel's `scale`: each letter's box with its top at y (0.7's
+    // sit on a line), a symbol moved by its offsetsBold ("-" 30 down), spaces
+    // 28 wide. Width drawn, or -1 without the alphabet.
+    float alphabet063(const std::string& s, float x, float y, float scale, float alpha) const;
     // The engine copy's folders the interface was read from (with the song's
     // own mod first while a song plays): the menus read their pictures there too.
     const std::vector<std::string>& roots() const { return roots_; }

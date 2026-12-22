@@ -1864,6 +1864,109 @@ void testShaderTranslation() {
     lua_close(L);
 }
 
+// Issues #170 and #172 (JS Bambi Fansong Charts). Anti-Tolerant works its
+// zoom decay out of JS Engine's camBopInterval on every step: a nil there
+// threw, and the intro's black cover stayed. Stillborn Dawn puts its ember
+// glow at index 3 before adding it: JS Engine counts its three CrossFade
+// groups in front of gfGroup, so the glow goes behind the white backdrop,
+// and the opponent stays a black silhouette.
+void testIssue170And172JsEngine() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    sc.bf = std::make_shared<scene::Character>();
+    sc.bf->kind = scene::Kind::Character;
+    sc.bf->name = "bf";
+    sc.dad = std::make_shared<scene::Character>();
+    sc.dad->kind = scene::Kind::Character;
+    sc.dad->name = "dad";
+    sc.gfMarker = std::make_shared<scene::Sprite>();
+    sc.gfMarker->kind = scene::Kind::Marker;
+    sc.hudMarker = std::make_shared<scene::Sprite>();
+    sc.hudMarker->kind = scene::Kind::Marker;
+    sc.order = {sc.gfMarker, sc.dad, sc.bf, sc.hudMarker};  // lastember hides gf
+    sc.addCrossFadeGroups();
+    StubGame game;
+    ScriptHost host(sc, game);
+    host.loadBudget = 0.5;
+    host.callBudget = 0.5;
+    PCHECK(host.loadString("lastember.lua", R"LUA(
+        function onCreate()
+            makeLuaSprite('whitebg', '', 0, 0)
+            makeGraphic('whitebg', 3840, 2160, 'ffffff')
+            addLuaSprite('whitebg', false)
+            makeLuaSprite('1', '', -800, -200)
+            setObjectOrder('1', 3, false)
+            addLuaSprite('1', false)
+        end
+        function onStepHit()
+            setProperty('camZoomingDecay', 4 / getProperty('camBopInterval'))
+        end
+        function bop()
+            setProperty('camBopInterval', 2)
+            setProperty('camBopIntensity', 1.5)
+            return getProperty('camBopInterval') .. ',' .. getProperty('camZoomingMult')
+        end)LUA"));
+    PCHECK(sc.indexOf("grpCrossFade") == 0 && sc.indexOf("grpBFCrossFade") == 2);
+    PCHECK(sc.indexOf("1") == 3 && sc.indexOf("whitebg") == 4 && sc.indexOf("gfGroup") == 5 && sc.indexOf("dadGroup") == 6);
+    host.call("onStepHit");
+    PCHECK(pnear(sc.camZoomingDecay, 1));
+    PCHECK(host.call("bop") == "2,1.5" && pnear(sc.camBopInterval, 2) && pnear(sc.camZoomingMult, 1.5));
+    host.call("onStepHit");
+    PCHECK(pnear(sc.camZoomingDecay, 2));
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+}
+
+// Psych keeps gf inside gfGroup: one member index for both, in the Lua
+// order functions and in game.members; gfGroup moves with gf.
+void testGfGroupMemberIndices() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    auto chr = [](const char* n) {
+        auto c = std::make_shared<scene::Character>();
+        c->kind = scene::Kind::Character;
+        c->name = n;
+        return c;
+    };
+    sc.bf = chr("bf");
+    sc.dad = chr("dad");
+    sc.gf = chr("gf");
+    sc.gfMarker = std::make_shared<scene::Sprite>();
+    sc.gfMarker->kind = scene::Kind::Marker;
+    auto stageBg = std::make_shared<scene::Sprite>();
+    stageBg->tag = "stageBg";
+    sc.objects["stageBg"] = stageBg;
+    sc.order = {stageBg, sc.gfMarker, sc.gf, sc.dad, sc.bf};
+    PCHECK(sc.memberCount() == 4 && sc.indexOf("gfGroup") == 1 && sc.indexOf("gf") == 1);
+    PCHECK(sc.indexOf("dadGroup") == 2 && sc.indexOf("boyfriend") == 3);
+    StubGame game;
+    ScriptHost host(sc, game);
+    host.loadBudget = 0.5;
+    host.callBudget = 0.5;
+    PCHECK(host.loadString("order.lua", R"LUA(
+        function onCreate()
+            makeLuaSprite('x', '', 0, 0)
+            setObjectOrder('x', 2)
+            addLuaSprite('x', false)
+        end
+        function members()
+            return runHaxeCode('return game.members.length + "," + game.members.indexOf(game.dadGroup);')
+        end
+        function moveGf()
+            setObjectOrder('gfGroup', 10)
+            return getObjectOrder('gfGroup') .. ',' .. getObjectOrder('x')
+        end)LUA"));
+    // Just past gfGroup: in front of gf, behind dad.
+    PCHECK(sc.order.size() == 6 && sc.order[3] == sc.objects["x"] && sc.indexOf("x") == 2 && sc.indexOf("dad") == 3);
+    PCHECK(host.call("members") == "5,3");
+    PCHECK(host.call("moveGf") == "4,1");
+    PCHECK(sc.order.back() == sc.gf && sc.order[sc.order.size() - 2] == sc.gfMarker);
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+}
+
 // Issue #49: D&B's Colored_Apple event draws the characters in one flat
 // colour by tweening their colorTransform from HScript, and End of the
 // World's white background goes behind them by setObjectOrder before
@@ -2841,6 +2944,8 @@ void runExtraTests(bool audio) {
     testShaderTranslation();
     testHScript();
     testIssue49ColorEvents();
+    testIssue170And172JsEngine();
+    testGfGroupMemberIndices();
     testLuaExtras();
     testJsEngineEffects();
     testScriptCameras();
