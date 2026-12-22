@@ -196,6 +196,10 @@ public:
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
              "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
+            {Row::Choice, "FPS size", "The FPS counter's size: its letters, lines, box and graph, from 50% to 300% of their own.",
+             nullptr, nullptr, 0, 0, 0, &s.fpsSize, stepChoices(50, 300, 10), percentNames(50, 300, 10)},
+            {Row::Bool, "FPS box", "A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it "
+             "has one anyway).", &s.fpsBox},
             {Row::Bool, "FPS: memory", "Under the frame rate: the memory the game uses, and the most it has used.", &s.fpsMemory},
             {Row::Bool, "FPS: frame times", "How long updating and drawing take, the slowest frame of the last second, and a graph.",
              &s.fpsFrameTimes},
@@ -489,6 +493,18 @@ public:
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
              "OFF: as it is mixed.", &s.renderLimiter},
+            {Row::Choice, "    Limiter style", "Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, "
+             "Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held, and the sound "
+             "back to its level over the whole release, so the echo after a loud part is held down with it. Pulseforge: the "
+             "game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.", nullptr, nullptr, 0, 0,
+             0, &s.renderLimitStyle, {1, 0}, {"Shotcut", "Pulseforge"}},
+            {Row::Number, "    Shotcut input gain", "Shotcut's Input gain: the sound made louder or quieter on its way into the "
+             "limiter, from -20 to +20 dB (Shotcut's default: 0 dB).", nullptr, &s.renderShotcutGain, -20, 20, 0.1f},
+            {Row::Number, "    Shotcut limit", "Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's "
+             "default: 0 dB, up to full scale; -1 dB leaves room for the encoder).", nullptr, &s.renderShotcutLimit, -20, 0, 0.1f},
+            {Row::Number, "    Shotcut release", "Shotcut's Release: how long the sound takes to come back to its level after the "
+             "limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s). Short is louder but can pump; long holds a loud "
+             "part's echo down with it.", nullptr, &s.renderShotcutRelease, 0.01f, 2.0f, 0.01f},
             {Row::Number, "    Ceiling", "The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the "
              "default, leaves room for the encoder; nearer 0 is louder, lower is quieter.", nullptr, &s.renderLimitCeiling, -12, 0, 0.1f},
             {Row::Number, "    Input gain", "The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down "
@@ -557,6 +573,9 @@ public:
             else if (r.label == "    Input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
             else if (r.label == "    Release") r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "    Look-ahead") r.fmt = [](float v) { return std::string(TextFormat("%.1f ms", v)); };
+            else if (r.label == "    Shotcut input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
+            else if (r.label == "    Shotcut limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
+            else if (r.label == "    Shotcut release") r.fmt = [](float v) { return std::string(TextFormat("%.2f s", v)); };
             else if (r.label == "    Loudness limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f LUFS", v)); };
             else if (r.label == "  Percentage X" || r.label == "  Percentage Y")
                 r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
@@ -1431,6 +1450,16 @@ private:
         std::vector<int> v(1000);
         for (int k = 0; k < 1000; ++k) v[size_t(k)] = k + 1;
         if (unlimited) v.push_back(0);
+        return v;
+    }
+    static std::vector<int> stepChoices(int from, int to, int step) {
+        std::vector<int> v;
+        for (int k = from; k <= to; k += step) v.push_back(k);
+        return v;
+    }
+    static std::vector<std::string> percentNames(int from, int to, int step) {
+        std::vector<std::string> v;
+        for (int k = from; k <= to; k += step) v.push_back(std::to_string(k) + "%");
         return v;
     }
     static std::vector<int> rangeChoices(int from, int to) {

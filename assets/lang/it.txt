@@ -1336,3 +1336,15 @@ Could not keep it in the media folder	Impossibile salvarlo nella cartella multim
 The media folder	La cartella multimediale
 Needs ffmpeg to play (install it, or put ffmpeg next to the game)	Serve ffmpeg per riprodurlo (installalo, o metti ffmpeg accanto al gioco)
 Could not convert with ffmpeg	Impossibile convertire con ffmpeg
+FPS size	Dimensione degli FPS
+The FPS counter's size: its letters, lines, box and graph, from 50% to 300% of their own.	La dimensione del contatore degli FPS: le lettere, le righe, il riquadro e il grafico, dal 50% al 300% della loro dimensione.
+FPS box	Riquadro degli FPS
+A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it has one anyway).	Un riquadro dietro il contatore degli FPS quando mostra solo la frequenza dei fotogrammi (con più righe ne ha già uno).
+    Limiter style	    Stile del limitatore
+Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held, and the sound back to its level over the whole release, so the echo after a loud part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.	Shotcut: come il filtro Limiter dell'editor video Shotcut - il suo Input gain, Limit e Release (le tre righe Shotcut qui sotto), un anticipo di 5 ms, i picchi dei campioni contenuti, e il suono che torna al suo livello lungo tutto il rilascio, così l'eco dopo una parte forte resta contenuta con essa. Pulseforge: il limitatore del gioco, con le righe Tetto, Guadagno in ingresso, Rilascio, Anticipo e Picco reale.
+    Shotcut input gain	    Guadagno in ingresso Shotcut
+Shotcut's Input gain: the sound made louder or quieter on its way into the limiter, from -20 to +20 dB (Shotcut's default: 0 dB).	L'Input gain di Shotcut: il suono reso più forte o più piano all'ingresso del limitatore, da -20 a +20 dB (predefinito di Shotcut: 0 dB).
+    Shotcut limit	    Limite Shotcut
+Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's default: 0 dB, up to full scale; -1 dB leaves room for the encoder).	Il Limit di Shotcut: il massimo a cui arriva il suono del video, da -20 a 0 dB (predefinito di Shotcut: 0 dB, fino al fondo scala; -1 dB lascia margine all'encoder).
+    Shotcut release	    Rilascio Shotcut
+Shotcut's Release: how long the sound takes to come back to its level after the limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s). Short is louder but can pump; long holds a loud part's echo down with it.	Il Release di Shotcut: quanto tempo impiega il suono a tornare al suo livello dopo che il limitatore l'ha abbassato, da 0,01 a 2 s (predefinito di Shotcut: 0,51 s). Corto è più forte ma può pompare; lungo contiene l'eco di una parte forte con essa.

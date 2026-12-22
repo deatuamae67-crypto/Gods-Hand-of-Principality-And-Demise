@@ -680,6 +680,52 @@ void testAudioLimiter() {
     std::printf("  disable loudness: a loud song at %.1f LUFS comes out at %.2f (%.2f without), a full-scale buzz at %.2f "
                 "(%.2f with a -23 limit)\n",
                 AudioLimiter::loudestMomentary(song.data(), r * 4), mq, mp, mb, mtv);
+
+    // Shotcut's Limiter (issue #176): a loud hit (2.0, +6 dB) and its echoes,
+    // each 120 ms after the last and 0.7 of it (the third, 0.98, is under full
+    // scale), on a quiet sine; both channels at one gain.
+    std::vector<float> echo = sine(r * 3, 0.01, 220, true);
+    for (int k = 0; k < 6; ++k) {
+        const unsigned at = r / 2 + unsigned(k) * (r * 12 / 100);
+        const double amp = 2.0 * std::pow(0.7, k);
+        for (unsigned i = 0; i < r / 50; ++i) {  // 20 ms of 880 Hz
+            const double x = amp * std::sin(2 * 3.14159265358979 * 880.0 * i / r) * (1.0 - double(i) / (r / 50));
+            echo[size_t(at + i) * 2] += float(x);
+            echo[size_t(at + i) * 2 + 1] += float(-0.5 * x);
+        }
+    }
+    const LimiterSettings shot = LimiterSettings::forStyle(1, LimiterSettings{}, 0.0f, 0.0f, 0.51f);
+    ACHECK(shot.shotcut && !shot.truePeak && shot.lookMs == 5.0f && shot.ceilingDb == 0.0f && shot.releaseMs > 509.0f &&
+           !LimiterSettings::forStyle(0, LimiterSettings{}, 0, 0, 0.51f).shotcut);
+    const std::vector<float> oe = run(shot, echo);
+    ACHECK(oe.size() == echo.size() && loudest(oe) <= 1.0f && loudest(oe) > 0.95f);
+    // The lines in and out as one: the left at the gain the right gets too.
+    bool linked = true;
+    for (size_t i = 0; linked && i < echo.size(); i += 2)
+        if (std::fabs(echo[i]) > 0.2f) linked = std::fabs(oe[i + 1] / oe[i] - echo[i + 1] / echo[i]) < 1e-3f;
+    ACHECK(linked);
+    auto gainNear = [&](const std::vector<float>& o, unsigned from) {  // the gain on the loudest sample of 20 ms from `from`
+        unsigned best = from;
+        for (unsigned i = from; i < from + r / 50; ++i)
+            if (std::fabs(echo[size_t(i) * 2]) > std::fabs(echo[size_t(best) * 2])) best = i;
+        return o[size_t(best) * 2] / echo[size_t(best) * 2];
+    };
+    // The third echo (240 ms after the hit, under full scale) held down with
+    // the hit by Shotcut's 0.51 s release; with a 10 ms release it is not.
+    const float g2 = gainNear(oe, r / 2 + r * 24 / 100);
+    const std::vector<float> oeFast = run(LimiterSettings::forStyle(1, LimiterSettings{}, 0.0f, 0.0f, 0.01f), echo);
+    const float g2fast = gainNear(oeFast, r / 2 + r * 24 / 100);
+    ACHECK(g2 > 0.55f && g2 < 0.9f && g2fast > 0.99f && loudest(oeFast) <= 1.0f);
+    // Back to 0 dB over the release: the hit's reduction (from 0.5 s; the
+    // echoes after it want less) gone by 1.3 s, the quiet sine there untouched.
+    bool back = true;
+    for (unsigned i = r * 13 / 10; i < r * 2; ++i) back = back && std::fabs(oe[size_t(i) * 2] - echo[size_t(i) * 2]) < 1e-5f;
+    ACHECK(back);
+    // Input gain and Limit: +6 dB in and a -6 dB limit: nothing past 0.501.
+    const std::vector<float> oe6 = run(LimiterSettings::forStyle(1, LimiterSettings{}, 6.0f, -6.0f, 0.51f), echo);
+    ACHECK(loudest(oe6) <= 0.50119f && loudest(oe6) > 0.48f);
+    std::printf("  Shotcut limiter: an echo 240 ms after a +6 dB hit at gain %.3f (0.51 s release), %.3f (0.01 s); "
+                "loudest %.4f, %.4f at a -6 dB limit\n", g2, g2fast, loudest(oe), loudest(oe6));
 }
 
 // Cues (issue #104: the countdown in render mode videos): each starts on its

@@ -1159,9 +1159,11 @@ void App::drawFpsPanel() {
     // The panel is drawn into a picture of its own ten times a second and the
     // picture put on the screen every frame (issue #36): its text, outlines
     // and graph cost nothing per frame, however many lines it shows.
-    const float cs = gfx::canvasScale();
+    // FPS size (issue #178): the whole panel at its size, drawn at that scale
+    // into its picture (the letters as sharp as at 100%).
+    const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
-                      int(rec) << 5;
+                      int(rec) << 5 | int(s.fpsBox) << 6;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1250,7 +1252,10 @@ void App::refreshFpsPanel() {
     // The panel fits what it shows (issue #36): no line is cut short; one
     // wider than the screen wraps at its spaces. The FPS in 18 pixels, the
     // rest in 14.
-    const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = float(gfx::W) - 24;
+    // At FPS size (issue #178) the panel is drawn bigger or smaller: the
+    // widest it can be is the screen's width at that size.
+    const float sizeScale = float(clampv(s.fpsSize, 50, 300)) / 100.0f;
+    const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = (float(gfx::W) - 24) / sizeScale;
     const bool fpsFirst = s.showFps;
     // Options > FPS font (issue #104): the game's letters, Psych's VCR, the
     // title ones, the pixel ones, or a .ttf/.otf.
@@ -1299,7 +1304,8 @@ void App::refreshFpsPanel() {
     }
     const float graphW = 200, graphH = s.fpsFrameTimes ? 36.0f : 0.0f;
     if (graphH > 0) w = std::max(w, graphW);
-    const bool panel = lines.size() > 1 || graphH > 0;
+    // FPS box (issue #179): the box behind the frame rate alone too.
+    const bool panel = lines.size() > 1 || graphH > 0 || s.fpsBox;
     // It grows at once and shrinks only by more than a few pixels, so that
     // numbers whose width changes do not make it twitch.
     const float wantW = w + 12, wantH = textH + graphH + 6;
@@ -1371,8 +1377,17 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.bitrateMbps = settings.renderBitrate;
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
-    o.limit = {settings.renderLimitCeiling, settings.renderLimitGain, settings.renderLimitRelease, settings.renderLimitLook,
-               settings.renderLimitTruePeak, settings.renderLimitNoLoudness, settings.renderLimitLufs};
+    LimiterSettings game;
+    game.ceilingDb = settings.renderLimitCeiling;
+    game.gainDb = settings.renderLimitGain;
+    game.releaseMs = settings.renderLimitRelease;
+    game.lookMs = settings.renderLimitLook;
+    game.truePeak = settings.renderLimitTruePeak;
+    game.disableLoudness = settings.renderLimitNoLoudness;
+    game.loudnessLufs = settings.renderLimitLufs;
+    // Limiter style (issue #176): Shotcut's, with its own three settings, or the game's.
+    o.limit = LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
+                                        settings.renderShotcutRelease);
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);

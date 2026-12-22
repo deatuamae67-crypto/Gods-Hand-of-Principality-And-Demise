@@ -444,7 +444,9 @@ AudioLimiter::AudioLimiter(const LimiterSettings& s)
       release_(float(1.0 - std::exp(-1.0 / (std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)))),
       gainIn_(float(std::pow(10.0, std::clamp(double(s.gainDb), -60.0, s.disableLoudness ? 0.0 : 60.0) / 20.0))),
       look_(unsigned(std::clamp(std::lround(double(s.lookMs) * kRate / 1000.0), 1L, long(kRate / 10)))),
-      truePeak_(s.truePeak), delay_(size_t(look_ + 1) * 2, 0.0f), mins_(look_, 1.0f), minSum_(look_), level_(s.disableLoudness) {
+      truePeak_(s.truePeak), shotcut_(s.shotcut),
+      releaseFrames_(float(std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)), delay_(size_t(look_ + 1) * 2, 0.0f),
+      mins_(look_, 1.0f), minSum_(look_), level_(s.disableLoudness) {
     if (!level_) return;
     // BS.1770: loudness = -0.691 + 10 log10(the K-weighted mean square, the
     // channels added); the limit as the sum of the squares over a window.
@@ -641,10 +643,29 @@ void AudioLimiter::limit(float l, float r, float peak, std::vector<float>& out) 
     delay_[d + 1] = r;
     if (n_ >= look_) {  // frame n - look_ goes out
         const float g = float(std::min(1.0, minSum_ / double(look_)));
-        gain_ = g < gain_ ? g : gain_ + (g - gain_) * release_;
+        if (g < gain_) {
+            gain_ = g;
+            riseBy_ = 0;
+        } else if (!shotcut_) {
+            gain_ += (g - gain_) * release_;
+        } else if (gain_ < g) {
+            // Shotcut's release: from this gain back to 0 dB in releaseFrames_,
+            // by the same step in dB every frame (in double: near 0 dB the
+            // steps are far finer than a float's), held under what the coming
+            // peaks allow.
+            if (riseBy_ == 0) {
+                riseLn_ = std::log(std::max(double(gain_), 1e-9));
+                riseBy_ = -riseLn_ / double(releaseFrames_);
+            }
+            riseLn_ = std::min(0.0, riseLn_ + riseBy_);
+            gain_ = std::min(g, float(std::exp(riseLn_)));
+        }
         const size_t o = size_t((n_ - look_) % (look_ + 1)) * 2;
-        out.push_back(delay_[o] * gain_);
-        out.push_back(delay_[o + 1] * gain_);
+        // Nothing past the ceiling (rounding in the running sum aside); a
+        // sample that is not a number is silence.
+        const auto hold = [c = ceiling_](float x) { return std::fabs(x) <= c ? x : (x != x ? 0.0f : std::copysign(c, x)); };
+        out.push_back(hold(delay_[o] * gain_));
+        out.push_back(hold(delay_[o + 1] * gain_));
     }
     if ((++n_ & 0xFFFFu) == 0) {  // the running sum, added up afresh now and then
         minSum_ = 0;

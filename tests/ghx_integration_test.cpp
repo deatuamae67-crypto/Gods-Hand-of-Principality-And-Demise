@@ -39,12 +39,17 @@ int main(int argc,char** argv) {
     try {
         checkGameplayNotes();
         check(argc==5,"expected valid plain, indexed compact, corrupt and unsupported fixtures");
-        for(int i=1;i<=2;++i) {
+        // plain (GHXE), indexed (GHXZ) and preset.ghx beside them (GHXD, GHX a027d54).
+        const std::string preset=(std::filesystem::path(argv[1]).parent_path()/"preset.ghx").string();
+        check(std::filesystem::exists(preset),"expected preset.ghx beside plain.ghx");
+        const std::string valid[]={argv[1],argv[2],preset};
+        for(int i=1;i<=3;++i) {
+            const std::string& path=valid[i-1];
             Chart c;std::string err;
-            check(isGhxChart(argv[i]),"GHX not detected");
-            auto peek=peekChart(argv[i]);
+            check(isGhxChart(path),"GHX not detected");
+            auto peek=peekChart(path);
             check(peek.isChart && peek.song=="GHX fixture","GHX metadata peek failed");
-            if(!loadChartFile(argv[i],"Hard",c,err))throw std::runtime_error(err);
+            if(!loadChartFile(path,"Hard",c,err))throw std::runtime_error(err);
             check(c.preserveIndividualNotes && !c.compressedSpam,"strict flag missing");
             check(c.notes.size()==5 && c.rawNoteCount==Count(5),"record count mismatch");
             check(c.playerNotes+c.opponentNotes==Count(5),"side count mismatch");

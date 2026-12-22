@@ -41,6 +41,28 @@ struct LimiterSettings {
     // made louder (a gain over 0 dB not applied).
     bool disableLoudness = false;
     float loudnessLufs = -14.0f;
+    // Shotcut's Limiter (issue #176): as the filter of the Shotcut video
+    // editor limits - its Input gain, Limit (ceilingDb) and Release, a
+    // look-ahead of 5 ms, the samples' peaks held (not the wave between
+    // them), both channels at one gain falling in a straight line to each
+    // peak, and the gain back to 0 dB over the whole release (in a straight
+    // line in dB from where it was), so the sound right after a loud hit -
+    // its echo - is held down with it instead of coming straight back.
+    bool shotcut = false;
+    static constexpr float kShotcutLookMs = 5.0f;
+    // The Limiter style setting's (0: the game's, 1: Shotcut's) settings for the limiter.
+    static LimiterSettings forStyle(int style, const LimiterSettings& game, float shotcutGainDb, float shotcutLimitDb,
+                                    float shotcutReleaseS) {
+        LimiterSettings s = game;
+        if (style != 1) return s;
+        s.shotcut = true;
+        s.gainDb = shotcutGainDb;
+        s.ceilingDb = shotcutLimitDb;
+        s.releaseMs = shotcutReleaseS * 1000.0f;
+        s.lookMs = kShotcutLookMs;
+        s.truePeak = false;
+        return s;
+    }
 };
 
 struct RenderOptions {
@@ -101,6 +123,10 @@ private:
     uint64_t in_ = 0;              // frames in so far
     float segBefore_ = 0;          // the true peak between the frame limited last and the one before it
     float gain_ = 1.0f;
+    bool shotcut_ = false;         // Shotcut's release (back to 0 dB over releaseFrames_)
+    float releaseFrames_ = 1;
+    double riseBy_ = 0;            // Shotcut's release: ln(gain) up by this a frame (0: not rising)
+    double riseLn_ = 0;            // and ln(gain) on its way back to 0 dB
     uint64_t n_ = 0;               // frames in so far
     std::vector<float> delay_;     // the last look_ + 1 frames in (stereo)
     std::vector<float> mins_;      // the last look_ window minima, averaged

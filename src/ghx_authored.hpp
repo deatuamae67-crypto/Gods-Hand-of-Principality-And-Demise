@@ -20,6 +20,8 @@ using AuthoredNoteSink = std::function<void(std::uint32_t, std::string_view)>;
 #include "ghx/writer.hpp"
 #include "ghx_pages.hpp"
 #include <cstdlib>
+#include <utility>
+#include <vector>
 #else
 #include "miniz.h"
 #endif
@@ -58,6 +60,10 @@ inline ghx::WriterOptions optionsFor(const GhxPageOptions& admission, bool small
     } else {
         options.page_rows = 32;
         options.compact_blocks = true;
+        // GHX's automatic profile (standalone a027d54, its own default):
+        // smaller than balanced and maximum on paged charts, and several
+        // times faster to write.
+        options.profile = ghx::CompressionProfile::automatic;
     }
     if (const char* value = std::getenv("GHX_COMPRESSION")) {
         const View profile(value);
@@ -65,10 +71,16 @@ inline ghx::WriterOptions optionsFor(const GhxPageOptions& admission, bool small
         else if (profile == "balanced") options.profile = ghx::CompressionProfile::balanced;
         else if (profile == "max") options.profile = ghx::CompressionProfile::maximum;
         else if (profile == "absolute") options.profile = ghx::CompressionProfile::absolute;
-        else throw std::runtime_error("GHX_COMPRESSION must be fast, balanced, max or absolute");
+        else if (profile == "automatic") options.profile = ghx::CompressionProfile::automatic;
+        else throw std::runtime_error("GHX_COMPRESSION must be fast, balanced, max, absolute or automatic");
     }
     return options;
 }
+// Small charts are written twice, with maximum and with automatic, and the
+// smaller file kept: each wins on some (automatic's preset-dictionary
+// manifest on the smallest, maximum's records on others). GHX_COMPRESSION,
+// when set, is the one profile used.
+inline bool tryBothProfiles(bool small) { return small && !std::getenv("GHX_COMPRESSION"); }
 #else
 // Portable builds already ship miniz and SHA-256. Emit standard GHX1
 // revision 1 blocks (stored or DEFLATE) with one physical row per note.
@@ -170,6 +182,44 @@ void save(const std::filesystem::path& staged, U expected, Generate generate) {
     check(!std::filesystem::exists(std::filesystem::symlink_status(staged)), "GHX staging path occupied");
     Sha256 before, after;
     std::string chart;
+#ifdef GH_ENABLE_GHX
+    if (tryBothProfiles(expected <= 32768)) {
+        // The rows kept (at most 32768), each profile written from them.
+        std::vector<std::pair<std::uint32_t, std::string>> kept;
+        kept.reserve(std::size_t(expected));
+        const AuthoredNoteSink keep = [&](std::uint32_t section, View note) {
+            check(kept.size() < expected && !note.empty() && note.size() <= (1u << 20), "invalid authored GHX row");
+            hashNote(before, section, note);
+            kept.emplace_back(section, std::string(note));
+        };
+        chart = generate(keep);
+        check(kept.size() == expected, "GHX authored note count changed");
+        const auto write = [&](const std::filesystem::path& path, ghx::CompressionProfile profile) {
+            std::ofstream out(path, std::ios::binary);
+            check(bool(out), "could not create GHX");
+            auto options = optionsFor(admission, true);
+            options.profile = profile;
+            ghx::Writer writer(out, options);
+            for (const auto& row : kept) writer.append(row.first, row.second);
+            check(writer.finish(chart) == expected, "GHX authored note count changed");
+            out.close();
+            check(bool(out), "could not close GHX");
+        };
+        auto other = staged;
+        other += ".automatic";
+        check(!std::filesystem::exists(std::filesystem::symlink_status(other)), "GHX staging path occupied");
+        struct Remove {
+            const std::filesystem::path& p;
+            ~Remove() { std::error_code ec; std::filesystem::remove(p, ec); }
+        } removeOther{other};
+        write(staged, ghx::CompressionProfile::maximum);
+        write(other, ghx::CompressionProfile::automatic);
+        if (std::filesystem::file_size(other) < std::filesystem::file_size(staged)) {
+            std::filesystem::remove(staged);
+            std::filesystem::rename(other, staged);
+        }
+    } else
+#endif
     {
         std::ofstream out(staged, std::ios::binary);
         check(bool(out), "could not create GHX");

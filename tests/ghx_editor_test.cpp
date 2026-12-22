@@ -2,6 +2,7 @@
 #include "ghx_chart.hpp"
 #include "ghx_editor_timeline.hpp"
 #include "ghx/reader.hpp"
+#include "ghx/encoder.hpp"
 #include "../third_party/ghx/src/worker_pool.hpp"
 #include <atomic>
 #include <set>
@@ -189,6 +190,31 @@ int main(int argc,char** argv){
                 })==112&&seen==112,"window cache independent decode");
                 if(indexed){ghx::TemporalReader temporal(path);check(temporal.fully_verified()&&temporal.query("-1","1")==112,"window cache indexed count");}
             }
+        }
+        // GHX a027d54's automatic profile: every record exact, and a flat
+        // manifest deflated with GHXD's preset dictionary when that is smaller.
+        // The portable build (miniz: no deflateSetDictionary, no LZMA2 encoder)
+        // writes GHXZ instead; both builds read both.
+        {
+            ghx::WriterOptions o;o.indexed=true;o.compressed_manifest=true;o.profile=ghx::CompressionProfile::automatic;
+            auto path=dir/"automatic.ghx";
+            auto note=[](uint64_t i){return "["+std::to_string(i*125)+","+std::to_string(i%8)+",0]";};
+            {
+                std::ofstream out(path,std::ios::binary);ghx::Writer writer(out,o);
+                for(unsigned i=0;i<500;++i)writer.append(i<250?0:1,note(i));
+                writer.finish("{\"song\":{\"song\":\"Automatic\",\"bpm\":120,\"notes\":[{\"sectionNotes\":[],\"mustHitSection\":false},"
+                              "{\"sectionNotes\":[],\"mustHitSection\":true}]}}");
+            }
+            std::ifstream in(path,std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+            const auto tag=bytes.substr(bytes.size()-52,4);
+            check(tag==(ghx::encodes_codec(21)?"GHXD":"GHXZ"),"automatic profile manifest tag");
+            ghx::Reader rd(path);uint64_t seen=0;
+            check(rd.visit_all([&](const ghx::NoteRecord& r){
+                check(r.section==(seen<250?0u:1u)&&r.json==note(seen),"automatic profile record");++seen;
+            })==500&&seen==500,"automatic profile count");
+            check(rd.manifest_json().find("\"Automatic\"")!=std::string::npos,"automatic profile manifest");
+            std::cout<<"automatic profile: "<<tag<<", "<<bytes.size()<<" bytes for 500 notes\n";
         }
         // Exact decoded window cache: every physical checksum remains mandatory.
         for(unsigned layout:{0u,1u,2u,3u}){

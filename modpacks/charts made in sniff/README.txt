@@ -13,14 +13,14 @@ Rewrite). Each song has one difficulty per chart format:
               no holds (the FL Studio songs only)
 
 The .ghx of every note - Pulseforge Rewrite's own chart, each note a record
-of its own - is Amfoternost's alone: 11.0 GB, in the pack "charts made in
-sniff - every note" (below). The others' would take more than a disk holds
-(Overflow Redemption about 89 GB, The System Failure Trap about 2.5 TB:
-godshand --convert <song>-GHC.ghc <song>-GHX.ghx makes them where the disk
-holds that), and the max-notes charts count more than any .ghx lists
-(2^64 - 1 at most). Until 2.8.0's test builds this pack had a GHX of each
-song that listed each run once: 99.8% of the notes left out, so it is gone
-(issue #124).
+of its own - is in the pack "charts made in sniff - every note" (below) for
+Amfoternost (11.0 GB) and Overflow Redemption (85.0 GB). The System
+Failure Trap's would take about 2.5 TB, and even zipped it is past the
+2 GiB a release file can be (godshand --convert <song>-GHC.ghc
+<song>-GHX.ghx makes it where the disk holds that); the max-notes charts
+count more than any .ghx lists (2^64 - 1 at most). Until 2.8.0's test
+builds this pack had a GHX of each song that listed each run once: 99.8% of
+the notes left out, so it is gone (issue #124).
 
 How the notes are counted: every note of these charts is a note of the
 song - in the FL Studio projects, each note a pattern clip plays; in the
@@ -125,7 +125,8 @@ Made with (the project is read as unzip gives it, never unpacked on disk):
     godshand --convert "-#playlist" overflow-redemption-GHN.ghn --title "Overflow Redemption but spam is extremely amplified" --offset 14751   (2.7.0)
   godshand --convert overflow-redemption-GHN.ghn overflow-redemption-FNC1.bin   (2.7.0)
   godshand --convert overflow-redemption-GHN.ghn overflow-redemption-GHC.ghc    (228,330 bytes)
-  godshand --convert overflow-redemption-GHC.ghc overflow-redemption-GHX.ghx    (every note listed: about 89 GB)
+  godshand --convert overflow-redemption-GHC.ghc overflow-redemption-GHX.ghx    (every note listed: 85.0 GB,
+                                                                                the "every note" pack's)
 
 
 The System Failure Trap but spam is extremely amplified - data/the-system-failure-trap
@@ -196,11 +197,11 @@ Made with:
 
 charts made in sniff - every note (a pack of its own)
 ----------------------------------------------------
-Amfoternost with every one of its 3,560,023,825,730 notes a record of the
-.ghx (data/amfoternost/amfoternost-GHX.ghx, 11.0 GB once unpacked, about
-85 MB to download), with the song's audio and video: issue #124 asked for
-the charts' every note, "no matter what the final file size ends up
-being". It is a pack of its own so that the 11 GB come only to whoever
-chooses them. The game reads it in about 40 s the first time (every block
-checked) and from its cache in a twentieth of a second after that; it plays
-as GHC does, note for note.
+Amfoternost and Overflow Redemption with every one of their notes a record
+of the .ghx (data/<song>/<song>-GHX.ghx: 11.0 GB and 85.0 GB once
+unpacked, about 149 MB and 426 MB to download, a zip each), with the
+songs' audio and video: issue #124 asked for the charts' every note, "no
+matter what the final file size ends up being". It is a pack of its own so
+that those gigabytes come only to whoever chooses them. The game reads each
+chart once the first time (every block checked) and from its cache in a
+twentieth of a second after that; they play as GHC does, note for note.

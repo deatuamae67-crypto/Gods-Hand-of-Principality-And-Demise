@@ -4,6 +4,7 @@
 #include "raw_lzma.hpp"
 #include "context_model.hpp"
 #include "ghx/encoder.hpp"
+#include "ghx/binary_entropy_research.hpp"
 #include "ieee.hpp"
 #include <charconv>
 #include <locale>
@@ -135,13 +136,13 @@ S xz(V input,std::uint32_t preset) {
     check(r==LZMA_OK,"XZ compression failed");out.resize(n);return out;
 #endif
 }
-S raw_lzma(V input,std::uint32_t preset,int lc=-1) {
+S raw_lzma(V input,std::uint32_t preset,int lc=-1,unsigned lp=0,unsigned pb=2) {
 #ifdef GHX_PORTABLE_CODECS
-    (void)input;(void)preset;(void)lc;return {};
+    (void)input;(void)preset;(void)lc;(void)lp;(void)pb;return {};
 #else
     lzma_options_lzma opts{};check(!lzma_lzma_preset(&opts,preset),"invalid raw LZMA2 preset");
     opts.dict_size=detail::raw_dictionary(input.size());
-    if(lc>=0){opts.lc=static_cast<unsigned>(lc);opts.lp=0;opts.pb=0;}
+    if(lc>=0){opts.lc=static_cast<unsigned>(lc);opts.lp=lp;opts.pb=pb;}
     lzma_filter filters[]={{LZMA_FILTER_LZMA2,&opts},{LZMA_VLI_UNKNOWN,nullptr}};
     S out(lzma_stream_buffer_bound(input.size()),'\0');std::size_t n=0;
     auto r=lzma_raw_buffer_encode(filters,nullptr,
@@ -395,7 +396,7 @@ S patched_chunk(const std::vector<U>& values,std::size_t start,std::size_t count
     check(out.size()==best_cost,"patch cost mismatch");
     return out;
 }
-std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false) {
+std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false,unsigned field=0) {
     constexpr I limit=1000000000000000000LL;
     std::vector<I> values;
     std::vector<unsigned> scales;
@@ -435,13 +436,19 @@ std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false
     if(style==1)extra.push_back(char(scales[0]));
     else if(style==2){BinaryBits bits{extra};for(auto s:scales)bits.put(s,4);bits.finish();}
     std::vector<S> result;
+    const bool large=field && tokens.size()>4096;
     for(unsigned order=0;order<4;++order) {
+        // Also try absolute holds. XOR can turn an isolated hold into two exceptions.
+        if(large && order!=(field==1?1u:3u) && !(field==3 && order==0))continue;
         std::vector<U> residuals;I prev=0,gap=0;
         for(auto v:values) {
             residuals.push_back(order==3?(U(v)^U(prev)):zig(v-(order==0?0:order==1?prev:prev+gap)));
             gap=v-prev;prev=v;
         }
         for(unsigned method=0;method<(patched?4u:3u);++method) {
+            // Keep packed residuals and byte planes. A patched decimal
+            // candidate is useful for short charts with sparse outliers.
+            if(field && (method==1 || (method==3 && (large || field!=1))))continue;
             S out;for(auto b:{scale,style,order,method})out.push_back(char(b));
             var(out,factor);out+=extra;bool valid=true;
             for(std::size_t i=0;i<residuals.size();i+=128) {
@@ -477,6 +484,22 @@ std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false
                 if(out.size()>max_block){valid=false;break;}
             }
             if(valid)result.push_back(std::move(out));
+        }
+        // A one-byte plane uses a 1 marker every 128 rows. For positive
+        // zigzag deltas this can introduce an otherwise absent symbol.
+        // The equivalent fixed-width stream uses 8, often already common.
+        // A new block starts from zero, so its first timestamp may be wide.
+        if(large && order!=3 && *std::max_element(residuals.begin()+1,residuals.end())<=255 &&
+           std::count(residuals.begin(),residuals.end(),8)>std::count(residuals.begin(),residuals.end(),1)){
+            S out;
+            for(auto b:{scale,style,order,0u})out.push_back(char(b));
+            var(out,factor);out+=extra;
+            for(std::size_t i=0;i<residuals.size();i+=128){
+                auto bytes=i?1u:std::max(1u,(bit_width(residuals.front())+7)/8);
+                out.push_back(char(8*bytes));
+                for(auto j=i;j<std::min(i+128,residuals.size());++j)le(out,residuals[j],bytes);
+            }
+            if(out.size()<=max_block)result.push_back(std::move(out));
         }
     }
     return result;
@@ -664,8 +687,36 @@ S compact_directory(V data,bool preset=false) {
     }
     check(p==data.size(),"trailing source directory");return result+body;
 }
-S binary_encode(V raw,V filtered,unsigned max_mode=1,bool high=false,bool compact=false,bool patched=false) {
+// ID 24 accepts both ordinary columns and binary residuals. Use only
+// substreams whose decoders need no adaptive bit model or trained bank.
+EncodedBlock auto_column(V data) {
+    EncodedBlock best{0,S(data)};
+    auto offer=[&](unsigned codec,S packed) {
+        if(!packed.empty() && packed.size()<best.payload.size())best={codec,std::move(packed)};
+    };
+    if(data.size()>=16){
+        offer(7,zstd(data,9));
+        // Low-cardinality byte streams and sparse, repeated time deltas
+        // can favor different entropy coders. Bound both extra trials.
+        if(data.size()<=(16u<<10) ||
+           (data.size()<=(256u<<10) && best.payload.size()>data.size()/128 &&
+            best.payload.size()<data.size()/8))offer(1,deflate_bytes(data,6));
+        if(data.size()>(16u<<10) && data.size()<=(256u<<10) &&
+           best.payload.size()>data.size()/128 && best.payload.size()<data.size()/8)
+            offer(2,bzip(data,9));
+        if(data.size()<=(256u<<10) &&
+           (data.size()<=(16u<<10) || best.payload.size()>data.size()/8 ||
+            (best.payload.size()>9 && data.find_first_not_of(data[0])==V::npos)))
+            offer(9,rans(data));
+        if(data.size()>=96 && data.size()<=(16u<<10) && best.payload.size()>data.size()/32)
+            offer(21,raw_lzma(data,6,0,0,0));
+        if(best.codec==21)offer(21,raw_lzma(data,6u|LZMA_PRESET_EXTREME,0,0,0));
+    }
+    return best;
+}
+S binary_encode(V raw,V filtered,unsigned max_mode=1,bool high=false,bool compact=false,bool patched=false,bool quick=false) {
     auto choose_high=[&](V input,CompressionProfile profile,bool advanced){
+        if(quick)return auto_column(input);
         auto best=choose(input,profile,advanced);
         if(high && input.size()>=32 && input.size()<=16384){
             auto packed=high_context(input);
@@ -693,13 +744,13 @@ S binary_encode(V raw,V filtered,unsigned max_mode=1,bool high=false,bool compac
         auto best=choose_high(data,CompressionProfile::absolute,true);
         unsigned mode=0;U length=n;
         if(i>=1 && i<=3) {
-            auto candidates=binary_candidates(tokens[i-1],patched);
+            auto candidates=binary_candidates(tokens[i-1],patched,quick?i:0);
             std::stable_sort(candidates.begin(),candidates.end(),[](const S& a,const S& b){return a.size()<b.size();});
             // Test the four smallest transformed streams and a byte-plane candidate.
             bool plane=false,patch_seen=false;
             for(std::size_t j=0;j<candidates.size();++j) {
                 auto& candidate=candidates[j];bool is_plane=candidate[3]==2,is_patch=candidate[3]==3;
-                if(j>=4 && (!is_plane || plane) && (!is_patch || patch_seen))continue;
+                if(!quick && j>=4 && (!is_plane || plane) && (!is_patch || patch_seen))continue;
                 plane=plane||is_plane;patch_seen=patch_seen||is_patch;
                 auto packed=choose_high(candidate,CompressionProfile::maximum,false);
                 if(packed.payload.size()<best.payload.size()) {
@@ -789,6 +840,48 @@ PredictorChoice predictor_choose(V data){
         if(head.size()+payload.size()<best.descriptor.size()+best.payload.size())best={std::move(head),std::move(payload),data.size()};
     };
     offer(1,deflate_bytes(data,9));offer(2,bzip(data,9));offer(3,xz(data,6));return best;
+}
+S dictionary_records(V raw,bool quick=false){
+    S best;
+    for(unsigned mode=0;mode<(quick?1u:2u);++mode){
+        std::map<S,U> ids;std::vector<S> entries;std::vector<U> sequence;S sections;
+        std::size_t pos=0,charge=8;bool fits=true;
+        while(pos<raw.size()){
+            check(raw.size()-pos>=8,"short source dictionary record");
+            U section=read32(raw,pos),n=read32(raw,pos+4);pos+=8;
+            check(n>0 && n<=max_note && n<=raw.size()-pos,"invalid dictionary source record");
+            S key;if(!mode)le(key,section);key.append(raw.substr(pos,static_cast<std::size_t>(n)));pos+=static_cast<std::size_t>(n);
+            auto it=ids.find(key);
+            U id=0;
+            if(it==ids.end()){
+                if(quick && entries.size()>=256)return {};
+                if(4+key.size()>max_block-charge){fits=false;break;}
+                charge+=4+key.size();id=entries.size();ids.emplace(key,id);entries.push_back(std::move(key));
+            }else id=it->second;
+            sequence.push_back(id);if(mode)le(sections,section);
+            unsigned w=1;while((U(1)<<w)<entries.size())++w;
+            if(sections.size()>max_block-charge || (sequence.size()*U(w)+7)/8>max_block-charge-sections.size()){fits=false;break;}
+        }
+        if(!fits || sequence.empty())continue;
+        S body;le(body,sequence.size());le(body,entries.size());
+        for(const auto& key:entries){le(body,key.size());body+=key;}
+        body+=sections;unsigned w=1;while((U(1)<<w)<entries.size())++w;
+        U acc=0;unsigned used=0;
+        for(auto id:sequence){
+            acc|=id<<used;used+=w;
+            while(used>=8){body.push_back(char(acc&255));acc>>=8;used-=8;}
+        }
+        if(used)body.push_back(char(acc));
+        check(body.size()<=max_block,"dictionary body limit");
+        auto offer=[&](unsigned codec,V bytes){
+            if(bytes.empty() || bytes.size()>max_block-6)return;
+            S payload;payload.push_back(char(mode));payload.push_back(char(codec));le(payload,body.size());payload.append(bytes);
+            if(best.empty() || payload.size()<best.size())best=std::move(payload);
+        };
+        offer(0,body);offer(1,deflate_bytes(body,9));
+        if(!quick)offer(21,compact_lzma(body));
+    }
+    return best;
 }
 S predictor_encode(V raw){
     std::vector<std::array<V,3>> rows;S section,tail;std::size_t p=0;I previous=0;
@@ -932,12 +1025,69 @@ std::string encode_trained(V raw,const ModelBank& models){
     catch(const std::runtime_error&){return {};}
     return head;
 }
-EncodedBlock encode_block(V raw,CompressionProfile profile) {
+// One deterministic policy. Compare complete payloads, including mode
+// tags, lengths and directories. Prefer direct decoding on very close ties.
+static EncodedBlock automatic_block(V raw) {
+    EncodedBlock direct{0,S(raw)},columns{};
+    auto offer=[](EncodedBlock& best,unsigned codec,S bytes) {
+        if(!bytes.empty() && (best.payload.empty() || bytes.size()<best.payload.size()))
+            best={codec,std::move(bytes)};
+    };
+    const bool small=raw.size()<=(256u<<10);
+    offer(direct,7,zstd(raw,small?9:3));
+    if(small)offer(direct,1,deflate_bytes(raw,6));
+    if(raw.size()>=96 && small && direct.payload.size()>raw.size()/32){
+        auto stream=raw_lzma(raw,6,0,0,0);
+        if(!stream.empty())offer(direct,21,S(1,'\0')+stream);
+    }
+    // A very small direct packet also saves the cost of reconstructing
+    // columns. No repetition references are introduced.
+    if(direct.payload.size()>raw.size()/16384 && raw.size()>=48){
+        auto data=filter(raw);
+        if(!data.empty() && data.size()<=max_block){
+            S prefix;le(prefix,data.size());
+            auto frame=[&](unsigned id,S stream){
+                if(!stream.empty())offer(columns,id,(id==21?S(1,'\1'):S{})+prefix+stream);
+            };
+            frame(8,zstd(data,9));
+            if(small)frame(4,deflate_bytes(data,9));
+            if(columns.payload.size()>data.size()/64){
+                if(!small)frame(8,zstd(data,15));
+                if(data.size()<=(256u<<10)){
+                    for(int lc:{0,1})frame(21,raw_lzma(data,6,lc,0,0));
+                }else if(columns.payload.size()>data.size()/8){
+                    frame(21,raw_lzma(data,3,0,0,0));
+                }
+                // Bound token storage and avoid expanding a winning
+                // Zstandard stream into binary columns for marginal gains.
+                const auto rows=read32(data,0);
+                if(raw.size()<=(2u<<20) && rows<=131072 && columns.payload.size()>96){
+                    auto binary=compact_directory(binary_encode(raw,data,1,false,false,true,true));
+                    if(rows<=4096 || columns.codec==21 || binary.size()+binary.size()/20<columns.payload.size())
+                        offer(columns,24,std::move(binary));
+                }
+            }
+        }
+    }
+    // A symbol per physical record, including identical ones. Only try the
+    // joint dictionary on highly redundant blocks, with a bounded alphabet.
+    if(raw.size()>=(32u<<10) && raw.size()<=(2u<<20) &&
+       (direct.payload.size()<=raw.size()/512 ||
+        (!columns.payload.empty() && columns.payload.size()<=raw.size()/512)))
+        offer(direct,35,dictionary_records(raw,true));
+    if(!columns.payload.empty() && columns.payload.size()+columns.payload.size()/50<direct.payload.size()){
+        if(decode_block(columns.codec,columns.payload,raw.size())==raw)return columns;
+    }
+    check(decode_block(direct.codec,direct.payload,raw.size())==raw,"automatic encoder roundtrip mismatch");
+    return direct;
+}
+static EncodedBlock encode_block_impl(V raw,CompressionProfile profile,bool tuned) {
     check(!raw.empty() && raw.size()<=max_block,"invalid raw block size");
+    if(profile==CompressionProfile::automatic)return automatic_block(raw);
     const bool higher=profile==CompressionProfile::absolute;
     if(profile==CompressionProfile::v38_absolute)profile=CompressionProfile::absolute;
     auto best=choose(raw,profile,true);
-    const bool filtered_deflate=(profile==CompressionProfile::balanced || profile==CompressionProfile::maximum);
+    const bool filtered_deflate=tuned && (profile==CompressionProfile::balanced || profile==CompressionProfile::maximum);
     auto offer=[&](unsigned id,S payload) {
         if(!payload.empty() && (payload.size()<best.payload.size() ||
            (payload.size()==best.payload.size() && id<best.codec))) best={id,std::move(payload)};
@@ -968,9 +1118,9 @@ EncodedBlock encode_block(V raw,CompressionProfile profile) {
             }
             // Short predictive columns often have few distinct literals.
             // Compare complete codec 21 payloads, including the mode and size.
-            if((profile==CompressionProfile::maximum || higher) && filtered.size()<=(256u<<10)){
+            if(tuned && (profile==CompressionProfile::maximum || higher) && filtered.size()<=(256u<<10)){
                 for(int lc:{1,0}){
-                    auto packed=raw_lzma(filtered,6u|LZMA_PRESET_EXTREME,lc);
+                    auto packed=raw_lzma(filtered,6u|LZMA_PRESET_EXTREME,lc,0,0);
                     if(packed.empty())continue;
                     S payload(1,'\1');
                     le(payload,filtered.size());
@@ -1065,6 +1215,48 @@ EncodedBlock encode_block(V raw,CompressionProfile profile) {
             if(!candidate.empty() && candidate.size()<best.payload.size() && decode_block(30,candidate,raw.size())==raw)offer(30,std::move(candidate));
         }catch(const std::runtime_error&){}
     }
+    // Additional native Absolute candidates, using existing wire codecs.
+    // Keep every previous candidate; restrict costly settings to small
+    // inputs. LZMA2 carries lc/lp/pb in its own stream, not GHX metadata.
+    if(higher && tuned){
+        auto consider=[&](unsigned codec,S payload){
+            if(!payload.empty() && (payload.size()<best.payload.size() ||
+               (payload.size()==best.payload.size() && codec<best.codec))){
+                try{if(decode_block(codec,payload,raw.size())==raw)offer(codec,std::move(payload));}
+                catch(const std::runtime_error&){} // retain prior selection
+            }
+        };
+        auto tune=[&](V input,bool filtered){
+            if(input.empty() || input.size()>max_block)return;
+            for(int level:{12,15}){
+                auto packed=zstd(input,level);if(packed.empty())continue;
+                if(filtered){S data;le(data,input.size());data+=packed;consider(8,std::move(data));}
+                else consider(7,std::move(packed));
+            }
+            if(input.size()>256u*1024)return;
+            for(const auto& prop:std::array<std::array<unsigned,3>,4>{{{{0,0,0}},{{3,0,0}},{{2,2,2}},{{0,2,2}}}}){
+                auto packed=raw_lzma(input,6,static_cast<int>(prop[0]),prop[1],prop[2]);
+                if(packed.empty())continue;
+                S data(1,filtered?'\1':'\0');if(filtered)le(data,input.size());
+                data+=packed;consider(21,std::move(data));
+            }
+        };
+        tune(raw,false);
+        auto filtered=filter(raw);if(!filtered.empty())tune(filtered,true);
+    }
+    if(higher && tuned){
+        try{
+            auto candidate=dictionary_records(raw);
+            if(!candidate.empty() && candidate.size()<best.payload.size() && decode_block(35,candidate,raw.size())==raw)
+                offer(35,std::move(candidate));
+        }catch(const std::runtime_error&){} // retain prior candidates
+    }
+    if(higher && tuned){
+        try{
+            auto candidate=research::encode_binary_entropy(raw);
+            if(!candidate.empty() && candidate.size()<best.payload.size())offer(40,std::move(candidate));
+        }catch(const std::runtime_error&){} // retain prior candidates
+    }
     check(decode_block(best.codec,best.payload,raw.size())==raw,"native encoder roundtrip mismatch");
     return best;
 }
@@ -1075,6 +1267,8 @@ bool encodes_codec(unsigned codec) {
     (void)codec;return true;
 #endif
 }
+EncodedBlock encode_block(V raw,CompressionProfile profile){return encode_block_impl(raw,profile,true);}
+EncodedBlock encode_block_baseline(V raw,CompressionProfile profile){return encode_block_impl(raw,profile,false);}
 std::string encode_block_as(unsigned codec,V raw) {
     check(!raw.empty() && raw.size()<=max_block,"invalid raw block size");
     auto standard=[&](unsigned id,V input)->S {
@@ -1095,6 +1289,8 @@ std::string encode_block_as(unsigned codec,V raw) {
     else if(codec==19) result=cross_encode(raw,1);
     else if(codec==25) result=cross_encode(raw,13,true);
     else if(codec==30) result=predictor_encode(raw);
+    else if(codec==35) result=dictionary_records(raw);
+    else if(codec==40) result=research::encode_binary_entropy(raw);
     else if(codec==11 || codec==15 || codec==16 || codec==17 || codec==18 || codec==20 || codec==22 || codec==23 || codec==24 || codec==26 || (codec>=4 && codec<=6) || codec==8 || codec==10 || codec==14) {
         auto filtered=filter(raw);
         check(!filtered.empty() && filtered.size()<=max_block,"unavailable column transform");

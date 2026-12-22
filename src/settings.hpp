@@ -214,6 +214,12 @@ struct Settings {
     // "vcr" Psych's, "title", "pixel", or a .ttf/.otf (under the game's
     // folder when it is there).
     std::string fpsFont;
+    // The FPS counter's size (issue #178): its letters, lines, box and graph,
+    // in % of their own size (50 to 300).
+    int fpsSize = 100;
+    // A box behind the FPS counter when it shows the frame rate alone (issue
+    // #179); with more lines in it, it has one anyway.
+    bool fpsBox = false;
     // MegaOllz's Version (#109): the rendered notes line in its top block
     // (true), or in its own place over the health bar as without it.
     bool showcaseRendered = true;
@@ -253,6 +259,11 @@ struct Settings {
     // (BS.1770 over 400 ms) too, and nothing made louder.
     bool renderLimitNoLoudness = false;
     float renderLimitLufs = -14.0f;
+    // Limiter style (issue #176): 1 Shotcut's Limiter filter, with its own
+    // Input gain (dB), Limit (dB) and Release (s), Shotcut's defaults; 0 the
+    // game's own, with the settings above.
+    int renderLimitStyle = 1;
+    float renderShotcutGain = 0, renderShotcutLimit = 0, renderShotcutRelease = 0.51f;
     bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
@@ -568,6 +579,8 @@ struct Settings {
         f("showcaseBoxes", showcaseBoxes, 0, 1);
         f("showcaseFont", showcaseFont);
         f("fpsFont", fpsFont);
+        f("fpsSize", fpsSize, 50, 300);
+        f("fpsBox", fpsBox);
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
@@ -626,6 +639,10 @@ struct Settings {
         f("renderLimitTruePeak", renderLimitTruePeak);
         f("renderLimitNoLoudness", renderLimitNoLoudness);
         f("renderLimitLufs", renderLimitLufs, -40.0f, -5.0f);
+        f("renderLimitStyle", renderLimitStyle, 0, 1);
+        f("renderShotcutGain", renderShotcutGain, -20.0f, 20.0f);
+        f("renderShotcutLimit", renderShotcutLimit, -20.0f, 0.0f);
+        f("renderShotcutRelease", renderShotcutRelease, 0.01f, 2.0f);
         f("renderCountdown", renderCountdown);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);

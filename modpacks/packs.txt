@@ -65,6 +65,7 @@ drive funnysongs GodsHand-mod-funnysongs-part1.zip=1-pRiWC04hPtD7qK7kLzJugumM_nq
 # modpacks/<folder>/: the song's FL Studio project through God's Hand's SNIFF
 # converter, and the max-notes charts.
 local "charts made in sniff"
-# Retain the existing release asset. The counted GHC is not a source
-# of individual GHX records. Resume builds only from an explicit source.
+# Every note of "charts made in sniff" a record (issue #124): Amfoternost and
+# Overflow Redemption as .ghx of 11 GB and 85.0 GB, too big for a build
+# runner's disk, so zipped by hand (its make.txt) and kept as they are.
 preserve "charts made in sniff - every note"

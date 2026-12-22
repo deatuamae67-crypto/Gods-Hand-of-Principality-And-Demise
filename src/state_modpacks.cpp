@@ -560,8 +560,28 @@ private:
             std::lock_guard<std::mutex> lk(sh_->m);
             sh_->currentFile = dest + ".part";
         }
-        if (!http_.get(z.url, dest, err)) return false;
         std::error_code ec;
+        // A zip kept from the last install (mods/.installed/, dest's parent)
+        // that is the release's own - its size and SHA-256 - is not
+        // downloaded again: a pack that gains a part (the every-note pack's
+        // second chart) fetches only that part.
+        const std::string tail = "dl/" + z.name;
+        if (z.size && !z.sha256.empty() && dest.size() > tail.size() && dest.compare(dest.size() - tail.size(), tail.size(), tail) == 0) {
+            const std::string kept = dest.substr(0, dest.size() - tail.size()) + z.name;
+            std::string have;
+            if (fileSizeOf(kept) == z.size && sha256File(kept, have) && have == z.sha256) {
+                fs::remove(toPath(dest), ec);
+                ec.clear();
+                fs::create_hard_link(toPath(kept), toPath(dest), ec);
+                if (ec) {
+                    ec.clear();
+                    fs::copy_file(toPath(kept), toPath(dest), fs::copy_options::overwrite_existing, ec);
+                }
+                if (!ec) return true;
+                ec.clear();
+            }
+        }
+        if (!http_.get(z.url, dest, err)) return false;
         if (z.size && fileSizeOf(dest) != z.size) {
             err = "incomplete download";
             fs::remove(toPath(dest), ec);
