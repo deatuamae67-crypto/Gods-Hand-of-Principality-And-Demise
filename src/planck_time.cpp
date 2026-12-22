@@ -12,7 +12,18 @@ namespace gh {
 namespace {
 
 using W = std::array<uint64_t, 4>;
-using u128 = unsigned __int128;
+// Plain 64-bit words throughout: MSVC and 32-bit builds (Windows x86 and
+// ARM, armeabi-v7a) have no __int128, and these are only for typing and
+// writing times.
+
+// a * b as a 128-bit (hi, lo) pair, in 32-bit halves.
+uint64_t mul64(uint64_t a, uint64_t b, uint64_t& hi) {
+    const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    const uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+    hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return (mid << 32) | (p00 & 0xFFFFFFFFu);
+}
 
 bool topBit(const W& a) { return (a[3] >> 63) != 0; }
 bool zero(const W& a) { return (a[0] | a[1] | a[2] | a[3]) == 0; }
@@ -26,9 +37,10 @@ W add(const W& a, const W& b) {
     W r{};
     uint64_t c = 0;
     for (size_t i = 0; i < 4; ++i) {
-        const u128 s = u128(a[i]) + b[i] + c;
-        r[i] = uint64_t(s);
-        c = uint64_t(s >> 64);
+        const uint64_t s = a[i] + b[i];
+        const uint64_t t = s + c;
+        c = (s < a[i] || t < s) ? 1 : 0;
+        r[i] = t;
     }
     return r;
 }
@@ -36,9 +48,10 @@ W sub(const W& a, const W& b) {
     W r{};
     uint64_t borrow = 0;
     for (size_t i = 0; i < 4; ++i) {
-        const u128 d = u128(a[i]) - b[i] - borrow;
-        r[i] = uint64_t(d);
-        borrow = (d >> 64) != 0 ? 1 : 0;
+        const uint64_t d = a[i] - b[i];
+        const uint64_t e = d - borrow;
+        borrow = (a[i] < b[i] || d < borrow) ? 1 : 0;
+        r[i] = e;
     }
     return r;
 }
@@ -49,23 +62,32 @@ int compare(const W& a, const W& b) {  // as unsigned numbers
 }
 // a = a * m + plus; false past 256 bits.
 bool mulAdd(W& a, uint64_t m, uint64_t plus) {
-    u128 c = plus;
+    uint64_t c = plus;
     for (uint64_t& x : a) {
-        const u128 p = u128(x) * m + c;
-        x = uint64_t(p);
-        c = p >> 64;
+        uint64_t hi = 0;
+        uint64_t lo = mul64(x, m, hi);
+        lo += c;
+        if (lo < c) ++hi;
+        x = lo;
+        c = hi;
     }
     return c == 0;
 }
-// a = a / d; the remainder.
+// a = a / d (d not zero); the remainder. A bit at a time: the remainder stays
+// under d, so twice it plus a bit is under 2d, past 64 bits only by a carry.
 uint64_t divSmall(W& a, uint64_t d) {
-    u128 r = 0;
-    for (int i = 3; i >= 0; --i) {
-        const u128 cur = (r << 64) | a[size_t(i)];
-        a[size_t(i)] = uint64_t(cur / d);
-        r = cur % d;
+    W q{};
+    uint64_t r = 0;
+    for (int bit = 255; bit >= 0; --bit) {
+        const bool carry = (r >> 63) != 0;
+        r = (r << 1) | ((a[size_t(bit / 64)] >> (bit % 64)) & 1u);
+        if (carry || r >= d) {
+            r -= d;  // with the carry: (2^64 + r) - d, under d, as the words wrap
+            q[size_t(bit / 64)] |= uint64_t(1) << (bit % 64);
+        }
     }
-    return uint64_t(r);
+    a = q;
+    return r;
 }
 // a mod d, both under 2^255, d not zero.
 W modulo(const W& a, const W& d) {
