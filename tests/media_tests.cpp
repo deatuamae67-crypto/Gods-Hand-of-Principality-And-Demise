@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <string>
 
@@ -91,5 +92,5 @@ void runMediaTests() {
     fs::remove_all(dir, ec);
 
     CHECK(mediaClock(0) == "0:00" && mediaClock(5.9) == "0:05" && mediaClock(187) == "3:07" && mediaClock(3723) == "1:02:03");
-    CHECK(mediaClock(-4) == "0:00" && mediaClock(0.0 / 0.0) == "0:00");
+    CHECK(mediaClock(-4) == "0:00" && mediaClock(std::numeric_limits<double>::quiet_NaN()) == "0:00");
 }
