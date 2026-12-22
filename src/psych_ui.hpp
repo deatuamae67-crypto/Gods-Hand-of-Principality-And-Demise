@@ -102,6 +102,22 @@ public:
     // own: a note color preset is on (`preset`), or 0.6.3's Note Colors
     // shift an arrow (false for colour templates, which always have one).
     bool fixedSkinShaded(bool preset) const;
+    // Options > Note color preset (notecolor::Preset) for the 0.6.3 presets
+    // below. Set by App::applyNotePalette.
+    void setPreset(int preset);
+    // Psych 0.6.3's presets (issue #174): a skin with colours of its own
+    // under a preset other than Normal is drawn as JS Engine's 0.6.3
+    // versions draw it - every lane's notes, holds and receptors from the
+    // red (right) arrow's pictures, the notes and receptors turned to the
+    // lane, so a colour looks the same in every lane (each arrow's outline
+    // and highlight have hues of their own); beginTinted turns them from the
+    // red arrow's colour, and Grayscale and Char-Based take the copy's
+    // GRAY_NOTE_assets and NOTE_assets_colored when it has them (JS Engine
+    // 0.6.3's, as it draws them), else the same made from the red arrow.
+    // Not on a pixel stage (JS Engine draws its own arrows there).
+    bool presetArrows() const;
+    // 0.6.3's Note Colors of direction dir: hue in turns, saturation and brightness as fractions.
+    const float* arrowHsv(int dir) const { return arrowHsv_[dir & 3]; }
     // skin: one of extraSkin()'s, -1 the note skin in use.
     bool note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb = 0xFF000000u, int skin = -1) const;
     // The width and height note() covers around its centre ({0, 0} without the skin).
@@ -245,14 +261,33 @@ private:
     };
     std::vector<ExtraSkin> extra_;
     uint32_t extraEpoch_ = 1;
+    // Reads a NOTE_assets-like atlas (false: none, or no arrow in it).
+    bool readSkin(const std::string& png, ExtraSkin& s) const;
     const DirFrames* dirsOf(int skin, int dir) const;
+    // What a skin draws direction dir with: its frames, picture and turn -
+    // the 0.6.3 presets' red arrow, turned (presetArrows), for the skin in use.
+    struct Pics {
+        const DirFrames* df = nullptr;
+        const Texture2D* tex = nullptr;
+        bool tmpl = false;
+        float turn = 0;
+    };
+    Pics picsOf(int skin, int dir) const;
+    // JS Engine 0.6.3's GRAY_NOTE_assets (0) and NOTE_assets_colored (1),
+    // where the copy has them (loadNotes), read when their preset is chosen.
+    int preset_ = 0;
+    std::string presetPng_[2];
+    ExtraSkin presetSkin_[2];
+    bool presetTried_[2] = {false, false};
+    void loadPresetSkin();
+    const ExtraSkin* presetSkin() const;  // the chosen preset's, when read
     const Texture2D& texOf(int skin) const { return skin < 0 ? notes_ : extra_[size_t(skin)].tex; }
     bool tmplOf(int skin) const { return skin < 0 ? template_ : extra_[size_t(skin)].tmpl; }
     // The width a picture of width `own` is scaled from: the skin in use's
     // arrow (Psych scales every note picture by the same 0.7).
     float refWidth(int skin, float own) const;
-    mutable Shader colourShader_{}, swapShader_{}, swapTintShader_{};
-    mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1, swapTintLoc_ = -1;
+    mutable Shader colourShader_{}, swapShader_{}, swapTintShader_{}, colouredShader_{};
+    mutable int colourLoc_[3] = {-1, -1, -1}, swapLoc_ = -1, swapTintLoc_ = -1, colouredLoc_ = -1;
     // beginDir/beginTinted began a shader (endDir ends it); swapTint_: the
     // vertex colour is the colour a fixed-colour skin's note is swapped to.
     mutable bool laneShader_ = false, swapTint_ = false;

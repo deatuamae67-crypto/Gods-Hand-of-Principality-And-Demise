@@ -616,6 +616,70 @@ void testAudioLimiter() {
     ACHECK(gf > 0.98f && gs > 0.5f && gs < 0.8f);
     std::printf("  limiter settings: -6 dB ceiling %.3f, 68 ms after a burst the gain is %.3f (10 ms release), %.3f (800 ms)\n",
                 loudest(o6), gf, gs);
+
+    // Disable loudness (issue #173). The loudness meter first: BS.1770's
+    // 1 kHz sine at 0.5 on both channels is -6.02 LUFS (full scale on one, -3.01).
+    const unsigned r = AudioLimiter::kRate;
+    auto sine = [&](unsigned frames, double amp, double hz, bool bothSides) {
+        std::vector<float> v(size_t(frames) * 2);
+        for (unsigned i = 0; i < frames; ++i) {
+            const float x = float(amp * std::sin(2 * 3.14159265358979 * hz * double(i) / r));
+            v[size_t(i) * 2] = x;
+            v[size_t(i) * 2 + 1] = bothSides ? x : 0.0f;
+        }
+        return v;
+    };
+    const std::vector<float> ref = sine(r * 2, 0.5, 1000, true), refOne = sine(r * 2, 1.0, 1000, false);
+    const double lRef = AudioLimiter::loudness(ref.data() + size_t(r) * 2, r), lOne = AudioLimiter::loudness(refOne.data() + size_t(r) * 2, r);
+    ACHECK(std::fabs(lRef + 6.02) < 0.05 && std::fabs(lOne + 3.01) < 0.05);
+    ACHECK(std::fabs(AudioLimiter::loudestMomentary(ref.data(), r * 2) + 6.02) < 0.05);
+    // A quiet second (-26 LUFS), two loud ones (a song mastered loud: 0.95,
+    // under 0 LUFS) and a quiet one again.
+    std::vector<float> song = sine(r * 4, 0.05, 440, true);
+    for (unsigned i = r; i < r * 3; ++i)
+        for (int c = 0; c < 2; ++c)
+            song[size_t(i) * 2 + c] = float(0.95 * std::sin(2 * 3.14159265358979 * 440.0 * double(i) / r));
+    LimiterSettings quiet;
+    quiet.disableLoudness = true;
+    const std::vector<float> oq = run(quiet, song), op = run(LimiterSettings{}, song);
+    const double mq = AudioLimiter::loudestMomentary(oq.data(), r * 4), mp = AudioLimiter::loudestMomentary(op.data(), r * 4);
+    ACHECK(oq.size() == song.size() && mq <= -14.0 + 0.05 && mq > -14.6 && mp > -3.0);
+    ACHECK(AudioLimiter(quiet).latency() == AudioLimiter().latency() + AudioLimiter::kLoudWin - 1);
+    bool before = true;  // more than 400 ms before the loud part: untouched, sample for sample
+    for (size_t i = 0; i < size_t(r - AudioLimiter::kLoudWin) * 2; ++i) before = before && std::fabs(oq[i] - song[i]) < 1e-6f;
+    ACHECK(before && std::fabs(oq[size_t(r) * 2 - 2]) < std::fabs(song[size_t(r) * 2 - 2]) + 1e-6f);
+    // In the loud part, the sound brought down as a whole: the gain steady
+    // (a sine's own shape, not squashed) and the loudness at the limit.
+    double lo = 9, hi = 0;
+    for (unsigned i = r + r / 2; i < r * 5 / 2; ++i) {
+        const double x = song[size_t(i) * 2];
+        if (std::fabs(x) < 0.3) continue;
+        const double g = oq[size_t(i) * 2] / x;
+        lo = std::min(lo, g);
+        hi = std::max(hi, g);
+    }
+    ACHECK(hi - lo < 0.002 && std::fabs(AudioLimiter::loudness(oq.data() + size_t(r + r / 2) * 2, r) + 14.0) < 0.1);
+    // Nothing made louder: an input gain over 0 dB is not applied (under it, it is).
+    LimiterSettings boosted = quiet, softer = quiet;
+    boosted.gainDb = 12;
+    softer.gainDb = -6;
+    const std::vector<float> ob = run(boosted, song), os6 = run(softer, song);
+    bool unboosted = ob.size() == oq.size();
+    for (size_t i = 0; unboosted && i < ob.size(); ++i) unboosted = std::fabs(ob[i] - oq[i]) < 1e-6f;
+    ACHECK(unboosted && std::fabs(os6[1000] - song[1000] * 0.5012f) < 1e-4f);
+    // Hit sounds stacked into a buzz at full scale (spam): held at the limit
+    // too, and a lower limit is quieter still.
+    std::vector<float> buzz(size_t(r) * 3 * 2, 0.0f);
+    for (unsigned i = 0; i < r * 3; ++i)
+        if (i % 147 < 40) buzz[size_t(i) * 2] = buzz[size_t(i) * 2 + 1] = (i % 147 < 20) ? 1.0f : -1.0f;
+    LimiterSettings tv = quiet;
+    tv.loudnessLufs = -23;
+    const std::vector<float> obz = run(quiet, buzz), otv = run(tv, buzz);
+    const double mb = AudioLimiter::loudestMomentary(obz.data(), r * 3), mtv = AudioLimiter::loudestMomentary(otv.data(), r * 3);
+    ACHECK(mb <= -14.0 + 0.05 && mb > -14.6 && mtv <= -23.0 + 0.05 && mtv > -23.6 && loudest(obz) <= AudioLimiter().ceiling() + 1e-4f);
+    std::printf("  disable loudness: a loud song at %.1f LUFS comes out at %.2f (%.2f without), a full-scale buzz at %.2f "
+                "(%.2f with a -23 limit)\n",
+                AudioLimiter::loudestMomentary(song.data(), r * 4), mq, mp, mb, mtv);
 }
 
 // Cues (issue #104: the countdown in render mode videos): each starts on its

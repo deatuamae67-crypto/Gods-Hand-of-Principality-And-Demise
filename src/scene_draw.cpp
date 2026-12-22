@@ -52,6 +52,10 @@ Vector2 camPoint(const Camera& cam, float px, float py) {
     return {cx + dx + cam.shakeX + cam.x, cy + dy + cam.shakeY + cam.y};
 }
 
+// 0 normal, 1 add, 2 multiply, 3 screen, 4 subtract (a sprite's blend, its
+// colours as they are); 5 to 9 the same for a premultiplied picture - a
+// shader's output, as OpenFL blends it (issue #175: a sprite with a shader
+// of its own kept its blend mode only as normal).
 void setBlend(int& cur, int want) {
     if (cur == want) return;
     rlDrawRenderBatchActive();
@@ -59,12 +63,31 @@ void setBlend(int& cur, int want) {
         case 1: rlSetBlendMode(BLEND_ADDITIVE); break;
         case 2: rlSetBlendMode(BLEND_MULTIPLIED); break;
         case 3: rlSetBlendMode(BLEND_ADD_COLORS); break;
-        case 4: rlSetBlendMode(BLEND_SUBTRACT_COLORS); break;
+        case 4:  // Flixel's subtract: the background less the sprite
+            rlSetBlendFactors(RL_SRC_ALPHA, RL_ONE, RL_FUNC_REVERSE_SUBTRACT);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
         case 5: rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY); break;
+        case 6:
+            rlSetBlendFactors(RL_ONE, RL_ONE, RL_FUNC_ADD);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
+        case 7: rlSetBlendMode(BLEND_MULTIPLIED); break;  // (dst colour, 1 - src alpha): OpenFL's own
+        case 8:
+            rlSetBlendFactors(RL_ONE, RL_ONE_MINUS_SRC_COLOR, RL_FUNC_ADD);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
+        case 9:
+            rlSetBlendFactors(RL_ONE, RL_ONE, RL_FUNC_REVERSE_SUBTRACT);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
         default: rlSetBlendMode(BLEND_ALPHA); break;
     }
     cur = want;
 }
+
+// The blend of a premultiplied picture of a sprite whose blend mode is b.
+int premulBlend(int b) { return b >= 1 && b <= 4 ? 5 + b : 5; }
 
 std::string* g_shaderLog = nullptr;
 void captureLog(int level, const char* text, va_list args) {
@@ -585,7 +608,7 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
             const Texture2D& lt = it->second.rt[it->second.result].texture;
             const unsigned char ca = (unsigned char)clampv(cam.alpha * 255.0f, 0.0f, 255.0f);
             const float lu[4] = {0, 1, 1, 0}, lv[4] = {1, 1, 0, 0};  // a render texture is upside down
-            setBlend(blend_, 5);
+            setBlend(blend_, premulBlend(s.blend));
             rlSetTexture(lt.id);
             rlBegin(RL_QUADS);
             rlColor4ub(ca, ca, ca, ca);
@@ -628,7 +651,7 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         applyUniforms(*shp, *s.shader, tex ? float(tex->width) : std::max(1.0f, f.w), tex ? float(tex->height) : std::max(1.0f, f.h),
                       false, *sc_, coloured ? Xform::Color : Xform::Alpha);
         if (ct) setColorTransform(*shp, &s);
-        setBlend(blend_, 5);
+        setBlend(blend_, premulBlend(s.blend));
     } else if (CompiledShader* cts = ct ? colorTransformShader() : nullptr) {
         // No shader of its own: the colour transform's, premultiplied as a mod's shader is.
         shp = cts;
@@ -638,7 +661,7 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         if (int l = loc(*shp, "gh_premul"); l >= 0) SetShaderValue(shp->sh, l, &premul, SHADER_UNIFORM_FLOAT);
         setXform(*shp, Xform::Color);
         setColorTransform(*shp, &s);
-        setBlend(blend_, 5);
+        setBlend(blend_, premulBlend(s.blend));
     } else {
         setBlend(blend_, s.blend);
     }

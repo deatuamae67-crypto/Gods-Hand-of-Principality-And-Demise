@@ -492,10 +492,16 @@ bool PlayState::psychSplash(int side, int lane, int type, uint32_t hitColour) {
             for (int k = 0; k < 3; ++k) hsb[k] = look->splashSwap[k];
         } else if (look && look->swapSet) {
             for (int k = 0; k < 3; ++k) hsb[k] = look->swap[k];
+        } else if (ui.active() && !ui.colourTemplate() && own) {
+            // A skin with colours of its own: 0.6.3's Note Colors of the
+            // direction, as its notes have them (issue #174).
+            for (int k = 0; k < 3; ++k) hsb[k] = ui.arrowHsv(dir)[k];
         } else {
-            uint32_t to = kPsychArrow[dir];
+            // The colour the note was drawn in (a preset's, issue #174, or
+            // the direction's Note colors).
+            uint32_t to = own ? kPsychArrow[dir] : hitColour;
             if (!ui.active()) to = own ? colourOf(gfx::dirColor(dir)) : hitColour;
-            else if (ui.colourTemplate()) to = own ? ui.paletteColor(dir, 0) : hitColour;
+            else if (ui.colourTemplate() && own) to = ui.paletteColor(dir, 0);
             if (to != kPsychArrow[dir]) colorSwapBetween(kPsychArrow[dir], to, hsb);
         }
         if (std::fabs(hsb[0]) + std::fabs(hsb[1]) + std::fabs(hsb[2]) > 1e-4f) {

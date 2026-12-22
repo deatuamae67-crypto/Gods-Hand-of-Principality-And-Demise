@@ -1185,23 +1185,6 @@ void Scene::insertMember(int member, const SpritePtr& s) {
     s->inScene = true;
 }
 
-void Scene::addCrossFadeGroups() {
-    // JS Engine adds grpCrossFade, grpGFCrossFade and grpBFCrossFade just
-    // before gfGroup, so its mods count them: Stillborn Dawn's setObjectOrder('1', 3)
-    // puts the ember glow behind the white backdrop added at gfGroup's place.
-    size_t at = order.size();
-    for (size_t i = 0; i < order.size(); ++i)
-        if (order[i] == gfMarker) { at = i; break; }
-    for (const char* tag : {"grpCrossFade", "grpGFCrossFade", "grpBFCrossFade"}) {
-        auto m = std::make_shared<Sprite>();
-        m->kind = Kind::Marker;
-        m->tag = tag;
-        m->inScene = true;
-        objects[tag] = m;
-        order.insert(order.begin() + std::ptrdiff_t(at++), m);
-    }
-}
-
 int Scene::indexOf(std::string_view name) const {
     const Sprite* target = nullptr;
     const std::string l = toLower(name);

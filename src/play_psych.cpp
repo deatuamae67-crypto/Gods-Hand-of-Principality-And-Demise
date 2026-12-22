@@ -823,10 +823,6 @@ bool PlayState::setupPsych() {
         if (sc.dad && std::find(sc.order.begin(), sc.order.end(), sc.dad) == sc.order.end()) sc.order.push_back(sc.dad);
         if (sc.bf && std::find(sc.order.begin(), sc.order.end(), sc.bf) == sc.order.end()) sc.order.push_back(sc.bf);
     }
-    // JS Engine's charts (its editor writes these keys) get its three CrossFade
-    // groups in front of gfGroup: its stage scripts count them (issue #172).
-    for (const char* k : {"specialAudioName", "specialEventsName", "event7", "event7Value", "songCreditBarPath", "songCreditIcon", "windowName"})
-        if (chart_.extra(k)) { sc.addCrossFadeGroups(); break; }
     for (const char* hudName : {"iconP1", "iconP2", "healthBar", "healthBarBG", "scoreTxt", "timeBar", "timeBarBG", "timeTxt",
                                 "botplayTxt", "comboGroup", "grpNoteSplashes"}) {
         auto s = std::make_shared<scene::Sprite>();

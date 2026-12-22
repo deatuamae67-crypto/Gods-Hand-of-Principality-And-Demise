@@ -1192,10 +1192,11 @@ uint32_t PlayState::presetColor(int side, int lane, double noteMs, uint8_t flags
     }
     // Quant-Based: the beat division from the tempo change before the note
     // (JS Engine's). Rainbow: any hue, or 6 degree steps when the processor
-    // draws the notes (a picture each colour).
+    // draws the notes (a picture each colour). A skin with colours of its
+    // own: JS Engine 0.6.3's colours for its red arrow (issue #174).
     const double turns = preset == notecolor::kRainbow ? notecolor::rainbowTurns(noteMs, chart_.beatAt(noteMs), app().settings.rainbowTime) : 0;
     return notecolor::of(preset, side, lane, preset == notecolor::kQuant ? chart_.beatsSinceTempoChange(noteMs) : 0, singerRgb, turns,
-                         noteRaster_.cpu() ? 6.0 : 0.0);
+                         noteRaster_.cpu() ? 6.0 : 0.0, psychUi().presetArrows());
 }
 
 void PlayState::strumConfirm(int side, int lane) {
@@ -2418,8 +2419,9 @@ void PlayState::drawLanes() {
             if (ui.hasPiece(r.sk, r.dir, 1)) {
                 Piece p{int(i), false, 0, 0, 0, 0, square(std::max(r.size * 0.5f, ui.strumReach(r.dir, r.size, r.sk)))};
                 if (r.sh == 1 && (ui.colourTemplate() || fixedShaded)) {
-                    // A skin with colours of its own swaps from each direction's: a group a direction.
-                    if (r.lit != notecolor::kOwn) p.kind = 2, p.a = ui.colourTemplate() ? 0u : uint32_t(r.dir);
+                    // A skin with colours of its own swaps from each direction's: a group a
+                    // direction (all from the red arrow under a 0.6.3 preset, issue #174).
+                    if (r.lit != notecolor::kOwn) p.kind = 2, p.a = ui.colourTemplate() ? 0u : ui.presetArrows() ? 3u : uint32_t(r.dir);
                     else if (r.dir >= 0 && r.dir <= 3) p.kind = 1, p.a = uint32_t(r.dir);
                 } else if (r.sh == 2) {
                     p.kind = 3, p.a = r.cc[0], p.b = r.cc[1], p.c = r.cc[2];

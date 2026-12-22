@@ -80,7 +80,24 @@ extern const uint32_t kPalette[kPaletteRows][kPaletteColumns];
 // it (Quant-Based), whose singer's health bar is `singerColor`,
 // `rainbowTurns` turns of the rainbow into the song (see rainbowTurns; its
 // hue in steps of `hueStep` degrees, 0: any hue); kOwn for Normal.
-uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t singerColor, double rainbowTurns, double hueStep = 0);
+// redArrow: for a skin with colours of its own (Psych 0.6.3's), whose notes
+// the presets draw from the red arrow (issue #174): the colours JS Engine's
+// 0.6.3 versions give it - Quant-Based's colour swaps (kQuantSwap063, a
+// division whose colour the player changed: that colour), Rainbow's the red
+// arrow's hue turned, Grayscale GRAY_NOTE_assets' grey.
+uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t singerColor, double rainbowTurns, double hueStep = 0,
+            bool redArrow = false);
+
+// Psych 0.6.3's arrows (issue #174). The red (right) arrow's colour, what
+// JS Engine's 0.6.3 presets turn every note from.
+constexpr uint32_t kRedArrow = 0xF9393F;
+// JS Engine 0.6.3's Quant-Based (CoolUtil.checkNoteQuant): each division's
+// colour swap of the red arrow - hue (turns), saturation, brightness.
+extern const float kQuantSwap063[kQuantCount][3];
+// Psych 0.6.3's colour swap of one colour: the hue turned by hsb[0] turns,
+// hsb[1] added to the saturation (held at 0..1), the brightness times
+// 1 + hsb[2] - as its shader does a picture's.
+uint32_t colorSwap(uint32_t rgb, const float hsb[3]);
 
 // How far round the rainbow a note `ms` into the song (`beat` beats) is, in
 // turns: one every `cycleSeconds` (Options > Rainbow shift speed, issue #57;

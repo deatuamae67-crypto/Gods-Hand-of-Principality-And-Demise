@@ -19,6 +19,7 @@
 #include "common.hpp"
 #include "gfx.hpp"
 #include "json.hpp"
+#include "note_colors.hpp"
 #include "note_splash.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
@@ -255,6 +256,28 @@ void main() {
     GH_FRAG = vec4(min(hsv2rgb(h), vec3(1.0)), c.a) * colDiffuse * fragColor;
 }
 )GLSL";
+// JS Engine 0.6.3's Char-Based (ColoredNoteShader, issue #174): how much
+// redder than grey a pixel is takes the note's colour (the vertex's); the
+// rest stays grey (the white highlight white). `mainCol` is the picture's
+// main colour: pure red for its NOTE_assets_colored (exactly as JS Engine
+// draws it), Psych's red arrow for the same made from that (its outline and
+// highlight kept, the red's grey part taken out). Grayscale: the same in
+// GRAY_NOTE_assets' grey.
+const char* kColouredBody = R"GLSL(
+GH_VARYING vec2 fragTexCoord;
+GH_VARYING vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec3 mainCol;
+void main() {
+    vec4 c = GH_TEX(texture0, fragTexCoord);
+    float grey = (c.g + c.b) * 0.5;
+    float mainGrey = (mainCol.g + mainCol.b) * 0.5;
+    float red = mainCol.r - mainGrey;
+    float k = red > 0.0 ? (c.r - grey) / red : 0.0;
+    GH_FRAG = vec4(clamp(vec3(grey - mainGrey * k) + fragColor.rgb * k, 0.0, 1.0), c.a * fragColor.a) * colDiffuse;
+}
+)GLSL";
 const char* kDirs[4] = {"left", "down", "up", "right"};
 // Psych's arrows' own colours (left, down, up, right): what a skin with
 // colours of its own shows, and what Note colors start from.
@@ -324,6 +347,8 @@ void PsychUi::setSmooth(bool smooth) {
     for (Texture2D& t : count_)
         if (t.id) SetTextureFilter(t, filter);
     for (ExtraSkin& s : extra_)
+        if (s.tex.id) SetTextureFilter(s.tex, filter);
+    for (ExtraSkin& s : presetSkin_)
         if (s.tex.id) SetTextureFilter(s.tex, filter);
 }
 
@@ -555,6 +580,14 @@ bool PsychUi::loadNotes(const scene::Files& f) {
         }
         findDirFrames(atlas_, dirFrames_);
     }
+    // JS Engine 0.6.3's preset skins (issue #174), drawn in place of Psych's
+    // own NOTE_assets: not for a skin of another look, a template or pixel notes.
+    for (int k = 0; k < 2; ++k) presetPng_[k].clear();
+    if (notes_.id && !template_ && pixelPng_.empty() && skin_.empty()) {
+        presetPng_[0] = findAny(f, {"images/GRAY_NOTE_assets.png"}, ownRoots_);
+        presetPng_[1] = findAny(f, {"images/NOTE_assets_colored.png"}, ownRoots_);
+    }
+    loadPresetSkin();
     return notes_.id != 0;
 }
 
@@ -573,11 +606,7 @@ void PsychUi::findDirFrames(const AtlasList& atlas, DirFrames out[4]) {
 
 // ----------------------------------------------- other skins (issue #79) --
 
-int PsychUi::extraSkin(const std::string& png) {
-    if (png.empty() || png == notePath_) return -1;
-    for (size_t i = 0; i < extra_.size(); ++i)
-        if (extra_[i].path == png) return extra_[i].tex.id ? int(i) : -1;
-    ExtraSkin s;
+bool PsychUi::readSkin(const std::string& png, ExtraSkin& s) const {
     s.path = png;
     std::string xml;
     psych::Atlas atlas;
@@ -601,8 +630,67 @@ int PsychUi::extraSkin(const std::string& png) {
         for (const DirFrames& d : s.dirs) any = any || !d.note.empty() || !d.idle.empty();
         if (!any) unloadTex(s.tex);
     }
+    return s.tex.id != 0;
+}
+
+int PsychUi::extraSkin(const std::string& png) {
+    if (png.empty() || png == notePath_) return -1;
+    for (size_t i = 0; i < extra_.size(); ++i)
+        if (extra_[i].path == png) return extra_[i].tex.id ? int(i) : -1;
+    ExtraSkin s;
+    readSkin(png, s);
     extra_.push_back(std::move(s));  // a missing one too: not looked for again
     return extra_.back().tex.id ? int(extra_.size()) - 1 : -1;
+}
+
+// ------------------------------------------- Psych 0.6.3's presets (#174) --
+
+void PsychUi::setPreset(int preset) {
+    if (preset == preset_) return;
+    preset_ = preset;
+    ++generation_;  // pictures of notes made before are of other arrows
+    loadPresetSkin();
+}
+
+bool PsychUi::presetArrows() const {
+    return preset_ != notecolor::kNormal && active_ && notes_.id && !template_ && !pixel_ && !dirFrames_[3].note.empty() &&
+           !dirFrames_[3].idle.empty();
+}
+
+void PsychUi::loadPresetSkin() {
+    const int k = preset_ == notecolor::kGrayscale ? 0 : preset_ == notecolor::kCharacter ? 1 : -1;
+    if (k < 0 || presetTried_[k] || presetPng_[k].empty() || !notes_.id) return;
+    presetTried_[k] = true;  // once: a missing or broken one is not looked for again
+    ExtraSkin& s = presetSkin_[k];
+    // Its right arrow, receptor and hold are what the preset draws.
+    if (readSkin(presetPng_[k], s) && (s.dirs[3].note.empty() || s.dirs[3].idle.empty())) unloadTex(s.tex);
+    s.tmpl = false;  // pictures of their own (NOTE_assets_colored's pure red is no colour template)
+}
+
+const PsychUi::ExtraSkin* PsychUi::presetSkin() const {
+    const int k = preset_ == notecolor::kGrayscale ? 0 : preset_ == notecolor::kCharacter ? 1 : -1;
+    return k >= 0 && presetSkin_[k].tex.id ? &presetSkin_[k] : nullptr;
+}
+
+PsychUi::Pics PsychUi::picsOf(int skin, int dir) const {
+    Pics p;
+    p.df = dirsOf(skin, dir);
+    if (!p.df) return p;
+    if (skin < 0 && presetArrows()) {
+        // JS Engine 0.6.3: the receptors are the right one turned (left
+        // 180, down 90, up 270 degrees) and the notes copy their angle.
+        static constexpr float kTurn[4] = {180.0f, 90.0f, 270.0f, 0.0f};
+        p.turn = kTurn[dir];
+        if (const ExtraSkin* ps = presetSkin()) {
+            p.df = &ps->dirs[3];
+            p.tex = &ps->tex;
+            return p;
+        }
+        p.df = &dirFrames_[3];
+    }
+    p.tex = &texOf(skin);
+    p.tmpl = tmplOf(skin);
+    return p;
 }
 
 void PsychUi::clearExtraSkins() {
@@ -617,7 +705,7 @@ bool PsychUi::skinTemplate(int skin) const {
 }
 
 bool PsychUi::hasPiece(int skin, int dir, int what) const {
-    const DirFrames* d = dirsOf(skin, dir);
+    const DirFrames* d = picsOf(skin, dir).df;
     if (!d) return false;
     if (what == 0) return !d->note.empty();
     if (what == 1) return !d->idle.empty();
@@ -659,10 +747,12 @@ bool PsychUi::loadExtraShaders() const {
     colourShader_ = gfx::loadFragmentShader(kPaletteBody);
     swapShader_ = gfx::loadFragmentShader(kSwapBody);
     swapTintShader_ = gfx::loadFragmentShader(kSwapTintBody);
+    colouredShader_ = gfx::loadFragmentShader(kColouredBody);
     const char* names[3] = {"r", "g", "b"};
     for (int k = 0; k < 3; ++k) colourLoc_[k] = colourShader_.id ? GetShaderLocation(colourShader_, names[k]) : -1;
     swapLoc_ = swapShader_.id ? GetShaderLocation(swapShader_, "hsb") : -1;
     swapTintLoc_ = swapTintShader_.id ? GetShaderLocation(swapTintShader_, "own") : -1;
+    colouredLoc_ = colouredShader_.id ? GetShaderLocation(colouredShader_, "mainCol") : -1;
     return colourShader_.id != 0;
 }
 
@@ -695,6 +785,12 @@ void PsychUi::unloadNotes() {
     notePath_.clear();
     atlas_.clear();
     for (DirFrames& df : dirFrames_) df = DirFrames{};
+    for (int k = 0; k < 2; ++k) {
+        unloadTex(presetSkin_[k].tex);
+        presetSkin_[k] = ExtraSkin{};
+        presetTried_[k] = false;
+        presetPng_[k].clear();
+    }
 }
 
 bool PsychUi::changeNoteSkin(const std::string& skin) {
@@ -788,7 +884,7 @@ bool PsychUi::usePixelNotes(bool on, const std::string& cacheDir) {
 void PsychUi::unload() {
     unloadNotes();
     clearExtraSkins();
-    for (Shader* sh : {&colourShader_, &swapShader_, &swapTintShader_}) {
+    for (Shader* sh : {&colourShader_, &swapShader_, &swapTintShader_, &colouredShader_}) {
         if (sh->id && sh->id != rlGetShaderIdDefault() && IsWindowReady()) UnloadShader(*sh);
         *sh = Shader{};
     }
@@ -877,7 +973,9 @@ void PsychUi::beginDir(int dir) const {
         return;
     }
     // Colours of its own: shifted by 0.6.3's Note Colors, as its colour
-    // swap does (issue #150); nothing to do while unshifted.
+    // swap does (issue #150); nothing to do while unshifted, nor under a
+    // preset (its red arrow as it is: JS Engine 0.6.3's pressed receptor).
+    if (presetArrows()) return;
     const float* hsb = arrowHsv_[dir];
     if ((hsb[0] == 0.0f && hsb[1] == 0.0f && hsb[2] == 0.0f) || !loadExtraShaders() || !swapShader_.id) return;
     BeginShaderMode(swapShader_);
@@ -903,7 +1001,25 @@ void PsychUi::beginTinted(int dir) const {
     }
     // Colours of its own: each note's colour (the vertex's) reached from
     // the direction's own arrow colour by 0.6.3's colour swap.
-    if (dir < 0 || dir > 3 || !loadExtraShaders() || !swapTintShader_.id) return;
+    if (dir < 0 || dir > 3 || !loadExtraShaders()) return;
+    if (presetArrows()) {
+        // Psych 0.6.3's presets (issue #174): every lane is the red arrow.
+        // Grayscale and Char-Based as JS Engine's ColoredNoteShader (its own
+        // GRAY_NOTE_assets drawn as it is); the others swapped from red.
+        const ExtraSkin* ps = presetSkin();
+        if (preset_ == notecolor::kGrayscale && ps) return;
+        if (preset_ == notecolor::kGrayscale || preset_ == notecolor::kCharacter) {
+            if (!colouredShader_.id) return;
+            const uint32_t m = ps ? 0xFF0000u : kArrowOwn[3];
+            const float mainCol[3] = {float((m >> 16) & 255) / 255.0f, float((m >> 8) & 255) / 255.0f, float(m & 255) / 255.0f};
+            BeginShaderMode(colouredShader_);
+            if (colouredLoc_ >= 0) SetShaderValue(colouredShader_, colouredLoc_, mainCol, SHADER_UNIFORM_VEC3);
+            laneShader_ = swapTint_ = true;
+            return;
+        }
+        dir = 3;
+    }
+    if (!swapTintShader_.id) return;
     float own[3];
     hsvOf(kArrowOwn[dir], own);
     BeginShaderMode(swapTintShader_);
@@ -926,10 +1042,10 @@ bool PsychUi::fixedSkinShaded(bool preset) const {
 }
 
 bool PsychUi::note(int dir, Vector2 c, float size, float alpha, float angle, uint32_t rgb, int skin) const {
-    const DirFrames* df = dirsOf(skin, dir);
-    if (!df || df->note.empty()) return false;
-    const Frame& f = df->note[0];
-    return drawFrame(texOf(skin), tmplOf(skin), f, c, size / refWidth(skin, f.fw), alpha, angle, false, rgb);
+    const Pics p = picsOf(skin, dir);
+    if (!p.df || p.df->note.empty()) return false;
+    const Frame& f = p.df->note[0];
+    return drawFrame(*p.tex, p.tmpl, f, c, size / refWidth(skin, f.fw), alpha, angle + p.turn, false, rgb);
 }
 
 bool PsychUi::noteSprite(int dir, Vector2 pos, float scale, float alpha) const {
@@ -940,18 +1056,19 @@ bool PsychUi::noteSprite(int dir, Vector2 pos, float scale, float alpha) const {
 }
 
 Vector2 PsychUi::noteExtent(int dir, float size, int skin) const {
-    const DirFrames* df = dirsOf(skin, dir);
-    if (!df || df->note.empty()) return {0, 0};
+    const Pics p = picsOf(skin, dir);
+    if (!p.df || p.df->note.empty()) return {0, 0};
     // As drawFrame places it: the stored part, moved by its trim offsets.
-    const Frame& f = df->note[0];
+    const Frame& f = p.df->note[0];
     const float scale = size / refWidth(skin, f.fw);
     const float w = f.rotated ? f.src.height : f.src.width, h = f.rotated ? f.src.width : f.src.height;
     const float ox = (-f.fx + w * 0.5f - f.fw * 0.5f) * scale, oy = (-f.fy + h * 0.5f - f.fh * 0.5f) * scale;
-    return {2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
+    const Vector2 e{2.0f * (std::fabs(ox) + w * scale * 0.5f), 2.0f * (std::fabs(oy) + h * scale * 0.5f)};
+    return p.turn == 90.0f || p.turn == 270.0f ? Vector2{e.y, e.x} : e;  // the red arrow turned up or down
 }
 
 float PsychUi::strumReach(int dir, float size, int skin) const {
-    const DirFrames* df = dirsOf(skin, dir);
+    const DirFrames* df = picsOf(skin, dir).df;
     if (!df || df->idle.empty()) return 0;
     const float scale = size / refWidth(skin, df->idle[0].fw);
     float reach = 0;
@@ -969,15 +1086,17 @@ float PsychUi::strumReach(int dir, float size, int skin) const {
 
 double PsychUi::confirmSeconds(int dir) const {
     if (!active_ || dir < 0 || dir > 3) return 0;
-    return double(dirFrames_[dir].confirm.size()) / 24.0;
+    const DirFrames* df = picsOf(-1, dir).df;
+    return df ? double(df->confirm.size()) / 24.0 : 0.0;
 }
 
-bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle, double t, uint32_t rgb, int skin) const {
-    const DirFrames* dfp = dirsOf(skin, dir);
-    if (!dfp || dfp->idle.empty()) return false;
-    const DirFrames& df = *dfp;
-    const Texture2D& tex = texOf(skin);
-    const bool tmpl = tmplOf(skin);
+bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, float angle0, double t, uint32_t rgb, int skin) const {
+    const Pics p = picsOf(skin, dir);
+    if (!p.df || p.df->idle.empty()) return false;
+    const DirFrames& df = *p.df;
+    const Texture2D& tex = *p.tex;
+    const bool tmpl = p.tmpl;
+    const float angle = angle0 + p.turn;
     const float scale = size / refWidth(skin, df.idle[0].fw);
     if (state == 2) {  // as Psych: 24 frames a second from the hit, then the last one held
         const std::vector<Frame>& hit = df.confirm;
@@ -991,13 +1110,14 @@ bool PsychUi::strum(int dir, Vector2 c, float size, int state, float alpha, floa
 }
 
 bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alpha, uint32_t rgb, bool cap, int skin) const {
-    const DirFrames* df = dirsOf(skin, dir);
+    const Pics pics = picsOf(skin, dir);  // a preset's red hold is not turned (JS Engine's copyAngle is off)
+    const DirFrames* df = pics.df;
     if (!df || y0 == y1) return false;
     const std::vector<Frame>& piece = df->piece;
     const std::vector<Frame>& end = df->end;
     const std::vector<Frame>& noteFr = df->note;
     if (piece.empty() || end.empty() || noteFr.empty()) return false;
-    const Texture2D& tex = texOf(skin);  // this skin's picture
+    const Texture2D& tex = *pics.tex;  // this skin's picture
     const float scale = (width / 0.3f) / refWidth(skin, noteFr[0].fw);  // callers pass 0.3 x the note size
     const Frame& p = piece[0];
     const Frame& e = end[0];
@@ -1005,7 +1125,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
     const bool down = y1 > y0;
     const float len = std::fabs(y1 - y0);
     const float capStart = down ? y1 - std::min(eh, len) : y1 + std::min(eh, len);
-    const Color tint = tintOf(alpha * holdAlpha, rgb, tmplOf(skin));
+    const Color tint = tintOf(alpha * holdAlpha, rgb, pics.tmpl);
     if (!cap) {
         // A piece of a hold: the body alone, from the middle of the piece's
         // picture (its top and bottom rows, filtered with the atlas around
@@ -1039,7 +1159,7 @@ bool PsychUi::hold(int dir, float x, float y0, float y1, float width, float alph
 }
 
 float PsychUi::holdEndLength(int dir, float width, int skin) const {
-    const DirFrames* df = dirsOf(skin, dir);
+    const DirFrames* df = picsOf(skin, dir).df;
     if (!df || df->piece.empty() || df->end.empty() || df->note.empty()) return 0.0f;
     const float scale = (width / 0.3f) / refWidth(skin, df->note[0].fw);
     return df->end[0].src.height * scale;

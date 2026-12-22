@@ -223,6 +223,8 @@ void App::applyNotePalette() {
     // note, its highlight and outline for a colour-template skin's.
     notecolor::setQuantColors(settings.quantColors);
     psychUi().setQuantPalette(settings.quantColors, settings.colorPreset() == notecolor::kQuant);
+    // And a skin with colours of its own under a preset: JS Engine 0.6.3's look (issue #174).
+    psychUi().setPreset(settings.colorPreset());
 }
 
 std::vector<std::string> App::skinRoots() const {
@@ -1370,7 +1372,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
     o.limit = {settings.renderLimitCeiling, settings.renderLimitGain, settings.renderLimitRelease, settings.renderLimitLook,
-               settings.renderLimitTruePeak};
+               settings.renderLimitTruePeak, settings.renderLimitNoLoudness, settings.renderLimitLufs};
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);

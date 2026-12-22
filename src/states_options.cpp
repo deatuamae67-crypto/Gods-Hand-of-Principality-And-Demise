@@ -459,7 +459,8 @@ public:
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
-             "turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.", nullptr, nullptr, 0, 0, 0,
+             "turning with the song (Rainbow shift speed). A Psych 0.6.3 note skin (colours of its own) is drawn as JS Engine 0.6.3 "
+             "draws it: every lane from the red arrow, turned, in these colours.", nullptr, nullptr, 0, 0, 0,
              &s.notePreset, {0, 1, 2, 3, 4}, {"Normal", "Char-Based", "Quant-Based", "Grayscale", "Rainbow"}},
             {Row::Number, "  Rainbow shift speed", "With the Rainbow preset: the seconds the colours take to go once round "
              "(JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.", nullptr,
@@ -498,6 +499,13 @@ public:
              "the hits' punch. The sound stays in its place in the video either way.", nullptr, &s.renderLimitLook, 0.5f, 20, 0.5f},
             {Row::Bool, "    True peak", "ON: the wave between the samples is held under the ceiling too, as a decoder rebuilds it, so the encoded "
              "video does not crackle either. OFF: only the samples.", &s.renderLimitTruePeak},
+            {Row::Bool, "    Disable loudness", "ON: the video is never loud: no 400 ms of its sound goes past the Loudness limit "
+             "(-14 LUFS, the level YouTube plays videos at), its loud parts brought down as a whole - smoothly, from a moment "
+             "before they start - not only their peaks, and nothing is made louder (an input gain over 0 dB is not applied). "
+             "OFF: only the peaks are held.", &s.renderLimitNoLoudness},
+            {Row::Number, "    Loudness limit", "The loudest the video's sound can be with Disable loudness on, in LUFS over 400 ms "
+             "(ITU-R BS.1770, as YouTube and streaming services measure it): -14, YouTube's level, by default; -23 is "
+             "television's; lower is quieter.", nullptr, &s.renderLimitLufs, -40, -5, 0.5f},
             {Row::Bool, "  Include countdown audio", "The countdown's \"3, 2, 1, Go!\" in the video, on its beats: the mod's "
              "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
              "has none.", &s.renderCountdown},
@@ -549,6 +557,7 @@ public:
             else if (r.label == "    Input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
             else if (r.label == "    Release") r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "    Look-ahead") r.fmt = [](float v) { return std::string(TextFormat("%.1f ms", v)); };
+            else if (r.label == "    Loudness limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f LUFS", v)); };
             else if (r.label == "  Percentage X" || r.label == "  Percentage Y")
                 r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
             else if (r.label == "  Rainbow shift speed")
@@ -2796,24 +2805,41 @@ public:
         const float alphaAll = 1.0f;
         const Vector2 o = gfx::canvasOrigin();
         const float cs = gfx::canvasScale();
+        // A skin with colours of its own under a note color preset: as songs
+        // draw it (issue #174), every lane from the red arrow, each note in
+        // the preset's colour (the pattern at 120 BPM, Boyfriend's for Char-Based).
+        const bool tinted = skinOn && ui.presetArrows();
+        auto colourAt = [&](double t) -> uint32_t {
+            if (!tinted) return notecolor::kOwn;
+            const double beats = t / 500.0;
+            return notecolor::of(a.settings.colorPreset(), 1, 0, beats, 0x31B0D1, notecolor::rainbowTurns(t, beats, a.settings.rainbowTime),
+                                 0, true);
+        };
+        auto beginLane = [&](int dir, uint32_t rgb) {
+            if (rgb != notecolor::kOwn) ui.beginTinted(dir);
+            else beginDir(dir);
+        };
         BeginScissorMode(int(o.x + p.x * cs), int(o.y + p.y * cs), int(p.width * cs), int(p.height * cs));
         for (int dir = 0; dir < 4; ++dir) {
             const Vector2 c{p.x + p.width * 0.5f + (float(dir) - 1.5f) * gap, strumY};
             // The receptor lights up while a note of its lane is being hit.
             float conf = 0;
             double since = 1e9;  // the lighting note's hit, for the animation's frame
+            double litAt = 0;    // when that note was hit
             for (const PreviewNote& n : kPattern) {
                 if (n.lane != dir) continue;
                 const double at = std::fmod(ms - n.t + loop * 4, loop);  // time since this note's last hit
                 const double lit = std::max(n.len, 140.0);
                 if (at < lit) {
                     conf = std::max(conf, float(n.len > 0 && at < n.len ? 1.0 : 1.0 - (at - std::max(0.0, n.len)) / 140.0));
+                    if (at / 1000.0 < since) litAt = ms - at;
                     since = std::min(since, at / 1000.0);
                 }
             }
             const int state = conf > 0.01f ? 2 : 0;
-            if (state) beginDir(dir);  // idle receptors stay grey
-            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, notecolor::kOwn, sk);
+            const uint32_t litRgb = state ? colourAt(litAt) : notecolor::kOwn;
+            if (state) beginLane(dir, litRgb);  // idle receptors stay grey
+            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, litRgb, sk);
             if (state) endDir();
             if (!drawn) {
                 if (conf > 0.01f) {
@@ -2824,24 +2850,25 @@ public:
                 }
             }
             // The notes coming up, and their holds, under the pattern's loop.
-            beginDir(dir);
+            beginLane(dir, tinted ? 0u : notecolor::kOwn);
             const double cycle = std::floor(ms / loop);
             for (int k = 0; k < 3; ++k)
                 for (const PreviewNote& n : kPattern) {
                     if (n.lane != dir) continue;
                     const double t = n.t + (cycle + k) * loop;
+                    const uint32_t rgb = colourAt(t);
                     if (n.len > 0 && ms < t + n.len) {
                         const float y0 = strumY + float(std::max(0.0, t - ms)) * speed;
                         const float y1 = strumY + float(t + n.len - ms) * speed;
                         const float al = alphaAll * saturate((fadeY - y0) / 80.0f);
-                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, notecolor::kOwn, true, sk))
+                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, rgb, true, sk))
                             gfx::drawSustain(dir, c.x, y0, y1, size * 0.3f, al * 0.85f + 0.15f, true);
                     }
                     if (t < ms) continue;
                     const float y = strumY + float(t - ms) * speed;
                     const float al = alphaAll * saturate((fadeY - y) / 80.0f);
                     if (al <= 0.01f) continue;
-                    if (!ui.note(dir, {c.x, y}, size, al, 0, notecolor::kOwn, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
+                    if (!ui.note(dir, {c.x, y}, size, al, 0, rgb, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
                 }
             endDir();
         }

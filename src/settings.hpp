@@ -249,6 +249,10 @@ struct Settings {
     // under the ceiling too (true peak) or the samples alone.
     float renderLimitCeiling = -1.0f, renderLimitGain = 0, renderLimitRelease = 100, renderLimitLook = 3;
     bool renderLimitTruePeak = true;
+    // Disable loudness (issue #173): the loudness held under renderLimitLufs
+    // (BS.1770 over 400 ms) too, and nothing made louder.
+    bool renderLimitNoLoudness = false;
+    float renderLimitLufs = -14.0f;
     bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
@@ -620,6 +624,8 @@ struct Settings {
         f("renderLimitRelease", renderLimitRelease, 5.0f, 2000.0f);
         f("renderLimitLook", renderLimitLook, 0.5f, 20.0f);
         f("renderLimitTruePeak", renderLimitTruePeak);
+        f("renderLimitNoLoudness", renderLimitNoLoudness);
+        f("renderLimitLufs", renderLimitLufs, -40.0f, -5.0f);
         f("renderCountdown", renderCountdown);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);

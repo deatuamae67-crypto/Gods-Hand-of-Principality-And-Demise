@@ -415,8 +415,7 @@ public:
     // Psych's member indices (getObjectOrder, setObjectOrder, game.members):
     // gf sits inside gfGroup there, one member, where the order lists the
     // group's marker and gf one after the other, so the gf just after its
-    // marker takes no index of its own. JS Engine charts also have the three
-    // CrossFade groups in front of gfGroup (issue #172): see addCrossFadeGroups.
+    // marker takes no index of its own.
     bool inGfGroup(size_t pos) const {
         return pos > 0 && pos < order.size() && gf && order[pos] == gf && order[pos - 1] == gfMarker;
     }
@@ -425,7 +424,6 @@ public:
     size_t insertPos(int member) const;    // where insert(member, obj) puts obj in order
     SpritePtr member(int index) const;     // members[index], null outside
     void insertMember(int member, const SpritePtr& s);  // FlxGroup.insert
-    void addCrossFadeGroups();             // JS Engine's grpCrossFade, grpGFCrossFade, grpBFCrossFade
     int indexOf(std::string_view name) const;
     void setOrder(std::string_view name, int pos);
 

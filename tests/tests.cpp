@@ -979,6 +979,34 @@ static void testNoteColors() {
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02) == 0xFF1F00);
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 6.0) == 0xFF1900 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 15.0) == r0);
     CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
+    // Issue #174: JS Engine 0.6.3's presets on a skin with colours of its own
+    // draw every note from the red arrow, under Psych 0.6.3's colour swap
+    // (hue turned, saturation added and held at 0..1, brightness times 1 + b).
+    {
+        const float none[3] = {0, 0, 0}, grey[3] = {0, -1, 0}, black[3] = {0, 0, -1};
+        CHECK(nc::colorSwap(nc::kRedArrow, none) == 0xF9393F && nc::colorSwap(nc::kRedArrow, grey) == 0xF9F9F9 &&
+              nc::colorSwap(nc::kRedArrow, black) == 0x000000);
+        // Quant-Based: checkNoteQuant's swaps - 4th the red arrow as it is,
+        // 8th blue, 12th purple, 16th yellow, 192nd (saturation held at 1)
+        // turquoise, 1536th black - not 0.7.3+'s colours.
+        CHECK(nc::of(nc::kQuant, 1, 0, 2.0, 0, 0, 0, true) == 0xF9393F && nc::of(nc::kQuant, 1, 3, 4.5, 0, 0, 0, true) == 0x3947F9);
+        CHECK(nc::of(nc::kQuant, 0, 2, 2.0 + 1.0 / 3, 0, 0, 0, true) == 0xCD39F9 && nc::of(nc::kQuant, 1, 1, 2.25, 0, 0, 0, true) == 0xF9EB39);
+        CHECK(nc::of(nc::kQuant, 1, 1, 1.0 / 48, 0, 0, 0, true) == 0x00F998 && nc::of(nc::kQuant, 1, 1, 1.0 / 384, 0, 0, 0, true) == 0x000000);
+        CHECK(nc::of(nc::kQuant, 1, 3, 4.5, 0, 0) == 0x3A48F5 && nc::of(nc::kQuant, 0, 2, 2.0 + 1.0 / 3, 0, 0) == 0xB200FF);
+        // A division whose colour the player changed keeps it.
+        uint32_t mine[nc::kQuantCount][3];
+        for (int i = 0; i < nc::kQuantCount; ++i)
+            for (int k = 0; k < 3; ++k) mine[i][k] = nc::kDefaultQuantColors[i][k];
+        mine[1][0] = 0x123456;
+        nc::setQuantColors(mine);
+        CHECK(nc::of(nc::kQuant, 1, 3, 4.5, 0, 0, 0, true) == 0x123456 && nc::of(nc::kQuant, 1, 0, 2.0, 0, 0, 0, true) == 0xF9393F);
+        nc::setQuantColors(nc::kDefaultQuantColors);
+        // Rainbow: the red arrow's own hue turned (red at the song's start);
+        // Grayscale: GRAY_NOTE_assets' grey; Char-Based: the singer's colour.
+        CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, 0.0, 0, true) == 0xF9393F && nc::of(nc::kRainbow, 1, 2, 0.0, 0, 0.5, 0, true) == 0x39F9F3);
+        CHECK(nc::of(nc::kGrayscale, 0, 1, 2.2, 0, 0, 0, true) == 0x737373 && nc::of(nc::kCharacter, 0, 2, 1.0, 0xAF66CE, 0, 0, true) == 0xAF66CE);
+        CHECK(nc::of(nc::kNormal, 1, 0, 1.0, 0x123456, 0, 0, true) == nc::kOwn);
+    }
 
     // Issue #104: the quants' colours set in Note colors (three each, JS
     // Engine's quantRGB until changed), their names, and the division a

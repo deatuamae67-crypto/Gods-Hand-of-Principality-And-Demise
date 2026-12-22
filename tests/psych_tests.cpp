@@ -1864,12 +1864,12 @@ void testShaderTranslation() {
     lua_close(L);
 }
 
-// Issues #170 and #172 (JS Bambi Fansong Charts). Anti-Tolerant works its
-// zoom decay out of JS Engine's camBopInterval on every step: a nil there
+// Issues #170, #172 and #175 (JS Bambi Fansong Charts). Anti-Tolerant works
+// its zoom decay out of JS Engine's camBopInterval on every step: a nil there
 // threw, and the intro's black cover stayed. Stillborn Dawn puts its ember
-// glow at index 3 before adding it: JS Engine counts its three CrossFade
-// groups in front of gfGroup, so the glow goes behind the white backdrop,
-// and the opponent stays a black silhouette.
+// glow at index 3 before adding it, just in front of the opponent (behind
+// BF), where its script means it: added on top of the black silhouette
+// (with its colour shader, the blend mode kept), it glows inside it.
 void testIssue170And172JsEngine() {
     scene::Scene sc;
     sc.keys = 4;
@@ -1885,7 +1885,6 @@ void testIssue170And172JsEngine() {
     sc.hudMarker = std::make_shared<scene::Sprite>();
     sc.hudMarker->kind = scene::Kind::Marker;
     sc.order = {sc.gfMarker, sc.dad, sc.bf, sc.hudMarker};  // lastember hides gf
-    sc.addCrossFadeGroups();
     StubGame game;
     ScriptHost host(sc, game);
     host.loadBudget = 0.5;
@@ -1907,8 +1906,8 @@ void testIssue170And172JsEngine() {
             setProperty('camBopIntensity', 1.5)
             return getProperty('camBopInterval') .. ',' .. getProperty('camZoomingMult')
         end)LUA"));
-    PCHECK(sc.indexOf("grpCrossFade") == 0 && sc.indexOf("grpBFCrossFade") == 2);
-    PCHECK(sc.indexOf("1") == 3 && sc.indexOf("whitebg") == 4 && sc.indexOf("gfGroup") == 5 && sc.indexOf("dadGroup") == 6);
+    PCHECK(sc.indexOf("whitebg") == 0 && sc.indexOf("gfGroup") == 1 && sc.indexOf("dadGroup") == 2 && sc.indexOf("1") == 3 &&
+           sc.indexOf("boyfriendGroup") == 4);
     host.call("onStepHit");
     PCHECK(pnear(sc.camZoomingDecay, 1));
     PCHECK(host.call("bop") == "2,1.5" && pnear(sc.camBopInterval, 2) && pnear(sc.camZoomingMult, 1.5));

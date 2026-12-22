@@ -3,6 +3,7 @@
 
 #include "note_colors.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -193,15 +194,51 @@ uint32_t quantColor(int quant) {
     return gQuant[i < 0 ? 0 : i][0];
 }
 
+const float kQuantSwap063[kQuantCount][3] = {
+    {0, 0, 0},           {-0.34f, 0, 0},          {0.8f, 0, 0},           {0.16f, 0, 0},          {0.91f, 0, 0},
+    {0.06f, 0, 0},       {-0.53f, 0, 0},          {-0.7f, 0, 0},          {0, -0.33f, 0},         {-0.24f, -0.33f, 0},
+    {0.44f, 0.31f, 0},   {0.03f, 0, -0.63f},      {0.29f, 1, -0.89f},     {-0.33f, 0.29f, -0.7f}, {0.04f, -0.86f, -0.23f},
+    {0.46f, 0, -0.46f},  {0, 0, -1},              {0.2f, -0.36f, -0.74f}, {0.17f, -0.57f, -0.27f}, {0.23f, 0.76f, -0.83f}};
+
+uint32_t colorSwap(uint32_t rgb, const float hsb[3]) {
+    // rgb2hsv and hsv2rgb as the shader has them.
+    const double r = double((rgb >> 16) & 255) / 255.0, g = double((rgb >> 8) & 255) / 255.0, b = double(rgb & 255) / 255.0;
+    const double mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    double h = 0;
+    if (d > 0) {
+        if (mx == r) h = (g - b) / d / 6.0;
+        else if (mx == g) h = ((b - r) / d + 2.0) / 6.0;
+        else h = ((r - g) / d + 4.0) / 6.0;
+    }
+    h += double(hsb[0]);
+    const double s = std::clamp((mx > 0 ? d / mx : 0.0) + double(hsb[1]), 0.0, 1.0);
+    const double v = mx * (1.0 + double(hsb[2]));
+    auto channel = [&](double k) {
+        double f = h + k;
+        f -= std::floor(f);
+        const double c = std::clamp(std::fabs(f * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+        return uint32_t(std::lround(std::clamp(v * (1.0 + (c - 1.0) * s), 0.0, 1.0) * 255.0));
+    };
+    return channel(1.0) << 16 | channel(2.0 / 3.0) << 8 | channel(1.0 / 3.0);
+}
+
 double rainbowTurns(double ms, double beat, double cycleSeconds) {
     return cycleSeconds > 0 ? ms / (cycleSeconds * 1000.0) : beat;
 }
 
-uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t singerColor, double rainbowTurns, double hueStep) {
+uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t singerColor, double rainbowTurns, double hueStep,
+            bool redArrow) {
     switch (preset) {
         case kCharacter: return singerColor & 0xFFFFFFu;
-        case kQuant: return quantColor(quantOf(beatsSinceChange));
-        case kGrayscale: return 0xA0A0A0;  // JS Engine's grey
+        case kQuant: {
+            const int i = quantIndex(quantOf(beatsSinceChange));
+            const int at = i < 0 ? 0 : i;
+            // JS Engine 0.6.3's swap of the red arrow, unless the player has
+            // changed this division's colour (Options > Note colors).
+            if (redArrow && gQuant[at][0] == kDefaultQuantColors[at][0]) return colorSwap(kRedArrow, kQuantSwap063[at]);
+            return gQuant[at][0];
+        }
+        case kGrayscale: return redArrow ? 0x737373 : 0xA0A0A0;  // JS Engine's greys: GRAY_NOTE_assets', 0.7.3+'s
         case kRainbow: {
             // As JS Engine: every note at one time has one hue, red at the
             // song's start and round once a turn (hue = time / rainbowTime x
@@ -210,6 +247,10 @@ uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t si
             (void)lane;
             double hue = (rainbowTurns - std::floor(rainbowTurns)) * 360.0;
             if (hueStep > 0) hue = std::floor(hue / hueStep + 1e-9) * hueStep;
+            if (redArrow) {  // 0.6.3's: the red arrow's own hue turned (colorSwap.hue = time / 5000)
+                const float hsb[3] = {float(hue / 360.0), 0, 0};
+                return colorSwap(kRedArrow, hsb);
+            }
             return hueColor(hue);
         }
         default: return kOwn;

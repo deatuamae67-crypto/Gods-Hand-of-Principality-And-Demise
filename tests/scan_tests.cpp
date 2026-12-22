@@ -3448,6 +3448,17 @@ void testPulseForgeStyle() {
             Settings f;
             SCHECK(f.load(str(base / "limit-far.cfg")) && f.renderLimitCeiling == 0 && f.renderLimitGain == 24 &&
                    f.renderLimitRelease == 5 && f.renderLimitLook == 20);
+            // Disable loudness (issue #173): off, -14 LUFS; kept; held in range.
+            SCHECK(!d.renderLimitNoLoudness && d.renderLimitLufs == -14.0f);
+            Settings q;
+            q.renderLimitNoLoudness = true;
+            q.renderLimitLufs = -23;
+            SCHECK(q.save(str(base / "loud.cfg")));
+            Settings qm;
+            SCHECK(qm.load(str(base / "loud.cfg")) && qm.renderLimitNoLoudness && qm.renderLimitLufs == -23.0f);
+            std::ofstream(str(base / "loud-far.cfg")) << "renderLimitLufs=3\n";
+            Settings qf;
+            SCHECK(qf.load(str(base / "loud-far.cfg")) && qf.renderLimitLufs == -5.0f);
         }
         // Sort notes and Max notes shown (issue #104): Normal and no limit by default; kept; held in range.
         SCHECK(Settings().sortNotes == 0 && Settings().maxNotesShown == 0);

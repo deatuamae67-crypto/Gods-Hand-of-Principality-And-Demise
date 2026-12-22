@@ -36,6 +36,11 @@ struct LimiterSettings {
     float releaseMs = 100;    // back to the sound's own level after a peak
     float lookMs = 3;         // the gain starts falling this long before a peak
     bool truePeak = true;     // the wave between the samples held under the ceiling too (off: the samples alone)
+    // Disable loudness (issue #173): the loudness held too, not just the
+    // peaks - no 400 ms of the sound louder than loudnessLufs - and nothing
+    // made louder (a gain over 0 dB not applied).
+    bool disableLoudness = false;
+    float loudnessLufs = -14.0f;
 };
 
 struct RenderOptions {
@@ -57,26 +62,37 @@ struct RenderOptions {
 // either. Its sound comes out latency() frames late: the first ones out are
 // dropped and flush() gives the last ones, so every sample of the video stays
 // in its place. LimiterSettings (issue #166) change its ceiling, input gain,
-// release, look-ahead and true peak.
+// release, look-ahead and true peak. With Disable loudness (issue #173) the
+// sound's loudness is held first: ITU-R BS.1770's (K-weighted, as LUFS, what
+// YouTube measures) over every 400 ms, under the limit - each frame at the
+// gain the loudest 400 ms around it allows, worked out 400 ms ahead, so a
+// loud part comes down before it starts and stays down to its end; the
+// gain comes back over half a second, and nothing is made louder.
 class AudioLimiter {
 public:
     static constexpr unsigned kRate = 44100;
     static constexpr unsigned kTaps = 12, kAhead = 6;  // the between-samples filter: 12 frames, 6 of them ahead
+    static constexpr unsigned kLoudWin = kRate * 2 / 5;  // 400 ms: BS.1770's momentary loudness
     explicit AudioLimiter(const LimiterSettings& s = {});
     // Stereo frames in; `out` gets the ones ready (as many as come in, less
     // the first latency() of all).
     void process(const float* in, unsigned frames, std::vector<float>& out);
     void flush(std::vector<float>& out);  // the last latency() frames
-    unsigned latency() const { return look_ + kAhead; }
+    unsigned latency() const { return look_ + kAhead + (level_ ? kLoudWin - 1 : 0); }
     float ceiling() const { return ceiling_; }  // linear: 10^(dB / 20)
     float gain() const { return gain_; }   // the last frame's
     // The true peak of a stereo stream (the samples and four points between
     // each two, the first and last kAhead frames read but not measured): what
     // the limiter keeps under its ceiling. For the tests.
     static float truePeak(const float* stereo, size_t frames);
+    // A stereo stream's loudness in LUFS (BS.1770, K-weighted, ungated):
+    // all of it, and its loudest 400 ms (every 10 ms). For the tests.
+    static double loudness(const float* stereo, size_t frames);
+    static double loudestMomentary(const float* stereo, size_t frames);
 
 private:
     void step(float l, float r, std::vector<float>& out);
+    bool level(float& l, float& r);  // the loudness stage: false while its window fills
     void limit(float l, float r, float peak, std::vector<float>& out);
     float ceiling_, release_, gainIn_;
     unsigned look_;                // the look-ahead, in frames
@@ -90,6 +106,22 @@ private:
     std::vector<float> mins_;      // the last look_ window minima, averaged
     double minSum_ = 0;
     std::deque<std::pair<uint64_t, float>> window_;  // the gains wanted, rising: their sliding minimum
+    // The loudness stage (Disable loudness).
+    struct KWeighting {  // BS.1770's two filters, both channels
+        double pre[5], rlb[5];
+        double s[2][4] = {};
+        KWeighting();
+        double run(int ch, double x);
+    };
+    bool level_ = false;
+    double levelTarget_ = 0;            // the limit as a sum of K-weighted squares over the window
+    KWeighting kw_;
+    std::vector<float> levelDelay_;     // the last kLoudWin frames in (stereo)
+    std::vector<double> levelSq_;       // their K-weighted squares, left and right added
+    double levelSum_ = 0;
+    uint64_t levelN_ = 0;
+    std::deque<std::pair<uint64_t, float>> levelMin_;  // the gains the windows want: their sliding minimum
+    float levelGain_ = 1.0f, levelRelease_ = 0;
 };
 
 // The encoders on offer: the label in the options and the container they use.

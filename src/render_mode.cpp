@@ -442,9 +442,112 @@ bool VideoRenderer::captureFrame() {
 AudioLimiter::AudioLimiter(const LimiterSettings& s)
     : ceiling_(float(std::pow(10.0, std::clamp(double(s.ceilingDb), -60.0, 0.0) / 20.0))),
       release_(float(1.0 - std::exp(-1.0 / (std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)))),
-      gainIn_(float(std::pow(10.0, std::clamp(double(s.gainDb), -60.0, 60.0) / 20.0))),
+      gainIn_(float(std::pow(10.0, std::clamp(double(s.gainDb), -60.0, s.disableLoudness ? 0.0 : 60.0) / 20.0))),
       look_(unsigned(std::clamp(std::lround(double(s.lookMs) * kRate / 1000.0), 1L, long(kRate / 10)))),
-      truePeak_(s.truePeak), delay_(size_t(look_ + 1) * 2, 0.0f), mins_(look_, 1.0f), minSum_(look_) {}
+      truePeak_(s.truePeak), delay_(size_t(look_ + 1) * 2, 0.0f), mins_(look_, 1.0f), minSum_(look_), level_(s.disableLoudness) {
+    if (!level_) return;
+    // BS.1770: loudness = -0.691 + 10 log10(the K-weighted mean square, the
+    // channels added); the limit as the sum of the squares over a window.
+    const double lufs = std::isfinite(s.loudnessLufs) ? std::clamp(double(s.loudnessLufs), -70.0, 0.0) : -14.0;
+    levelTarget_ = std::pow(10.0, (lufs + 0.691) / 10.0) * kLoudWin;
+    levelDelay_.assign(size_t(kLoudWin) * 2, 0.0f);
+    levelSq_.assign(kLoudWin, 0.0);
+    levelRelease_ = float(1.0 - std::exp(-1.0 / (0.5 * kRate)));  // back over half a second
+}
+
+// ITU-R BS.1770-4's K-weighting for kRate: a high shelf (+4 dB over about
+// 1.5 kHz, the head's effect) and a high-pass at 38 Hz, the coefficients
+// worked out as the standard does (at 48 kHz they are its table's).
+AudioLimiter::KWeighting::KWeighting() {
+    const double pi = 3.14159265358979323846;
+    double f0 = 1681.974450955533, q = 0.7071752369554196, k = std::tan(pi * f0 / kRate);
+    const double vh = std::pow(10.0, 3.999843853973347 / 20.0), vb = std::pow(vh, 0.4996667741545416);
+    double a0 = 1 + k / q + k * k;
+    pre[0] = (vh + vb * k / q + k * k) / a0;
+    pre[1] = 2 * (k * k - vh) / a0;
+    pre[2] = (vh - vb * k / q + k * k) / a0;
+    pre[3] = 2 * (k * k - 1) / a0;
+    pre[4] = (1 - k / q + k * k) / a0;
+    f0 = 38.13547087602444;
+    q = 0.5003270373238773;
+    k = std::tan(pi * f0 / kRate);
+    a0 = 1 + k / q + k * k;
+    rlb[0] = 1;
+    rlb[1] = -2;
+    rlb[2] = 1;
+    rlb[3] = 2 * (k * k - 1) / a0;
+    rlb[4] = (1 - k / q + k * k) / a0;
+}
+
+// One channel's sample through both filters (transposed direct form II).
+double AudioLimiter::KWeighting::run(int ch, double x) {
+    double* z = s[ch];
+    const double y = pre[0] * x + z[0];
+    z[0] = pre[1] * x - pre[3] * y + z[1];
+    z[1] = pre[2] * x - pre[4] * y;
+    const double w = rlb[0] * y + z[2];
+    z[2] = rlb[1] * y - rlb[3] * w + z[3];
+    z[3] = rlb[2] * y - rlb[4] * w;
+    return w;
+}
+
+// The loudness stage: frame n in, the K-weighted squares of the last
+// kLoudWin frames added up (the window ending at n) and the gain that window
+// wants to be at the limit; frame n - kLoudWin + 1 goes out at the least of
+// the gains wanted by the windows it is in (the ones ending at it to the one
+// ending at n), so no window is past the limit - the gain falling as the
+// loud part comes into them, ahead of it, and rising, after it, no faster
+// than over half a second.
+bool AudioLimiter::level(float& l, float& r) {
+    const uint64_t n = levelN_++;
+    const size_t at = size_t(n % kLoudWin);
+    const double kl = kw_.run(0, l), kr = kw_.run(1, r), q = kl * kl + kr * kr;
+    levelSum_ += q - levelSq_[at];
+    levelSq_[at] = q;
+    levelDelay_[at * 2] = l;
+    levelDelay_[at * 2 + 1] = r;
+    if ((n & 0xFFFFu) == 0xFFFFu) {  // the running sum, added up afresh now and then
+        levelSum_ = 0;
+        for (double v : levelSq_) levelSum_ += v;
+    }
+    const float want = levelSum_ > levelTarget_ ? float(std::sqrt(levelTarget_ / levelSum_)) : 1.0f;
+    while (!levelMin_.empty() && levelMin_.back().second >= want) levelMin_.pop_back();
+    levelMin_.emplace_back(n, want);
+    while (levelMin_.front().first + kLoudWin <= n) levelMin_.pop_front();
+    if (n + 1 < kLoudWin) return false;
+    const float g = levelMin_.front().second;
+    levelGain_ = g < levelGain_ ? g : levelGain_ + (g - levelGain_) * levelRelease_;
+    const size_t out = size_t((n + 1) % kLoudWin);  // frame n - kLoudWin + 1
+    l = levelDelay_[out * 2] * levelGain_;
+    r = levelDelay_[out * 2 + 1] * levelGain_;
+    return true;
+}
+
+double AudioLimiter::loudness(const float* stereo, size_t frames) {
+    KWeighting kw;
+    double sum = 0;
+    for (size_t i = 0; i < frames; ++i) {
+        const double l = kw.run(0, stereo[2 * i]), r = kw.run(1, stereo[2 * i + 1]);
+        sum += l * l + r * r;
+    }
+    return frames && sum > 0 ? -0.691 + 10.0 * std::log10(sum / double(frames)) : -200.0;
+}
+
+double AudioLimiter::loudestMomentary(const float* stereo, size_t frames) {
+    KWeighting kw;
+    std::vector<double> sq(frames + 1, 0.0);  // running sums
+    for (size_t i = 0; i < frames; ++i) {
+        const double l = kw.run(0, stereo[2 * i]), r = kw.run(1, stereo[2 * i + 1]);
+        sq[i + 1] = sq[i] + l * l + r * r;
+    }
+    double most = 0;
+    for (size_t end = std::min<size_t>(kLoudWin, frames);; end += kRate / 100) {
+        const size_t e = std::min(end, frames);
+        most = std::max(most, sq[e] - sq[e > kLoudWin ? e - kLoudWin : 0]);
+        if (e >= frames) break;
+    }
+    return most > 0 ? -0.691 + 10.0 * std::log10(most / kLoudWin) : -200.0;
+}
 
 namespace {
 // The points a quarter, a half and three quarters of the way from frame c to
@@ -499,6 +602,7 @@ float AudioLimiter::truePeak(const float* stereo, size_t frames) {
 void AudioLimiter::step(float l, float r, std::vector<float>& out) {
     l *= gainIn_;
     r *= gainIn_;
+    if (level_ && !level(l, r)) return;  // with Disable loudness: the frame kLoudWin - 1 back, at its gain
     const uint64_t n = in_++;
     ring_[0][n & 15] = l;
     ring_[1][n & 15] = r;
