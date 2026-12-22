@@ -3594,6 +3594,12 @@ void testPulseForgeStyle() {
             SCHECK(d.splashesOverNotes && !d.opponentSplashes && d.holdSplashes && !d.opponentHoldSplashes && d.splashCount == 0 &&
                    d.smoothHealth && !d.iconStrength && !d.tauntOnGo && !d.holdsOverNotes && d.iconBounce == kBounceNewPsych);
             SCHECK(!d.holdsOneHit);  // held notes give health a step at a time, as Psych 0.6.3
+            SCHECK(d.iconStrengthOwn);  // issue #168: Icon strength in the game's own look too, unless turned off
+            Settings o;
+            o.iconStrengthOwn = false;
+            SCHECK(o.save(str(base / "own-look.cfg")));
+            Settings r2;
+            SCHECK(r2.load(str(base / "own-look.cfg")) && !r2.iconStrengthOwn);
         }
         s.splashesOverNotes = s.holdSplashes = s.smoothHealth = false;
         s.opponentSplashes = s.opponentHoldSplashes = s.iconStrength = s.tauntOnGo = s.holdsOverNotes = s.holdsOneHit = true;

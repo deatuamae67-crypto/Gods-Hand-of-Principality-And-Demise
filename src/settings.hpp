@@ -510,6 +510,10 @@ struct Settings {
     // and hold trails go over the notes (they show where notes hide them).
     bool smoothHealth = true;
     bool iconStrength = false;
+    // Icon strength in the game's own look (issue #168): on, the icons bounce
+    // as Icon bounce says, as strong as the health, and grow away from the
+    // split as Psych's; off, that look's own small pulse, as before.
+    bool iconStrengthOwn = true;
     bool tauntOnGo = false;
     bool holdsOverNotes = false;
     // Multi-color health bar (issue #104): a side where more characters sing
@@ -603,6 +607,7 @@ struct Settings {
         f("ytWatermarkSize", ytWatermarkSize, 12.0f, 96.0f);
         f("ytWatermarkAlpha", ytWatermarkAlpha, 0.1f, 1.0f);
         f("iconStrength", iconStrength);
+        f("iconStrengthOwn", iconStrengthOwn);
         f("tauntOnGo", tauntOnGo);
         f("holdsOverNotes", holdsOverNotes);
         f("autoListen", autoListen);

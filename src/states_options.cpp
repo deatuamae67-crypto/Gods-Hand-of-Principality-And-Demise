@@ -330,8 +330,12 @@ public:
              {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "H-Slice",
               "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple", "None"}},
             {Row::Bool, "  Icon strength", "The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more "
-             "the more health you have, the opponent's the less. With Over Health, by as much as the health goes past the "
+             "the more health you have, the opponent's the less. With Over health, by as much as the health goes past the "
              "bar, so an icon pushed off the screen grows back over it.", &s.iconStrength},
+            {Row::Bool, "    In the game's own look", "Icon strength in the game's own look (without the Psych Engine interface). "
+             "ON: the icons bounce as Icon bounce says, as strong as the health, and grow away from the split, as Psych's, so "
+             "with Over health an icon pushed off the screen grows back over it. OFF: that look's own small pulse, as before.",
+             &s.iconStrengthOwn},
             {Row::Bool, "Smooth health bar", "The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes "
              "where the health is at once, each frame.", &s.smoothHealth},
             {Row::Bool, "Multi-color health bar", "Songs where more characters sing on a side (Girlfriend's notes, characters "

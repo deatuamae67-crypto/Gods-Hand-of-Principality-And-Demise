@@ -3864,11 +3864,12 @@ void PlayState::drawHud() {
     // bouncing on each beat as the Icon Bounce option says (bopIcons). In
     // Psych songs the icon objects carry that (updateHudObjects).
     const float isz = 86.0f * (1.0f + 0.12f * beatPulse_);
-    // Icon strength in the game's own look too (issue #168): the icons bounce
-    // as Icon bounce says, as strong as the health, and grow away from the
-    // split as Psych's - so with Over Health an icon pushed off the screen
-    // grows back over it, as H-Slice+JS's.
-    const bool strongOwn = !look && s.iconStrength;
+    // Icon strength in the game's own look too (issue #168; Options: Icon
+    // strength > In the game's own look): the icons bounce as Icon bounce
+    // says, as strong as the health, and grow away from the split as Psych's
+    // - so with Over Health an icon pushed off the screen grows back over it,
+    // as H-Slice+JS's. Off: that look's own small pulse.
+    const bool strongOwn = !look && s.iconStrength && s.iconStrengthOwn;
     for (int i = 0; i < 2 && !hideOwn; ++i) {  // 0 = left (opponent side), 1 = right
         const char* name = i == 0 ? "iconP2" : "iconP1";
         float ia = 1;
