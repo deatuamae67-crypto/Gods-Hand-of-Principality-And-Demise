@@ -1,6 +1,8 @@
 #include "zst_file.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <csignal>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -21,14 +23,18 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
 #include <sys/types.h>
+#include <unistd.h>
 #else
 #include <unistd.h>
 #endif
 
 #include "common.hpp"
+#include "vfs.hpp"
 #include "zstd.h"
 
 namespace gh::zst {
@@ -55,19 +61,50 @@ bool seekTo(FILE* f, int64_t off, int whence) {
 #endif
 }
 
-int64_t tellAt(FILE* f) {
-#if defined(_WIN32)
-    return (int64_t)_ftelli64(f);
-#else
-    return (int64_t)ftello(f);
-#endif
-}
-
 uint32_t le32(const unsigned char* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 
 struct Closer {
     void operator()(FILE* f) const { std::fclose(f); }
 };
+
+// Where a chart's bytes are (2.9.1): the file itself, or the zip of a mod
+// read inside its zips (vfs.hpp) that holds it stored, from `base` on - a
+// .ghx.zst is stored in its zip, so it is read there, nothing copied. One
+// deflated in its zip is unpacked into the mods' cache first.
+struct Where {
+    std::string file;
+    uint64_t base = 0, size = 0;
+    fs::file_time_type time{};
+};
+bool whereIs(const std::string& path, Where& w, std::string& err) {
+    w = Where{};
+    std::error_code ec;
+    vfs::Slice sl;
+    if (vfs::inZip(path)) {
+        if (vfs::slice(path, sl)) {
+            w.file = sl.file;
+            w.base = sl.offset;
+            w.size = sl.size;
+        } else {
+            std::string why;
+            w.file = vfs::localPath(path, &why);
+            if (w.file.empty()) {
+                err = why.empty() ? "cannot open it" : why;
+                return false;
+            }
+            w.size = fs::file_size(u8path(w.file), ec);
+        }
+    } else {
+        w.file = path;
+        w.size = fs::file_size(u8path(path), ec);
+    }
+    if (!ec) w.time = fs::last_write_time(u8path(w.file), ec);
+    if (ec) {
+        err = "cannot open it";
+        return false;
+    }
+    return true;
+}
 struct DStreamFree {
     void operator()(ZSTD_DStream* d) const { ZSTD_freeDStream(d); }
 };
@@ -103,9 +140,9 @@ struct Table {
 
 // The seek table at the end of f (fileSize bytes). False with err empty: no
 // seek table there (a plain .zst).
-bool readSeekTable(FILE* f, uint64_t fileSize, Table& t, std::string& err) {
+bool readSeekTable(FILE* f, uint64_t base, uint64_t fileSize, Table& t, std::string& err) {
     unsigned char foot[9];
-    if (fileSize < 17 || !seekTo(f, int64_t(fileSize) - 9, SEEK_SET) || std::fread(foot, 1, 9, f) != 9) return false;
+    if (fileSize < 17 || !seekTo(f, int64_t(base + fileSize) - 9, SEEK_SET) || std::fread(foot, 1, 9, f) != 9) return false;
     if (le32(foot + 5) != kSeekableMagic) return false;
     const uint32_t frames = le32(foot);
     const unsigned desc = foot[4];
@@ -124,7 +161,7 @@ bool readSeekTable(FILE* f, uint64_t fileSize, Table& t, std::string& err) {
         return false;
     }
     unsigned char head[8];
-    if (!seekTo(f, int64_t(fileSize - tableBytes - 8), SEEK_SET) || std::fread(head, 1, 8, f) != 8 ||
+    if (!seekTo(f, int64_t(base + fileSize - tableBytes - 8), SEEK_SET) || std::fread(head, 1, 8, f) != 8 ||
         le32(head) != kSkippableSeekTable || le32(head + 4) != tableBytes) {
         err = "a damaged seek table";
         return false;
@@ -153,13 +190,13 @@ bool readSeekTable(FILE* f, uint64_t fileSize, Table& t, std::string& err) {
 
 // A .zst without a seek table: its frames found one by one (each must say its
 // size), skippable ones left out.
-bool findFrames(FILE* f, uint64_t fileSize, Table& t, std::string& err) {
+bool findFrames(FILE* f, uint64_t base, uint64_t fileSize, Table& t, std::string& err) {
     if (fileSize > kPlainMax) {
         err = "not in zstd's seekable format and too big to read in place (unpack it first, or pack it in frames)";
         return false;
     }
     std::vector<char> all(static_cast<size_t>(fileSize));
-    if (!seekTo(f, 0, SEEK_SET) || (fileSize && std::fread(all.data(), 1, all.size(), f) != all.size())) {
+    if (!seekTo(f, int64_t(base), SEEK_SET) || (fileSize && std::fread(all.data(), 1, all.size(), f) != all.size())) {
         err = "cannot read it";
         return false;
     }
@@ -233,7 +270,7 @@ using FramePtr = std::shared_ptr<const Frame>;
 // unpacked lately.
 struct Shared : std::enable_shared_from_this<Shared> {
     std::string path;
-    uint64_t fileSize = 0;
+    uint64_t base = 0, fileSize = 0;  // its bytes in `file`: a zip's entry starts further in
     fs::file_time_type mtime{};
     Table table;
     size_t keep = 3;
@@ -272,7 +309,7 @@ struct Shared : std::enable_shared_from_this<Shared> {
         std::unique_ptr<char[]> packed(new char[size_t(packedBytes) + 1]);
         {
             std::lock_guard<std::mutex> l(fileLock);
-            if (!seekTo(file.get(), int64_t(table.packedAt[k]), SEEK_SET) ||
+            if (!seekTo(file.get(), int64_t(base + table.packedAt[k]), SEEK_SET) ||
                 std::fread(packed.get(), 1, size_t(packedBytes), file.get()) != packedBytes)
                 throw std::runtime_error("cannot read frame " + std::to_string(k + 1) + " of it");
         }
@@ -396,32 +433,30 @@ std::mutex g_openLock;
 std::map<std::string, std::weak_ptr<Shared>> g_open;
 
 std::shared_ptr<Shared> openShared(const std::string& path, std::string& err) {
-    std::error_code ec;
-    const fs::path p = u8path(path);
-    const uint64_t size = fs::file_size(p, ec);
-    if (ec) {
-        err = "cannot open it";
-        return nullptr;
-    }
-    const fs::file_time_type at = fs::last_write_time(p, ec);
+    Where w;
+    if (!whereIs(path, w, err)) return nullptr;
+    const uint64_t size = w.size;
+    const fs::file_time_type at = w.time;
     std::lock_guard<std::mutex> l(g_openLock);
     for (auto it = g_open.begin(); it != g_open.end();) {  // the ones no longer open go
         if (it->second.expired()) it = g_open.erase(it);
         else ++it;
     }
     if (auto it = g_open.find(path); it != g_open.end())
-        if (auto s = it->second.lock(); s && s->fileSize == size && s->mtime == at) return s;
+        if (auto s = it->second.lock(); s && s->fileSize == size && s->mtime == at && s->base == w.base) return s;
     auto s = std::make_shared<Shared>();
     s->path = path;
+    s->base = w.base;
     s->fileSize = size;
     s->mtime = at;
-    s->file.reset(openFile(path, "rb"));
+    s->file.reset(openFile(w.file, "rb"));
     if (!s->file) {
         err = "cannot open it";
         return nullptr;
     }
     std::string why;  // empty: no seek table there (a plain .zst)
-    if (!readSeekTable(s->file.get(), size, s->table, why) && (!why.empty() || !findFrames(s->file.get(), size, s->table, why))) {
+    if (!readSeekTable(s->file.get(), w.base, size, s->table, why) &&
+        (!why.empty() || !findFrames(s->file.get(), w.base, size, s->table, why))) {
         err = why;
         return nullptr;
     }
@@ -438,19 +473,16 @@ std::string unpackedName(const std::string& name) { return endsWithI(name, ".zst
 
 bool seekableSize(const std::string& path, uint64_t& size, std::string& err) {
     size = 0;
-    std::unique_ptr<FILE, Closer> f(openFile(path, "rb"));
+    Where w;
+    if (!whereIs(path, w, err)) return false;
+    std::unique_ptr<FILE, Closer> f(openFile(w.file, "rb"));
     if (!f) {
         err = "cannot open it";
         return false;
     }
-    if (!seekTo(f.get(), 0, SEEK_END)) {
-        err = "cannot read it";
-        return false;
-    }
-    const int64_t fileSize = tellAt(f.get());
     Table t;
     std::string why;
-    if (fileSize < 0 || !readSeekTable(f.get(), uint64_t(fileSize), t, why)) {
+    if (!readSeekTable(f.get(), w.base, w.size, t, why)) {
         err = why.empty() ? "not in zstd's seekable format (no seek table at its end)" : why;
         return false;
     }
@@ -464,8 +496,18 @@ bool unpack(const std::string& in, const std::string& out, std::string& err,
     std::string why;
     const bool known = seekableSize(in, total, why);
     if (!known) total = 0;
-    std::unique_ptr<FILE, Closer> src(openFile(in, "rb"));
-    if (!src) {
+    // A mod's .ghx.zst read inside its zip: its bytes there (a pipe has no size: read to its end).
+    std::string from = in;
+    uint64_t base = 0, left = UINT64_MAX;
+    if (vfs::inZip(in)) {
+        Where w;
+        if (!whereIs(in, w, err)) return false;
+        from = w.file;
+        base = w.base;
+        left = w.size;
+    }
+    std::unique_ptr<FILE, Closer> src(openFile(from, "rb"));
+    if (!src || (base && !seekTo(src.get(), int64_t(base), SEEK_SET))) {
         err = "cannot open " + in;
         return false;
     }
@@ -491,7 +533,8 @@ bool unpack(const std::string& in, const std::string& out, std::string& err,
         ok = false;
     };
     while (ok) {
-        const size_t got = std::fread(ibuf.data(), 1, ibuf.size(), src.get());
+        const size_t got = left ? std::fread(ibuf.data(), 1, size_t(std::min<uint64_t>(ibuf.size(), left)), src.get()) : 0;
+        if (left != UINT64_MAX) left -= got;
         if (!got) {
             if (std::ferror(src.get())) fail("cannot read " + in);
             break;
@@ -716,8 +759,21 @@ bool ChartBytes::open(const std::string& path, std::string& err) {
     pos_ = 0;
     packed_ = endsWithI(path, ".zst");
     if (packed_) return z_.open(path, err);
-    f_ = openFile(path, "rb");
-    if (!f_) {
+    // A plain .ghx of a mod read inside its zip: stored, read there; deflated, unpacked into the cache.
+    base_ = 0;
+    end_ = UINT64_MAX;
+    std::string from = path;
+    if (vfs::inZip(path)) {
+        Where w;
+        if (!whereIs(path, w, err)) return false;
+        from = w.file;
+        base_ = w.base;
+        end_ = w.size;
+    }
+    f_ = openFile(from, "rb");
+    if (!f_ || (base_ && !seekTo(f_, int64_t(base_), SEEK_SET))) {
+        if (f_) std::fclose(f_);
+        f_ = nullptr;
         err = "cannot open it";
         return false;
     }
@@ -729,7 +785,7 @@ bool ChartBytes::open(const std::string& path, std::string& err) {
 bool ChartBytes::seek(uint64_t at) {
     pos_ = at;
     if (packed_) return true;
-    if (!f_ || !seekTo(f_, int64_t(at), SEEK_SET)) {
+    if (!f_ || at > end_ || !seekTo(f_, int64_t(base_ + at), SEEK_SET)) {
         err_ = "cannot read it";
         return false;
     }
@@ -745,12 +801,315 @@ bool ChartBytes::read(void* dst, size_t n) {
         pos_ += n;
         return true;
     }
-    if (!f_ || std::fread(dst, 1, n, f_) != n) {
+    if (!f_ || n > end_ - std::min(end_, pos_) || std::fread(dst, 1, n, f_) != n) {
         err_ = "cut short";
         return false;
     }
     pos_ += n;
     return true;
+}
+
+// ---------------------------------------------------------------- packing --
+
+namespace {
+constexpr size_t kPackFrame = size_t(64) << 20;  // stream_zip.py's ZST_FRAME
+constexpr int kPackLevel = 3, kPackWindow = 23;  // its ZST_LEVEL, ZST_WINDOW
+void put32(std::vector<char>& v, uint32_t x) {
+    for (int i = 0; i < 4; ++i) v.push_back(char((x >> (8 * i)) & 0xFF));
+}
+}  // namespace
+
+Packer::Packer() = default;
+Packer::~Packer() { abort(); }
+
+bool Packer::open(const std::string& out, std::string& err) {
+    abort();
+#ifndef GH_ENABLE_GHX
+    (void)out;
+    err = "this build does not pack charts with Zstandard";
+    return false;
+#else
+    path_ = out;
+    err_.clear();
+    in_ = out_ = 0;
+    table_.clear();
+    std::error_code ec;
+    fs::remove(u8path(out + ".part"), ec);
+    f_ = openFile(out + ".part", "wb");
+    if (!f_) {
+        err = "cannot write " + out;
+        return false;
+    }
+    ZSTD_CCtx* c = ZSTD_createCCtx();
+    cctx_ = c;
+    if (!c || ZSTD_isError(ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, kPackLevel)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(c, ZSTD_c_windowLog, kPackWindow)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(c, ZSTD_c_checksumFlag, 1)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(c, ZSTD_c_contentSizeFlag, 1))) {
+        err = "out of memory";
+        abort();
+        return false;
+    }
+    frame_.reserve(kPackFrame);
+    return true;
+#endif
+}
+
+bool Packer::flushFrame() {
+#ifdef GH_ENABLE_GHX
+    if (frame_.empty()) return true;
+    // One frame of what is gathered, its size said (pledged) and its
+    // checksum last, written out as it is made (zstd's block at a time:
+    // never a second 64 MiB in memory).
+    ZSTD_CCtx* c = static_cast<ZSTD_CCtx*>(cctx_);
+    if (packed_.size() != ZSTD_CStreamOutSize()) packed_.resize(ZSTD_CStreamOutSize());
+    ZSTD_CCtx_reset(c, ZSTD_reset_session_only);
+    ZSTD_CCtx_setPledgedSrcSize(c, frame_.size());
+    ZSTD_inBuffer ib{frame_.data(), frame_.size(), 0};
+    uint64_t wrote = 0;
+    for (;;) {
+        ZSTD_outBuffer ob{packed_.data(), packed_.size(), 0};
+        const size_t left = ZSTD_compressStream2(c, &ob, &ib, ZSTD_e_end);
+        if (ZSTD_isError(left)) {
+            err_ = std::string("cannot pack it (") + ZSTD_getErrorName(left) + ")";
+            return false;
+        }
+        if (ob.pos && std::fwrite(packed_.data(), 1, ob.pos, f_) != ob.pos) {
+            err_ = "cannot write " + path_ + " (the disk is full?)";
+            return false;
+        }
+        wrote += ob.pos;
+        if (left == 0) break;
+    }
+    if (wrote > UINT32_MAX) {
+        err_ = "cannot pack it (a frame too big)";
+        return false;
+    }
+    table_.emplace_back(uint32_t(wrote), uint32_t(frame_.size()));
+    out_ += wrote;
+    frame_.clear();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool Packer::write(const void* data, size_t n) {
+    if (!f_) {
+        if (err_.empty()) err_ = "not open";
+        return false;
+    }
+    const char* p = static_cast<const char*>(data);
+    while (n) {
+        const size_t k = std::min(n, kPackFrame - frame_.size());
+        frame_.insert(frame_.end(), p, p + k);
+        p += k;
+        n -= k;
+        in_ += k;
+        if (frame_.size() == kPackFrame && !flushFrame()) return false;
+    }
+    return true;
+}
+
+bool Packer::finish(std::string& err) {
+    if (!f_ || !flushFrame()) {
+        err = err_.empty() ? "not open" : err_;
+        abort();
+        return false;
+    }
+    // The seek table, last: a skippable frame (each frame packed and unpacked, no checksums), then the seekable magic.
+    std::vector<char> t;
+    for (const auto& [c, d] : table_) put32(t, c), put32(t, d);
+    put32(t, uint32_t(table_.size()));
+    t.push_back(0);
+    put32(t, 0x8F92EAB1u);
+    std::vector<char> head;
+    put32(head, 0x184D2A5Eu);
+    put32(head, uint32_t(t.size()));
+    bool ok = std::fwrite(head.data(), 1, head.size(), f_) == head.size() && std::fwrite(t.data(), 1, t.size(), f_) == t.size();
+    ok = std::fflush(f_) == 0 && ok;
+    ok = std::fclose(f_) == 0 && ok;
+    f_ = nullptr;
+    out_ += head.size() + t.size();
+    std::error_code ec;
+    if (ok) {
+        fs::rename(u8path(path_ + ".part"), u8path(path_), ec);
+        if (ec) {  // Windows does not rename over a file: the old one goes first
+            std::error_code rm;
+            fs::remove(u8path(path_), rm);
+            ec.clear();
+            fs::rename(u8path(path_ + ".part"), u8path(path_), ec);
+        }
+    }
+    if (!ok || ec) {
+        err = "cannot write " + path_ + " (the disk is full?)";
+        abort();
+        return false;
+    }
+#ifdef GH_ENABLE_GHX
+    ZSTD_freeCCtx(static_cast<ZSTD_CCtx*>(cctx_));
+#endif
+    cctx_ = nullptr;
+    frame_.clear();
+    frame_.shrink_to_fit();
+    packed_.clear();
+    packed_.shrink_to_fit();
+    return true;
+}
+
+void Packer::abort() {
+    if (f_) {
+        std::fclose(f_);
+        f_ = nullptr;
+        std::error_code ec;
+        fs::remove(u8path(path_ + ".part"), ec);
+    }
+#ifdef GH_ENABLE_GHX
+    if (cctx_) ZSTD_freeCCtx(static_cast<ZSTD_CCtx*>(cctx_));
+#endif
+    cctx_ = nullptr;
+    frame_.clear();
+    frame_.shrink_to_fit();
+    packed_.clear();
+    packed_.shrink_to_fit();
+}
+
+struct PackPipe::Impl {
+    int readFd = -1;
+    std::thread t;
+    Packer packer;
+    bool ok = false;
+    std::string err;
+};
+
+PackPipe::PackPipe() = default;
+PackPipe::~PackPipe() { abort(); }
+
+FILE* PackPipe::open(const std::string& out, std::string& err) {
+    abort();
+    auto p = std::make_unique<Impl>();
+    if (!p->packer.open(out, err)) return nullptr;
+    int fds[2];
+#if defined(_WIN32)
+    if (_pipe(fds, 1u << 20, _O_BINARY) != 0) {
+#else
+    std::signal(SIGPIPE, SIG_IGN);  // the packer stopping (no room) fails the writer's write, not the game
+    if (::pipe(fds) != 0) {
+#endif
+        err = "cannot pack " + out + " (no pipe)";
+        return nullptr;
+    }
+#if defined(_WIN32)
+    FILE* w = _fdopen(fds[1], "wb");
+#else
+    FILE* w = ::fdopen(fds[1], "wb");
+#endif
+    if (!w) {
+#if defined(_WIN32)
+        _close(fds[0]);
+        _close(fds[1]);
+#else
+        ::close(fds[0]);
+        ::close(fds[1]);
+#endif
+        err = "cannot pack " + out + " (no pipe)";
+        return nullptr;
+    }
+    std::setvbuf(w, nullptr, _IOFBF, 1u << 20);
+    p->readFd = fds[0];
+    Impl* ip = p.get();
+    p->t = std::thread([ip] {
+        std::vector<char> buf(4u << 20);
+        bool good = true;
+        for (;;) {
+#if defined(_WIN32)
+            const int n = _read(ip->readFd, buf.data(), unsigned(buf.size()));
+#else
+            const ssize_t n = ::read(ip->readFd, buf.data(), buf.size());
+            if (n < 0 && errno == EINTR) continue;
+#endif
+            if (n <= 0) {
+                if (n < 0) good = false, ip->err = "the chart did not come through whole";
+                break;
+            }
+            if (!ip->packer.write(buf.data(), size_t(n))) {
+                good = false;
+                ip->err = ip->packer.error();
+                break;  // closing the pipe below fails the writer's next write: it stops
+            }
+        }
+#if defined(_WIN32)
+        _close(ip->readFd);
+#else
+        ::close(ip->readFd);
+#endif
+        ip->readFd = -1;
+        ip->ok = good;
+    });
+    p_ = std::move(p);
+    return w;
+}
+
+bool PackPipe::finish(std::string& err) {
+    if (!p_) {
+        err = "not open";
+        return false;
+    }
+    if (p_->t.joinable()) p_->t.join();
+    bool ok = p_->ok && p_->packer.finish(err);
+    if (!p_->ok) {
+        err = p_->err;
+        p_->packer.abort();
+    }
+    p_.reset();
+    return ok;
+}
+
+std::string PackPipe::abort() {
+    if (!p_) return {};
+    // The writer has closed its end (it fcloses its FILE* first): the thread ends at the pipe's end.
+    if (p_->t.joinable()) p_->t.join();
+    std::string why = p_->ok ? std::string() : p_->err;
+    p_->packer.abort();
+    p_.reset();
+    return why;
+}
+
+bool packFile(const std::string& in, const std::string& out, std::string& err,
+              const std::function<bool(uint64_t done, uint64_t total)>& progress) {
+    std::unique_ptr<FILE, Closer> src(openFile(in, "rb"));
+    if (!src) {
+        err = "cannot open " + in;
+        return false;
+    }
+    std::error_code ec;
+    const uint64_t total = uint64_t(fs::file_size(u8path(in), ec));
+    Packer pk;
+    if (!pk.open(out, err)) return false;
+    std::vector<char> buf(8u << 20);
+    uint64_t next = kPackFrame;
+    for (;;) {
+        const size_t n = std::fread(buf.data(), 1, buf.size(), src.get());
+        if (!n) {
+            if (std::ferror(src.get())) {
+                err = "cannot read " + in;
+                return false;
+            }
+            break;
+        }
+        if (!pk.write(buf.data(), n)) {
+            err = pk.error();
+            return false;
+        }
+        if (progress && pk.bytesIn() >= next) {
+            next = pk.bytesIn() + kPackFrame;
+            if (!progress(pk.bytesIn(), total)) {
+                err = "stopped";
+                return false;
+            }
+        }
+    }
+    return pk.finish(err);
 }
 
 }  // namespace gh::zst

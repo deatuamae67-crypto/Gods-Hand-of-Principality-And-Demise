@@ -1060,6 +1060,207 @@ void testPacked(const fs::path& base) {
     }
     setGhxListedPast(0);
 }
+
+// Charts written packed with Zstandard (2.9.1: .ghx.zst is one of the
+// formats the game writes): zst::Packer makes what stream_zip.py --zst does
+// (frames of 64 MiB, each with its size and checksum, then the seek table),
+// a pipe packs what a writer writes start to end, and every writer of a .ghx
+// writes one - the library's (written and checked beside it, then packed)
+// and the listed one (packed as it is written, never whole on the disk) -
+// the same chart as the .ghx, every note. A stop stops it, nothing kept.
+void testPackedWrite(const fs::path& base) {
+    std::string err;
+    const fs::path z = base / "packed-write";
+    fs::create_directories(z);
+    // Bytes in, the same bytes out: one frame, and two (64 MiB and a bit).
+    auto byteAt = [](uint64_t i) { return char(uint8_t((i / 7) * 31 + (i % 7) + (i >> 20))); };
+    for (const uint64_t n : {uint64_t(0), uint64_t(1), uint64_t(3000001), (uint64_t(64) << 20) + 1000}) {
+        const std::string out = str(z / ("bytes-" + std::to_string(n) + ".zst"));
+        put(fs::path(std::u8string(out.begin(), out.end())), "an old file of this name");
+        zst::Packer pk;
+        bool ok = pk.open(out, err);
+        std::string chunk;
+        for (uint64_t at = 0; ok && at < n;) {
+            const uint64_t k = std::min<uint64_t>(n - at, 1000003);
+            chunk.resize(size_t(k));
+            for (uint64_t i = 0; i < k; ++i) chunk[size_t(i)] = byteAt(at + i);
+            ok = pk.write(chunk.data(), chunk.size());
+            at += k;
+        }
+        ok = ok && pk.bytesIn() == n && pk.finish(err);
+        CHECK(ok && !fs::exists(out + ".part"));
+        if (!ok) std::printf("    packing %llu bytes: %s\n", (unsigned long long)n, err.c_str());
+        uint64_t size = 0;
+        CHECK(zst::seekableSize(out, size, err) && size == n);
+        const std::string packed = slurp(out);
+        // Its first frame says its size and has a checksum (as zstandard's
+        // ZstdCompressor(write_checksum=True) makes them), the last bytes the
+        // seek table's magic, as many frames as 64 MiB go into it.
+        const uint32_t frames = n ? uint32_t((n + (uint64_t(64) << 20) - 1) >> 26) : 0;
+        CHECK(packed.size() >= 9 && packed.compare(packed.size() - 4, 4, "\xB1\xEA\x92\x8F", 4) == 0 &&
+              uint32_t(uint8_t(packed[packed.size() - 9])) == (frames & 0xFF) && packed[packed.size() - 5] == 0);
+        // (Its size: Frame_Content_Size_flag, or a single segment's one byte.)
+        if (n) CHECK(packed.compare(0, 4, "\x28\xB5\x2F\xFD", 4) == 0 && (uint8_t(packed[4]) & 0x04) && (uint8_t(packed[4]) & 0xE0) != 0);
+        zst::File zf;
+        CHECK(zf.open(out, err) && zf.size() == n && zf.frames() == frames);
+        uint64_t seed = 99;
+        bool reads = zf.isOpen();
+        for (int i = 0; reads && n && i < 200; ++i) {
+            seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+            // Across the frames' edge too.
+            const uint64_t at = i == 0 && n > (uint64_t(64) << 20) ? (uint64_t(64) << 20) - 300 : (seed >> 11) % n;
+            const size_t len = size_t(std::min<uint64_t>((seed >> 5) % 4000 + 1, n - at));
+            std::string got(len, '\0');
+            reads = zf.read(at, got.data(), len, err);
+            for (size_t k = 0; reads && k < len; ++k) reads = got[k] == byteAt(at + k);
+        }
+        CHECK(reads);
+        if (n < 10000000) {
+            const std::string back = str(z / "bytes.back");
+            bool same = zst::unpack(out, back, err);
+            const std::string b = slurp(fs::path(std::u8string(back.begin(), back.end())));
+            same = same && b.size() == n;
+            for (size_t k = 0; same && k < b.size(); ++k) same = b[k] == byteAt(k);
+            CHECK(same);
+            fs::remove(fs::path(std::u8string(back.begin(), back.end())));
+        }
+        fs::remove(fs::path(std::u8string(out.begin(), out.end())));
+    }
+    // Not finished: nothing kept, the file there as it was.
+    {
+        put(z / "kept.zst", "as it was");
+        {
+            zst::Packer pk;
+            CHECK(pk.open(str(z / "kept.zst"), err) && pk.write("abc", 3));
+        }
+        CHECK(slurp(z / "kept.zst") == "as it was" && !fs::exists(z / "kept.zst.part"));
+        fs::remove(z / "kept.zst");
+        zst::Packer pk;
+        CHECK(!pk.open(str(z / "no such folder" / "x.zst"), err) && !err.empty());
+    }
+    // Through a pipe: what a FILE* is written, packed.
+    {
+        zst::PackPipe pipe;
+        FILE* w = pipe.open(str(z / "piped.zst"), err);
+        CHECK(w != nullptr);
+        std::string all;
+        for (int k = 0; w && k < 20000; ++k) {
+            const std::string line = "{\"t\":" + std::to_string(k * 37) + ",\"lane\":" + std::to_string(k % 4) + "}\n";
+            all += line;
+            std::fwrite(line.data(), 1, line.size(), w);
+        }
+        if (w) std::fclose(w);
+        CHECK(w && pipe.finish(err) && !fs::exists(z / "piped.zst.part"));
+        zst::File zf;
+        std::string got(all.size(), '\0');
+        CHECK(zf.open(str(z / "piped.zst"), err) && zf.size() == all.size() && zf.read(0, got.data(), got.size(), err) && got == all);
+        // Given up on: nothing made.
+        zst::PackPipe gone;
+        FILE* g = gone.open(str(z / "gone.zst"), err);
+        CHECK(g != nullptr);
+        if (g) {
+            std::fwrite(all.data(), 1, 1000, g);
+            std::fclose(g);
+        }
+        CHECK(gone.abort().empty() && !fs::exists(z / "gone.zst") && !fs::exists(z / "gone.zst.part"));
+    }
+    // The game's writers: a chart saved as x.ghx.zst is the chart saved as
+    // x.ghx, packed - by the library's writer and by the listed one.
+    setGhxListedPast(1000);
+    Chart small, big;
+    small.title = "Small packed";
+    small.tempo.push_back({0, 140, 0});
+    for (int k = 0; k < 80; ++k) {
+        Note n;
+        n.time = 300 + 40.0 * k;
+        n.lane = uint16_t((k * 5) % 4);
+        n.side = uint8_t(k % 2);
+        if (k % 6 == 0) n.length = 80;
+        small.notes.push_back(n);
+    }
+    small.finalize(140);
+    big.title = "Big packed";
+    big.tempo.push_back({0, 120, 0});
+    for (int k = 0; k < 500; ++k) {
+        Note n;
+        n.time = 500 + 25.0 * k;
+        n.lane = uint16_t(k % 4);
+        n.side = uint8_t((k / 4) % 2);
+        big.notes.push_back(n);
+        big.setCount(big.notes.back(), Count(uint64_t(k == 200 ? 9000000 : k % 40 == 0 ? 50000 : 2)));
+    }
+    big.finalize(120);
+    CHECK(isWritableGhxName("x.ghx.zst") && isWritableGhxName("X.GHX.ZST") && !isWritableGhxName("x.json.zst"));
+    auto same = [&](const Chart& a, const Chart& b, const char* what) {
+        std::string why;
+        const bool ok = sameListed(a, b, why) && a.playerNotes + a.opponentNotes == b.playerNotes + b.opponentNotes;
+        if (!ok) std::printf("    %s: %s\n", what, why.c_str());
+        return ok;
+    };
+    for (const Chart* c : {&small, &big}) {
+        const std::string name = c == &small ? "small" : "big";
+        std::string saved;
+        GhxWriteStats plainSt, packedSt;
+        CHECK(writeChartAsOwn(str(z / (name + ".ghx")), *c, saved, err, &plainSt));
+        const bool wrote = writeChartAsOwn(str(z / (name + ".ghx.zst")), *c, saved, err, &packedSt);
+        if (!wrote) std::printf("    %s.ghx.zst: %s\n", name.c_str(), err.c_str());
+        CHECK(wrote && saved == str(z / (name + ".ghx.zst")) && packedSt.listed == plainSt.listed && packedSt.notes == plainSt.notes &&
+              packedSt.bytes == fileSize(saved) && (c == &big) == packedSt.listed);
+        Chart fromPlain, fromPacked;
+        CHECK(loadChartFile(str(z / (name + ".ghx")), "Normal", fromPlain, err) && same(*c, fromPlain, (name + ".ghx").c_str()));
+        const bool loaded = loadChartFile(str(z / (name + ".ghx.zst")), "Normal", fromPacked, err);
+        if (!loaded) std::printf("    %s.ghx.zst read: %s\n", name.c_str(), err.c_str());
+        CHECK(loaded && same(*c, fromPacked, (name + ".ghx.zst").c_str()) &&
+              ghxDeclaredNotes(str(z / (name + ".ghx.zst"))) == ghxDeclaredNotes(str(z / (name + ".ghx"))));
+        // Saved again over it: replaced, nothing left beside it.
+        CHECK(writeChartAsOwn(str(z / (name + ".ghx.zst")), *c, saved, err, &packedSt));
+        // The converter: a .ghx into a .ghx.zst is its bytes packed as they are.
+        ChartConvertInfo info;
+        CHECK(convertChart(str(z / (name + ".ghx")), str(z / (name + "-conv.ghx.zst")), err, &info) &&
+              info.notes == Count(ghxDeclaredNotes(str(z / (name + ".ghx")))));
+        CHECK(zst::unpack(str(z / (name + "-conv.ghx.zst")), str(z / (name + "-conv.ghx")), err) &&
+              slurp(z / (name + "-conv.ghx")) == slurp(z / (name + ".ghx")));
+        fs::remove(z / (name + "-conv.ghx"));
+        CHECK(convertChartFile(str(z / (name + ".ghx")), str(z / (name + "-cli.ghx.zst"))) == 0 &&
+              zst::unpack(str(z / (name + "-cli.ghx.zst")), str(z / (name + "-cli.ghx")), err) &&
+              slurp(z / (name + "-cli.ghx")) == slurp(z / (name + ".ghx")));
+        fs::remove(z / (name + "-cli.ghx"));
+    }
+    // From a JSON (GHX's explicit import, then packed), and from a .ghx.zst.
+    CHECK(convertChartFile(str(z / "small.ghx"), str(z / "small.json")) == 0);
+    {
+        ChartConvertInfo info;
+        Chart back;
+        const bool ok = convertChart(str(z / "small.json"), str(z / "small-json.ghx.zst"), err, &info) &&
+                        loadChartFile(str(z / "small-json.ghx.zst"), "Normal", back, err);
+        if (!ok) std::printf("    small.json -> .ghx.zst: %s\n", err.c_str());
+        CHECK(ok && same(small, back, "small-json.ghx.zst"));
+        Chart again;
+        CHECK(convertChartFile(str(z / "big.ghx.zst"), str(z / "big-again.ghx.zst")) == 0 &&
+              loadChartFile(str(z / "big-again.ghx.zst"), "Normal", again, err) && same(big, again, "big-again.ghx.zst"));
+    }
+    // A stop: nothing written, nothing left (the library's writer and the listed one).
+    for (const Chart* c : {&small, &big}) {
+        GhxProgress gp;
+        gp.cancel = true;
+        setGhxProgress(&gp);
+        std::string saved;
+        const std::string out = str(z / (c == &small ? "stopped-small.ghx.zst" : "stopped-big.ghx.zst"));
+        const bool wrote = writeChartAsOwn(out, *c, saved, err);
+        setGhxProgress(nullptr);
+        CHECK(!wrote && err == kGhxStopped);
+        if (wrote || err != kGhxStopped) std::printf("    stopped: %s\n", wrote ? "written" : err.c_str());
+    }
+    // Nothing beside what was saved: no .part, no .ghx it was packed from.
+    for (const auto& e : fs::directory_iterator(z)) {
+        const std::string n = str(e.path().filename());
+        const bool expected = n == "piped.zst" || n == "small.json" || endsWithI(n, ".ghx") ||
+                              (zst::isPackedChart(n) && n.rfind("stopped", 0) != 0);
+        CHECK(expected);
+        if (!expected) std::printf("    left over: %s\n", n.c_str());
+    }
+    setGhxListedPast(0);
+}
 }  // namespace
 
 void runGhxTests() {
@@ -1077,6 +1278,7 @@ void runGhxTests() {
     testOwnChartAndCache(base);
     testListed(base);
     testPacked(base);
+    testPackedWrite(base);
     testPast64(base);
     fs::remove_all(base);
 }

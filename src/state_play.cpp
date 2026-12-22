@@ -4,6 +4,7 @@
 // The duel: game flow, input, judgement events, classic visuals and the HUD.
 // Psych-mode scene and scripting live in play_psych.cpp.
 #include "state_play.hpp"
+#include "vfs.hpp"
 #include "ghx_psych_policy.hpp"
 #include "ghx_lane_batch.hpp"
 
@@ -1687,7 +1688,15 @@ void PlayState::pause() {
     const PsychUi& ui = psychUi();
     if (const std::string song = ui.active() ? ui.pauseMusic(a.settings.pauseMusic) : std::string(); !song.empty()) {
         stopPauseMusic();
-        pauseMusic_ = LoadMusicStream(song.c_str());
+        if (vfs::inZip(song)) {  // a mod read inside its zips: played from memory
+            const size_t dot = song.find_last_of('.');
+            if (dot != std::string::npos && vfs::read(song, pauseMusicData_, uint64_t(256) << 20))
+                pauseMusic_ = LoadMusicStreamFromMemory(song.substr(dot).c_str(),
+                                                        reinterpret_cast<const unsigned char*>(pauseMusicData_.data()),
+                                                        int(pauseMusicData_.size()));
+        } else {
+            pauseMusic_ = LoadMusicStream(song.c_str());
+        }
         if (pauseMusic_.stream.buffer) {
             pauseMusic_.looping = true;
             pauseMusicVol_ = 0;
@@ -1709,6 +1718,7 @@ void PlayState::stopPauseMusic() {
         UnloadMusicStream(pauseMusic_);
     }
     pauseMusic_ = Music{};
+    pauseMusicData_.clear();
 }
 
 // The song's background video (Background.mpg beside its audio or chart):

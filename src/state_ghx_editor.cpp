@@ -3,6 +3,7 @@
 #include "ghx_editor.hpp"
 #include "ghx_editor_timeline.hpp"
 #include "gfx.hpp"
+#include "zst_file.hpp"
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -271,12 +272,14 @@ class GhxEditorState final:public State {
         }
         mode_=Mode::none;
     }
-    void save(fs::path dest={},bool json=false){
+    // packed: the copy as a .ghx.zst (2.9.1: SHIFT+F2), written and checked
+    // as a .ghx beside it, then packed with Zstandard and the .ghx removed.
+    void save(fs::path dest={},bool json=false,bool packed=false){
         stopPlayback();
         if(dest.empty()){
             auto base=source_.parent_path()/source_.stem();
             if(base.extension()==".ghx"||base.extension()==".GHX")base.replace_extension();  // x.ghx.zst (packed with Zstandard): x-edited.ghx
-            const std::string extension=json?".json":".ghx";
+            const std::string extension=json?".json":packed?".ghx.zst":".ghx";
             dest=base;dest+="-edited"+extension;
             for(unsigned n=2;fs::exists(fs::symlink_status(dest));++n){
                 if(n>10000)throw std::runtime_error("too many edited copies");
@@ -295,8 +298,23 @@ class GhxEditorState final:public State {
                 // GHX's automatic profile for the blocks written anew (smaller
                 // and faster than balanced); absolute when asked for.
                 options.profile=absolute?ghx::CompressionProfile::absolute:ghx::CompressionProfile::automatic;
-                auto r=dest.extension()==".json"?e->exportJson(dest,control.get()):e->save(dest,options,!absolute,train,false,control.get());
-                msg="Saved "+std::to_string(r.written)+" records: "+display(dest)+" (reused "+std::to_string(r.reusedBlocks)+" blocks)";
+                const bool pack=zst::isPackedChart(display(dest));
+                fs::path to=dest;
+                if(pack){
+                    to+=".unpacked";
+                    for(unsigned n=2;fs::exists(fs::symlink_status(to));++n){
+                        if(n>10000)throw std::runtime_error("no fresh name beside the copy");
+                        to=dest;to+=".unpacked"+std::to_string(n);
+                    }
+                }
+                auto r=dest.extension()==".json"?e->exportJson(dest,control.get()):e->save(to,options,!absolute,train,false,control.get());
+                if(pack){
+                    std::string why;
+                    const bool ok=zst::packFile(display(to),display(dest),why,[&](uint64_t,uint64_t){return !control->cancel.load();});
+                    std::error_code ec;fs::remove(to,ec);
+                    if(!ok)throw std::runtime_error("cannot pack "+display(dest)+": "+why);
+                }
+                msg="Saved "+std::to_string(r.written)+" records: "+display(dest)+(pack?" (packed with Zstandard, ":" (")+"reused "+std::to_string(r.reusedBlocks)+" blocks)";
             }catch(const std::exception& ex){msg=std::string("Save failed: ")+ex.what();}
             return Saved{std::move(e),std::move(msg)};
         });
@@ -330,7 +348,8 @@ public:
                     static_cast<unsigned long long>(editor_->count()),page_.records.size());
                 if(!a.autoRun.editorExport.empty()){
                     auto dest=nativePath(a.autoRun.editorExport);
-                    if(dest.extension()!=".ghx"&&dest.extension()!=".json")throw std::runtime_error("GHX editor export requires a .ghx or .json destination");
+                    if(dest.extension()!=".ghx"&&dest.extension()!=".json"&&!zst::isPackedChart(display(dest)))
+                        throw std::runtime_error("GHX editor export requires a .ghx, .ghx.zst or .json destination");
                     save(dest);return;
                 }
                 if(a.autoRun.editorSave){save();return;} // a fresh edited copy
@@ -391,7 +410,7 @@ public:
                 const bool ctrl=in.isDown(KEY_LEFT_CONTROL)||in.isDown(KEY_RIGHT_CONTROL);
                 if(ctrl&&in.pressed(KEY_Z)){if(editor_->undo()){refreshEdits();status_="Edit undone";}}
                 else if(ctrl&&in.pressed(KEY_Y)){if(editor_->redo()){refreshEdits();status_="Edit redone";}}
-                else if(in.pressed(KEY_F2))save();
+                else if(in.pressed(KEY_F2))save({},false,in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT));
                 else if(in.pressed(KEY_F12))save({},true);
                 else if(in.pressed(KEY_F4)){
                     if(events_.empty())throw std::runtime_error("select an event group");
@@ -454,7 +473,7 @@ public:
             else if(ctrl&&in.pressed(KEY_A)){multi_.clear();for(size_t i=0;i<page_.records.size();++i)multi_.insert(i);if(!multi_.empty())selected_=*multi_.begin();}
             else if(ctrl&&in.pressed(KEY_Z)){bool ok=editor_->undo();if(ok)refreshEdits();status_=ok?"Edit undone":"Nothing to undo";}
             else if(ctrl&&in.pressed(KEY_Y)){bool ok=editor_->redo();if(ok)refreshEdits();status_=ok?"Edit redone":"Nothing to redo";}
-            else if(in.pressed(KEY_F2))save();
+            else if(in.pressed(KEY_F2))save({},false,in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT));
                 else if(in.pressed(KEY_F12))save({},true);
             else if((in.pressed(KEY_F3)||in.pressed(KEY_PAGE_DOWN))&&!page_.done)next();
             else if(in.pressed(KEY_PAGE_UP))previous();
@@ -618,7 +637,7 @@ public:
         else if(piano_)text("P/Tab: exit piano | [ ] lanes | right drag: rectangle | G events | B metadata",32,690,15,LIGHTGRAY);
         else text("G: events | B: song metadata | P: piano roll",32,690,15,LIGHTGRAY);
         text("Ctrl+Z Undo   Ctrl+Y Redo   PgUp/PgDn Pages   F11 View   Tab Timeline   M Shift   Ctrl+A Select page",32,611,16,LIGHTGRAY);
-        text("Arrows: window / select    F2 Save GHX    F12 JSON    F3 Next    F4 Replace    F5 Delete    F6 Revert",32,633,18);
+        text("Arrows: window / select    F2 Save GHX (SHIFT .ghx.zst)    F12 JSON    F3 Next    F4 Replace    F5 Delete    F6 Revert",32,633,18);
         text(std::string("F7 Append    F8 Clear    F9 Go to time    F10 Profile: ")+(train_?"trained":absolute_?"absolute":"balanced")+"    Esc Exit",32,662,18);
         if(mode_!=Mode::none){
             DrawRectangle(80,220,1120,220,gfx::rgb(0x293449));DrawRectangleLines(80,220,1120,220,SKYBLUE);

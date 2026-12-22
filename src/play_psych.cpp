@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "basegame.hpp"
+#include "vfs.hpp"
 #include "builtin_events.hpp"
 #include "char_files.hpp"
 #include "chart_tools.hpp"
@@ -51,11 +52,8 @@ bool isScriptFile(const std::string& name) {
 // Lua and HScript files directly in dir.
 std::vector<std::string> luaFilesIn(const std::string& dir) {
     std::vector<std::string> out;
-    std::error_code ec;
-    for (fs::directory_iterator it(toPath(dir), ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        if (it->is_regular_file(e2) && isScriptFile(pathStr(it->path().filename()))) out.push_back(pathStr(it->path()));
-    }
+    for (const vfs::Entry& e : vfs::list(dir))  // a mod's zips too
+        if (!e.dir && isScriptFile(e.name)) out.push_back(pathStr(toPath(dir) / toPath(e.name)));
     std::sort(out.begin(), out.end());
     return out;
 }

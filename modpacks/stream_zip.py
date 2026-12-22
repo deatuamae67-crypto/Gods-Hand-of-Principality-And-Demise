@@ -33,7 +33,7 @@ It needs Python's zstandard module (pip install zstandard).
 .ogg, .zst and the like stored, the rest deflated, as build_packs.py does."""
 import hashlib, json, os, queue, struct, sys, threading, time, zipfile, zlib
 
-STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.zip', '.7z', '.zst', '.flp', '.wav', '.ttf', '.otf'}
+STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.mpg', '.mpeg', '.zip', '.7z', '.zst', '.flp', '.wav', '.ttf', '.otf'}
 ZST_FRAME = 64 << 20  # bytes of the chart a frame
 ZST_LEVEL, ZST_WINDOW = 3, 23  # zstd's default level; 8 MiB back, what the game's unpacking keeps
 

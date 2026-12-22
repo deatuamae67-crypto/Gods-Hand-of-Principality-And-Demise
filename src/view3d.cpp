@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "view3d.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -214,7 +215,7 @@ bool Views3D::loadModel(const std::string& tag, const std::string& view, const s
         err = "not a 3D model (.glb, .gltf, .obj, .iqm, .m3d, .vox)";
         return false;
     }
-    if (!FileExists(path.c_str())) {
+    if (!vfs::isFile(path)) {  // a mod's zips too: raylib reads it through the game's file callbacks
         err = "not found";
         return false;
     }

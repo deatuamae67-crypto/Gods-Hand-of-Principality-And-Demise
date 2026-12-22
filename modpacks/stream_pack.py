@@ -5,6 +5,8 @@ build_packs.py, which keeps such a pack's zips as they are: packs.txt
 preserve). The pack's make.txt lists them, one step a line:
 
   zip <name>.zip            a zip of the pack, built when the release lacks it
+                            (or, on main, has one made from another recipe:
+                            an entry of the recipe's not in it)
   stream "<chart>" <to>     a chart of modpacks/ that the game converts into a
                             pipe, zipped by stream_zip.py as it comes: the
                             chart is never whole on the disk (the zip's first
@@ -17,11 +19,17 @@ preserve). The pack's make.txt lists them, one step a line:
 <to> is the path in the pack. A zip is checked against the pack's README.txt
 (its chart's size in bytes - a .zst's, what it unpacks to, on the line of
 the .ghx - and its own in MB, where the README gives them) before it is
-uploaded, and the pack's line of mod-packs.txt then lists it
-after the zips it had. Needs git-lfs, an authenticated gh, Python's zstandard
+uploaded, and the pack's line of mod-packs.txt then lists the pack's zips
+in make.txt's order. A zip made again takes the place of the release's: it
+is uploaded under another name, the old one deleted, the new one renamed,
+so the release always has one whole (the game finds the change by its
+SHA-256, and installs it). Only on main (GITHUB_REF, or --replace): a
+branch builds only what the release lacks, so the zips players have stay
+the ones their version of the game plays until the version that plays the
+new ones is published from main. Needs git-lfs, an authenticated gh, Python's zstandard
 for a .zst and, unless run as root, sudo (for the tmpfs the game writes
 into)."""
-import os, re, shlex, subprocess, sys, zipfile, zlib
+import io, json, os, re, shlex, subprocess, sys, urllib.request, zipfile, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_packs as bp  # noqa: E402
@@ -155,18 +163,92 @@ def build(folder, name, steps, work):
     return out
 
 
+class RemoteFile(io.RawIOBase):
+    """A release file read through HTTP ranges: enough for zipfile to list it
+    (its end and central directory), without downloading it."""
+
+    def __init__(self, url, size):
+        super().__init__()
+        self.url, self.size, self.pos = url, size, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = off if whence == 0 else self.pos + off if whence == 1 else self.size + off
+        return self.pos
+
+    def readinto(self, b):
+        n = min(len(b), max(0, self.size - self.pos))
+        if not n:
+            return 0
+        req = urllib.request.Request(self.url, headers={'Range': 'bytes=%d-%d' % (self.pos, self.pos + n - 1)})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            if r.status != 206:
+                raise OSError('%s: no ranges (HTTP %d)' % (self.url, r.status))
+            data = r.read(n)
+        b[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+
+def release_assets():
+    """name -> (id, size, download URL) of the release's files."""
+    repo = os.environ.get('GH_REPO') or 'deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise'
+    rel = json.loads(bp.run('gh', 'api', 'repos/%s/releases/tags/%s' % (repo, bp.TAG), capture=True))
+    return repo, {a['name']: (a['id'], a['size'], a['browser_download_url']) for a in rel.get('assets', [])}
+
+
+def made_otherwise(folder, steps, asset):
+    """True when the release's zip lacks an entry of the recipe's (its chart under
+    another name, a file or folder it does not have): it was made from another one."""
+    _, size, url = asset
+    with zipfile.ZipFile(io.BufferedReader(RemoteFile(url, size), 1 << 20)) as zf:
+        names = set(zf.namelist())
+    for kind, src, to in steps:
+        entry = folder + '/' + to
+        if kind == 'copy' and os.path.isdir(os.path.join(bp.HERE, src)):
+            if not any(n.startswith(entry + '/') for n in names):
+                return True
+        elif entry not in names:
+            return True
+    return False
+
+
+def replace_asset(repo, assets, name, out):
+    """out takes the place of the release's <name>: uploaded as <name>.new, the old
+    one deleted, the new one renamed (the release is never without one whole)."""
+    tmp = out + '.new'
+    os.replace(out, tmp)
+    stale = assets.get(name + '.new')
+    if stale:  # left by a run that stopped halfway
+        bp.run('gh', 'api', '-X', 'DELETE', 'repos/%s/releases/assets/%d' % (repo, stale[0]))
+    bp.run('gh', 'release', 'upload', bp.TAG, tmp)
+    _, now = release_assets()
+    new_id = now[name + '.new'][0]
+    if name in now:
+        bp.run('gh', 'api', '-X', 'DELETE', 'repos/%s/releases/assets/%d' % (repo, now[name][0]))
+    bp.run('gh', 'api', '-X', 'PATCH', 'repos/%s/releases/assets/%d' % (repo, new_id), '-f', 'name=' + name)
+    os.remove(tmp)
+
+
 def list_in_manifest(folder, names, work):
-    """The pack's line of mod-packs.txt with these zips after the ones it had."""
+    """The pack's line of mod-packs.txt: these zips, in make.txt's order."""
     bp.run('gh', 'release', 'download', bp.TAG, '-p', 'mod-packs.txt', '-D', work, '--clobber')
     path = os.path.join(work, 'mod-packs.txt')
     lines = open(path, encoding='utf-8').read().splitlines(keepends=True)
     for i, line in enumerate(lines):
         if line.split('\t', 1)[0] == folder:
             had = line.rstrip('\n').split('\t', 1)[1].split()
-            now = had + [n for n in names if n not in had]
-            if now == had:
+            if names == had:
                 return
-            lines[i] = folder + '\t' + ' '.join(now) + '\n'
+            lines[i] = folder + '\t' + ' '.join(names) + '\n'
             break
     else:
         lines.append(folder + '\t' + ' '.join(names) + '\n')
@@ -179,24 +261,33 @@ def main():
     preserved = bp.read_list()[-1]
     work = os.path.abspath(os.path.join('modpack-work', 'stream'))
     os.makedirs(work, exist_ok=True)
-    have = None
+    replace = os.environ.get('GITHUB_REF') == 'refs/heads/main' or '--replace' in sys.argv[1:]
+    repo = assets = None
     for folder in sorted(preserved):
         zips = read_zips(folder)
         if not zips:
             continue
-        if have is None:
-            have = set(bp.run('gh', 'release', 'view', bp.TAG, '--json', 'assets', '-q', '.assets[].name', capture=True).split())
+        if assets is None:
+            repo, assets = release_assets()
         for name, steps in zips:
-            if name not in have:
+            if name not in assets:
                 print('building', name, flush=True)
                 out = build(folder, name, steps, work)
                 bp.run('gh', 'release', 'upload', bp.TAG, out)
-                have.add(name)
                 os.remove(out)
-        names = [n for n, _ in zips if n in have]
+                repo, assets = release_assets()
+            elif made_otherwise(folder, steps, assets[name]):
+                if not replace:
+                    print(name, 'is on the release from another recipe: made again on main', flush=True)
+                    continue
+                print('building again', name, flush=True)
+                out = build(folder, name, steps, work)
+                replace_asset(repo, assets, name, out)
+                repo, assets = release_assets()
+        names = [n for n, _ in zips if n in assets]
         if names:
             list_in_manifest(folder, names, work)
-    print('streamed packs:', 'checked' if have is not None else 'none', flush=True)
+    print('streamed packs:', 'checked' if assets is not None else 'none', flush=True)
 
 
 if __name__ == '__main__':

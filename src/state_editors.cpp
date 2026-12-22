@@ -575,6 +575,7 @@ private:
     };
     static constexpr Target kTargets[] = {
         {".ghx", "The game's own chart: each note a record, any number of them."},
+        {".ghx.zst", "The game's own chart packed with Zstandard: played as it is, never unpacked (from its .ghx or JSON)."},
         {".json", "Psych's JSON: every engine reads it."},
         {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
         {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
@@ -584,7 +585,8 @@ private:
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).
-    static constexpr const char* kSources[] = {".ghx", ".json", ".ghc", ".ghn", ".ghb", ".thr", ".bin", ".raid"};
+    // (A .ghx packed with Zstandard, x.ghx.zst, as well: 2.9.1.)
+    static constexpr const char* kSources[] = {".ghx", ".ghx.zst", ".json", ".ghc", ".ghn", ".ghb", ".thr", ".bin", ".raid"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -651,8 +653,11 @@ private:
                 // The newest of its other formats: what was saved last.
                 std::error_code ec;
                 fs::file_time_type newest{};
+                // (A .ghx.zst is made from its .ghx, packed as it is, or from the JSON.)
+                const bool packed = to == ".ghx.zst";
                 for (const char* s : kSources) {
                     if (s == to || (to==".ghx" && std::string_view(s)!=".json")) continue;
+                    if (packed && std::string_view(s) != ".ghx" && std::string_view(s) != ".json") continue;
                     const fs::path f = toPath(base + s);
                     if (!fs::is_regular_file(f, ec)) continue;
                     const fs::file_time_type at = fs::last_write_time(f, ec);
@@ -661,9 +666,10 @@ private:
                         newest = at;
                     }
                 }
-                if(to==".ghx" && fs::exists(toPath(r.to),ec)){
+                if((to==".ghx"||packed) && fs::exists(toPath(r.to),ec)){
                     r.from.clear();r.note="GHX destination exists; no overwrite";
                 }else if(r.from.empty() && to==".ghx")r.note="Explicit JSON source required";
+                else if(r.from.empty() && packed)r.note="A .ghx or JSON source required";
                 else if (r.from.empty()) r.note = std::string(i18n::tr("only the ")) + to;
                 else r.fromBytes = fileSize(r.from);
                 rows_.push_back(std::move(r));

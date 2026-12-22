@@ -691,7 +691,9 @@ Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not h
 A JSON writes each of its 	Um JSON escreve cada uma das suas 
  notes out as text: Save as .ghx (Song tab), which lists any number of them	 notas como texto: grava como .ghx (separador Song), que lista quantas forem
 The game's own chart: each note a record, any number of them.	O chart do próprio jogo: cada nota um registo, quantas forem.
+The game's own chart packed with Zstandard: played as it is, never unpacked (from its .ghx or JSON).	O chart do próprio jogo comprimido com Zstandard: tocado assim mesmo, nunca descomprimido (a partir do seu .ghx ou JSON).
 The game's own chart: no JSON made, every note listed, any number of them.	O chart do próprio jogo: sem JSON pelo meio, todas as notas listadas, quantas forem.
+The game's own chart packed with Zstandard as it is written: played as it is, never unpacked.	O chart do próprio jogo comprimido com Zstandard enquanto é escrito: tocado assim mesmo, nunca descomprimido.
 The game's binary chart of before: every note listed, up to 4,294,967,295.	O chart binário do jogo de antes: todas as notas listadas, até 4 294 967 295.
 The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295.	O chart bigit do jogo de antes, o mais pequeno: todas as notas listadas, até 4 294 967 295.
 The game's count chart of before: every note listed, up to 4,294,967,295.	O chart de contagens do jogo de antes: todas as notas listadas, até 4 294 967 295.

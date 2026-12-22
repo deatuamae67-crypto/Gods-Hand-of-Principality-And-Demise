@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "psych_ui.hpp"
+#include "vfs.hpp"
 #include "i18n.hpp"
 
 #include "rlgl.h"
@@ -861,7 +862,7 @@ bool PsychUi::usePixelNotes(bool on, const std::string& cacheDir) {
         const std::string notes =
             f.findFirst({"images/pixelUI/noteSkins/NOTE_assets.png", "images/pixelUI/NOTE_assets.png"}, ownRoots_);
         const std::string ends = notes.empty() ? std::string() : notes.substr(0, notes.size() - 4) + "ENDS.png";
-        if (!ends.empty() && FileExists(ends.c_str())) png = makePixelAtlas(notes, ends, cacheDir);
+        if (!ends.empty() && vfs::isFile(ends)) png = makePixelAtlas(notes, ends, cacheDir);
         if (png.empty()) return false;
     }
     pixel_ = on;

@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "thr_chart.hpp"
+#include "vfs.hpp"
 #include "ghx_physical.hpp"
 #include <limits>
 
@@ -97,7 +98,7 @@ void unfilter(const uint8_t* src, uint8_t* dst, size_t records, size_t rec) {
 class Zip {
 public:
     explicit Zip(const std::string& path, bool strict = false) : strict_(strict) {
-        ok_ = mz_zip_reader_init_file(&z_, path.c_str(), 0);
+        ok_ = mz_zip_reader_init_file(&z_, vfs::openable(path).c_str(), 0);  // a mod's .thr in its zip: its copy
     }
     ~Zip() {
         if (ok_) mz_zip_reader_end(&z_);
@@ -310,12 +311,8 @@ bool isThrChart(const std::string& path) {
     std::string file;
     int part = 0;
     if (!thrChartPath(path, file, part)) return false;
-    FILE* f = std::fopen(file.c_str(), "rb");
-    if (!f) return false;
-    unsigned char m[4] = {};
-    const bool zip = std::fread(m, 1, 4, f) == 4 && m[0] == 'P' && m[1] == 'K' && m[2] == 3 && m[3] == 4;
-    std::fclose(f);
-    return zip;
+    std::string m;  // a mod's file read inside its zip too
+    return vfs::readHead(file, m, 4) && m.size() == 4 && m[0] == 'P' && m[1] == 'K' && m[2] == 3 && m[3] == 4;
 }
 
 std::vector<std::string> thrPartNames(const std::string& path) {

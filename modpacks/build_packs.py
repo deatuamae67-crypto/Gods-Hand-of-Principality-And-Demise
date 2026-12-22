@@ -30,7 +30,7 @@ the steps take changes."""
 import os, re, shlex, shutil, subprocess, sys, zipfile, zlib
 
 LIMIT = int(os.environ.get('GH_PACK_LIMIT', 1_900_000_000))  # GitHub allows 2 GiB per release file
-STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.zip', '.7z', '.flp', '.wav', '.ttf', '.otf'}
+STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.mpg', '.mpeg', '.zip', '.7z', '.flp', '.wav', '.ttf', '.otf'}
 TAG = 'mods'
 STATE = 'mod-packs-state.txt'  # folder -> what it was built from (the source folder's git tree, or the Drive files)
 HERE = os.path.dirname(os.path.abspath(__file__))

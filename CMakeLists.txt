@@ -227,6 +227,7 @@ add_library(gh_core STATIC
   src/weeks.cpp
   src/mod_sync.cpp
   src/zst_file.cpp
+  src/vfs.cpp
   src/mods_list.cpp
   src/char_files.cpp
   src/sha256.cpp
@@ -409,7 +410,7 @@ endif()
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
                  tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp
-                 tests/media_tests.cpp)
+                 tests/media_tests.cpp tests/vfs_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
   if(MSVC)
     target_compile_options(gh_tests PRIVATE /utf-8)

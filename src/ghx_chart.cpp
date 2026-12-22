@@ -15,6 +15,7 @@
 #include "count_charts.hpp"
 #include "common.hpp"
 #include "zst_file.hpp"
+#include "vfs.hpp"
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 #include "ghx/reader.hpp"
 #include "ghx_gameplay_note.hpp"
@@ -45,15 +46,16 @@ bool hasGhxExtension(const std::string& path) {
     // <chart>.ghx.zst: packed with Zstandard, read where it is (zst_file.hpp).
     return endsWithI(path,".ghx") || zst::isPackedChart(path);
 }
-bool isWritableGhxName(const std::string& path) {return endsWithI(path,".ghx");}
+bool isWritableGhxName(const std::string& path) {return endsWithI(path,".ghx")||zst::isPackedChart(path);}
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 namespace {
 // Every GHX reader the game opens takes a chart packed with Zstandard from
 // its frames, nothing unpacked to the disk (GHX's reader asks this first).
+// A mod's chart read inside its zip (vfs.hpp) is taken from there too.
 std::unique_ptr<std::streambuf> packedSource(const std::filesystem::path& p) {
     const auto u=p.u8string();
     const std::string s(u.begin(),u.end());
-    if(!endsWithI(s,".zst"))return nullptr;
+    if(!endsWithI(s,".zst"))return vfs::openStreambuf(s);
     return zst::openStreambuf(s);
 }
 const bool packedSourceSet=(ghx::set_source_opener(&packedSource),true);
@@ -356,6 +358,8 @@ std::string ghxProgressText(const GhxProgress& p){
     if(phase==GhxExportPhase::publishing)return "Publishing";
     if(phase==GhxExportPhase::complete)return "Saved";
     const auto total=p.total.load(),done=p.written.load();
+    if(phase==GhxExportPhase::packing)
+        return total?"Packing "+std::to_string(int(std::min<double>(100.0,double(done)*100.0/double(total))))+"%":std::string("Packing");
     const char* stage=phase==GhxExportPhase::writing?"Writing":phase==GhxExportPhase::verifying?"Verifying":"Preparing";
     return std::string(stage)+" "+std::to_string(done)+(total?" / "+std::to_string(total):"")+" notes";
 }
@@ -371,6 +375,18 @@ Count streamedTotal(const StreamedNotes& sn){
 }
 std::string ghcBeside(const std::string& path){auto p=ghxPath(path);p.replace_extension(".ghc");auto q=p.u8string();return std::string(q.begin(),q.end());}
 std::string ghxBytesText(uint64_t bytes){return ghxSizeText(double(bytes));}
+bool packGhxFile(const std::string& in,const std::string& out,std::string& err){
+    GhxProgress* p=activeProgress;
+    if(p){p->phase=GhxExportPhase::packing;p->written=0;p->total=0;}
+    std::string why;
+    const bool ok=zst::packFile(in,out,why,[p](uint64_t done,uint64_t total){
+        if(!p)return true;
+        p->total=total;p->written=done;return !p->cancel.load();
+    });
+    if(!ok)err=why=="stopped"?std::string(kGhxStopped):why;
+    else if(p)p->phase=GhxExportPhase::complete;
+    return ok;
+}
 OwnChartPlan planOwnChart(const std::string& path,const StreamedNotes& sn){
     OwnChartPlan plan;plan.total=streamedTotal(sn);plan.pastBillion=plan.total>Count(ghxListedPast());
     if(!plan.pastBillion)return plan;
@@ -385,9 +401,32 @@ namespace {
 // The verified exports publish to a fresh name only, never over a file. The
 // game saves over its own chart (the chart editor, the converter): written
 // and checked under a fresh name beside it, then moved in place.
-void publishOver(const std::string& path,const std::function<void(const fs::path&)>& exportTo){
+void publishOver(const std::string& path,const std::function<void(const fs::path&)>& exportTo,GhxWriteStats* stats=nullptr){
     const fs::path dest=ghxPath(path);
     std::error_code ec;
+    if(zst::isPackedChart(path)){
+        // x.ghx.zst (2.9.1): the .ghx written and checked beside it, then
+        // packed into place (zst::Packer) and the .ghx removed.
+        fs::path fresh;
+        for(int k=0;;++k){
+            require(k<1000,"no fresh name beside the chart");
+            fresh=dest;fresh+=".unpacked"+std::to_string(k);
+            if(!fs::exists(fs::symlink_status(fresh,ec)))break;
+        }
+        try{exportTo(fresh);}catch(...){fs::remove(fresh,ec);throw;}
+        const auto u=fresh.u8string();
+        std::string perr;
+        GhxProgress* p=activeProgress;
+        if(p){p->phase=GhxExportPhase::packing;p->written=0;p->total=0;}
+        const bool ok=zst::packFile(std::string(u.begin(),u.end()),path,perr,[p](uint64_t done,uint64_t total){
+            if(!p)return true;
+            p->total=total;p->written=done;return !p->cancel.load();
+        });
+        fs::remove(fresh,ec);
+        if(!ok)throw std::runtime_error(perr=="stopped"?std::string(kGhxStopped):"cannot pack "+path+": "+perr);
+        if(stats){std::error_code sz;stats->bytes=uint64_t(fs::file_size(dest,sz));}  // what it takes on the disk, packed
+        return;
+    }
     if(!fs::exists(fs::symlink_status(dest,ec))){exportTo(dest);return;}
     fs::path fresh;
     for(int k=0;;++k){
@@ -413,7 +452,7 @@ bool writePhysicalGhx(const std::string& source,const std::string& path,Physical
                 std::string why;
                 if(!stage(source,sink,why))throw std::runtime_error(why);
             },activeProgress,stats);
-        });
+        },stats);
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 }
@@ -421,7 +460,7 @@ bool writePhysicalGhx(const std::string& source,const std::string& path,Physical
 bool writeExplicitJsonGhx(const std::string& source,const std::string& path,std::string& err,GhxWriteStats* stats){
 #ifdef GH_ENABLE_GHX
     try{
-        publishOver(path,[&](const fs::path& to){exportExplicitGhx(ghxPath(source),to,{},activeProgress,stats);});
+        publishOver(path,[&](const fs::path& to){exportExplicitGhx(ghxPath(source),to,{},activeProgress,stats);},stats);
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 #else
@@ -467,7 +506,7 @@ bool writeGhx(const std::string& path,const std::string& skeleton,const Streamed
                 exportGeneratedGhx(to,sn.notes.size(),[&](const fs::path& source){
                     stageUnitJson(skeleton,sn,source);
                 },activeProgress,stats);
-            });
+            },stats);
             if(stats){stats->total=Count(uint64_t(sn.notes.size()));stats->notes=sn.notes.size();}
             return true;
         }catch(const std::exception& e){err=e.what();return false;}

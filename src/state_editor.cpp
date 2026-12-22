@@ -87,7 +87,9 @@ const std::string kNoType;
 // its own in every one of them: no file holds notes counting for more.
 enum SaveFormat {
     kSaveJson = 0, kSaveGhx = 1, kSaveBoth = 2, kSaveJsonCompressed = 3, kSaveGhc = 4,
-    kSaveGhb = 5, kSaveGhn = 6, kSaveThr = 7, kSaveBin = 8, kSaveGhac = 9
+    kSaveGhb = 5, kSaveGhn = 6, kSaveThr = 7, kSaveBin = 8,
+    kSaveGhxZst = 9,  // the .ghx packed with Zstandard as it is written (2.9.1), played as it is
+    kSaveGhac = 10
 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
 // memory: more than this many notes are saved as .ghx, which lists any number.
@@ -715,6 +717,8 @@ private:
                 std::error_code ec;
                 const std::string g = zst::unpackedName(entry_->chartPaths[i]);  // x.ghx.zst: x.ghx
                 saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kGhxExt)) + ".json"), ec) ? kSaveBoth : kSaveGhx;
+                // A .ghx.zst is saved packed again (2.9.1: the game writes them), any JSON beside it left as it is.
+                if (zst::isPackedChart(entry_->chartPaths[i])) saveFormat_ = kSaveGhxZst;
             }
         // Any other format the game reads stays the one it came in (2.9.0:
         // every note listed in it): the game's old .ghc and .ghn,
@@ -2204,7 +2208,18 @@ private:
             ghxProgress_=std::make_shared<GhxProgress>();
             ghxProgress_->total=notes_.size();
             ghxExport_=std::async(std::launch::async,[dest,expected=notes_.size(),json=buildJson(true),p=ghxProgress_]{
-                const auto count=exportGeneratedGhx(dest,expected,[&](const fs::path& temporary){
+                // x.ghx.zst (2.9.1): the .ghx exported and checked beside it, then packed with Zstandard.
+                const bool pack=zst::isPackedChart(pathStr(dest));
+                fs::path to=dest;
+                if(pack){
+                    to+=".unpacked";
+                    for(int k=2;fs::exists(fs::symlink_status(to));++k){
+                        if(k>1000)throw std::runtime_error("no fresh name beside the GHX destination");
+                        to=dest;to+=".unpacked"+std::to_string(k);
+                    }
+                }
+                struct Drop{fs::path f;bool on;~Drop(){if(on){std::error_code ec;fs::remove(f,ec);}}} drop{to,pack};
+                const auto count=exportGeneratedGhx(to,expected,[&](const fs::path& temporary){
                     std::ofstream out(temporary,std::ios::binary);
                     for(size_t off=0;off<json.size();){
                         if(p->cancel.load())throw std::runtime_error(kGhxStopped);
@@ -2216,7 +2231,12 @@ private:
                     out.close();
                     if(!out)throw std::runtime_error("cannot close editor JSON");
                 },p.get());
-                return "Exported "+std::to_string(count)+" individual records: "+pathStr(dest.filename());
+                if(pack){
+                    std::string why;
+                    if(!zst::packFile(pathStr(to),pathStr(dest),why,[&](uint64_t,uint64_t){return !p->cancel.load();}))
+                        throw std::runtime_error(why=="stopped"?std::string(kGhxStopped):"cannot pack "+pathStr(dest.filename())+": "+why);
+                }
+                return "Exported "+std::to_string(count)+" individual records: "+pathStr(dest.filename())+(pack?" (packed with Zstandard)":"");
             });
         }catch(const std::exception& ex){flash(std::string("GHX export: ")+ex.what());}
     }
@@ -2274,9 +2294,10 @@ private:
             if (!ghxName) continue;
             const bool source = !src.empty() && fs::equivalent(n.file, sp, ec);
             if (job.wantGhx) {
-                // The chart read, packed with Zstandard: the .ghx saved beside
-                // it (the newer, the one played) - the .zst is left as it is.
-                if (packed && source) continue;
+                // The chart read, packed with Zstandard and saved as a .ghx -
+                // or a .ghx saved packed (2.9.1): the other saved beside it
+                // (the newer, the one played), the one read left as it is.
+                if (source && packed != zst::isPackedChart(job.ghxPath)) continue;
                 // Saved over: only this chart's own (the one read, or saved by
                 // this editor), never another of its name (main: "already exists").
                 const bool own = fs::equivalent(n.file, toPath(job.ghxPath), ec) &&
@@ -2312,13 +2333,13 @@ private:
         job.playtest = playtest;
         job.path = path;
         job.stemPath = path.substr(0, path.size() - pathStr(p.extension()).size());
-        job.ghxPath = onDisk(job.stemPath + kGhxExt);
-        const fs::path gp = toPath(job.ghxPath);
         // AutoChart's charts stay AutoChart's: .ghx or .ghac (issue #36).
         if (autoCharted_ && saveFormat_ != kSaveGhac) saveFormat_ = kSaveGhx;
+        job.ghxPath = onDisk(job.stemPath + (saveFormat_ == kSaveGhxZst ? ".ghx.zst" : kGhxExt));
+        const fs::path gp = toPath(job.ghxPath);
         job.oldExt = oldExtOf(saveFormat_);
         if (!job.oldExt.empty()) job.oldPath = onDisk(job.stemPath + job.oldExt);
-        job.wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth;
+        job.wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth || saveFormat_ == kSaveGhxZst;
         job.wantJson = saveFormat_ == kSaveJson || saveFormat_ == kSaveBoth || saveFormat_ == kSaveJsonCompressed;
         job.hadJson = fs::exists(p, ec);
         job.hadGhx = fs::exists(gp, ec);
@@ -2446,7 +2467,7 @@ private:
     bool finishWrite(SaveJob& job) {
         const bool old = !job.oldExt.empty();
         const bool wroteOld = job.ok && old, wroteGhx = job.ok && !old;
-        const std::string what = old ? job.oldExt : std::string(kGhxExt);
+        const std::string what = old ? job.oldExt : zst::isPackedChart(job.ghxPath) ? std::string(".ghx.zst") : std::string(kGhxExt);
         if (!job.ok) {
             if (job.err == kGhxStopped) {
                 job.note = "; saving the " + what + " stopped: it was not written";
@@ -3343,7 +3364,9 @@ private:
                 } else {
                     // Every format the game reads and wrote before (2.9.0),
                     // each listing every note: no note counting for more.
-                    ui_.choice(row(), "Save as", {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin"},
+                    // (And the .ghx packed with Zstandard, 2.9.1.)
+                    ui_.choice(row(), "Save as",
+                               {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin", ".ghx.zst"},
                                saveFormat_);
                 }
                 y += 6;

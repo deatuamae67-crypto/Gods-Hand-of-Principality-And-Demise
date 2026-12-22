@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "gfx.hpp"
+#include "vfs.hpp"
 #include "platform.hpp"
 #include "keys.hpp"
 
@@ -106,7 +107,7 @@ Texture2D makeGlyph(int shape, Color base, bool receptor, int size) {
 
 Font loadFont(const std::string& path, int size, bool& owned) {
     owned = false;
-    if (!FileExists(path.c_str())) return GetFontDefault();
+    if (!vfs::isFile(path)) return GetFontDefault();  // a mod's zips too
     std::vector<int> cps;
     for (int c = 32; c < 256; ++c) cps.push_back(c);
     cps.push_back(0x2014);  // em dash

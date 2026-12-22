@@ -2,9 +2,11 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "video.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -38,6 +40,39 @@ FILE* openRead(const std::string& path) {
 #endif
 }
 
+// A video stored in a mod's zip (2.9.1), read where it lies: its bytes there
+// as pl_mpeg's "file" (loads, seeks and tells inside the entry).
+struct ZipSlice {
+    FILE* f = nullptr;
+    uint64_t base = 0, size = 0, pos = 0;
+    ~ZipSlice() {
+        if (f) std::fclose(f);
+    }
+};
+bool seekTo(FILE* f, uint64_t at) {
+#if defined(_WIN32)
+    return _fseeki64(f, int64_t(at), SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(at), SEEK_SET) == 0;
+#endif
+}
+void sliceLoad(plm_buffer_t* self, void* user) {
+    ZipSlice* z = static_cast<ZipSlice*>(user);
+    if (self->discard_read_bytes) plm_buffer_discard_read_bytes(self);
+    const size_t room = self->capacity - self->length;
+    const size_t want = size_t(std::min<uint64_t>(room, z->size - std::min(z->pos, z->size)));
+    size_t got = 0;
+    if (want && seekTo(z->f, z->base + z->pos)) got = std::fread(self->bytes + self->length, 1, want, z->f);
+    z->pos += got;
+    self->length += got;
+    if (got == 0) self->has_ended = TRUE;
+}
+void sliceSeek(plm_buffer_t*, size_t offset, void* user) {
+    ZipSlice* z = static_cast<ZipSlice*>(user);
+    z->pos = std::min<uint64_t>(offset, z->size);
+}
+size_t sliceTell(plm_buffer_t*, void* user) { return size_t(static_cast<ZipSlice*>(user)->pos); }
+
 void videoCb(plm_t*, plm_frame_t* frame, void* user) { static_cast<VideoPlayer*>(user)->onVideo(frame); }
 void audioCb(plm_t*, plm_samples_t* s, void* user) { static_cast<VideoPlayer*>(user)->onAudio(s->interleaved, s->count); }
 
@@ -48,10 +83,40 @@ VideoPlayer::~VideoPlayer() { close(); }
 
 bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
     close();
-    FILE* f = openRead(path);
-    if (!f) return false;
-    plm_ = plm_create_with_file(f, 1);
-    if (!plm_) return false;
+    vfs::Slice sl;
+    if (vfs::inZip(path) && vfs::slice(path, sl) && sl.size <= uint64_t(SIZE_MAX)) {
+        // Stored in a mod's zip: read where it lies.
+        auto z = std::make_shared<ZipSlice>();
+        z->f = openRead(sl.file);
+        z->base = sl.offset;
+        z->size = sl.size;
+        if (!z->f) return false;
+        plm_buffer_t* buf = plm_buffer_create_with_callbacks(sliceLoad, sliceSeek, sliceTell, size_t(sl.size), z.get());
+        plm_ = buf ? plm_create_with_buffer(buf, 1) : nullptr;
+        if (!plm_) return false;
+        source_ = z;
+    } else if (vfs::inZip(path)) {
+        // Deflated: in memory when it is small, else from its copy in the cache.
+        uint64_t size = 0;
+        std::string data;
+        if (vfs::fileSize(path, size) && size <= (uint64_t(96) << 20) && vfs::read(path, data)) {
+            uint8_t* bytes = static_cast<uint8_t*>(PLM_MALLOC(data.size()));
+            if (!bytes) return false;
+            std::memcpy(bytes, data.data(), data.size());
+            plm_ = plm_create_with_memory(bytes, data.size(), 1);
+        } else {
+            const std::string local = vfs::localPath(path);
+            FILE* f = local.empty() ? nullptr : openRead(local);
+            if (!f) return false;
+            plm_ = plm_create_with_file(f, 1);
+        }
+        if (!plm_) return false;
+    } else {
+        FILE* f = openRead(path);
+        if (!f) return false;
+        plm_ = plm_create_with_file(f, 1);
+        if (!plm_) return false;
+    }
     if (!plm_probe(plm_, 5000 * 1024) || plm_get_num_video_streams(plm_) < 1) {
         close();
         return false;
@@ -98,6 +163,7 @@ void VideoPlayer::close() {
     tex_ = Texture2D{};
     if (plm_) plm_destroy(plm_);
     plm_ = nullptr;
+    source_.reset();  // after the decoder: it reads through it to the end
     primed_ = false;
     pending_.clear();
 }
@@ -194,12 +260,11 @@ std::string findFfmpeg(const std::string& baseDir) {
 std::string findBackgroundVideo(const std::vector<std::string>& places) {
     for (const std::string& place : places) {
         if (place.empty()) continue;
-        std::error_code ec;
         fs::path dir = toPath(place);
-        if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
-        for (const auto& f : fs::directory_iterator(dir, ec)) {
-            const std::string n = toLower(pathStr(f.path().filename()));
-            if ((n == "background.mpg" || n == "background.mpeg") && f.is_regular_file(ec)) return pathStr(f.path());
+        if (!vfs::isDir(place)) dir = dir.parent_path();
+        for (const vfs::Entry& f : vfs::list(pathStr(dir))) {  // a mod's zips too
+            const std::string n = toLower(f.name);
+            if ((n == "background.mpg" || n == "background.mpeg") && !f.dir) return pathStr(dir / toPath(f.name));
         }
     }
     return {};
@@ -214,9 +279,13 @@ VideoSource ffmpegCopy(const std::string& src, const std::string& shown, const s
                        const char* ext, const std::vector<std::string>& out, const char* what) {
     VideoSource res;
     std::error_code ec;
-    const auto size = fs::file_size(toPath(src), ec);
+    // (A video in a mod's zip: its entry's size and time; ffmpeg reads its copy in the cache.)
+    uint64_t size = 0;
+    vfs::fileSize(src, size);
+    fs::file_time_type when{};
+    vfs::writeTime(src, when);
     // (libc++ counts file times in __int128: narrow it before formatting.)
-    const long long time = (long long)fs::last_write_time(toPath(src), ec).time_since_epoch().count();
+    const long long time = (long long)when.time_since_epoch().count();
     const size_t key = std::hash<std::string>{}(src + "|" + std::to_string((unsigned long long)size) + "|" + std::to_string(time));
     const fs::path cacheDir = toPath(baseDir) / "cache" / sub;
     char hex[32];
@@ -249,10 +318,11 @@ VideoSource ffmpegCopy(const std::string& src, const std::string& shown, const s
     }
     std::vector<std::string> args = {"-hide_banner", "-loglevel", "error", "-y", "-i", src};
     args.insert(args.end(), out.begin(), out.end());
-    std::thread([ffmpeg, args, dest, job]() mutable {
+    std::thread([ffmpeg, args, dest, job, src]() mutable {
         const std::string part = dest + ".part";
         args.push_back(part);
-        const int rc = runProcess(ffmpeg, args);
+        if (vfs::inZip(src)) args[5] = vfs::localPath(src);  // "" (no room): ffmpeg fails, said below
+        const int rc = args[5].empty() ? -1 : runProcess(ffmpeg, args);
         std::error_code e2;
         bool ok = rc == 0 && fs::exists(toPath(part), e2) && fs::file_size(toPath(part), e2) > 0;
         if (ok) fs::rename(toPath(part), toPath(dest), e2);

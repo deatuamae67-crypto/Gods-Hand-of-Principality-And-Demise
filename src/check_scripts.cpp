@@ -25,6 +25,7 @@
 #include "scene.hpp"
 #include "scene_draw.hpp"
 #include "shader_glsl.hpp"
+#include "vfs.hpp"
 
 namespace gh {
 namespace {
@@ -112,15 +113,24 @@ struct Counts {
 
 int checkScripts(const std::string& dir) {
     std::vector<fs::path> lua, hx, frag;
-    std::error_code ec;
     const fs::path root(std::u8string(dir.begin(), dir.end()));
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        const std::string ext = toLower(pathStr(it->path().extension()));
-        if (ext == ".lua") lua.push_back(it->path());
-        else if (ext == ".hx" || ext == ".hscript" || ext == ".hxs") hx.push_back(it->path());
-        else if (ext == ".frag" || ext == ".fsh" || ext == ".glsl") frag.push_back(it->path());
+    // Every file under dir, mods read inside their zips among them (vfs.hpp).
+    std::vector<std::string> todo{dir};
+    while (!todo.empty()) {
+        const std::string d = todo.back();
+        todo.pop_back();
+        for (const vfs::Entry& e : vfs::list(d)) {
+            const std::string p = d + "/" + e.name;
+            if (e.dir) {
+                todo.push_back(p);
+                continue;
+            }
+            const fs::path fp(std::u8string(p.begin(), p.end()));
+            const std::string ext = toLower(pathStr(fp.extension()));
+            if (ext == ".lua") lua.push_back(fp);
+            else if (ext == ".hx" || ext == ".hscript" || ext == ".hxs") hx.push_back(fp);
+            else if (ext == ".frag" || ext == ".fsh" || ext == ".glsl") frag.push_back(fp);
+        }
     }
     std::sort(lua.begin(), lua.end());
     std::sort(hx.begin(), hx.end());

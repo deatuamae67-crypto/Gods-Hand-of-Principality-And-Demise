@@ -37,6 +37,7 @@
 // alt flag). Version 1 kept the alt flag in bit 7 of noteData (values 0..63
 // only). 1 to 6 are read.
 #include "chart_binary.hpp"
+#include "vfs.hpp"
 
 #include "bigit_chart.hpp"
 
@@ -206,12 +207,9 @@ std::string ghcColumns(const StreamedNote* notes, size_t count) { return encodeB
 bool ghcFromColumns(const std::string& raw, StreamedNote* out, size_t count) { return decodeBlock(raw, out, count, kVersion); }
 
 bool isBinaryChart(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    uint32_t m = 0;
-    const bool ok = readU32(f, m) && m == kMagic;
-    std::fclose(f);
-    return ok;
+    std::string h;  // a mod's file read inside its zip too
+    if (!vfs::readHead(path, h, 4) || h.size() != 4) return false;
+    return getU32(reinterpret_cast<const uint8_t*>(h.data())) == kMagic;
 }
 
 bool writeBinaryChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, int level, std::string& err) {
@@ -462,7 +460,7 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
 }  // namespace
 
 bool readBinarySkeleton(const std::string& path, std::string& skeleton) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = std::fopen(vfs::openable(path).c_str(), "rb");
     if (!f) return false;
     Head h;
     std::string err;
@@ -472,7 +470,7 @@ bool readBinarySkeleton(const std::string& path, std::string& skeleton) {
 }
 
 bool readBinaryChart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, int threads) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = std::fopen(vfs::openable(path).c_str(), "rb");
     if (!f) {
         err = "cannot read " + path;
         return false;

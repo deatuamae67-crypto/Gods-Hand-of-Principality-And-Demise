@@ -74,21 +74,24 @@ const Color kSoundColor{150, 150, 175, 255};
 // SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
 // note listed, past a billion too: issue #124), or any it wrote before
 // (2.9.0): its .ghc, .ghb and .ghn, threadripper's .thr, iutk's .bin - each
-// listing every note, as a note of its own (no note counting for more).
-constexpr int kSaveFormats = 7;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc", ".ghb", ".ghn", ".thr", ".bin"};
-const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt, ".bin"};
+// listing every note, as a note of its own (no note counting for more) - and
+// the .ghx packed with Zstandard as it is written, .ghx.zst (2.9.1), played
+// as it is.
+constexpr int kSaveFormats = 8;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt, ".bin"};
 
 // The chart as SAVE's format `format`.
 bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
     saved = path;
     switch (format) {
         case 0: return writeSniffJson(path, c, err);
-        case 1: return writeChartAsOwn(path, c, saved, err, &st);
-        case 2: return writeChartAsOwnGhc(path, c, err, &st);
-        case 3: return writeChartAsGhb(path, c, err);
-        case 4: return writeGhn(path, c, err);
-        case 5: return writeThrChart(path, c, err);
+        case 1:
+        case 2: return writeChartAsOwn(path, c, saved, err, &st);  // (x.ghx.zst: packed as it is written)
+        case 3: return writeChartAsOwnGhc(path, c, err, &st);
+        case 4: return writeChartAsGhb(path, c, err);
+        case 5: return writeGhn(path, c, err);
+        case 6: return writeThrChart(path, c, err);
         default: return writeFnc1(path, c, err);
     }
 }
@@ -250,7 +253,7 @@ public:
             layout_ = k.layout;
             format_ = k.format >= 0 && k.format < kSaveFormats ? k.format : 0;
 #ifndef GH_ENABLE_GHX
-            if(format_==1)format_=0;
+            if(format_==1||format_==2)format_=0;
 #endif
             speed_ = k.speed;
             if (!k.diff.empty()) diff_ = k.diff;
@@ -1058,7 +1061,8 @@ private:
         // The same chart saved before in another format would be read
         // instead (the game plays one chart a name): it steps aside as .bak.
         // A .thr of several charts (a song's difficulties) stays.
-        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin", ".raid"}) {
+        for (const char* o :
+             {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin", ".raid"}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;
             const fs::path f = pathOf(stem + o);
             if (!fs::exists(f, ec)) continue;

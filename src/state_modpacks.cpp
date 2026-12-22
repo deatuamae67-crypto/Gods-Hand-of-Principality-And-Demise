@@ -10,10 +10,12 @@
 // the release, to remove.
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "app.hpp"
@@ -37,6 +39,15 @@ using gfx::FontId;
 using modsync::PackStatus;
 
 fs::path toPath(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+std::string sizeText(double bytes) {  // "426 MB"
+    const char* units[] = {"B", "KB", "MB", "GB", "TB"};
+    int u = 0;
+    while (bytes >= 1000 && u < 4) bytes /= 1000, ++u;
+    char b[32];
+    std::snprintf(b, sizeof b, u && bytes < 10 ? "%.1f %s" : "%.0f %s", bytes, units[u]);
+    return b;
+}
 
 uint64_t fileSizeOf(const std::string& p) {
     std::error_code ec;
@@ -596,30 +607,74 @@ private:
         return true;
     }
 
-    // Downloads each pack's zips and installs them (a pack installed before
-    // gets its changes; the last change can be removed again).
+    // Downloads each pack's zips and installs them, read inside them (2.9.1:
+    // nothing unpacked; a pack installed before gets its changes, and the
+    // last change can be removed again). A zip kept from the last install
+    // that is the release's own is not downloaded again. When the disk has
+    // no room for all the downloads, only the biggest are left out - the
+    // small ones are installed - and the pack stays changed until there is.
     void install(const std::string& base, const std::vector<PackStatus>& packs, bool update) {
         const std::string mods = base + "mods/", dl = mods + ".installed/dl/";
         int ok = 0, failed = 0;
         std::string last;
         for (const PackStatus& p : packs) {
-            std::vector<std::string> paths;
+            std::vector<std::string> paths, downloaded;
             modsync::InstallOptions opt;
             opt.wholePack = true;
             opt.source = "pack";
-            bool good = !p.zips.empty();
+            opt.inPlace = true;
             std::string err;
+            // The plan: which zips to download, and whether the disk has room for them.
+            std::vector<const modsync::RemoteZip*> fetch;
+            std::set<std::string> kept;
             for (const modsync::RemoteZip& z : p.zips) {
-                setStatus("Downloading " + z.name + "...");
-                if (!fetchZip(z, dl + z.name, err)) {
-                    good = false;
-                    break;
-                }
-                paths.push_back(dl + z.name);
-                opt.zipInfo.push_back({z.name, z.sha256, z.size});
+                const std::string k = modsync::keptZipPath(mods, z.name);
+                std::string have;
+                if (z.size && !z.sha256.empty() && fileSizeOf(k) == z.size && sha256File(k, have) && have == z.sha256) kept.insert(z.name);
+                else fetch.push_back(&z);
             }
-            modsync::Record before;
-            const bool hadRecord = modsync::loadRecord(mods, p.folder, before);
+            uint64_t need = 0;
+            for (const modsync::RemoteZip* z : fetch) need += z->size;
+            std::error_code es;
+            fs::create_directories(toPath(dl), es);
+            const fs::space_info sp = fs::space(toPath(mods), es);
+            const uint64_t margin = 64ull << 20;
+            const uint64_t room = es || !sp.capacity ? ~uint64_t(0) : sp.available > margin ? uint64_t(sp.available) - margin : 0;
+            std::set<std::string> leftOut;
+            uint64_t leftBytes = 0;
+            if (need > room) {
+                std::vector<const modsync::RemoteZip*> bySize = fetch;
+                std::stable_sort(bySize.begin(), bySize.end(),
+                                 [](const modsync::RemoteZip* a, const modsync::RemoteZip* b) { return a->size > b->size; });
+                for (const modsync::RemoteZip* z : bySize) {
+                    if (need <= room) break;
+                    leftOut.insert(z->name);
+                    leftBytes += z->size;
+                    need -= z->size;
+                }
+            }
+            bool good = !p.zips.empty();
+            for (const modsync::RemoteZip& z : p.zips) {
+                if (leftOut.count(z.name)) continue;
+                if (kept.count(z.name)) {
+                    paths.push_back(modsync::keptZipPath(mods, z.name));
+                } else {
+                    setStatus("Downloading " + z.name + "...");
+                    if (!fetchZip(z, dl + z.name, err)) {
+                        good = false;
+                        break;
+                    }
+                    paths.push_back(dl + z.name);
+                    downloaded.push_back(dl + z.name);
+                }
+                opt.zipInfo.push_back({z.name, z.sha256, z.size, ""});
+            }
+            if (good && paths.empty()) {
+                good = false;
+                err = "no room on the disk for any of its zips (" + sizeText(double(leftBytes)) + ", " +
+                      sizeText(double(room)) + " free)";
+            }
+            opt.leftOut.assign(leftOut.begin(), leftOut.end());
             modsync::InstallResult res;
             if (good) {
                 setStatus("Installing " + prettyName(p.folder) + "...");
@@ -628,22 +683,15 @@ private:
             }
             std::error_code ec;
             if (good) {
-                // The zips are kept with the others installed (as the game always did); parts the pack no longer has go.
-                for (const modsync::RemoteZip& z : p.zips) {
-                    fs::remove(toPath(mods + ".installed/" + z.name), ec);
-                    fs::rename(toPath(dl + z.name), toPath(mods + ".installed/" + z.name), ec);
-                    if (ec) fs::remove(toPath(dl + z.name), ec);
-                }
-                if (hadRecord)
-                    for (const modsync::ZipInfo& z : before.zips) {
-                        bool still = false;
-                        for (const modsync::RemoteZip& n : p.zips) still = still || n.name == z.name;
-                        if (!still) fs::remove(toPath(mods + ".installed/" + z.name), ec);
-                    }
                 ++ok;
                 last = update ? res.message : prettyName(p.folder) + " installed";
+                if (!leftOut.empty()) {
+                    std::string names;
+                    for (const std::string& n : leftOut) names += (names.empty() ? "" : ", ") + n;
+                    last += "; left out, no room for them: " + names + " (" + sizeText(double(leftBytes)) + ")";
+                }
             } else {
-                for (const std::string& path : paths) fs::remove(toPath(path), ec);
+                for (const std::string& path : downloaded) fs::remove(toPath(path), ec);
                 ++failed;
                 last = prettyName(p.folder) + ": " + (err.empty() ? "failed" : err);
             }

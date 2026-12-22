@@ -40,6 +40,61 @@ bool unpack(const std::string& in, const std::string& out, std::string& err,
 bool isPackedChart(const std::string& name);
 std::string unpackedName(const std::string& name);
 
+// Packing (2.9.1: a .ghx.zst is one of the formats the game writes): bytes
+// into a seekable .zst as stream_zip.py --zst makes it - frames of 64 MiB,
+// each with its size and checksum (zstd level 3, 8 MiB back), then the seek
+// table - written as out.part and renamed when whole. Every build packs
+// (zstd's compressor is in each: CMakeLists.txt, GH_GHX_FULL).
+class Packer {
+public:
+    Packer();
+    ~Packer();  // not finished: out.part removed
+    Packer(const Packer&) = delete;
+    Packer& operator=(const Packer&) = delete;
+    bool open(const std::string& out, std::string& err);
+    bool write(const void* data, size_t n);  // false: error() says why (the disk is full...)
+    // The last frame and the seek table, then out.part renamed to out.
+    bool finish(std::string& err);
+    void abort();  // out.part removed, out left as it was
+    const std::string& error() const { return err_; }
+    uint64_t bytesIn() const { return in_; }
+    uint64_t bytesOut() const { return out_; }
+
+private:
+    bool flushFrame();
+    std::string path_, err_;
+    FILE* f_ = nullptr;
+    void* cctx_ = nullptr;
+    std::vector<char> frame_, packed_;
+    std::vector<std::pair<uint32_t, uint32_t>> table_;  // each frame: packed, unpacked
+    uint64_t in_ = 0, out_ = 0;
+};
+
+// A FILE* to write into whose bytes a thread packs (a pipe into a Packer),
+// for writers that write a FILE* from start to end (the .ghx of every note
+// listed, never whole on the disk: ghx_listed.cpp). The writer fcloses it;
+// then finish() waits for the packing (true: out is whole), or abort().
+class PackPipe {
+public:
+    PackPipe();
+    ~PackPipe();
+    PackPipe(const PackPipe&) = delete;
+    PackPipe& operator=(const PackPipe&) = delete;
+    FILE* open(const std::string& out, std::string& err);  // nullptr: err says why
+    bool finish(std::string& err);
+    std::string abort();  // nothing kept; why the packing failed, if it did (else empty)
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+// A file packed whole into out (a .ghx made beside a .ghx.zst, by the
+// writers that read their file back to check it). progress(done, total)
+// every 64 MiB; false from it stops (err "stopped").
+bool packFile(const std::string& in, const std::string& out, std::string& err,
+              const std::function<bool(uint64_t done, uint64_t total)>& progress = {});
+
 // A file packed with Zstandard, read where it is: what it unpacks to, any of
 // its bytes. In zstd's seekable format any size; a plain .zst (frames that
 // say their size, no seek table) up to 256 MB packed. Each frame is unpacked
@@ -95,6 +150,7 @@ private:
     File z_;
     bool packed_ = false;
     uint64_t pos_ = 0;
+    uint64_t base_ = 0, end_ = UINT64_MAX;  // a chart stored in a mod's zip: where it is in it, its size
     std::string err_;
 };
 

@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "scene.hpp"
+#include "vfs.hpp"
 #include "flixel_default.hpp"
 
 #include <algorithm>
@@ -21,15 +22,8 @@ namespace fs = std::filesystem;
 
 namespace {
 fs::path toPath(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-std::string pathStr(const fs::path& p) {
-    auto s = p.u8string();
-    return std::string(s.begin(), s.end());
-}
 
-bool fileExists(const std::string& p) {
-    std::error_code ec;
-    return fs::is_regular_file(toPath(p), ec);
-}
+bool fileExists(const std::string& p) { return vfs::isFile(p); }  // on the disk or in a mod's zip
 
 std::string fmtNum(double d) {
     char buf[64];
@@ -128,10 +122,7 @@ const std::vector<std::string>& Files::dirEntries(const std::string& dir) const 
     auto it = dirCache_.find(dir);
     if (it != dirCache_.end()) return it->second;
     std::vector<std::string> names;
-    std::error_code ec;
-    for (fs::directory_iterator d(toPath(dir), ec), end; !ec && d != end; d.increment(ec))
-        names.push_back(pathStr(d->path().filename()));
-    std::sort(names.begin(), names.end());
+    for (vfs::Entry& e : vfs::list(dir)) names.push_back(std::move(e.name));  // sorted
     return dirCache_.emplace(dir, std::move(names)).first->second;
 }
 
@@ -1544,10 +1535,7 @@ bool readFile(const std::string& path, std::string& out) {
         out.assign(reinterpret_cast<const char*>(kFlixelDefaultPng), kFlixelDefaultPngSize);
         return true;
     }
-    std::ifstream f(toPath(path), std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return true;
+    return vfs::read(path, out);  // a mod's zip too
 }
 
 }  // namespace gh::scene

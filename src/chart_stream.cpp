@@ -35,6 +35,7 @@
 
 #include "chart.hpp"
 #include "chart_stream.hpp"
+#include "vfs.hpp"
 #include "ghx_chart.hpp"
 
 #include "bigit_chart.hpp"
@@ -1507,7 +1508,10 @@ uint64_t fileSize(const std::string& path) {
     // Only a file's: opening a named pipe (the converter's output, zipped as
     // it is written: modpacks/stream_pack.py) would wait for a writer forever.
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(std::filesystem::path(std::u8string(path.begin(), path.end())), ec)) return 0;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(std::u8string(path.begin(), path.end())), ec)) {
+        uint64_t size = 0;  // a mod's file read inside its zip
+        return vfs::inZip(path) && vfs::fileSize(path, size) ? size : 0;
+    }
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return 0;
 #if defined(_WIN32)
@@ -1770,12 +1774,30 @@ bool pastGhx(Chart& c) {
 
 }  // namespace
 
-bool loadChartFile(const std::string& path, const std::string& difficulty, Chart& out, std::string& err,
+bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Chart& out, std::string& err,
                    std::string_view vsliceMetadata, size_t streamThreshold, bool extraKeys) {
-    if (hasGhxExtension(path)) return loadGhxChart(path,difficulty,out,err,extraKeys);
+    if (hasGhxExtension(pathIn)) return loadGhxChart(pathIn,difficulty,out,err,extraKeys);  // read where it is, a zip too
+    std::string path = pathIn;
+    if (vfs::inZip(pathIn)) {  // a mod read inside its zip (2.9.1)
+        uint64_t size = 0;
+        if (endsWithI(pathIn, ".json") && vfs::fileSize(pathIn, size) &&
+            size < (streamThreshold ? streamThreshold : kStreamThreshold)) {
+            std::string text;  // a chart as most are: unpacked in memory
+            if (!vfs::read(pathIn, text)) { err = "cannot read " + pathIn; return false; }
+            return parseChart(text, difficulty, out, err, vsliceMetadata, extraKeys);
+        }
+        std::string why;  // the game's old formats, a huge JSON: read from their copy in the cache
+        path = vfs::localPath(pathIn, &why);
+        if (path.empty()) { err = pathIn + ": " + why; return false; }
+    }
     std::string flpFile;
     int pattern = -1;
     if (flpChartPath(path, flpFile, pattern)) {  // an FL Studio project, read as SNIFF does
+        if (vfs::inZip(flpFile)) {  // song.flp#3 of a mod read inside its zip
+            std::string why;
+            flpFile = vfs::localPath(flpFile, &why);
+            if (flpFile.empty()) { err = why; return false; }
+        }
         if (pattern == kFlpWholeSong) {  // song.flp#playlist: the whole song, every note
             if (!flpSongToChart(flpFile, out, err)) return false;
             out.difficulty = difficulty;
@@ -1839,6 +1861,7 @@ bool loadChartFile(const std::string& path, const std::string& difficulty, Chart
 }
 
 bool fileExistsAt(const std::string& path) {
+    if (vfs::isFile(path)) return true;  // a mod's file in its zip too
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
     std::fclose(f);
@@ -1872,9 +1895,17 @@ std::string findStringField(std::string_view text, std::string_view key) {
 }
 }  // namespace
 
-ChartPeek peekChart(const std::string& path) {
+ChartPeek peekChart(const std::string& pathIn) {
     ChartPeek pk;
-    if (hasGhxExtension(path)) return peekGhxChart(path);
+    if (hasGhxExtension(pathIn)) return peekGhxChart(pathIn);
+    // A mod read inside its zip: a JSON's ends read there, the game's old
+    // binary formats from their copy in the cache.
+    const bool zipped = vfs::inZip(pathIn);
+    std::string path = pathIn;
+    if (zipped && !endsWithI(pathIn, ".json")) {
+        path = vfs::localPath(pathIn);
+        if (path.empty()) return pk;
+    }
     if (isCountChart(path)) return pk;  // counts only: no song fields
     constexpr size_t kWin = 96 * 1024;
     std::string head, tail;
@@ -1886,6 +1917,7 @@ ChartPeek peekChart(const std::string& path) {
             head.resize(kWin);
         }
     }
+    if (head.empty() && zipped && path == pathIn && !vfs::readEnds(path, kWin, kWin, head, tail)) return pk;
     FILE* f = head.empty() ? std::fopen(path.c_str(), "rb") : nullptr;
     if (head.empty() && !f) return pk;
     if (f) {

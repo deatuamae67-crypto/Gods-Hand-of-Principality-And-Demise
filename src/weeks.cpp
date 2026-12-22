@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "weeks.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -207,15 +208,15 @@ std::vector<Week> scan(const std::vector<Root>& roots, std::vector<std::string>*
     for (const Root& root : roots) {
         std::error_code ec;
         fs::path dir = toPath(root.dir) / "weeks";
-        if (!fs::is_directory(dir, ec)) continue;
+        if (!vfs::isDir(pathStr(dir))) continue;  // a mod's zips too
         const std::string key = toLower(pathStr(fs::weakly_canonical(dir, ec)));
         if (!dirsDone.insert(key).second) continue;
         // The folder's .json files by lower-case name (Linux: any case).
         std::vector<std::pair<std::string, fs::path>> files;
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            const std::string n = pathStr(it->path().filename());
-            if (endsWithI(n, ".json")) files.push_back({n.substr(0, n.size() - 5), it->path()});
+        for (const vfs::Entry& e : vfs::list(pathStr(dir))) {
+            if (e.dir) continue;
+            const std::string& n = e.name;
+            if (endsWithI(n, ".json")) files.push_back({n.substr(0, n.size() - 5), dir / toPath(n)});
         }
         std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
             const std::string la = toLower(a.first), lb = toLower(b.first);
