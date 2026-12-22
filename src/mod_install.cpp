@@ -62,15 +62,20 @@ int installModZips(const std::string& modsDirS, std::string& report, const Insta
         if (progress) progress(name, 0.0);
         // Recorded file by file: a newer copy of the same zip later removes
         // what it no longer has, and the change can be taken back (mod_sync.hpp).
+        // 2.9.1: read inside the zip, kept in .installed/ (moved there), nothing unpacked.
         modsync::InstallResult res;
-        const bool ok = modsync::installZips(modsDirS, {pathStr(z)}, modsync::InstallOptions{}, res,
+        modsync::InstallOptions opt;
+        opt.inPlace = true;
+        const bool ok = modsync::installZips(modsDirS, {pathStr(z)}, opt, res,
                                              [&](const std::string&, double f) { if (progress) progress(name, f); });
         report += name + ": " + (ok ? "installed, " : "failed, ") + res.message + "\n";
         if (!ok) continue;
         ++installed;
-        fs::create_directories(done, ec);
-        fs::rename(z, done / z.filename(), ec);
-        if (ec) fs::remove(z, ec);
+        if (fs::exists(z, ec)) {  // not moved (a zip of the same mod twice): kept with the others, as before
+            fs::create_directories(done, ec);
+            fs::rename(z, done / z.filename(), ec);
+            if (ec) fs::remove(z, ec);
+        }
     }
     return installed;
 }

@@ -49,8 +49,9 @@ Selecting a GHX chart in the usual chart editor menu opens a dedicated
 paged record screen instead of the resident editor. It loads and validates
 asynchronously, shows up to 12 records per page, permits 1-second
 window navigation and exact time lookup, and accepts exact JSON replacement,
-deletion, revert and append. F2 saves a new sibling archive asynchronously;
-the source is never overwritten. Original and effective views use stable
+deletion, revert and append. F2 saves a new sibling archive asynchronously
+(`<chart>-edited.ghx`, or `.ghx.zst` packed with Zstandard when the source is
+one; SHIFT+F2 saves the other form); the source is never overwritten. Original and effective views use stable
 record identities. F8 discards the journal; Esc warns before discarding it.
 This initial tabular UI is not a full piano-roll editor, and does not play audio,
 edit events or support drag-and-drop.

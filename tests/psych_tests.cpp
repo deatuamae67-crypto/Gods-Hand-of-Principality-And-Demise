@@ -1154,6 +1154,7 @@ int runPsychCorpus(const char* dir) {
 #include "composer.hpp"
 #include "miniz.h"
 #include "mod_install.hpp"
+#include "vfs.hpp"
 #include "sevenzip.hpp"
 #include "replay.hpp"
 #include "session.hpp"
@@ -2356,8 +2357,13 @@ void testZipInstall() {
     makeZip(root / "mods" / "loose.zip", {{"data/a/a.json", "{}"}, {"images/b.png", "png"}});
     std::string report;
     PCHECK(installModZips((root / "mods").string(), report) == 2);
-    PCHECK(fs::exists(root / "mods" / "Cool Mod" / "data" / "song" / "song.json"));
-    PCHECK(fs::exists(root / "mods" / "loose" / "images" / "b.png"));
+    // 2.9.1: read inside the zips, kept in .installed/ (nothing unpacked).
+    auto u8 = [](const fs::path& p) {
+        const std::u8string s = p.u8string();
+        return std::string(s.begin(), s.end());
+    };
+    PCHECK(vfs::isFile(u8(root / "mods" / "Cool Mod" / "data" / "song" / "song.json")));
+    PCHECK(vfs::isFile(u8(root / "mods" / "loose" / "images" / "b.png")) && !fs::exists(root / "mods" / "loose" / "images"));
     PCHECK(!fs::exists(root / "evil.txt") && !fs::exists(root / "mods" / "evil.txt"));
     PCHECK(fs::exists(root / "mods" / ".installed" / "loose.zip") && !fs::exists(root / "mods" / "loose.zip"));
     PCHECK(report.find("skipped") != std::string::npos);
@@ -2393,16 +2399,16 @@ void testZipInstall() {
     report.clear();
     PCHECK(installModZips((root / "mods").string(), report) == 2);
     const fs::path song = root / "mods" / "Seven Mod" / "data" / fs::path(u8"can\u00e7\u00e3o") / fs::path(u8"can\u00e7\u00e3o.json");
-    std::ifstream sf(song, std::ios::binary);
-    const std::string songText((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
-    PCHECK(songText == R"({"song":1})");
-    PCHECK(fs::exists(root / "mods" / "Seven Mod" / "images" / "b.png") && fs::exists(root / "mods" / "Seven Mod" / "pack.json"));
+    std::string songText;
+    PCHECK(vfs::read(u8(song), songText) && songText == R"({"song":1})");
+    PCHECK(vfs::isFile(u8(root / "mods" / "Seven Mod" / "images" / "b.png")) && vfs::isFile(u8(root / "mods" / "Seven Mod" / "pack.json")));
     PCHECK(fs::exists(root / "mods" / ".installed" / "seven.7z") && fs::exists(root / "mods" / ".installed" / "ppmd.7z"));
     PCHECK(fs::exists(root / "mods" / ".installed" / "seven.zip") && !fs::exists(root / "mods" / "seven.7z"));
     PCHECK(fs::exists(root / "mods" / "cut.7z") && !fs::exists(root / "mods" / "cut.zip") && !fs::exists(root / "mods" / "cut.zip.part"));
     PCHECK(report.find("cut.7z: failed") != std::string::npos);
     std::string err;
     PCHECK(!sevenZipToZip((root / "mods" / "nothing.7z").string(), (root / "mods" / "nothing.zip").string(), err) && !err.empty());
+    vfs::setMounts({});
     fs::remove_all(root, ec);
 }
 

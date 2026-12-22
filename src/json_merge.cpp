@@ -3,6 +3,7 @@
 // issues.
 
 #include "json_merge.hpp"
+#include "zst_file.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -320,7 +321,7 @@ void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const Strea
 enum class OutKind { Json, Ghx, Ghc, Ghb, Ghn, Thr, Fnc1, None };
 OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, ".json")) return OutKind::Json;
-    if (endsWithI(path, kGhxExt)) return OutKind::Ghx;
+    if (endsWithI(path, kGhxExt) || zst::isPackedChart(path)) return OutKind::Ghx;  // (x.ghx.zst: packed, 2.9.1)
     if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;  // the game's old formats again (issues #120 and #122)
     if (endsWithI(path, kBigitChartExt)) return OutKind::Ghb;
     if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;

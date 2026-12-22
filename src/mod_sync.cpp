@@ -17,6 +17,7 @@
 #include "i18n.hpp"
 #include "miniz.h"
 #include "updater.hpp"
+#include "vfs.hpp"
 
 namespace gh::modsync {
 
@@ -209,7 +210,10 @@ bool parseRecord(const std::string& text, const std::string& folder, Record& r) 
     for (size_t i = 1; i < ls.size(); ++i) {
         const std::vector<std::string> f = splitChar(ls[i], '\t');
         if (f[0] == "source" && f.size() >= 2) r.source = f[1];
-        else if (f[0] == "zip" && f.size() >= 4) r.zips.push_back({f[1], f[2] == "-" ? "" : f[2], std::strtoull(f[3].c_str(), nullptr, 10)});
+        else if (f[0] == "mode" && f.size() >= 2) r.inPlace = f[1] == "inplace";
+        else if (f[0] == "zip" && f.size() >= 4)
+            r.zips.push_back({f[1], f[2] == "-" ? "" : f[2], std::strtoull(f[3].c_str(), nullptr, 10),
+                              f.size() >= 5 && f[4] != "-" ? f[4] : ""});
         else if (f[0] == "f" && f.size() >= 5 && safeRelative(f[4])) {
             FileInfo fi;
             fi.crc = uint32_t(std::strtoul(f[1].c_str(), nullptr, 16));
@@ -231,7 +235,10 @@ bool loadRecord(const std::string& modsDir, const std::string& folder, Record& r
 bool saveRecord(const std::string& modsDir, const Record& r) {
     if (!safeName(r.folder)) return false;
     std::string t = "GHMOD 1\nfolder\t" + r.folder + "\nsource\t" + r.source + "\n";
-    for (const ZipInfo& z : r.zips) t += "zip\t" + z.name + "\t" + (z.sha256.empty() ? "-" : z.sha256) + "\t" + std::to_string(z.size) + "\n";
+    if (r.inPlace) t += "mode\tinplace\n";  // 2.9.0 reads past it (and past a zip's prefix)
+    for (const ZipInfo& z : r.zips)
+        t += "zip\t" + z.name + "\t" + (z.sha256.empty() ? "-" : z.sha256) + "\t" + std::to_string(z.size) +
+             (r.inPlace ? "\t" + (z.prefix.empty() ? std::string("-") : z.prefix) : std::string()) + "\n";
     for (const auto& [path, f] : r.files)
         t += "f\t" + hex8(f.crc) + "\t" + std::to_string(f.size) + "\t" + std::to_string(f.zip) + "\t" + path + "\n";
     return writeAll(recordPath(modsDir, r.folder), t);
@@ -439,6 +446,261 @@ Diff diffFiles(const FileList& installed, const FileList& next, const std::vecto
 
 // --------------------------------------------------------------- install --
 
+namespace {
+
+struct KeptZip {
+    std::string path, name, prefix;
+    int index = 0;  // in the new record
+};
+
+// A file of an unpacked install as its record has it: the same size and,
+// up to 64 MiB, the same CRC-32 (a bigger one goes by its size: an 85 GB
+// chart is not read through to be removed).
+bool asRecorded(const fs::path& p, const FileInfo& f) {
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec) || uint64_t(fs::file_size(p, ec)) != f.size || ec) return false;
+    if (f.size > (uint64_t(64) << 20)) return true;
+    uint32_t crc = 0;
+    return crcOfFile(p, crc) && crc == f.crc;
+}
+
+// The unpacked files of a record that are as it lists them: removed (the
+// zips read in place hold them). The bytes freed.
+uint64_t removeUnpacked(const fs::path& root, const FileList& files, const std::function<void(double)>& progress = {}) {
+    uint64_t freed = 0;
+    size_t done = 0;
+    for (const auto& [path, f] : files) {
+        if (progress && (++done & 63) == 0) progress(double(done) / double(files.size()));
+        const fs::path p = root / toPath(path);
+        if (!asRecorded(p, f)) continue;
+        std::error_code ec;
+        if (fs::remove(p, ec)) freed += f.size;
+        pruneEmpty(root, p.parent_path());
+    }
+    return freed;
+}
+
+bool moveOrCopy(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (from == to) return true;
+    fs::create_directories(to.parent_path(), ec);
+    return moveFile(from, to);
+}
+
+}  // namespace
+
+std::string keptZipPath(const std::string& modsDir, const std::string& zipName) {
+    return withSlash(modsDir) + ".installed/" + zipName;
+}
+
+namespace {
+// Installs a mod's zips to be read where they are (2.9.1): each goes to
+// mods/.installed/ (the zip it replaces, and the ones the mod no longer has,
+// kept in its undo), the record says so, and the unpacked copy an earlier
+// install left (files as it lists them) goes. A file in the mod's folder
+// that is not as the new zips have it, where the change touches it - or
+// every one, for a mod without a record - goes into the undo too, so the
+// zip's shows (as an unpacked install wrote over it); the player's other
+// files stay, and come first.
+bool installInPlace(const std::string& modsDir, const std::vector<KeptZip>& zs, const InstallOptions& opt, const Record* old,
+                    Record& rec, const FileList& next, const std::vector<std::string>& scope, InstallResult& res) {
+    const std::string folder = rec.folder;
+    const fs::path root = toPath(withSlash(modsDir) + folder);
+    std::error_code ec;
+    rec.inPlace = true;
+    for (const KeptZip& z : zs)
+        if (z.index >= 0 && size_t(z.index) < rec.zips.size()) rec.zips[size_t(z.index)].prefix = z.prefix;
+    std::set<int> stayUnpacked;  // an unpacked install's zips left out and not kept: their files stay where they are
+    if (opt.wholePack) {
+        rec.files = next;
+        // Zips left out (no room to download them): what the mod had of them stays.
+        for (const std::string& name : opt.leftOut) {
+            if (!old) break;
+            for (size_t i = 0; i < old->zips.size(); ++i) {
+                if (old->zips[i].name != name) continue;
+                if (!fs::is_regular_file(toPath(keptZipPath(modsDir, name)), ec)) {
+                    stayUnpacked.insert(int(i));
+                    continue;
+                }
+                ZipInfo zi = old->zips[i];
+                zi.sha256.clear();  // the next check offers it again
+                if (!old->inPlace) {
+                    std::vector<ZipEntry> es;
+                    std::vector<std::string> names;
+                    if (listZip(keptZipPath(modsDir, name), es))
+                        for (const ZipEntry& e : es) names.push_back(e.name);
+                    zi.prefix = layoutOf(names, stemOf(name)).prefix;
+                }
+                const int ni = int(rec.zips.size());
+                rec.zips.push_back(zi);
+                for (const auto& [path, f] : old->files)
+                    if (f.zip == int(i) && !rec.files.count(path)) {
+                        FileInfo g = f;
+                        g.zip = ni;
+                        rec.files[path] = g;
+                    }
+            }
+        }
+    } else {
+        for (const std::string& path : scope) rec.files.erase(path);
+        for (const auto& [path, f] : next) rec.files[path] = f;
+    }
+
+    // The undo: the record from before, the zips the change replaces or
+    // drops, and the files it moves out of the way. An unpacked install
+    // before is kept as one read in its zips, when they are all kept.
+    const fs::path undo = undoDir(modsDir, folder);
+    fs::remove_all(undo, ec);
+    fs::create_directories(undo / "zips", ec);
+    std::string log = "GHUNDO 1\ninplace\t1\nwhen\t" +
+                      std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()) +
+                      "\nsummary\t" + res.diff.summary() + "\n";
+    bool priorKept = true;  // the state from before can come back whole
+    if (old) {
+        Record prior = *old;
+        if (!prior.inPlace) {
+            prior.inPlace = true;
+            for (ZipInfo& z : prior.zips) {
+                std::vector<ZipEntry> es;
+                std::vector<std::string> names;
+                if (!listZip(keptZipPath(modsDir, z.name), es)) priorKept = false;
+                for (const ZipEntry& e : es) names.push_back(e.name);
+                z.prefix = layoutOf(names, stemOf(z.name)).prefix;
+            }
+        }
+        if (priorKept) {
+            prior.folder = folder;
+            priorKept = saveRecord(modsDir, prior) && moveFile(recordPath(modsDir, folder), undo / "record.pack");
+        }
+        if (!priorKept) log += "partial\t1\n";  // only the files moved out of the way come back
+    } else {
+        log += "norecord\t1\n";
+    }
+    std::set<std::string> keepNames;
+    for (const ZipInfo& z : rec.zips) keepNames.insert(z.name);
+    for (const KeptZip& z : zs) {
+        const fs::path kept = toPath(keptZipPath(modsDir, z.name));
+        if (toPath(z.path) == kept) continue;
+        if (fs::exists(kept, ec)) {  // its older copy: kept with the undo
+            if (priorKept && moveFile(kept, undo / "zips" / toPath(z.name))) log += "zip\t" + z.name + "\n";
+            else fs::remove(kept, ec);
+        }
+        if (!moveOrCopy(toPath(z.path), kept)) {
+            res.message = z.name + ": could not be kept in mods/.installed/";
+            if (old && priorKept) moveFile(undo / "record.pack", recordPath(modsDir, folder));
+            return false;
+        }
+    }
+    if (old)
+        for (const ZipInfo& z : old->zips) {
+            if (keepNames.count(z.name)) continue;
+            const fs::path kept = toPath(keptZipPath(modsDir, z.name));
+            if (!fs::exists(kept, ec)) continue;
+            if (priorKept && moveFile(kept, undo / "zips" / toPath(z.name))) log += "zip\t" + z.name + "\n";
+            else fs::remove(kept, ec);
+        }
+    // An unpacked copy of the earlier install: the files as it lists them go.
+    uint64_t freed = 0;
+    if (old && !old->inPlace) {
+        FileList gone;
+        for (const auto& [path, f] : old->files)
+            if (!stayUnpacked.count(f.zip)) gone[path] = f;
+        freed = removeUnpacked(root, gone);
+    }
+    // Files in the folder in the way of the zips' (see above): into the undo.
+    std::set<std::string> touched(res.diff.added.begin(), res.diff.added.end());
+    touched.insert(res.diff.changed.begin(), res.diff.changed.end());
+    int moved = 0;
+    for (const auto& [path, f] : next) {
+        const fs::path p = root / toPath(path);
+        if (!fs::is_regular_file(p, ec) || (old && !touched.count(path)) || asRecorded(p, f)) continue;
+        if (moveFile(p, undo / "files" / toPath(path))) {
+            log += "restore\t" + path + "\n";
+            ++moved;
+            pruneEmpty(root, p.parent_path());
+        }
+    }
+    if (old && !priorKept && !moved) fs::remove_all(undo, ec);
+    else writeAll(undo / "undo.txt", log);
+    if (!saveRecord(modsDir, rec)) {
+        res.message = folder + ": its record could not be saved";
+        return false;
+    }
+    pruneEmpty(toPath(withSlash(modsDir)), root);
+    mountInstalled(modsDir);
+    res.kept = int(next.size());
+    res.message = (old ? folder + ": " + res.diff.summary() : std::to_string(next.size()) + " files in " + folder) + ", read inside " +
+                  (zs.size() == 1 ? "its zip" : "its zips") + (freed ? " (" + sizeText(double(freed)) + " of unpacked files freed)" : "") +
+                  (res.skipped ? " (" + std::to_string(res.skipped) + " skipped)" : "") +
+                  (moved ? "; " + std::to_string(moved) + (moved == 1 ? " file of yours in the way was" : " files of yours in the way were") +
+                               " put aside (REMOVE CHANGES puts them back)"
+                         : "");
+    return true;
+}
+}  // namespace
+
+void mountInstalled(const std::string& modsDir) {
+    std::vector<vfs::Mount> ms;
+    for (const std::string& folder : recordedFolders(modsDir)) {
+        Record r;
+        if (!loadRecord(modsDir, folder, r) || !r.inPlace) continue;
+        vfs::Mount m;
+        m.folder = withSlash(modsDir) + folder;
+        // The last zip first: unpacked, a file two zips have was the last one's.
+        for (auto z = r.zips.rbegin(); z != r.zips.rend(); ++z) m.zips.push_back({keptZipPath(modsDir, z->name), z->prefix});
+        ms.push_back(std::move(m));
+    }
+    vfs::setCacheDir(withSlash(modsDir) + ".installed/cache");
+    vfs::setMounts(std::move(ms));
+}
+
+int convertToInPlace(const std::string& modsDir, std::string& report, const std::function<void(const std::string&, double)>& progress) {
+    int n = 0;
+    for (const std::string& folder : recordedFolders(modsDir)) {
+        Record r;
+        if (!loadRecord(modsDir, folder, r) || r.inPlace || r.zips.empty()) continue;
+        // Each zip kept as it was installed, holding the files the record has of it.
+        bool ok = true;
+        for (size_t i = 0; i < r.zips.size() && ok; ++i) {
+            const std::string kp = keptZipPath(modsDir, r.zips[i].name);
+            std::error_code ec;
+            const uint64_t size = uint64_t(fs::file_size(toPath(kp), ec));
+            std::vector<ZipEntry> es;
+            if (ec || (r.zips[i].size && size != r.zips[i].size) || !listZip(kp, es)) {
+                ok = false;
+                break;
+            }
+            std::vector<std::string> names;
+            for (const ZipEntry& e : es) names.push_back(e.name);
+            const Layout lay = layoutOf(names, stemOf(r.zips[i].name));
+            const FileList has = filesOf(es, lay, int(i));
+            for (const auto& [path, f] : r.files) {
+                if (f.zip != int(i)) continue;
+                const auto it = has.find(path);
+                if (it == has.end() || it->second.crc != f.crc || it->second.size != f.size) {
+                    ok = false;
+                    break;
+                }
+            }
+            r.zips[i].prefix = lay.prefix;
+        }
+        if (!ok) continue;
+        r.inPlace = true;
+        // The record first: stopped after it, the unpacked files left are the zip's, and come first.
+        if (!saveRecord(modsDir, r)) continue;
+        std::error_code ec;
+        const bool hadUndo = fs::exists(undoDir(modsDir, folder) / "undo.txt", ec);
+        fs::remove_all(undoDir(modsDir, folder), ec);  // a change kept unpacked: not one to put back now
+        if (progress) progress(folder, 0.0);
+        const uint64_t freed = removeUnpacked(toPath(withSlash(modsDir) + folder), r.files,
+                                              [&](double f) { if (progress) progress(folder, f); });
+        report += folder + ": read inside its zip" + (r.zips.size() == 1 ? "" : "s") + " from now on, " + sizeText(double(freed)) +
+                  " of unpacked files freed" + (hadUndo ? " (its last change can no longer be removed)" : "") + "\n";
+        ++n;
+    }
+    return n;
+}
+
 bool installZips(const std::string& modsDir, const std::vector<std::string>& zipPaths, const InstallOptions& opt, InstallResult& res,
                  const Progress& progress) {
     res = InstallResult{};
@@ -490,7 +752,7 @@ bool installZips(const std::string& modsDir, const std::vector<std::string>& zip
     if (opt.wholePack) rec.zips.clear();
     std::set<int> replacedZips;  // the old record's zips these stand for
     for (Z& z : zs) {
-        ZipInfo info{z.name, "", 0};
+        ZipInfo info{z.name, "", 0, ""};
         std::error_code ec;
         info.size = uint64_t(fs::file_size(toPath(z.path), ec));
         for (const ZipInfo& i : opt.zipInfo)
@@ -537,6 +799,11 @@ bool installZips(const std::string& modsDir, const std::vector<std::string>& zip
         }
     }
     res.diff = diffFiles(before, next, &scope);
+    if (opt.inPlace) {
+        std::vector<KeptZip> kz;
+        for (const Z& z : zs) kz.push_back({z.path, z.name, z.lay.prefix, z.index});
+        return installInPlace(modsDir, kz, opt, hadRecord ? &old : nullptr, rec, next, scope, res);
+    }
 
     // The plan: what to write (new, changed, or missing / different on disk), what to remove.
     std::set<std::string> toWrite(res.diff.added.begin(), res.diff.added.end());
@@ -735,6 +1002,63 @@ bool undoChanges(const std::string& modsDir, const std::string& folder, std::str
         message = folder + ": there is no change to remove";
         return false;
     }
+    if (text.find("\ninplace\t1\n") != std::string::npos) {  // read inside its zips: the zips and files from before go back
+        const bool partial = text.find("\npartial\t1\n") != std::string::npos;
+        const bool noRecord = text.find("\nnorecord\t1\n") != std::string::npos;
+        Record now, prior;
+        std::string priorText;
+        loadRecord(modsDir, folder, now);
+        if (!partial && !noRecord && (!readAll(undo / "record.pack", priorText) || !parseRecord(priorText, folder, prior))) {
+            message = folder + ": the record from before the change is gone: install the pack again";
+            return false;
+        }
+        std::set<std::string> priorNames;
+        for (const ZipInfo& z : prior.zips) priorNames.insert(z.name);
+        int back = 0, files = 0, failed = 0;
+        std::string left;
+        for (const std::string& l : lines(text)) {
+            const std::vector<std::string> f = splitChar(l, '\t');
+            if (f.size() < 2) {
+                left += l + "\n";
+                continue;
+            }
+            if (f[0] == "zip" && f[1].find_first_of("/\\") == std::string::npos) {
+                if (moveFile(undo / "zips" / toPath(f[1]), toPath(keptZipPath(modsDir, f[1])))) ++back;
+                else if (fs::exists(undo / "zips" / toPath(f[1]))) ++failed, left += l + "\n";
+            } else if (f[0] == "restore" && safeRelative(f[1])) {
+                const fs::path bak = undo / "files" / toPath(f[1]);
+                if (moveFile(bak, root / toPath(f[1]))) ++files;
+                else if (fs::exists(bak)) ++failed, left += l + "\n";
+            } else {
+                left += l + "\n";
+            }
+        }
+        std::error_code ec;
+        if (failed) {
+            writeAll(undo / "undo.txt", left);
+            message = folder + ": part of the last change was removed (" + std::to_string(failed) + " in use: try again)";
+            return false;
+        }
+        if (!partial) {
+            // The zips the change brought go (a pack's: downloaded again when wanted; one the
+            // player dropped into mods/ stays in .installed/), and the record from before
+            // comes back (none, if there was none).
+            if (now.source == "pack")
+                for (const ZipInfo& z : now.zips)
+                    if (!priorNames.count(z.name)) fs::remove(toPath(keptZipPath(modsDir, z.name)), ec);
+            if (noRecord) fs::remove(recordPath(modsDir, folder), ec);
+            else if (!writeAll(recordPath(modsDir, folder), priorText)) {
+                message = folder + ": its record could not be put back: try again";
+                return false;
+            }
+        }
+        fs::remove_all(undo, ec);
+        mountInstalled(modsDir);
+        message = folder + (partial ? ": your files were put back (" : ": the last change was removed (") + std::to_string(back) +
+                  (back == 1 ? " zip, " : " zips, ") + std::to_string(files) + (files == 1 ? " file" : " files") + " put back" +
+                  (partial ? "; the zips from before were not kept" : "") + ")";
+        return true;
+    }
     // The record from before the change: what a file put back has to be.
     Record prior;
     std::string priorText;
@@ -830,6 +1154,26 @@ bool removeMod(const std::string& modsDir, const std::string& folder, std::strin
     if (!loadRecord(modsDir, folder, r)) {
         message = folder + ": no record of what it installed (remove the folder by hand)";
         return false;
+    }
+    if (r.inPlace) {  // read inside its zips: a pack's go (the files the player put in its folder stay)
+        uint64_t freed = 0;
+        int failed = 0;
+        for (const ZipInfo& z : r.zips) {
+            if (r.source != "pack") break;  // zips the player dropped into mods/ stay in .installed/
+            const fs::path kp = toPath(keptZipPath(modsDir, z.name));
+            const uint64_t size = fs::is_regular_file(kp, ec) ? uint64_t(fs::file_size(kp, ec)) : 0;
+            ec.clear();
+            if (fs::remove(kp, ec)) freed += size;
+            else if (ec) ++failed;
+        }
+        fs::remove(recordPath(modsDir, folder), ec);
+        fs::remove_all(undoDir(modsDir, folder), ec);
+        mountInstalled(modsDir);
+        pruneEmpty(toPath(withSlash(modsDir)), root);
+        const bool left = fs::exists(root, ec);
+        message = folder + ": removed, " + sizeText(double(freed)) + " freed" + (failed ? ", " + std::to_string(failed) + " zips in use" : "") +
+                  (left ? " (files you added stay in its folder)" : "");
+        return failed == 0;
     }
     int removed = 0, failed = 0;
     for (const auto& [path, f] : r.files) {
@@ -965,13 +1309,18 @@ std::vector<PackStatus> comparePacks(const std::string& modsDir, const std::stri
         st.diff = diffFiles(before, next, rec ? nullptr : &kNone);
         st.diffKnown = true;
         st.kind = st.diff.empty() ? PackStatus::UpToDate : PackStatus::Changed;
-        if (st.kind == PackStatus::UpToDate && haveApi) {
+        // A mod read inside its zips is read in the ones it kept: remembered
+        // only when they are the release's, by name.
+        bool sameNames = r.zips.size() == st.zips.size();
+        for (size_t i = 0; sameNames && i < st.zips.size(); ++i) sameNames = r.zips[i].name == st.zips[i].name;
+        if (st.kind == PackStatus::UpToDate && haveApi && (!r.inPlace || sameNames)) {
             // The same files: remembered with the zips' SHA-256, so the next look needs only the API.
             Record nr = rec ? r : Record{};
             nr.folder = folder;
             nr.source = "pack";
             nr.zips.clear();
-            for (const RemoteZip& z : st.zips) nr.zips.push_back({z.name, z.sha256, z.size});
+            for (size_t i = 0; i < st.zips.size(); ++i)
+                nr.zips.push_back({st.zips[i].name, st.zips[i].sha256, st.zips[i].size, r.inPlace ? r.zips[i].prefix : ""});
             nr.files = next;
             saveRecord(modsDir, nr);
             st.legacy = false;

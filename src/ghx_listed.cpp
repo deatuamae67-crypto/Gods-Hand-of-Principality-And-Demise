@@ -1454,6 +1454,10 @@ bool planListed(const std::string& path, const StreamedNotes& sn, const Count& t
               ": more than a file can be (8 EiB)";
         return false;
     }
+    // Packed as it is written (x.ghx.zst, 2.9.1): it takes what it packs to,
+    // unknown until it has (a chart of repeated blocks a thousandth); a disk
+    // that fills stops it, nothing kept.
+    if (zst::isPackedChart(path)) return true;
     std::error_code sec;
     const fs::path dir = u8path(path).parent_path();
     const fs::space_info sp = fs::space(dir.empty() ? fs::path(".") : dir, sec);
@@ -1619,9 +1623,12 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
         p->total = std::max<uint64_t>(1, total.sat64());  // (saturating, as written does)
     }
     const std::string tmp = path + ".part";
-    FILE* f = openFile(tmp, "wb");
+    // x.ghx.zst: packed as it is written, through a pipe (never whole on the disk).
+    const bool packed = zst::isPackedChart(path);
+    zst::PackPipe pipe;
+    FILE* f = packed ? pipe.open(path, err) : openFile(tmp, "wb");
     if (!f) {
-        err = "cannot write " + path;
+        if (err.empty()) err = "cannot write " + path;
         return false;
     }
     bool ok = true;
@@ -1673,6 +1680,22 @@ bool writeGhxPsych(const std::string& path, const json::Document& d, const json:
         ok = false;
     }
     ok = std::fclose(f) == 0 && ok;
+    if (packed) {  // the packing's end: its last frame and seek table, then renamed in place
+        std::string perr;
+        if (!ok) {
+            // The packing stopped first (the disk full): that is why the writing failed.
+            const std::string why = pipe.abort();
+            if (!why.empty() && err != kGhxStopped) err = "cannot write " + path + ": " + why;
+            return false;
+        }
+        if (!pipe.finish(perr)) {
+            err = "cannot write " + path + ": " + perr;
+            return false;
+        }
+        std::error_code sz;
+        st.bytes = uint64_t(fs::file_size(u8path(path), sz));
+        return true;
+    }
     std::error_code ec;
     if (ok) {
         fs::rename(u8path(tmp), u8path(path), ec);

@@ -40,7 +40,7 @@ uint64_t ghxListedPast();
 // blocks of 8 MiB each holding one short record again and again - about
 // 2.8 x 10^22.
 const Count& ghxMostListed();
-enum class GhxExportPhase { preparing, hashing, writing, verifying, publishing, complete };
+enum class GhxExportPhase { preparing, hashing, writing, verifying, publishing, complete, packing };  // packing: into a .ghx.zst (2.9.1), written/total in bytes
 // How far the .ghx (or any chart) being written on a thread is, for a screen
 // to show while a worker writes it, and a switch that stops the writing (no
 // file is made, the one there stays).
@@ -74,6 +74,10 @@ bool isResidentGhxAutoChart(const std::string&);
 bool isGhxAutoChart(const std::string&);
 // The notes a .ghx says it lists (0 when this build does not read it).
 uint64_t ghxDeclaredNotes(const std::string& path);
+// A .ghx packed into x.ghx.zst as it is, byte for byte (2.9.1), how far it
+// is on the thread's GhxProgress (phase packing; its stop stops it, err
+// kGhxStopped, nothing written).
+bool packGhxFile(const std::string& in,const std::string& out,std::string& err);
 ChartPeek peekGhxChart(const std::string&);
 bool loadGhxChart(const std::string&,const std::string&,Chart&,std::string&,bool extraKeys=true);
 // The chart as reading its JSON gives it (chart_stream.hpp). Up to 10 million

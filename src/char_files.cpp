@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "char_files.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,18 +28,16 @@ std::vector<CharacterFile> listCharacterFiles(const std::vector<std::string>& ro
             const std::string dir = root + sub;
             const fs::path p(std::u8string(dir.begin(), dir.end()));
             std::error_code ec;
-            if (!fs::is_directory(p, ec)) continue;
+            if (!vfs::isDir(dir)) continue;  // a mod's zips too
             const fs::path canon = fs::weakly_canonical(p, ec);
             if (std::find(seen.begin(), seen.end(), canon) != seen.end()) continue;
             seen.push_back(canon);
             std::vector<CharacterFile> here;
-            for (const auto& e : fs::directory_iterator(p, fs::directory_options::skip_permission_denied, ec)) {
-                std::error_code e2;
-                if (!e.is_regular_file(e2)) continue;
-                const auto u = e.path().filename().u8string();
-                const std::string n(u.begin(), u.end());
+            for (const vfs::Entry& e : vfs::list(dir)) {
+                if (e.dir) continue;
+                const std::string& n = e.name;
                 if (n.size() <= 5 || !endsWithI(n, ".json")) continue;
-                const auto full = e.path().u8string();
+                const auto full = (p / fs::path(std::u8string(n.begin(), n.end()))).u8string();
                 here.push_back({n.substr(0, n.size() - 5), std::string(full.begin(), full.end()), root});
             }
             // The same order on every system (a directory's own order is not).

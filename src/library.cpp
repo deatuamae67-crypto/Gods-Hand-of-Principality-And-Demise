@@ -2,6 +2,8 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "library.hpp"
+#include "vfs.hpp"
+#include "mod_sync.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -31,13 +33,8 @@ static std::string pathStr(const fs::path& p) {
 
 static std::vector<fs::path> listDir(const fs::path& dir, bool wantDirs) {
     std::vector<fs::path> out;
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return out;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        const bool isDir = it->is_directory(e2);
-        if (isDir == wantDirs) out.push_back(it->path());
-    }
+    for (const vfs::Entry& e : vfs::list(pathStr(dir)))  // a mod's zips too
+        if (e.dir == wantDirs) out.push_back(dir / toPath(e.name));
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -61,6 +58,10 @@ void Library::scan(const std::string& baseDir, const std::function<void(const st
     const fs::path base = toPath(baseDir);
     installReport_.clear();
     installModZips(pathStr(base / "mods"), installReport_, progress);
+    // 2.9.1: mods read inside their zips - the ones installed unpacked
+    // before too (their unpacked copy freed) - mounted at their folders.
+    modsync::convertToInPlace(pathStr(base / "mods"), installReport_, progress);
+    modsync::mountInstalled(pathStr(base / "mods"));
 
     scanSongsDir(pathStr(base / "songs"), assets_);
     scanModsDir(pathStr(base / "mods"), assets_);

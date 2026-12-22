@@ -26,6 +26,7 @@
 // they see (a 32nd of the way each time), and a 64-bit low end whose carries
 // ripple into the bigits already written.
 #include "bigit_chart.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -989,12 +990,10 @@ bool readHead(FILE* f, Head& h, std::string& skeleton, StreamedNotes* sn, std::s
 }  // namespace
 
 bool isBigitChart(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    uint32_t m = 0;
-    const bool ok = readU32(f, m) && m == kMagic;
-    std::fclose(f);
-    return ok;
+    std::string h;  // a mod's file read inside its zip too
+    if (!vfs::readHead(path, h, 4) || h.size() != 4) return false;
+    const auto* b = reinterpret_cast<const uint8_t*>(h.data());
+    return (uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24) == kMagic;
 }
 
 bool writeBigitChart(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err) {
@@ -1147,7 +1146,7 @@ bool writeBigitChart(const std::string& path, const std::string& skeleton, const
 }
 
 bool readBigitSkeleton(const std::string& path, std::string& skeleton) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = std::fopen(vfs::openable(path).c_str(), "rb");
     if (!f) return false;
     Head h;
     std::string err;
@@ -1157,7 +1156,7 @@ bool readBigitSkeleton(const std::string& path, std::string& skeleton) {
 }
 
 bool readBigitChart(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, int threads) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = std::fopen(vfs::openable(path).c_str(), "rb");
     if (!f) {
         err = "cannot read " + path;
         return false;

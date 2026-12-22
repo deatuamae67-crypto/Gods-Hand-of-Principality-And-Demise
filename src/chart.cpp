@@ -12,10 +12,12 @@
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "json.hpp"
+#include "vfs.hpp"
 
 namespace gh {
 
 bool readTextFile(const std::string& path, std::string& out) {
+    if (vfs::inZip(path)) return vfs::read(path, out);  // a mod read inside its zip
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);

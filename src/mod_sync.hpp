@@ -11,6 +11,13 @@
 // replaced or removed in mods/.installed/undo/<mod>/, so "Remove changes"
 // puts the mod back as it was. Files the player added to a mod's folder are
 // never touched: only what a record says came from the mod's zips.
+//
+// 2.9.1: a mod is read inside its zips (vfs.hpp), not unpacked: its zips are
+// kept in mods/.installed/ and mounted at its folder, so it takes the room of
+// its zips only (a chart of repeated blocks, 85 GB unpacked, is 54 MB in its
+// zip). Its record says so ("inplace"); its files are still listed, for the
+// changes. A mod installed unpacked before is read inside its kept zips from
+// then on, and the unpacked copy - each file as the zip has it - goes.
 #pragma once
 
 #include <atomic>
@@ -33,11 +40,13 @@ struct ZipInfo {
     std::string name;    // "GodsHand-mod-x.zip"
     std::string sha256;  // "" when not known
     uint64_t size = 0;
+    std::string prefix;  // read inside it: what its entries' names for the mod start with
 };
 
 struct Record {
     std::string folder;          // the mod's folder in mods/
     std::string source = "zip";  // "pack": from MOD PACKS; "zip": dropped into mods/
+    bool inPlace = false;        // read inside its zips (kept in mods/.installed/), not unpacked
     std::vector<ZipInfo> zips;
     FileList files;
 };
@@ -46,6 +55,18 @@ bool loadRecord(const std::string& modsDir, const std::string& folder, Record& r
 bool saveRecord(const std::string& modsDir, const Record& r);
 std::vector<std::string> recordedFolders(const std::string& modsDir);
 bool safeName(const std::string& folder);  // one folder name, nothing that leaves mods/
+// Where a mod read inside its zips keeps one: mods/.installed/<zip>.
+std::string keptZipPath(const std::string& modsDir, const std::string& zipName);
+// Every mod read inside its zips, mounted at its folder (vfs::setMounts),
+// and the cache of what is unpacked of them (mods/.installed/cache/).
+void mountInstalled(const std::string& modsDir);
+// The mods installed unpacked whose zips are kept: read inside them from now
+// on, and the unpacked files that are as their zip has them removed (the
+// player's own, and ones the player changed, stay and come first). What it
+// did, a line a mod, goes to report; progress(folder, fraction) as it goes.
+// The number of mods.
+int convertToInPlace(const std::string& modsDir, std::string& report,
+                     const std::function<void(const std::string&, double)>& progress = {});
 
 // ----------------------------------------------------------------- zips --
 
@@ -97,6 +118,14 @@ struct InstallOptions {
     bool wholePack = false;
     std::string source = "zip";
     std::vector<ZipInfo> zipInfo;  // names and SHA-256 (MOD PACKS); otherwise taken from the files
+    // Read inside the zips (2.9.1): each is moved into mods/.installed/ (the
+    // one it replaces kept to undo the change), nothing unpacked.
+    bool inPlace = false;
+    // MOD PACKS, not room on the disk for all of a pack's zips (issue: only
+    // the big downloads cancelled): these were not downloaded. What the mod
+    // had of them stays (its old zip, its files in the record, the digest
+    // forgotten), so the pack still shows changed.
+    std::vector<std::string> leftOut;
 };
 struct InstallResult {
     std::string folder;
@@ -104,8 +133,9 @@ struct InstallResult {
     int written = 0, kept = 0, skipped = 0;
     std::string message;
 };
-// Installs zips of one mod as described above (the zips stay where they are).
-// Nothing is written when what they unpack to would not fit on the disk.
+// Installs zips of one mod as described above: unpacked (the zips stay where
+// they are; nothing is written when what they unpack to would not fit on
+// the disk) or, inPlace, read where they are kept.
 bool installZips(const std::string& modsDir, const std::vector<std::string>& zipPaths, const InstallOptions& opt, InstallResult& res,
                  const Progress& progress = {});
 void setFreeSpaceForTests(uint64_t bytes);  // 0: what the disk reports

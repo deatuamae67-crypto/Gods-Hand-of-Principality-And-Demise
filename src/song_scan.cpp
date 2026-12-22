@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "song_scan.hpp"
+#include "vfs.hpp"
 #include "thr_chart.hpp"
 
 #include <algorithm>
@@ -45,25 +46,14 @@ std::string pathStr(const fs::path& p) {
     return std::string(s.begin(), s.end());
 }
 
+// What a folder holds, a mod's zips too (vfs.hpp: a mod read inside its zips).
 std::vector<fs::path> listDir(const fs::path& dir, bool wantDirs) {
     std::vector<fs::path> out;
-    std::error_code ec;
-    if (dir.empty() || !fs::is_directory(dir, ec)) return out;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        const bool isDir = it->is_directory(e2);
-        if (isDir == wantDirs) out.push_back(it->path());
-    }
+    if (dir.empty()) return out;
+    for (const vfs::Entry& e : vfs::list(pathStr(dir)))
+        if (e.dir == wantDirs) out.push_back(dir / toPath(e.name));
     std::sort(out.begin(), out.end());
     return out;
-}
-
-bool seekTo(FILE* f, uint64_t pos) {
-#if defined(_WIN32)
-    return _fseeki64(f, (long long)pos, SEEK_SET) == 0;
-#else
-    return fseeko(f, off_t(pos), SEEK_SET) == 0;
-#endif
 }
 
 bool isAudioExt(const std::string& lowerName) {
@@ -159,25 +149,23 @@ bool hasChartKey(std::string_view s) {
 // first bytes tell for nearly every chart; one that starts with a long list
 // of events is looked at further in and at its end.
 bool chartContent(const fs::path& f) {
-    const std::string p = pathStr(f);
-    FILE* fp = std::fopen(p.c_str(), "rb");
-    if (!fp) return false;
+    vfs::Reader r;  // a mod's file read inside its zip too
+    if (!r.open(pathStr(f))) return false;
     std::string head(4096, '\0');
-    head.resize(std::fread(head.data(), 1, head.size(), fp));
+    head.resize(r.readAt(0, head.data(), head.size()));
     bool found = hasChartKey(head);
     if (!found && head.size() == 4096) {
         constexpr size_t kWin = 96 * 1024;
         std::string more(kWin, '\0');
-        more.resize(std::fread(more.data(), 1, more.size(), fp));
+        more.resize(r.readAt(4096, more.data(), more.size()));
         found = hasChartKey(more);
-        const uint64_t size = fileSize(p);
-        if (!found && size > 4096 + kWin && seekTo(fp, size - kWin)) {
+        const uint64_t size = r.size();
+        if (!found && size > 4096 + kWin) {
             more.assign(kWin, '\0');
-            more.resize(std::fread(more.data(), 1, more.size(), fp));
+            more.resize(r.readAt(size - kWin, more.data(), more.size()));
             found = hasChartKey(more);
         }
     }
-    std::fclose(fp);
     return found;
 }
 
@@ -273,11 +261,10 @@ void rememberPastGhx(const std::string& key, uint64_t size, fs::file_time_type t
 constexpr uint64_t kPastGhxCheckBytes = 8ull << 20;
 
 bool oldChartPastBillion(const fs::path& old) {
-    std::error_code ec;
     const std::string key = pathStr(old);
-    const uint64_t size = fs::file_size(old, ec);
-    const auto time = ec ? fs::file_time_type() : fs::last_write_time(old, ec);
-    if (ec || size > kPastGhxCheckBytes) return false;
+    uint64_t size = 0;
+    fs::file_time_type time{};
+    if (!vfs::fileSize(key, size) || !vfs::writeTime(key, time) || size > kPastGhxCheckBytes) return false;
     const int known = pastGhxKnown(key, size, time);
     if (known >= 0) return known == 1;
     Chart c;
@@ -295,9 +282,9 @@ bool ghxListsPastBillion(const fs::path& ghx) {
         std::string err;
         if (!z.open(pathStr(ghx), err) || !z.read(0, h, 8, err)) return false;
     } else {
-        std::ifstream in(ghx, std::ios::binary);
-        in.read(reinterpret_cast<char*>(h), 8);
-        if (in.gcount() != 8) return false;
+        std::string head;  // a mod's file read inside its zip too
+        if (!vfs::readHead(pathStr(ghx), head, 8) || head.size() != 8) return false;
+        std::memcpy(h, head.data(), 8);
     }
     return h[4] == 3 && h[5] == 0 && h[6] == 0 && h[7] == 0;
 }
@@ -352,8 +339,7 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
         f.stem = toLower(chartStem(c));
         f.rank = chartFormatRank(n);
         f.lossy = endsWithI(n, ".bin") || endsWithI(n, ".raid");
-        std::error_code ec;
-        f.at = fs::last_write_time(c, ec);
+        vfs::writeTime(pathStr(c), f.at);  // a zip's entry: the time the zip gives it
         named.push_back(std::move(f));
     }
     std::stable_sort(named.begin(), named.end(), [](const Found& a, const Found& b) { return a.stem < b.stem; });
@@ -553,17 +539,18 @@ bool looksLikeChart(const fs::path& f, ChartPeek& pk) {
 // in two folders are offered once.
 std::string fileSignature(const fs::path& f) {
     const std::string p = pathStr(f);
-    const uint64_t size = fileSize(p);
+    uint64_t size = 0;
     uint64_t h = 1469598103934665603ull;
-    if (FILE* fp = std::fopen(p.c_str(), "rb")) {
+    vfs::Reader r;  // a mod's file read inside its zip too
+    if (r.open(p)) {
+        size = r.size();
         std::vector<char> buf(65536);
-        size_t n = std::fread(buf.data(), 1, buf.size(), fp);
+        size_t n = r.readAt(0, buf.data(), buf.size());
         for (size_t i = 0; i < n; ++i) h = (h ^ uint8_t(buf[i])) * 1099511628211ull;
-        if (size > 2 * buf.size() && seekTo(fp, size - buf.size())) {
-            n = std::fread(buf.data(), 1, buf.size(), fp);
+        if (size > 2 * buf.size()) {
+            n = r.readAt(size - buf.size(), buf.data(), buf.size());
             for (size_t i = 0; i < n; ++i) h = (h ^ uint8_t(buf[i])) * 1099511628211ull;
         }
-        std::fclose(fp);
     }
     return std::to_string(size) + ":" + std::to_string(h);
 }
@@ -805,11 +792,11 @@ uint32_t be32(const unsigned char* p) { return uint32_t(p[0]) << 24 | uint32_t(p
 // ------------------------------------------------------------ audio length
 
 double audioSeconds(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return -1;
-    const uint64_t size = fileSize(path);
+    vfs::Reader f;  // a mod's audio read inside its zip too (stored: where it is)
+    if (!f.open(path)) return -1;
+    const uint64_t size = f.size();
     std::vector<unsigned char> h(8192);
-    h.resize(std::fread(h.data(), 1, h.size(), f));
+    h.resize(f.readAt(0, h.data(), h.size()));
     const size_t n = h.size();
     double secs = -1;
     if (n >= 12 && !std::memcmp(h.data(), "RIFF", 4) && !std::memcmp(h.data() + 8, "WAVE", 4)) {
@@ -832,8 +819,8 @@ double audioSeconds(const std::string& path) {
         }
         const uint64_t back = std::min<uint64_t>(size, 65536);
         std::vector<unsigned char> t(size_t(back), 0);
-        if (rate && back >= 14 && seekTo(f, size - back)) {
-            t.resize(std::fread(t.data(), 1, t.size(), f));
+        if (rate && back >= 14) {
+            t.resize(f.readAt(size - back, t.data(), t.size()));
             for (size_t o = t.size() >= 14 ? t.size() - 14 : 0; o-- > 0;) {
                 if (std::memcmp(&t[o], "OggS", 4)) continue;
                 const uint64_t g = uint64_t(le32(&t[o + 6])) | uint64_t(le32(&t[o + 10])) << 32;
@@ -856,8 +843,8 @@ double audioSeconds(const std::string& path) {
         if (n >= 10 && !std::memcmp(h.data(), "ID3", 3))
             tag = 10 + (uint64_t(h[6] & 0x7F) << 21 | uint64_t(h[7] & 0x7F) << 14 | uint64_t(h[8] & 0x7F) << 7 | (h[9] & 0x7F));
         std::vector<unsigned char> fr(4096);
-        if (tag < size && seekTo(f, tag)) {
-            fr.resize(std::fread(fr.data(), 1, fr.size(), f));
+        if (tag < size) {
+            fr.resize(f.readAt(tag, fr.data(), fr.size()));
             static const int v1[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
             static const int v2[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
             for (size_t o = 0; o + 4 <= fr.size(); ++o) {
@@ -870,7 +857,6 @@ double audioSeconds(const std::string& path) {
             }
         }
     }
-    std::fclose(f);
     return std::isfinite(secs) ? secs : -1;
 }
 
@@ -947,7 +933,14 @@ bool keepSongAudio(const std::string& audioS, const std::string& dirS) {
     // Where it is, by a name a charted song's audio is found by.
     if (fs::equivalent(audio.parent_path(), dir, ec) && (stem.rfind("inst", 0) == 0 || stem.rfind("voices", 0) == 0)) return true;
     const fs::path dst = dir / toPath("Inst" + pathStr(audio.extension()));
-    if (fs::exists(dst, ec)) return true;
+    if (vfs::exists(pathStr(dst))) return true;
+    if (vfs::inZip(audioS)) {  // a mod read inside its zip: the audio out of it, into the folder (the player's part of it)
+        std::string data;
+        if (!vfs::read(audioS, data)) return false;
+        fs::create_directories(dir, ec);
+        std::ofstream o(dst, std::ios::binary);
+        return o.write(data.data(), std::streamsize(data.size())) && o.flush();
+    }
     ec.clear();
     fs::create_hard_link(audio, dst, ec);  // the same file under the name: no second copy
     if (!ec) return true;

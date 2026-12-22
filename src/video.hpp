@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,7 @@ public:
 
 private:
     plm_t* plm_ = nullptr;
+    std::shared_ptr<void> source_;  // a video in a mod's zip: where pl_mpeg reads it
     Texture2D tex_{};
     std::vector<uint8_t> rgba_;
     bool frameDirty_ = false;

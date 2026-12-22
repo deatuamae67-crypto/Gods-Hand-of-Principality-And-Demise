@@ -42,14 +42,22 @@ struct LimiterSettings {
     bool disableLoudness = false;
     float loudnessLufs = -14.0f;
     // Shotcut's Limiter (issue #176): as the filter of the Shotcut video
-    // editor limits - its Input gain, Limit (ceilingDb) and Release, a
-    // look-ahead of 5 ms, the samples' peaks held (not the wave between
-    // them), both channels at one gain falling in a straight line to each
-    // peak, and the gain back to 0 dB over the whole release (in a straight
-    // line in dB from where it was), so the sound right after a loud hit -
-    // its echo - is held down with it instead of coming straight back.
+    // editor (SWH's Fast Lookahead Limiter) limits - its Input gain, Limit
+    // (ceilingDb) and Release, a look-ahead of 5 ms, the samples' peaks held
+    // under the Limit, both channels at one gain falling in a straight line
+    // to each peak. Its release (issue #184, measured on Shotcut's own
+    // filter) brings the gain back as Shotcut's does: what is left of the
+    // reduction shrinks to 37% every Release (0.51 s: 0.5 s after a hit
+    // held 6 dB down, still 1.8 dB; after 1 s, 0.65 dB), so the echoes of a
+    // loud part stay down with it for seconds, not for one Release.
     bool shotcut = false;
     static constexpr float kShotcutLookMs = 5.0f;
+    // The wave between the samples (what the video's AAC decoder rebuilds)
+    // held under this too (issue #184: the Shotcut style, whose Limit holds
+    // the samples alone; 0: not held). -1 dBTP is the room the encoder needs:
+    // at a Limit of 0 dB the video's sound went 0.6 dB past full scale.
+    float truePeakRoomDb = 0;
+    static constexpr float kEncoderRoomDb = -1.0f;
     // The Limiter style setting's (0: the game's, 1: Shotcut's) settings for the limiter.
     static LimiterSettings forStyle(int style, const LimiterSettings& game, float shotcutGainDb, float shotcutLimitDb,
                                     float shotcutReleaseS) {
@@ -61,6 +69,7 @@ struct LimiterSettings {
         s.releaseMs = shotcutReleaseS * 1000.0f;
         s.lookMs = kShotcutLookMs;
         s.truePeak = false;
+        s.truePeakRoomDb = kEncoderRoomDb;
         return s;
     }
 };
@@ -115,18 +124,16 @@ public:
 private:
     void step(float l, float r, std::vector<float>& out);
     bool level(float& l, float& r);  // the loudness stage: false while its window fills
-    void limit(float l, float r, float peak, std::vector<float>& out);
+    void limit(float l, float r, float want, std::vector<float>& out);
     float ceiling_, release_, gainIn_;
     unsigned look_;                // the look-ahead, in frames
-    bool truePeak_;
+    bool truePeak_;                // the ceiling holds the wave between the samples too
+    float room_ = 0;               // and this holds it (linear; 0: off) - the Shotcut style's encoder room
+    bool shotcut_ = false;         // Shotcut's release: back toward 0 dB, not toward what the coming peaks want
     float ring_[2][16] = {};       // the last kTaps frames in, for the filter
     uint64_t in_ = 0;              // frames in so far
     float segBefore_ = 0;          // the true peak between the frame limited last and the one before it
     float gain_ = 1.0f;
-    bool shotcut_ = false;         // Shotcut's release (back to 0 dB over releaseFrames_)
-    float releaseFrames_ = 1;
-    double riseBy_ = 0;            // Shotcut's release: ln(gain) up by this a frame (0: not rising)
-    double riseLn_ = 0;            // and ln(gain) on its way back to 0 dB
     uint64_t n_ = 0;               // frames in so far
     std::vector<float> delay_;     // the last look_ + 1 frames in (stereo)
     std::vector<float> mins_;      // the last look_ window minima, averaged
@@ -220,6 +227,7 @@ private:
         std::vector<int16_t> pcm;   // or stereo sound (Android)
     };
     static constexpr int kQueued = 3;
+    static constexpr int kMaxSide = 8192;  // the widest or tallest video (a Custom size: 7680)
     std::thread worker_;
     std::mutex qm_;
     std::condition_variable qcv_;

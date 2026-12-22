@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "audio.hpp"
+#include "vfs.hpp"
 
 // The decoders compiled into raylib (raudio.c): only their declarations here.
 #define STB_VORBIS_HEADER_ONLY
@@ -35,11 +36,64 @@ constexpr uint64_t kRate = 44100;
 
 FILE* openRead(const std::string& path) { return std::fopen(path.c_str(), "rb"); }
 
-bool seekFile(void* f, int offset, bool fromCurrent) {
-    return std::fseek(static_cast<FILE*>(f), long(offset), fromCurrent ? SEEK_CUR : SEEK_SET) == 0;
+bool seek64(FILE* f, uint64_t pos) {
+#if defined(_WIN32)
+    return _fseeki64(f, (long long)pos, SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(pos), SEEK_SET) == 0;
+#endif
 }
 
-size_t readFile(void* f, void* out, size_t n) { return std::fread(out, 1, n, static_cast<FILE*>(f)); }
+// A song's file as the decoders read it (2.9.1: a mod read inside its zips):
+// the file on the disk, the zip that holds it stored (pack zips store their
+// audio) from where it starts there, or a deflated one unpacked in memory.
+struct In {
+    FILE* f = nullptr;
+    uint64_t base = 0, size = 0, pos = 0;
+    std::string mem;
+    bool inMem = false;
+    ~In() {
+        if (f) std::fclose(f);
+    }
+    bool open(const std::string& path) {
+        if (!vfs::inZip(path)) {
+            f = openRead(path);
+            if (!f) return false;
+            uint64_t n = 0;
+            vfs::fileSize(path, n);
+            size = n;
+            return true;
+        }
+        vfs::Slice sl;
+        if (vfs::slice(path, sl)) {
+            f = openRead(sl.file);
+            base = sl.offset;
+            size = sl.size;
+            return f && seek64(f, base);
+        }
+        inMem = vfs::read(path, mem, uint64_t(1) << 30);
+        size = mem.size();
+        return inMem;
+    }
+    size_t read(void* out, size_t n) {
+        n = size_t(std::min<uint64_t>(n, size > pos ? size - pos : 0));
+        if (inMem) std::memcpy(out, mem.data() + pos, n);
+        else n = std::fread(out, 1, n, f);
+        pos += n;
+        return n;
+    }
+    bool seek(int offset, bool fromCurrent) {
+        const int64_t to = (fromCurrent ? int64_t(pos) : 0) + offset;
+        if (to < 0 || uint64_t(to) > size) return false;
+        if (!inMem && !seek64(f, base + uint64_t(to))) return false;
+        pos = uint64_t(to);
+        return true;
+    }
+};
+
+bool seekFile(void* u, int offset, bool fromCurrent) { return static_cast<In*>(u)->seek(offset, fromCurrent); }
+
+size_t readFile(void* u, void* out, size_t n) { return static_cast<In*>(u)->read(out, n); }
 
 struct Source {
     unsigned rate = 0, channels = 0;
@@ -51,14 +105,29 @@ struct Source {
 
 struct OggSource final : Source {
     stb_vorbis* v = nullptr;
+    std::string mem;  // a deflated entry of a mod's zip, unpacked
     ~OggSource() override {
         if (v) stb_vorbis_close(v);
     }
     bool open(const std::string& path) {
-        FILE* f = openRead(path);
-        if (!f) return false;
         int e = 0;
-        v = stb_vorbis_open_file(f, 1, &e, nullptr);  // closes f when done (or on failure)
+        vfs::Slice sl;
+        if (!vfs::inZip(path)) {
+            FILE* f = openRead(path);
+            if (!f) return false;
+            v = stb_vorbis_open_file(f, 1, &e, nullptr);  // closes f when done (or on failure)
+        } else if (vfs::slice(path, sl) && sl.offset + sl.size <= 0xFFFFFFFFull) {
+            FILE* f = openRead(sl.file);  // stored in its zip: read there
+            if (!f) return false;
+            if (!seek64(f, sl.offset)) {
+                std::fclose(f);
+                return false;
+            }
+            v = stb_vorbis_open_file_section(f, 1, &e, nullptr, unsigned(sl.size));
+        } else {
+            if (!vfs::read(path, mem, uint64_t(1) << 30) || mem.size() > 0x7FFFFFFF) return false;
+            v = stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(mem.data()), int(mem.size()), &e, nullptr);
+        }
         if (!v) return false;
         const stb_vorbis_info info = stb_vorbis_get_info(v);
         rate = info.sample_rate;
@@ -82,19 +151,17 @@ struct OggSource final : Source {
 
 struct Mp3Source final : Source {
     drmp3 m{};
-    FILE* f = nullptr;
+    In in;
     bool ok = false;
     ~Mp3Source() override {
         if (ok) drmp3_uninit(&m);
-        if (f) std::fclose(f);
     }
     static size_t onRead(void* u, void* out, size_t n) { return readFile(u, out, n); }
     static drmp3_bool32 onSeek(void* u, int offset, drmp3_seek_origin o) {
         return seekFile(u, offset, o == drmp3_seek_origin_current) ? 1 : 0;
     }
     bool open(const std::string& path) {
-        f = openRead(path);
-        if (!f || !drmp3_init(&m, onRead, onSeek, f, nullptr)) return false;
+        if (!in.open(path) || !drmp3_init(&m, onRead, onSeek, &in, nullptr)) return false;
         ok = true;
         rate = m.sampleRate;
         channels = m.channels;
@@ -108,19 +175,17 @@ struct Mp3Source final : Source {
 
 struct WavSource final : Source {
     drwav w{};
-    FILE* f = nullptr;
+    In in;
     bool ok = false;
     ~WavSource() override {
         if (ok) drwav_uninit(&w);
-        if (f) std::fclose(f);
     }
     static size_t onRead(void* u, void* out, size_t n) { return readFile(u, out, n); }
     static drwav_bool32 onSeek(void* u, int offset, drwav_seek_origin o) {
         return seekFile(u, offset, o == drwav_seek_origin_current) ? 1 : 0;
     }
     bool open(const std::string& path) {
-        f = openRead(path);
-        if (!f || !drwav_init(&w, onRead, onSeek, f, nullptr)) return false;
+        if (!in.open(path) || !drwav_init(&w, onRead, onSeek, &in, nullptr)) return false;
         ok = true;
         rate = w.sampleRate;
         channels = w.channels;
@@ -148,10 +213,10 @@ bool endsWithNoCase(const std::string& s, const char* ext) {
 // By the file's first bytes (mods name files anything): Ogg Vorbis, WAV, MP3.
 std::unique_ptr<Source> openSource(const std::string& path) {
     unsigned char h[12] = {};
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return nullptr;
-    const size_t n = std::fread(h, 1, sizeof h, f);
-    std::fclose(f);
+    std::string head;  // a mod's file read inside its zip too
+    if (!vfs::readHead(path, head, sizeof h)) return nullptr;
+    const size_t n = head.size();
+    std::memcpy(h, head.data(), n);
     if (n < 4) return nullptr;
     if (!std::memcmp(h, "OggS", 4)) return tryOpen<OggSource>(path);  // Opus fails here: raylib cannot either
     if (!std::memcmp(h, "RIFF", 4) || !std::memcmp(h, "RIFX", 4) || !std::memcmp(h, "RF64", 4) || !std::memcmp(h, "riff", 4))

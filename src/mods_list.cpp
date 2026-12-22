@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "mods_list.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,14 +72,13 @@ Mod readMod(const fs::path& dir, const std::string& folder, bool on) {
             m.color = rgb;
         }
     }
-    std::error_code ec;
-    if (fs::is_regular_file(dir / "pack.png", ec)) {
+    if (vfs::isFile(pathStr(dir / "pack.png"))) {  // a mod's zips too
         m.icon = pathStr(dir / "pack.png");
-    } else if (fs::is_regular_file(dir / "pack-pixel.png", ec)) {
+    } else if (vfs::isFile(pathStr(dir / "pack-pixel.png"))) {
         m.icon = pathStr(dir / "pack-pixel.png");
         m.pixelIcon = true;
     }
-    m.hasSettings = fs::is_regular_file(dir / "data" / "settings.json", ec);
+    m.hasSettings = vfs::isFile(pathStr(dir / "data" / "settings.json"));
     return m;
 }
 
@@ -125,15 +125,12 @@ std::string listText(const std::vector<Mod>& mods) {
 std::vector<Mod> load(const std::string& modsDir) {
     const fs::path dir = toPath(modsDir);
     std::vector<std::string> present;
-    std::error_code ec;
-    if (fs::is_directory(dir, ec))
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code e2;
-            if (!it->is_directory(e2)) continue;
-            const std::string f = pathStr(it->path().filename());
-            if (f.empty() || f[0] == '.' || ignoredFolder(f)) continue;
-            present.push_back(f);
-        }
+    for (const vfs::Entry& e : vfs::list(modsDir)) {  // the mods read inside their zips too
+        if (!e.dir) continue;
+        const std::string& f = e.name;
+        if (f.empty() || f[0] == '.' || ignoredFolder(f)) continue;
+        present.push_back(f);
+    }
     std::sort(present.begin(), present.end());
     std::vector<Mod> out;
     std::set<std::string> taken;  // lower case: the list's names in any letter case

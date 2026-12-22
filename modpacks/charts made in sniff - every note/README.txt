@@ -7,24 +7,32 @@ then the charts should also have them, no matter what the final file size
 ends up being"), each with the song's audio and video: every chart of that
 pack whose notes a file can list and a release file can carry.
 
-  data/amfoternost/amfoternost-GHX.ghx                  11,015,247,146 bytes (11.0 GB)
+  data/amfoternost/amfoternost-GHX.ghx                  1,799,875,119 bytes (1.80 GB)
   data/overflow-redemption/overflow-redemption-GHX.ghx  85,032,598,908 bytes (85.0 GB)
   data/the-system-failure-trap/the-system-failure-trap-GHX.ghx  2,436,442,610,361 bytes (2.44 TB)
 
-The System Failure Trap's is in its zip packed with Zstandard, as
-the-system-failure-trap-GHX.ghx.zst (273,092,903 bytes): Pulseforge Rewrite
-2.9.1 and later play it as it is, packed, reading each part of it where it
-is (zstd's seekable format: frames of 64 MiB, each checked as it is read),
-so it takes 273 MB of the disk, not 2.44 TB. To unpack it (where the disk
-has room):
-  godshand --convert the-system-failure-trap-GHX.ghx.zst the-system-failure-trap-GHX.ghx
+Each is in its zip packed with Zstandard, as <chart>-GHX.ghx.zst:
+
+  amfoternost-GHX.ghx.zst                 31,372,267 bytes
+  overflow-redemption-GHX.ghx.zst         54,407,888 bytes
+  the-system-failure-trap-GHX.ghx.zst    273,092,903 bytes
+
+Pulseforge Rewrite 2.9.1 and later play them as they are, packed, reading
+each part where it is (zstd's seekable format: frames of 64 MiB, each
+checked as it is read), so the three take 359 MB of the disk, not 2.53 TB.
+To unpack one (where the disk has room):
+  godshand --convert amfoternost-GHX.ghx.zst amfoternost-GHX.ghx
+(Up to 2.9.0, Amfoternost's and Overflow Redemption's were .ghx deflated
+in their zips, which those versions play: 149 MB and 426 MB.)
 
 Three zips, one for each chart: Freeplay M installs them all (a zip it
-already has, the same as the release's, is not downloaded again), and
-unpacks a zip only when the disk has room for what it holds.
+already has, the same as the release's, is not downloaded again). From
+2.9.1 the game reads a mod inside its zips, unpacking nothing, so each
+takes the room of its zip only; without room for all three, it downloads
+the ones there is room for, the smallest first.
 
-  GodsHand-mod-charts-made-in-sniff-every-note.zip                      149 MB
-  GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip  426 MB
+  GodsHand-mod-charts-made-in-sniff-every-note.zip                      98 MB
+  GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip  91 MB
   GodsHand-mod-charts-made-in-sniff-every-note-the-system-failure-trap.zip  285 MB
 
 All three are Pulseforge Rewrite's own chart, .ghx revision 3, found
@@ -46,10 +54,12 @@ Amfoternost (Preobrazovanyi)
     1,780,028,092,421 the player's
     1,779,995,733,309 the opponent's
 
-91,181,776 blocks of 1 MiB (2.8.0). Read in about 40 s on 4 cores, most of
-it the SHA-256 of 261 GB of notes. Made by Pulseforge Rewrite 2.8.0 when
-the pack was built (48 s, 31 MB of memory), from the GHC chart of "charts
-made in sniff":
+11,517,207 blocks of 8 MiB (2.9.0's big pages), 1.80 GB, packed in 27
+frames of 64 MiB. Read packed, as it is, in about 5 and a half minutes on
+4 cores, in 500 MB of memory. Made by Pulseforge Rewrite 2.9.1 (6 minutes
+32 s, 40 MB of memory) from the GHC chart of "charts made in sniff",
+packed as it was written, never whole on the disk that made it
+(modpacks/stream_zip.py --zst in the game's repository):
   godshand --convert amfoternost-GHC.ghc amfoternost-GHX.ghx
 
 
@@ -59,11 +69,12 @@ Overflow Redemption but spam is extremely amplified
      87,606,117,223,160 the player's
      83,318,627,704,647 the opponent's
 
-546,521,970 blocks of 8 MiB (2.9.0's big pages). Read in about 9 minutes
-on 4 cores, in 48 MB of memory. Made by Pulseforge Rewrite
-2.9.0 (20 minutes, 49 MB of memory) from the GHC chart of "charts made
-in sniff", zipped as it was written, never whole on the disk that made it
-(modpacks/stream_zip.py in the game's repository):
+546,521,970 blocks of 8 MiB (2.9.0's big pages), 85.0 GB, packed in
+1,268 frames of 64 MiB. Read packed, as it is, in about 8 and a half
+minutes on 4 cores, in 500 MB of memory. Made by Pulseforge Rewrite 2.9.1
+(9 minutes 48 s, 50 MB of memory) from the GHC chart of "charts made in
+sniff", packed as it was written, never whole on the disk that made it
+(modpacks/stream_zip.py --zst in the game's repository):
   godshand --convert overflow-redemption-GHC.ghc overflow-redemption-GHX.ghx
 
 

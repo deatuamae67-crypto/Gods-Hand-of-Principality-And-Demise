@@ -185,7 +185,10 @@ struct Settings {
     // Rendering mode (desktop): songs play by themselves and are recorded to a
     // video with ffmpeg, frame by frame (render_mode.hpp).
     bool renderMode = false;
-    int renderSize = 0;       // 0 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160
+    int renderSize = 0;       // 0 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160, 4 Custom (issue #185)
+    int renderWidth = 1080;   // Custom's size: even, 16 to kRenderSideMax (1080x1920: upright)
+    int renderHeight = 1920;
+    static constexpr int kRenderSideMax = 7680;
     int renderFps = 60;
     int renderEncoder = 7;    // renderEncoders(); 7: Auto (the graphics card's encoder when it works, else x264)
     int renderBitrate = 20;   // Mbps; 0 lossless (issue #94)
@@ -644,6 +647,8 @@ struct Settings {
         f("renderShotcutLimit", renderShotcutLimit, -20.0f, 0.0f);
         f("renderShotcutRelease", renderShotcutRelease, 0.01f, 2.0f);
         f("renderCountdown", renderCountdown);
+        f("renderWidth", renderWidth, 16, kRenderSideMax);
+        f("renderHeight", renderHeight, 16, kRenderSideMax);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);

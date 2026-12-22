@@ -581,6 +581,7 @@ private:
     float pauseScroll_ = 0;  // the Psych pause menu's items glide to the selection
     double pausedAt_ = 0;
     Music pauseMusic_{};     // Psych's breakfast, fading in while paused
+    std::string pauseMusicData_;  // its bytes, when a mod's zip holds it (raylib reads them as it plays)
     // The scene as it stood when the game paused: shown under the pause menu
     // instead of drawing the whole scene again every frame (nothing moves).
     Texture2D pauseShot_{};

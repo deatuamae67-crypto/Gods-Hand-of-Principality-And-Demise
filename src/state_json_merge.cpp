@@ -99,6 +99,7 @@ struct OutFormat {
 constexpr OutFormat kOutFormats[] = {
     {".json", "Psych's JSON: every engine reads it."},
     {".ghx", "The game's own chart: no JSON made, every note listed, any number of them."},
+    {".ghx.zst", "The game's own chart packed with Zstandard as it is written: played as it is, never unpacked."},
     {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
     {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes."},
     {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
@@ -130,7 +131,7 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
     const fs::path dir = first.parent_path();
     auto taken = [&](const std::string& name) {
         std::error_code ec;
-        for (const char* e : {".json", ".ghx", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
+        for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
             if (fs::exists(dir / pathOf(name + e), ec)) return true;
         return false;
     };

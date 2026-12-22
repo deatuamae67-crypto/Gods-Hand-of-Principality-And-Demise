@@ -47,6 +47,7 @@ void runPsychTests();
 void runScanTests();
 bool runScanTest(const char* name);
 void runUpdateTests();
+void runVfsTests();
 #ifdef GH_AUDIO_TESTS
 void runAudioTests();
 #endif
@@ -2066,6 +2067,7 @@ int main(int argc, char** argv) {
     runPsychTests();
     if(!skipScan)runScanTests();
     runUpdateTests();
+    runVfsTests();
 #ifdef GH_AUDIO_TESTS
     runAudioTests();
 #endif

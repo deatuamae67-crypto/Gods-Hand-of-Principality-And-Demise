@@ -2,6 +2,8 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "app.hpp"
+#include "mod_sync.hpp"
+#include "vfs.hpp"
 #include "i18n.hpp"
 #include "app_icon.hpp"
 #include "cast_export.hpp"
@@ -20,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -65,6 +68,34 @@ int App::start(int argc, char** argv) {
 
 // Android log: which screen is open (the emulator test follows the game by it).
 static void logScreen(const State& s) { platform::log(std::string("screen ") + typeid(s).name()); }
+
+// What raylib opens by a file's name (LoadImage, LoadTexture, LoadFontEx,
+// LoadShader, LoadModel, LoadWave...) goes through the game's files: a mod
+// read inside its zips (vfs.hpp) as well as any file on the disk (plain
+// stdio, as Android needs: raylib's own looks in the APK first).
+static unsigned char* loadGameFileData(const char* name, int* size) {
+    *size = 0;
+    std::string data;
+    if (!name || !vfs::read(name, data, 0x7FFFFFFFull)) return nullptr;
+    auto* out = static_cast<unsigned char*>(std::malloc(std::max<size_t>(1, data.size())));
+    if (!out) return nullptr;
+    if (!data.empty()) std::memcpy(out, data.data(), data.size());
+    *size = int(data.size());
+    return out;
+}
+static char* loadGameFileText(const char* name) {
+    std::string data;
+    if (!name || !vfs::read(name, data, 0x7FFFFFFEull)) return nullptr;
+    auto* out = static_cast<char*>(std::malloc(data.size() + 1));
+    if (!out) return nullptr;
+    if (!data.empty()) std::memcpy(out, data.data(), data.size());
+    out[data.size()] = 0;
+    return out;
+}
+static void useGameFileReads() {
+    SetLoadFileDataCallback(loadGameFileData);
+    SetLoadFileTextCallback(loadGameFileText);
+}
 
 static std::vector<std::string> splitCommas(const std::string& s) {
     std::vector<std::string> v;
@@ -486,7 +517,12 @@ int App::run(int argc, char** argv) {
                              "and the AutoChart song list are turned off.\n");
         return 1;
     }
-    if (!checkScriptsDir.empty()) return checkScripts(checkScriptsDir);  // --check-scripts <folder>
+    if (!checkScriptsDir.empty()) {  // --check-scripts <folder> [--base dir]: mods read inside their zips too
+        std::string b = base.empty() ? std::string(GetWorkingDirectory()) + "/" : base;
+        if (b.back() != '/') b += '/';
+        modsync::mountInstalled(b + "mods/");
+        return checkScripts(checkScriptsDir);
+    }
     if (!countFlp.empty()) {  // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]
         FlpCountOptions o;
         o.skipMuted = !countWithMuted;
@@ -658,6 +694,7 @@ int App::run(int argc, char** argv) {
     InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
                kWindowTitle);
     platform::afterWindowInit();
+    useGameFileReads();  // raylib's files (pictures, fonts, shaders, models, sounds): a mod's zips too
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
     device::startGame(frameBudget());    // the system told a game runs (game scheduling, GameMode, performance hints)
     SetExitKey(KEY_NULL);
@@ -1369,9 +1406,11 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     }
     static const int kSizes[4][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
     RenderOptions o;
-    const int sz = clampv(settings.renderSize, 0, 3);
-    o.width = kSizes[sz][0];
-    o.height = kSizes[sz][1];
+    const int sz = clampv(settings.renderSize, 0, 4);
+    // Custom (issue #185): any width and height, the game's 16:9 picture
+    // fitted in whole (black bars where the shapes differ).
+    o.width = sz == 4 ? settings.renderWidth : kSizes[sz][0];
+    o.height = sz == 4 ? settings.renderHeight : kSizes[sz][1];
     o.fps = settings.renderFps;
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;

@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "count_charts.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -38,7 +39,7 @@ namespace {
 // A file read in order through a buffer, with its size known.
 class InFile {
 public:
-    explicit InFile(const std::string& path) : f_(std::fopen(path.c_str(), "rb")) {
+    explicit InFile(const std::string& path) : f_(std::fopen(vfs::openable(path).c_str(), "rb")) {
         if (!f_) return;
         std::fseek(f_, 0, SEEK_END);
         const long long n = tell64(f_);
@@ -1574,11 +1575,11 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
 
 CountChartKind countChartKind(const std::string& path) {
     if (isThrChart(path)) return CountChartKind::Thr;
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return CountChartKind::None;
+    std::string head;  // a mod's file read inside its zip too
+    if (!vfs::readHead(path, head, 5)) return CountChartKind::None;
     unsigned char m[5] = {};
-    const size_t n = std::fread(m, 1, 5, f);
-    std::fclose(f);
+    const size_t n = head.size();
+    std::memcpy(m, head.data(), n);
     if (n == 5 && std::memcmp(m, "FNC1", 4) == 0 && m[4] >= 2 && m[4] <= 4) return CountChartKind::Fnc1;
     if (n >= 4 && std::memcmp(m, "RAID", 4) == 0) return CountChartKind::Raid;
     if (n >= 4 && (std::memcmp(m, "GHN1", 4) == 0 || std::memcmp(m, "GHAC", 4) == 0)) return CountChartKind::Ghn;
@@ -1586,12 +1587,8 @@ CountChartKind countChartKind(const std::string& path) {
 }
 
 bool isAutoChartFile(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    unsigned char m[4] = {};
-    const bool ok = std::fread(m, 1, 4, f) == 4 && std::memcmp(m, "GHAC", 4) == 0;
-    std::fclose(f);
-    return ok;
+    std::string m;  // a mod's file read inside its zip too
+    return vfs::readHead(path, m, 4) && m == "GHAC";
 }
 
 bool loadCountChart(const std::string& path, Chart& out, std::string& err) {
@@ -1944,7 +1941,7 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     std::string saved = out;
     // Every note listed in any of them (2.9.0): .ghx any number the disk
     // holds, .thr 2^53, .ghc, .ghb and .ghn 4,294,967,295, iutk .bin 2^31 - 1.
-    if (endsWithI(out, kGhxExt)) {
+    if (endsWithI(out, kGhxExt) || zst::isPackedChart(out)) {  // (x.ghx.zst: packed as it is written, 2.9.1)
         ok = writeChartAsOwn(out, c, saved, err);
     } else if (endsWithI(out, kBinaryChartExt) || endsWithI(out, kBigitChartExt)) {
         std::string j;
@@ -1960,7 +1957,7 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     } else if (endsWithI(out, ".json")) {
         ok = writeChartAsJson(out, c, err);
     } else {
-        err = "a max-notes chart is saved as .ghx, .json, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr or .bin";
         ok = false;
     }
     if (!ok) {
@@ -2056,8 +2053,15 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     };
     // Every format the game has read and written (2.9.0), every note listed
     // in each: no file the game writes keeps notes counting for more.
-    const bool toGhx = endsWithI(out, kGhxExt), toGhc = endsWithI(out, kBinaryChartExt), toGhb = endsWithI(out, kBigitChartExt);
+    // (A .ghx packed with Zstandard, x.ghx.zst, is a .ghx written so: 2.9.1.)
+    const bool toGhx = endsWithI(out, kGhxExt) || zst::isPackedChart(out), toGhc = endsWithI(out, kBinaryChartExt),
+               toGhb = endsWithI(out, kBigitChartExt);
     const bool toGhac = endsWithI(out, kAutoChartExt);
+    // A .ghx into x.ghx.zst, the chart unchanged: its bytes packed as they are.
+    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
+        if (!packGhxFile(in, out, err)) return false;
+        return done(Count(ghxDeclaredNotes(in)), "(.ghx.zst: the .ghx packed as it is, seekable)");
+    }
     const bool autoIn = isAutoChartFile(in) || isGhxAutoChart(in);
     if (autoIn && !toGhx && !toGhac) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
@@ -2230,6 +2234,33 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     // byte. A .ghx packed so to any other format: read where it is, every
     // note, nothing unpacked to the disk (zst_file.hpp).
     if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx"))) return unpackChartFile(in, out);
+    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
+        // A .ghx into x.ghx.zst (2.9.1): packed byte for byte, as it is.
+        namespace fs = std::filesystem;
+        auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
+        const auto t0 = std::chrono::steady_clock::now();
+        int shown = -1;
+        std::string err;
+        const bool ok = zst::packFile(in, out, err, [&](uint64_t done, uint64_t total) {
+            const int pct = total ? int(double(done) * 100.0 / double(total)) : -1;
+            if (pct >= 0 && pct != shown) {
+                shown = pct;
+                std::fprintf(stderr, "\r%s: %d%%", out.c_str(), pct);
+                std::fflush(stderr);
+            }
+            return true;
+        });
+        if (shown >= 0) std::fprintf(stderr, "\n");
+        if (!ok) {
+            std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
+            return 1;
+        }
+        std::error_code ec;
+        const uint64_t bytes = uint64_t(fs::file_size(u8p(out), ec));
+        std::printf("%s -> %s: packed (zstd, seekable), %s bytes, %.2f s\n", in.c_str(), out.c_str(), Count(bytes).grouped().c_str(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        return 0;
+    }
     std::string err;
     ChartConvertInfo info;
     if (!convertChart(in, out, err, &info, title, offsetMs, bpm)) {

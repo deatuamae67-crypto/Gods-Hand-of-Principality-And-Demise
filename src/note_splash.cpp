@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "note_splash.hpp"
+#include "vfs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -269,10 +270,8 @@ std::vector<std::string> splashSkinNames(const std::vector<std::string>& roots) 
         std::string list;
         if (scene::readFile(dir + "list.txt", list))
             for (const std::string& line : textLines(list)) add(out, line);
-        std::error_code ec;
-        for (const auto& e : fs::directory_iterator(fs::path(std::u8string(dir.begin(), dir.end())), ec)) {
-            const auto u = e.path().filename().u8string();
-            const std::string n(u.begin(), u.end());
+        for (const vfs::Entry& e : vfs::list(dir)) {  // a mod's zips too
+            const std::string& n = e.name;
             const std::string pre = "noteSplashes-";
             if (n.size() > pre.size() + 4 && toLower(n).rfind(toLower(pre), 0) == 0 && endsWithI(n, ".png"))
                 add(files, n.substr(pre.size(), n.size() - pre.size() - 4));
@@ -396,18 +395,17 @@ std::vector<SkinDir> skinDirs(const std::vector<std::string>& roots) {
             const std::string dir = root + sub;
             const fs::path p(std::u8string(dir.begin(), dir.end()));
             std::error_code ec;
-            if (!fs::is_directory(p, ec)) continue;
+            if (!vfs::isDir(dir)) continue;  // a mod's zips too
             const fs::path canon = fs::weakly_canonical(p, ec);
             if (std::find(seen.begin(), seen.end(), canon) != seen.end()) continue;
             seen.push_back(canon);
             SkinDir d;
-            for (const auto& e : fs::directory_iterator(p, ec)) {
-                const auto u = e.path().filename().u8string();
-                const std::string n(u.begin(), u.end());
+            for (const vfs::Entry& e : vfs::list(dir)) {
+                const std::string& n = e.name;
                 if (n.size() <= kSkinPrefix.size() + 4 || n.compare(0, kSkinPrefix.size(), kSkinPrefix) != 0 || !endsWithI(n, ".png"))
                     continue;
                 const std::string name = n.substr(kSkinPrefix.size(), n.size() - kSkinPrefix.size() - 4);
-                const auto full = e.path().u8string();
+                const auto full = (p / fs::path(std::u8string(n.begin(), n.end()))).u8string();
                 d.pics.push_back({toLower(name), {std::string(full.begin(), full.end()), name}});
             }
             std::sort(d.pics.begin(), d.pics.end());
