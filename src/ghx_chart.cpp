@@ -13,6 +13,8 @@
 #include "chart_binary.hpp"
 #include "bigit_chart.hpp"
 #include "count_charts.hpp"
+#include "common.hpp"
+#include "zst_file.hpp"
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 #include "ghx/reader.hpp"
 #include "ghx_gameplay_note.hpp"
@@ -40,13 +42,21 @@ bool hasGhxExtension(const std::string& path) {
 #ifdef GH_ENABLE_GHX
     if(isGhxsExtension(path))return true;
 #endif
-    if(path.size()<4)return false;
-    auto ext=path.substr(path.size()-4);
-    for(char& c:ext)c=char(std::tolower(static_cast<unsigned char>(c)));
-    return ext==".ghx";
+    // <chart>.ghx.zst: packed with Zstandard, read where it is (zst_file.hpp).
+    return endsWithI(path,".ghx") || zst::isPackedChart(path);
 }
+bool isWritableGhxName(const std::string& path) {return endsWithI(path,".ghx");}
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 namespace {
+// Every GHX reader the game opens takes a chart packed with Zstandard from
+// its frames, nothing unpacked to the disk (GHX's reader asks this first).
+std::unique_ptr<std::streambuf> packedSource(const std::filesystem::path& p) {
+    const auto u=p.u8string();
+    const std::string s(u.begin(),u.end());
+    if(!endsWithI(s,".zst"))return nullptr;
+    return zst::openStreambuf(s);
+}
+const bool packedSourceSet=(ghx::set_source_opener(&packedSource),true);
 constexpr uint64_t residentBudget=10000000;
 // Past residentBudget a chart is read run by run (ghx_listed.hpp): each run
 // of the same record one note counting all of it. This many runs at most.
@@ -475,8 +485,9 @@ bool writeOwnChart(const std::string& path,const std::string& skeleton,const Str
     saved=path;
     if(!(streamedTotal(sn)>Count(ghxListedPast())))return writeGhx(path,skeleton,sn,err,stats);
     // Past a billion (issue #124): every note listed all the same, whatever
-    // the file's size - when the disk holds it and there are fewer than 2^64
-    // of them. Else nothing is written: err says why.
+    // the file's size and their number (2.9.1: past 2^64 too) - when the disk
+    // holds it, and a file can be that big. Else nothing is written: err says
+    // why.
     return writeListedGhx(path,skeleton,sn,err,stats,true);
 }
 bool writeChartAsOwn(const std::string& path,const Chart& chart,std::string& saved,std::string& err,GhxWriteStats* stats){

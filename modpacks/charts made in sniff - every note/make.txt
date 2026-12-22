@@ -1,15 +1,24 @@
-# This pack's zips are made by hand and kept on the release as they are
-# (packs.txt: preserve): its charts are bigger than a build runner's disk.
-# The game writes each .ghx from the GHC chart of "charts made in sniff", every
-# note a record, into a pipe that stream_zip.py zips as it comes, so the chart
-# is never whole on the disk that makes it. This file is not in the zips.
+# This pack's zips are kept on the release as they are (packs.txt: preserve):
+# its charts are bigger than a build runner's disk. The game writes each .ghx
+# from the GHC chart of "charts made in sniff", every note a record, into a
+# pipe that stream_zip.py zips (or packs with Zstandard) as it comes, so the
+# chart is never whole on the disk that makes it. stream_pack.py (mod-packs.yml)
+# builds each zip below that the release lacks; this file is not in the zips.
 #
-# GodsHand-mod-charts-made-in-sniff-every-note.zip (2.8.0): Amfoternost
+# GodsHand-mod-charts-made-in-sniff-every-note.zip (2.8.0): Amfoternost, made by
+# hand and not made again here (the same .ghx, the same zip):
 #   godshand --convert "charts made in sniff/data/amfoternost/amfoternost-GHC.ghc" data/amfoternost/amfoternost-GHX.ghx
 #   with songs/amfoternost of "charts made in sniff" and this pack's README.txt
-#
-# GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip (2.9.0): Overflow Redemption
-#   mount -t tmpfs -o size=400G tmpfs big && mkfifo big/overflow-redemption-GHX.ghx.part
-#   python3 stream_zip.py big/overflow-redemption-GHX.ghx.part <zip> "charts made in sniff - every note/data/overflow-redemption/overflow-redemption-GHX.ghx" &
-#   godshand --convert "charts made in sniff/data/overflow-redemption/overflow-redemption-GHC.ghc" big/overflow-redemption-GHX.ghx
-#   python3 stream_zip.py --add <zip> README.txt "charts made in sniff - every note/README.txt" (and songs/overflow-redemption of "charts made in sniff")
+
+# Overflow Redemption (2.9.0): its .ghx deflated in the zip.
+zip GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip
+stream "charts made in sniff/data/overflow-redemption/overflow-redemption-GHC.ghc" data/overflow-redemption/overflow-redemption-GHX.ghx
+copy "charts made in sniff - every note/README.txt" README.txt
+copy "charts made in sniff/songs/overflow-redemption" songs/overflow-redemption
+
+# The System Failure Trap (2.9.1): its .ghx of 2.44 TB packed as a seekable
+# .ghx.zst of 273 MB, stored in the zip as it is; the game plays it packed.
+zip GodsHand-mod-charts-made-in-sniff-every-note-the-system-failure-trap.zip
+stream "charts made in sniff/data/the-system-failure-trap/the-system-failure-trap-GHC.ghc" data/the-system-failure-trap/the-system-failure-trap-GHX.ghx.zst
+copy "charts made in sniff - every note/README.txt" README.txt
+copy "charts made in sniff/songs/the-system-failure-trap" songs/the-system-failure-trap

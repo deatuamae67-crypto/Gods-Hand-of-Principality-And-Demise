@@ -35,6 +35,11 @@ constexpr const char* kGhxStopped="stopped: nothing was saved";
 // For the tests: where "past a billion" starts (0: a billion again).
 void setGhxListedPast(uint64_t);
 uint64_t ghxListedPast();
+// The most notes any .ghx lists, each a record (2.9.1: no count of its own
+// stops it, past 2^64 too): a file of 8 EiB, the most a file can be, of
+// blocks of 8 MiB each holding one short record again and again - about
+// 2.8 x 10^22.
+const Count& ghxMostListed();
 enum class GhxExportPhase { preparing, hashing, writing, verifying, publishing, complete };
 // How far the .ghx (or any chart) being written on a thread is, for a screen
 // to show while a worker writes it, and a switch that stops the writing (no
@@ -55,7 +60,12 @@ void setGhxProgress(GhxProgress*);
 // for (the writer then stops, and no file is made).
 void ghxProgressStart(uint64_t total);
 bool ghxProgressWritten(uint64_t notes);
+// A GHX chart by its name: .ghx (.ghxs in full builds) or <chart>.ghx.zst,
+// one packed with Zstandard and read where it is (zst_file.hpp).
 bool hasGhxExtension(const std::string&);
+// What the game writes a .ghx to: never a .zst (a packed chart is read, not
+// written over; saving it makes a .ghx).
+bool isWritableGhxName(const std::string&);
 bool isGhxChart(const std::string&);
 // The loose-audio loader uses resident playback even in full builds.
 bool isResidentGhxAutoChart(const std::string&);
@@ -80,11 +90,11 @@ struct GhxWriteStats {
     uint64_t fieldsLeftOut=0;
     bool countedOnce=false;
     bool listed=false;       // past a billion notes, every one listed (revision 3, issue #124)
-    bool tooBig=false;       // past a billion: more than the disk holds listed, or 2^64 notes or more
+    bool tooBig=false;       // past a billion: listed, more than the disk holds or a file can be (8 EiB)
     uint64_t estimate=0;     // past a billion: about the bytes listing them all takes
     bool asGhc=false;        // written as .ghc (writeOwnGhc: asked for)
     std::string whyGhc;
-    std::string whyTooBig;   // tooBig: why (2^64 notes, or the .ghx's size against the disk's free space)
+    std::string whyTooBig;   // tooBig: why (the .ghx's size against the disk's free space, or past 8 EiB)
     Count total;             // what the chart counted before
 };
 // Every note of the chart counted (each stack, each count chart's cell, by
@@ -102,9 +112,10 @@ bool writeGhx(const std::string&,const std::string&,const StreamedNotes&,std::st
 bool writeChartAsGhx(const std::string&,const Chart&,std::string&,GhxWriteStats* = nullptr,bool countEachOnce=false);
 // What the game saves as its own chart (issue #120): the .ghx at `path`,
 // every note listed - past a billion notes too (issue #124), whatever its
-// size, revision 3. When that cannot be - more than the disk holds, or 2^64
-// notes or more (stats->tooBig, whyTooBig) - nothing is written. `saved`: the
-// file written (`path`).
+// size, revision 3, any number of notes (2.9.1: past 2^64 too). When that
+// cannot be - more than the disk holds, or than a file can be (8 EiB)
+// (stats->tooBig, whyTooBig) - nothing is written. `saved`: the file written
+// (`path`).
 bool writeOwnChart(const std::string&,const std::string&,const StreamedNotes&,std::string&,std::string&,GhxWriteStats* = nullptr);
 bool writeChartAsOwn(const std::string&,const Chart&,std::string&,std::string&,GhxWriteStats* = nullptr);
 // The game's old .ghc, asked for (Save as .ghc, issue #122): every note
@@ -114,9 +125,9 @@ bool writeOwnGhc(const std::string&,const std::string&,const StreamedNotes&,std:
 bool writeChartAsOwnGhc(const std::string&,const Chart&,std::string&,GhxWriteStats* = nullptr);
 // What writeOwnChart will make of a chart: its total, whether it counts more
 // than a billion notes (every one listed all the same, issue #124), whether
-// it cannot be listed (2^64 notes or more, or more than the disk holds
-// listed; whyTooBig says which: nothing is written), and the .ghx's size
-// (about) when listed.
+// it cannot be listed (more than the disk holds listed, or than a file can
+// be; whyTooBig says which: nothing is written), and the .ghx's size (about)
+// when listed.
 struct OwnChartPlan {
     Count total;
     bool pastBillion=false,asGhc=false,tooBig=false;

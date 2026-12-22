@@ -99,3 +99,28 @@ fork's own reader API in about 63 places:
 The engine now writes large charts with the automatic profile (the
 standalone writer's default) and small ones with both maximum and
 automatic, keeping the smaller file; `GHX_COMPRESSION` still picks one.
+
+## Pulseforge Rewrite 2.9.1 (2026-12-22): charts read from a .zst
+
+A local change, not upstream: `ghx::set_source_opener` in
+`include/ghx/reader.hpp` and `src/reader.cpp`. Every `ghx::Reader` (the
+`TemporalReader` prefetch workers too) asks the opener the engine set for
+its file before opening it, and reads from the `std::streambuf` that comes
+back when there is one, with `badbit` exceptions on, so that a damaged
+frame stops the read with its own message. The engine's opener
+(`src/ghx_chart.cpp`) answers for `<chart>.ghx.zst` only: zstd's seekable
+format read in place, frame by frame, each frame's checksum checked
+(`src/zst_file.cpp`), so a chart packed for a release is played without
+being unpacked first. Anything else opens the file as before.
+
+## Pulseforge Rewrite 2.9.1 (2026-12-22): note counts past 2^64
+
+A local change, not upstream: the root's `"notes"` of a revision-3 file may
+be a number past 2^64 (whole digits only, 4,096 at most; JSON keeps it as
+text). `ghx::Reader` then gives `declared_notes()` as 2^64 - 1 and keeps the
+number itself, every digit, in `declared_notes_text()`; any other number
+reads as before. `src/writer.cpp` copies a file's count through
+`declared_notes_text()`, so rewriting a file keeps it. The engine counts
+the notes it reads with no top (`src/count.hpp`) and checks them against
+that number: every note is still a record of its own, only the count is
+longer than 64 bits.

@@ -31,6 +31,7 @@
 #include "flp_count.hpp"
 #include "ghx_chart.hpp"
 #include "sniff.hpp"
+#include "zst_pack.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
 #include "json.hpp"
@@ -1628,6 +1629,7 @@ void testChartNameOrder() {
     SCHECK(chartFormatRank("A.GHN") < chartFormatRank("a.ghac") && chartFormatRank("a.ghac") < chartFormatRank("a.ghc") &&
            chartFormatRank("a.ghc") < chartFormatRank("a.ghb") && chartFormatRank("a.ghb") == kLastOldRank &&
            chartFormatRank("a.ghx") == kGhxRank && chartFormatRank("a.ghxs") == kGhxsRank && chartFormatRank("a.json") == kJsonRank &&
+           chartFormatRank("A.GHX.ZST") == kGhxRank && chartFormatRank("a.json.zst") == kRankCount &&
            chartFormatRank("a.thr") < chartFormatRank("a.bin") && chartFormatRank("a.bin") < chartFormatRank("a.raid") &&
            chartFormatRank("a.txt") == kRankCount);
     fs::remove(dir / "mixed.ghc");
@@ -1635,6 +1637,31 @@ void testChartNameOrder() {
     // The JSON saved later than the .ghx (by more than 2 s): the newest is played.
     fs::last_write_time(dir / "mixed.json", at + std::chrono::seconds(30));
     SCHECK(played() == "mixed.json");
+#if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+    // A .ghx packed with Zstandard (2.9.1), the song's only chart: played as
+    // it is, a chart of the song's name (Normal), not "Mixed.ghx"; beside the
+    // .ghx it was packed from, the newer of the two.
+    const std::string ghx = [&] {
+        std::ifstream in(dir / "mixed.ghx", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    }();
+    fs::remove(dir / "mixed.json");
+    put(dir / "mixed.ghx.zst", zstSeekableRaw(ghx, 1000));
+    fs::last_write_time(dir / "mixed.ghx.zst", at + std::chrono::seconds(60));
+    SCHECK(played() == "mixed.ghx.zst");
+    fs::remove(dir / "mixed.ghx");
+    {
+        SongScan s;
+        scanModsDir(str(base / "mods"), s);
+        bool found = false;
+        for (const SongEntry& e : s.songs)
+            if (e.songKey == "mixed") found = e.diffs.size() == 1 && e.diffs[0] == "Normal" && endsWithI(e.chartPaths[0], "mixed.ghx.zst");
+        SCHECK(found);
+        Chart c;
+        std::string why;
+        SCHECK(loadChartFile(str(dir / "mixed.ghx.zst"), "Normal", c, why) && c.playerNotes + c.opponentNotes == Count(8));
+    }
+#endif
     fs::remove_all(base);
 }
 

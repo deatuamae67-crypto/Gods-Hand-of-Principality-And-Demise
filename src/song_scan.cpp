@@ -27,6 +27,7 @@
 #include "chart_stream.hpp"
 #include "ghx_chart.hpp"
 #include "common.hpp"
+#include "zst_file.hpp"
 #include "flp_import.hpp"
 #include "json.hpp"
 #include "scene.hpp"
@@ -288,10 +289,17 @@ bool oldChartPastBillion(const fs::path& old) {
 
 // A .ghx listing past a billion notes (revision 3, issue #124).
 bool ghxListsPastBillion(const fs::path& ghx) {
-    std::ifstream in(ghx, std::ios::binary);
     unsigned char h[8] = {};
-    in.read(reinterpret_cast<char*>(h), 8);
-    return in.gcount() == 8 && h[4] == 3 && h[5] == 0 && h[6] == 0 && h[7] == 0;
+    if (zst::isPackedChart(pathStr(ghx))) {  // packed with Zstandard: its first frame
+        zst::File z;
+        std::string err;
+        if (!z.open(pathStr(ghx), err) || !z.read(0, h, 8, err)) return false;
+    } else {
+        std::ifstream in(ghx, std::ios::binary);
+        in.read(reinterpret_cast<char*>(h), 8);
+        if (in.gcount() != 8) return false;
+    }
+    return h[4] == 3 && h[5] == 0 && h[6] == 0 && h[7] == 0;
 }
 
 // One chart a name (2.9.0): every format the game reads is played as it is
@@ -308,11 +316,20 @@ bool ghxListsPastBillion(const fs::path& ghx) {
 int chartFormatRank(const std::string& name) {
     static constexpr const char* kOrder[] = {".ghn", ".ghac", ".ghc", ".ghb", ".ghx", ".ghxs", ".json", ".thr", ".bin", ".raid"};
     static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
+    if (zst::isPackedChart(name)) return kGhxRank;  // a .ghx packed with Zstandard, read where it is
     for (size_t i = 0; i < std::size(kOrder); ++i)
         if (endsWithI(name, kOrder[i])) return int(i);
     return int(std::size(kOrder));
 }
 namespace {
+
+// A chart's name without its format: x for x.ghx, x.json and x.ghx.zst (a
+// .ghx packed with Zstandard).
+std::string chartStem(const fs::path& c) {
+    fs::path n = c.filename();
+    if (zst::isPackedChart(pathStr(n))) n = n.stem();
+    return pathStr(n.stem());
+}
 
 void keepOneChartAName(std::vector<fs::path>& charts) {
     struct Found {
@@ -332,7 +349,7 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
         }
         Found f;
         f.file = c;
-        f.stem = toLower(pathStr(c.stem()));
+        f.stem = toLower(chartStem(c));
         f.rank = chartFormatRank(n);
         f.lossy = endsWithI(n, ".bin") || endsWithI(n, ".raid");
         std::error_code ec;
@@ -725,7 +742,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     } else {
         std::vector<std::pair<std::string, std::string>> found;
         for (const fs::path& c : charts) {
-            std::string stem = pathStr(c.stem());
+            std::string stem = chartStem(c);
             const std::string ls = toLower(stem);
             std::string diff;
             if (ls == key || songPathName(stem) == key || ls == "chart") diff = "Normal";  // "chart": iutk's Chart.bin

@@ -30,6 +30,9 @@
 #include "ghx/reader.hpp"
 #include "sniff.hpp"
 #include "sha256.hpp"
+#include "zst_file.hpp"
+#include "zst_pack.hpp"
+#include "miniz.h"
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -643,16 +646,32 @@ void testOwnChartAndCache(const fs::path& base) {
         spam.compressedSpam = true;
         CHECK(writeChartAsGhc(str(base / "spam.ghc"), spam, err) && fs::exists(base / "spam.ghc"));
         CHECK(writeChartAsOwn(str(base / "spam.ghx"), spam, saved, err, &st) && st.listed && saved == str(base / "spam.ghx"));
-        // More than any .ghx lists (2^64 notes), or more than the disk holds
-        // listed: nothing is written (never a file of notes counting for
-        // more), and why.
+        // More than the disk holds listed, or than a file can be (8 EiB):
+        // nothing is written (never a file of notes counting for more), and
+        // why. Any number of notes is listed (2.9.1: 2^64 and more too):
+        // only their size can stop it.
         Chart vast = small;
         Count c64;
         CHECK(Count::parseExpr("2^64", c64));
         vast.setCount(vast.notes[0], c64);
         vast.finalize(120);
         CHECK(!writeChartAsOwn(str(base / "vast.ghx"), vast, saved, err, &st) && st.tooBig && !st.asGhc &&
-              st.whyTooBig.find("2^64") != std::string::npos && !fs::exists(base / "vast.ghx") && !fs::exists(base / "vast.ghc"));
+              st.whyTooBig.find("would take about") != std::string::npos && st.whyTooBig.find("2^64") == std::string::npos &&
+              st.whyTooBig.find("more than a file can be") == std::string::npos && st.estimate > 1000000000000000ull &&
+              !fs::exists(base / "vast.ghx") && !fs::exists(base / "vast.ghc"));
+        for (const char* n : {"2^80", "2^65536-1"}) {
+            Chart beyond = small;
+            Count cb;
+            CHECK(Count::parseExpr(n, cb));
+            beyond.setCount(beyond.notes[0], cb);
+            beyond.finalize(120);
+            const bool refused = !writeChartAsOwn(str(base / "beyond.ghx"), beyond, saved, err, &st) && st.tooBig &&
+                                 st.whyTooBig.find("more than a file can be (8 EiB)") != std::string::npos &&
+                                 st.whyTooBig.find(cb.bits() > 1000 ? "10^19,7" : " EB") != std::string::npos &&
+                                 !fs::exists(base / "beyond.ghx") && !fs::exists(base / "beyond.ghx.part");
+            CHECK(refused);
+            if (!refused) std::printf("    %s: %s\n", n, st.whyTooBig.c_str());
+        }
         Chart wide = small;
         wide.setCount(wide.notes[0], Count(uint64_t(1) << 62));
         wide.finalize(120);
@@ -826,6 +845,221 @@ void testListed(const fs::path& base) {
     setGhxListedPast(0);
     CHECK(ghxListedPast() == kGhxMaxNotes);
 }
+
+// Charts packed with Zstandard (<chart>.ghx.zst, 2.9.1) read where they
+// are, in full, nothing unpacked to the disk: one past the resident budget
+// (read run by run) and a small one (GHX's own reader, record by record),
+// in frames that never meet a block's edge and in big ones, with and
+// without a seek table - the same chart as the .ghx, every note. Damage and
+// a file cut short are caught and said; the converter unpacks to a .ghx
+// byte for byte and reads it straight into other formats.
+// Past 2^64 notes (2.9.1): a .ghx lists any number of them, the count
+// kept whole. Its root says the count with every digit, GHX's reader takes
+// it, and a chart that holds fewer notes than it says is refused all the
+// same. (A .ghx really listing 2^64 notes would take petabytes: here a
+// small one says it has them.)
+void testPast64(const fs::path& base) {
+    std::string err, saved;
+    setGhxListedPast(1000);
+    Chart c;
+    c.title = "Past";
+    c.tempo.push_back({0, 120, 0});
+    for (int k = 0; k < 40; ++k) {
+        Note n;
+        n.time = 500 + 25.0 * k;
+        n.lane = uint16_t(k % 4);
+        c.notes.push_back(n);
+        c.setCount(c.notes.back(), Count(uint64_t(k == 7 ? 5000 : 2)));  // 5,078 in all
+    }
+    c.finalize(120);
+    GhxWriteStats st;
+    CHECK(writeChartAsOwn(str(base / "past.ghx"), c, saved, err, &st) && st.listed);
+    const std::string file = slurp(base / "past.ghx");
+    // The footer (GHP3, where the root's envelope is, its size, its SHA-256)
+    // and the envelope (1 and the root deflated, or 0 and the root).
+    CHECK(file.size() > 52 && file.compare(file.size() - 52, 4, "GHP3") == 0);
+    if (file.size() <= 52 || file.compare(file.size() - 52, 4, "GHP3") != 0) return;
+    uint64_t at = 0, size = 0, rawLen = 0;
+    std::memcpy(&at, file.data() + file.size() - 48, 8);
+    std::memcpy(&size, file.data() + file.size() - 40, 8);
+    const std::string env = file.substr(size_t(at), size_t(size));
+    std::memcpy(&rawLen, env.data() + 1, 8);
+    std::string root = env.substr(9);
+    if (env[0] == 1) {
+        root.assign(size_t(rawLen), '\0');
+        mz_ulong m = mz_ulong(rawLen);
+        CHECK(mz_uncompress(reinterpret_cast<unsigned char*>(root.data()), &m,
+                            reinterpret_cast<const unsigned char*>(env.data() + 9), mz_ulong(env.size() - 9)) == MZ_OK &&
+              m == rawLen);
+    }
+    const std::string was = "\"notes\":5078,";
+    CHECK(root.find(was) != std::string::npos);
+    if (root.find(was) == std::string::npos) return;
+    auto saying = [&](const std::string& count) {  // the file, its root saying `count` notes
+        std::string r = root;
+        r.replace(r.find(was), was.size(), "\"notes\":" + count + ",");
+        std::string e(1, '\0');
+        const uint64_t n = r.size();
+        e.append(reinterpret_cast<const char*>(&n), 8);
+        e += r;
+        Sha256 h;
+        h.update(e.data(), e.size());
+        const auto sha = h.finish();
+        std::string out = file.substr(0, size_t(at)) + e + "GHP3";
+        const uint64_t es = e.size();
+        out.append(reinterpret_cast<const char*>(&at), 8);
+        out.append(reinterpret_cast<const char*>(&es), 8);
+        out.append(reinterpret_cast<const char*>(sha.data()), 32);
+        return out;
+    };
+    // Its own count, written again: read as before.
+    put(base / "past-same.ghx", saying("5078"));
+    Chart back;
+    CHECK(loadChartFile(str(base / "past-same.ghx"), "Normal", back, err) && back.playerNotes + back.opponentNotes == Count(5078));
+    // 2^64 + 5,078: GHX's reader takes every digit...
+    const std::string past = "18446744073709556694";
+    put(base / "past-said.ghx", saying(past));
+    try {
+        ghx::Reader r(base / "past-said.ghx");
+        CHECK(r.declared_notes() == UINT64_MAX && r.declared_notes_text() == past);
+    } catch (const std::exception& e) {
+        CHECK(!"GHX's reader takes a count past 2^64");
+        std::printf("    %s\n", e.what());
+    }
+    CHECK(isGhxChart(str(base / "past-said.ghx")) && ghxDeclaredNotes(str(base / "past-said.ghx")) == UINT64_MAX);
+    // ...and the game counts every note it lists: 5,078, not what it says.
+    CHECK(!loadChartFile(str(base / "past-said.ghx"), "Normal", back, err) &&
+          err.find("not the notes it says it has") != std::string::npos);
+    // A count of every digit past 10^4096 - 1, or no whole number: not a .ghx.
+    for (const std::string& bad : {std::string(4097, '9'), std::string("5078.5"), std::string("1e30"), std::string("-5")}) {
+        put(base / "past-bad.ghx", saying(bad));
+        CHECK(!isGhxChart(str(base / "past-bad.ghx")) && ghxDeclaredNotes(str(base / "past-bad.ghx")) == 0);
+    }
+    setGhxListedPast(0);
+}
+
+void testPacked(const fs::path& base) {
+    std::string err;
+    setGhxListedPast(1000);
+    Chart big;
+    big.title = "Packed";
+    big.tempo.push_back({0, 120, 0});
+    for (int k = 0; k < 600; ++k) {
+        Note n;
+        n.time = 500 + 25.0 * k;
+        n.lane = uint16_t(k % 4);
+        n.side = uint8_t((k / 4) % 2);
+        if (k % 9 == 0) n.length = 100;
+        big.notes.push_back(n);
+        big.setCount(big.notes.back(), Count(uint64_t(k == 300 ? 12000000 : k % 50 == 0 ? 70000 : k < 100 ? 3 : 1)));
+    }
+    big.finalize(120);
+    Chart small;
+    small.title = "Small";
+    small.tempo.push_back({0, 150, 0});
+    for (int k = 0; k < 60; ++k) {
+        Note n;
+        n.time = 200 + 50.0 * k;
+        n.lane = uint16_t((k * 3) % 4);
+        n.side = uint8_t(k % 2);
+        small.notes.push_back(n);
+    }
+    small.finalize(150);
+    const fs::path z = base / "packed";
+    fs::create_directories(z);
+    std::string saved;
+    GhxWriteStats st;
+    CHECK(writeChartAsOwn(str(base / "big.ghx"), big, saved, err, &st) && st.listed);
+    CHECK(writeChartAsOwn(str(base / "small.ghx"), small, saved, err, &st));
+    const std::string bigPlain = slurp(base / "big.ghx"), smallPlain = slurp(base / "small.ghx");
+    Chart bigBack, smallBack;
+    CHECK(loadChartFile(str(base / "big.ghx"), "Normal", bigBack, err) && loadChartFile(str(base / "small.ghx"), "Normal", smallBack, err));
+    CHECK(ghxDeclaredNotes(str(base / "big.ghx")) > 10000000ull);
+    auto same = [&](const Chart& a, const Chart& b, const char* what) {
+        std::string why;
+        const bool ok = sameListed(a, b, why) && a.playerNotes + a.opponentNotes == b.playerNotes + b.opponentNotes;
+        if (!ok) std::printf("    %s: %s\n", what, why.c_str());
+        return ok;
+    };
+    struct Case {
+        const char* name;
+        const std::string* plain;
+        const Chart* back;
+        size_t frame;
+        bool table;
+    };
+    const Case cases[] = {{"big-997.ghx.zst", &bigPlain, &bigBack, 997, true},
+                          {"big-1m.ghx.zst", &bigPlain, &bigBack, 1u << 20, true},
+                          {"big-plain.ghx.zst", &bigPlain, &bigBack, 4093, false},
+                          {"small-509.ghx.zst", &smallPlain, &smallBack, 509, true},
+                          {"small-plain.ghx.zst", &smallPlain, &smallBack, 100000, false}};
+    for (const Case& c : cases) {
+        const fs::path f = z / c.name;
+        put(f, zstSeekableRaw(*c.plain, c.frame, c.table));
+        // Any byte of it, read where it is.
+        zst::File zf;
+        bool reads = zf.open(str(f), err) && zf.size() == c.plain->size();
+        uint64_t seed = 12345;
+        for (int i = 0; reads && i < 300; ++i) {
+            seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+            const uint64_t at = (seed >> 11) % c.plain->size();
+            const size_t n = size_t(std::min<uint64_t>((seed >> 3) % 5000 + 1, c.plain->size() - at));
+            std::string got(n, '\0');
+            reads = zf.read(at, got.data(), n, err) && got == c.plain->substr(size_t(at), n);
+        }
+        std::string past(4, '\0');
+        CHECK(reads && !zf.read(c.plain->size() - 2, past.data(), 4, err));
+        if (!reads)
+            std::printf("    %s: %s (%llu bytes of %zu)\n", c.name, err.c_str(), (unsigned long long)zf.size(), c.plain->size());
+        uint64_t size = 0;
+        CHECK(zst::seekableSize(str(f), size, err) == c.table && (!c.table || size == c.plain->size()));
+        // The chart, every note: the same as from the .ghx.
+        Chart got;
+        CHECK(hasGhxExtension(str(f)) && isGhxChart(str(f)) && ghxDeclaredNotes(str(f)) == ghxDeclaredNotes(str(base / (c.plain == &bigPlain ? "big.ghx" : "small.ghx"))));
+        const bool loaded = loadChartFile(str(f), "Normal", got, err);
+        if (!loaded) std::printf("    %s: %s\n", c.name, err.c_str());
+        CHECK(loaded && same(*c.back, got, c.name));
+    }
+    // Nothing unpacked beside them.
+    size_t files = 0;
+    for (const auto& e : fs::directory_iterator(z)) files += e.is_regular_file() && zst::isPackedChart(str(e.path().filename()));
+    CHECK(files == std::size(cases) && std::distance(fs::directory_iterator(z), fs::directory_iterator()) == std::ptrdiff_t(std::size(cases)));
+    // The converter: to a .ghx, unpacked byte for byte; to JSON, read as it is.
+    CHECK(convertChartFile(str(z / "big-997.ghx.zst"), str(base / "big-unpacked.ghx")) == 0 && slurp(base / "big-unpacked.ghx") == bigPlain);
+    CHECK(convertChartFile(str(z / "small-509.ghx.zst"), str(base / "small-from-zst.json")) == 0 &&
+          convertChartFile(str(base / "small.ghx"), str(base / "small-from-ghx.json")) == 0 &&
+          slurp(base / "small-from-zst.json") == slurp(base / "small-from-ghx.json") && !fs::exists(z / "small-509.ghx"));
+    // Damage: a frame that does not decode (a block of a kind zstd does not
+    // know), and a byte changed in what a frame holds (GHX's checksums).
+    for (const char* which : {"big", "small"}) {
+        const std::string& plain = std::string(which) == "big" ? bigPlain : smallPlain;
+        const size_t frame = std::string(which) == "big" ? 997 : 509;
+        const std::string good = zstSeekableRaw(plain, frame);
+        const size_t each = 13 + 3 + frame, k = (plain.size() / frame) / 2;
+        std::string bad = good;
+        bad[k * each + 13] = char(bad[k * each + 13] | 0x06);
+        put(z / "bad.ghx.zst", bad);
+        Chart c;
+        const bool read = loadChartFile(str(z / "bad.ghx.zst"), "Normal", c, err);
+        CHECK(!read && err.find("damaged") != std::string::npos);
+        if (read || err.find("damaged") == std::string::npos) std::printf("    %s, a frame damaged: %s\n", which, read ? "read" : err.c_str());
+        bad = good;
+        bad[k * each + 16 + frame / 2] = char(bad[k * each + 16 + frame / 2] ^ 0x5A);
+        put(z / "bad.ghx.zst", bad);
+        CHECK(!loadChartFile(str(z / "bad.ghx.zst"), "Normal", c, err));
+        // Cut short: neither a seek table nor whole frames.
+        put(z / "bad.ghx.zst", good.substr(0, good.size() - 7));
+        CHECK(!loadChartFile(str(z / "bad.ghx.zst"), "Normal", c, err) && !err.empty());
+        fs::remove(z / "bad.ghx.zst");
+    }
+    // Not Zstandard at all, named so.
+    put(z / "fake.ghx.zst", smallPlain);
+    {
+        zst::File zf;
+        CHECK(!zf.open(str(z / "fake.ghx.zst"), err) && !isGhxChart(str(z / "fake.ghx.zst")));
+    }
+    setGhxListedPast(0);
+}
 }  // namespace
 
 void runGhxTests() {
@@ -842,6 +1076,8 @@ void runGhxTests() {
     testWriter(base);
     testOwnChartAndCache(base);
     testListed(base);
+    testPacked(base);
+    testPast64(base);
     fs::remove_all(base);
 }
 

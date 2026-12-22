@@ -47,8 +47,8 @@ bool writeListedGhx(const std::string& path, const std::string& skeleton, const 
 bool writeChartAsListedGhx(const std::string& path, const Chart& chart, std::string& err, GhxWriteStats* stats,
                            bool listAll);
 // Past a billion: the blocks' size and about the bytes a .ghx listing every
-// note takes, false (why) when that cannot be (2^64 notes or more, or more
-// than the disk holds).
+// note takes, false (why) when that cannot be (more than the disk holds, or
+// than a file can be: 8 EiB). Any number of notes (2.9.1: past 2^64 too).
 bool planListedGhx(const std::string& path, const StreamedNotes& sn, const Count& total, size_t& target, double& need,
                    std::string& why);
 // "11.0 GB" (powers of 1000).

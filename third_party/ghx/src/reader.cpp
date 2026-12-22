@@ -14,6 +14,7 @@
 #endif
 #include <openssl/sha.h>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <limits>
 #include <map>
@@ -449,8 +450,13 @@ void validate_events_json(V data) {
     auto root=parse(data);check(root.type==Node::Array,"expected events array");
     for(const auto& n:root.array)event_shape(n);
 }
+namespace {std::atomic<SourceOpener> source_opener{nullptr};}
+void set_source_opener(SourceOpener opener) noexcept {source_opener.store(opener);}
 Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks):Reader(path,reuse_decoded_blocks,0){}
-Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size):file_(path,std::ios::binary),reuse_decoded_blocks_(reuse_decoded_blocks) {
+Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size):reuse_decoded_blocks_(reuse_decoded_blocks) {
+    if(auto open=source_opener.load())source_=open(path);
+    if(source_){file_.std::basic_ios<char>::rdbuf(source_.get());file_.exceptions(std::ios::badbit);}
+    else file_.open(path,std::ios::binary);
     check(bool(file_),"cannot open GHX");
     file_.seekg(0,std::ios::end);
     auto end=file_.tellg(); check(end>=std::streampos(60),"truncated GHX");
@@ -533,7 +539,20 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
         revision_=static_cast<unsigned>(base);group_width_=static_cast<std::size_t>(width);
     }
     check(root.type==Node::Object && root.object.size()==(revision_==7?14u:revision_==6?13u:revision_==5?9u:revision_>=3?8u:revision_==2?4u:3u)+(wire_revision_==8?2u:0u),"invalid manifest schema");
-    total_=unsigned_number(root.at("notes"));
+    {
+        // Pulseforge Rewrite (a local change, not upstream): a paged chart
+        // (revision 3 on) may list 2^64 notes or more, every one a record.
+        // Then declared_notes() is 2^64 - 1 and declared_notes_text() has
+        // every digit (at most 4,096 of them: far past what any file could
+        // list).
+        const auto& n=root.at("notes");
+        U x=0;
+        const bool digits=n.type==Node::Number && !n.text.empty() && n.text.size()<=4096 && n.text.front()>='1' &&
+            std::all_of(n.text.begin(),n.text.end(),[](char c){return c>='0' && c<='9';});
+        if(digits && revision_>=3 && std::from_chars(n.text.data(),n.text.data()+n.text.size(),x).ec==std::errc::result_out_of_range){
+            total_=std::numeric_limits<U>::max();total_text_=n.text;
+        } else total_=unsigned_number(n);
+    }
     if(revision_==5||revision_==7){
         const auto& bank=root.at("models");
         check(bank.type==Node::Array&&bank.array.size()==5,"invalid model bank");
