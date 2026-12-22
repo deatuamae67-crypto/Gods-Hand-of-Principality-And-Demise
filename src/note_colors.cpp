@@ -4,6 +4,7 @@
 #include "note_colors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -15,10 +16,12 @@ namespace {
 
 // One colour from a hue (degrees), full saturation and brightness.
 uint32_t hueColor(double hue) {
-    hue = std::fmod(hue, 360.0);
-    if (hue < 0) hue += 360.0;
+    if (!(hue >= 0.0 && hue < 360.0)) {  // of() gives 0..360 already: no fmod per note
+        hue = std::fmod(hue, 360.0);
+        if (hue < 0) hue += 360.0;
+    }
     const double h = hue / 60.0;
-    const double x = 1.0 - std::fabs(std::fmod(h, 2.0) - 1.0);
+    const double x = 1.0 - std::fabs(h - 2.0 * std::floor(h * 0.5) - 1.0);  // fmod(h, 2), exactly
     double r = 0, g = 0, b = 0;
     switch (int(h)) {
         case 0: r = 1, g = x; break;
@@ -200,8 +203,14 @@ const float kQuantSwap063[kQuantCount][3] = {
     {0.44f, 0.31f, 0},   {0.03f, 0, -0.63f},      {0.29f, 1, -0.89f},     {-0.33f, 0.29f, -0.7f}, {0.04f, -0.86f, -0.23f},
     {0.46f, 0, -0.46f},  {0, 0, -1},              {0.2f, -0.36f, -0.74f}, {0.17f, -0.57f, -0.27f}, {0.23f, 0.76f, -0.83f}};
 
-uint32_t colorSwap(uint32_t rgb, const float hsb[3]) {
-    // rgb2hsv and hsv2rgb as the shader has them.
+namespace {
+
+// rgb2hsv and hsv2rgb as the colour-swap shader has them (hue in turns).
+struct Hsv {
+    double h, s, v;
+};
+
+Hsv toHsv(uint32_t rgb) {
     const double r = double((rgb >> 16) & 255) / 255.0, g = double((rgb >> 8) & 255) / 255.0, b = double(rgb & 255) / 255.0;
     const double mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
     double h = 0;
@@ -210,9 +219,10 @@ uint32_t colorSwap(uint32_t rgb, const float hsb[3]) {
         else if (mx == g) h = ((b - r) / d + 2.0) / 6.0;
         else h = ((r - g) / d + 4.0) / 6.0;
     }
-    h += double(hsb[0]);
-    const double s = std::clamp((mx > 0 ? d / mx : 0.0) + double(hsb[1]), 0.0, 1.0);
-    const double v = mx * (1.0 + double(hsb[2]));
+    return {h, mx > 0 ? d / mx : 0.0, mx};
+}
+
+uint32_t fromHsv(double h, double s, double v) {
     auto channel = [&](double k) {
         double f = h + k;
         f -= std::floor(f);
@@ -220,6 +230,29 @@ uint32_t colorSwap(uint32_t rgb, const float hsb[3]) {
         return uint32_t(std::lround(std::clamp(v * (1.0 + (c - 1.0) * s), 0.0, 1.0) * 255.0));
     };
     return channel(1.0) << 16 | channel(2.0 / 3.0) << 8 | channel(1.0 / 3.0);
+}
+
+// The red arrow as it is, and each division's 0.6.3 colour from it, worked
+// out once rather than for every note drawn.
+const Hsv& redArrowHsv() {
+    static const Hsv red = toHsv(kRedArrow);
+    return red;
+}
+
+uint32_t quantRed(int i) {
+    static const auto table = [] {
+        std::array<uint32_t, kQuantCount> t{};
+        for (int k = 0; k < kQuantCount; ++k) t[size_t(k)] = colorSwap(kRedArrow, kQuantSwap063[k]);
+        return t;
+    }();
+    return table[size_t(i)];
+}
+
+}  // namespace
+
+uint32_t colorSwap(uint32_t rgb, const float hsb[3]) {
+    const Hsv c = toHsv(rgb);
+    return fromHsv(c.h + double(hsb[0]), std::clamp(c.s + double(hsb[1]), 0.0, 1.0), c.v * (1.0 + double(hsb[2])));
 }
 
 double rainbowTurns(double ms, double beat, double cycleSeconds) {
@@ -235,7 +268,7 @@ uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t si
             const int at = i < 0 ? 0 : i;
             // JS Engine 0.6.3's swap of the red arrow, unless the player has
             // changed this division's colour (Options > Note colors).
-            if (redArrow && gQuant[at][0] == kDefaultQuantColors[at][0]) return colorSwap(kRedArrow, kQuantSwap063[at]);
+            if (redArrow && gQuant[at][0] == kDefaultQuantColors[at][0]) return quantRed(at);
             return gQuant[at][0];
         }
         case kGrayscale: return redArrow ? 0x737373 : 0xA0A0A0;  // JS Engine's greys: GRAY_NOTE_assets', 0.7.3+'s
@@ -248,8 +281,8 @@ uint32_t of(int preset, int side, int lane, double beatsSinceChange, uint32_t si
             double hue = (rainbowTurns - std::floor(rainbowTurns)) * 360.0;
             if (hueStep > 0) hue = std::floor(hue / hueStep + 1e-9) * hueStep;
             if (redArrow) {  // 0.6.3's: the red arrow's own hue turned (colorSwap.hue = time / 5000)
-                const float hsb[3] = {float(hue / 360.0), 0, 0};
-                return colorSwap(kRedArrow, hsb);
+                const Hsv& red = redArrowHsv();
+                return fromHsv(red.h + double(float(hue / 360.0)), red.s, red.v);
             }
             return hueColor(hue);
         }
