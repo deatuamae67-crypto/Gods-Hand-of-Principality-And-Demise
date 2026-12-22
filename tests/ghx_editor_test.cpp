@@ -4,6 +4,7 @@
 #include "ghx/reader.hpp"
 #include "ghx/encoder.hpp"
 #include "../third_party/ghx/src/worker_pool.hpp"
+#include "../third_party/ghx/src/note_shape.hpp"
 #include <atomic>
 #include <set>
 #include <sstream>
@@ -190,6 +191,90 @@ int main(int argc,char** argv){
                 })==112&&seen==112,"window cache independent decode");
                 if(indexed){ghx::TemporalReader temporal(path);check(temporal.fully_verified()&&temporal.query("-1","1")==112,"window cache indexed count");}
             }
+        }
+        // GHX 4cf43c6: a decode that built every field from checked numeric
+        // coefficients says so (the reader then skips its second JSON pass);
+        // any string type, exponent or other literal keeps the full check.
+        // Codec 4 rebuilds predictive columns; codec 16 packed columns, whose
+        // numbers (and lanes with no fraction) are proven too.
+        {
+            auto records=[](unsigned rows,const std::string& odd,unsigned at){
+                std::string raw;
+                for(unsigned i=0;i<rows;++i){
+                    std::string note=i==at?odd:"["+std::to_string(i/4)+(i%4?"."+std::to_string(i%4*25):"")+","+
+                        std::to_string(i%4)+","+(i%3==1?"12.5":"0")+(i%5==0?",null":"")+"]";
+                    const auto n=static_cast<uint32_t>(note.size());
+                    raw.append(4,'\0');for(unsigned j=0;j<4;++j)raw.push_back(char((n>>(8*j))&255));raw+=note;
+                }
+                return raw;
+            };
+            for(unsigned codec:{4u,16u}){
+                auto shapeOf=[&](const std::string& raw){
+                    const auto packed=ghx::encode_block_as(codec,raw);
+                    ghx::detail::DecodedShape shape;
+                    check(ghx::detail::decode_for_reader(codec,packed,raw.size(),shape)==raw,"shape decode exact");
+                    return shape.generated_json;
+                };
+                check(shapeOf(records(600,"",9999)),"checked decimal records are generated JSON");
+                check(!shapeOf(records(600,"[3.5,1,0,\"Hurt Note\"]",300)),"a string type keeps validation");
+                check(!shapeOf(records(600,"[1e2,1,0]",300)),"an exponent keeps validation");
+                check(!shapeOf(records(600,"[3.5,1,86.95652173913044]",300)),"a long fraction keeps validation");
+                // Not a valid note: whichever way the lanes are packed, the
+                // block must reach the validator, which turns it away.
+                auto lanes=records(600,"",9999);
+                for(std::size_t p=0;p<lanes.size();){
+                    const auto n=static_cast<unsigned char>(lanes[p+4])|static_cast<unsigned char>(lanes[p+5])<<8;
+                    auto note=lanes.substr(p+8,n);const auto comma=note.find(',');
+                    if(note[comma+1]=='1'){lanes.insert(p+8+comma+2,".5");const auto m=n+2;lanes[p+4]=char(m&255);lanes[p+5]=char(m>>8);p+=8+m;}
+                    else p+=8+n;
+                }
+                check(!shapeOf(lanes),"a fractional lane keeps validation");
+            }
+        }
+        // GHX 4cf43c6: starts windows with integer ends compare only the
+        // integer part of fixed-point stamps. The same windows spelled with
+        // fractions or exponents take the exact decimal path; both must agree
+        // with a count in quarter milliseconds, for query() and page().
+        {
+            ghx::WriterOptions o;o.indexed=true;o.block_size=4096;o.profile=ghx::CompressionProfile::automatic;
+            std::ostringstream stream(std::ios::binary|std::ios::out);
+            ghx::Writer writer(stream,o);
+            std::vector<std::pair<int64_t,int64_t>> quarters; // start, end
+            for(int i=-12;i<3000;++i){
+                const int64_t q=i;const auto whole=std::to_string((q<0?-q:q)/4);
+                std::string t=(q<0?"-":"")+whole+(q%4?"."+std::to_string((q<0?-q:q)%4*25):"");
+                if(i>=0&&i%11==0)t=std::to_string(q*25)+"e-2";
+                else if(i>=0&&i%13==0&&q%4==0)t+=".0";
+                const bool hold=i%3==1;
+                const std::string sus=hold?"12.5":i%3==2?"0.0":"0";
+                writer.append(0,"["+t+","+std::to_string((i%4+4)%4)+","+sus+"]");
+                quarters.push_back({q,q+(hold?50:0)});
+            }
+            check(writer.finish("{\"song\":{\"notes\":[{\"sectionNotes\":[]}]}}")==quarters.size(),"window shortcut count");
+            auto path=dir/"window-shortcut.ghx";
+            {const auto bytes=stream.str();std::ofstream out(path,std::ios::binary);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));}
+            ghx::TemporalReader temporal(path);check(temporal.fully_verified()&&temporal.blocks()>1,"window shortcut blocks");
+            auto expected=[&](int64_t a,int64_t b,bool overlaps){
+                uint64_t n=0;for(auto [s,e]:quarters)n+=s<b&&(s>=a||(overlaps&&e>a));return n;
+            };
+            auto paged=[&](const char* a,const char* b,ghx::QueryMode mode){
+                uint64_t n=0;ghx::PagePosition at{};
+                do at=temporal.page(a,b,at,7,1u<<20,[&](ghx::RecordAddress,const ghx::NoteRecord&){++n;},mode);while(!at.done);
+                return n;
+            };
+            struct W{const char* a;const char* b;const char* fa;const char* fb;int64_t qa,qb;};
+            for(auto w:{W{"100","200","100.0","2e2",400,800},W{"0","2","0.00","2.0",0,8},W{"0","1","0e0","1.000",0,4},
+                        W{"7","8","7.0","8.0",28,32},W{"749","750","749.0","750.0",2996,3000},W{"5","5000","5.0","5000.0",20,12000}}){
+                const auto starts=expected(w.qa,w.qb,false),overlaps=expected(w.qa,w.qb,true);
+                check(temporal.query(w.a,w.b)==starts&&temporal.query(w.fa,w.fb)==starts,"integer window starts count");
+                check(paged(w.a,w.b,ghx::QueryMode::starts)==starts&&paged(w.fa,w.fb,ghx::QueryMode::starts)==starts,"integer window page count");
+                check(temporal.query(w.a,w.b,{},~uint64_t{0},ghx::QueryMode::overlaps)==overlaps&&
+                      paged(w.a,w.b,ghx::QueryMode::overlaps)==overlaps,"integer window overlaps count");
+            }
+            check(temporal.query("-1","0")==expected(-4,0,false)&&temporal.query("-3","-2.5")==expected(-12,-10,false),"negative window");
+            check(temporal.query("100.25","200.5")==expected(401,802,false),"fractional window");
+            ghx::Reader rd(path);uint64_t seen=0;
+            check(rd.visit_all([&](const ghx::NoteRecord&){++seen;})==quarters.size()&&seen==quarters.size(),"window shortcut full read");
         }
         // GHX a027d54's automatic profile: every record exact, and a flat
         // manifest deflated with GHXD's preset dictionary when that is smaller.

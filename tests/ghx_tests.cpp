@@ -8,12 +8,14 @@
 // a billion too (issue #124); damaged files turned away; old formats to .ghx.
 
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -28,6 +30,7 @@
 #include "ghx_editor.hpp"
 #endif
 #include "ghx/reader.hpp"
+#include "ghx/temporal.hpp"
 #include "sniff.hpp"
 #include "sha256.hpp"
 #include "zst_file.hpp"
@@ -510,14 +513,55 @@ void testNoteShapes() {
     };
     const char* good[] = {"[1,2,3]", " [ 1.5 , 0 , 0 , \"Hurt Note\" ] ", "[1,2,3,true,null,false]", "[1e3,2,-3E-2]", "[-0,0,0]",
                           "[1,2,3,\"\\u00e9\\ud83d\\ude00 \\n\\/\"]", "[1,2,3,\"\xC3\xA9\xF0\x9F\x98\x80\"]",
-                          "[1,2,3,{\"a\":1}]", "[1,2,3,[4]]", "[0.25,7,0,\"\",\"x\"]"};
+                          "[1,2,3,{\"a\":1}]", "[1,2,3,[4]]", "[0.25,7,0,\"\",\"x\"]",
+                          // GHX 4cf43c6's compact types: null and one digit
+                          "[120.00000000001,0,0,null]", "[8,1,0,9]", "[8,1,0,10]", "[1,2,3, null ]", "[1,2,3,0]",
+                          "[1,2,3,0.5]", "[1,2,3,-1]"};
     for (const char* n : good) CHECK(ok(n));
     const char* bad[] = {"[1,2.5,3]", "[1,2E5,3]", "[1,2]", "[\"1\",2,3]", "[1,2,3,]", "[01,2,3]", "[1,2,3,\"\\ud800\"]",
                          "[1,2,3,\"\xC0\x80\"]", "[1,2,3,\"\xED\xA0\x80\"]", "[1,2,3,tru]", "[1,2,3] x", "[1,2,3,{\"a\":1,\"a\":2}]",
                          "[1,2,1e]", "[1,2,3,\"a\x01\"]", "[1,2,3,\"\\q\"]", "[1,2,-]", "[1,2,3", "{\"a\":[1,2,3]}", "[1,true,3]",
-                         "[1,2,3,\"\\u12\"]", "[1,2,3,\"\xF4\x90\x80\x80\"]", "[.5,1,0]", "[1,2,3,nul]"};
+                         "[1,2,3,\"\\u12\"]", "[1,2,3,\"\xF4\x90\x80\x80\"]", "[.5,1,0]", "[1,2,3,nul]",
+                         "[1,2,3,nullx]", "[1,2,3,01]", "[1,2,3,0x]", "[1,2,3,0.]", "[1,2,3,nullnull]", "[1,2,3,null"};
     for (const char* n : bad) CHECK(!ok(n));
     CHECK(!ok(std::string("[1,2,3,\"a\0b\"]", 13)));
+}
+
+// A block's time bounds (GHX 4cf43c6 keeps fixed-point taps as their lowest
+// and highest tokens): exactly the bounds of the exact decimal arithmetic,
+// for taps, holds, integers, exponents, negatives, ties spelled with trailing
+// zeroes and zero; noncanonical spellings are still turned away.
+void testTemporalBounds() {
+    auto raw = [](std::initializer_list<const char*> notes) {
+        std::string r;
+        for (const char* n : notes) {
+            const uint32_t len = uint32_t(std::strlen(n));
+            r.append(4, '\0');
+            for (int i = 0; i < 4; ++i) r += char((len >> (8 * i)) & 255);
+            r += n;
+        }
+        return r;
+    };
+    using B = std::array<std::string, 3>;
+    CHECK((ghx::temporal_bounds(raw({"[10.5,0,0]", "[3,1,0]", "[10.50,2,0]", "[2.25,0,100]", "[7.125,0,2.5]", "[1e1,0,0]",
+                                     "[0.75,3,0]", "[-1.5,0,0]"})) == B{"-15e-1", "105e-1", "10225e-2"}));
+    CHECK((ghx::temporal_bounds(raw({"[0.5,0,0]", "[0.25,1,0]", "[1.75,2,0]", "[1.7500,3,0]"})) == B{"25e-2", "175e-2", "175e-2"}));
+    CHECK((ghx::temporal_bounds(raw({"[5.10,0,0]", "[5.1,1,0]"})) == B{"51e-1", "51e-1", "51e-1"}));
+    CHECK((ghx::temporal_bounds(raw({"[0,0,0]", "[0.0,1,0]", "[0.000,2,0]"})) == B{"0", "0", "0"}));
+    CHECK((ghx::temporal_bounds(raw({"[100,0,50]", "[120.5,1,0]"})) == B{"1e2", "1205e-1", "15e1"}));
+    CHECK((ghx::temporal_bounds(raw({"[5,0,0]", "[4.99,1,0]"})) == B{"499e-2", "5e0", "5e0"}));
+    CHECK((ghx::temporal_bounds(raw({"[7.5,1,0]", "[7,0,0]"})) == B{"7e0", "75e-1", "75e-1"}));
+    CHECK((ghx::temporal_bounds(raw({"[123456789012345678.25,0,0]", "[123456789012345678.5,1,0]"})) ==
+           B{"12345678901234567825e-2", "1234567890123456785e-1", "1234567890123456785e-1"}));
+    for (const char* bad : {"[05.5,0,0]", "[00.5,0,0]", "[5.,0,0]"}) {
+        bool threw = false;
+        try {
+            ghx::temporal_bounds(raw({"[1.5,0,0]", bad}));
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
 }
 
 // SHA-256 (every .ghx block is checked with it) with the processor's own
@@ -1268,6 +1312,7 @@ void runGhxTests() {
     fs::remove_all(base);
     fs::create_directories(base);
     testNoteShapes();
+    testTemporalBounds();
     testSha256();
 #ifdef GH_ENABLE_GHX
     testReferenceFiles(base);

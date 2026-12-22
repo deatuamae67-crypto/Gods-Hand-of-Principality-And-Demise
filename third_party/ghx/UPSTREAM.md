@@ -124,3 +124,44 @@ reads as before. `src/writer.cpp` copies a file's count through
 the notes it reads with no top (`src/count.hpp`) and checks them against
 that number: every note is still a record of its own, only the count is
 longer than 64 bits.
+
+## Standalone 4cf43c6 (2026-12-22)
+
+The standalone repository's pull request 21 ("Shrink automatic GHX1 mod
+charts and accelerate exact decimal reads", commits `2a0db26` and
+`ea31af9`):
+
+- `src/codec.cpp`, `src/encoder.cpp` and `src/note_shape.hpp` take its
+  changes as they are: `detail::DecodedShape` (the outer decode says when
+  every field of its records was built from checked numeric coefficients),
+  a literal's tag and length written in one append, a bounded reservation
+  for long decimal columns, and the automatic encoder's extra trials
+  (Zstandard level 19, and raw LZMA2 extreme in the full build, for a
+  winning timestamp stream; level 19 for a winning ID 8 packet). The fork's
+  portable guard keeps raw LZMA out of the portable build.
+- `src/reader.cpp` keeps the fork's code and takes the ideas: the compact
+  note check accepts a fourth field of `null` or one digit, and
+  `read_block` and the parallel validator skip `note_shape` for a block
+  whose decode proved its JSON. A cache hit, a trained block and anything
+  unproven are validated as before; hashes, framing, counts, sections,
+  ordering and time bounds are checked for every record either way.
+- `src/temporal.cpp` keeps the fork's accumulator and queries, with the
+  ideas ported. `TemporalBoundsAccumulator` keeps nonnegative fixed-point
+  taps (sustain spelled `0`) as their lowest and highest tokens until
+  `finish()`, beside its int64 path and the exact path, and merges the
+  three there. `query` and `page` in starts mode read only a note's first
+  number (no sustain arithmetic), and with integer window ends only its
+  integer part (`fixed_floor`, which also refuses a leading zero, so it
+  takes exactly the spellings `Time::parse` takes without an exponent).
+- A local addition: binary columns (IDs 16 to 26) also prove a packed
+  sustain column, and a packed lane column whose values all have scale
+  zero. Their literals are `NumberText::format` of range-checked integers,
+  as the packed timestamp column's are upstream.
+
+Ten mod charts (7.26 million notes, packed as the engine saves large
+charts): 58% of the notes are in proven blocks, and verified full reads
+took 2,225 ms instead of 2,699 (up to 1.83 times faster). Tests:
+`tests/ghx_tests.cpp` (note shapes, exact time bounds) and
+`tests/ghx_editor_test.cpp` (the proof per codec, a fractional lane still
+validated; integer, fractional and exponent windows through `query` and
+`page` against a count in quarter milliseconds).
