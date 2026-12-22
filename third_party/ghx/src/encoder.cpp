@@ -110,20 +110,35 @@ S deflate_bytes(V input,int level,int strategy=Z_DEFAULT_STRATEGY) {
     int r=deflate(&z,Z_FINISH);auto size=z.total_out;deflateEnd(&z);
     check(r==Z_STREAM_END,"zlib compression failed");out.resize(size);return out;
 }
+// Pulseforge Rewrite's portable build (GHX_PORTABLE_CODECS) writes GHX on the
+// engine's own stand-ins for the libraries, which decode bzip2, XZ and LZMA2
+// but do not encode them: those candidates are then not offered (an empty
+// payload never wins), and every file written is read by every build.
 S bzip(V input,int level) {
+#ifdef GHX_PORTABLE_CODECS
+    (void)input;(void)level;return {};
+#else
     unsigned n=static_cast<unsigned>(input.size()+input.size()/100+601);
     S out(n,'\0');int r=BZ2_bzBuffToBuffCompress(out.data(),&n,const_cast<char*>(input.data()),
         static_cast<unsigned>(input.size()),level,0,30);
     check(r==BZ_OK,"bzip2 compression failed");out.resize(n);return out;
+#endif
 }
 S xz(V input,std::uint32_t preset) {
+#ifdef GHX_PORTABLE_CODECS
+    (void)input;(void)preset;return {};
+#else
     S out(lzma_stream_buffer_bound(input.size()),'\0');std::size_t n=0;
     auto r=lzma_easy_buffer_encode(preset,LZMA_CHECK_CRC64,nullptr,
         reinterpret_cast<const std::uint8_t*>(input.data()),input.size(),
         reinterpret_cast<std::uint8_t*>(out.data()),&n,out.size());
     check(r==LZMA_OK,"XZ compression failed");out.resize(n);return out;
+#endif
 }
 S raw_lzma(V input,std::uint32_t preset,int lc=-1) {
+#ifdef GHX_PORTABLE_CODECS
+    (void)input;(void)preset;(void)lc;return {};
+#else
     lzma_options_lzma opts{};check(!lzma_lzma_preset(&opts,preset),"invalid raw LZMA2 preset");
     opts.dict_size=detail::raw_dictionary(input.size());
     if(lc>=0){opts.lc=static_cast<unsigned>(lc);opts.lp=0;opts.pb=0;}
@@ -134,6 +149,7 @@ S raw_lzma(V input,std::uint32_t preset,int lc=-1) {
         reinterpret_cast<std::uint8_t*>(out.data()),&n,out.size());
     if(r==LZMA_BUF_ERROR)return {};
     check(r==LZMA_OK,"raw LZMA2 compression failed");out.resize(n);return out;
+#endif
 }
 S compact_lzma(V input) {
     S best;
@@ -465,12 +481,13 @@ std::vector<S> binary_candidates(const std::vector<V>& tokens,bool patched=false
     }
     return result;
 }
-// Apple libc++ in supported SDKs lacks floating-point from_chars.
+// Apple libc++ in supported SDKs lacks floating-point from_chars, and so
+// does the Android NDK's libc++ (LLVM 18; it is not there before LLVM 20).
 // This is only a candidate parser; the caller checks exact token rendering
 // before admitting any IEEE encoding, so parsing differences cannot change
 // stored note bytes. A classic locale avoids decimal-comma dependence.
 bool parse_ieee_token(V token,double& d) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_LIBCPP_VERSION)
     std::istringstream input{S(token)};
     input.imbue(std::locale::classic());
     input >> std::noskipws >> d;
@@ -1049,6 +1066,13 @@ EncodedBlock encode_block(V raw,CompressionProfile profile) {
     }
     check(decode_block(best.codec,best.payload,raw.size())==raw,"native encoder roundtrip mismatch");
     return best;
+}
+bool encodes_codec(unsigned codec) {
+#ifdef GHX_PORTABLE_CODECS
+    return codec!=2 && codec!=3 && codec!=5 && codec!=6 && codec!=21;
+#else
+    (void)codec;return true;
+#endif
 }
 std::string encode_block_as(unsigned codec,V raw) {
     check(!raw.empty() && raw.size()<=max_block,"invalid raw block size");

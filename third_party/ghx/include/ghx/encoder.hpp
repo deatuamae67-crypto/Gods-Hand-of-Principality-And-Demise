@@ -9,6 +9,10 @@ struct EncodedBlock { unsigned codec; std::string payload; };
 EncodedBlock encode_block(std::string_view raw, CompressionProfile profile);
 // Force a particular wire codec for conformance and experimentation.
 std::string encode_block_as(unsigned codec, std::string_view raw);
+// Whether encode_block_as can write `codec` in this build: every codec, but a
+// portable build (GHX_PORTABLE_CODECS) has no bzip2, XZ or LZMA2 encoder for
+// codecs 2, 3, 5, 6 and 21 (it reads them all).
+bool encodes_codec(unsigned codec);
 using TrainingHistogram=std::array<std::array<std::uint64_t,256>,5>;
 // Add the five reversible column streams of one explicit record block.
 // Unavailable transforms are skipped, not counted as synthetic notes.

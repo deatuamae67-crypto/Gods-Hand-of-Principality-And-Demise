@@ -1,6 +1,7 @@
 # Native transactional GHX editor (experimental)
 
-Build with GH_ENABLE_GHX=ON. The ghx-edit tool lists exact original records
+The integrated editor screen is in every build. The command-line tool needs
+GH_ENABLE_GHX=ON. The ghx-edit tool lists exact original records
 in a temporal interval, including crossing sustains. Each line contains
 block, row, section and JSON, separated by tabs. Addresses refer to the
 immutable input, not a renumbered edited view.

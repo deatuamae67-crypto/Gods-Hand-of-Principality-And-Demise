@@ -1,15 +1,25 @@
 # GHX in Pulseforge Rewrite 2.8.0 (GHX)
 
-Ordinary builds include resident playback using the bundled libraries.
-The scanner accepts ordinary charts with a supported base revision below
-6 and at most 10 million records. Place a `.ghx` next to the song's audio
-and normal Psych metadata. The loader reads it directly. Portable builds
-can create ordinary GHX files from the Song tab. Reopening an existing
-GHX for editing requires the full desktop editor. Disable portable GHX
-with `-DGH_GHX_PORTABLE_READER=OFF` if required.
+Every build (Windows, Linux, macOS, Android and iOS) reads and writes GHX:
+resident and paged playback at any size, GHXS v10 playback, the GHX
+editor for an existing `.ghx` and verified export to a fresh file. Place a
+`.ghx` next to the song's audio and normal Psych metadata. The loader reads
+it directly.
 
-For paging, editing and verified export to a fresh file, select the full
-desktop build. It takes precedence over the portable option.
+These builds run the GHX library on the engine's own libraries: miniz for
+zlib, the bundled zstd (with its compressor), the engine's SHA-256 and its
+bzip2 and LZMA decoders, plus RapidJSON's headers, which CMake downloads.
+They read every GHX codec. They do not compress blocks with bzip2, XZ or
+LZMA2: the writer picks the smallest of the other codecs, so a file can be a
+little larger, and every build reads it. GHXS files compressed with Brotli
+are refused, as in a full build without Brotli. `-DGH_GHX_PORTABLE_FULL=OFF`
+leaves only resident playback and creating ordinary GHX files from the Song
+tab; `-DGH_GHX_PORTABLE_READER=OFF` removes those too.
+
+The full desktop build (`-DGH_ENABLE_GHX=ON`) uses the system libraries. It
+also compresses with bzip2, XZ and LZMA2 (and Brotli when found) and builds
+the command-line tools (`ghx-edit`, `ghx-pages`, `ghx-paged-play`,
+`ghx-scale-generate`). It takes precedence over the portable options.
 
 ```sh
 sudo apt-get install cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libssl-dev libbrotli-dev rapidjson-dev

@@ -9,7 +9,17 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(GH_ENABLE_GHX "Full GHX editor, writer and paged playback (extra dependencies)" OFF)
+# Every build reads and writes GHX (the editor, the writer, paged playback):
+# without GH_ENABLE_GHX's libraries, on the engine's own stand-ins for them
+# (miniz, zstd, its SHA-256, the bzip2 and LZMA decoders) and RapidJSON's
+# headers. They decode every codec; bzip2, XZ and LZMA2 are not encoded there.
+option(GH_GHX_PORTABLE_FULL "Full GHX on the engine's own stand-ins when GH_ENABLE_GHX is off" ON)
 option(GH_GHX_PORTABLE_READER "Enable ordinary GHX playback when the full GHX tools are off" ON)
+if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_FULL)
+  set(GH_GHX_FULL ON)
+else()
+  set(GH_GHX_FULL OFF)
+endif()
 option(GH_GHX_BINARY_ENTROPY_RESEARCH "Build isolated binary entropy research test" OFF)
 if(GH_GHX_BINARY_ENTROPY_RESEARCH AND NOT GH_ENABLE_GHX)
   message(FATAL_ERROR "GH_GHX_BINARY_ENTROPY_RESEARCH requires GH_ENABLE_GHX")
@@ -151,7 +161,7 @@ add_library(gh_zstd STATIC
   ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress.c ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress_block.c)
 target_include_directories(gh_zstd PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(gh_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0)
-if(GH_ENABLE_GHX)
+if(GH_GHX_FULL)
   # The upstream target is decoder-only. GHX editing requires the complete
   # pinned single-threaded compressor; Writer parallelizes across blocks.
   file(GLOB GH_ZSTD_COMPRESS CONFIGURE_DEPENDS "${zstd_SOURCE_DIR}/lib/compress/*.c")
@@ -342,6 +352,36 @@ if(GH_ENABLE_GHX)
   target_link_libraries(ghx-builtin-charts PRIVATE gh_core)
   add_executable(ghx-pages tools/ghx_pages_main.cpp)
   target_link_libraries(ghx-pages PRIVATE gh_core)
+elseif(GH_GHX_PORTABLE_FULL)
+  # The whole GHX library on the engine's stand-ins (third_party/ghx/shim):
+  # objects of gh_core, as the SHA-256 stand-in is the engine's own. The shims
+  # stay out of the rest of the game's include search path.
+  FetchContent_Declare(rapidjson
+    GIT_REPOSITORY https://github.com/Tencent/rapidjson.git
+    GIT_TAG 297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
+    GIT_SUBMODULES ""
+    SOURCE_SUBDIR do-not-add)  # headers only
+  FetchContent_MakeAvailable(rapidjson)
+  set(RAPIDJSON_INCLUDE_DIR "${rapidjson_SOURCE_DIR}/include")
+  include(third_party/ghx/cmake/RapidJsonStack.cmake)
+  set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
+  add_library(ghx_portable OBJECT
+    ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/binary_entropy_research.cpp ${GHX_DIR}/src/reader.cpp
+    ${GHX_DIR}/src/temporal.cpp ${GHX_DIR}/src/encoder.cpp ${GHX_DIR}/src/writer.cpp ${GHX_DIR}/src/import.cpp
+    ${GHX_DIR}/src/strict_transport.cpp ${GHX_DIR}/src/strict_envelope.cpp
+    ${GHX_DIR}/src/mapped_payload_research.cpp ${GHX_DIR}/src/explicit_id_research.cpp
+    ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
+  target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
+  target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${GHX_RAPIDJSON_INCLUDE_DIR})
+  target_compile_definitions(ghx_portable PRIVATE GHX_PORTABLE_CODECS=1)
+  target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
+  if(MSVC)
+    target_compile_options(ghx_portable PRIVATE /utf-8 /bigobj)
+  endif()
+  target_link_libraries(gh_core PUBLIC ghx_portable)
+  target_compile_definitions(gh_core PUBLIC GH_ENABLE_GHX=1)
+  target_sources(gh_core PRIVATE src/ghx_paged.cpp src/ghx_paged_session.cpp src/session_paged.cpp src/ghx_view.cpp src/ghx_editor.cpp)
 elseif(GH_GHX_PORTABLE_READER)
   # The full target above owns the only reader if requested. Keep the
   # decoder shims out of the rest of the game's include search path.
@@ -406,18 +446,23 @@ if(GH_BUILD_TESTS)
     add_test(NAME scan_${scan_case} COMMAND gh_tests --scan-test ${scan_case})
     set_tests_properties(scan_${scan_case} PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
   endforeach()
-  if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_READER)
+  if(GH_GHX_FULL OR GH_GHX_PORTABLE_READER)
     add_executable(ghx_integration_test tests/ghx_integration_test.cpp)
     target_link_libraries(ghx_integration_test PRIVATE gh_core)
   endif()
-  if(GH_GHX_PORTABLE_READER AND NOT GH_ENABLE_GHX)
+  if(GH_GHX_PORTABLE_READER AND NOT GH_GHX_FULL)
     add_executable(ghx_portable_test tests/ghx_codec_test.cpp)
     target_link_libraries(ghx_portable_test PRIVATE gh_core)
     add_test(NAME ghx_portable_reader COMMAND ghx_portable_test)
   endif()
-  if(GH_ENABLE_GHX)
+  if(GH_GHX_FULL)
     add_executable(ghx_codec_test tests/ghx_codec_test.cpp)
-    target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
+    if(GH_ENABLE_GHX)
+      target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
+    else()
+      target_link_libraries(ghx_codec_test PRIVATE gh_core)
+      add_test(NAME ghx_codec COMMAND ghx_codec_test)
+    endif()
     add_executable(ghx_editor_test tests/ghx_editor_test.cpp)
     target_link_libraries(ghx_editor_test PRIVATE gh_core)
     add_executable(ghx_page_test tests/ghx_page_test.cpp)
@@ -816,8 +861,10 @@ if(GH_BUILD_GAME)
     endif()
   endif()
   target_link_libraries(godshand PRIVATE gh_core raylib)
+  if(GH_GHX_FULL)
+    target_sources(godshand PRIVATE src/state_ghx_editor.cpp)  # the GHX chart editor, in every build
+  endif()
   if(GH_ENABLE_GHX AND NOT ANDROID AND NOT GH_IOS)
-    target_sources(godshand PRIVATE src/state_ghx_editor.cpp)
     add_executable(ghx-graphical-play tools/ghx_graphical_main.cpp)
     target_link_libraries(ghx-graphical-play PRIVATE gh_core raylib)
   endif()

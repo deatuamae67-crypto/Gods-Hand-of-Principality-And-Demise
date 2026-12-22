@@ -198,6 +198,7 @@ int main(){
             le(raw,i/250);le(raw,static_cast<uint32_t>(note.size()));raw+=note;
         }
         for(unsigned codec=0;codec<27;++codec){
+            if(!encodes_codec(codec)){std::cout<<"codec "<<codec<<": read, not written in this build\n";continue;}
             auto packed=encode_block_as(codec,raw);
             check(decode_block(codec,packed,raw.size())==raw,"forced codec exact roundtrip");
             bool rejected=false;
