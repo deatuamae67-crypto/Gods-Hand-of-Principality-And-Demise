@@ -19,6 +19,7 @@
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "thr_chart.hpp"
+#include "zst_file.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "flp_import.hpp"
@@ -2134,8 +2135,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
             if (toGhc ? !writeBinaryChart(out, skeleton, sn, 3, err) : !writeBigitChart(out, skeleton, sn, err)) return false;
             return done(st.total, toGhc ? "(.ghc, every note listed)" : "(.ghb, every note listed)");
         }
-        // Every note listed, past a billion too (issue #124); what the disk
-        // cannot hold listed (or 2^64 notes and more) is not written.
+        // Every note listed, past a billion too (issue #124), any number of
+        // them (2.9.1); what the disk cannot hold listed (or a file could
+        // not, past 8 EiB) is not written.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
         return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
                                   (st.listed ? ", every note listed (revision 3)" : std::string()) +
@@ -2172,7 +2174,62 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     return false;
 }
 
+// A chart packed with Zstandard (<chart>.ghx.zst, 2.9.1; zst_file.hpp):
+// unpacked as it is into the file it holds, when the disk has room for it
+// (with 1 GiB to spare, as a listed .ghx asks).
+static int unpackChartFile(const std::string& in, const std::string& out) {
+    namespace fs = std::filesystem;
+    auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
+    const std::string inner = zst::unpackedName(in);
+    const size_t dot = inner.find_last_of("./\\");
+    const std::string ext = dot != std::string::npos && inner[dot] == '.' ? inner.substr(dot) : "";
+    if (ext.empty() || !endsWithI(out, ext)) {
+        std::fprintf(stderr, "%s -> %s: a .zst unpacks to what it holds (%s): give a %s to write\n", in.c_str(), out.c_str(),
+                     inner.c_str(), ext.empty() ? "file" : ext.c_str());
+        return 1;
+    }
+    uint64_t size = 0;
+    std::string why;
+    const bool known = zst::seekableSize(in, size, why);
+    if (known) {
+        std::error_code ec;
+        const fs::path dir = u8p(out).parent_path();
+        const fs::space_info sp = fs::space(dir.empty() ? fs::path(".") : dir, ec);
+        if (!ec && double(size) + double(1u << 30) > double(sp.available)) {
+            std::fprintf(stderr, "%s -> %s: unpacked it takes %s bytes and the disk has %s free\n", in.c_str(), out.c_str(),
+                         Count(size).grouped().c_str(), Count(uint64_t(sp.available)).grouped().c_str());
+            return 1;
+        }
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    int shown = -1;
+    std::string err;
+    const bool ok = zst::unpack(in, out, err, [&](uint64_t done, uint64_t total) {
+        const int pct = total ? int(double(done) * 100.0 / double(total)) : -1;
+        if (pct >= 0 && pct != shown) {
+            shown = pct;
+            std::fprintf(stderr, "\r%s: %d%%", out.c_str(), pct);
+            std::fflush(stderr);
+        }
+        return true;
+    });
+    if (shown >= 0) std::fprintf(stderr, "\n");
+    if (!ok) {
+        std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
+        return 1;
+    }
+    std::error_code ec;
+    const uint64_t bytes = uint64_t(fs::file_size(u8p(out), ec));
+    std::printf("%s -> %s: unpacked (zstd), %s bytes, %.2f s\n", in.c_str(), out.c_str(), Count(bytes).grouped().c_str(),
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return 0;
+}
+
 int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
+    // A .zst to what it holds (x.ghx.zst to a .ghx): unpacked, byte for
+    // byte. A .ghx packed so to any other format: read where it is, every
+    // note, nothing unpacked to the disk (zst_file.hpp).
+    if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx"))) return unpackChartFile(in, out);
     std::string err;
     ChartConvertInfo info;
     if (!convertChart(in, out, err, &info, title, offsetMs, bpm)) {

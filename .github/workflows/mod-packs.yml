@@ -40,3 +40,14 @@ jobs:
         run: |
           git lfs install
           python3 modpacks/build_packs.py
+      # The zips of charts bigger than this disk (packs.txt: preserve), made
+      # as the game writes them into a pipe (modpacks/stream_pack.py): the
+      # ones the release lacks. A .ghx.zst needs Python's zstandard.
+      - name: Stream the charts bigger than this disk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zv"
+          "$RUNNER_TEMP/zv/bin/pip" install zstandard==0.26.0
+          "$RUNNER_TEMP/zv/bin/python" modpacks/stream_pack.py

@@ -14,13 +14,14 @@ Rewrite). Each song has one difficulty per chart format:
 
 The .ghx of every note - Pulseforge Rewrite's own chart, each note a record
 of its own - is in the pack "charts made in sniff - every note" (below) for
-Amfoternost (11.0 GB) and Overflow Redemption (85.0 GB). The System
-Failure Trap's would take about 2.5 TB, and even zipped it is past the
-2 GiB a release file can be (godshand --convert <song>-GHC.ghc
-<song>-GHX.ghx makes it where the disk holds that); the max-notes charts
-count more than any .ghx lists (2^64 - 1 at most). Until 2.8.0's test
-builds this pack had a GHX of each song that listed each run once: 99.8% of
-the notes left out, so it is gone (issue #124).
+Amfoternost (11.0 GB), Overflow Redemption (85.0 GB) and The System
+Failure Trap (2.44 TB, packed as a .ghx.zst of 273 MB that 2.9.1 plays as
+it is); godshand --convert <song>-GHC.ghc <song>-GHX.ghx makes any of them
+where the disk holds it. The max-notes charts count more notes than any
+.ghx can list: a .ghx lists any number (2.9.1: past 2^64 too), but theirs
+would take about 10^19,724 bytes, past the 8 EiB a file can be. Until
+2.8.0's test builds this pack had a GHX of each song that listed each run
+once: 99.8% of the notes left out, so it is gone (issue #124).
 
 How the notes are counted: every note of these charts is a note of the
 song - in the FL Studio projects, each note a pattern clip plays; in the
@@ -30,9 +31,10 @@ max-notes charts, each note placed.
   than 1 ms apart, which the game plays as one note) with all of its notes
   and its length, adding up to the totals given below, as 2.7.0 played
   them. Their runs are notes the song lists, so WR mode counts every one
-  of them (issue #124). The max-notes charts count 2^64 notes and more,
-  which no .ghx lists: they are compressed spam, and WR mode and Note
-  multipliers OFF count each run once.
+  of them (issue #124). The max-notes charts count more notes than any
+  .ghx can list (a file of 8 EiB lists about 2.8 x 10^22): they are
+  compressed spam, and WR mode and Note multipliers OFF count each run
+  once.
 - FNC1 keeps the songs' totals without the holds: each cell a note worth
   all the notes of its time and lane (compressed spam, as the iutk
   engine's cells are).
@@ -163,7 +165,7 @@ Made with (the project is read as xz unpacks it, never on disk):
     godshand --convert "-#playlist" the-system-failure-trap-GHN.ghn --title "The System Failure Trap but spam is extremely amplified" --bpm 346 --offset 11088   (2.7.0)
   godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-FNC1.bin   (2.7.0)
   godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-GHC.ghc    (45,286 bytes)
-  godshand --convert the-system-failure-trap-GHC.ghc the-system-failure-trap-GHX.ghx    (every note listed: about 2.5 TB)
+  godshand --convert the-system-failure-trap-GHC.ghc the-system-failure-trap-GHX.ghx    (every note listed: 2.44 TB; in "charts made in sniff - every note" as .ghx.zst)
 
 Andromeda Galaxy - data/andromeda-galaxy (the omniverse, 0:36 to 2:05)
 Hopeless (Pixelified) - data/hopeless-pixelified (vs. redacted fantrack, 2:22 to 3:40)
@@ -177,9 +179,11 @@ them adding up to 2^65,536 - 1 notes each (a number of 19,729 digits:
 2.0035... x 10^19728), each run an equal share of the total, the first with
 what is left over as well, so that they add up exactly. Of the formats the
 game writes, only .ghc holds that many (2.8.0, issue #120): a .ghx lists
-every note, 2^64 - 1 at most, FNC1 (.bin) keeps 64-bit counts, .raid stacks
-65,535 notes an event and .thr numbers its notes in 64-bit floating point
-(2^53 at most). They count 2^64 notes and more, so they are compressed
+every note, any number of them (2.9.1), but these would take about
+10^19,724 bytes, past the 8 EiB a file can be; FNC1 (.bin) keeps 64-bit
+counts, .raid stacks 65,535 notes an event and .thr numbers its notes in
+64-bit floating point (2^53 at most). They count more notes than any .ghx
+can list (a file of 8 EiB lists about 2.8 x 10^22), so they are compressed
 spam: WR mode and Note multipliers OFF count each run once (356,004 and
 312,004 notes).
 

@@ -1275,24 +1275,26 @@ bool StreamedNotesBuilder::addElement(std::string_view json, std::string& kept) 
     return true;
 }
 
-bool StreamedNotesBuilder::addElements(std::string_view json, uint64_t copies, std::string& kept) {
-    if (copies == 0) return true;
+bool StreamedNotesBuilder::addElements(std::string_view json, const Count& copies, std::string& kept) {
+    if (copies.isZero()) return true;
     ElementNote n;
     switch (parseElement(json, n)) {
         case Element::NotJson: return false;
         case Element::Nothing: return true;
-        case Element::Kept:
+        case Element::Kept: {
             // (Anything but a note is kept in the chart's JSON, each copy:
             // never more of them than a chart's JSON could hold.)
-            if (copies > (256u << 20) / (n.text.size() + 1) || kept.size() + copies * (n.text.size() + 1) > (256u << 20)) return false;
-            for (uint64_t i = 0; i < copies; ++i) {
+            const uint64_t k = copies.sat64();
+            if (k > (256u << 20) / (n.text.size() + 1) || kept.size() + k * (n.text.size() + 1) > (256u << 20)) return false;
+            for (uint64_t i = 0; i < k; ++i) {
                 if (!kept.empty()) kept += ',';
                 kept.append(n.text);
             }
             return true;
+        }
         case Element::Note: break;
     }
-    addCount(n.nums[0], int(n.nums[1]), n.nums[2], n.type, Count(copies), n.alt);
+    addCount(n.nums[0], int(n.nums[1]), n.nums[2], n.type, copies, n.alt);
     return true;
 }
 
@@ -1502,6 +1504,10 @@ uint16_t StreamedNotes::typeIndex(const std::string& name) {
 }
 
 uint64_t fileSize(const std::string& path) {
+    // Only a file's: opening a named pipe (the converter's output, zipped as
+    // it is written: modpacks/stream_pack.py) would wait for a writer forever.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(std::u8string(path.begin(), path.end())), ec)) return 0;
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return 0;
 #if defined(_WIN32)
@@ -1750,13 +1756,15 @@ namespace {
 
 // An old chart of the game's (.ghc, .ghb, .ghn, .ghac) plays as it is, its
 // counts and holds as 2.7.0 played them (issue #118). Counting more notes
-// than any .ghx can list - 2^64 or more - each of its notes stands for more
-// than itself: compressed spam (WR mode and Note multipliers OFF count each
-// once, as GHX would have it). Anything less plays as the .ghx listing every
-// one of its notes would (past a billion too, issue #124): every note counted.
+// than any .ghx can list - more than a file of 8 EiB holds, about
+// 2.8 x 10^22 (ghxMostListed: 2^64 until 2.9.1) - each of its notes stands
+// for more than itself: compressed spam (WR mode and Note multipliers OFF
+// count each once, as GHX would have it). Anything less plays as the .ghx
+// listing every one of its notes would (past a billion too, issue #124):
+// every note counted.
 bool pastGhx(Chart& c) {
     const Count total = c.playerNotes + c.opponentNotes;
-    if (!total.fits64() && total > Count(uint64_t(c.notes.size()))) c.compressedSpam = true;
+    if (total > ghxMostListed() && total > Count(uint64_t(c.notes.size()))) c.compressedSpam = true;
     return true;
 }
 

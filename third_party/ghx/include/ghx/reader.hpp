@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <fstream>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,15 @@ private:
 };
 inline constexpr std::uint64_t default_note_budget = 10000000;
 struct DecodedWindowStats {std::uint64_t hits=0,misses=0;};
+// Pulseforge Rewrite (a local change, not upstream): where a chart's bytes
+// come from when they are not an ordinary file - one packed with Zstandard in
+// frames of its own, read where it is (the game's src/zst_file.hpp). Set once
+// by the program; it answers nullptr for an ordinary file and throws for one
+// of its own it cannot open. Every Reader asks it, the temporal reader's
+// prefetch workers too; an exception from the buffer (a damaged frame)
+// reaches the caller as it is.
+using SourceOpener = std::unique_ptr<std::streambuf> (*)(const std::filesystem::path&);
+void set_source_opener(SourceOpener) noexcept;
 class Reader {
 public:
     explicit Reader(const std::filesystem::path& path,bool reuse_decoded_blocks=true);
@@ -76,6 +86,9 @@ public:
     StoredSectionPage stored_section_page(std::uint64_t page);
     const std::vector<std::array<std::string,3>>& temporal_index() const noexcept { return temporal_; }
     std::uint64_t declared_notes() const noexcept { return total_; }
+    // Every digit of the declared count (Pulseforge Rewrite): past 2^64 - 1,
+    // where declared_notes() stops, as the file wrote it.
+    std::string declared_notes_text() const { return total_text_.empty()?std::to_string(total_):total_text_; }
     std::size_t blocks() const noexcept { return revision_>=3?paged_blocks_:offsets_.size(); }
     bool indexed() const noexcept { return revision_==2 || (revision_>=3 && paged_indexed_); }
     // Returns a copy, independent of the page cache lifetime.
@@ -117,10 +130,12 @@ private:
     };
     Frame read_frame(std::size_t,std::uint64_t,bool load_payload=true);
     std::uint64_t read_block(std::size_t,const NoteVisitor&,std::uint64_t,VerifiedBlock*,std::string* raw_result=nullptr);
+    std::unique_ptr<std::streambuf> source_;  // set_source_opener's, outlives file_
     std::ifstream file_;
     unsigned revision_ = 1,wire_revision_=1;
     std::vector<std::array<std::string,3>> temporal_;
     std::uint64_t manifest_offset_ = 0, total_ = 0;
+    std::string total_text_;  // the declared count's digits, past 2^64 - 1
     std::string manifest_;
     std::vector<std::uint64_t> offsets_;
     std::vector<bool> section_notes_;

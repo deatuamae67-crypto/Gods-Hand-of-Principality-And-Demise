@@ -644,7 +644,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
         bool ok = false;
         if (kind == OutKind::Ghx) {
             // Every note a record, past a billion too (issue #124; nothing
-            // when the disk cannot hold them, or 2^64 notes and more): the
+            // when the disk cannot hold them, or a file could not): the
             // last fifth of the bar, and a stop stops it.
             GhxProgress gp;
             std::atomic<bool> written{false};

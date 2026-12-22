@@ -748,7 +748,7 @@ void write_grouped_archive(Reader& reader,const std::filesystem::path& source,st
     // block_end is unchanged; derive it from the first page offset or the empty prefix.
     U end=reader.directory_pages()?get(reader.directory_entry(0),0,8):8;
     S meta="{\"chart\":";append_bounded(meta,reader.chart_json());
-    append_bounded(meta,",\"notes\":"+std::to_string(reader.declared_notes())+",\"blocks\":"+std::to_string(reader.blocks())+
+    append_bounded(meta,",\"notes\":"+reader.declared_notes_text()+",\"blocks\":"+std::to_string(reader.blocks())+
         ",\"page_rows\":"+std::to_string(reader.directory_page_rows())+",\"block_end\":"+std::to_string(end)+
         ",\"directory\":"+std::to_string(directory)+",\"directory_sha256\":\""+hex+"\",\"indexed\":"+(reader.indexed()?"true":"false"));
     if(base==5 || base==7){

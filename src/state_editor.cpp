@@ -41,6 +41,7 @@
 #include "keys.hpp"
 #include "gfx.hpp"
 #include "ghx_chart.hpp"
+#include "zst_file.hpp"
 #include "i18n.hpp"
 #include "json.hpp"
 #include "raylib.h"
@@ -318,7 +319,7 @@ public:
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
-            if (hasGhxExtension(a.autoRun.editorExport)) {
+            if (isWritableGhxName(a.autoRun.editorExport)) {
 #ifdef GH_ENABLE_GHX
                 exportGhxCopy(toPath(a.autoRun.editorExport));
                 if (ghxExport_.valid()) return;
@@ -710,9 +711,9 @@ private:
                 }
             }
         for (size_t i = 0; i < entry_->diffs.size() && i < entry_->chartPaths.size(); ++i)
-            if (entry_->diffs[i] == diff_ && endsWithI(entry_->chartPaths[i], kGhxExt)) {
+            if (entry_->diffs[i] == diff_ && (endsWithI(entry_->chartPaths[i], kGhxExt) || zst::isPackedChart(entry_->chartPaths[i]))) {
                 std::error_code ec;
-                const std::string& g = entry_->chartPaths[i];
+                const std::string g = zst::unpackedName(entry_->chartPaths[i]);  // x.ghx.zst: x.ghx
                 saveFormat_ = fs::exists(toPath(g.substr(0, g.size() - std::strlen(kGhxExt)) + ".json"), ec) ? kSaveBoth : kSaveGhx;
             }
         // Any other format the game reads stays the one it came in (2.9.0:
@@ -1858,8 +1859,10 @@ private:
                 // A .ghx (or one of the game's old charts past a billion
                 // notes, issue #120): the Psych JSON beside it is what is
                 // saved (the .ghx or .ghc follows).
-                if (endsWithI(e.chartPaths[i], kGhxExt) || oldOwnChartName(e.chartPaths[i]) || countChartName(e.chartPaths[i]))
-                    return pathStr(toPath(e.chartPaths[i]).replace_extension(".json"));
+                // One packed with Zstandard (x.ghx.zst): x.json, x.ghx beside it.
+                if (endsWithI(e.chartPaths[i], kGhxExt) || zst::isPackedChart(e.chartPaths[i]) || oldOwnChartName(e.chartPaths[i]) ||
+                    countChartName(e.chartPaths[i]))
+                    return pathStr(toPath(zst::unpackedName(e.chartPaths[i])).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
                 std::string file = e.chartPaths[i];
                 int pattern = 0;
@@ -2093,8 +2096,12 @@ private:
     static bool namedFiles(const fs::path& dir, const std::string& stem, std::vector<Named>& out) {
         std::error_code ec;
         if (!fs::exists(dir, ec)) return true;
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-            if (equalsI(pathStr(it->path().stem()), stem)) out.push_back({it->path(), chartFormatRank(pathStr(it->path().filename()))});
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = pathStr(it->path().filename());
+            // x.ghx.zst (a .ghx packed with Zstandard) is a chart of the name x.
+            const fs::path bare = zst::isPackedChart(name) ? it->path().stem() : it->path();
+            if (equalsI(pathStr(bare.stem()), stem)) out.push_back({it->path(), chartFormatRank(name)});
+        }
         return !ec;
     }
 
@@ -2262,10 +2269,14 @@ private:
         const fs::path sp = toPath(src);
         const auto srcAt = src.empty() ? fs::file_time_type::min() : fs::last_write_time(sp, ec);
         for (const Named& n : named) {
-            const bool ghxName = endsWithI(pathStr(n.file), kGhxExt) || endsWithI(pathStr(n.file), ".ghxs");
+            const bool packed = zst::isPackedChart(pathStr(n.file));
+            const bool ghxName = endsWithI(pathStr(n.file), kGhxExt) || endsWithI(pathStr(n.file), ".ghxs") || packed;
             if (!ghxName) continue;
             const bool source = !src.empty() && fs::equivalent(n.file, sp, ec);
             if (job.wantGhx) {
+                // The chart read, packed with Zstandard: the .ghx saved beside
+                // it (the newer, the one played) - the .zst is left as it is.
+                if (packed && source) continue;
                 // Saved over: only this chart's own (the one read, or saved by
                 // this editor), never another of its name (main: "already exists").
                 const bool own = fs::equivalent(n.file, toPath(job.ghxPath), ec) &&
@@ -2340,7 +2351,7 @@ private:
         // The game's own chart, straight from the notes: what reading the
         // JSON would give, without writing the JSON first. A .ghx lists
         // every note, past a billion too (issue #124): nothing is written
-        // when it cannot (2^64 notes or more, or more than the disk holds).
+        // when it cannot (more than the disk holds, or than a file can be).
         auto sn = std::make_shared<StreamedNotes>();
         auto skeleton = std::make_shared<std::string>();
         {

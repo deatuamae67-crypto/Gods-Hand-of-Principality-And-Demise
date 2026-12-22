@@ -275,6 +275,7 @@ class GhxEditorState final:public State {
         stopPlayback();
         if(dest.empty()){
             auto base=source_.parent_path()/source_.stem();
+            if(base.extension()==".ghx"||base.extension()==".GHX")base.replace_extension();  // x.ghx.zst (packed with Zstandard): x-edited.ghx
             const std::string extension=json?".json":".ghx";
             dest=base;dest+="-edited"+extension;
             for(unsigned n=2;fs::exists(fs::symlink_status(dest));++n){

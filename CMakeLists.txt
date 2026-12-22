@@ -226,6 +226,7 @@ add_library(gh_core STATIC
   src/dialogue.cpp
   src/weeks.cpp
   src/mod_sync.cpp
+  src/zst_file.cpp
   src/mods_list.cpp
   src/char_files.cpp
   src/sha256.cpp
