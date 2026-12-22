@@ -116,7 +116,7 @@ bool Settings::loadFrom(std::istream& f) {
         else if (k == "motionBlur") motionBlur = clampv(int(d), 0, 3);
         else if (k == "luaNoteCallbacks") luaNoteCallbacks = b;
         else if (k == "renderMode") renderMode = b;
-        else if (k == "renderSize") renderSize = clampv(int(d), 0, 3);
+        else if (k == "renderSize") renderSize = clampv(int(d), 0, 4);
         else if (k == "renderFps") renderFps = clampv(int(d), 1, 1000);
         else if (k == "renderEncoder") renderEncoder = clampv(int(d), 0, 7);
         else if (k == "renderBitrate") renderBitrate = clampv(int(d), 0, 500);

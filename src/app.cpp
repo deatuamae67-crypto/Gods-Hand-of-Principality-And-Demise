@@ -1406,9 +1406,11 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     }
     static const int kSizes[4][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
     RenderOptions o;
-    const int sz = clampv(settings.renderSize, 0, 3);
-    o.width = kSizes[sz][0];
-    o.height = kSizes[sz][1];
+    const int sz = clampv(settings.renderSize, 0, 4);
+    // Custom (issue #185): any width and height, the game's 16:9 picture
+    // fitted in whole (black bars where the shapes differ).
+    o.width = sz == 4 ? settings.renderWidth : kSizes[sz][0];
+    o.height = sz == 4 ? settings.renderHeight : kSizes[sz][1];
     o.fps = settings.renderFps;
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;

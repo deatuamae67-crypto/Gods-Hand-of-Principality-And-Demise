@@ -207,12 +207,17 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     if (active_) finish(err);
     err.clear();
     opt_ = o;
-    opt_.width = std::max(16, o.width & ~1);  // the encoders want even sizes
-    opt_.height = std::max(16, o.height & ~1);
+    opt_.width = std::clamp(o.width & ~1, 16, kMaxSide);  // the encoders want even sizes
+    opt_.height = std::clamp(o.height & ~1, 16, kMaxSide);
     opt_.fps = std::clamp(o.fps, 1, 1000);
     if (opt_.encoder < 0 || opt_.encoder >= int(renderEncoders().size())) opt_.encoder = 0;
     if (platform::kAndroid) opt_.encoder = 0;  // the phone's H.264 encoder, in an .mp4
-    else if (opt_.encoder == 7) opt_.encoder = bestRenderEncoder(ffmpeg);
+    else if (opt_.encoder == 7) {
+        opt_.encoder = bestRenderEncoder(ffmpeg);
+        // The graphics cards' H.264 encoders stop at 4096 pixels a side: a
+        // bigger video (a Custom size, issue #185) is the processor's.
+        if (std::max(opt_.width, opt_.height) > 4096) opt_.encoder = 0;
+    }
     const std::string ext = renderEncoders()[size_t(opt_.encoder)].ext;
     ffmpeg_ = ffmpeg;
     outBase_ = outBase;
@@ -223,8 +228,13 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     std::error_code ec;
     fs::create_directories(u8path(outBase).parent_path(), ec);
     rt_ = LoadRenderTexture(opt_.width, opt_.height);
-    if (!rt_.id) {
-        err = "could not make a " + std::to_string(opt_.width) + "x" + std::to_string(opt_.height) + " picture to record";
+    // A picture bigger than the graphics card can draw into is made but left
+    // incomplete (raylib keeps its id): refused here, not recorded black.
+    if (!rt_.id || !rlFramebufferComplete(rt_.id)) {
+        if (rt_.id) UnloadRenderTexture(rt_);
+        rt_ = {};
+        err = "could not make a " + std::to_string(opt_.width) + "x" + std::to_string(opt_.height) +
+              " picture to record (the graphics card's largest is smaller: try a smaller video size)";
         return false;
     }
     SetTextureFilter(rt_.texture, TEXTURE_FILTER_BILINEAR);
@@ -444,8 +454,9 @@ AudioLimiter::AudioLimiter(const LimiterSettings& s)
       release_(float(1.0 - std::exp(-1.0 / (std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)))),
       gainIn_(float(std::pow(10.0, std::clamp(double(s.gainDb), -60.0, s.disableLoudness ? 0.0 : 60.0) / 20.0))),
       look_(unsigned(std::clamp(std::lround(double(s.lookMs) * kRate / 1000.0), 1L, long(kRate / 10)))),
-      truePeak_(s.truePeak), shotcut_(s.shotcut),
-      releaseFrames_(float(std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)), delay_(size_t(look_ + 1) * 2, 0.0f),
+      truePeak_(s.truePeak),
+      room_(s.truePeakRoomDb < 0 ? float(std::pow(10.0, std::clamp(double(s.truePeakRoomDb), -60.0, 0.0) / 20.0)) : 0.0f),
+      shotcut_(s.shotcut), delay_(size_t(look_ + 1) * 2, 0.0f),
       mins_(look_, 1.0f), minSum_(look_), level_(s.disableLoudness) {
     if (!level_) return;
     // BS.1770: loudness = -0.691 + 10 log10(the K-weighted mean square, the
@@ -611,7 +622,7 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
     if (n < kAhead) return;
     const uint64_t c = n - kAhead;
     float seg = 0;  // the wave between the samples (true peak off: the samples alone)
-    if (truePeak_) {
+    if (truePeak_ || room_ > 0) {
         const TruePeakFilter& f = truePeakFilter();
         float x[kTaps];
         for (int ch = 0; ch < 2; ++ch) {
@@ -620,9 +631,15 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
         }
     }
     const float cl = ring_[0][c & 15], cr = ring_[1][c & 15];
-    const float peak = std::max({std::fabs(cl), std::fabs(cr), seg, segBefore_});
+    const float sample = std::max(std::fabs(cl), std::fabs(cr));
+    const float wave = std::max({sample, seg, segBefore_});  // the true peak (the samples alone without it)
     segBefore_ = seg;
-    limit(cl, cr, peak, out);
+    // The gain this frame wants: its peak under the ceiling, and with the
+    // encoder's room (the Shotcut style) its true peak under that too.
+    const float peak = truePeak_ ? wave : sample;
+    float want = peak > ceiling_ ? ceiling_ / peak : 1.0f;
+    if (room_ > 0 && wave > room_) want = std::min(want, room_ / wave);
+    limit(cl, cr, want, out);
 }
 
 // Input frame n: the gain each frame wants (to bring it to the ceiling), its
@@ -630,8 +647,7 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
 // look_ frames - no more than any wanted in the look_ frames before it, so
 // frame n - look_, which goes out now, is under the ceiling, and the gain
 // moves smoothly. Rising, it comes back slowly (the release).
-void AudioLimiter::limit(float l, float r, float peak, std::vector<float>& out) {
-    const float want = peak > ceiling_ ? ceiling_ / peak : 1.0f;
+void AudioLimiter::limit(float l, float r, float want, std::vector<float>& out) {
     while (!window_.empty() && window_.back().second >= want) window_.pop_back();
     window_.emplace_back(n_, want);
     while (window_.front().first + look_ < n_) window_.pop_front();
@@ -643,23 +659,14 @@ void AudioLimiter::limit(float l, float r, float peak, std::vector<float>& out) 
     delay_[d + 1] = r;
     if (n_ >= look_) {  // frame n - look_ goes out
         const float g = float(std::min(1.0, minSum_ / double(look_)));
-        if (g < gain_) {
-            gain_ = g;
-            riseBy_ = 0;
-        } else if (!shotcut_) {
-            gain_ += (g - gain_) * release_;
-        } else if (gain_ < g) {
-            // Shotcut's release: from this gain back to 0 dB in releaseFrames_,
-            // by the same step in dB every frame (in double: near 0 dB the
-            // steps are far finer than a float's), held under what the coming
-            // peaks allow.
-            if (riseBy_ == 0) {
-                riseLn_ = std::log(std::max(double(gain_), 1e-9));
-                riseBy_ = -riseLn_ / double(releaseFrames_);
-            }
-            riseLn_ = std::min(0.0, riseLn_ + riseBy_);
-            gain_ = std::min(g, float(std::exp(riseLn_)));
-        }
+        // Rising, what is left of the reduction shrinks by the same share
+        // every frame (to 37% over one release). Shotcut's (measured on its
+        // filter, issue #184) heads for 0 dB all along, a coming peak only
+        // holding it under what that peak allows; the game's own heads for
+        // what the coming peaks want.
+        if (g < gain_) gain_ = g;
+        else if (shotcut_) gain_ = std::min(g, gain_ + (1.0f - gain_) * release_);
+        else gain_ += (g - gain_) * release_;
         const size_t o = size_t((n_ - look_) % (look_ + 1)) * 2;
         // Nothing past the ceiling (rounding in the running sum aside); a
         // sample that is not a number is silence.

@@ -2,9 +2,11 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 // Options menu and audio offset calibration.
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <set>
@@ -474,9 +476,18 @@ public:
             {Row::Header, "RENDER MODE VIDEOS", ""},
             {Row::Choice, "Video size", "For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in "
              "renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game "
-             "or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand.", nullptr, nullptr, 0, 0, 0,
-             &s.renderSize, {0, 1, 2, 3},
-             {"1280x720", "1920x1080", "2560x1440", "3840x2160"}},
+             "or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand. Custom: the Custom "
+             "width and height below.", nullptr, nullptr, 0, 0, 0,
+             &s.renderSize, {0, 1, 2, 3, 4},
+             {"1280x720", "1920x1080", "2560x1440", "3840x2160", "Custom"}},
+            {Row::Choice, "  Custom width", "Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT "
+             "(SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: the game's "
+             "16:9 picture is fitted in whole, with black bars where the shapes differ. Over 4096, Auto encodes with x264 (the "
+             "graphics cards' H.264 encoders stop there).", nullptr, nullptr, 0, 0, 0, &s.renderWidth,
+             stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
+            {Row::Choice, "  Custom height", "Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT "
+             "(SHIFT: 20 pixels at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderHeight,
+             stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
             {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
              "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
@@ -494,17 +505,21 @@ public:
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
              "OFF: as it is mixed.", &s.renderLimiter},
             {Row::Choice, "    Limiter style", "Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, "
-             "Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held, and the sound "
-             "back to its level over the whole release, so the echo after a loud part is held down with it. Pulseforge: the "
-             "game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.", nullptr, nullptr, 0, 0,
+             "Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held under the Limit "
+             "and the wave between them under -1 dB (the room the video's encoder needs), and the sound coming back as "
+             "Shotcut's does: what is left of the lowering shrinks to about a third every Release, so the echo after a loud "
+             "part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead "
+             "and True peak rows.", nullptr, nullptr, 0, 0,
              0, &s.renderLimitStyle, {1, 0}, {"Shotcut", "Pulseforge"}},
             {Row::Number, "    Shotcut input gain", "Shotcut's Input gain: the sound made louder or quieter on its way into the "
              "limiter, from -20 to +20 dB (Shotcut's default: 0 dB).", nullptr, &s.renderShotcutGain, -20, 20, 0.1f},
             {Row::Number, "    Shotcut limit", "Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's "
-             "default: 0 dB, up to full scale; -1 dB leaves room for the encoder).", nullptr, &s.renderShotcutLimit, -20, 0, 0.1f},
-            {Row::Number, "    Shotcut release", "Shotcut's Release: how long the sound takes to come back to its level after the "
-             "limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s). Short is louder but can pump; long holds a loud "
-             "part's echo down with it.", nullptr, &s.renderShotcutRelease, 0.01f, 2.0f, 0.01f},
+             "default: 0 dB, up to full scale). The wave between the samples stays under -1 dB as well, so the video's "
+             "encoder has room and does not crackle.", nullptr, &s.renderShotcutLimit, -20, 0, 0.1f},
+            {Row::Number, "    Shotcut release", "Shotcut's Release: how long the sound takes to come back after the limiter "
+             "lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s): every Release, what is left of the lowering shrinks to "
+             "about a third, as in Shotcut. Short is louder but can pump; long holds a loud part's echo down with it.", nullptr,
+             &s.renderShotcutRelease, 0.01f, 2.0f, 0.01f},
             {Row::Number, "    Ceiling", "The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the "
              "default, leaves room for the encoder; nearer 0 is louder, lower is quieter.", nullptr, &s.renderLimitCeiling, -12, 0, 0.1f},
             {Row::Number, "    Input gain", "The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down "
@@ -928,9 +943,14 @@ public:
                     break;
                 }
                 if (dir) {
+                    // From the value's place in the list, or the nearest one (an
+                    // odd Custom width from settings.cfg: the even one under it).
                     size_t idx = 0;
-                    for (size_t k = 0; k < r.choices.size(); ++k)
-                        if (r.choices[k] == *r.i) idx = k;
+                    long long near = LLONG_MAX;
+                    for (size_t k = 0; k < r.choices.size(); ++k) {
+                        const long long d = std::llabs((long long)r.choices[k] - *r.i);
+                        if (d < near) near = d, idx = k;
+                    }
                     // Long lists (1 to 1000 FPS) go 10 at a time with SHIFT.
                     const size_t n = r.choices.size(), by = shift && n > 30 ? 10 : 1;
                     idx = (idx + n * by + size_t(dir) * by) % n;  // dir -1: back `by` (mod n)
@@ -1508,7 +1528,16 @@ private:
             if (c == 0) unlimited = true;
             else lo = std::min(lo, (long long)c), hi = std::max(hi, (long long)c);
         }
-        *r.i = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, std::min(lo, hi), hi));
+        int want = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, std::min(lo, hi), hi));
+        // The nearest of the row's numbers (a Custom width or height: even).
+        if (want > 0 && std::find(r.choices.begin(), r.choices.end(), want) == r.choices.end()) {
+            long long near = LLONG_MAX;
+            int pick = want;
+            for (int c : r.choices)
+                if (c > 0 && std::llabs((long long)c - want) < near) near = std::llabs((long long)c - want), pick = c;
+            want = pick;
+        }
+        *r.i = want;
         sfxPlay(Sfx::Confirm);
         a.saveSettings();
     }

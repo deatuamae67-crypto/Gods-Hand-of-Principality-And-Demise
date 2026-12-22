@@ -3361,9 +3361,19 @@ void testPulseForgeStyle() {
         s.comboStackMethod = 1;  // No Limit
         s.renderedNotes = 3;  // Rendered/Skipped
         s.showcaseBoxes = 1;  // HaxePixel's boxes at once
+        s.renderSize = 4;     // issue #185: Custom, upright
+        s.renderWidth = 1080;
+        s.renderHeight = 1920;
         SCHECK(s.save(str(base / "settings.cfg")));
         Settings r;
         SCHECK(r.load(str(base / "settings.cfg")) && r.psychMenus && r.pulseForgeFolder == "/somewhere/PulseForge" && r.notePreset == 2);
+        SCHECK(r.renderSize == 4 && r.renderWidth == 1080 && r.renderHeight == 1920 && Settings().renderSize == 0);
+        {  // a Custom size out of range read back inside it (16 to 7680)
+            std::ofstream(str(base / "size.cfg")) << "renderSize=9\nrenderWidth=3\nrenderHeight=99999\n";
+            Settings z;
+            SCHECK(z.load(str(base / "size.cfg")) && z.renderSize == 4 && z.renderWidth == 16 &&
+                   z.renderHeight == Settings::kRenderSideMax);
+        }
         SCHECK(r.ezSpam && r.iconBounce == kBouncePlank && r.modOpponentDrain && std::fabs(r.modDrainLevel + 0.5f) < 1e-4f);
         SCHECK(r.modDenpaBug && !Settings().modDenpaBug);
         SCHECK(Settings().iconBounce == kBounceNewPsych && !Settings().ezSpam);
