@@ -33,6 +33,7 @@ void appendChar(std::string& s,char32_t c){
 }
 class GhxEditorState final:public State {
     fs::path source_;
+    bool packedSource_=false;  // a .ghx.zst: F2 saves the copy packed again
     SongEntry song_;
     std::future<Prepared> audioJob_;
     bool audioReady_=false,playing_=false,audioOwned_=false;
@@ -272,13 +273,14 @@ class GhxEditorState final:public State {
         }
         mode_=Mode::none;
     }
-    // packed: the copy as a .ghx.zst (2.9.1: SHIFT+F2), written and checked
-    // as a .ghx beside it, then packed with Zstandard and the .ghx removed.
+    // packed: the copy as a .ghx.zst (2.9.1: F2 keeps the source's form,
+    // SHIFT+F2 the other), written and checked as a .ghx beside it, then
+    // packed with Zstandard and the .ghx removed.
     void save(fs::path dest={},bool json=false,bool packed=false){
         stopPlayback();
         if(dest.empty()){
             auto base=source_.parent_path()/source_.stem();
-            if(base.extension()==".ghx"||base.extension()==".GHX")base.replace_extension();  // x.ghx.zst (packed with Zstandard): x-edited.ghx
+            if(base.extension()==".ghx"||base.extension()==".GHX")base.replace_extension();  // x.ghx.zst (packed with Zstandard): x-edited.ghx.zst
             const std::string extension=json?".json":packed?".ghx.zst":".ghx";
             dest=base;dest+="-edited"+extension;
             for(unsigned n=2;fs::exists(fs::symlink_status(dest));++n){
@@ -321,7 +323,7 @@ class GhxEditorState final:public State {
         status_="Saving and independently verifying new archive...";
     }
 public:
-    GhxEditorState(std::string path,const SongEntry& song):source_(nativePath(path)),song_(song){}
+    GhxEditorState(std::string path,const SongEntry& song):source_(nativePath(path)),song_(song){packedSource_=zst::isPackedChart(display(source_));}
     ~GhxEditorState()override{if(saveControl_)saveControl_->cancel=true;if(audioOwned_)app().mixer.stop();}
     void enter()override{
         app().stopMenuMusic();app().mixer.stop();audioOwned_=true;
@@ -352,7 +354,7 @@ public:
                         throw std::runtime_error("GHX editor export requires a .ghx, .ghx.zst or .json destination");
                     save(dest);return;
                 }
-                if(a.autoRun.editorSave){save();return;} // a fresh edited copy
+                if(a.autoRun.editorSave){save({},false,packedSource_);return;} // a fresh edited copy, in the source's form
             }catch(const std::exception& e){
                 error_=e.what();
                 if(a.autoRun.editorSave||!a.autoRun.editorExport.empty()){
@@ -410,7 +412,7 @@ public:
                 const bool ctrl=in.isDown(KEY_LEFT_CONTROL)||in.isDown(KEY_RIGHT_CONTROL);
                 if(ctrl&&in.pressed(KEY_Z)){if(editor_->undo()){refreshEdits();status_="Edit undone";}}
                 else if(ctrl&&in.pressed(KEY_Y)){if(editor_->redo()){refreshEdits();status_="Edit redone";}}
-                else if(in.pressed(KEY_F2))save({},false,in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT));
+                else if(in.pressed(KEY_F2))save({},false,(in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT))!=packedSource_);
                 else if(in.pressed(KEY_F12))save({},true);
                 else if(in.pressed(KEY_F4)){
                     if(events_.empty())throw std::runtime_error("select an event group");
@@ -473,7 +475,7 @@ public:
             else if(ctrl&&in.pressed(KEY_A)){multi_.clear();for(size_t i=0;i<page_.records.size();++i)multi_.insert(i);if(!multi_.empty())selected_=*multi_.begin();}
             else if(ctrl&&in.pressed(KEY_Z)){bool ok=editor_->undo();if(ok)refreshEdits();status_=ok?"Edit undone":"Nothing to undo";}
             else if(ctrl&&in.pressed(KEY_Y)){bool ok=editor_->redo();if(ok)refreshEdits();status_=ok?"Edit redone":"Nothing to redo";}
-            else if(in.pressed(KEY_F2))save({},false,in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT));
+            else if(in.pressed(KEY_F2))save({},false,(in.isDown(KEY_LEFT_SHIFT)||in.isDown(KEY_RIGHT_SHIFT))!=packedSource_);
                 else if(in.pressed(KEY_F12))save({},true);
             else if((in.pressed(KEY_F3)||in.pressed(KEY_PAGE_DOWN))&&!page_.done)next();
             else if(in.pressed(KEY_PAGE_UP))previous();
@@ -637,7 +639,8 @@ public:
         else if(piano_)text("P/Tab: exit piano | [ ] lanes | right drag: rectangle | G events | B metadata",32,690,15,LIGHTGRAY);
         else text("G: events | B: song metadata | P: piano roll",32,690,15,LIGHTGRAY);
         text("Ctrl+Z Undo   Ctrl+Y Redo   PgUp/PgDn Pages   F11 View   Tab Timeline   M Shift   Ctrl+A Select page",32,611,16,LIGHTGRAY);
-        text("Arrows: window / select    F2 Save GHX (SHIFT .ghx.zst)    F12 JSON    F3 Next    F4 Replace    F5 Delete    F6 Revert",32,633,18);
+        text(packedSource_?"Arrows: window / select    F2 Save .ghx.zst (SHIFT .ghx)    F12 JSON    F3 Next    F4 Replace    F5 Delete    F6 Revert"
+                           :"Arrows: window / select    F2 Save GHX (SHIFT .ghx.zst)    F12 JSON    F3 Next    F4 Replace    F5 Delete    F6 Revert",32,633,18);
         text(std::string("F7 Append    F8 Clear    F9 Go to time    F10 Profile: ")+(train_?"trained":absolute_?"absolute":"balanced")+"    Esc Exit",32,662,18);
         if(mode_!=Mode::none){
             DrawRectangle(80,220,1120,220,gfx::rgb(0x293449));DrawRectangleLines(80,220,1120,220,SKYBLUE);
