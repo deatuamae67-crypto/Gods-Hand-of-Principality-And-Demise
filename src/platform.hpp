@@ -71,6 +71,17 @@ std::string dataDir();
 // $XDG_DATA_HOME/GodsHand/ or ~/.local/share/GodsHand/ on Linux, the app's
 // folder on Android. Ends with '/'; "" when the system does not say.
 std::string userDir();
+// Android, Options > Storage type (#104): 0 Data, the app's own folder
+// (Android/data/...), or 1 External, .PulseforgeRewrite in the phone's own
+// storage where any file manager reaches it (All files access needed). The
+// choice is kept in the app's own folder and taken at the next start;
+// storageType() is the one in use. Nothing elsewhere.
+std::string externalStorageDir();
+int storageChoice();
+bool setStorageChoice(int type);
+int storageType();
+bool storageAccess();
+void askStorageAccess();  // opens the system's All files access page
 // Android: copies the fonts and other files packed in the APK into base.
 void prepareDataDir(const std::string& base);
 // Android: keep the screen on and mute the game while it is in the background.

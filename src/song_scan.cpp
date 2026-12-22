@@ -9,9 +9,13 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <system_error>
+#include <unordered_map>
 
 #include "autochart.hpp"
 #include "basegame.hpp"
@@ -183,8 +187,208 @@ bool countChartName(const std::string& lowerName) {
            endsWithI(lowerName, ".bin") || endsWithI(lowerName, ".thr");
 }
 
-// A chart: Psych JSON, a binary .ghc (which may be the only one there: a
-// chart of a billion notes kept without its JSON) or a count chart.
+// God's Hand's old own charts (issue #114): turned into .ghx beside them
+// when a song is found - or played as they are when a .ghx cannot list
+// every note of them (issue #118).
+bool legacyOwnName(const std::string& lowerName) {
+    return endsWithI(lowerName, kBinaryChartExt) || endsWithI(lowerName, kBigitChartExt) ||
+           endsWithI(lowerName, kCountChartExt) || endsWithI(lowerName, kAutoChartExt);
+}
+
+// Whether an old chart of the game's counts more notes than a .ghx listed
+// before 2.8.0 (a billion: issue #118), as found for the file as it is (its
+// size and time): -1 not known yet. Kept
+// between runs in the chart cache's folder (issue #123: reading every old
+// chart again took seconds at each start, 3.3 s for the "charts made in
+// sniff" pack), a line a chart: size, time, 0 or 1, path.
+struct PastGhxSeen {
+    uint64_t size = 0;
+    int64_t time = 0;
+    bool past = false;
+};
+std::mutex g_pastGhxMtx;
+std::unordered_map<std::string, PastGhxSeen> g_pastGhx;
+std::string g_pastGhxFrom;  // the cache folder read into g_pastGhx
+constexpr const char* kPastGhxFile = "old-charts.txt";
+
+int64_t timeKey(fs::file_time_type t) { return int64_t(t.time_since_epoch().count()); }
+
+void loadPastGhxLocked() {
+    const std::string dir = chartCacheDir();
+    if (dir.empty() || dir == g_pastGhxFrom) return;
+    g_pastGhxFrom = dir;
+    std::ifstream in(toPath(dir + kPastGhxFile), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        char* p = line.data();
+        char* e = nullptr;
+        PastGhxSeen v;
+        v.size = std::strtoull(p, &e, 10);
+        if (e == p || *e != '\t') continue;
+        p = e + 1;
+        v.time = std::strtoll(p, &e, 10);
+        if (e == p || *e != '\t' || (e[1] != '0' && e[1] != '1') || e[2] != '\t') continue;
+        v.past = e[1] == '1';
+        g_pastGhx.emplace(std::string(e + 3), v);  // one found while running stays
+    }
+}
+
+void savePastGhxLocked() {
+    const std::string dir = chartCacheDir();
+    if (dir.empty()) return;
+    std::error_code ec;
+    fs::create_directories(toPath(dir), ec);
+    const std::string file = dir + kPastGhxFile, tmp = file + ".tmp";
+    {
+        std::ofstream out(toPath(tmp), std::ios::binary | std::ios::trunc);
+        for (const auto& [path, v] : g_pastGhx)
+            if (path.find('\n') == std::string::npos) out << v.size << '\t' << v.time << '\t' << (v.past ? 1 : 0) << '\t' << path << '\n';
+        if (!out) return;
+    }
+    fs::rename(toPath(tmp), toPath(file), ec);
+}
+
+int pastGhxKnown(const std::string& key, uint64_t size, fs::file_time_type time) {
+    std::lock_guard<std::mutex> lk(g_pastGhxMtx);
+    loadPastGhxLocked();
+    const auto it = g_pastGhx.find(key);
+    return it != g_pastGhx.end() && it->second.size == size && it->second.time == timeKey(time) ? int(it->second.past) : -1;
+}
+
+void rememberPastGhx(const std::string& key, uint64_t size, fs::file_time_type time, bool past) {
+    std::lock_guard<std::mutex> lk(g_pastGhxMtx);
+    loadPastGhxLocked();
+    PastGhxSeen& v = g_pastGhx[key];
+    const PastGhxSeen now{size, timeKey(time), past};
+    if (v.size == now.size && v.time == now.time && v.past == now.past) return;
+    v = now;
+    savePastGhxLocked();
+}
+
+// An old chart this big is not read again to check the .ghx made of it
+
+// An old chart this big lists its notes (counts past a billion come from
+// small files: a few stacks, each huge): not read to find out.
+constexpr uint64_t kPastGhxCheckBytes = 8ull << 20;
+
+bool oldChartPastBillion(const fs::path& old) {
+    std::error_code ec;
+    const std::string key = pathStr(old);
+    const uint64_t size = fs::file_size(old, ec);
+    const auto time = ec ? fs::file_time_type() : fs::last_write_time(old, ec);
+    if (ec || size > kPastGhxCheckBytes) return false;
+    const int known = pastGhxKnown(key, size, time);
+    if (known >= 0) return known == 1;
+    Chart c;
+    std::string err;
+    const bool past = loadChartFile(key, "Normal", c, err) && c.playerNotes + c.opponentNotes > Count(kGhxMaxNotes);
+    rememberPastGhx(key, size, time, past);
+    return past;
+}
+
+// A .ghx listing past a billion notes (revision 3, issue #124).
+bool ghxListsPastBillion(const fs::path& ghx) {
+    std::ifstream in(ghx, std::ios::binary);
+    unsigned char h[8] = {};
+    in.read(reinterpret_cast<char*>(h), 8);
+    return in.gcount() == 8 && h[4] == 3 && h[5] == 0 && h[6] == 0 && h[7] == 0;
+}
+
+// One chart a name (2.9.0): every format the game reads is played as it is
+// - none is made into another when a song is found - and of a chart saved
+// in several of them, the newest file is the one played: two within 2 s of
+// each other (the JSON and the .ghx the chart editor saves beside it; FAT's
+// times, in steps of 2 s) go by this order, the game's formats of before
+// first, as main's library has them (a .ghx or GHXS never hides one of
+// those, a JSON gives way to them). iutk's .bin and R-Slice's .raid (four
+// lanes a side, no holds) give way to any other format of the name, a GHXS
+// to the .ghx of its name; a .thr of several charts (a song's
+// difficulties) is always read.
+}  // namespace
+int chartFormatRank(const std::string& name) {
+    static constexpr const char* kOrder[] = {".ghn", ".ghac", ".ghc", ".ghb", ".ghx", ".ghxs", ".json", ".thr", ".bin", ".raid"};
+    static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
+    for (size_t i = 0; i < std::size(kOrder); ++i)
+        if (endsWithI(name, kOrder[i])) return int(i);
+    return int(std::size(kOrder));
+}
+namespace {
+
+void keepOneChartAName(std::vector<fs::path>& charts) {
+    struct Found {
+        fs::path file;
+        std::string stem;
+        int rank = 0;
+        bool lossy = false;
+        fs::file_time_type at{};
+    };
+    std::vector<Found> named;
+    std::vector<fs::path> kept;
+    for (const fs::path& c : charts) {
+        const std::string n = toLower(pathStr(c.filename()));
+        if (endsWithI(n, kThrExt) && thrPartNames(pathStr(c)).size() > 1) {
+            kept.push_back(c);  // a bundle: its charts are difficulties of their own
+            continue;
+        }
+        Found f;
+        f.file = c;
+        f.stem = toLower(pathStr(c.stem()));
+        f.rank = chartFormatRank(n);
+        f.lossy = endsWithI(n, ".bin") || endsWithI(n, ".raid");
+        std::error_code ec;
+        f.at = fs::last_write_time(c, ec);
+        named.push_back(std::move(f));
+    }
+    std::stable_sort(named.begin(), named.end(), [](const Found& a, const Found& b) { return a.stem < b.stem; });
+    for (size_t i = 0, j; i < named.size(); i = j) {
+        j = i + 1;
+        while (j < named.size() && named[j].stem == named[i].stem) ++j;
+        // A .ghx beside an old chart of the game's counting past a billion
+        // notes is that chart only when it lists them all (revision 3): one
+        // listing fewer is a copy 2.8.0's test builds made, each stack once
+        // (issue #118) - the old chart is played, every note counted.
+        bool hasGhx = false, hasOld = false;
+        for (size_t k = i; k < j; ++k) {
+            hasGhx = hasGhx || named[k].rank == kGhxRank;
+            hasOld = hasOld || named[k].rank <= kLastOldRank;
+        }
+        if (hasGhx && hasOld) {
+            bool past = false;
+            for (size_t k = i; k < j && !past; ++k)
+                if (named[k].rank <= kLastOldRank) past = oldChartPastBillion(named[k].file);
+            if (past)
+                for (size_t k = i; k < j; ++k)
+                    if (named[k].rank == kGhxRank && !ghxListsPastBillion(named[k].file)) named[k].lossy = true;  // never played while the old one is there
+        }
+        // A read-only GHXS (made from a .ghx by GHX's own tools) gives way
+        // to the .ghx of its name.
+        if (hasGhx)
+            for (size_t k = i; k < j; ++k)
+                if (named[k].rank == kGhxsRank) named[k].lossy = true;
+        bool lossless = false;
+        for (size_t k = i; k < j; ++k) lossless = lossless || !named[k].lossy;
+        fs::file_time_type newest = fs::file_time_type::min();
+        for (size_t k = i; k < j; ++k)
+            if (!(lossless && named[k].lossy)) newest = std::max(newest, named[k].at);
+        const Found* best = nullptr;
+        for (size_t k = i; k < j; ++k) {
+            const Found& f = named[k];
+            if (lossless && f.lossy) continue;
+            if (newest - f.at > std::chrono::seconds(2)) continue;
+            if (!best || f.rank < best->rank) best = &f;
+        }
+        if (best) kept.push_back(best->file);
+    }
+    // In the order they were found (the folder's), as before.
+    std::vector<fs::path> ordered;
+    for (const fs::path& c : charts)
+        if (std::find(kept.begin(), kept.end(), c) != kept.end()) ordered.push_back(c);
+    charts.swap(ordered);
+}
+
+// A chart: Psych JSON, a .ghx (which may be the only one there: a chart of a
+// billion notes kept without its JSON), one of the game's formats of before
+// or another engine's count chart.
 bool hasChartFile(const fs::path& dir) {
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
@@ -470,8 +674,8 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
             if (isBinaryChart(pathStr(f))) charts.push_back(f);
             continue;
         }
-        if (endsWithI(n, kBigitChartExt)) {  // and its bigit chart (.ghb)
-            if (isBigitChart(pathStr(f))) charts.push_back(f);
+        if (legacyOwnName(n)) {  // the game's formats of before: .ghc, .ghb, .ghn, .ghac (played as they are)
+            if (isLegacyOwnChart(pathStr(f))) charts.push_back(f);
             continue;
         }
         if (countChartName(n)) {  // the iutk engine's Chart.bin and other count charts
@@ -484,35 +688,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
         if (endsWithI(n, "-chart.json")) vsliceChart = f;
         charts.push_back(f);
     }
-    // The same chart as .ghc and as .json: the binary one (it loads faster);
-    // as .ghb and .ghc: the .ghc (the same notes, unpacked faster); as .ghn
-    // too: the count chart (the editor saves its stacks there whole). A
-    // .thr, .bin or .raid the chart converter wrote one of those three from
-    // (issue #78) gives way to it as well - not a .thr of several charts.
-    std::vector<std::string> binaryStems, bigitStems, countStems, ghxStems, ordinaryGhx;
-    for (const fs::path& c : charts) {
-        if (endsWithI(pathStr(c.filename()), kGhxExt)) ordinaryGhx.push_back(toLower(pathStr(c.stem())));
-        if (hasGhxExtension(pathStr(c.filename()))) ghxStems.push_back(toLower(pathStr(c.stem())));
-        if (endsWithI(pathStr(c.filename()), kBinaryChartExt)) binaryStems.push_back(toLower(pathStr(c.stem())));
-        if (endsWithI(pathStr(c.filename()), kBigitChartExt)) bigitStems.push_back(toLower(pathStr(c.stem())));
-        if (endsWithI(pathStr(c.filename()), kCountChartExt)) countStems.push_back(toLower(pathStr(c.stem())));
-    }
-    auto has = [](const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); };
-    charts.erase(std::remove_if(charts.begin(), charts.end(),
-                                [&](const fs::path& c) {
-                                    const std::string n = pathStr(c.filename()), stem = toLower(pathStr(c.stem()));
-                                    const bool ours = has(binaryStems, stem) || has(bigitStems, stem) || has(countStems, stem);
-                                    // Legacy same-stem counts remain authoritative; never manufacture
-                                    // or replace them with GHX. Prefer explicit GHX over JSON only
-                                    // when no legacy own-format file competes for the same stem.
-                                    if (hasGhxExtension(n)) return ours || (endsWithI(n, ".ghxs") && has(ordinaryGhx, stem));
-                                    if (endsWithI(n, ".json")) return ours || has(ghxStems, stem);
-                                    if (endsWithI(n, ".bin") || endsWithI(n, ".raid")) return ours;
-                                    if (endsWithI(n, kThrExt)) return ours && thrPartNames(pathStr(c)).size() <= 1;
-                                    if (endsWithI(n, kBigitChartExt)) return has(binaryStems, stem) || has(countStems, stem);
-                                    return endsWithI(n, kBinaryChartExt) && has(countStems, stem);
-                                }),
-                 charts.end());
+    keepOneChartAName(charts);
     SongEntry e;
     e.title = prettyName(folder);
     e.subtitle = source;
@@ -684,25 +860,26 @@ double audioSeconds(const std::string& path) {
 // ------------------------------------------------------------- songs/ ----
 
 // A song of loose audio (its AutoChart made from the sound): the charts
-// AutoChart saved for it beside the audio join its difficulties. Prefer
-// an existing GHAC of the same stem, without migrating or replacing it.
+// AutoChart saved for it beside the audio ("<song>-autochart-<difficulty>.ghx",
+// or .ghac, its format of before: one a name, the newest) join its
+// difficulties.
 void addSavedAutoCharts(SongEntry& e) {
     if (e.dataDir.empty() || e.songKey.empty()) return;
     const std::string prefix = toLower(e.songKey) + "-autochart-";
     std::vector<std::pair<std::string, std::string>> found;
-    const auto files = listDir(toPath(e.dataDir), false);
-    std::set<std::string> seen;
-    for (bool ghx : {false, true}) {
-        for (const fs::path& f : files) {
-            const std::string n = toLower(pathStr(f.filename()));
-            if (n.rfind(prefix, 0) != 0 || !endsWithI(n, ghx ? kGhxExt : kAutoChartExt)) continue;
-            const std::string stem = pathStr(f.stem()), key = toLower(stem);
-            if (stem.size() <= prefix.size() || seen.count(key)) continue;
-            // A GHX filename alone cannot establish that it came from AutoChart.
-            if (ghx ? !isResidentGhxAutoChart(pathStr(f)) : !isCountChart(pathStr(f))) continue;
-            seen.insert(key);
-            found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
-        }
+    std::vector<fs::path> saved;
+    for (const fs::path& f : listDir(toPath(e.dataDir), false)) {
+        const std::string n = toLower(pathStr(f.filename()));
+        if (n.rfind(prefix, 0) != 0) continue;
+        // A GHX's name alone does not make it AutoChart's: its chart says so.
+        if ((endsWithI(n, kGhxExt) && isResidentGhxAutoChart(pathStr(f))) ||
+            (endsWithI(n, kAutoChartExt) && isLegacyOwnChart(pathStr(f))))
+            saved.push_back(f);
+    }
+    keepOneChartAName(saved);
+    for (const fs::path& f : saved) {
+        const std::string stem = pathStr(f.stem());
+        found.push_back({"AutoChart " + prettyName(stem.substr(prefix.size())), pathStr(f)});
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         const int oa = diffOrder(a.first.substr(10)), ob = diffOrder(b.first.substr(10));

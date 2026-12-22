@@ -10,9 +10,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 #include "common.hpp"
+#include "json.hpp"
 #include "raylib.h"
 
 namespace gh {
@@ -21,6 +23,8 @@ Settings::Settings() {
     const int def[4][2] = {{KEY_D, KEY_LEFT}, {KEY_F, KEY_DOWN}, {KEY_J, KEY_UP}, {KEY_K, KEY_RIGHT}};
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) keys4[i][j] = def[i][j];
+    for (int i = 0; i < notecolor::kQuantCount; ++i)
+        for (int k = 0; k < 3; ++k) quantColors[i][k] = notecolor::kDefaultQuantColors[i][k];
 }
 
 namespace {
@@ -56,10 +60,18 @@ struct ExtraSaver {
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) return false;
+    return loadFrom(f);
+}
+
+bool Settings::loadFrom(std::istream& f) {
+    colorPresets.clear();  // the file's own list
     std::string line;
     bool hasPsychMenus = false;  // written by 2.1.0 or later
+    bool hasComboPopups = false;  // written by 2.9.0 or later
     bool hasRenderedNotes = false;  // written by 2.4.0 or later
     bool hasEditorGrid = false;     // written by 2.8.0 or later
+    bool hasPreviewFull = false;    // written by 2.9.0 or later
+    bool hasShaderAuto = false;     // written since Shader resolution has Auto
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -139,7 +151,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
         else if (k == "pulseForgeDownload") pulseForgeDownload = b;
         else if (k == "hitPopups") hitPopups = b;
-        else if (k == "timeBar") timeBar = clampv(int(d), 0, 3);
+        else if (k == "timeBar") timeBar = clampv(int(d), 0, kTimeBarTypeCount - 1);
         else if (k == "healthBarAlpha") healthBarAlpha = clampv(float(d), 0.0f, 1.0f);
         else if (k == "hideHud") hideHud = b;
         else if (k == "watermark") watermark = b;
@@ -176,11 +188,26 @@ bool Settings::load(const std::string& path) {
         else if (k == "splashAlpha") splashAlpha = clampv(float(d), 0.0f, 1.0f);
         else if (k == "comboOffset") std::sscanf(v.c_str(), "%f,%f,%f,%f", &comboOffset[0], &comboOffset[1], &comboOffset[2], &comboOffset[3]);
         else if (k == "noteSkin") noteSkin = v;
+        else if (k == "quantColors") {
+            std::vector<uint32_t> c;
+            if (notecolor::parseHexColors(v, c) && c.size() == size_t(notecolor::kQuantCount * 3))
+                for (int i = 0; i < notecolor::kQuantCount * 3; ++i) quantColors[i / 3][i % 3] = c[size_t(i)];
+        }
+        else if (k == "colorPreset") {
+            notecolor::SavedPreset p;
+            if (notecolor::parsePreset(v, p) && colorPresets.size() < kMostColorPresets) colorPresets.push_back(std::move(p));
+        }
         else if (k == "noteColors") {
             unsigned c[12] = {};
             if (std::sscanf(v.c_str(), "%x,%x,%x,%x,%x,%x,%x,%x,%x,%x,%x,%x", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8],
                             &c[9], &c[10], &c[11]) == 12)
                 for (int i = 0; i < 12; ++i) noteColors[i / 3][i % 3] = c[i] & 0xFFFFFFu;
+        }
+        else if (k == "noteHsv") {
+            int c[12] = {};
+            if (std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8],
+                            &c[9], &c[10], &c[11]) == 12)
+                for (int i = 0; i < 12; ++i) noteHsv[i / 3][i % 3] = clampv(c[i], i % 3 ? -100 : -180, i % 3 ? 100 : 180);
         }
         else if (k == "psychFolder") psychFolder = v;
         else if (k == "fullscreen") fullscreen = b;
@@ -215,7 +242,7 @@ bool Settings::load(const std::string& path) {
         else if (k == "editorMetroVol") editorMetroVol = clampv(float(d), 0.0f, 1.0f);
         else if (k == "editorMetroOffset") editorMetroOffset = clampv(float(d), -1000.0f, 1000.0f);
         else if (k == "muted") muted = b;
-        else if (k == "modRate") modRate = clampv(float(d), 0.5f, 2.0f);
+        else if (k == "modRate") modRate = clampv(float(d), 0.05f, 1000.0f);
         else if (k == "modBotplay") modBotplay = b;
         else if (k == "modPractice") modPractice = b;
         else if (k == "modMirror") modMirror = b;
@@ -223,12 +250,24 @@ bool Settings::load(const std::string& path) {
         else if (k == "modOpponentDrain") modOpponentDrain = b;
         else if (k == "modDrainLevel") modDrainLevel = clampv(float(d), -1.0f, 10.0f);
         else if (k == "modScrollType") modScrollType = clampv(int(d), 0, 2);
-        else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.25f, 10.0f);
+        else if (k == "modScrollValue") modScrollValue = clampv(float(d), 0.05f, 10000.0f);
         else if (k == "freeplaySong") freeplaySong = v;
         else if (k == "freeplayDiff") freeplayDiff = std::max(0, int(d));
         forEachExtra(ExtraLoader{k, v});
         if (k == "editorGrid") hasEditorGrid = true;
+        if (k == "editorPreviewFull") hasPreviewFull = true;
+        if (k == "shaderResAuto") hasShaderAuto = true;
+        if (k == "comboPopups") hasComboPopups = true;
     }
+    // 2.9.0: the chart editor's preview shows the song as the game does -
+    // stage, characters, events and scripts - by default (issue #114): once
+    // for settings saved with the notes-only preview, the default before.
+    if (!hasPreviewFull && editorPreview == 1) editorPreview = 2;
+    // 2.9.0: Shader resolution's Auto, the new default, once for settings
+    // saved with 720p, the default before (Auto is 720p until the game lags).
+    if (!hasShaderAuto && shaderRes == 1) shaderRes = 3;
+    // Before 2.9.0 "Hit popups" was the combo's too (issue #104 parts them).
+    if (!hasComboPopups) comboPopups = hitPopups;
     // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
     // becomes Psych's grey grid, once; another theme chosen stays.
     if (!hasEditorGrid && editorTheme == 0) editorTheme = 4;
@@ -250,6 +289,12 @@ static std::string editorCustomText(const Settings& s) {
     return b;
 }
 
+static std::string noteHsvText(const Settings& s) {
+    std::string out;
+    for (int i = 0; i < 12; ++i) out += (i ? "," : "") + std::to_string(s.noteHsv[i / 3][i % 3]);
+    return out;
+}
+
 static std::string noteColorText(const Settings& s) {
     std::string out;
     char b[8];
@@ -263,6 +308,11 @@ static std::string noteColorText(const Settings& s) {
 bool Settings::save(const std::string& path) const {
     std::ofstream f(path);
     if (!f) return false;
+    writeTo(f);
+    return bool(f);
+}
+
+void Settings::writeTo(std::ostream& f) const {
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) f << "key" << i << j << "=" << keys4[i][j] << "\n";
     for (const auto& [count, codes] : laneBinds) {
@@ -284,11 +334,12 @@ bool Settings::save(const std::string& path) const {
       << "\npauseMusic=" << pauseMusic << "\nsickWindow=" << sickWindow << "\ngoodWindow=" << goodWindow << "\nbadWindow=" << badWindow
       << "\nsafeFrames=" << safeFrames << "\nratingOffset=" << ratingOffset << "\nautoPause=" << autoPause << "\nnoReset=" << noReset
       << "\nantialiasing=" << antialiasing << "\nsplashAlpha=" << splashAlpha << "\ncomboOffset=" << comboOffset[0] << "," << comboOffset[1]
-      << "," << comboOffset[2] << "," << comboOffset[3] << "\nnoteSkin=" << noteSkin << "\nnoteColors=" << noteColorText(*this)
+      << "," << comboOffset[2] << "," << comboOffset[3] << "\nnoteSkin=" << noteSkin << "\nnoteColors=" << noteColorText(*this) << "\nnoteHsv=" << noteHsvText(*this)
+      << "\nquantColors=" << notecolor::hexText(&quantColors[0][0], notecolor::kQuantCount * 3)
       << "\nfullscreen=" << fullscreen << "\nshowTimings=" << showTimings << "\nopponentStrums=" << opponentStrums 
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
-      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewDown=" << editorPreviewDown
+      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewFull=1\nshaderResAuto=1\neditorPreviewDown=" << editorPreviewDown
       << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\neditorAutosave=" << editorAutosave << "\neditorAutosaveMin=" << editorAutosaveMin
       << "\neditorAutosaveMax=" << editorAutosaveMax << "\neditorTheme=" << editorTheme << "\neditorCustom=" << editorCustomText(*this)
       << "\neditorView=" << editorView << "\neditorWave=" << editorWave << "\neditorFreeScroll=" << editorFreeScroll
@@ -304,7 +355,143 @@ bool Settings::save(const std::string& path) const {
       << "\ncrossFadeLimitBf=" << crossFadeLimitBf << "\ncrossFadeLimitOpp=" << crossFadeLimitOpp
       << "\n";
     const_cast<Settings*>(this)->forEachExtra(ExtraSaver{f});
+    for (const notecolor::SavedPreset& p : colorPresets) f << "colorPreset=" << notecolor::presetText(p) << "\n";
+}
+
+// ------------------------------------------------- export and import (JSON) --
+// Issue #104: Options > Export settings writes saves/settings.json - each
+// line of settings.cfg as "name": value (numbers as numbers, the rest as
+// text, the saved colour presets as a list) - and Import settings reads one
+// back over the settings as they are (names it does not have stay).
+
+namespace {
+std::vector<std::pair<std::string, std::string>> settingLines(const Settings& s) {
+    std::ostringstream o;
+    s.writeTo(o);
+    std::istringstream in(o.str());
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) out.push_back({line.substr(0, eq), line.substr(eq + 1)});
+    }
+    return out;
+}
+// A number as JSON writes one: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+bool jsonNumber(const std::string& v) {
+    size_t i = 0;
+    const size_t n = v.size();
+    auto digits = [&] {
+        const size_t from = i;
+        while (i < n && v[i] >= '0' && v[i] <= '9') ++i;
+        return i > from;
+    };
+    if (i < n && v[i] == '-') ++i;
+    if (i < n && v[i] == '0') ++i;
+    else if (!digits()) return false;
+    if (i < n && v[i] == '.') {
+        ++i;
+        if (!digits()) return false;
+    }
+    if (i < n && (v[i] == 'e' || v[i] == 'E')) {
+        ++i;
+        if (i < n && (v[i] == '+' || v[i] == '-')) ++i;
+        if (!digits()) return false;
+    }
+    return i == n && n > 0;
+}
+}  // namespace
+
+bool Settings::exportJson(const std::string& path, const std::string& version) const {
+    const auto lines = settingLines(*this);
+    std::string out = "{\n\t\"game\": \"Pulseforge Rewrite\",\n\t\"version\": ";
+    json::Document::dumpString(version, out);
+    out += ",\n\t\"settings\": {";
+    bool first = true;
+    std::vector<std::string> presets;
+    for (const auto& [k, v] : lines) {
+        if (k == "colorPreset") {
+            presets.push_back(v);
+            continue;
+        }
+        out += first ? "\n\t\t" : ",\n\t\t";
+        first = false;
+        json::Document::dumpString(k, out);
+        out += ": ";
+        if (jsonNumber(v)) out += v;
+        else json::Document::dumpString(v, out);
+    }
+    if (!presets.empty()) {
+        out += first ? "\n\t\t\"colorPreset\": [" : ",\n\t\t\"colorPreset\": [";
+        for (size_t i = 0; i < presets.size(); ++i) {
+            out += i ? ",\n\t\t\t" : "\n\t\t\t";
+            json::Document::dumpString(presets[i], out);
+        }
+        out += "\n\t\t]";
+    }
+    out += "\n\t}\n}\n";
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f << out;
     return bool(f);
+}
+
+bool Settings::importJson(const std::string& path, std::string* err) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        if (err) *err = "no such file";
+        return false;
+    }
+    std::ostringstream text;
+    text << f.rdbuf();
+    json::Document doc;
+    std::string perr;
+    if (!doc.parse(text.str(), &perr)) {
+        if (err) *err = "not JSON: " + perr;
+        return false;
+    }
+    const json::Value* set = &doc.root();
+    if (set->type == json::Type::Object)
+        if (const json::Value* inner = doc.get(*set, "settings"); inner && inner->type == json::Type::Object) set = inner;
+    if (set->type != json::Type::Object) {
+        if (err) *err = "no settings in it";
+        return false;
+    }
+    // The file's values as settings.cfg lines, after the settings as they are
+    // (a later line wins); the file's colour presets replace the ones kept.
+    std::vector<std::pair<std::string, std::string>> given;
+    auto scalar = [&](const json::Value& v, std::string& out) {
+        switch (v.type) {
+            case json::Type::Bool: out = v.b ? "1" : "0"; return true;
+            case json::Type::Number: out.clear(); json::Document::dumpNumber(v.num, out); return true;
+            case json::Type::String: out = std::string(doc.str(v)); return out.find('\n') == std::string::npos;
+            default: return false;
+        }
+    };
+    for (size_t i = 0; i < doc.size(*set); ++i) {
+        const std::string k(doc.keyAt(*set, i));
+        if (k.empty() || k.find('=') != std::string::npos || k.find('\n') != std::string::npos) continue;
+        const json::Value& v = doc.valAt(*set, i);
+        std::string s;
+        if (v.type == json::Type::Array) {
+            for (size_t j = 0; j < doc.size(v); ++j)
+                if (scalar(doc.at(v, j), s)) given.push_back({k, s});
+        } else if (scalar(v, s)) {
+            given.push_back({k, s});
+        }
+    }
+    if (given.empty()) {
+        if (err) *err = "no settings in it";
+        return false;
+    }
+    std::set<std::string> named;
+    for (const auto& kv : given) named.insert(kv.first);
+    std::string merged;
+    for (const auto& [k, v] : settingLines(*this))
+        if (!named.count(k)) merged += k + "=" + v + "\n";
+    for (const auto& [k, v] : given) merged += k + "=" + v + "\n";
+    std::istringstream in(merged);
+    return loadFrom(in);
 }
 
 std::vector<std::vector<int>> Settings::laneKeys(int keys) const {

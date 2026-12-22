@@ -98,6 +98,14 @@ void rgbaToYuv420(const uint8_t* src, int w, int h, uint8_t* y, int yStride, uin
     }
 }
 
+std::vector<int> androidBitrates(int mbps) {
+    if (mbps <= 0) return {150, 100, 80, 40};
+    std::vector<int> v{mbps};
+    for (const int lower : {100, 80, 40, 20, 10, 5})
+        if (lower < mbps) v.push_back(lower);
+    return v;
+}
+
 #if defined(__ANDROID__)
 
 namespace {
@@ -240,10 +248,11 @@ bool AndroidEncoder::start(const std::string& path, int width, int height, int f
         d.release();
         return false;
     }
-    // The pixel layouts every Android encoder takes: NV12, else I420. Lossless
+    // The pixel layouts every Android encoder takes: NV12, else I420, at the
+    // bitrate chosen or, refused, the next lower one (issue #171). Lossless
     // (0, issue #94): phones' encoders have none, so the most they take.
     bool configured = false;
-    for (const int mbps : bitrateMbps > 0 ? std::vector<int>{bitrateMbps} : std::vector<int>{150, 80, 40}) {
+    for (const int mbps : androidBitrates(bitrateMbps)) {
         if (d.configureVideo(kColorSemiPlanar, mbps)) {
             d.semiPlanar = configured = true;
         } else if (d.configureVideo(kColorPlanar, mbps)) {
@@ -275,20 +284,29 @@ bool AndroidEncoder::start(const std::string& path, int width, int height, int f
         return false;
     }
     if (audio) {
-        d.aenc = AMediaCodec_createEncoderByType("audio/mp4a-latm");
-        AMediaFormat* f = AMediaFormat_new();
-        AMediaFormat_setString(f, "mime", "audio/mp4a-latm");
-        AMediaFormat_setInt32(f, "sample-rate", 44100);
-        AMediaFormat_setInt32(f, "channel-count", 2);
-        AMediaFormat_setInt32(f, "bitrate", 192000);
-        AMediaFormat_setInt32(f, "aac-profile", 2);  // AAC-LC
-        AMediaFormat_setInt32(f, "max-input-size", 16384);
-        const bool ok = d.aenc && AMediaCodec_configure(d.aenc, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK &&
-                        AMediaCodec_start(d.aenc) == AMEDIA_OK;
-        AMediaFormat_delete(f);
-        if (!ok) {  // a video without its sound is still a video
+        // 320 kbps keeps loud songs clean (issue #165); an encoder that cannot
+        // gets the next rate down.
+        bool ok = false;
+        for (const int rate : {320000, 256000, 192000}) {
+            d.aenc = AMediaCodec_createEncoderByType("audio/mp4a-latm");
+            AMediaFormat* f = AMediaFormat_new();
+            AMediaFormat_setString(f, "mime", "audio/mp4a-latm");
+            AMediaFormat_setInt32(f, "sample-rate", 44100);
+            AMediaFormat_setInt32(f, "channel-count", 2);
+            AMediaFormat_setInt32(f, "bitrate", rate);
+            AMediaFormat_setInt32(f, "aac-profile", 2);  // AAC-LC
+            AMediaFormat_setInt32(f, "max-input-size", 16384);
+            ok = d.aenc && AMediaCodec_configure(d.aenc, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK &&
+                 AMediaCodec_start(d.aenc) == AMEDIA_OK;
+            AMediaFormat_delete(f);
+            if (ok) {
+                logLine("rendering mode: AAC at " + std::to_string(rate / 1000) + " kbps");
+                break;
+            }
             if (d.aenc) AMediaCodec_delete(d.aenc);
             d.aenc = nullptr;
+        }
+        if (!ok) {  // a video without its sound is still a video
             d.wantAudio = false;
             logLine("rendering mode: no AAC encoder, the video has no sound");
         }

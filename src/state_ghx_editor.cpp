@@ -291,7 +291,9 @@ class GhxEditorState final:public State {
                 options.page_rows=e->sourcePageRows();
                 options.directory_groups=e->sourceDirectoryGroups();
                 options.compact_blocks=e->sourceRevision()>=4;
-                if(absolute)options.profile=ghx::CompressionProfile::absolute;
+                // GHX's automatic profile for the blocks written anew (smaller
+                // and faster than balanced); absolute when asked for.
+                options.profile=absolute?ghx::CompressionProfile::absolute:ghx::CompressionProfile::automatic;
                 auto r=dest.extension()==".json"?e->exportJson(dest,control.get()):e->save(dest,options,!absolute,train,false,control.get());
                 msg="Saved "+std::to_string(r.written)+" records: "+display(dest)+" (reused "+std::to_string(r.reusedBlocks)+" blocks)";
             }catch(const std::exception& ex){msg=std::string("Save failed: ")+ex.what();}

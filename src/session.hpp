@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -47,6 +48,10 @@ struct LaneNote {
     // Drawn on screen once at least (H-Slice's spawned notes): one played
     // without it was skipped (left out to keep a spam chart fast).
     uint8_t seen = 0;
+    // A held note's pieces given health so far, a step (pieceStep ms) apart
+    // (Psych 0.6.3's sustain pieces; Options > Act as one hit for holds off).
+    uint16_t pieces = 0;
+    float pieceStep = 0;
 };
 
 struct GameEvent {
@@ -78,7 +83,8 @@ struct SessionConfig {
     double windows[kRatingCount] = {45.0, 90.0, 135.0, kMissWindowMs};
     double ratingOffset = 0;
     // JS Engine's More Spammable Inputs (issue #65): a key pressed with more
-    // than two of its lane's notes in reach hits all of them, not the first.
+    // than two of its lane's notes in reach hits all of them, not the first;
+    // notes come in reach half the window early, as JS Engine's (#134).
     bool ezSpam = false;
     // JS Engine's health drain (issues #59 and #65): each note the opponent
     // hits takes `drain` health (times its note multiplier) while the health
@@ -86,6 +92,25 @@ struct SessionConfig {
     // (Opponent Health Drain in practice). Negative gives health.
     double drain = 0, drainFloor = 0.1;
     bool drainAlways = false;
+    // Game Modifiers (issue #104): JS Engine's Health Gain and Health Loss
+    // multipliers - what hits and held notes give, what misses, mines and
+    // ghost taps take (not the opponent's drain) - and Instakill on Miss:
+    // any of those misses ends the run (not in practice or botplay).
+    double healthGain = 1.0, healthLoss = 1.0;
+    bool instakill = false;
+    // Over Health (issues #104 and #140, H-Slice+JS's): overBf lets what
+    // your hits give go past the bar's top, overOpp the opponent's drain past
+    // its bottom, for the frame it happens in (settleOver brings it back to
+    // the end after the frame's icons went past it); the drain never ends a
+    // run, a miss there does.
+    bool overBf = false, overOpp = false;
+    // Options > Act as one hit for holds (issue #104, Psych 1.0's Sustains
+    // as One Note): a held note gives no health past its hit. Off: Psych
+    // 0.6.3's sustain pieces, one a step of the song (stepMsAt: its length
+    // at a time; 120 BPM without), floor(length / step) + 1 of them, each
+    // 0.023 times the health gain and the note multiplier, while held.
+    bool holdsOneHit = false;
+    std::function<double(double)> stepMsAt;
 };
 
 class Session {
@@ -113,6 +138,7 @@ public:
     // Accessors used for rendering.
     int keys() const { return keys_; }
     const std::vector<LaneNote>& lane(int side, int lane) const { return lanes_[side][lane]; }
+    size_t laneCursor(int side, int lane) const { return cursor_[side & 1][lane]; }  // the lane's first note not played yet
     // Visibility alone cannot invalidate the per-group sustain endpoints.
     void markRendered(int side, int lane, size_t index) { lanes_[side][lane][index].seen = 1; }
     std::vector<LaneNote>& laneMut(int side, int lane) {
@@ -130,10 +156,22 @@ public:
     void setBotplay(bool b) { cfg_.botplay = b; }
     // Lanes the bot plays for the player (JS Engine bot energy), one bit per lane.
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
-    // Each player/opponent hit counts this many notes (JS Engine "Change Note Multiplier").
-    void setNoteMultiplier(int side, long long m) { if(paged_ && m!=1) throw std::runtime_error("multipliers forbidden in paged GHX"); mult_[side & 1] = std::max(1LL, m); }
-    long long noteMultiplier(int side) const { return mult_[side & 1]; }
+    // Each player/opponent hit counts this many notes (JS Engine "Change Note
+    // Multiplier") from `atMs` of the song on (now when left out). A note
+    // counts with the multiplier set at its own time, not at the frame that
+    // plays it, so the counts come out the same every play (issue #151).
+    void setNoteMultiplier(int side, long long m) { setNoteMultiplier(side, m, lastMs_); }
+    void setNoteMultiplier(int side, long long m, double atMs);
+    long long noteMultiplier(int side) const { return multAt(side, lastMs_); }
+    long long multAt(int side, double t) const;
     void setPractice(bool b) { cfg_.practice = b; }
+    // Scripts' healthGain, healthLoss and instakillOnMiss (PlayState's).
+    void setHealthGain(double v) { cfg_.healthGain = v; }
+    void setHealthLoss(double v) { cfg_.healthLoss = v; }
+    void setInstakill(bool b) { cfg_.instakill = b; }
+    double healthGain() const { return cfg_.healthGain; }
+    double healthLoss() const { return cfg_.healthLoss; }
+    bool instakill() const { return cfg_.instakill; }
     // The opponent's drain, when its character changes (Change Character).
     void setDrain(double perHit, double floor, bool always) {
         cfg_.drain = perHit;
@@ -154,7 +192,37 @@ public:
     Count opponentHits;
     double health = 1.0;     // 0..maxHealth
     double maxHealth = 2.0;  // JS Engine's changeMaxHealth: health can go past Psych's 2
-    void setHealth(double v) { health = 0; addHealth(v); }
+    // As Psych's scripts set it: 0 or less ends the run (doDeathCheck), past
+    // the top only with your Over Health.
+    void setHealth(double v) {
+        health = std::min(v, cfg_.overBf ? std::max(maxHealth, v) : maxHealth);
+        if (health <= 0.0) {
+            health = 0.0;
+            if (!cfg_.practice && !cfg_.botplay) dead = true;
+        }
+    }
+    // A script's health: as setHealth, but under 0 (the opponent's Over
+    // Health) a rise climbs back from there without ending the run.
+    void scriptHealth(double v) {
+        if (!(v == v)) return;  // NaN
+        if (health <= 0.0 && v >= health) health = std::min(v, cfg_.overBf ? std::max(maxHealth, v) : maxHealth);
+        else setHealth(v);
+    }
+    // JS Engine's changeMaxHealth: health kept under the new top (with your
+    // Over Health, what is past it stays to the end of the frame).
+    void setMaxHealth(double v) {
+        maxHealth = v;
+        if (health > v && !cfg_.overBf) health = v;
+    }
+    // Over Health (issue #140, H-Slice's "it returns to 100% immediately
+    // after 1 frame"): the frame's health, past the bar's ends where Over
+    // Health let it, then health back inside them.
+    double settleOver() {
+        const double was = health;
+        if (health > maxHealth) health = std::max(0.0, maxHealth);
+        if (health < 0.0) health = 0.0;
+        return was;
+    }
     bool dead = false;
     Count judged() const;
     double accuracy() const;   // 0..1 (1 when nothing judged)
@@ -192,6 +260,26 @@ private:
     void emit(const GameEvent& event,const EventVisitor* visitor=nullptr);
     void hitNote(int lane, size_t idx, double songMs, bool bot,const EventVisitor* visitor=nullptr);
     void addHealth(double v);
+    // Health a hit or a held note gives (times Health Gain), a miss takes
+    // (times Health Loss); a miss with Instakill on Miss ends the run.
+    void gainHealth(double v) { addHealth(v * cfg_.healthGain); }
+    // How many notes a stack is, for health (issue #161): every note of a
+    // stack gives its health and drains as a note of its own does, as Psych
+    // and JS Engine hit each of them (Over Health goes on past the top with
+    // them); kept finite.
+    double stackHealth(const LaneNote& n, double perNote) const {
+        Count small;
+        const double v = perNote * countRef(n, small).toDouble();
+        return std::isfinite(v) ? std::clamp(v, -1e300, 1e300) : (v > 0 ? 1e300 : -1e300);
+    }
+    void holdPieces(LaneNote& n, double songMs);  // the held note's pieces up to songMs
+    void drainPieces(LaneNote& n, double songMs);  // the opponent's, draining (issue #143)
+    double pieceStep(LaneNote& n) const;  // a held note's piece length, kept on it
+    void drainHealth(double v);  // the opponent's drain: never ends the run (issue #104)
+    void loseHealth(double v) { addHealth(-v * cfg_.healthLoss); }
+    void missed() {
+        if (cfg_.instakill && !cfg_.practice && !cfg_.botplay) dead = true;
+    }
     void missNote(int lane, size_t idx,const EventVisitor* visitor=nullptr);
     // A hold starting while another runs in its lane (a note on a key whose
     // sustain is still going, issue #36): both go on to their own ends. The
@@ -223,7 +311,8 @@ private:
     double lastMs_ = -1e18;
     LaneMask autoLanes_;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
-    long long mult_[2] = {1, 1};
+    struct MultStep { double t; long long m; };
+    std::vector<MultStep> multSteps_[2];  // each side's note multipliers by time
     std::vector<Count> bigCounts_;  // the chart's counts too large for a note
     // Each lane's counts before every kSumStep-th note (sums_[s][l][b]: notes
     // [0, b * kSumStep)), so pendingUntil adds up any number of notes in a
@@ -243,5 +332,12 @@ private:
     static constexpr size_t kMaxHitErrors = size_t(1) << 21;
     uint64_t errStride_ = 1, errTick_ = 0;
 };
+
+// Options > Max notes shown (#104): the `count` nearest notes of these lanes,
+// each lane's from its note `from[i]` on, up to untilMs. `end[i]` becomes each
+// lane's first note past them. False (end untouched): no more than `count`
+// notes there, nothing to cut.
+bool nearestNoteEnds(const std::vector<const std::vector<LaneNote>*>& lanes, const std::vector<size_t>& from,
+                     size_t count, double untilMs, std::vector<size_t>& end);
 
 }  // namespace gh

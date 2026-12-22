@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -45,6 +46,10 @@ public:
     const std::vector<std::string>& sharedRoots() const { return shared_; }
     std::string find(const std::string& rel) const;  // full path or ""
     std::string findOwn(const std::string& rel) const;  // the song's own roots only
+    // The first of `rels` found, each of the first `rootFirst` roots tried
+    // with every name before the next (a mod's own file, whatever its name,
+    // before a later root's), then as find() does with each name.
+    std::string findFirst(std::initializer_list<std::string> rels, size_t rootFirst) const;
     // Files directly inside relDir (across roots, first root wins per name).
     std::vector<std::string> list(const std::string& relDir, const std::string& ext) const;
 
@@ -79,6 +84,17 @@ private:
     const Files& files_;
     std::map<std::string, GraphicPtr> cache_;
 };
+
+// Flixel's checkEmptyFrame: a sprite drawn with no picture takes HaxeFlixel's
+// default one (16 by 16), and its size and origin from it; its scale and
+// offset stay as they were. Done for the sprites with a shader alone, which
+// paint over it (issue #121: Amphotercity Reformed's tunnel is a
+// makeLuaSprite with no image, scaled 250 times, with a shader); the game
+// draws nothing for the others, as before (Flixel shows its logo there).
+extern const char* const kFlixelDefaultFile;  // the picture's name for readFile
+GraphicPtr flixelDefaultGraphic();
+class Sprite;
+void checkEmptyFrame(Sprite& s);
 
 // Psych's three cameras, then those the scripts make (new FlxCamera):
 // Cam(kScriptCam0 + i) is Scene::scriptCams[i].
@@ -208,6 +224,9 @@ public:
     bool builtin = false;  // no JSON found: drawn with the game's own figures
     int builtinId = 0;
     double holdTimer = 0, heyTimer = 0, now = 0, lastAnimAt = -10, lastDanceAt = -10;
+    // When it last took a pose, in the order of every character's poses
+    // (animSerial()): who sang while a note's callbacks ran (issue #104).
+    uint64_t lastAnimSerial = 0;
     bool specialAnim = false, stunned = false, skipDance = false, danceIdle = false, danced = false, hasMiss = false;
     int danceEvery = 2;
     std::string idleSuffix, lastAnim;
@@ -220,21 +239,37 @@ public:
     void recalcDance(bool initial);
     void dance();
     void playAnim(const std::string& n, bool force = false, bool rev = false, int startFrame = 0);
-    // A note's sing pose (the engine's; scripts call playAnim). Paced so that
-    // fast songs and spam charts still show poses (issue #36): the same pose
-    // starts over only after two frames of it, and a new direction comes at
-    // most once a frame (the latest one waits for its turn).
-    void sing(const std::string& anim);
+    // A note's sing pose (the engine's; scripts call playAnim), started over
+    // by every note as Psych and JS Engine do (issue #92) - once a frame, by
+    // the frame's first note (noteMs: its time), as H-Slice's one hit a frame
+    // (issues #153 and #163): dense spam shows each frame the direction it
+    // starts with, not the last lane's every frame (which looked frozen).
+    void sing(const std::string& anim, double noteMs = -1e300);
+    double singFrame = -1, singStamp = -1, singNoteMs = 0;  // the frame (now, frameStamp()) and note time of the last start
     // JS Engine's Double Note Ghosts (issue #74): the row (a 48th of a beat)
     // of the chord it sang last, so it takes a chord's first pose once
     // (Character.mostRecentRow).
     long long ghostRow = -(1LL << 62);
     // Psych Character.update: hey/special/miss endings, hold timer, -loop anims.
     void updateChar(double dt, double stepMs, bool playerHolding);
+    // How long poses are kept (Options: Sing pose length, #104): the player's
+    // characters' and the others', 0 BPM-Based ... 4 Fast (Settings::poseLengthBf).
+    static void setPoseLengths(int player, int others);
+    // The song's playback rate (poses last as long in the song at any rate,
+    // Psych's / pitch) and JS Engine's singDurMult (the GF speed from 500
+    // BPM), set every frame of a song (issue #167).
+    static void setPoseTiming(double rate, double mult);
     bool get(std::string_view field, Value& out) const override;
     bool set(std::string_view field, const Value& v) override;
 };
 using CharacterPtr = std::shared_ptr<Character>;
+// The count of poses every character has taken so far (Character::lastAnimSerial).
+uint64_t animSerial();
+// The game's frame (its clock, set once a frame by the play state): two
+// sing poses in one frame are one start (Character::sing), even for a
+// character whose own clock is not running.
+void setFrameStamp(double t);
+double frameStamp();
 
 // JS Engine's afterimages of a singer (issue #74): a copy of its pose, drawn
 // just behind it, that fades away. Double Note Ghosts: one a singer, in its
@@ -332,6 +367,9 @@ public:
     float followX = 0, followY = 0;
     bool camForced = false, camZooming = false;
     double defaultCamZoom = 1.05, cameraSpeed = 1, camZoomingMult = 1, camZoomingDecay = 1;
+    // The camera bops every this many beats (0: never), camZoomingMult times
+    // as hard: JS Engine's camBopInterval and camBopIntensity (issue #170).
+    double camBopInterval = 4;
     double gfSpeed = 1;
     std::vector<Strum> strums;  // opponent 0..K-1 then player K..2K-1
     int keys = 4;
@@ -374,6 +412,18 @@ public:
     // setObjectOrder, say) do not move it: the Lua and HScript adds ask this.
     bool contains(const SpritePtr& s) const { return std::find(order.begin(), order.end(), s) != order.end(); }
     void remove(const SpritePtr& s);
+    // Psych's member indices (getObjectOrder, setObjectOrder, game.members):
+    // gf sits inside gfGroup there, one member, where the order lists the
+    // group's marker and gf one after the other, so the gf just after its
+    // marker takes no index of its own.
+    bool inGfGroup(size_t pos) const {
+        return pos > 0 && pos < order.size() && gf && order[pos] == gf && order[pos - 1] == gfMarker;
+    }
+    int memberCount() const;
+    int memberIndex(size_t pos) const;     // the member index of order[pos]
+    size_t insertPos(int member) const;    // where insert(member, obj) puts obj in order
+    SpritePtr member(int index) const;     // members[index], null outside
+    void insertMember(int member, const SpritePtr& s);  // FlxGroup.insert
     int indexOf(std::string_view name) const;
     void setOrder(std::string_view name, int pos);
 

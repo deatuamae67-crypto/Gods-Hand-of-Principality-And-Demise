@@ -106,9 +106,14 @@ vec4 gh_texBitmap(vec2 uv, float bias) {
     vec4 c = gh_sample(texture0, vec2(uv.x, mix(uv.y, 1.0 - uv.y, gh_flipY)), bias);
     return gh_premul > 0.5 ? vec4(c.rgb * c.a, c.a) : c;
 }
+// Flixel's: a camera's shaders read the picture as it is (hasTransform
+// false), a sprite drawn white takes its alpha alone; only a sprite with a
+// colour pays for the whole colour transform on every pixel it reads.
 vec4 flixel_texture2D(sampler2D s, vec2 uv) {
     vec4 color = gh_texBitmap(uv);
+    if (!hasTransform) return color;
     if (color.a == 0.0) return vec4(0.0);
+    if (!hasColorTransform) return color * fragColor.a;
     // OpenFL's colour transform: each channel times its multiplier, plus its offset.
     color = clamp(gh_ctOff + vec4(color.rgb / color.a, color.a) * vec4(fragColor.rgb, 1.0) * (gh_ctMulM1 + 1.0), 0.0, 1.0);
     if (color.a <= 0.0) return vec4(0.0);

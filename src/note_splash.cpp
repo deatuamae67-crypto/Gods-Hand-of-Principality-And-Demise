@@ -155,8 +155,15 @@ SplashSkin buildSplashSkin(const std::vector<psych::AtlasFrame>& frames, const S
         for (int j = 0; j < 3; ++j) skin.rgb[k][j] = cfg.rgb[k][j];
     }
     if (cfg.json) {
-        // Psych 1.0: each animation by its note data (direction + 4 x variant).
+        // Psych 1.0: each animation by its note data (direction + 4 x variant),
+        // 0.95 of a note's width left of its receptor's corner and one up, less
+        // 10 and its offsets. H-Slice puts it at the corner less its offsets
+        // alone (issue #104): the way that centres the pictures on their
+        // receptor is the one the offsets were made for.
+        constexpr float kSwagW = 160.0f * 0.7f;
         std::vector<std::pair<int, SplashAnim>> byDir[4];
+        double offPsych = 0, offSlice = 0;
+        int measured = 0;
         for (const SplashConfig::Anim& an : cfg.anims) {
             SplashAnim a;
             a.frames = an.indices.empty() ? psych::framesByPrefix(frames, an.prefix) : psych::framesByIndices(frames, an.prefix, an.indices);
@@ -165,8 +172,24 @@ SplashSkin buildSplashSkin(const std::vector<psych::AtlasFrame>& frames, const S
             a.fpsMax = std::max(an.fpsMin, an.fpsMax);
             a.offX = 10 + an.offX;
             a.offY = 10 + an.offY;
+            // The first picture's middle from the receptor's corner, each way,
+            // against the receptor's middle.
+            const psych::AtlasFrame& f = frames[size_t(a.frames[0])];
+            const float cx = -f.fx + (f.rotated ? f.h : f.w) * 0.5f - kSwagW * 0.5f;
+            const float cy = -f.fy + (f.rotated ? f.w : f.h) * 0.5f - kSwagW * 0.5f;
+            offPsych += std::fabs(cx - kSwagW * 0.95f - a.offX) + std::fabs(cy - kSwagW - a.offY);
+            offSlice += std::fabs(cx - an.offX) + std::fabs(cy - an.offY);
+            ++measured;
             byDir[an.noteData % 4].push_back({an.noteData / 4, std::move(a)});
         }
+        // H-Slice's skins come within a few pixels of the middle that way
+        // (Psych 1.0's are some 230 off it): said Psych 1.0's way.
+        if (offSlice < offPsych && offSlice < 64.0 * measured)
+            for (auto& dir : byDir)
+                for (auto& p : dir) {
+                    p.second.offX -= 10 + kSwagW * 0.95f;
+                    p.second.offY -= 10 + kSwagW;
+                }
         for (int d = 0; d < 4; ++d) {
             std::stable_sort(byDir[d].begin(), byDir[d].end(), [](const auto& a, const auto& b) { return a.first < b.first; });
             for (auto& p : byDir[d]) skin.variants[d].push_back(std::move(p.second));

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.8.0 LANGUAGES C CXX)
+project(GodsHand VERSION 2.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,17 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(GH_ENABLE_GHX "Full GHX editor, writer and paged playback (extra dependencies)" OFF)
+# Every build reads and writes GHX (the editor, the writer, paged playback):
+# without GH_ENABLE_GHX's libraries, on the engine's own stand-ins for them
+# (miniz, zstd, its SHA-256, the bzip2 and LZMA decoders) and RapidJSON's
+# headers. They decode every codec; bzip2, XZ and LZMA2 are not encoded there.
+option(GH_GHX_PORTABLE_FULL "Full GHX on the engine's own stand-ins when GH_ENABLE_GHX is off" ON)
 option(GH_GHX_PORTABLE_READER "Enable ordinary GHX playback when the full GHX tools are off" ON)
+if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_FULL)
+  set(GH_GHX_FULL ON)
+else()
+  set(GH_GHX_FULL OFF)
+endif()
 option(GH_GHX_BINARY_ENTROPY_RESEARCH "Build isolated binary entropy research test" OFF)
 if(GH_GHX_BINARY_ENTROPY_RESEARCH AND NOT GH_ENABLE_GHX)
   message(FATAL_ERROR "GH_GHX_BINARY_ENTROPY_RESEARCH requires GH_ENABLE_GHX")
@@ -50,7 +60,7 @@ include(FetchContent)
 
 # The complete source package ships every library in third_party/: use those
 # copies instead of downloading (the game then builds without internet).
-foreach(dep IN ITEMS lua miniz pl_mpeg raylib zstd)
+foreach(dep IN ITEMS lua miniz pl_mpeg raylib sevenzip zstd rapidjson)
   string(TOUPPER ${dep} dep_upper)
   if(NOT FETCHCONTENT_SOURCE_DIR_${dep_upper} AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/${dep})
     set(FETCHCONTENT_SOURCE_DIR_${dep_upper} ${CMAKE_SOURCE_DIR}/third_party/${dep})
@@ -109,6 +119,31 @@ else()
   target_compile_options(gh_miniz PRIVATE -w)
 endif()
 
+# ---- 7-Zip's C decoder (installing mods from .7z, issue #104) ----------------------
+# Igor Pavlov's LZMA SDK in 7-Zip's sources: the .7z reader with LZMA, LZMA2,
+# PPMd, BCJ/BCJ2 and Delta (public domain). Set FETCHCONTENT_SOURCE_DIR_SEVENZIP
+# to use a local checkout.
+FetchContent_Declare(sevenzip
+  GIT_REPOSITORY https://github.com/ip7z/7zip.git
+  GIT_TAG 25.01
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR do-not-add)  # its C decoder alone, compiled below
+FetchContent_MakeAvailable(sevenzip)
+set(GH_7Z_C ${sevenzip_SOURCE_DIR}/C)
+add_library(gh_7z STATIC
+  ${GH_7Z_C}/7zAlloc.c ${GH_7Z_C}/7zArcIn.c ${GH_7Z_C}/7zBuf.c ${GH_7Z_C}/7zBuf2.c ${GH_7Z_C}/7zCrc.c
+  ${GH_7Z_C}/7zCrcOpt.c ${GH_7Z_C}/7zDec.c ${GH_7Z_C}/7zFile.c ${GH_7Z_C}/7zStream.c ${GH_7Z_C}/Alloc.c
+  ${GH_7Z_C}/Bcj2.c ${GH_7Z_C}/Bra.c ${GH_7Z_C}/Bra86.c ${GH_7Z_C}/BraIA64.c ${GH_7Z_C}/CpuArch.c
+  ${GH_7Z_C}/Delta.c ${GH_7Z_C}/Lzma2Dec.c ${GH_7Z_C}/LzmaDec.c ${GH_7Z_C}/Ppmd7.c ${GH_7Z_C}/Ppmd7Dec.c)
+target_include_directories(gh_7z PUBLIC ${GH_7Z_C})
+target_compile_definitions(gh_7z PUBLIC Z7_PPMD_SUPPORT Z7_EXTRACT_ONLY)
+if(MSVC)
+  target_compile_definitions(gh_7z PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(gh_7z PRIVATE /W0)
+else()
+  target_compile_options(gh_7z PRIVATE -w)
+endif()
+
 # ---- zstd (reading .thr charts packed with Zstandard) ------------------------------
 # Only its decompressor, in portable C. Set FETCHCONTENT_SOURCE_DIR_ZSTD to use a
 # local checkout.
@@ -126,7 +161,7 @@ add_library(gh_zstd STATIC
   ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress.c ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress_block.c)
 target_include_directories(gh_zstd PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(gh_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0)
-if(GH_ENABLE_GHX)
+if(GH_GHX_FULL)
   # The upstream target is decoder-only. GHX editing requires the complete
   # pinned single-threaded compressor; Writer parallelizes across blocks.
   file(GLOB GH_ZSTD_COMPRESS CONFIGURE_DEPENDS "${zstd_SOURCE_DIR}/lib/compress/*.c")
@@ -173,6 +208,7 @@ add_library(gh_core STATIC
   src/json_merge.cpp
   src/thr_chart.cpp
   src/ghx_chart.cpp
+  src/ghx_listed.cpp
   src/ghx_pages.cpp
   src/synth.cpp
   src/composer.cpp
@@ -186,6 +222,9 @@ add_library(gh_core STATIC
   src/lua_host.cpp
   src/replay.cpp
   src/mod_install.cpp
+  src/sevenzip.cpp
+  src/dialogue.cpp
+  src/weeks.cpp
   src/mod_sync.cpp
   src/mods_list.cpp
   src/char_files.cpp
@@ -196,6 +235,8 @@ add_library(gh_core STATIC
   src/note_colors.cpp
   src/note_splash.cpp
   src/chart_tools.cpp
+  src/planck_time.cpp
+  src/media_files.cpp
   src/lzma_dec.cpp
   src/i18n.cpp
   src/autochart.cpp
@@ -235,7 +276,7 @@ elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aar
   target_compile_definitions(gh_core PRIVATE GH_ARM_ASM=1)
   message(STATUS "Note renderer: ARM64 assembly")
 endif()
-target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_zstd)
+target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_7z gh_zstd)
 if(GH_ENABLE_GHX)
   find_package(ZLIB REQUIRED)
   find_package(BZip2 REQUIRED)
@@ -311,6 +352,36 @@ if(GH_ENABLE_GHX)
   target_link_libraries(ghx-builtin-charts PRIVATE gh_core)
   add_executable(ghx-pages tools/ghx_pages_main.cpp)
   target_link_libraries(ghx-pages PRIVATE gh_core)
+elseif(GH_GHX_PORTABLE_FULL)
+  # The whole GHX library on the engine's stand-ins (third_party/ghx/shim):
+  # objects of gh_core, as the SHA-256 stand-in is the engine's own. The shims
+  # stay out of the rest of the game's include search path.
+  FetchContent_Declare(rapidjson
+    GIT_REPOSITORY https://github.com/Tencent/rapidjson.git
+    GIT_TAG 297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
+    GIT_SUBMODULES ""
+    SOURCE_SUBDIR do-not-add)  # headers only
+  FetchContent_MakeAvailable(rapidjson)
+  set(RAPIDJSON_INCLUDE_DIR "${rapidjson_SOURCE_DIR}/include")
+  include(third_party/ghx/cmake/RapidJsonStack.cmake)
+  set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
+  add_library(ghx_portable OBJECT
+    ${GHX_DIR}/src/codec.cpp ${GHX_DIR}/src/binary_entropy_research.cpp ${GHX_DIR}/src/reader.cpp
+    ${GHX_DIR}/src/temporal.cpp ${GHX_DIR}/src/encoder.cpp ${GHX_DIR}/src/writer.cpp ${GHX_DIR}/src/import.cpp
+    ${GHX_DIR}/src/strict_transport.cpp ${GHX_DIR}/src/strict_envelope.cpp
+    ${GHX_DIR}/src/mapped_payload_research.cpp ${GHX_DIR}/src/explicit_id_research.cpp
+    ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
+  target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
+  target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include
+                             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${GHX_RAPIDJSON_INCLUDE_DIR})
+  target_compile_definitions(ghx_portable PRIVATE GHX_PORTABLE_CODECS=1)
+  target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
+  if(MSVC)
+    target_compile_options(ghx_portable PRIVATE /utf-8 /bigobj)
+  endif()
+  target_link_libraries(gh_core PUBLIC ghx_portable)
+  target_compile_definitions(gh_core PUBLIC GH_ENABLE_GHX=1)
+  target_sources(gh_core PRIVATE src/ghx_paged.cpp src/ghx_paged_session.cpp src/session_paged.cpp src/ghx_view.cpp src/ghx_editor.cpp)
 elseif(GH_GHX_PORTABLE_READER)
   # The full target above owns the only reader if requested. Keep the
   # decoder shims out of the rest of the game's include search path.
@@ -336,7 +407,8 @@ endif()
 
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
-                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp)
+                 tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp
+                 tests/media_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
   if(MSVC)
     target_compile_options(gh_tests PRIVATE /utf-8)
@@ -374,18 +446,23 @@ if(GH_BUILD_TESTS)
     add_test(NAME scan_${scan_case} COMMAND gh_tests --scan-test ${scan_case})
     set_tests_properties(scan_${scan_case} PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
   endforeach()
-  if(GH_ENABLE_GHX OR GH_GHX_PORTABLE_READER)
+  if(GH_GHX_FULL OR GH_GHX_PORTABLE_READER)
     add_executable(ghx_integration_test tests/ghx_integration_test.cpp)
     target_link_libraries(ghx_integration_test PRIVATE gh_core)
   endif()
-  if(GH_GHX_PORTABLE_READER AND NOT GH_ENABLE_GHX)
+  if(GH_GHX_PORTABLE_READER AND NOT GH_GHX_FULL)
     add_executable(ghx_portable_test tests/ghx_codec_test.cpp)
     target_link_libraries(ghx_portable_test PRIVATE gh_core)
     add_test(NAME ghx_portable_reader COMMAND ghx_portable_test)
   endif()
-  if(GH_ENABLE_GHX)
+  if(GH_GHX_FULL)
     add_executable(ghx_codec_test tests/ghx_codec_test.cpp)
-    target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
+    if(GH_ENABLE_GHX)
+      target_link_libraries(ghx_codec_test PRIVATE ghx_reader)
+    else()
+      target_link_libraries(ghx_codec_test PRIVATE gh_core)
+      add_test(NAME ghx_codec COMMAND ghx_codec_test)
+    endif()
     add_executable(ghx_editor_test tests/ghx_editor_test.cpp)
     target_link_libraries(ghx_editor_test PRIVATE gh_core)
     add_executable(ghx_page_test tests/ghx_page_test.cpp)
@@ -540,6 +617,37 @@ if(GH_BUILD_GAME)
     file(WRITE ${gh_rlgl} "${gh_src}")
     message(STATUS "Patched raylib's rlgl.h: textures clamp at their edges")
   endif()
+  # OpenGL ES (phones and tablets): the draw batch's buffers are orphaned
+  # before each upload (issue #136). Every time the pictures so far go to
+  # the graphics card (a change of shader, blend mode or target, tens of
+  # times a frame), raylib writes the next ones over the buffer the card has
+  # still to draw from; phones' graphics, which draw the whole frame at its
+  # end, then copy that buffer whole each time, or wait. Given fresh storage
+  # they do neither (the usual way to stream vertices on them). Desktop
+  # drivers keep raylib's way (Mesa's software one is slower orphaning).
+  # Applied once, in raylib's own source.
+  file(READ ${gh_rlgl} gh_src)
+  if(NOT gh_src MATCHES "GhOrphanBatch")
+    set(gh_orphaned 0)
+    foreach(gh_part "vertices|3*sizeof(float)" "texcoords|2*sizeof(float)" "normals|3*sizeof(float)" "colors|4*sizeof(unsigned char)")
+      string(REPLACE "|" ";" gh_pp "${gh_part}")
+      list(GET gh_pp 0 gh_arr)
+      list(GET gh_pp 1 gh_size)
+      set(gh_upload "glBufferSubData(GL_ARRAY_BUFFER, 0, RLGL.State.vertexCounter*${gh_size}, batch->vertexBuffer[batch->currentBuffer].${gh_arr});")
+      string(FIND "${gh_src}" "${gh_upload}" gh_at)
+      if(NOT gh_at EQUAL -1)
+        string(REPLACE "${gh_upload}"
+          "#if defined(GRAPHICS_API_OPENGL_ES2)\n        glBufferData(GL_ARRAY_BUFFER, batch->vertexBuffer[batch->currentBuffer].elementCount*4*${gh_size}, NULL, GL_DYNAMIC_DRAW);  // GhOrphanBatch (God's Hand)\n#endif\n        ${gh_upload}"
+          gh_src "${gh_src}")
+        math(EXPR gh_orphaned "${gh_orphaned} + 1")
+      endif()
+    endforeach()
+    if(NOT gh_orphaned EQUAL 4)
+      message(FATAL_ERROR "Could not patch ${gh_rlgl}: ${gh_orphaned} of 4 uploads (raylib 5.5 expected)")
+    endif()
+    file(WRITE ${gh_rlgl} "${gh_src}")
+    message(STATUS "Patched raylib's rlgl.h: the draw batch's buffers are orphaned before each upload")
+  endif()
   if(ANDROID)
     # Android: make raylib follow the window when it changes size (see
     # cmake/raylib_android_resize.c). Applied once, in raylib's own source.
@@ -648,6 +756,8 @@ if(GH_BUILD_GAME)
     src/play_splash.cpp
     src/scene_draw.cpp
     src/video.cpp
+    src/media_player.cpp
+    src/view3d.cpp
     src/state_results.cpp
     src/state_editor.cpp
     src/state_editors.cpp
@@ -667,6 +777,7 @@ if(GH_BUILD_GAME)
     src/platform.cpp
     src/folder_picker.cpp
     src/psych_ui.cpp
+    src/dialogue_box.cpp
     src/note_renderer.cpp
     src/sysinfo.cpp
     src/touch_ui.cpp
@@ -750,8 +861,10 @@ if(GH_BUILD_GAME)
     endif()
   endif()
   target_link_libraries(godshand PRIVATE gh_core raylib)
+  if(GH_GHX_FULL)
+    target_sources(godshand PRIVATE src/state_ghx_editor.cpp)  # the GHX chart editor, in every build
+  endif()
   if(GH_ENABLE_GHX AND NOT ANDROID AND NOT GH_IOS)
-    target_sources(godshand PRIVATE src/state_ghx_editor.cpp)
     add_executable(ghx-graphical-play tools/ghx_graphical_main.cpp)
     target_link_libraries(ghx-graphical-play PRIVATE gh_core raylib)
   endif()

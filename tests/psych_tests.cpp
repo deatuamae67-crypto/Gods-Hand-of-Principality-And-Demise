@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "note_splash.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
+#include "script3d.hpp"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -47,7 +49,9 @@ struct StubGame : ScriptGame {
     double pos = 0, health = 1, score = 0, iconY = 0;  // iconY: a HUD object the game keeps (iconP1)
     std::vector<std::string> events, prints;
     int countdownStarts = 0;
+    double clock = -1;  // os.clock's game clock (-1: the real time)
     double songPosition() const override { return pos; }
+    double gameClock() const override { return clock; }
     bool getGameProp(std::string_view p, scene::Value& out) override {
         if (p == "health") { out = health; return true; }
         if (p == "songScore") { out = score; return true; }
@@ -235,6 +239,27 @@ scene::GraphicPtr fakeAtlas(int frames, float w, float h) {
 }
 
 void testSceneModel() {
+    {
+        // Issue #121: a sprite with no picture and a shader gets Flixel's
+        // default 16x16 one when drawn (checkEmptyFrame), its scale and
+        // offset kept; without a shader it stays empty.
+        scene::Sprite e;
+        e.scaleX = e.scaleY = 250;
+        e.updateHitbox();
+        scene::checkEmptyFrame(e);
+        PCHECK(!e.graphic);
+        e.shader = std::make_shared<scene::ShaderInstance>();
+        scene::checkEmptyFrame(e);
+        PCHECK(e.graphic && e.graphic->frames.size() == 1 && pnear(e.frameW, 16) && pnear(e.width, 16));
+        PCHECK(pnear(e.originX, 8) && pnear(e.scaleX, 250) && pnear(e.offsetX, 0));
+        std::string png;
+        PCHECK(scene::readFile(scene::kFlixelDefaultFile, png) && png.size() == 484 && png.compare(1, 3, "PNG") == 0);
+        scene::Sprite t;
+        t.kind = scene::Kind::Text;
+        t.shader = e.shader;
+        scene::checkEmptyFrame(t);
+        PCHECK(!t.graphic);
+    }
     scene::Sprite s;
     s.setGraphic(fakeAtlas(4, 100, 50));
     PCHECK(pnear(s.width, 100) && pnear(s.originX, 50) && pnear(s.originY, 25));
@@ -296,26 +321,65 @@ void testSceneModel() {
         }
         k.recalcDance(true);
         k.dance();
-        auto tick = [&](double dt) {
+        auto tick = [&](double dt, double stepMs = 150.0) {  // 100 BPM unless said
             k.updateAnim(dt);
-            k.updateChar(dt, 15.0, false);  // 1000 BPM
+            k.updateChar(dt, stepMs, false);
         };
         k.sing("singLEFT");
-        tick(0.06);
-        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 1);  // it moved on
+        tick(0.09);
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame >= 2);  // it moved on
         k.sing("singLEFT");  // the next note: from the start
         PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
+        // Issues #153 and #163: every frame's notes start it over, as H-Slice
+        // (no waiting for part of the pose: spam acted as one hit)...
+        tick(0.05);
+        k.sing("singLEFT");
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0 && k.holdTimer == 0);
         tick(0.06);
         k.sing("singRIGHT");  // another direction: at once
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0);
-        tick(0.06);
+        // ...the frame's first note taking the pose, not the last lane hit
+        // (which kept dense spam in all four directions on one pose).
+        tick(0.02);
+        k.sing("singRIGHT", 300);
+        k.sing("singLEFT", 100);
+        k.sing("singRIGHT", 200);
+        PCHECK(k.curAnimName() == "singLEFT" && k.animFrame == 0);
+        scene::setFrameStamp(1);  // the game's next frame, the character's own clock still: a new start
+        k.sing("singRIGHT", 400);
+        PCHECK(k.curAnimName() == "singRIGHT");
+        scene::setFrameStamp(0);
+        tick(0.09);
         k.sing("singRIGHT");
         k.sing("singRIGHT");  // twice in one frame: still one start
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0 && k.holdTimer == 0);
+        // Issue #167: a pose lasts Psych's stepCrochet * 0.0011 * singDuration
+        // at the song's tempo, however fast: 0.66 s at 100 BPM...
+        tick(0.6);
+        PCHECK(k.curAnimName() == "singRIGHT");
         tick(0.1);
-        PCHECK(k.curAnimName() == "singRIGHT");  // 0.1 s: still singing
-        tick(0.15);
-        PCHECK(k.curAnimName() == "idle");  // 0.25 s: back to idle
+        PCHECK(k.curAnimName() == "idle");
+        // ...66 ms at 1000 BPM (it was held at least 0.2 s)...
+        k.sing("singLEFT");
+        tick(0.05, 15.0);
+        PCHECK(k.curAnimName() == "singLEFT");
+        tick(0.03, 15.0);
+        PCHECK(k.curAnimName() == "idle");
+        // ...half as long at twice the rate (the same in the song), and JS
+        // Engine's singDurMult (the GF speed from 500 BPM) times it.
+        scene::Character::setPoseTiming(2, 1);
+        k.sing("singLEFT");
+        tick(0.3);
+        PCHECK(k.curAnimName() == "singLEFT");
+        tick(0.05);
+        PCHECK(k.curAnimName() == "idle");
+        scene::Character::setPoseTiming(1, 2);
+        k.sing("singRIGHT");
+        tick(0.1, 15.0);
+        PCHECK(k.curAnimName() == "singRIGHT");
+        tick(0.05, 15.0);
+        PCHECK(k.curAnimName() == "idle");
+        scene::Character::setPoseTiming(1, 1);
         k.playAnim("singLEFT", true);  // scripts are never held back
         k.playAnim("singRIGHT", true);
         PCHECK(k.curAnimName() == "singRIGHT");
@@ -555,6 +619,16 @@ void testLua() {
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
     host.call("onBeatHit");
     PCHECK(!game.prints.empty() && std::atof(game.prints.back().c_str()) >= 0.1 && std::atof(game.prints.back().c_str()) < 5);
+    // In Rendering mode it is the game's clock, the video's time (issue #127):
+    // a shader's iTime moves as the video does, however slowly it is made.
+    game.prints.clear();
+    PCHECK(host.loadString("clock2.lua", R"LUA(
+        function onStepHit() debugPrint(string.format('%.3f', os.clock())) end)LUA"));
+    game.clock = 12.5;
+    host.call("onStepHit");
+    game.clock = -1;
+    host.call("onStepHit");
+    PCHECK(game.prints.size() == 2 && game.prints[0] == "12.500" && game.prints[1] != "12.500");
 
     // JS Engine's PlayState.doTwist() from scripts (issue #60, HSB SYSTEM's
     // fadeEvents.lua): runHaxeCode('game.doTwist();') and callMethod('doTwist').
@@ -782,6 +856,161 @@ void testIssue22Haxe() {
     PCHECK(mover && pnear(mover->x, 50));
 }
 
+// The scripts' 3D (issue #114): what the Lua API asks of the game's views,
+// recorded by a stand-in (the views themselves need the graphics card).
+struct Fake3D : Script3D {
+    std::map<std::string, std::pair<int, int>, std::less<>> views;
+    std::map<std::string, std::string, std::less<>> models;  // tag -> "view|what"
+    std::map<std::string, double, std::less<>> props;        // "tag.field"
+    std::map<std::string, uint32_t, std::less<>> colors;     // "tag.which"
+    std::vector<std::string> log;
+    static std::string key(std::string_view t, std::string_view f) { return std::string(t) + "." + std::string(f); }
+    bool makeView(const std::string& t, int w, int h) override {
+        views[t] = {w, h};
+        return true;
+    }
+    bool hasView(std::string_view t) const override { return views.count(t) != 0; }
+    bool loadModel(const std::string& t, const std::string& v, const std::string& path, std::string& err) override {
+        if (!hasView(v)) { err = "no view"; return false; }
+        models[t] = v + "|" + path;
+        return true;
+    }
+    bool makeShape(const std::string& t, const std::string& v, std::string_view shape, float a, float b, float c,
+                   std::string& err) override {
+        if (!hasView(v)) { err = "no view"; return false; }
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "%s|%s %g %g %g", v.c_str(), std::string(shape).c_str(), a, b, c);
+        models[t] = buf;
+        return true;
+    }
+    bool hasModel(std::string_view t) const override { return models.count(t) != 0; }
+    void removeModel(std::string_view t) override {
+        if (auto it = models.find(t); it != models.end()) models.erase(it);
+    }
+    bool setTexture(std::string_view t, const std::string& png, std::string&) override {
+        log.push_back("texture " + std::string(t) + " " + std::to_string(png.size()));
+        return hasModel(t);
+    }
+    bool setModelProp(std::string_view t, std::string_view f, double v) override {
+        if (!hasModel(t)) return false;
+        props[key(t, f)] = v;
+        return true;
+    }
+    bool getModelProp(std::string_view t, std::string_view f, double& v) const override {
+        auto it = props.find(key(t, f));
+        if (it == props.end()) return false;
+        v = it->second;
+        return true;
+    }
+    bool setModelColor(std::string_view t, uint32_t rgb) override {
+        colors[key(t, "color")] = rgb;
+        return hasModel(t);
+    }
+    bool setViewProp(std::string_view t, std::string_view f, double v) override {
+        if (!hasView(t)) return false;
+        props[key(t, f)] = v;
+        return true;
+    }
+    bool getViewProp(std::string_view t, std::string_view f, double& v) const override { return getModelProp(t, f, v); }
+    bool setViewColor(std::string_view t, std::string_view which, uint32_t argb) override {
+        colors[key(t, which)] = argb;
+        return hasView(t);
+    }
+    std::vector<std::string> animations(std::string_view t) const override {
+        return hasModel(t) ? std::vector<std::string>{"idle", "walk"} : std::vector<std::string>{};
+    }
+    bool playAnimation(std::string_view t, const std::string& which, bool loop, float fps) override {
+        log.push_back("play " + std::string(t) + " " + which + (loop ? " loop " : " once ") + std::to_string(int(fps)));
+        return which == "walk" || which == "1";
+    }
+    void stopAnimation(std::string_view t) override { log.push_back("stop " + std::string(t)); }
+    bool animationFinished(std::string_view) const override { return false; }
+};
+struct Game3D : StubGame {
+    Fake3D fake;
+    Script3D* views3d() override { return &fake; }
+};
+
+void testScript3D() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    Game3D game;
+    ScriptHost host(sc, game);
+    PCHECK(host.loadString("three.lua", R"LUA(
+        function onCreate()
+            local made = makeLuaView3D('v', 100, 50, 320, 200)
+            addLuaSprite('v', true)
+            makeLuaView3D('w', 0, 0, 64, 64)
+            local box = makeShape3D('box', 'v', 'cube', 2, 1, 3)
+            local bad = makeShape3D('bad', 'nope', 'cube')
+            local missing = makeModel3D('m', 'v', 'missing')
+            setModel3DPosition('box', 1, 2, 3)
+            setModel3DRotation('box', 10, 20, 30)
+            setModel3DScale('box', 2)
+            setModel3DProperty('box', 'color', 'FF8000')
+            setModel3DProperty('box', 'visible', false)
+            setView3DCamera('v', 0, 5, 10, 0, 1, 0, 60)
+            setView3DLight('v', 0, -1, 0, '00FF00', '101010')
+            setView3DBackground('v', '80FFFFFF')
+            setView3DBackground('w', '000000')
+            local anims = getModel3DAnimations('box')
+            local played = playModel3DAnimation('box', 1, false, 24)
+            local exists = model3DExists('box') and view3DExists('v') and not model3DExists('nope')
+            debugPrint(tostring(made) .. tostring(box) .. tostring(bad) .. tostring(missing))
+            debugPrint(getModel3DProperty('box', 'y') .. ' ' .. tostring(getModel3DProperty('box', 'visible')) .. ' ' ..
+                       getView3DProperty('v', 'fov') .. ' ' .. tostring(getModel3DProperty('box', 'nothing')))
+            debugPrint(#anims .. anims[2] .. tostring(played) .. tostring(exists))
+            removeModel3D('box')
+            debugPrint(tostring(model3DExists('box')))
+        end)LUA"));
+    PCHECK(host.errors.empty());
+    if (!host.errors.empty()) std::printf("  %s\n", host.errors[0].c_str());
+    const Fake3D& f = game.fake;
+    std::vector<std::string> said;
+    for (const std::string& p : game.prints)
+        if (p.find("3D") == std::string::npos && p.find("makeShape3D") == std::string::npos && p.find("makeModel3D") == std::string::npos)
+            said.push_back(p);
+    PCHECK(said.size() == 4);
+    if (said.size() == 4) {
+        PCHECK(said[0] == "truetruefalsefalse");
+        PCHECK(said[1] == "2 false 60 nil");
+        PCHECK(said[2] == "2walktruetrue");
+        PCHECK(said[3] == "false");
+    }
+    // The view's sprite shows its picture, the size it was made.
+    PCHECK(sc.objects.count("v") && sc.objects["v"]->graphic && sc.objects["v"]->graphic->files.size() == 1);
+    if (sc.objects.count("v") && sc.objects["v"]->graphic) {
+        const scene::Sprite& v = *sc.objects["v"];
+        PCHECK(v.graphic->files[0] == Script3D::textureKey("v") && pnear(v.frameW, 320) && pnear(v.frameH, 200) &&
+               pnear(v.x, 100) && pnear(v.y, 50) && v.inScene);
+    }
+    PCHECK(f.views.count("v") && f.views.at("v") == std::make_pair(320, 200));
+    PCHECK(!f.models.count("bad") && !f.models.count("m") && !f.models.count("box"));
+    auto prop = [&](const char* k) { auto it = f.props.find(k); return it == f.props.end() ? -999.0 : it->second; };
+    PCHECK(pnear(prop("box.x"), 1) && pnear(prop("box.y"), 2) && pnear(prop("box.z"), 3));
+    PCHECK(pnear(prop("box.angleX"), 10) && pnear(prop("box.angleY"), 20) && pnear(prop("box.angleZ"), 30));
+    PCHECK(pnear(prop("box.scaleX"), 2) && pnear(prop("box.scaleY"), 2) && pnear(prop("box.scaleZ"), 2) && pnear(prop("box.visible"), 0));
+    PCHECK(pnear(prop("v.camY"), 5) && pnear(prop("v.camZ"), 10) && pnear(prop("v.targetY"), 1) && pnear(prop("v.fov"), 60) &&
+           pnear(prop("v.lightY"), -1));
+    auto color = [&](const char* k) { auto it = f.colors.find(k); return it == f.colors.end() ? 0x12345678u : it->second; };
+    PCHECK((color("box.color") & 0xFFFFFF) == 0xFF8000 && (color("v.light") & 0xFFFFFF) == 0x00FF00 &&
+           (color("v.ambient") & 0xFFFFFF) == 0x101010);
+    PCHECK(color("v.background") == 0x80FFFFFFu && color("w.background") == 0xFF000000u);  // six digits: opaque
+    PCHECK(std::find(f.log.begin(), f.log.end(), "play box 1 once 24") != f.log.end());
+
+    // Where the game has no 3D (no stage): nothing made, no error.
+    scene::Scene sc2;
+    StubGame plain;
+    ScriptHost host2(sc2, plain);
+    PCHECK(host2.loadString("none.lua", R"LUA(
+        function onCreate()
+            debugPrint(tostring(makeLuaView3D('v', 0, 0, 10, 10)) .. #getModel3DAnimations('x') .. tostring(model3DExists('x')))
+        end)LUA"));
+    PCHECK(host2.errors.empty() && !sc2.objects.count("v"));
+    PCHECK(std::find(plain.prints.begin(), plain.prints.end(), "false0false") != plain.prints.end());
+}
+
 void runPsychTests() {
     testAtlas();
     testCharacterAndStage();
@@ -790,6 +1019,7 @@ void runPsychTests() {
     testLua();
     testIssue22Scripts();
     testIssue22Haxe();
+    testScript3D();
 }
 
 // Loads every atlas, character, stage and Lua script under dir.
@@ -924,6 +1154,7 @@ int runPsychCorpus(const char* dir) {
 #include "composer.hpp"
 #include "miniz.h"
 #include "mod_install.hpp"
+#include "sevenzip.hpp"
 #include "replay.hpp"
 #include "session.hpp"
 
@@ -1183,6 +1414,20 @@ void testReplayDeterminism() {
         Replay moded;
         PCHECK(moded.load(path) && moded.noMultipliers == mode);
     }
+    // The Game Modifiers of issue #104 and Over Health, as they were played.
+    rec.healthGain = 3;
+    rec.healthLoss = 0.5;
+    rec.instakill = rec.bothSides = true;
+    rec.jacks = 2;
+    rec.notesPerHit = 7;
+    rec.overHealth = 3;
+    rec.holdsOneHit = true;
+    rec.denpaBug = true;
+    PCHECK(rec.save(path));
+    Replay modded;
+    PCHECK(modded.load(path) && pnear(modded.healthGain, 3) && pnear(modded.healthLoss, 0.5) && modded.instakill && modded.bothSides &&
+           modded.jacks == 2 && modded.notesPerHit == 7 && modded.overHealth == 3 && modded.holdsOneHit &&
+           modded.denpaBug);
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1192,6 +1437,7 @@ void testReplayDeterminism() {
     PCHECK(older.load(path) && pnear(older.windows[0], 45) && pnear(older.windows[3], 166) && pnear(older.ratingOffset, 0));
     PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
     PCHECK(older.noMultipliers == -1);  // played with the options of the time
+    PCHECK(older.overHealth == 0 && older.notesPerHit == 1 && older.jacks == 0 && !older.instakill && !older.holdsOneHit && !older.denpaBug);
     std::filesystem::remove(path);
 }
 
@@ -1618,6 +1864,108 @@ void testShaderTranslation() {
     lua_close(L);
 }
 
+// Issues #170, #172 and #175 (JS Bambi Fansong Charts). Anti-Tolerant works
+// its zoom decay out of JS Engine's camBopInterval on every step: a nil there
+// threw, and the intro's black cover stayed. Stillborn Dawn puts its ember
+// glow at index 3 before adding it, just in front of the opponent (behind
+// BF), where its script means it: added on top of the black silhouette
+// (with its colour shader, the blend mode kept), it glows inside it.
+void testIssue170And172JsEngine() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    sc.bf = std::make_shared<scene::Character>();
+    sc.bf->kind = scene::Kind::Character;
+    sc.bf->name = "bf";
+    sc.dad = std::make_shared<scene::Character>();
+    sc.dad->kind = scene::Kind::Character;
+    sc.dad->name = "dad";
+    sc.gfMarker = std::make_shared<scene::Sprite>();
+    sc.gfMarker->kind = scene::Kind::Marker;
+    sc.hudMarker = std::make_shared<scene::Sprite>();
+    sc.hudMarker->kind = scene::Kind::Marker;
+    sc.order = {sc.gfMarker, sc.dad, sc.bf, sc.hudMarker};  // lastember hides gf
+    StubGame game;
+    ScriptHost host(sc, game);
+    host.loadBudget = 0.5;
+    host.callBudget = 0.5;
+    PCHECK(host.loadString("lastember.lua", R"LUA(
+        function onCreate()
+            makeLuaSprite('whitebg', '', 0, 0)
+            makeGraphic('whitebg', 3840, 2160, 'ffffff')
+            addLuaSprite('whitebg', false)
+            makeLuaSprite('1', '', -800, -200)
+            setObjectOrder('1', 3, false)
+            addLuaSprite('1', false)
+        end
+        function onStepHit()
+            setProperty('camZoomingDecay', 4 / getProperty('camBopInterval'))
+        end
+        function bop()
+            setProperty('camBopInterval', 2)
+            setProperty('camBopIntensity', 1.5)
+            return getProperty('camBopInterval') .. ',' .. getProperty('camZoomingMult')
+        end)LUA"));
+    PCHECK(sc.indexOf("whitebg") == 0 && sc.indexOf("gfGroup") == 1 && sc.indexOf("dadGroup") == 2 && sc.indexOf("1") == 3 &&
+           sc.indexOf("boyfriendGroup") == 4);
+    host.call("onStepHit");
+    PCHECK(pnear(sc.camZoomingDecay, 1));
+    PCHECK(host.call("bop") == "2,1.5" && pnear(sc.camBopInterval, 2) && pnear(sc.camZoomingMult, 1.5));
+    host.call("onStepHit");
+    PCHECK(pnear(sc.camZoomingDecay, 2));
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+}
+
+// Psych keeps gf inside gfGroup: one member index for both, in the Lua
+// order functions and in game.members; gfGroup moves with gf.
+void testGfGroupMemberIndices() {
+    scene::Scene sc;
+    sc.keys = 4;
+    sc.strums.resize(8);
+    auto chr = [](const char* n) {
+        auto c = std::make_shared<scene::Character>();
+        c->kind = scene::Kind::Character;
+        c->name = n;
+        return c;
+    };
+    sc.bf = chr("bf");
+    sc.dad = chr("dad");
+    sc.gf = chr("gf");
+    sc.gfMarker = std::make_shared<scene::Sprite>();
+    sc.gfMarker->kind = scene::Kind::Marker;
+    auto stageBg = std::make_shared<scene::Sprite>();
+    stageBg->tag = "stageBg";
+    sc.objects["stageBg"] = stageBg;
+    sc.order = {stageBg, sc.gfMarker, sc.gf, sc.dad, sc.bf};
+    PCHECK(sc.memberCount() == 4 && sc.indexOf("gfGroup") == 1 && sc.indexOf("gf") == 1);
+    PCHECK(sc.indexOf("dadGroup") == 2 && sc.indexOf("boyfriend") == 3);
+    StubGame game;
+    ScriptHost host(sc, game);
+    host.loadBudget = 0.5;
+    host.callBudget = 0.5;
+    PCHECK(host.loadString("order.lua", R"LUA(
+        function onCreate()
+            makeLuaSprite('x', '', 0, 0)
+            setObjectOrder('x', 2)
+            addLuaSprite('x', false)
+        end
+        function members()
+            return runHaxeCode('return game.members.length + "," + game.members.indexOf(game.dadGroup);')
+        end
+        function moveGf()
+            setObjectOrder('gfGroup', 10)
+            return getObjectOrder('gfGroup') .. ',' .. getObjectOrder('x')
+        end)LUA"));
+    // Just past gfGroup: in front of gf, behind dad.
+    PCHECK(sc.order.size() == 6 && sc.order[3] == sc.objects["x"] && sc.indexOf("x") == 2 && sc.indexOf("dad") == 3);
+    PCHECK(host.call("members") == "5,3");
+    PCHECK(host.call("moveGf") == "4,1");
+    PCHECK(sc.order.back() == sc.gf && sc.order[sc.order.size() - 2] == sc.gfMarker);
+    for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
+    PCHECK(host.errors.empty());
+}
+
 // Issue #49: D&B's Colored_Apple event draws the characters in one flat
 // colour by tweening their colorTransform from HScript, and End of the
 // World's white background goes behind them by setObjectOrder before
@@ -1860,6 +2208,7 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
             addWiggleEffect('game', 'flag', 1, 2, 0.05)
             addVCREffect('dad')
             clearEffects('v2')
+            addGlitchEffect('hbl', 420, 420)  -- issue #131: a name that is nothing gets no effect
         end)LUA"));
     host.call("onCreatePost");
     for (const std::string& e : host.errors) std::printf("  %s\n", e.c_str());
@@ -1869,7 +2218,7 @@ void main() { gl_FragColor = flixel_texture2D(bitmap, openfl_TextureCoordv); }')
                return kv.second->kind == scene::Kind::Character && pnear(kv.second->x, 100);
            }));
     PCHECK(sc.camHud.filters.size() == 1 && sc.camHud.filters[0]->name == "__fx_chromatic");
-    PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears the game camera
+    PCHECK(sc.camGame.filters.empty());  // clearEffects with an unknown name clears it; 'hbl' went nowhere (#131)
     host.dispatchCompletions();
     PCHECK(scene::toBool(sc.vars["videoDone"]));  // no video player in tests: the callback still runs
 
@@ -2012,6 +2361,48 @@ void testZipInstall() {
     PCHECK(!fs::exists(root / "evil.txt") && !fs::exists(root / "mods" / "evil.txt"));
     PCHECK(fs::exists(root / "mods" / ".installed" / "loose.zip") && !fs::exists(root / "mods" / "loose.zip"));
     PCHECK(report.find("skipped") != std::string::npos);
+
+    // Mods that come as .7z (issue #104): turned into a zip of the same
+    // files, then installed as one. Made with 7-Zip 25: LZMA2 (solid) and PPMd,
+    // a name with accents in it.
+    static const unsigned char kLzma2[] = {
+        55,122,188,175,39,28,0,4,175,198,252,25,203,0,0,0,0,0,0,0,34,0,0,0,0,0,0,0,1,213,85,139,1,0,28,123,34,115,111,110,
+        103,34,58,49,125,112,110,103,123,34,110,97,109,101,34,58,34,83,101,118,101,110,34,125,0,0,0,129,51,7,174,15,208,
+        29,210,124,159,63,71,65,45,30,160,214,51,8,50,239,249,111,30,206,223,174,20,204,171,167,72,30,228,154,41,37,129,
+        143,17,240,114,103,63,22,175,91,177,236,53,1,227,114,5,16,220,247,89,92,195,147,46,222,185,114,22,176,107,84,107,
+        141,178,164,188,88,215,187,136,101,175,130,82,216,233,150,40,234,18,100,179,247,199,125,218,33,191,9,218,81,81,
+        172,48,97,109,223,5,33,4,59,121,73,239,190,223,169,225,212,10,127,202,209,69,245,161,115,100,113,34,249,250,178,
+        94,242,85,108,26,198,119,1,18,77,162,246,238,210,220,81,115,54,107,57,71,186,146,9,229,149,48,254,125,164,62,179,
+        225,64,0,0,0,23,6,33,1,9,128,170,0,7,11,1,0,1,35,3,1,1,5,93,0,16,0,0,12,129,186,10,1,198,11,178,150,0,0};
+    static const unsigned char kPpmd[] = {
+        55,122,188,175,39,28,0,4,73,125,153,35,203,0,0,0,0,0,0,0,34,0,0,0,0,0,0,0,190,211,242,10,0,122,167,35,71,129,251,
+        34,205,0,57,120,188,148,103,162,121,89,123,163,136,90,193,119,244,106,253,29,128,0,0,129,51,7,174,15,207,217,111,
+        188,15,235,234,158,1,14,232,196,170,79,173,94,77,99,153,17,194,43,152,10,106,58,161,214,61,24,115,14,192,121,189,
+        22,83,219,177,243,7,213,234,124,217,19,80,61,155,233,106,163,53,211,221,57,37,56,143,58,196,235,229,111,159,93,
+        117,50,13,165,45,220,35,201,41,35,175,53,105,158,169,72,170,178,150,220,97,157,29,93,50,14,104,152,197,181,210,
+        194,83,78,248,17,34,231,248,83,242,10,149,219,182,252,137,87,101,234,60,71,48,152,151,60,75,115,71,168,197,118,
+        101,8,117,62,26,40,158,43,81,81,133,138,225,241,216,17,192,102,142,212,137,170,241,36,120,90,176,156,115,222,164,
+        233,112,115,230,246,192,0,0,23,6,29,1,9,128,174,0,7,11,1,0,1,35,3,1,1,5,93,0,16,0,0,12,129,186,10,1,10,113,35,20,
+        0,0};
+    auto write7z = [&](const fs::path& out, const unsigned char* d, size_t n) {
+        std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char*>(d), std::streamsize(n));
+    };
+    write7z(root / "mods" / "seven.7z", kLzma2, sizeof kLzma2);
+    write7z(root / "mods" / "ppmd.7z", kPpmd, sizeof kPpmd);
+    write7z(root / "mods" / "cut.7z", kLzma2, sizeof kLzma2 - 40);
+    report.clear();
+    PCHECK(installModZips((root / "mods").string(), report) == 2);
+    const fs::path song = root / "mods" / "Seven Mod" / "data" / fs::path(u8"can\u00e7\u00e3o") / fs::path(u8"can\u00e7\u00e3o.json");
+    std::ifstream sf(song, std::ios::binary);
+    const std::string songText((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+    PCHECK(songText == R"({"song":1})");
+    PCHECK(fs::exists(root / "mods" / "Seven Mod" / "images" / "b.png") && fs::exists(root / "mods" / "Seven Mod" / "pack.json"));
+    PCHECK(fs::exists(root / "mods" / ".installed" / "seven.7z") && fs::exists(root / "mods" / ".installed" / "ppmd.7z"));
+    PCHECK(fs::exists(root / "mods" / ".installed" / "seven.zip") && !fs::exists(root / "mods" / "seven.7z"));
+    PCHECK(fs::exists(root / "mods" / "cut.7z") && !fs::exists(root / "mods" / "cut.zip") && !fs::exists(root / "mods" / "cut.zip.part"));
+    PCHECK(report.find("cut.7z: failed") != std::string::npos);
+    std::string err;
+    PCHECK(!sevenZipToZip((root / "mods" / "nothing.7z").string(), (root / "mods" / "nothing.zip").string(), err) && !err.empty());
     fs::remove_all(root, ec);
 }
 
@@ -2079,10 +2470,26 @@ void testNoteSplashes() {
         "purple2": {"prefix": "note splash purple 2", "noteData": 4, "fps": [26, 22]},
         "gone": {"prefix": "no such frames", "noteData": 3}}, "rgb": [null, null, {"r": 1, "g": 2, "b": 3}]})", j));
     const SplashSkin js = buildSplashSkin(frames, j, SplashRules::Psych073);
+    // Pictures the size of a receptor with offsets of a few pixels: centred on
+    // it only H-Slice's way (from its corner), so read so (issue #104).
     PCHECK(js.variants[0].size() == 2 && js.variants[1].size() == 1 && js.variants[2].empty() && js.variants[3].empty() &&
-           pnear(js.variants[0][0].offX, 15) && pnear(js.variants[0][0].offY, 7) && js.variants[0][0].fpsMin == 20 &&
+           pnear(js.variants[0][0].offX, 5 - 112 * 0.95f) && pnear(js.variants[0][0].offY, -3 - 112) && js.variants[0][0].fpsMin == 20 &&
            js.variants[0][0].fpsMax == 30 && js.variants[0][1].fpsMin == 26 && js.variants[0][1].fpsMax == 26 &&
            js.variants[1][0].frames.size() == 2 && js.rgbSet[2] && js.rgb[2][2] == 3 && !js.rgbSet[0]);
+    {
+        // H-Slice's .json offsets count from the receptor's corner (issue #104):
+        // a skin they centre there is moved by them alone, said Psych 1.0's way;
+        // Psych 1.0's own (its offsets centre it from its place) stay as they are.
+        std::vector<psych::AtlasFrame> big(1);
+        big[0].name = "big splash purple 10000";
+        big[0].w = big[0].h = big[0].fw = big[0].fh = 300;
+        SplashConfig hs, p1;
+        PCHECK(parseSplashJson(R"({"animations": {"purple": {"prefix": "big splash purple", "noteData": 0, "offsets": [95, 105]}}})", hs));
+        PCHECK(parseSplashJson(R"({"animations": {"purple": {"prefix": "big splash purple", "noteData": 0, "offsets": [-26, -20]}}})", p1));
+        const SplashSkin a = buildSplashSkin(big, hs, SplashRules::Psych073), b = buildSplashSkin(big, p1, SplashRules::Psych073);
+        PCHECK(a.variants[0].size() == 1 && pnear(a.variants[0][0].offX, 95 - 112 * 0.95f) && pnear(a.variants[0][0].offY, 105 - 112));
+        PCHECK(b.variants[0].size() == 1 && pnear(b.variants[0][0].offX, 10 - 26) && pnear(b.variants[0][0].offY, 10 - 20));
+    }
 
     PCHECK(isSplashTemplateKey("noteSplashes/noteSplashes") && isSplashTemplateKey("NOTESPLASHES/noteSplashes-electric") &&
            !isSplashTemplateKey("noteSplashes") && !isSplashTemplateKey("HURTnoteSplashes"));
@@ -2536,6 +2943,8 @@ void runExtraTests(bool audio) {
     testShaderTranslation();
     testHScript();
     testIssue49ColorEvents();
+    testIssue170And172JsEngine();
+    testGfGroupMemberIndices();
     testLuaExtras();
     testJsEngineEffects();
     testScriptCameras();

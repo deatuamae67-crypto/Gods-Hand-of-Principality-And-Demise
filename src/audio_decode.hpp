@@ -42,6 +42,24 @@ struct PcmStream {
     std::atomic<size_t> inMemory{0};                 // blocks held
     std::atomic<bool> finished{false};               // whole track decoded, or the decoder stopped
 
+    // A block's samples are 16-bit at 1 / 2^shift of their size: a shift of 0
+    // nearly always, more where the file goes past full scale (lossy files
+    // mastered past 0 dBFS do), so those peaks reach the mixer whole instead
+    // of cut off by the decoder, and Render Mode's limiter can bring them down
+    // (issue #165). The shift is kept just before the block's samples.
+    static constexpr int kMaxShift = 3;   // up to +18 dBFS kept
+    static constexpr size_t kHead = 8;    // int16s before the samples (16 bytes: they stay aligned)
+    static int16_t* newBlock(size_t samples, int shift) {
+        int16_t* p = new int16_t[kHead + samples] + kHead;
+        p[-std::ptrdiff_t(kHead)] = int16_t(shift);
+        return p;
+    }
+    static void freeBlock(const int16_t* p) {
+        if (p) delete[] (p - kHead);
+    }
+    static int shiftOf(const int16_t* p) { return p[-std::ptrdiff_t(kHead)]; }
+    static float gainOf(const int16_t* p) { return float(1 << shiftOf(p)); }
+
     PcmStream() = default;
     PcmStream(const PcmStream&) = delete;
     PcmStream& operator=(const PcmStream&) = delete;

@@ -20,6 +20,7 @@
 #include "session.hpp"
 #include "discord_rpc.hpp"
 #include "forge_fetch.hpp"
+#include "media_player.hpp"
 #include "settings.hpp"
 #include "touch_ui.hpp"
 #include "mod_sync.hpp"
@@ -50,7 +51,21 @@ public:
     virtual bool motionBlurred() const { return false; }
     // Discord status (Options): what this screen is ("In the menus" unless it says).
     virtual void presence(discord::Activity& a) const {}
+    // A menu (issue #104): the mouse wheel moves its selection as UP and DOWN.
+    virtual bool wheelMoves() const { return false; }
 };
+
+// The Game Modifiers' ranges (issue #104): the arrows go from the least to
+// the most; a typed value can go past the most, up to the typed limit.
+inline constexpr double kRateMin = 0.05, kRateMax = 100.0, kRateTyped = 1000.0;
+inline constexpr double kScrollMultMin = 0.05, kScrollMultMax = 125.0;
+inline constexpr double kScrollConstMin = 0.5, kScrollConstMax = 50.0, kScrollTyped = 10000.0;
+inline constexpr double kHealthMultMin = 0.1, kHealthMultMax = 100.0;
+inline constexpr int kJacksMax = 100;
+inline constexpr int kNotesPerHitMax = 100, kNotesPerHitTyped = 1000000000;
+// Jack Amount stops copying notes short of this many in the chart (each
+// note played takes some 70 bytes: a spam chart would run out of memory).
+inline constexpr size_t kMaxJackNotes = 16'000'000;
 
 struct Modifiers {
     double rate = 1.0;
@@ -65,6 +80,21 @@ struct Modifiers {
     // JS Engine's Opponent Health Drain and Health Drain Level (issues #59 and #65).
     bool opponentDrain = false;
     double drainLevel = 1.0;
+    // Denpa Engine's health bug (issue #104): with the drain, the opponent's
+    // hits take health from the bar alone, which goes back to yours.
+    bool denpaBug = false;
+    // Issue #104: JS Engine's Health Gain and Health Loss multipliers,
+    // Instakill on Miss, Play Both Sides (the opponent's notes are the
+    // player's too, in the middle, and the opponent sings them), Jack Amount
+    // (each note copied this many times, a step apart) and no scroll speed
+    // changes (events and scripts leave the speed as the song starts).
+    double healthGain = 1.0, healthLoss = 1.0;
+    bool instakill = false, bothSides = false, noSpeedChanges = false;
+    int jacks = 0;
+    // Notes per hit (issue #104): each note of the chart that many notes,
+    // all of them real notes at its time (a stack, as a chart lists them;
+    // no note multiplier, no compressed spam). 2: the note doubler.
+    int notesPerHit = 1;
 };
 
 // The window's name (a song can rename it while it plays).
@@ -85,7 +115,14 @@ struct PlayRequest {
     // screen's PLAY CHART, the chart editor's preview: no file written or read.
     std::shared_ptr<const Chart> chart;
     double previewFromMs = 0;
+    // The pause menu's Skip Time (issue #104, H-Slice's): the song starts
+    // here (ms) with no countdown, its notes before it passed by unjudged, as
+    // Psych's startOnTime; no score or replay is kept. -1: from the start.
+    double startOnMs = -1;
     std::vector<std::string> storyQueue;  // songs still to play after this one
+    // The week's score is kept as "week:<this>": the game's own week is
+    // "ascension", a mod's "<its folder>/<its file>" (Psych's weeks/<file>.json).
+    std::string storyWeek = "ascension";
     long long storyScore = 0;
     long long storyMisses = 0;
     int storySongs = 0;
@@ -141,8 +178,8 @@ public:
     // notes an FL Studio project plays (issue #97), without the window.
     std::string countFlp;
     bool countWithMuted = false, countSha = false, countPatterns = true;
-    std::string maxNotesOut;             // --max-notes <out.ghx|.bin|.thr> <from ms> <to ms> [bpm] [title]
-    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000 for a .ghx, else 2^65,536 - 1)
+    std::string maxNotesOut;             // --max-notes <out.ghx|.json|.ghc|.ghb|.ghn|.thr|.bin> <from ms> <to ms> [bpm] [title]
+    std::string maxNotesTotal;           // --notes <total>: its notes (digits or 2^N-1, 10^100...; unless given, 10,000,000)
     MaxNotesSpec maxNotes;
     // --merge <out.json> <part> <part> ... [--merge-mode auto|overlay|append]:
     // JSON merging without the window.
@@ -164,6 +201,11 @@ public:
     bool touchMode = false;  // on-screen buttons (Android, or --touch)
     Modifiers mods;
     double now = 0, dt = 0, startTime = 0;
+    // os.clock in scripts (issue #127): -1 (the real time) except in
+    // Rendering mode, where it is the video's time since the game started
+    // (and the real time this frame has taken so far, so a script waiting
+    // on it in a loop still gets there).
+    double scriptClock() const;
     float fps = 0;
     bool quit = false;
     // Frame timing (ms, smoothed) for the debug overlay; --perf prints it every second.
@@ -172,6 +214,9 @@ public:
 
     // remembered menu positions
     int mainSel = 0, freeplaySel = 0, freeplayDiff = 1, storyDiff = 1;
+    // Story Mode: the week chosen and the last difficulty's name (Psych keeps
+    // it from week to week when the week has it).
+    std::string storyWeekId, storyDiffName = "Normal";
     // What FREEPLAY, RENDER MODE or AUTOCHART on the main menu opened the song list for.
     enum class SongListMode { Play, Render, AutoChart, Sniff } songListMode = SongListMode::Play;
 
@@ -205,6 +250,8 @@ public:
         };
         std::vector<Click> clicks;
         size_t clickIndex = 0;
+        std::vector<std::pair<double, std::string>> typing;  // --type: text typed at a time
+        size_t typeIndex = 0;
     } autoRun;
 
     // Runs the game with a fresh App (Android can call main() again in the
@@ -227,6 +274,8 @@ public:
     // folder when no copy has them (issue #64; Options > Download PulseForge
     // music): started by chooseMenuMusic() in the PulseForge style.
     ForgeFetch forgeFetch;
+    // The media player (issue #114): the player's songs and videos over every screen (CTRL+M).
+    MediaPlayer media;
     void findForgeMusic();
     void chooseMenuMusic();  // Psych's, PulseForge's or ours, as the style and the copies found say
     void applyVolumes();
@@ -295,6 +344,7 @@ private:
     double volumeShownAt_ = -10;
     double perfSince_ = 0;
     double renderClock_ = 0, renderStartReal_ = 0, lastSwap_ = 0;
+    double frameReal_ = 0;  // nowSec() when this frame started
     double renderT0_ = -1;  // the game clock when the recording started (-1: none yet)
     bool renderTried_ = false;
     bool screenProbed_ = false;  // iOS: what one frame drew, read back once (the CI's simulator check)
@@ -353,6 +403,7 @@ private:
     float fade_ = 0;
     int fadeDir_ = 0;
     bool menuMusic_ = false;
+    bool menuHushed_ = false;  // muted for the media player
     double menuBpm_ = 100, menuLoop_ = 0;
     PcmPtr menuPcm_;
     std::future<PcmPtr> menuJob_;
@@ -378,8 +429,11 @@ std::unique_ptr<State> makeFreeplay();
 std::unique_ptr<State> makeOptions();
 std::unique_ptr<State> makeCredits();
 std::unique_ptr<State> makeCalibration();
+std::unique_ptr<State> makeAdjustCombo();  // Options: Adjust Delay and Combo (#104)
 std::unique_ptr<State> makeNoteColors();  // Options: Psych's Note Colors
+std::unique_ptr<State> makeNoteColors063();  // Options: Psych 0.6.3's Note Colors (issue #150)
 std::unique_ptr<State> makeNoteSkins();   // Options: Psych's Note Skins, with the notes on show
+std::unique_ptr<State> makeSettingsPresets();  // Options: Import settings... (the saves folder's presets, issue #154)
 std::unique_ptr<State> makeCharacters();  // Options: who stands on the game's own stage (issues #107, #115)
 std::unique_ptr<State> makeKeyBindings();  // Options: the keys of 1 to 18 key charts
 std::unique_ptr<State> makePlay(const PlayRequest& req);
@@ -398,6 +452,10 @@ std::unique_ptr<State> makeEditorMenu();
 std::unique_ptr<State> makeCharacterEditor();
 std::unique_ptr<State> makeStageEditor();
 std::unique_ptr<State> makeEventEditor();
+std::unique_ptr<State> makeWeekEditor();              // JS Engine's Week Editor (issue #104)
+std::unique_ptr<State> makeDialogueEditor();          // JS Engine's Dialogue Editor
+std::unique_ptr<State> makeDialoguePortraitEditor();  // JS Engine's Dialogue Portrait Editor
+std::unique_ptr<State> makeSplashDebug();             // JS Engine's Note Splash Debug
 std::unique_ptr<State> makeScriptEditor();
 std::unique_ptr<State> makeChartConverter();
 

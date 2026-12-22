@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -53,9 +54,7 @@
 #include "psych.hpp"
 #include "raylib.h"
 #include "sniff.hpp"
-#ifdef GH_ENABLE_GHX
-#include "ghx_editor.hpp"
-#endif
+#include "thr_chart.hpp"
 
 namespace gh {
 
@@ -73,18 +72,38 @@ const Color kLaneColors[4] = {{194, 75, 153, 255}, {0, 255, 255, 255}, {18, 250,
 const Color kRoleColors[kSniffRoles] = {{90, 90, 100, 255}, {80, 170, 255, 255}, {255, 110, 110, 255}, {255, 200, 80, 255}};
 const Color kSoundColor{150, 150, 175, 255};
 // SAVE's formats: Psych's JSON (what SNIFF makes), the game's .ghx (every
-// note listed, past a billion too: issue #124) or its old .ghc (each stack
-// one note with its count, issue #122).
-// Keep stable JSON/GHX/GHC indices, including remembered format selection.
-constexpr int kSaveFormats = 3;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc"};
-const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt};
-int nextSaveFormat(int current){
-    int next=(current+1)%kSaveFormats;
-#ifndef GH_ENABLE_GHX
-    if(next==1)next=2;
-#endif
-    return next;
+// note listed, past a billion too: issue #124), or any it wrote before
+// (2.9.0): its .ghc, .ghb and .ghn, threadripper's .thr, iutk's .bin - each
+// listing every note, as a note of its own (no note counting for more).
+constexpr int kSaveFormats = 7;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghc", ".ghb", ".ghn", ".thr", ".bin"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt, ".bin"};
+
+// The chart as SAVE's format `format`.
+bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
+    saved = path;
+    switch (format) {
+        case 0: return writeSniffJson(path, c, err);
+        case 1: return writeChartAsOwn(path, c, saved, err, &st);
+        case 2: return writeChartAsOwnGhc(path, c, err, &st);
+        case 3: return writeChartAsGhb(path, c, err);
+        case 4: return writeGhn(path, c, err);
+        case 5: return writeThrChart(path, c, err);
+        default: return writeFnc1(path, c, err);
+    }
+}
+
+// A file of the chart in another format, which the game would play instead
+// of the one saved (it plays one chart a name), moved out of the way as
+// <name>.bak (.bak2, .bak3...: one there already is kept).
+void stepAside(const fs::path& f) {
+    std::error_code ec;
+    for (int k = 1; k < 1000; ++k) {
+        const fs::path to = fs::path(f).concat(k == 1 ? std::string(".bak") : ".bak" + std::to_string(k));
+        if (fs::exists(to, ec)) continue;
+        fs::rename(f, to, ec);
+        return;
+    }
 }
 const char* kLayoutNames[3] = {"FILES: AUTO", "FILES: OVERLAID", "FILES: IN A ROW"};
 constexpr const char* kPickPattern = "*.flp;*.fsc;*.mid;*.midi";
@@ -320,7 +339,7 @@ public:
         if(saver_.joinable())return;
         if (in.pressed(KEY_F)) addFiles();
         if (in.pressed(KEY_A)) addAudio();
-        if (in.pressed(KEY_O)) format_ = nextSaveFormat(format_);
+        if (in.pressed(KEY_O)) format_ = (format_ + 1) % kSaveFormats;
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
@@ -410,6 +429,7 @@ private:
     void feedUi() {
         App& a = app();
         ui_.in = &a.input;
+        ui_.gameLook = true;  // a screen of the game's, not an editor
         ui_.mouse = gfx::toCanvas(GetMousePosition());
         ui_.click = a.input.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()));
         ui_.rclick = a.input.mousePressed(MOUSE_BUTTON_RIGHT);
@@ -1035,57 +1055,40 @@ private:
         if (entry_->autoChart && !entry_->inst.empty()) keepSongAudio(entry_->inst, dir);
         const std::string stem = dir + key() + "-sniff-" + songPathName(diff_);
         const std::string path = stem + kSaveExts[format_];
-        // GHX exports are separate copies; do not rename other formats or
-        // overwrite an existing destination, even when export is rejected.
-        if(format_==1){
-#ifdef GH_ENABLE_GHX
-            const std::string destination=stem+"-ghx-export.ghx";
-            if(chart_.autoCharted||chart_.compressedSpam||
-               std::any_of(chart_.notes.begin(),chart_.notes.end(),[](const Note& n){
-                   return n.count32()!=1||(n.flags&kFlagBigCount);
-               })){
-                err="GHX export requires explicit unit notes; grouped/AutoChart data refused";
-            }else if(chart_.notes.size()>1000000){
-                err="Use the streaming GHX converter for more than 1 million notes";
-            }else try{
-                saveProgress_=std::make_unique<GhxProgress>();
-                saveProgress_->total=chart_.notes.size();
-                saveOutcome_={};
-                saveOutcome_.path=saveOutcome_.saved=destination;
-                saveDone_=false;
-                // The worker gets a stable copy. Only the UI thread refreshes
-                // the song list or opens the editor after a successful join.
-                saver_=std::thread([this,snapshot=chart_,destination]{
-                    try{
-                        exportGeneratedGhx(pathOf(destination),snapshot.notes.size(),[&](const fs::path& temporary){
-                            std::string error;
-                            if(!writeSniffJson(textOf(temporary),snapshot,error,[&](uint64_t n){
-                                if(saveProgress_->cancel.load())throw std::runtime_error(kGhxStopped);
-                                saveProgress_->written=n;
-                            }))throw std::runtime_error(error);
-                        },saveProgress_.get(),&saveOutcome_.st);
-                        saveOutcome_.ok=true;
-                    }catch(const std::exception& ex){saveOutcome_.err=ex.what();}
-                    catch(...){saveOutcome_.err="Unexpected GHX export failure";}
-                    saveDone_=true;
-                });
-                return false; // edit() records its pending action while a save runs.
-            }catch(const std::exception& ex){err=ex.what();}
-            return afterSave(false,destination,destination,err,{});
-#else
-            status_="GHX support is disabled in this build";return false;
-#endif
-        }
-        // The same chart saved before in the other format (or in one of the
-        // game's old ones) would be read first: it is kept as .bak.
-        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt}) {
+        // The same chart saved before in another format would be read
+        // instead (the game plays one chart a name): it steps aside as .bak.
+        // A .thr of several charts (a song's difficulties) stays.
+        for (const char* o : {".json", kGhxExt, kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin", ".raid"}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;
             const fs::path f = pathOf(stem + o);
-            if (fs::exists(f, ec)) fs::rename(f, pathOf(stem + o + ".bak"), ec);
+            if (!fs::exists(f, ec)) continue;
+            if (std::string_view(o) == kThrExt && thrPartNames(stem + o).size() > 1) continue;
+            if ((std::string_view(o) == ".bin" || std::string_view(o) == ".raid") && !isCountChart(stem + o)) continue;
+            stepAside(f);
+        }
+        // Every format lists every note, past a billion too (issue #124).
+        // Listing billions takes minutes: a thread writes them, the screen
+        // showing how far (ESC stops it, and nothing is written).
+        // A .ghx is written, read back and checked before it replaces
+        // anything (2.8.0 GHX): every save but the JSON's on a thread too.
+        const int format = format_;
+        if (format != 0) {
+            saveProgress_ = std::make_unique<GhxProgress>();
+            saveDone_ = false;
+            saver_ = std::thread([this, path, format, snapshot = chart_] {
+                setGhxProgress(saveProgress_.get());
+                SaveOutcome o;
+                o.path = path;
+                o.ok = writeSniffAs(format, path, snapshot, o.saved, o.err, o.st);
+                setGhxProgress(nullptr);
+                saveOutcome_ = std::move(o);
+                saveDone_ = true;
+            });
+            return false;  // afterSave() once it is written
         }
         GhxWriteStats st;
-        const std::string saved=path;
-        const bool ok=format_==0?writeSniffJson(path,chart_,err):writeChartAsOwnGhc(path,chart_,err,&st);
+        std::string saved;
+        const bool ok = writeSniffAs(format, path, chart_, saved, err, st);
         return afterSave(ok, path, saved, err, st);
     }
     // The rest of a save, its file written (or not).
@@ -1096,19 +1099,11 @@ private:
                                          : std::string(i18n::tr("Not saved: ")) + err;
             return false;
         }
-        // An older save's .ghx would be listed beside the .ghc: it is kept as .bak.
-        if (st.asGhc && endsWithI(path, kGhxExt) && fs::exists(pathOf(path), ec)) fs::rename(pathOf(path), pathOf(path + ".bak"), ec);
         App& a = app();
         a.library.scan(a.base);
         savedSong_.clear();
         savedLabel_.clear();
-        // A .ghc of a billion notes or fewer is listed as the .ghx the song
-        // list makes of it (issue #114).
-        const std::string madeGhx =
-            endsWithI(saved, kBinaryChartExt) ? saved.substr(0, saved.size() - std::strlen(kBinaryChartExt)) + kGhxExt : std::string();
-        auto isSaved = [&](const std::string& p) {
-            return fs::equivalent(pathOf(p), pathOf(saved), ec) || (!madeGhx.empty() && fs::equivalent(pathOf(p), pathOf(madeGhx), ec));
-        };
+        auto isSaved = [&](const std::string& p) { return fs::equivalent(pathOf(p), pathOf(saved), ec); };
         for (const SongEntry& e : a.library.songs())
             for (size_t i = 0; i < e.chartPaths.size() && i < e.diffs.size(); ++i)
                 if (!e.chartPaths[i].empty() && isSaved(e.chartPaths[i])) {
@@ -1126,8 +1121,8 @@ private:
         const std::string file = textOf(pathOf(saved).filename());
         status_ = savedLabel_.empty() ? TextFormat(i18n::trf("Saved %s."), file.c_str())
                                       : TextFormat(i18n::trf("Saved %s: in the song list as %s."), file.c_str(), savedLabel_.c_str());
-        if (st.asGhc && format_ == 1) status_ += i18n::tr(" More notes than the .ghx could list here: saved as .ghc, every note counted.");
-        else if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
+        if (st.listed) status_ += i18n::tr(" Past a billion notes: every one listed in the .ghx.");
+        else if (chart_.playerNotes + chart_.opponentNotes > Count(ghxListedPast())) status_ += i18n::tr(" Past a billion notes: every one listed.");
         sfxPlay(Sfx::Confirm);
         return entry_ != nullptr;
     }
@@ -1184,14 +1179,66 @@ private:
             FlpCountOptions o;
             o.stop = &countStop_;
             const bool ok = flpCountNotes(path, r, err, o, [this](double p) { countProgress_ = p; });
-            std::vector<std::string> lines = ok ? flpCountReport(r, name) : std::vector<std::string>{name + ": " + std::string(i18n::tr(err))};
             std::lock_guard<std::mutex> lk(mtx_);
-            countFirstPattern_ = lines.size() - (ok ? r.patterns.size() : 0);
-            countLines_ = std::move(lines);
-            countWrapped_.clear();
-            countKinds_.clear();
+            countOk_ = ok;
+            countResult_ = std::move(r);
+            if (ok) {
+                rebuildCountLocked();
+            } else {
+                countLines_ = {name + ": " + std::string(i18n::tr(err))};
+                countFirstPattern_ = countLines_.size();
+                countWrapped_.clear();
+                countKinds_.clear();
+            }
             counting_ = false;
         });
+    }
+    // The report again, its patterns in the order chosen (under mtx_).
+    void rebuildCountLocked() {
+        countLines_ = flpCountReport(countResult_, countName_, true, FlpOrder(countOrder_));
+        countFirstPattern_ = countLines_.size() - countResult_.patterns.size();
+        countWrapped_.clear();
+        countKinds_.clear();
+    }
+    // ORDER (O): the patterns by number, name, notes, clips, notes x clips or
+    // the notes played, each way (issue #110, as Note Counter TD orders them).
+    void cycleCountOrder() {
+        if (counting_.load() || !countOk_) return;
+        std::lock_guard<std::mutex> lk(mtx_);
+        countOrder_ = (countOrder_ + 1) % int(FlpOrder::kCount);
+        rebuildCountLocked();
+        status_ = TextFormat(i18n::trf("Patterns ordered by %s"), std::string(i18n::tr(flpOrderName(FlpOrder(countOrder_)))).c_str());
+        sfxPlay(Sfx::Scroll);
+    }
+    // SAVE (S): the report as a text file in saves/ (Note Counter TD's Save report).
+    void saveCountReport() {
+        if (counting_.load()) return;
+        std::string all, name;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (countLines_.empty()) return;
+            for (const std::string& l : countLines_) all += l + "\n";
+            name = countName_;
+        }
+        const size_t dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0) name.resize(dot);
+        for (char& c : name)
+            if (std::strchr("\\/:*?\"<>|", c)) c = '_';
+        namespace fs = std::filesystem;
+        const std::string dir = app().userDir + "saves/";
+        const std::string path = dir + name + " note count.txt";
+        std::error_code ec;
+        fs::create_directories(fs::path(std::u8string(dir.begin(), dir.end())), ec);
+        std::ofstream f(fs::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+        f << all;
+        f.close();
+        if (f) {
+            status_ = TextFormat(i18n::trf("The report is saved: %s"), path.c_str());
+            sfxPlay(Sfx::Confirm);
+        } else {
+            status_ = TextFormat(i18n::trf("Could not save %s"), path.c_str());
+            sfxPlay(Sfx::Cancel);
+        }
     }
     static constexpr int kCountRows = 22;  // report lines shown at once
     void countKeys() {
@@ -1209,6 +1256,8 @@ private:
         if (in.pressed(KEY_END)) countScroll_ = rows;
         countScroll_ -= int(ui_.wheel) * 3;
         countScroll_ = std::clamp(countScroll_, 0, std::max(0, rows - kCountRows));
+        if (in.pressed(KEY_O)) cycleCountOrder();
+        if (in.pressed(KEY_S)) saveCountReport();
         if (in.back() || in.pressed(KEY_C) || in.enter()) closeCount();
     }
     void closeCount() {
@@ -1303,6 +1352,13 @@ private:
                 SetClipboardText(all.c_str());
                 status_ = "The count's report is on the clipboard.";
             });
+        if (!counting_.load() && !countLines_.empty()) {
+            const float bx = p.x + (platform::touchFirst() ? p.width - 326 : p.width - 484);
+            if (button({bx, by, 150, 34}, "SAVE (S)")) later([this] { saveCountReport(); });
+            if (countOk_ && button({p.x + 18, by, 330, 34}, TextFormat(i18n::trf("ORDER: %s (O)"),
+                                                                     std::string(i18n::tr(flpOrderName(FlpOrder(countOrder_)))).c_str())))
+                later([this] { cycleCountOrder(); });
+        }
     }
 
     // -------------------------------------------------------------- draw --
@@ -1606,7 +1662,7 @@ private:
         x += 166;
         if (button({x, kBottomY, 112, 38}, "SAVE (S)", can && entry_ && !entry_->builtin)) later([this] { save(); });
         x += 118;
-        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = nextSaveFormat(format_); });
+        if (button({x, kBottomY, 92, 38}, kFormatNames[format_])) later([this] { format_ = (format_ + 1) % kSaveFormats; });
         x += 98;
         if (button({x, kBottomY, 100, 38}, "EDIT (E)", can && entry_ && !entry_->builtin)) later([this] { edit(); });
         x += 106;
@@ -1667,6 +1723,9 @@ private:
     std::vector<std::string> countLines_, countWrapped_;
     std::vector<uint8_t> countKinds_;  // each wrapped line's: 0 the file, 1 a total, 2 a pattern
     size_t countFirstPattern_ = 0;     // the report's first pattern line
+    FlpCountResult countResult_;       // the last count, for ORDER (under mtx_)
+    bool countOk_ = false;
+    int countOrder_ = 0;               // FlpOrder
     std::string countName_;
     bool countShown_ = false;
     int countScroll_ = 0;

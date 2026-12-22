@@ -66,6 +66,10 @@ public:
     std::uint64_t directory_offset() const noexcept {return directory_;}
     // Exact end of the contiguous physical note-block region in every revision.
     std::uint64_t note_region_end() const noexcept {return manifest_offset_;}
+    // Where block `index` starts (its frame); the next block's start, or
+    // note_region_end() after the last, is where it ends. Pulseforge Rewrite
+    // reads long runs of the same record frame by frame with it.
+    std::uint64_t block_offset(std::size_t index);
     std::string chart_json() const;
     const ModelBank& model_bank() const noexcept {return models_;}
     struct StoredSectionPage {std::string bytes;std::size_t raw_size;};
@@ -143,6 +147,5 @@ private:
     std::string section_page_json_;
     void load_section_page(std::uint64_t page);
     void load_page(std::size_t page);
-    std::uint64_t block_offset(std::size_t index);
 };
 }

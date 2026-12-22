@@ -225,6 +225,11 @@ float plainWidth(const std::string& s, float height) {
     return w >= 0 ? w : fallbackLetters(s, 0, 0, height, 1, false, false);
 }
 
+float bold063(const std::string& s, float x, float y, float scale, float alpha) {
+    const float w = psychUi().alphabet063(s, x, y, scale, alpha);
+    return w >= 0 ? w : fallbackLetters(s, x, y, 68.0f * scale, alpha, true, true);
+}
+
 void vcr(const std::string& s, float x, float y, float size, Color c, int align, float border) {
     if (psychUi().text(s, x, y, size, c, align, border)) return;
     const gfx::Align al = align < 0 ? gfx::Align::Left : align > 0 ? gfx::Align::Right : gfx::Align::Center;

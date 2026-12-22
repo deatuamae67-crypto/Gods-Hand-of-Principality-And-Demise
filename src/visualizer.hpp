@@ -36,9 +36,22 @@ public:
     void beat();
     // time: written in the pane's top right corner ("1:07 / 3:40", #104), or nothing.
     void draw(Rectangle area, float alpha, std::string_view time = {}) const;
+    // Issue #108: the bars' look (kVisualizerStyleNames: the modern one,
+    // HaxePixel's flat sharp bars, VLC's Spectrometer of lit blocks) and
+    // VLC's Scope - the sound's wave - under them.
+    void setLook(int style, bool scope);
+    int style() const { return style_; }
+    bool scope() const { return scope_; }
 
 private:
+    void drawModern(Rectangle area, float alpha, float floorY) const;
+    void drawHaxePixel(Rectangle area, float alpha, float floorY) const;
+    void drawSpectrometer(Rectangle area, float alpha, float floorY) const;
+    void drawScope(Rectangle r, float alpha) const;
+    Color baseColour() const;
     Spectrum spec_{40, 4096};
+    int style_ = 0;
+    bool scope_ = false;
     std::vector<float> buf_;
     float base_[3] = {0.6f, 0.4f, 1.0f};  // the colour of whose turn it is, eased (0..1 RGB)
     Color side_[2]{};

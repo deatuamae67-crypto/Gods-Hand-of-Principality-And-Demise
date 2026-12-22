@@ -12,6 +12,7 @@
 #include <cfloat>
 #include <climits>
 #include <cstdio>
+#include <charconv>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -23,6 +24,7 @@
 #include <unistd.h>
 #endif
 
+#include "hud_text.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
@@ -53,6 +55,7 @@ void runExtraTests(bool audio);
 void runRasterTests(bool timings);
 void runPacerTests();
 void runEditorTests();
+void runMediaTests();
 void runGhxTests();
 int runPsychCorpus(const char* dir);
 #define CHECK(cond)                                                              \
@@ -63,7 +66,35 @@ int runPsychCorpus(const char* dir);
 
 static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= eps; }
 
+// json::generalNumber, the text of to_chars(general) where the standard
+// library has no floating-point to_chars: the same as to_chars here.
+static void testGeneralNumber() {
+#ifdef __cpp_lib_to_chars
+    uint64_t x = 0x9E3779B97F4A7C15ull;
+    int differ = 0;
+    auto one = [&](double d) {
+        if (!std::isfinite(d)) return;
+        char b[64];
+        const auto r = std::to_chars(b, b + sizeof b, d, std::chars_format::general);
+        if (json::generalNumber(d) != std::string(b, r.ptr)) ++differ;
+    };
+    for (double d : {0.0, -0.0, 0.1, 1e-7, 1e-4, 9.999999999999999e-5, 100.0, 1000.5, 37.5, 123456.0, 999999.5, 1234567.0,
+                     1e15, 1e16, 1e21, 1e22, 1e100, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308})
+        one(d);
+    for (int i = 0; i < 200000; ++i) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        double d;
+        std::memcpy(&d, &x, sizeof d);
+        one(d);
+        one(double(x % 100000000) / double(1 + (x >> 40) % 1000));
+        one(double(int64_t(x % 2000001) - 1000000) * 0.125);
+    }
+    CHECK(differ == 0);
+#endif
+}
+
 static void testJson() {
+    testGeneralNumber();
     json::Document d;
     CHECK(d.parse(R"({"a": [1, 2.5, -3e2], "s": "x\"yé", "t": true, "n": null, "o": {"k": false},})"));
     const json::Value& r = d.root();
@@ -336,6 +367,29 @@ static void testRenderedNotes() {
     s.update(2500);
     CHECK(s.takeSkipped() == Count(101 + 10 * 3));  // 2000..2500 unseen; the opponent's ten, three each
     CHECK(s.takeSkipped().isZero());
+    // Issue #151: a multiplier counts from its own time on, whichever frame
+    // plays past it - one long frame, many short ones or a stop just before
+    // it count the same, on a restart too.
+    {
+        Session a, b, d;
+        for (Session* x : {&a, &b, &d}) x->init(c, bot);
+        for (Session* x : {&a, &b}) {
+            x->setNoteMultiplier(0, 7, 1000.0);
+            x->setNoteMultiplier(1, 7, 1000.0);
+        }
+        a.update(9500);
+        for (double at = 0; at < 9500; at += 16.7) b.update(at);
+        b.update(9500);
+        d.update(999.9);
+        d.setNoteMultiplier(0, 7);
+        d.setNoteMultiplier(1, 7);
+        d.update(9500);
+        CHECK(a.judged() == d.judged() && b.judged() == d.judged());
+        CHECK(a.opponentHits == d.opponentHits && b.opponentHits == d.opponentHits);
+        CHECK(a.noteMultiplier(1) == 7 && a.multAt(1, 999.0) == 1 && a.multAt(0, 1000.0) == 7);
+        a.init(c, bot);  // a restart starts from no multiplier
+        CHECK(a.noteMultiplier(0) == 1 && a.multAt(1, 5000.0) == 1);
+    }
 
     // A key plays a note past a mine still waiting: the mine counts, the note does not.
     Chart h;
@@ -360,6 +414,60 @@ static void testRenderedNotes() {
     CHECK(s.lane(1, 1)[0].state == kPending && s.lane(1, 1)[1].state == kHit);
     CHECK(s.pendingUntil(1, 1e9) == 2);
     CHECK(s.takeSkipped() == 1);
+}
+
+// Options > Max notes shown (#104): the nearest notes over every lane, each
+// lane's from its first unplayed one, and no more.
+static void testNearestNoteEnds() {
+    auto lane = [](std::initializer_list<double> ts) {
+        std::vector<LaneNote> v;
+        for (double t : ts) v.push_back(LaneNote{t});
+        return v;
+    };
+    const std::vector<LaneNote> a = lane({0, 10, 20, 30}), b = lane({5, 15, 25}), c;
+    std::vector<size_t> end{7, 7, 7};
+    CHECK(nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 3, 100, end));
+    CHECK((end == std::vector<size_t>{2, 2, 0}));  // b's 5, a's 10, b's 15 (a's 0 is played)
+    end = {7, 7, 7};
+    CHECK(!nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 6, 100, end) && end[0] == 7);  // six coming: nothing cut
+    CHECK(nearestNoteEnds({&a, &b, &c}, {1, 0, 0}, 1, 12, end));                    // up to 12 ms: a's 10 and b's 5
+    CHECK((end == std::vector<size_t>{1, 1, 0}));
+    const std::vector<LaneNote> d = lane({10, 10}), e = lane({10});
+    CHECK(nearestNoteEnds({&d, &e}, {0, 0}, 2, 100, end) && end[0] + end[1] == 2);  // a stack: just two of the three
+    // Against every note sorted, on random lanes: `count` notes, none farther than one left out.
+    uint64_t r = 12345;
+    auto rnd = [&] { return (r = r * 6364136223846793005ull + 1442695040888963407ull) >> 33; };
+    bool same = true;
+    for (int round = 0; round < 200; ++round) {
+        std::vector<std::vector<LaneNote>> ls(1 + rnd() % 6);
+        std::vector<size_t> from;
+        for (auto& l : ls) {
+            double t = 0;
+            for (size_t k = rnd() % 40; k > 0; --k) l.push_back(LaneNote{t += double(rnd() % 4)});
+            from.push_back(l.empty() ? 0 : rnd() % (l.size() + 1));
+        }
+        std::vector<const std::vector<LaneNote>*> ptrs;
+        for (auto& l : ls) ptrs.push_back(&l);
+        const double until = double(rnd() % 120);
+        size_t coming = 0;
+        for (size_t i = 0; i < ls.size(); ++i)
+            for (size_t k = from[i]; k < ls[i].size(); ++k) coming += ls[i][k].t <= until;
+        const size_t count = 1 + rnd() % 30;
+        std::vector<size_t> got;
+        const bool cut = nearestNoteEnds(ptrs, from, count, until, got);
+        same = same && cut == (coming > count);
+        if (!cut) continue;
+        size_t taken = 0;
+        double farIn = -1, nearOut = 1e300;
+        for (size_t i = 0; i < ls.size(); ++i) {
+            same = same && got[i] >= from[i] && got[i] <= ls[i].size();
+            taken += got[i] - from[i];
+            if (got[i] > from[i]) farIn = std::max(farIn, ls[i][got[i] - 1].t);
+            if (got[i] < ls[i].size() && ls[i][got[i]].t <= until) nearOut = std::min(nearOut, ls[i][got[i]].t);
+        }
+        same = same && taken == count && farIn <= nearOut;
+    }
+    CHECK(same);
 }
 
 // Psych Extra Keys up to 18 keys (mania 17), Denpa's "options" mania and
@@ -753,6 +861,9 @@ static void testDiscord() {
     // 128 bytes Discord takes (it is cut there otherwise).
     CHECK(std::string(kAppId) == "1579560991270903880");
     CHECK(Activity().largeImage == kIconUrl && std::strlen(kIconUrl) <= 128 && std::string(kIconUrl).rfind("https://", 0) == 0);
+    // Issue #132: Pulseforge Rewrite's name over the application's, and its
+    // icon at a new address (Discord keeps the old picture by its address).
+    CHECK(Activity().name == "Pulseforge Rewrite" && std::string(kIconUrl).find("?pfr") != std::string::npos);
     Activity a;
     a.largeImage = "icon";
     a.details = "Demise [Hard]";
@@ -760,7 +871,8 @@ static void testDiscord() {
     a.endEpoch = 2000000000;
     a.largeText = "God's Hand";
     const std::string cmd = activityCommand(a, 42, "7");
-    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
+    CHECK(cmd == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"name\":\"Pulseforge Rewrite\","
+                 "\"details\":\"Demise [Hard]\",\"state\":\"Score 1,234\","
                  "\"timestamps\":{\"end\":2000000000},\"assets\":{\"large_image\":\"icon\",\"large_text\":\"God's Hand\"},"
                  "\"instance\":false}},\"nonce\":\"7\"}");
 #if !defined(_WIN32)
@@ -867,6 +979,92 @@ static void testNoteColors() {
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 1.0 / 3) == 0x00FF00 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02) == 0xFF1F00);
     CHECK(nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 6.0) == 0xFF1900 && nc::of(nc::kRainbow, 0, 1, 0.0, 0, 0.02, 15.0) == r0);
     CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, -0.5) == 0x00FFFF && nc::of(nc::kRainbow, 1, 0, 0.0, 0, 0.0) == r0);
+    // Issue #174: JS Engine 0.6.3's presets on a skin with colours of its own
+    // draw every note from the red arrow, under Psych 0.6.3's colour swap
+    // (hue turned, saturation added and held at 0..1, brightness times 1 + b).
+    {
+        const float none[3] = {0, 0, 0}, grey[3] = {0, -1, 0}, black[3] = {0, 0, -1};
+        CHECK(nc::colorSwap(nc::kRedArrow, none) == 0xF9393F && nc::colorSwap(nc::kRedArrow, grey) == 0xF9F9F9 &&
+              nc::colorSwap(nc::kRedArrow, black) == 0x000000);
+        // Quant-Based: checkNoteQuant's swaps - 4th the red arrow as it is,
+        // 8th blue, 12th purple, 16th yellow, 192nd (saturation held at 1)
+        // turquoise, 1536th black - not 0.7.3+'s colours.
+        CHECK(nc::of(nc::kQuant, 1, 0, 2.0, 0, 0, 0, true) == 0xF9393F && nc::of(nc::kQuant, 1, 3, 4.5, 0, 0, 0, true) == 0x3947F9);
+        CHECK(nc::of(nc::kQuant, 0, 2, 2.0 + 1.0 / 3, 0, 0, 0, true) == 0xCD39F9 && nc::of(nc::kQuant, 1, 1, 2.25, 0, 0, 0, true) == 0xF9EB39);
+        CHECK(nc::of(nc::kQuant, 1, 1, 1.0 / 48, 0, 0, 0, true) == 0x00F998 && nc::of(nc::kQuant, 1, 1, 1.0 / 384, 0, 0, 0, true) == 0x000000);
+        CHECK(nc::of(nc::kQuant, 1, 3, 4.5, 0, 0) == 0x3A48F5 && nc::of(nc::kQuant, 0, 2, 2.0 + 1.0 / 3, 0, 0) == 0xB200FF);
+        // A division whose colour the player changed keeps it.
+        uint32_t mine[nc::kQuantCount][3];
+        for (int i = 0; i < nc::kQuantCount; ++i)
+            for (int k = 0; k < 3; ++k) mine[i][k] = nc::kDefaultQuantColors[i][k];
+        mine[1][0] = 0x123456;
+        nc::setQuantColors(mine);
+        CHECK(nc::of(nc::kQuant, 1, 3, 4.5, 0, 0, 0, true) == 0x123456 && nc::of(nc::kQuant, 1, 0, 2.0, 0, 0, 0, true) == 0xF9393F);
+        nc::setQuantColors(nc::kDefaultQuantColors);
+        // Rainbow: the red arrow's own hue turned (red at the song's start);
+        // Grayscale: GRAY_NOTE_assets' grey; Char-Based: the singer's colour.
+        CHECK(nc::of(nc::kRainbow, 0, 0, 0.0, 0, 0.0, 0, true) == 0xF9393F && nc::of(nc::kRainbow, 1, 2, 0.0, 0, 0.5, 0, true) == 0x39F9F3);
+        CHECK(nc::of(nc::kGrayscale, 0, 1, 2.2, 0, 0, 0, true) == 0x737373 && nc::of(nc::kCharacter, 0, 2, 1.0, 0xAF66CE, 0, 0, true) == 0xAF66CE);
+        CHECK(nc::of(nc::kNormal, 1, 0, 1.0, 0x123456, 0, 0, true) == nc::kOwn);
+    }
+
+    // Issue #104: the quants' colours set in Note colors (three each, JS
+    // Engine's quantRGB until changed), their names, and the division a
+    // main colour belongs to.
+    CHECK(std::string(nc::quantName(0)) == "4th" && std::string(nc::quantName(10)) == "192nd" && std::string(nc::quantName(19)) == "6144th" &&
+          std::string(nc::quantName(20)).empty() && std::string(nc::quantName(-1)).empty());
+    CHECK(nc::quantIndex(4) == 0 && nc::quantIndex(3072) == 18 && nc::quantIndex(6144) == 19 && nc::quantIndex(5) == -1);
+    CHECK(nc::kDefaultQuantColors[1][0] == 0x3A48F5 && nc::kDefaultQuantColors[1][2] == 0x0C3D60 && nc::kDefaultQuantColors[18][2] == 0x45442F);
+    {
+        uint32_t mine[nc::kQuantCount][3];
+        for (int i = 0; i < nc::kQuantCount; ++i)
+            for (int k = 0; k < 3; ++k) mine[i][k] = nc::kDefaultQuantColors[i][k];
+        mine[0][0] = 0x00FF00, mine[0][2] = 0x0000FF;
+        nc::setQuantColors(mine);
+        uint32_t got[3] = {0, 0, 0};
+        CHECK(nc::quantColor(4) == 0x00FF00 && nc::of(nc::kQuant, 1, 0, 2.0, 0, 0) == 0x00FF00 && nc::quantColor(8) == 0x3A48F5);
+        CHECK(nc::quantPalette(0x00FF00, got) && got[0] == 0x00FF00 && got[1] == 0xFFFFFF && got[2] == 0x0000FF);
+        // 32nd and 6144th share a colour: the first one's.
+        CHECK(nc::quantPalette(0xFF6A00, got) && got[2] == 0x652800 && !nc::quantPalette(0x123456, got));
+        nc::setQuantColors(nc::kDefaultQuantColors);
+        CHECK(nc::quantColor(4) == 0xF9393F);
+    }
+    // Copy and paste: colours as text and back.
+    {
+        const uint32_t two[2] = {0x123456, 0xABCDEF};
+        CHECK(nc::hexText(two, 2) == "123456,ABCDEF" && nc::hexText(two, 1) == "123456");
+        std::vector<uint32_t> c;
+        CHECK(nc::parseHexColors("#FF0000", c) && c.size() == 1 && c[0] == 0xFF0000);
+        CHECK(nc::parseHexColors("0xff00ff", c) && c.size() == 1 && c[0] == 0xFF00FF);
+        CHECK(nc::parseHexColors("0xFF12ab34", c) && c.size() == 1 && c[0] == 0x12AB34);  // FlxColor's: the alpha dropped
+        CHECK(nc::parseHexColors(" FF0000, 00FF00;0000FF\n", c) && c.size() == 3 && c[1] == 0x00FF00 && c[2] == 0x0000FF);
+        c = {7};
+        CHECK(!nc::parseHexColors("GG0000", c) && !nc::parseHexColors("", c) && !nc::parseHexColors("12345", c) &&
+              !nc::parseHexColors("FF0000,nope", c) && c.size() == 1 && c[0] == 7);
+    }
+    // Saved presets: names cleaned (no "|", no control characters, 40 bytes
+    // of whole letters), one line each, and back.
+    {
+        CHECK(nc::cleanPresetName("  a|b\tc  ") == "abc" && nc::cleanPresetName("") == "Preset" && nc::cleanPresetName("|||") == "Preset");
+        CHECK(nc::cleanPresetName(std::string(41, 'a')).size() == 40);
+        std::string cedillas;
+        for (int k = 0; k < 20; ++k) cedillas += "\xC3\xA7";  // 40 bytes
+        CHECK(nc::cleanPresetName(cedillas) == cedillas && nc::cleanPresetName("a" + cedillas).size() == 39 &&
+              nc::cleanPresetName(cedillas + "a") == cedillas);
+        nc::SavedPreset p;
+        p.name = "Warm";
+        for (int i = 0; i < 12; ++i) p.colors.push_back(uint32_t(i) * 0x111111u);
+        const std::string line = nc::presetText(p);
+        CHECK(line.rfind("A|Warm|000000,111111,", 0) == 0);
+        nc::SavedPreset back;
+        CHECK(nc::parsePreset(line, back) && back.name == "Warm" && !back.quants && back.colors == p.colors);
+        p.quants = true;  // a quants' preset has 60 colours, not 12
+        CHECK(!nc::parsePreset(nc::presetText(p), back) && !nc::parsePreset("X|a|FF0000", back) && !nc::parsePreset("A|", back));
+        p.colors.assign(size_t(nc::kQuantCount * 3), 0xFEDCBA);
+        CHECK(nc::parsePreset(nc::presetText(p), back) && back.quants && back.colors.size() == 60 && back.colors[59] == 0xFEDCBA);
+    }
+    // The palette to pick from (JS Engine's noteColorMenu/palette.png).
+    CHECK(nc::kPalette[0][0] == 0x000000 && nc::kPalette[0][2] == 0xFF0000 && nc::kPalette[1][0] == 0xFFFFFF && nc::kPalette[3][15] == 0x7F3F4D);
 }
 
 // Issue #104: Options > Colorblind filter - Machado's simulation and the
@@ -1327,6 +1525,33 @@ static void testSession() {
         CHECK(e.judged() == 4 && e.combo == 4 && e.misses == 0);
         e.press(1, 3005);
         CHECK(e.judged() == 5);
+        // Issue #134: notes come in reach as in JS Engine, half the window
+        // early, so a key mashed through a stream hits each one near its time
+        // instead of 166 ms early as a WACK taking health (a full combo with
+        // no misses used to die).
+        Chart st;
+        st.keys = 4;
+        for (int i = 0; i < 400; ++i) {
+            Note n;
+            n.time = 2000 + i * 5;
+            n.side = 1;
+            st.notes.push_back(n);
+        }
+        st.finalize(120);
+        e.init(st, spam);
+        for (double t = 1500; t < 4500; t += 50) {
+            e.press(0, t);
+            e.release(0, t + 25);
+            e.update(t + 25);
+        }
+        CHECK(e.misses == 0 && e.combo == 400 && e.counts[kSinful] == 0 && e.counts[kMortal] == 0 && !e.dead &&
+              e.health > 1.9);
+        e.init(st, spam);
+        e.press(0, 2000 - 120);  // 120 ms early: out of reach with the option
+        CHECK(e.judged() == 0);
+        e.init(st, SessionConfig{});
+        e.press(0, 2000 - 120);  // in reach without it, as before
+        CHECK(e.judged() == 1);
     }
 
     // JS Engine's health drain (issues #59 and #65): each note the opponent
@@ -1370,6 +1595,294 @@ static void testSession() {
         e.init(d, SessionConfig{});
         for (double t = 1000; t <= 2000; t += 100) e.update(t);
         CHECK(near(e.health, 1.0));
+    }
+}
+
+// Freeplay's Game Modifiers of issue #104: Play Both Sides, Jack Amount,
+// Notes per hit, Health Gain/Loss and Instakill on Miss.
+// The time bar's texts of issue #104 (JS Engine's types, decimals) and the song percentage.
+static void testTimeTexts() {
+    CHECK(fmtTimeDec(67.29, 0) == "1:07" && fmtTimeDec(67.29, 1) == "1:07.2" && fmtTimeDec(67.3, 1) == "1:07.3");
+    CHECK(fmtTimeDec(67.3, 2) == "1:07.30" && fmtTimeDec(5.005, 3) == "0:05.005" && fmtTimeDec(-3, 2) == "0:00.00");
+    CHECK(fmtTimeDec(3725.5, 1) == "62:05.5" && fmtDurationDec(3725.5, 1) == "1:02:05.5" && fmtDurationDec(65.25, 2) == "1:05.25");
+    CHECK(fmtDurationDec(65.25, 0) == "1:05");
+    CHECK(timeBarText(kTimeLeft, "Song", 12.4, 67.9, 0) == "0:55" && timeBarText(kTimeElapsed, "Song", 12.4, 67.9, 0) == "0:12");
+    CHECK(timeBarText(kTimeSongName, "Song", 12.4, 67.9, 0) == "Song" && timeBarText(kTimeOff, "Song", 1, 2, 0).empty());
+    CHECK(timeBarText(kTimeModern, "Song", 12.4, 67.9, 0) == "0:12 / 1:07");
+    CHECK(timeBarText(kTimeModernNoBar, "Song", 12.4, 67.9, 1) == "0:12.4 / 1:07.9");
+    CHECK(timeBarText(kTimeNameAndTime, "Milf", 12.4, 67.9, 0) == "Milf (0:12 / 1:07)");
+    CHECK(timeBarText(kTimeLeftNoBar, "Song", 70, 67.9, 0) == "0:00" && timeBarText(kTimeElapsedNoBar, "Song", 12.4, 67.9, 0) == "0:12");
+    CHECK(songPercentText(0.42571, 0) == "42%" && songPercentText(0.42571, 2) == "42.57%" && songPercentText(0.42571, 3) == "42.571%");
+    CHECK(songPercentText(1.5, 1) == "100.0%" && songPercentText(-1, 0) == "0%" && songPercentText(0.425, 1) == "42.5%");
+}
+
+static void testGameModifiers() {
+    {  // Play Both Sides: the opponent's notes are the player's, sung by the opponent
+        Chart c = simpleChart();
+        const Count before = c.playerNotes + c.opponentNotes;
+        c.playBothSides();
+        CHECK(c.opponentNotes.isZero() && c.playerNotes == before);
+        bool oppSings = false;
+        for (const Note& n : c.notes) {
+            CHECK(n.side == 1);
+            oppSings |= (n.flags & kFlagOppSings) != 0;
+        }
+        CHECK(oppSings);
+        // The player's and the opponent's notes at 1000 ms on lane 0: one stack of two.
+        CHECK(c.notes[0].time == 1000 && c.notes[0].lane == 0 && c.countOf(c.notes[0]) == Count(2));
+    }
+    {  // Jack Amount: each note again, a step (a quarter beat) later, a tap
+        Chart c = simpleChart();
+        const size_t n0 = c.notes.size();
+        CHECK(c.addJacks(2, 1000000) == 2);
+        CHECK(c.notes.size() == n0 * 3);
+        CHECK(c.playerNotes == Count(6 * 3) && c.opponentNotes == Count(3));
+        bool copyAt = false;
+        for (const Note& n : c.notes) copyAt |= n.side == 1 && n.lane == 2 && near(n.time, 2125) && n.length == 0;
+        CHECK(copyAt);
+        Chart d = simpleChart();
+        CHECK(d.addJacks(5, 14) == 1);  // 7 notes: at most 14 in all, one copy each
+        CHECK(d.notes.size() == 14);
+    }
+    {  // Notes per hit: each note that many notes (a stack), every total with it
+        Chart c = simpleChart();
+        c.multiplyNotes(4);
+        CHECK(c.playerNotes == Count(24) && c.opponentNotes == Count(4));
+        for (const Note& n : c.notes) CHECK(c.countOf(n) == Count(4));
+        Session s;
+        SessionConfig bot;
+        bot.botplay = true;
+        s.init(c, bot);
+        CHECK(s.totalPlayerNotes == 20);  // the mine is no note to hit
+        for (double t = 0; t <= 8000; t += 16.6) s.update(t);
+        CHECK(s.counts[kDivine] == 20 && s.misses == 0);  // the mine's four pass by
+        Chart big = simpleChart();
+        big.multiplyNotes(5000000000ull);  // past a note's 32 bits: the chart's table of big counts
+        CHECK(big.playerNotes == Count(6).times(5000000000ull));
+        CHECK(big.countOf(big.notes[0]) == Count(5000000000ull));
+        Chart ghx = simpleChart();
+        ghx.preserveIndividualNotes = true;
+        ghx.multiplyNotes(2);
+        CHECK(!ghx.preserveIndividualNotes && ghx.playerNotes == Count(12));
+    }
+    {  // Health Gain and Health Loss multiply what hits give and misses take
+        Chart c = simpleChart();
+        Session plain, gain;
+        plain.init(c, SessionConfig{});
+        SessionConfig g;
+        g.healthGain = 3;
+        gain.init(c, g);
+        plain.health = gain.health = 0.5;
+        plain.press(0, 1000);
+        gain.press(0, 1000);
+        CHECK(gain.health - 0.5 > 2.9 * (plain.health - 0.5) && gain.health - 0.5 < 3.1 * (plain.health - 0.5));
+        Session loss;
+        SessionConfig l;
+        l.healthLoss = 2;
+        loss.init(c, l);
+        plain.init(c, SessionConfig{});
+        loss.health = plain.health = 1.0;
+        plain.update(4300);  // every note up to 4000 ms missed
+        loss.update(4300);
+        CHECK(near(1.0 - loss.health, 2 * (1.0 - plain.health)));
+    }
+    {  // Instakill on Miss: a miss ends the run, not in practice or botplay
+        Chart c = simpleChart();
+        Session s;
+        SessionConfig k;
+        k.instakill = true;
+        s.init(c, k);
+        s.press(0, 1000);
+        CHECK(!s.dead);
+        s.update(1800);  // the note at 1500 passes
+        CHECK(s.dead);
+        k.practice = true;
+        s.init(c, k);
+        s.update(1800);
+        CHECK(!s.dead);
+    }
+    {  // Over Health (issues #104 and #140, H-Slice's): yours past the bar's top for the frame, then back to it
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.overBf = true;
+        Session s, plain;
+        s.init(c, o);
+        plain.init(c, SessionConfig{});
+        s.health = plain.health = 2.0;
+        s.press(0, 1000);
+        plain.press(0, 1000);
+        CHECK(near(s.health, 2.023) && plain.health == 2.0);
+        CHECK(near(s.settleOver(), 2.023) && s.health == 2.0);  // the frame's, for the icons; then the top
+        CHECK(plain.settleOver() == 2.0 && plain.health == 2.0);
+        s.scriptHealth(5);  // a script's too
+        s.setMaxHealth(1);  // and a lower top leaves it be to the frame's end
+        CHECK(near(s.health, 5));
+        CHECK(near(s.settleOver(), 5) && s.health == 1.0);
+        plain.setMaxHealth(1);
+        CHECK(plain.health == 1.0);
+    }
+    {  // The opponent's drain empties the bar, never ending the run itself; a miss at 0 does
+        Chart c = simpleChart();
+        Session s;
+        s.init(c, SessionConfig{});
+        s.setDrain(0.5, 0, false);
+        s.health = 0.3;
+        s.update(1001);  // the opponent's note at 1000
+        CHECK(s.health == 0.0 && !s.dead);
+        s.update(1300);  // yours at 1000 passes
+        CHECK(s.dead);
+        // A floor still stops it (a character's drain_floor).
+        s.init(c, SessionConfig{});
+        s.setDrain(0.5, 0.4, false);
+        s.health = 0.3;
+        s.update(1001);
+        CHECK(near(s.health, 0.3));
+    }
+    {  // The opponent's Over Health: the drain goes on under 0 for the frame; hits climb back, a miss there ends the run
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.overOpp = true;
+        Session s;
+        s.init(c, o);
+        s.setDrain(0.5, 0.1, false);  // past any floor
+        s.health = 0.3;
+        s.update(1001);
+        CHECK(near(s.health, -0.2) && !s.dead);
+        s.press(0, 1001);
+        CHECK(near(s.health, -0.177) && !s.dead);
+        s.scriptHealth(-0.1);  // a script raising it: no end either
+        CHECK(near(s.health, -0.1) && !s.dead);
+        CHECK(near(s.settleOver(), -0.1) && s.health == 0.0 && !s.dead);  // back to 0 after the frame
+        s.update(1800);  // the note at 1500 missed
+        CHECK(s.dead);
+        Session z;
+        z.init(c, SessionConfig{});
+        z.setHealth(0);  // Psych's doDeathCheck: a script's 0 ends the run
+        CHECK(z.dead);
+    }
+    {  // A hit's health counts its note multiplier, as the opponent's drain does
+        Chart c = simpleChart();
+        Session s;
+        s.init(c, SessionConfig{});
+        s.setNoteMultiplier(1, 10);
+        s.health = 0.5;
+        s.press(0, 1000);
+        CHECK(near(s.health, 0.73));
+    }
+    {  // Every note of a stack gives its health and drains (issue #161): Over Health goes on with stacked notes
+        Chart c = simpleChart();
+        c.multiplyNotes(3);
+        SessionConfig o;
+        o.overBf = true;
+        Session s;
+        s.init(c, o);
+        s.health = 2.0;
+        s.press(0, 1000);
+        CHECK(near(s.health, 2.0 + 3 * 0.023));
+        Session d;
+        d.init(c, SessionConfig{});
+        d.setDrain(0.1, 0, false);
+        d.health = 1.0;
+        d.update(1001);  // the opponent's stack of three at 1000
+        CHECK(near(d.health, 0.7));
+        Chart huge = simpleChart();
+        huge.multiplyNotes(5000000000ull);  // a big count stays finite
+        Session h;
+        h.init(huge, o);
+        h.health = 1.0;
+        h.press(0, 1000);
+        CHECK(std::isfinite(h.health) && h.health > 1e6);
+        CHECK(h.settleOver() > 1e6 && h.health == 2.0);
+    }
+    {  // Held notes (issue #104): Psych 0.6.3's sustain pieces, a step apart - floor(1000 / 125) + 1 of
+       // them at 120 BPM, each a note's 0.023 - and none with Act as one hit for holds
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.stepMsAt = [&c](double ms) { return c.stepMs(ms); };
+        Session s, one;
+        s.init(c, o);
+        o.holdsOneHit = true;
+        one.init(c, o);
+        s.health = one.health = 1.0;
+        s.press(2, 2000);
+        one.press(2, 2000);
+        CHECK(near(s.health, 1.023) && near(one.health, 1.023));  // the hit alone, at first
+        s.update(2400);  // the pieces at 2000, 2125, 2250 and 2375
+        one.update(2400);
+        CHECK(near(s.health - one.health, 4 * 0.023));
+        s.update(3100);  // held to its end: all nine
+        one.update(3100);
+        CHECK(near(s.health - one.health, 9 * 0.023));
+        // Let go of early: the pieces held up to then (and the drop's miss, either way)
+        Session drop, dropOne;
+        o.holdsOneHit = false;
+        drop.init(c, o);
+        o.holdsOneHit = true;
+        dropOne.init(c, o);
+        for (Session* p : {&drop, &dropOne}) {
+            p->health = 1.0;
+            p->press(2, 2000);
+            p->update(2300);  // the pieces at 2000, 2125 and 2250
+            p->release(2, 2300);
+            p->update(3100);
+        }
+        CHECK(near(drop.health - dropOne.health, 3 * 0.023) && drop.misses == dropOne.misses);
+        // Times the note multiplier, and in step with the song's tempo (180 BPM: steps of 83.3 ms)
+        o.holdsOneHit = false;
+        Chart fast = simpleChart();
+        fast.tempo.clear();
+        fast.finalize(180);
+        o.stepMsAt = [&fast](double ms) { return fast.stepMs(ms); };
+        Session m, mo;
+        m.init(fast, o);
+        o.holdsOneHit = true;
+        mo.init(fast, o);
+        m.setNoteMultiplier(1, 2);
+        mo.setNoteMultiplier(1, 2);
+        m.health = mo.health = 0.5;
+        m.press(2, 2000);
+        mo.press(2, 2000);
+        m.update(3100);
+        mo.update(3100);
+        CHECK(near(m.health - mo.health, 2 * 13 * 0.023));  // floor(1000 / 83.3) + 1 = 13, each twice
+    }
+    {  // Issue #143: the opponent's held notes drain piece by piece as yours give health (Act as one hit for holds off)
+        Chart c;
+        c.keys = 4;
+        Note h;
+        h.time = 1000;
+        h.lane = 0;
+        h.side = 0;
+        h.length = 1000;
+        c.notes.push_back(h);
+        c.finalize(120);
+        SessionConfig o;
+        o.stepMsAt = [&c](double ms) { return c.stepMs(ms); };
+        Session s, one;
+        s.init(c, o);
+        o.holdsOneHit = true;
+        one.init(c, o);
+        for (Session* p : {&s, &one}) {
+            p->setDrain(0.01, 0.1, false);
+            p->health = 1.5;
+        }
+        s.update(1001);  // the head, and the piece at 1000
+        one.update(1001);
+        CHECK(near(one.health, 1.49) && near(s.health, 1.48));
+        s.update(1400);  // the pieces at 1125, 1250 and 1375
+        CHECK(near(s.health, 1.45));
+        s.update(2100);  // held to its end: all nine
+        one.update(2100);
+        CHECK(near(s.health, 1.5 - 0.01 - 9 * 0.01) && near(one.health, 1.49));
+        // The drain's floor stops the pieces too, and the note multiplier counts each.
+        o.holdsOneHit = false;
+        Session f;
+        f.init(c, o);
+        f.setDrain(0.01, 0.1, false);
+        f.setNoteMultiplier(0, 10);
+        f.health = 1.15;
+        f.update(2100);
+        CHECK(near(f.health, 1.15 - 2 * 0.1));  // over 1.0 twice (the head and one piece), then stopped
     }
 }
 
@@ -1545,8 +2058,11 @@ int main(int argc, char** argv) {
     testNoteColors();
     testColorblind();
     testRenderedNotes();
+    testNearestNoteEnds();
     testDiscord();
     testSession();
+    testGameModifiers();
+    testTimeTexts();
     runPsychTests();
     if(!skipScan)runScanTests();
     runUpdateTests();
@@ -1557,6 +2073,7 @@ int main(int argc, char** argv) {
     runRasterTests(false);
     runPacerTests();
     runEditorTests();
+    runMediaTests();
     runGhxTests();
     testComposer(audio, wav);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

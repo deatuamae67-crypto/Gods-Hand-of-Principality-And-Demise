@@ -30,6 +30,10 @@ public:
     void poll(double now);   // call right after raylib's PollInputEvents()
     void beginFrame(double dt);
     void clear();
+    // This frame's presses, clicks, wheel and typing taken by the media
+    // player's panel (issue #114): what is held stays held, and keys let go
+    // are still let go.
+    void swallow();
     // On-screen buttons: hold or release a key as if it were pressed for real.
     void setVirtual(int code, bool down, double now);
     // Testing (--click): a press and release of a mouse button, or wheel notches, this frame.
@@ -37,6 +41,12 @@ public:
         if (button >= 0 && button < 3) mousePend_[button] |= 3;
     }
     void injectWheel(float notches) { wheelPend_ += notches; }
+    // Menus (issue #104): the mouse wheel moves the selection as UP and DOWN.
+    void setWheelNav(bool on) { wheelNav_ = on; }
+    // Testing (--type): text typed this frame, as the keyboard's characters.
+    void injectText(const std::string& text) {
+        for (unsigned char c : text) charsPend_.push_back(char32_t(c));  // ASCII
+    }
 
     const std::vector<InputEvent>& events() const { return frame_; }
     bool pressed(int code) const;
@@ -51,6 +61,8 @@ public:
     // Text typed since the last frame (Unicode code points), for text fields.
     const std::u32string& typed() const { return chars_; }
 
+    // How long up, down, left or right (0 to 3) has been held down, in seconds.
+    double heldFor(int dir) const { return dir >= 0 && dir < 4 ? held_[dir] : 0.0; }
     bool up() const { return nav_[0]; }
     bool down() const { return nav_[1]; }
     bool left() const { return nav_[2]; }
@@ -73,6 +85,7 @@ private:
     bool arrow_[4] = {};  // nav_ from the arrows and the gamepad (not the letters)
     unsigned char mousePend_[3] = {}, mouse_[3] = {};
     float wheelPend_ = 0, wheel_ = 0;
+    bool wheelNav_ = false;
     std::u32string charsPend_, chars_;
     double held_[4] = {};
     double repeatAcc_[4] = {};

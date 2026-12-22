@@ -290,6 +290,25 @@ void Document::dumpString(std::string_view s, std::string& out) {
     out += '"';
 }
 
+std::string generalNumber(double d) {
+    char b[48];
+    int prec = 0;
+    for (; prec < 17; ++prec) {
+        std::snprintf(b, sizeof b, "%.*e", prec, d);
+        if (std::strtod(b, nullptr) == d) break;
+    }
+    if (prec == 17) std::snprintf(b, sizeof b, "%.16e", d);
+    const char* e = std::strchr(b, 'e');
+    const int x = e ? std::atoi(e + 1) : 0;
+    if (x < -4 || x >= 6) {
+        char out[48];
+        std::snprintf(out, sizeof out, "%.*se%c%02d", int(e - b), b, x < 0 ? '-' : '+', x < 0 ? -x : x);
+        return out;
+    }
+    std::snprintf(b, sizeof b, "%.*f", prec > x ? prec - x : 0, d);
+    return b;
+}
+
 // The shortest digits that read back as the same number.
 void Document::dumpNumber(double d, std::string& out) {
     if (!std::isfinite(d)) {

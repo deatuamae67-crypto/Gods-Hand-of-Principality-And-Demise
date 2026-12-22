@@ -1,2 +1,15 @@
-# Publication paused until an explicit, individually authored source is available.
-# The other pack contains counted cells and cannot be converted to strict GHX.
+# This pack's zips are made by hand and kept on the release as they are
+# (packs.txt: preserve): its charts are bigger than a build runner's disk.
+# The game writes each .ghx from the GHC chart of "charts made in sniff", every
+# note a record, into a pipe that stream_zip.py zips as it comes, so the chart
+# is never whole on the disk that makes it. This file is not in the zips.
+#
+# GodsHand-mod-charts-made-in-sniff-every-note.zip (2.8.0): Amfoternost
+#   godshand --convert "charts made in sniff/data/amfoternost/amfoternost-GHC.ghc" data/amfoternost/amfoternost-GHX.ghx
+#   with songs/amfoternost of "charts made in sniff" and this pack's README.txt
+#
+# GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip (2.9.0): Overflow Redemption
+#   mount -t tmpfs -o size=400G tmpfs big && mkfifo big/overflow-redemption-GHX.ghx.part
+#   python3 stream_zip.py big/overflow-redemption-GHX.ghx.part <zip> "charts made in sniff - every note/data/overflow-redemption/overflow-redemption-GHX.ghx" &
+#   godshand --convert "charts made in sniff/data/overflow-redemption/overflow-redemption-GHC.ghc" big/overflow-redemption-GHX.ghx
+#   python3 stream_zip.py --add <zip> README.txt "charts made in sniff - every note/README.txt" (and songs/overflow-redemption of "charts made in sniff")

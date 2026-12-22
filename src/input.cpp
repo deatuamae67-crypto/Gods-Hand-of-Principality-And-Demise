@@ -3,6 +3,8 @@
 
 #include "input.hpp"
 
+#include <algorithm>
+
 #include "raylib.h"
 
 namespace gh {
@@ -95,6 +97,11 @@ void Input::beginFrame(double dt) {
             repeatAcc_[d] = 0;
         }
     }
+    // A notch of the wheel is a press of UP (away) or DOWN (towards you) where the screen asks for it.
+    if (wheelNav_ && wheel_ != 0) {
+        const int d = wheel_ > 0 ? 0 : 1;
+        nav_[d] = arrow_[d] = true;
+    }
 }
 
 void Input::clear() {
@@ -104,6 +111,15 @@ void Input::clear() {
     wheel_ = wheelPend_ = 0;
     for (bool& n : nav_) n = false;
     for (bool& n : arrow_) n = false;
+}
+
+void Input::swallow() {
+    frame_.erase(std::remove_if(frame_.begin(), frame_.end(), [](const InputEvent& e) { return e.down; }), frame_.end());
+    for (int b = 0; b < 3; ++b) mouse_[b] = (unsigned char)(mouse_[b] & 2);  // releases kept: drags end
+    wheel_ = 0;
+    for (bool& n : nav_) n = false;
+    for (bool& n : arrow_) n = false;
+    chars_.clear();
 }
 
 bool Input::pressed(int code) const {

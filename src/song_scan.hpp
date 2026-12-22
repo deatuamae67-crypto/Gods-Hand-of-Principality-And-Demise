@@ -17,6 +17,13 @@ namespace gh {
 
 struct SongDef;
 
+// Of a chart saved in several formats within 2 s of each other, the one
+// played (the lowest): the game's formats of before (.ghn, .ghac, .ghc,
+// .ghb), then .ghx, a GHXS, .json, threadripper's .thr, iutk's .bin and
+// R-Slice's .raid; any other name past them all.
+constexpr int kLastOldRank = 3, kGhxRank = 4, kGhxsRank = 5, kJsonRank = 6, kRankCount = 10;
+int chartFormatRank(const std::string& name);
+
 struct SongEntry {
     std::string id;        // stable key for scores
     std::string title;

@@ -6,8 +6,27 @@
 #include <cstdint>
 #include <string_view>
 #include <vector>
+#if !defined(__cpp_lib_to_chars)
+#include <locale>
+#include <sstream>
+#include <string>
+#endif
 
 namespace gh {
+// A record's number as a double, for display only. Apple's and the Android
+// NDK's libc++ and GCC 10's libstdc++ have no floating-point from_chars:
+// there a classic-locale stream reads it (no decimal comma).
+inline bool ghxTimelineDouble(std::string_view text,double& value){
+#if !defined(__cpp_lib_to_chars)
+    std::istringstream in{std::string(text)};
+    in.imbue(std::locale::classic());
+    in>>std::noskipws>>value;
+    return bool(in)&&in.eof();
+#else
+    auto r=std::from_chars(text.data(),text.data()+text.size(),value);
+    return r.ec==std::errc{}&&r.ptr==text.data()+text.size();
+#endif
+}
 // Display-only projection of an exact record. Never use these doubles to
 // rewrite a note: visual coordinates are deliberately approximate.
 // Mouse coordinates are only a UI input. Convert displacement to a signed
@@ -60,7 +79,8 @@ inline std::vector<size_t> ghxPianoHits(const std::vector<GhxPianoMark>& marks,d
 }
 inline std::vector<size_t> ghxPianoRectangle(const std::vector<GhxPianoMark>& marks,
         double x0,double y0,double x1,double y1) {
-    if(x1<x0)std::swap(x0,x1);if(y1<y0)std::swap(y0,y1);
+    if(x1<x0)std::swap(x0,x1);
+    if(y1<y0)std::swap(y0,y1);
     std::vector<size_t> ids;
     for(const auto& m:marks)
         if(m.x>=x0&&m.x<=x1&&m.y>=y0&&m.y<=y1)ids.push_back(m.index);
@@ -84,12 +104,9 @@ inline std::vector<GhxTimelineRow> ghxTimelineRows(const GhxPage& page,double be
         auto c=token();
         if(a.empty()||b.empty()||c.empty())continue;
         double start=0,length=0;int64_t lane=0;
-        auto ra=std::from_chars(a.data(),a.data()+a.size(),start);
         auto rb=std::from_chars(b.data(),b.data()+b.size(),lane);
-        auto rc=std::from_chars(c.data(),c.data()+c.size(),length);
-        if(ra.ec!=std::errc{}||ra.ptr!=a.data()+a.size()||
+        if(!ghxTimelineDouble(a,start)||!ghxTimelineDouble(c,length)||
            rb.ec!=std::errc{}||rb.ptr!=b.data()+b.size()||
-           rc.ec!=std::errc{}||rc.ptr!=c.data()+c.size()||
            !std::isfinite(start)||!std::isfinite(length))continue;
         double finish=start+std::max(0.0,length);
         if(!std::isfinite(finish))continue;

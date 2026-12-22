@@ -52,6 +52,10 @@ Vector2 camPoint(const Camera& cam, float px, float py) {
     return {cx + dx + cam.shakeX + cam.x, cy + dy + cam.shakeY + cam.y};
 }
 
+// 0 normal, 1 add, 2 multiply, 3 screen, 4 subtract (a sprite's blend, its
+// colours as they are); 5 to 9 the same for a premultiplied picture - a
+// shader's output, as OpenFL blends it (issue #175: a sprite with a shader
+// of its own kept its blend mode only as normal).
 void setBlend(int& cur, int want) {
     if (cur == want) return;
     rlDrawRenderBatchActive();
@@ -59,12 +63,31 @@ void setBlend(int& cur, int want) {
         case 1: rlSetBlendMode(BLEND_ADDITIVE); break;
         case 2: rlSetBlendMode(BLEND_MULTIPLIED); break;
         case 3: rlSetBlendMode(BLEND_ADD_COLORS); break;
-        case 4: rlSetBlendMode(BLEND_SUBTRACT_COLORS); break;
+        case 4:  // Flixel's subtract: the background less the sprite
+            rlSetBlendFactors(RL_SRC_ALPHA, RL_ONE, RL_FUNC_REVERSE_SUBTRACT);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
         case 5: rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY); break;
+        case 6:
+            rlSetBlendFactors(RL_ONE, RL_ONE, RL_FUNC_ADD);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
+        case 7: rlSetBlendMode(BLEND_MULTIPLIED); break;  // (dst colour, 1 - src alpha): OpenFL's own
+        case 8:
+            rlSetBlendFactors(RL_ONE, RL_ONE_MINUS_SRC_COLOR, RL_FUNC_ADD);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
+        case 9:
+            rlSetBlendFactors(RL_ONE, RL_ONE, RL_FUNC_REVERSE_SUBTRACT);
+            rlSetBlendMode(BLEND_CUSTOM);
+            break;
         default: rlSetBlendMode(BLEND_ALPHA); break;
     }
     cur = want;
 }
+
+// The blend of a premultiplied picture of a sprite whose blend mode is b.
+int premulBlend(int b) { return b >= 1 && b <= 4 ? 5 + b : 5; }
 
 std::string* g_shaderLog = nullptr;
 void captureLog(int level, const char* text, va_list args) {
@@ -224,16 +247,20 @@ int SceneRenderer::loc(CompiledShader& cs, const std::string& name) {
     return l;
 }
 
+void SceneRenderer::setXform(CompiledShader& cs, Xform x) {
+    const int t = x != Xform::None ? 1 : 0, c = x == Xform::Color ? 1 : 0;
+    if (int l = loc(cs, "hasTransform"); l >= 0) SetShaderValue(cs.sh, l, &t, SHADER_UNIFORM_INT);
+    if (int l = loc(cs, "hasColorTransform"); l >= 0) SetShaderValue(cs.sh, l, &c, SHADER_UNIFORM_INT);
+}
+
 void SceneRenderer::applyUniforms(CompiledShader& cs, const scene::ShaderInstance& inst, float texW, float texH,
-                                  bool renderTexture, const scene::Scene& sc) {
+                                  bool renderTexture, const scene::Scene& sc, Xform x) {
     const float size[2] = {texW, texH};
     if (int l = loc(cs, "openfl_TextureSize"); l >= 0) SetShaderValue(cs.sh, l, size, SHADER_UNIFORM_VEC2);
     const float flip = renderTexture ? 1.0f : 0.0f, premul = renderTexture ? 0.0f : 1.0f;
     if (int l = loc(cs, "gh_flipY"); l >= 0) SetShaderValue(cs.sh, l, &flip, SHADER_UNIFORM_FLOAT);
     if (int l = loc(cs, "gh_premul"); l >= 0) SetShaderValue(cs.sh, l, &premul, SHADER_UNIFORM_FLOAT);
-    const int one = 1;
-    if (int l = loc(cs, "hasTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
-    if (int l = loc(cs, "hasColorTransform"); l >= 0) SetShaderValue(cs.sh, l, &one, SHADER_UNIFORM_INT);
+    setXform(cs, x);
     setColorTransform(cs, nullptr);
     for (const auto& [name, v] : inst.floats) {
         const int l = loc(cs, name);
@@ -269,18 +296,28 @@ void SceneRenderer::drawFiltered(scene::Scene& sc, const std::vector<scene::Shad
         if (cs && cs->ok) { chain.push_back(cs); insts.push_back(f.get()); }
     }
     rlDrawRenderBatchActive();
-    if (chain.empty()) {
+    // Drawn bigger than its picture (Options > Shader resolution): the
+    // shaders work on the picture's own pixels, and it is scaled up smoothly
+    // once at the end - the last shader drawing straight over the screen ran
+    // on every pixel of it, whatever the picture's size.
+    const bool scaled = std::fabs(dest.width - w) > 0.5f || std::fabs(dest.height - h) > 0.5f;
+    auto present = [&](const Texture2D& t) {
+        if (scaled) SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
-        DrawTexturePro(src.texture, {0, 0, w, -h}, dest, {0, 0}, 0, WHITE);
+        DrawTexturePro(t, {0, 0, w, -h}, dest, {0, 0}, 0, WHITE);
         rlDrawRenderBatchActive();
         rlSetBlendMode(BLEND_ALPHA);
+        if (scaled) SetTextureFilter(t, TEXTURE_FILTER_POINT);  // the shaders read whole pixels, as at full size
+    };
+    if (chain.empty()) {
+        present(src.texture);
         return;
     }
     const Texture2D* in = &src.texture;
     int k = 0;
     for (size_t i = 0; i < chain.size(); ++i) {
-        const bool last = i + 1 == chain.size();
-        if (!last) {
+        const bool toScreen = i + 1 == chain.size() && !scaled;
+        if (!toScreen) {
             RenderTexture2D& rt = pingPong_[k];
             if (!rt.id || rt.texture.width != int(w) || rt.texture.height != int(h)) {
                 if (rt.id) UnloadRenderTexture(rt);
@@ -290,18 +327,19 @@ void SceneRenderer::drawFiltered(scene::Scene& sc, const std::vector<scene::Shad
             ClearBackground(BLANK);
         }
         BeginShaderMode(chain[i]->sh);
-        applyUniforms(*chain[i], *insts[i], w, h, true, sc);
+        applyUniforms(*chain[i], *insts[i], w, h, true, sc, Xform::None);  // a camera's: Flixel's hasTransform false
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
-        DrawTexturePro(*in, {0, 0, w, -h}, last ? dest : Rectangle{0, 0, w, h}, {0, 0}, 0, WHITE);
+        DrawTexturePro(*in, {0, 0, w, -h}, toScreen ? dest : Rectangle{0, 0, w, h}, {0, 0}, 0, WHITE);
         rlDrawRenderBatchActive();
         EndShaderMode();
         rlSetBlendMode(BLEND_ALPHA);
-        if (!last) {
+        if (!toScreen) {
             gfx::endTexture();
             in = &pingPong_[k].texture;
             k ^= 1;
         }
     }
+    if (scaled) present(*in);
 }
 
 // ------------------------------------------------- pictures kept uploaded --
@@ -493,11 +531,13 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
     const psych::AtlasFrame& f = g.frames[size_t(clampv(s.frame, 0, int(g.frames.size()) - 1))];
 
     Texture2D* tex = nullptr;
+    bool upsideDown = false;  // a 3D view's render texture
     if (!g.solid) {
         if (f.tex >= g.files.size()) return;
         const std::string& file = g.files[f.tex];
         tex = texture(file);
         if (!tex) return;
+        upsideDown = !upsideDown_.empty() && upsideDown_.count(file);
         const int want = s.antialiasing && smoothScaling ? 1 : 0;
         int& cur = filter_[file];
         if (cur != want) {
@@ -551,6 +591,8 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         } else {  // stored rotated 90 degrees clockwise
             u[0] = x1; v[0] = y0; u[1] = x1; v[1] = y1; u[2] = x0; v[2] = y1; u[3] = x0; v[3] = y0;
         }
+        if (upsideDown)
+            for (float& t : v) t = 1.0f - t;
     } else {
         // makeGraphic: a bitmap of its own in Flixel, so a shader on it sees
         // openfl_TextureCoordv run from 0 to 1 across the sprite (sampling the
@@ -566,7 +608,7 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
             const Texture2D& lt = it->second.rt[it->second.result].texture;
             const unsigned char ca = (unsigned char)clampv(cam.alpha * 255.0f, 0.0f, 255.0f);
             const float lu[4] = {0, 1, 1, 0}, lv[4] = {1, 1, 0, 0};  // a render texture is upside down
-            setBlend(blend_, 5);
+            setBlend(blend_, premulBlend(s.blend));
             rlSetTexture(lt.id);
             rlBegin(RL_QUADS);
             rlColor4ub(ca, ca, ca, ca);
@@ -603,21 +645,23 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         rlDrawRenderBatchActive();
         BeginShaderMode(shp->sh);
         // openfl_TextureSize: the bitmap's size (a makeGraphic's own width and height).
+        // As Flixel: the whole colour transform only for a sprite with a colour
+        // (its tint, its solid colour, its colorTransform), else its alpha.
+        const bool coloured = ct || col.r != 255 || col.g != 255 || col.b != 255;
         applyUniforms(*shp, *s.shader, tex ? float(tex->width) : std::max(1.0f, f.w), tex ? float(tex->height) : std::max(1.0f, f.h),
-                      false, *sc_);
+                      false, *sc_, coloured ? Xform::Color : Xform::Alpha);
         if (ct) setColorTransform(*shp, &s);
-        setBlend(blend_, 5);
+        setBlend(blend_, premulBlend(s.blend));
     } else if (CompiledShader* cts = ct ? colorTransformShader() : nullptr) {
         // No shader of its own: the colour transform's, premultiplied as a mod's shader is.
         shp = cts;
         rlDrawRenderBatchActive();
         BeginShaderMode(shp->sh);
-        const int one = 1;
         const float premul = 1.0f;
         if (int l = loc(*shp, "gh_premul"); l >= 0) SetShaderValue(shp->sh, l, &premul, SHADER_UNIFORM_FLOAT);
-        if (int l = loc(*shp, "hasColorTransform"); l >= 0) SetShaderValue(shp->sh, l, &one, SHADER_UNIFORM_INT);
+        setXform(*shp, Xform::Color);
         setColorTransform(*shp, &s);
-        setBlend(blend_, 5);
+        setBlend(blend_, premulBlend(s.blend));
     } else {
         setBlend(blend_, s.blend);
     }
@@ -649,8 +693,13 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     ++layerFrame_;
     bool any = false;
     for (const scene::SpritePtr& sp : sc.order) {
-        const Sprite& s = *sp;
-        if (s.moreShaders.empty() || !s.visible || s.kind == scene::Kind::Text || s.kind == scene::Kind::Marker) continue;
+        if (sp->kind == scene::Kind::Text) {
+            if (sp->visible && (sp->shader || !sp->moreShaders.empty())) prepareTextLayers(sc, *sp, any);
+            continue;
+        }
+        Sprite& s = *sp;
+        if (s.moreShaders.empty() || !s.visible || s.kind == scene::Kind::Marker) continue;
+        scene::checkEmptyFrame(s);  // issue #121
         if (!s.graphic || s.graphic->frames.empty()) continue;
         std::vector<std::pair<CompiledShader*, const scene::ShaderInstance*>> chain;
         auto addLayer = [&](const scene::ShaderPtr& p) {
@@ -664,10 +713,12 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         const scene::Graphic& g = *s.graphic;
         const psych::AtlasFrame& f = g.frames[size_t(clampv(s.frame, 0, int(g.frames.size()) - 1))];
         Texture2D* tex = nullptr;
+        bool upsideDown = false;
         if (!g.solid) {
             if (f.tex >= g.files.size()) continue;
             tex = texture(g.files[f.tex]);
             if (!tex) continue;
+            upsideDown = !upsideDown_.empty() && upsideDown_.count(g.files[f.tex]);
         }
         // The frame's part of the image (cut to it, as drawSprite does).
         float rx = f.x, ry = f.y, rw = f.w, rh = f.h;
@@ -704,6 +755,8 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             } else {
                 u[0] = x1; v[0] = y0; u[1] = x1; v[1] = y1; u[2] = x0; v[2] = y1; u[3] = x0; v[3] = y0;
             }
+            if (upsideDown)
+                for (float& t : v) t = 1.0f - t;
         } else {
             u[0] = 0; v[0] = 0; u[1] = 1; v[1] = 0; u[2] = 1; v[2] = 1; u[3] = 0; v[3] = 1;
         }
@@ -723,7 +776,8 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         ClearBackground(BLANK);
         BeginShaderMode(chain[0].first->sh);
         applyUniforms(*chain[0].first, *chain[0].second, tex ? float(tex->width) : std::max(1.0f, f.w),
-                      tex ? float(tex->height) : std::max(1.0f, f.h), false, sc);
+                      tex ? float(tex->height) : std::max(1.0f, f.h), false, sc,
+                      ct || col.r != 255 || col.g != 255 || col.b != 255 ? Xform::Color : Xform::Alpha);
         if (ct) setColorTransform(*chain[0].first, &s);  // applyUniforms cleared it
         rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
         rlSetTexture(tex ? tex->id : rlGetTextureIdDefault());
@@ -749,7 +803,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
             gfx::beginTexture(lt.rt[nxt]);
             ClearBackground(BLANK);
             BeginShaderMode(chain[i].first->sh);
-            applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc);
+            applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc, Xform::None);
             rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
             DrawTexturePro(lt.rt[cur].texture, {0, 0, float(w), -float(h)}, {0, 0, float(w), float(h)}, {0, 0}, 0, WHITE);
             rlDrawRenderBatchActive();
@@ -766,6 +820,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
         if (layerFrame_ - it->second.frame > 120) {
             for (RenderTexture2D& rt : it->second.rt)
                 if (rt.id) UnloadRenderTexture(rt);
+            if (it->second.text.id) UnloadRenderTexture(it->second.text);
             it = layers_.erase(it);
         } else {
             ++it;
@@ -773,7 +828,7 @@ void SceneRenderer::prepareShaderLayers(scene::Scene& sc) {
     }
 }
 
-void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
+SceneRenderer::TextLayout SceneRenderer::layoutText(Sprite& s) {
     const scene::TextStyle& t = s.text;
     // A script's numbers with the Three digit delimiter (issue #104), when it is on.
     const bool group = t.fromScript && countFormat().grouped;
@@ -788,11 +843,13 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
         // here, so the play state stores resolved paths in the font field.
         custom = font(t.font);
     }
-    const Font& fnt = custom ? *custom : gfx::fontOf(gfx::FontId::Ui);
-    const float size = std::max(1.0f, t.size * (custom ? 1.0f : 1.15f));
+    TextLayout lay;
+    lay.fnt = custom ? custom : &gfx::fontOf(gfx::FontId::Ui);
+    const Font& fnt = *lay.fnt;
+    lay.size = std::max(1.0f, t.size * (custom ? 1.0f : 1.15f));
     // Measure and wrap to the field width.
-    std::vector<std::string> lines;
-    {
+    std::vector<std::string>& lines = lay.lines;
+    if (!shownText.empty()) {
         std::string cur;
         for (char ch : shownText) {
             if (ch == '\n') { lines.push_back(cur); cur.clear(); }
@@ -810,7 +867,7 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
                 if (sp == std::string::npos) sp = line.size();
                 const std::string word = line.substr(p, sp - p);
                 const std::string trial = acc.empty() ? word : acc + " " + word;
-                if (!acc.empty() && MeasureTextEx(fnt, trial.c_str(), size, 0).x > t.fieldWidth) {
+                if (!acc.empty() && MeasureTextEx(fnt, trial.c_str(), lay.size, 0).x > t.fieldWidth) {
                     wrapped.push_back(acc);
                     acc = word;
                 } else {
@@ -823,41 +880,155 @@ void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
         lines.swap(wrapped);
     }
     float maxW = 0;
-    std::vector<float> widths;
     for (const std::string& l : lines) {
-        widths.push_back(MeasureTextEx(fnt, l.c_str(), size, 0).x);
-        maxW = std::max(maxW, widths.back());
+        lay.widths.push_back(MeasureTextEx(fnt, l.c_str(), lay.size, 0).x);
+        maxW = std::max(maxW, lay.widths.back());
     }
-    const float boxW = t.fieldWidth > 0 ? t.fieldWidth : maxW + 4;
-    const float lineH = size * 1.1f;
-    s.width = boxW * std::fabs(s.scaleX);
-    s.height = (lineH * float(lines.size()) + 4) * std::fabs(s.scaleY);
-    s.frameW = boxW;
-    s.frameH = lineH * float(lines.size()) + 4;
-    const float alpha = s.alpha * cam.alpha;
-    if (alpha <= 0.002f || shownText.empty()) return;
+    lay.boxW = t.fieldWidth > 0 ? t.fieldWidth : maxW + 4;
+    lay.lineH = lay.size * 1.1f;
+    lay.boxH = lay.lineH * float(std::max<size_t>(1, lines.size())) + 4;
+    // A new bitmap size turns the text about its new centre, as Flixel's
+    // regenGraphic does, unless a script moved its origin.
+    if (lay.boxW != s.frameW || lay.boxH != s.frameH) {
+        const bool centred = std::fabs(s.originX - s.frameW * 0.5f) < 0.01f && std::fabs(s.originY - s.frameH * 0.5f) < 0.01f;
+        s.frameW = lay.boxW;
+        s.frameH = lay.boxH;
+        if (centred) s.centerOrigin();
+    }
+    s.width = lay.boxW * std::fabs(s.scaleX);
+    s.height = lay.boxH * std::fabs(s.scaleY);
+    return lay;
+}
 
-    const Vector2 tl = camPoint(cam, s.x - cam.scrollX * s.scrollX - s.offsetX, s.y - cam.scrollY * s.scrollY - s.offsetY);
-    const float z = cam.zoom * std::fabs(s.scaleX);
+void SceneRenderer::drawTextLines(const TextLayout& lay, const scene::TextStyle& t, float alpha) {
     const Color fill = argbColor(t.color, alpha);
     const Color border = argbColor(t.borderColor, alpha);
-    setBlend(blend_, 0);
-    for (size_t i = 0; i < lines.size(); ++i) {
+    for (size_t i = 0; i < lay.lines.size(); ++i) {
+        if (lay.lines[i].empty()) continue;
         float x = 2;
-        if (t.align == 1) x = (boxW - widths[i]) * 0.5f;
-        else if (t.align == 2) x = boxW - widths[i] - 2;
-        const Vector2 p{tl.x + x * z, tl.y + (2 + lineH * float(i)) * z};
-        const float fs = size * z;
+        if (t.align == 1) x = (lay.boxW - lay.widths[i]) * 0.5f;
+        else if (t.align == 2) x = lay.boxW - lay.widths[i] - 2;
+        const Vector2 p{x, 2 + lay.lineH * float(i)};
         if (t.borderSize > 0 && border.a > 0) {
-            const float b = t.borderSize * z;
             for (int k = 0; k < 8; ++k) {
                 const float ang = float(k) * float(kPi) / 4.0f;
-                DrawTextPro(fnt, lines[i].c_str(), {p.x + std::cos(ang) * b, p.y + std::sin(ang) * b}, {0, 0}, s.angle, fs, 0,
-                            border);
+                DrawTextEx(*lay.fnt, lay.lines[i].c_str(), {p.x + std::cos(ang) * t.borderSize, p.y + std::sin(ang) * t.borderSize},
+                           lay.size, 0, border);
             }
         }
-        DrawTextPro(fnt, lines[i].c_str(), p, {0, 0}, s.angle, fs, 0, fill);
+        DrawTextEx(*lay.fnt, lay.lines[i].c_str(), p, lay.size, 0, fill);
     }
+}
+
+// A text with shaders (issue #137: NRSM's credits skew theirs): its bitmap
+// first, then each shader on the picture before it, as Flixel runs a
+// shader over a FlxText's own bitmap.
+void SceneRenderer::prepareTextLayers(scene::Scene& sc, Sprite& s, bool& flushed) {
+    std::vector<std::pair<CompiledShader*, const scene::ShaderInstance*>> chain;
+    auto addLayer = [&](const scene::ShaderPtr& p) {
+        if (!p) return;
+        CompiledShader* cs = shaderFor(sc, p->name);
+        if (cs && cs->ok) chain.push_back({cs, p.get()});
+    };
+    addLayer(s.shader);
+    for (const scene::ShaderPtr& p : s.moreShaders) addLayer(p);
+    if (chain.empty()) return;
+    const TextLayout lay = layoutText(s);
+    if (lay.lines.empty()) return;
+    // A bitmap as big as Flixel's, within what a graphics card holds.
+    const int w = clampv(int(std::ceil(lay.boxW)), 1, 8192), h = clampv(int(std::ceil(lay.boxH)), 1, 8192);
+    if (!flushed) {
+        rlDrawRenderBatchActive();
+        flushed = true;
+    }
+    LayerTarget& lt = layers_[&s];
+    for (RenderTexture2D* rt : {&lt.text, &lt.rt[0], &lt.rt[1]})
+        if (!rt->id || rt->texture.width != w || rt->texture.height != h) {
+            if (rt->id) UnloadRenderTexture(*rt);
+            *rt = LoadRenderTexture(w, h);
+        }
+    const int filter = s.antialiasing && smoothScaling ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT;
+    for (RenderTexture2D* rt : {&lt.text, &lt.rt[0], &lt.rt[1]}) SetTextureFilter(rt->texture, filter);
+    // The bitmap, premultiplied as OpenFL keeps it.
+    gfx::beginTexture(lt.text);
+    ClearBackground(BLANK);
+    rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+    rlSetBlendMode(BLEND_CUSTOM_SEPARATE);
+    drawTextLines(lay, s.text, 1.0f);
+    rlDrawRenderBatchActive();
+    rlSetBlendMode(BLEND_ALPHA);
+    gfx::endTexture();
+    // The shaders, the first with the text's alpha.
+    const Texture2D* in = &lt.text.texture;
+    int cur = 0;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const int nxt = i == 0 ? 0 : cur ^ 1;
+        gfx::beginTexture(lt.rt[nxt]);
+        ClearBackground(BLANK);
+        BeginShaderMode(chain[i].first->sh);
+        // The first carries the text's alpha (its colours are in its bitmap).
+        applyUniforms(*chain[i].first, *chain[i].second, float(w), float(h), true, sc, i == 0 ? Xform::Alpha : Xform::None);
+        rlSetBlendMode(BLEND_ALPHA_PREMULTIPLY);
+        const unsigned char a = i == 0 ? (unsigned char)clampv(s.alpha * 255.0f, 0.0f, 255.0f) : 255;
+        DrawTexturePro(*in, {0, 0, float(w), -float(h)}, {0, 0, float(w), float(h)}, {0, 0}, 0, Color{255, 255, 255, a});
+        rlDrawRenderBatchActive();
+        EndShaderMode();
+        rlSetBlendMode(BLEND_ALPHA);
+        gfx::endTexture();
+        cur = nxt;
+        in = &lt.rt[cur].texture;
+    }
+    lt.result = cur;
+    lt.frame = layerFrame_;
+}
+
+void SceneRenderer::drawText(Sprite& s, const Camera& cam) {
+    // Drawn as Flixel draws a text's bitmap: from (x - offset), scaled (a
+    // negative scale mirrors it) and turned about its origin, then through
+    // the camera. Issue #137: wide credit texts scaled from their left edge
+    // ran off the screen.
+    const float px = s.x - cam.scrollX * s.scrollX - s.offsetX + s.originX;
+    const float py = s.y - cam.scrollY * s.scrollY - s.offsetY + s.originY;
+    auto it = layers_.find(&s);
+    if (it != layers_.end() && it->second.frame == layerFrame_ && it->second.result >= 0) {
+        // Its shaders' picture, made this frame by prepareTextLayers.
+        if (cam.alpha <= 0.002f || s.scaleX == 0 || s.scaleY == 0) return;
+        const Texture2D& lt = it->second.rt[it->second.result].texture;
+        const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
+        const float lx[4] = {0, float(lt.width), float(lt.width), 0}, ly[4] = {0, 0, float(lt.height), float(lt.height)};
+        Vector2 pts[4];
+        for (int i = 0; i < 4; ++i) {
+            const float ux = (lx[i] - s.originX) * s.scaleX, uy = (ly[i] - s.originY) * s.scaleY;
+            pts[i] = camPoint(cam, px + ux * cs - uy * sn, py + ux * sn + uy * cs);
+        }
+        const unsigned char ca = (unsigned char)clampv(cam.alpha * 255.0f, 0.0f, 255.0f);
+        const float lu[4] = {0, 1, 1, 0}, lv[4] = {1, 1, 0, 0};  // a render texture is upside down
+        setBlend(blend_, 5);
+        rlSetTexture(lt.id);
+        rlBegin(RL_QUADS);
+        rlColor4ub(ca, ca, ca, ca);
+        rlNormal3f(0, 0, 1);
+        const int order[4] = {0, 3, 2, 1};
+        for (int k : order) {
+            rlTexCoord2f(lu[k], lv[k]);
+            rlVertex2f(pts[k].x, pts[k].y);
+        }
+        rlEnd();
+        rlSetTexture(0);
+        return;
+    }
+    const TextLayout lay = layoutText(s);
+    const float alpha = s.alpha * cam.alpha;
+    if (alpha <= 0.002f || lay.lines.empty() || s.scaleX == 0 || s.scaleY == 0) return;
+    const Vector2 pivot = camPoint(cam, px, py);
+    setBlend(blend_, 0);
+    rlPushMatrix();
+    rlTranslatef(pivot.x, pivot.y, 0);
+    rlRotatef(s.angle + cam.angle, 0, 0, 1);
+    rlScalef(cam.zoom * s.scaleX, cam.zoom * s.scaleY, 1);
+    rlTranslatef(-s.originX, -s.originY, 0);
+    drawTextLines(lay, s.text, alpha);
+    rlPopMatrix();
 }
 
 void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
@@ -893,6 +1064,7 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             drawText(s, cam);
             continue;
         }
+        scene::checkEmptyFrame(s);  // a shader's sprite with no picture (issue #121)
         if (s.kind == scene::Kind::Character) {
             const auto& c = static_cast<const scene::Character&>(s);
             if (c.builtin) {
@@ -905,10 +1077,9 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
                     if (cts) {
                         rlDrawRenderBatchActive();
                         BeginShaderMode(cts->sh);
-                        const int one = 1;
                         const float premul = 1.0f;
                         if (int l = loc(*cts, "gh_premul"); l >= 0) SetShaderValue(cts->sh, l, &premul, SHADER_UNIFORM_FLOAT);
-                        if (int l = loc(*cts, "hasColorTransform"); l >= 0) SetShaderValue(cts->sh, l, &one, SHADER_UNIFORM_INT);
+                        setXform(*cts, Xform::Color);
                         float mulM1[4], off[4];
                         for (int k = 0; k < 3; ++k) mulM1[k] = c.ctMultiplier(k) - 1.0f;  // the tint too: the shapes keep their own colours
                         mulM1[3] = c.ctMul[3] * a - 1.0f;

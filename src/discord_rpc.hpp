@@ -22,14 +22,16 @@ extern const char* const kAppId;
 // The picture beside the status: the game's icon in its GitHub repository.
 // Discord takes a picture's address as well as an uploaded asset's name.
 extern const char* const kIconUrl;
+extern const char* const kGameName;
 
 struct Activity {
+    std::string name = kGameName;            // the game's name, over the application's own
     std::string details, state;              // the two lines under the game's name
     int64_t startEpoch = 0, endEpoch = 0;    // seconds since 1970; 0: none ("elapsed" / "left")
     std::string largeImage = kIconUrl, largeText;
     bool operator==(const Activity& o) const {
-        return details == o.details && state == o.state && startEpoch == o.startEpoch && endEpoch == o.endEpoch &&
-               largeImage == o.largeImage && largeText == o.largeText;
+        return name == o.name && details == o.details && state == o.state && startEpoch == o.startEpoch &&
+               endEpoch == o.endEpoch && largeImage == o.largeImage && largeText == o.largeText;
     }
 };
 

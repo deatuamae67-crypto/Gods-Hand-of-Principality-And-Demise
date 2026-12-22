@@ -11,6 +11,7 @@
 
 #include "common.hpp"
 #include "mod_sync.hpp"
+#include "sevenzip.hpp"
 
 namespace gh {
 
@@ -28,10 +29,32 @@ int installModZips(const std::string& modsDirS, std::string& report, const Insta
     const fs::path modsDir = toPath(modsDirS);
     std::error_code ec;
     if (!fs::is_directory(modsDir, ec)) return 0;
-    std::vector<fs::path> zips;
+    std::vector<fs::path> zips, sevens;
     for (fs::directory_iterator it(modsDir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
-        if (it->is_regular_file(e2) && endsWithI(pathStr(it->path().filename()), ".zip")) zips.push_back(it->path());
+        if (!it->is_regular_file(e2)) continue;
+        const std::string n = pathStr(it->path().filename());
+        if (endsWithI(n, ".zip")) zips.push_back(it->path());
+        else if (endsWithI(n, ".7z")) sevens.push_back(it->path());
+    }
+    const fs::path done = modsDir / ".installed";
+    // A .7z becomes a .zip of the same files first (sevenzip.hpp), then
+    // installs as one; the .7z itself goes to .installed/ with it.
+    for (const fs::path& s : sevens) {
+        const std::string name = pathStr(s.filename());
+        fs::path zip = s;
+        zip.replace_extension(".zip");
+        if (std::find(zips.begin(), zips.end(), zip) != zips.end()) zip = modsDir / toPath(pathStr(s.stem()) + " (7z).zip");
+        if (progress) progress(name, 0.0);
+        std::string err;
+        if (!sevenZipToZip(pathStr(s), pathStr(zip), err, [&](double f) { if (progress) progress(name, f); })) {
+            report += name + ": failed, " + err + "\n";
+            continue;
+        }
+        fs::create_directories(done, ec);
+        fs::rename(s, done / s.filename(), ec);
+        if (ec) fs::remove(s, ec);
+        zips.push_back(zip);
     }
     int installed = 0;
     for (const fs::path& z : zips) {
@@ -45,7 +68,6 @@ int installModZips(const std::string& modsDirS, std::string& report, const Insta
         report += name + ": " + (ok ? "installed, " : "failed, ") + res.message + "\n";
         if (!ok) continue;
         ++installed;
-        const fs::path done = modsDir / ".installed";
         fs::create_directories(done, ec);
         fs::rename(z, done / z.filename(), ec);
         if (ec) fs::remove(z, ec);

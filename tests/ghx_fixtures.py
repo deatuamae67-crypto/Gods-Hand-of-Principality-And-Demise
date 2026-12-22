@@ -8,6 +8,15 @@ import zlib
 import wave
 import shutil
 
+# GHXD v1's preset dictionary, byte for byte the one in third_party/ghx/include/ghx/codec.hpp.
+MANIFEST_DICTIONARY = (
+    b'{"chart":{"song":{"song":"","bpm":120,"speed":1,'
+    b'"player1":"","player2":"","gfVersion":"","stage":"","needsVoices":true,'
+    b'"notes":[{"sectionNotes":[],"mustHitSection":false,"gfSection":false,"altAnim":false,'
+    b'"changeBPM":false,"bpm":120,"sectionBeats":4,"lengthInSteps":16,"typeOfSection":0}],'
+    b'"events":[]}},"blocks":[8],"notes":0,"temporal":[["0","0","0"]]}'
+)
+
 def var(n):
     out=bytearray()
     while n>=128:out.append((n&127)|128);n>>=7
@@ -41,7 +50,7 @@ def cross_payload(group):
         header+=bytes([codec])+var(len(col))+var(len(packed));body+=packed
     return bytes(header+body)
 
-def archive(path, notes, indexed=False, compact=False, corrupt=False, chunk=0, wrong_index=False, song_extra=None):
+def archive(path, notes, indexed=False, compact=False, corrupt=False, chunk=0, wrong_index=False, song_extra=None, preset=False):
     sections=[{"sectionNotes":[],"mustHitSection":True},
               {"sectionNotes":[],"mustHitSection":False},
               {"sectionNotes":[],"mustHitSection":True}]
@@ -70,9 +79,13 @@ def archive(path, notes, indexed=False, compact=False, corrupt=False, chunk=0, w
         manifest["temporal"]=temporal
     data=json.dumps(manifest,separators=(",",":")).encode()
     if compact:data=struct.pack("<I",len(data))+zlib.compress(data)
+    if preset:
+        stream=zlib.compressobj(9,zdict=MANIFEST_DICTIONARY)
+        data=struct.pack("<I",len(data))+stream.compress(data)+stream.flush()
     if corrupt:out[28]^=1
     offset=len(out);out+=data
-    out+=struct.pack("<4sQQ32s",b"GHXZ" if compact else b"GHXE",offset,len(data),hashlib.sha256(data).digest())
+    tag=b"GHXD" if preset else b"GHXZ" if compact else b"GHXE"
+    out+=struct.pack("<4sQQ32s",tag,offset,len(data),hashlib.sha256(data).digest())
     path.write_bytes(out)
 
 def trained_zero_stream(size):
@@ -204,6 +217,7 @@ def main():
            (2,[350,2,0]),(2,[500,4,0])]
     archive(root/"plain.ghx",notes)
     archive(root/"indexed.ghx",notes,True,True)
+    archive(root/"preset.ghx",notes,True,preset=True)  # GHXD: the manifest deflated with the preset dictionary
     archive(root/"spanning.ghx",notes,True,True,chunk=5)
     archive(root/"rev3-source.ghx",notes,True,True,chunk=1)
     paged_archive(root/"rev3-source.ghx",root/"rev3.ghx")

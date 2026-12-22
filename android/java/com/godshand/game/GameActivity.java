@@ -10,6 +10,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -73,6 +74,59 @@ public class GameActivity extends NativeActivity {
     /** A line of text asked with askText: 0 idle, 1 asking, 2 typed (textResult), 3 cancelled. */
     public static volatile int textState = 0;
     public static volatile String textResult = "";
+    /**
+     * The game's folder (set by the game at start): the app's own, or
+     * .PulseforgeRewrite in the phone's storage with Options > Storage type
+     * External. What the importers copy goes there.
+     */
+    public static volatile String gameBase = "";
+
+    File baseDir() {
+        String g = gameBase;
+        if (g != null && !g.isEmpty()) {
+            File f = new File(g);
+            f.mkdirs();
+            if (f.isDirectory()) return f;
+        }
+        File base = getExternalFilesDir(null);
+        return base != null ? base : getFilesDir();
+    }
+
+    /** Called from the game thread: may the game use the phone's own storage (All files access)? */
+    public boolean hasAllFilesAccess() {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+            return checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Called from the game thread: the system's page that gives it (Android 11 and later), or the question. */
+    public boolean askAllFilesAccess() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        Intent i = new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
+                                Uri.parse("package:" + getPackageName()));
+                        try {
+                            startActivity(i);
+                        } catch (Exception e) {
+                            startActivity(new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"));
+                        }
+                    } else {
+                        requestPermissions(new String[] {"android.permission.READ_EXTERNAL_STORAGE",
+                                "android.permission.WRITE_EXTERNAL_STORAGE"}, 7);
+                    }
+                } catch (Exception e) {
+                    // nothing to open: the choice waits for the access
+                }
+            }
+        });
+        return true;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -254,8 +308,7 @@ public class GameActivity extends NativeActivity {
 
         @Override
         public void run() {
-            File base = activity.getExternalFilesDir(null);
-            if (base == null) base = activity.getFilesDir();
+            File base = activity.baseDir();
             File dir = new File(base, "merge");
             dir.mkdirs();
             StringBuilder names = new StringBuilder();
@@ -313,8 +366,7 @@ public class GameActivity extends NativeActivity {
 
         @Override
         public void run() {
-            File base = activity.getExternalFilesDir(null);
-            if (base == null) base = activity.getFilesDir();
+            File base = activity.baseDir();
             File out = new File(base, "psych-ui");
             deleteTree(out);
             out.mkdirs();
@@ -392,8 +444,7 @@ public class GameActivity extends NativeActivity {
 
         @Override
         public void run() {
-            File base = activity.getExternalFilesDir(null);
-            if (base == null) base = activity.getFilesDir();
+            File base = activity.baseDir();
             File dir = new File(base, "mods");
             dir.mkdirs();
             int n = 0;
@@ -455,7 +506,9 @@ public class GameActivity extends NativeActivity {
         String name = displayName(uri);
         if (name == null || name.isEmpty()) return false;
         name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".zip")) return false;  // mods come as zips
+        String lower = name.toLowerCase(Locale.ROOT);
+        // Mods come as zips, or as .7z that the game turns into one (sevenzip.hpp).
+        if (!lower.endsWith(".zip") && !lower.endsWith(".7z")) return false;
         File part = new File(dir, name + ".part");
         File out = new File(dir, name);
         try (InputStream in = getContentResolver().openInputStream(uri);

@@ -91,6 +91,12 @@ public:
     void hitAtBatch(const HitRequest* requests,size_t size);
     void clearHits();
     void setHitSound(std::vector<float> mono);  // instead of the game's (or the mod's) hitsound
+    // One-shot sounds on a time of the song (rendering mode: the countdown,
+    // Options > Include countdown audio, issue #104): each starts on its very
+    // sample and plays to its end at its own speed, whatever the rate. Cleared
+    // with the hits (a seek, a stop).
+    void cueAt(double songSec, std::shared_ptr<const std::vector<float>> mono, float volume);
+    void clearCues();
 
     // Rendering mode: the device plays nothing and the game mixes the song
     // itself, one video frame at a time; the song clock is then exactly the
@@ -98,6 +104,10 @@ public:
     void setOffline(bool on);
     bool offline() const { return offline_.load(); }
     void mixOffline(float* out, unsigned frames);  // the next `frames` stereo frames
+    // Render Mode's limiter (issue #157): the song's tracks summed as they
+    // are, not softened past 0.9 (that bent loud songs before the limiter
+    // could bring them down whole).
+    void setRawTracks(bool on) { rawTracks_.store(on); }
 
     // The song as it was last mixed (the tracks in mono, before the music
     // volume), for the audio visualizer: copies the `n` samples that end
@@ -123,6 +133,7 @@ private:
     std::atomic<bool> loop_{false};
     std::atomic<bool> stalled_{false};
     std::atomic<bool> offline_{false};
+    std::atomic<bool> rawTracks_{false};
     void hintStreams(double sec);  // tells streamed tracks where playing goes on
     // The hitsounds of this buffer, from song frame pos0 on (audio thread).
     void mixHits(float* out, unsigned frames, double pos0, double rate);
@@ -151,6 +162,18 @@ private:
         float vol = 0;
     };
     std::vector<PolyVoice> poly_;  // the hits sounding now (audio thread)
+    struct Cue {
+        double at = 0;  // song frame
+        std::shared_ptr<const std::vector<float>> pcm;
+        float vol = 1;
+        size_t pos = 0;  // in the sound
+        bool on = false;
+    };
+    std::mutex cueMtx_;
+    std::vector<Cue> cues_;    // waiting (cueMtx_)
+    std::vector<Cue> cuesOn_;  // sounding (audio thread)
+    std::atomic<bool> clearCues_{false};
+    void mixCues(float* out, unsigned frames, double pos0, double rate);
     std::vector<float> hitBus_;    // this buffer's hits, before the limiter
     float limEnv_ = 0;             // the limiter's level
     // Mixes `frames` frames from `pos` into out (pos moves on); true when a
@@ -183,6 +206,7 @@ void sfxSetVolume(float v);
 // The samples of a sound effect (the mod's when it overrides it), mono,
 // 44.1 kHz; sfxVersion() changes whenever the overrides do.
 std::vector<float> sfxSamples(Sfx id);
+float sfxVolume();  // Options > Sound effects
 unsigned sfxVersion();
 // Plays the sound in `path` (any audio file the game reads) for `id` from
 // now on; an empty path goes back to the game's own sound.

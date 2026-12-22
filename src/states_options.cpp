@@ -3,13 +3,18 @@
 
 // Options menu and audio offset calibration.
 #include <array>
+#include <climits>
 #include <cmath>
+#include <filesystem>
 #include <functional>
+#include <set>
 
 #include "app.hpp"
 #include "autochart.hpp"
+#include "editor_ui.hpp"
 #include "characters.hpp"
 #include "common.hpp"
+#include "display_version.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "note_raster.hpp"
@@ -78,6 +83,7 @@ std::vector<std::string> wrapWidth(FontId f, const std::string& s0, float size, 
 
 class OptionsState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void enter() override {
         Settings& s = app().settings;
         auto pct = [](float v) { return std::string(TextFormat("%d%%", int(std::lround(v * 100)))); };
@@ -85,6 +91,7 @@ public:
         for (size_t k = 0; k < i18n::languages().size(); ++k)
             if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
         findSplashSkins();
+        findShowcaseFonts();
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -92,8 +99,16 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
+            {Row::Choice, "Over health", "As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past "
+             "them, then comes back to the end. BF Only: what your hits give past the top. Opponent Only: what the opponent's "
+             "drain takes past an empty bar (the drain never ends the run; a miss there does). Both: the two.", nullptr,
+             nullptr, 0, 0, 0, &s.overHealth, {0, 1, 2, 3}, {"Off", "BF Only", "Opponent Only", "Both"}},
+            {Row::Bool, "Act as one hit for holds", "As Psych 1.0's Sustains as One Note: a held note gives health only when "
+             "hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).",
+             &s.holdsOneHit},
             {Row::Bool, "More spammable inputs", "As JS Engine's: a key pressed with more than two of its lane's notes in reach "
-             "hits all of them, not only the first. Off in WR mode.", &s.ezSpam},
+             "hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so "
+             "mashing never takes health with early WACKs. Off in WR mode.", &s.ezSpam},
             {Row::Number, "Rating offset", "How late or early you hit for a Sick!. Higher: you have to hit later (Psych's Rating Offset).",
              nullptr, &s.ratingOffset, -30, 30, 1},
             {Row::Number, "Sick! hit window", "The time you have for the best rating (SICK!), either side of the note.", nullptr,
@@ -110,6 +125,10 @@ public:
              "if the sound crackles. Applied the next time the game starts.", nullptr, nullptr, 0, 0, 0, &s.audioLatency,
              {0, 1, 2, 3}, {"Lowest (6 ms)", "Low (15 ms)", "Normal (30 ms)", "Safe (60 ms)"}},
             {Row::Bool, "Show timing (ms)", "Shows how early or late each hit was.", &s.showTimings},
+            {Row::Bool, "Perfect judgement", "JS Engine's: a Sick hit within the Perfect window says \"Perfect!!!\" (in the simple "
+             "popups too; a mod's or the Psych copy's perfect.png when there is one). It scores as a Sick.", &s.perfectJudge},
+            {Row::Number, "  Perfect window", "How close to the note a Sick is a Perfect (JS Engine: 15 ms).", nullptr, &s.perfectWindow,
+             1, 45, 1},
             {Row::Bool, "Opponent notes", "OFF hides the opponent's receptors and notes, as Psych's Opponent Notes.", &s.opponentNotes},
             {Row::Bool, "Opponent strums", "Light up the opponent's receptors when they sing.", &s.opponentStrums},
             {Row::Bool, "Player strums", "Light up your receptors when you hit a note, as JS Engine's Light Player Strums.",
@@ -124,12 +143,33 @@ public:
              "and the receptor's hit start over at each step of the hold, as Psych (JS Engine's Old Sustain Note Style). Once: "
              "they play once and stay until the note ends, as JS Engine.", nullptr, nullptr, 0, 0, 0, &s.sustainAnim, {0, 1},
              {"Every step", "Once"}},
+            {Row::Choice, "Sing pose length (yours)", "How long your character keeps its pose after a note, as Threadripper's "
+             "Sing Pose Length. BPM-Based: Psych's, a few steps of the song (a fast song's poses are short). Full Animation: "
+             "that long and to the end of the pose's animation too. Slow, Medium and Fast: as long as at 100, 150 and 250 BPM, "
+             "whatever the song's tempo (Slow is Threadripper's Fixed).", nullptr, nullptr, 0, 0, 0, &s.poseLengthBf,
+             {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Choice, "Sing pose length (opponent)", "The same for the opponent's characters (and the others singing).",
+             nullptr, nullptr, 0, 0, 0, &s.poseLengthOpp, {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Bool, "Pixel notes", "Pixel stages (Thorns, Senpai...) use Psych's pixel notes and receptors, as Psych.",
+             &s.pixelNotes},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
              "the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
              "versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the "
              "splashes scripts give note types (Hurt Note's electric one) too.", nullptr, nullptr, 0, 0, 0, &s.splashStyle,
              {0, 1, 2, 3}, {"Auto", "Pulseforge Rewrite", "Psych 0.6.3", "Psych 0.7.3+"}},
+            {Row::Bool, "  Splashes over notes", "The splashes in front of the notes, as JS Engine draws them. OFF: under the "
+             "notes, as Psych.", &s.splashesOverNotes},
+            {Row::Bool, "  Opponent note splashes", "The opponent's hits splash on its receptors too, as H-Slice+JS's Opponent "
+             "Note Splash.", &s.opponentSplashes},
+            {Row::Bool, "  Hold note splashes", "A splash on the receptor while you hold a note, and a burst when the hold ends, "
+             "as H-Slice+JS's Hold Splashes: Psych's hold splash picture (noteSplashes/holdSplashes) or H-Slice's holdCover when "
+             "your Psych copy or the mod has one.", &s.holdSplashes},
+            {Row::Bool, "  Opponent hold splashes", "The same on the opponent's receptors while it holds its notes.",
+             &s.opponentHoldSplashes},
+            {Row::Choice, "  Splash count", "How many splashes a receptor shows at once (No limit: every one). A skin's splash "
+             "takes the oldest one's place; the game's own bursts wait for room (spam stays light).", nullptr, nullptr, 0, 0, 0, &s.splashCount, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
+             {"No limit", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}},
             {Row::Bool, "Extra keys", "Charts made for 1 to 18 keys keep them, as in Psych Extra Keys. OFF: every chart has 4 keys, like Psych and JS Engine.",
              &s.extraKeys},
             {Row::Header, "CONTROLS  (4 KEYS)", ""},
@@ -140,15 +180,26 @@ public:
             {Row::Action, "Reset controls", "Restore D F J K and the arrow keys."},
             {Row::Action, "Key bindings (1 to 18 keys)...", "The key of every lane for charts of 1 to 18 keys, as their arrows show "
              "in a song. Works with a Bluetooth keyboard on Android too."},
+            {Row::Header, "ADJUST DELAY AND COMBO", ""},
+            {Row::Action, "Adjust Delay and Combo...", "Psych's: drag the rating and the combo's digits where songs pop them up (or move "
+             "them with the arrows and W A S D), and set the audio offset against a metronome (TAB)."},
             {Row::Header, "GRAPHICS", ""},
             {Row::Bool, "Fullscreen", "Borderless fullscreen (F11 works anywhere).", &s.fullscreen},
             {Row::Bool, "VSync", "Waits for the screen's refresh. OFF: the frame limit below decides (most precise input).", &s.vsync},
             {Row::Bool, "Low latency", "With VSync: no frames waiting in the driver, and each one drawn just before the screen "
              "shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.",
              &s.lowLatency},
-            {Row::Choice, "Frame limit", "Higher limits make notes smoother. Input is polled at ~1000 Hz regardless.",
-             nullptr, nullptr, 0, 0, 0, &s.fpsCap, {60, 120, 144, 165, 240, 360, 500, 0}},
+            {Row::Choice, "Frame limit", "Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. 1 to 1000 "
+             "FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.",
+             nullptr, nullptr, 0, 0, 0, &s.fpsCap, fpsChoices(true)},
             {Row::Bool, "Show FPS", "The frame rate at the top left.", &s.showFps},
+            {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
+             "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
+             "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
+            {Row::Choice, "FPS size", "The FPS counter's size: its letters, lines, box and graph, from 50% to 300% of their own.",
+             nullptr, nullptr, 0, 0, 0, &s.fpsSize, stepChoices(50, 300, 10), percentNames(50, 300, 10)},
+            {Row::Bool, "FPS box", "A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it "
+             "has one anyway).", &s.fpsBox},
             {Row::Bool, "FPS: memory", "Under the frame rate: the memory the game uses, and the most it has used.", &s.fpsMemory},
             {Row::Bool, "FPS: frame times", "How long updating and drawing take, the slowest frame of the last second, and a graph.",
              &s.fpsFrameTimes},
@@ -157,6 +208,8 @@ public:
             {Row::Bool, "Low detail", "Fewer particles and effects for slower machines.", &s.lowDetail},
             {Row::Bool, "Characters and BG", "OFF: songs draw no stage, no characters and no background video - the notes and "
              "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
+            {Row::Bool, "Taunt on 'Go'", "The characters cheer on the countdown's \"Go!\" (their hey or cheer animation, else "
+             "their up pose), as JS Engine's Taunt on 'GO'.", &s.tauntOnGo},
             {Row::Action, "Characters...", "Who stands on the stage in songs without characters of their own (the game's songs): "
              "yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every "
              "character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change."},
@@ -182,6 +235,12 @@ public:
             {Row::Choice, "  Opponent CrossFade limit", "How many CrossFade copies of the opponent, and of GF, can show at once.",
              nullptr, nullptr, 0, 0, 0, &s.crossFadeLimitOpp, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
             {Row::Bool, "Shaders", "Mod shaders and screen effects. OFF is faster on weak devices.", &s.shaders},
+            {Row::Choice, "  Shader resolution", "How many pixels the screen's shaders (a camera's) work on. Screen: every pixel "
+             "of the screen. 720p: the game's 1280x720 at most, drawn back over the whole screen - a big phone screen's "
+             "shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest. Auto: 720p, "
+             "and fewer pixels while the shaders make the game lag (the cameras with shaders on their sprites too), "
+             "back up once it keeps its frame rate.", nullptr, nullptr,
+             0, 0, 0, &s.shaderRes, {3, 0, 1, 2}, {"Auto", "Screen", "720p", "Half"}},
             {Row::Bool, "Anti-aliasing", "Smooth scaling of mod pictures. OFF: sharp pixels and a little faster (Psych's Anti-Aliasing).",
              &s.antialiasing},
             {Row::Choice, "Motion blur", "Songs: each frame keeps a little of the ones before, so fast notes leave a trail and "
@@ -191,6 +250,15 @@ public:
             {Row::Choice, "Note detail", "Spam charts: Adaptive draws notes stacked a few pixels apart once while the frame rate is "
              "under 60 (every note is still played). Full: every pixel.", nullptr, nullptr, 0, 0, 0, &s.noteDetail, {0, 1},
              {"Adaptive", "Full"}},
+            {Row::Choice, "Sort notes", "The order each lane's notes are drawn in (H-Slice+JS's Sort Notes). Normal: the farthest "
+             "first, the nearer ones over them. Reversed: the nearest first. Chaotic: the two in turn, a frame each. Shuffle: "
+             "every frame an order of its own. Random: Normal or Reversed, at random each frame.", nullptr, nullptr, 0, 0, 0,
+             &s.sortNotes, {0, 1, 2, 3, 4}, {"Normal", "Reversed", "Chaotic", "Shuffle", "Random"}},
+            {Row::Choice, "Max notes shown", "At most this many notes on screen, the nearest ones still to play over every lane "
+             "(H-Slice+JS's and JS Engine's Max Notes Shown); the next ones come on as these go. Every note is still played and "
+             "counted. No limit, or 1 to 20,000: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0,
+             0, &s.maxNotesShown, rangeChoices(0, 20000), {},
+             [](float v) { return v <= 0 ? std::string("No limit") : fmtCountLL((long long)v); }},
             {Row::Choice, "Note renderer", "What draws the notes. Auto: the graphics card, or the processor's assembly when "
              "OpenGL itself runs on the processor (llvmpipe, SwiftShader...), where that is faster. GPU: the graphics card. "
              "CPU (ASM): the processor, with assembly (SSE2 on x86-64, NEON on ARM64 phones and Macs; other processors use "
@@ -206,7 +274,7 @@ public:
             {Row::Choice, "  Rendered notes", "The notes coming on screen, every note of a stack times the note multiplier, as H-Slice "
              "and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over "
              "the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the "
-             "most of each (H-Slice's).",
+             "most of each (H-Slice's). Each ends with the note multipliers (NM) when a song sets them and [WR Mode] in WR mode.",
              nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
@@ -225,34 +293,107 @@ public:
             {Row::Bool, "  Psych menus", "With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and "
              "Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF: Pulseforge "
              "Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music.", &s.psychMenus},
+            {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
+             "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
+             "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
             {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
              "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
              &s.pulseForgeDownload},
-            {Row::Bool, "Hit popups", "Rating pictures and combo numbers that pop up on each hit.", &s.hitPopups},
-            {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
-             {0, 1, 2, 3}, {"Time left", "Time elapsed", "Song name", "Off"}},
+            {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
+            {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
+            {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
+             "(\"Sick!!\" over \"21\") in place of the pictures, the newest alone.", &s.simplePopups},
+            {Row::Choice, "  Pop-up speed", "How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, "
+             "the digits two); Full Animation, their whole fall off the screen; or Slow, Medium and Fast (1, 0.5 and 0.25 seconds).",
+             nullptr, nullptr, 0, 0, 0, &s.popupSpeed, {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
+            {Row::Bool, "  Combo <-> Notes", "H-Slice+JS's: the popups count the notes both sides have hit instead of the combo, and "
+             "the opponent's hits pop up too.", &s.comboNotes},
+            {Row::Choice, "Time bar", "The bar at the top of the screen, as in Psych, and JS Engine's: Modern Time (\"0:12 / 1:07\"), "
+             "Song Name + Time (\"Song (0:12 / 1:07)\") and the No Bar ones, the time without the bar.", nullptr, nullptr, 0, 0, 0, &s.timeBar,
+             {0, 1, 2, 4, 5, 6, 7, 8, 3},
+             {"Time left", "Time elapsed", "Song name", "Modern Time", "Song Name + Time", "Time left (no bar)", "Time elapsed (no bar)",
+              "Modern Time (no bar)", "Off"}},
+            {Row::Choice, "  Time text precision", "Decimals of the seconds in the time bar's time and in the render time (while "
+             "recording and on the results screen).", nullptr, nullptr, 0, 0, 0, &s.timeDecimals, {0, 1, 2, 3},
+             {"0:12", "0:12.3", "0:12.34", "0:12.345"}},
+            {Row::Bool, "  Time text bounce", "The time bar's time bounces on each beat of the song.", &s.timeBounce},
+            {Row::Choice, "Song percentage", "How far the song is, in percent: left or right of the time bar, in the middle under its "
+             "time (over it in downscroll), or where Percentage X and Y put it. Not with the time bar off.", nullptr, nullptr, 0, 0, 0, &s.songPercent, {0, 1, 2, 3, 4},
+             {"Off", "Left", "Middle", "Right", "Custom"}},
+            {Row::Choice, "  Percentage decimals", "", nullptr, nullptr, 0, 0, 0, &s.songPercentDecimals, {0, 1, 2, 3},
+             {"42%", "42.5%", "42.57%", "42.571%"}},
+            {Row::Number, "  Percentage X", "Custom: the middle of the percentage, from the left of the screen (1280 wide).", nullptr,
+             &s.songPercentX, 0, 1280, 10},
+            {Row::Number, "  Percentage Y", "Custom: from the top of the screen (720 high).", nullptr, &s.songPercentY, 0, 720, 10},
             {Row::Number, "Health bar opacity", "The health bar and the icons.", nullptr, &s.healthBarAlpha, 0, 1, 0.1f},
             {Row::Choice, "Icon bounce", "How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is "
              "Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine "
-             "and Strident Crisis turn them too).", nullptr, nullptr, 0, 0, 0, &s.iconBounce, {0, 1, 2, 3, 4, 5, 6, 7},
-             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None"}},
+             "and Strident Crisis turn them too); H-Slice's grow them (Horizontal and Vertical squash them, Drill and HRK Style "
+             "turn them); Golden Apple's stretch them by your health.", nullptr, nullptr, 0, 0, 0, &s.iconBounce,
+             {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 7},
+             {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "H-Slice",
+              "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple", "None"}},
+            {Row::Bool, "  Icon strength", "The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more "
+             "the more health you have, the opponent's the less. With Over health, by as much as the health goes past the "
+             "bar, so an icon pushed off the screen grows back over it.", &s.iconStrength},
+            {Row::Bool, "    In the game's own look", "Icon strength in the game's own look (without the Psych Engine interface). "
+             "ON: the icons bounce as Icon bounce says, as strong as the health, and grow away from the split, as Psych's, so "
+             "with Over health an icon pushed off the screen grows back over it. OFF: that look's own small pulse, as before.",
+             &s.iconStrengthOwn},
+            {Row::Bool, "Smooth health bar", "The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes "
+             "where the health is at once, each frame.", &s.smoothHealth},
+            {Row::Bool, "Multi-color health bar", "Songs where more characters sing on a side (Girlfriend's notes, characters "
+             "the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.",
+             &s.multiColorBar},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
-             "notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits "
-             "and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; "
-             "JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes "
-             "per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the "
-             "watermark: fades and HUD zooms leave it be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
-             &s.showcase, {0, 1, 2, 3, 5, 4}, {"Off", "AMZ", "JS (V1)", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version"}},
+             "notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: "
+             "each side's in its health bar colour); JS (V2) each side's hits and notes per second under its receptors, in its "
+             "health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's "
+             "Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, "
+             "its notes per second); Notes Only the notes alone, Notes and Time Only the time bar too; MegaOllz's Version all "
+             "notes over the receptors and each side's in its top corner, in italics and its colour (White Text: in white); "
+             "H-Slice+JS Version the time bar, each side's and all notes per second over the health bar and \"Notes: opponent's "
+             "+ yours = all | HP\" under it (Colored: each side's in its colour). HaxePixel's and MegaOllz's go over the whole "
+             "picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 6, 7, 8, 9, 10, 11},
+             {"Off", "AMZ", "JS (V1)", "JS (V1) Colored", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version", "Notes Only",
+              "Notes and Time Only", "MegaOllz's Version", "MegaOllz's Version (White Text)", "H-Slice+JS Version",
+              "H-Slice+JS Version Colored"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
-             "the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS "
-             "Engine's showcase with Characters and BG off - to key the notes over a video.", &s.showcaseGreen},
+             "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
+             "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
+             "video.", &s.showcaseGreen},
             {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
              &s.showcaseBoxes, {0, 1}, {"Smooth", "Instant"}},
+            {Row::Choice, "  HaxePixel's font", "In HaxePixel's Version: the boxes' letters - HaxePixel's pixel ones, Psych's "
+             "VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's "
+             "assets/fonts or a mod's fonts folder (put one there and it is listed).", nullptr, nullptr, 0, 0, 0,
+             &showcaseFontIdx_, indexChoices(showcaseFonts_.size()), showcaseFontNames_},
+            {Row::Bool, "  MegaOllz's rendered line", "In MegaOllz's Version: ON, the rendered notes line (Show rendered notes) "
+             "is the last line of its top block, as in MegaOllz's videos; OFF, it goes back to its usual place over the health "
+             "bar.", &s.showcaseRendered},
+            {Row::Bool, "  JS (V2)'s middle shrinks", "In JS (V2) and JS (V2 White Text): ON, both sides' counts in the middle "
+             "get smaller letters (down to half their size) where they would cover receptors; OFF, they keep their size however "
+             "big the counts and the notes per second get.", &s.showcaseShrink},
+            {Row::Bool, "  JS (V2)'s counts follow notes", "In JS (V2) and JS (V2 White Text): ON, each side's counts move "
+             "with its receptors when a song's scripts move them (a modchart), as in JS Engine; OFF, they stay at their fixed "
+             "place, where the receptors start, whatever the receptors do.", &s.showcaseFollow},
             {Row::Bool, "Watermark", "\"Pulseforge Rewrite Engine v.(version) (system) Edition\" in the bottom-left corner of songs, as JS Engine shows its own.",
              &s.watermark},
+            {Row::Bool, "YT watermark", "A text of your own - your channel's name - over songs and the videos Render Mode records, "
+             "as on YouTube videos. Its text, place, size and opacity are under it.", &s.ytWatermark},
+            {Row::Action, "  YT watermark text...", "ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, "
+             "ESC to leave it as it was."},
+            {Row::Choice, "  YT watermark place", "Where the text goes: a corner, the middle of the screen, or the middle of its top or "
+             "bottom.", nullptr, nullptr, 0, 0, 0, &s.ytWatermarkPlace, {0, 1, 2, 3, 4, 5, 6},
+             {"Bottom right", "Top right", "Top left", "Bottom left", "Middle", "Top middle", "Bottom middle"}},
+            {Row::Number, "  YT watermark size", "How tall its letters are, in the 1280x720 screen.", nullptr, &s.ytWatermarkSize, 12,
+             96, 2},
+            {Row::Number, "  YT watermark opacity", "How much it shows: 10% (faint) to 100%.", nullptr, &s.ytWatermarkAlpha, 0.1f, 1.0f,
+             0.05f},
             {Row::Bool, "Menu background blur", "Blurs the background of the main menu, Freeplay and the other menus.", &s.menuBlur},
             {Row::Bool, "AutoChart", "AUTOCHART on the main menu: songs played with a chart the game makes from their audio. "
              "Its charts carry a shame watermark and play only in Pulseforge Rewrite. OFF: it is not on the menu.", &s.autoChart},
@@ -277,6 +418,14 @@ public:
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
              &s.visualizer},
+            {Row::Choice, "  Visualizer bars", "The audio visualizer's bars: Modern (glassy, glowing, with a reflection), "
+             "HaxePixel's (thin flat bars with sharp edges in a dark box, as in HaxePixel's showcase videos) or VLC's "
+             "Spectrometer (bands of lit blocks, green to yellow to red, their peaks hanging over them).", nullptr, nullptr, 0, 0, 0,
+             &s.visualizerStyle, {0, 1, 2}, {"Modern", "HaxePixel", "VLC Spectrometer"}},
+            {Row::Bool, "  Visualizer scope", "VLC's Scope under the audio visualizer's bars: the wave of what you hear now.",
+             &s.visualizerScope},
+            {Row::Bool, "  Visualizer time", "The song's time and its length (\"1:07 / 3:40\") in the audio visualizer's corner.",
+             &s.visualizerTime},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note hit, as in Psych, BOTPLAY's too.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
@@ -300,8 +449,13 @@ public:
             {Row::Action, "Note skin...", "The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, "
              "Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the "
              "Psych interface."},
-            {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu."},
+            {Row::Action, "Note colors...", "The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant "
+             "colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets. A note skin "
+             "with colours of its own (Psych 0.6.3's) takes 0.6.3's hue, saturation and brightness instead (the 0.6.3 tab, "
+             "opened first while such a skin is in use)."},
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
+            {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
+             "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
              "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
             {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "
@@ -309,15 +463,12 @@ public:
             {Row::Choice, "Note color preset", "How notes are coloured in songs; receptors and splashes light up in the colour of the "
              "note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: "
              "the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue "
-             "turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.", nullptr, nullptr, 0, 0, 0,
+             "turning with the song (Rainbow shift speed). A Psych 0.6.3 note skin (colours of its own) is drawn as JS Engine 0.6.3 "
+             "draws it: every lane from the red arrow, turned, in these colours.", nullptr, nullptr, 0, 0, 0,
              &s.notePreset, {0, 1, 2, 3, 4}, {"Normal", "Char-Based", "Quant-Based", "Grayscale", "Rainbow"}},
             {Row::Number, "  Rainbow shift speed", "With the Rainbow preset: the seconds the colours take to go once round "
              "(JS Engine's Rainbow Note Shift Speed). 0: once a beat. Hold SHIFT for steps of a second.", nullptr,
              &s.rainbowTime, 0, 100, 0.1f},
-            {Row::Number, "Rating position X", "Where the ratings pop up (Psych's Adjust Combo).", nullptr, &s.comboOffset[0], -600, 600, 1},
-            {Row::Number, "Rating position Y", "", nullptr, &s.comboOffset[1], -400, 400, 1},
-            {Row::Number, "Combo position X", "Where the combo digits pop up.", nullptr, &s.comboOffset[2], -600, 600, 1},
-            {Row::Number, "Combo position Y", "", nullptr, &s.comboOffset[3], -400, 400, 1},
             {Row::Choice, "Pause screen song", "The pause menu's music with the Psych Engine interface.", nullptr, nullptr, 0, 0, 0,
              &s.pauseMusic, {0, 1, 2}, {"None", "Breakfast", "Tea Time"}},
             {Row::Header, "RENDER MODE VIDEOS", ""},
@@ -326,7 +477,8 @@ public:
              "or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand.", nullptr, nullptr, 0, 0, 0,
              &s.renderSize, {0, 1, 2, 3},
              {"1280x720", "1920x1080", "2560x1440", "3840x2160"}},
-            {Row::Choice, "Video frame rate", "", nullptr, nullptr, 0, 0, 0, &s.renderFps, {30, 60, 120, 240}},
+            {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
+             "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
              "else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.", nullptr, nullptr, 0, 0, 0,
              &s.renderEncoder, {7, 0, 1, 2, 3, 4, 5, 6},
@@ -334,10 +486,49 @@ public:
             {Row::Choice, "Video bitrate", "Higher is sharper and bigger. Spam charts move a lot: 20 Mbps or more. Lossless: every "
              "frame exactly as drawn and the sound in Apple Lossless, by the processor (files many times bigger; VLC, mpv and "
              "YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.",
-             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 0},
-             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "Lossless"}},
+             nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 100, 0},
+             {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "100 Mbps", "Lossless"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
+            {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
+             "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
+             "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
+             "OFF: as it is mixed.", &s.renderLimiter},
+            {Row::Choice, "    Limiter style", "Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, "
+             "Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held, and the sound "
+             "back to its level over the whole release, so the echo after a loud part is held down with it. Pulseforge: the "
+             "game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.", nullptr, nullptr, 0, 0,
+             0, &s.renderLimitStyle, {1, 0}, {"Shotcut", "Pulseforge"}},
+            {Row::Number, "    Shotcut input gain", "Shotcut's Input gain: the sound made louder or quieter on its way into the "
+             "limiter, from -20 to +20 dB (Shotcut's default: 0 dB).", nullptr, &s.renderShotcutGain, -20, 20, 0.1f},
+            {Row::Number, "    Shotcut limit", "Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's "
+             "default: 0 dB, up to full scale; -1 dB leaves room for the encoder).", nullptr, &s.renderShotcutLimit, -20, 0, 0.1f},
+            {Row::Number, "    Shotcut release", "Shotcut's Release: how long the sound takes to come back to its level after the "
+             "limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s). Short is louder but can pump; long holds a loud "
+             "part's echo down with it.", nullptr, &s.renderShotcutRelease, 0.01f, 2.0f, 0.01f},
+            {Row::Number, "    Ceiling", "The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the "
+             "default, leaves room for the encoder; nearer 0 is louder, lower is quieter.", nullptr, &s.renderLimitCeiling, -12, 0, 0.1f},
+            {Row::Number, "    Input gain", "The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down "
+             "to it, so the video sounds louder without crackling. 0 dB: as it is mixed.", nullptr, &s.renderLimitGain, -12, 24, 0.5f},
+            {Row::Number, "    Release", "How fast the sound comes back to its level after the limiter lowered it: shorter is louder but can pump, "
+             "longer is smoother.", nullptr, &s.renderLimitRelease, 5, 2000, 5},
+            {Row::Number, "    Look-ahead", "How early the limiter sees a peak coming and starts lowering the sound: longer is gentler, shorter keeps "
+             "the hits' punch. The sound stays in its place in the video either way.", nullptr, &s.renderLimitLook, 0.5f, 20, 0.5f},
+            {Row::Bool, "    True peak", "ON: the wave between the samples is held under the ceiling too, as a decoder rebuilds it, so the encoded "
+             "video does not crackle either. OFF: only the samples.", &s.renderLimitTruePeak},
+            {Row::Bool, "    Disable loudness", "ON: the video is never loud: no 400 ms of its sound goes past the Loudness limit "
+             "(-14 LUFS, the level YouTube plays videos at), its loud parts brought down as a whole - smoothly, from a moment "
+             "before they start - not only their peaks, and nothing is made louder (an input gain over 0 dB is not applied). "
+             "OFF: only the peaks are held.", &s.renderLimitNoLoudness},
+            {Row::Number, "    Loudness limit", "The loudest the video's sound can be with Disable loudness on, in LUFS over 400 ms "
+             "(ITU-R BS.1770, as YouTube and streaming services measure it): -14, YouTube's level, by default; -23 is "
+             "television's; lower is quieter.", nullptr, &s.renderLimitLufs, -40, -5, 0.5f},
+            {Row::Bool, "  Include countdown audio", "The countdown's \"3, 2, 1, Go!\" in the video, on its beats: the mod's "
+             "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
+             "has none.", &s.renderCountdown},
             {Row::Header, "AUDIO", ""},
+            {Row::Action, "Media player", "Your own songs and videos while you play, chart or look around (CTRL+M anywhere): "
+             "the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays "
+             "only in YouTube's own apps."},
             {Row::Number, "Master volume", "", nullptr, &s.masterVol, 0, 1, 0.05f},
             {Row::Number, "Music volume", "", nullptr, &s.musicVol, 0, 1, 0.05f},
             {Row::Number, "Sound effects", "", nullptr, &s.sfxVol, 0, 1, 0.05f},
@@ -347,6 +538,11 @@ public:
              "Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a "
              "limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone).",
              nullptr, nullptr, 0, 0, 0, &s.hitsoundMode, {0, 1, 2}, {"Limiter", "Unlimited", "One at a time"}},
+            {Row::Bool, "Auto listen song", "Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE "
+             "(LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its "
+             "speed, R from the start at 1x, ESC stop.", &s.autoListen},
+            {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
+             "and the one listened to (SPACE).", &s.listenFromStart},
             {Row::Header, "DEBUG", ""},
             {Row::Choice, "Lua errors", "Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode.",
              nullptr, nullptr, 0, 0, 0, &s.luaErrors, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
@@ -354,21 +550,58 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.luaWarnings, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
             {Row::Bool, "Lua note callbacks", "Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spam "
              "charts: plain notes are not passed on, but notes with a note type always are.", &s.luaNoteCallbacks},
+            {Row::Header, "SETTINGS FILE", ""},
+            {Row::Action, "  Export name...", "The name Export settings gives its file in the saves folder (ENTER to type it), "
+             "so several presets can be kept side by side: settings, android, recording..."},
+            {Row::Action, "Export settings", "Writes every setting to a JSON file of that name in the saves folder, to keep them "
+             "or to take them to another device."},
+            {Row::Action, "Import settings...", "Lists the presets in the saves folder (the JSON files Export settings wrote, here "
+             "or on another device): the one you choose becomes your settings."},
+            {Row::Action, "Storage type", "Where the game keeps its folders (mods, songs, saves...). Data: the app's own folder "
+             "(Android/data). External: .PulseforgeRewrite in the phone's own storage, where any file manager reaches it "
+             "(Android asks for All files access). From the next start; the settings and saves come along, the mods and "
+             "songs stay where they were."},
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
             else if (r.label == "Audio offset" || r.label == "Rating offset")
                 r.fmt = [](float v) { return std::string(TextFormat("%+d ms", int(std::lround(v)))); };
-            else if (r.label.find("hit window") != std::string::npos)
+            else if (r.label.find("hit window") != std::string::npos || r.label == "  Perfect window")
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "Safe frames") r.fmt = [](float v) { return std::string(TextFormat("%.1f", v)); };
+            else if (r.label == "    Ceiling") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
+            else if (r.label == "    Input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
+            else if (r.label == "    Release") r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
+            else if (r.label == "    Look-ahead") r.fmt = [](float v) { return std::string(TextFormat("%.1f ms", v)); };
+            else if (r.label == "    Shotcut input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
+            else if (r.label == "    Shotcut limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
+            else if (r.label == "    Shotcut release") r.fmt = [](float v) { return std::string(TextFormat("%.2f s", v)); };
+            else if (r.label == "    Loudness limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f LUFS", v)); };
+            else if (r.label == "  Percentage X" || r.label == "  Percentage Y")
+                r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
             else if (r.label == "  Rainbow shift speed")
                 r.fmt = [](float v) { return v <= 0.001f ? std::string(i18n::tr("A beat")) : std::string(TextFormat("%.1f s", v)); };
             else if (r.label.find("position") != std::string::npos)
                 r.fmt = [](float v) { return std::string(TextFormat("%+d", int(std::lround(v)))); };
             else if (r.kind == Row::Number) r.fmt = pct;
+            if (r.label == "  YT watermark size") r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
+            if (r.label == "  YT watermark text...") {
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;  // typed here, no screen opened
+                    textTarget_ = &s.ytWatermarkText;
+                    textClean_ = ytWatermarkClean;
+                    textBuf_ = s.ytWatermarkText;
+                    if (platform::kMobile && platform::askText(std::string(i18n::tr("YT watermark")), textBuf_)) askingText_ = true;
+                    else typingText_ = true;
+                };
+                r.value = [this, &s] {
+                    if (typingText_ && textTarget_ == &s.ytWatermarkText) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+                    return s.ytWatermarkText.empty() ? std::string("-") : s.ytWatermarkText;
+                };
+            }
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
-            if (r.label == "Note colors...") r.action = [] { app().change(makeNoteColors()); };
+            if (r.label == "Adjust Delay and Combo...") r.action = [] { app().change(makeAdjustCombo()); };
+            if (r.label == "Note colors...") r.action = [] { app().change(psychUi().fixedColours() ? makeNoteColors063() : makeNoteColors()); };
             if (r.label == "Key bindings (1 to 18 keys)...") r.action = [] { app().change(makeKeyBindings()); };
             if (r.label == "Characters...") {
                 r.action = [] { app().change(makeCharacters()); };
@@ -384,6 +617,56 @@ public:
             if (r.label == "Note skin...") {
                 r.action = [] { app().change(makeNoteSkins()); };
                 r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
+            }
+            if (r.label == "Media player") {
+                r.value = [] { return std::string("CTRL+M"); };
+                r.action = [] { app().media.show(true); };
+            }
+            if (r.label == "Export settings") {
+                r.value = [] { return "saves/" + exportFileName(); };
+                r.action = [] { exportSettings(); };
+            }
+            if (r.label == "Import settings...") {
+                r.value = [] { return std::string("saves/"); };
+                r.action = [] { app().change(makeSettingsPresets()); };
+            }
+            if (r.label == "  Export name...") {
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;  // typed here, no screen opened
+                    textTarget_ = &s.exportName;
+                    textClean_ = exportNameClean;
+                    textBuf_ = s.exportName;
+                    if (platform::kMobile && platform::askText(std::string(i18n::tr("Export name")), textBuf_)) askingText_ = true;
+                    else typingText_ = true;
+                };
+                r.value = [this, &s] {
+                    if (typingText_ && textTarget_ == &s.exportName) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+                    return exportFileName();
+                };
+            }
+            if (r.label == "Storage type") {  // Android (#104)
+                static int chosen = -1;
+                r.value = [] {
+                    if (chosen < 0) chosen = platform::storageChoice();
+                    std::string v(i18n::tr(chosen == 1 ? "External" : "Data"));
+                    if (chosen != platform::storageType()) v += " " + std::string(i18n::tr("(next start)"));
+                    return v;
+                };
+                r.action = [] {
+                    gOptionsSubScreen = false;  // no screen opened
+                    App& a = app();
+                    if (chosen < 0) chosen = platform::storageChoice();
+                    const int next = 1 - chosen;
+                    if (next == 1 && !platform::storageAccess()) platform::askStorageAccess();
+                    if (!platform::setStorageChoice(next)) {
+                        a.notify(std::string(i18n::tr("Could not keep the storage type")));
+                        return;
+                    }
+                    chosen = next;
+                    const std::string where = next == 1 ? platform::displayPath(platform::externalStorageDir())
+                                                        : std::string(i18n::tr("Data"));
+                    a.notify(TextFormat(i18n::trf("Storage type: %s from the next start"), where.c_str()));
+                };
             }
             if (r.label == "Reset controls")
                 r.action = [&s] {
@@ -412,6 +695,11 @@ public:
                 kept.push_back(std::move(r));
             }
             rows_ = std::move(kept);
+        } else {  // the storage type is Android's alone
+            std::vector<Row> kept;
+            for (Row& r : rows_)
+                if (r.label != "Storage type") kept.push_back(std::move(r));
+            rows_ = std::move(kept);
         }
         sel_ = 1;
         for (int i = 0; i < int(rows_.size()); ++i)
@@ -423,15 +711,27 @@ public:
         const std::vector<int> h = headers();
         for (int k = 0; k < int(h.size()); ++k)
             if (h[size_t(k)] < sel_) catSel_ = k;
-        if (gOptionsSubScreen && !h.empty()) cat_ = h[size_t(catSel_)];
+        if (gOptionsSubScreen && !h.empty()) {
+            const int c = h[size_t(catSel_)];
+            // A category of one screen (Adjust Delay and Combo): back to the categories, as Psych's.
+            if (!(categoryEnd(c) == c + 2 && rows_[size_t(c + 1)].kind == Row::Action)) cat_ = c;
+        }
         gOptionsSubScreen = false;
         rowAnim_ = float(sel_);
         changedAt_.assign(rows_.size(), -10.0);
+        all_ = rows_;  // the search (issue #104) shows some of them
+        search_.clear();
+        searching_ = askingSearch_ = false;
     }
 
     void update(double dt) override {
         App& a = app();
         Input& in = a.input;
+        if (reload_) {  // settings imported: every row as it is now
+            reload_ = false;
+            gLastOptionsRow = "Import settings...";
+            enter();
+        }
         anim_ = approach(anim_, float(sel_), 12.0f, float(dt));
         // A folder dropped on the window, or the Android picker finishing.
         if (IsFileDropped()) {
@@ -453,6 +753,105 @@ public:
         }
         refreshFolderHelp();
         Row& r = rows_[size_t(sel_)];
+        // The YT watermark's text (issue #104) and the export name (issue
+        // #154): typed here, or in the system's text box on phones and tablets.
+        if (askingText_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingText_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done && textTarget_) {
+                    *textTarget_ = textClean_ ? textClean_(text) : text;
+                    a.saveSettings();
+                }
+            }
+            return;
+        }
+        if (typingText_) {
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127) textBuf_ += edui::utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(textBuf_);
+            if (textClean_ == ytWatermarkClean) textBuf_ = ytWatermarkClean(textBuf_);  // the name is cleaned once typed
+            if (in.pressed(KEY_ESCAPE)) {
+                typingText_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                typingText_ = false;
+                if (textTarget_) *textTarget_ = textClean_ ? textClean_(textBuf_) : textBuf_;
+                a.saveSettings();
+                sfxPlay(Sfx::Confirm);
+            }
+            return;
+        }
+        // The search (issue #104, as JS Engine's options): typed here, or in
+        // the system's text box on phones and tablets; the list shows the
+        // options whose names have it as it is typed.
+        if (askingSearch_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingSearch_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setSearch(text);
+            }
+            return;
+        }
+        if (searching_) {
+            std::string q = search_;
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127 && q.size() < 40) q += edui::utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(q);
+            if (in.pressed(KEY_ESCAPE)) {
+                searching_ = false;
+                setSearch("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
+            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {  // done: this ENTER does not change the option too
+                searching_ = false;
+                sfxPlay(Sfx::Confirm);
+                if (q != search_) setSearch(q);
+                return;
+            }
+            if (q != search_) setSearch(q);
+            if (searching_) {
+                if (in.pressed(KEY_UP)) move(-1);  // the arrows still choose among the ones found
+                if (in.pressed(KEY_DOWN)) move(1);
+                return;
+            }
+        }
+        if (!waiting_ && !typingText_ && !typingNumber_ && (in.pressed(KEY_F) || (in.mousePressed(MOUSE_BUTTON_LEFT) &&
+                                                                                 CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox())))) {
+            sfxPlay(Sfx::Scroll);
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), search_)) askingSearch_ = true;
+            else searching_ = true;
+            return;
+        }
+        // A frame rate typed (issue #104): 1 to 1000, empty or 0 for Unlimited where the row has it.
+        if (askingNumber_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingNumber_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setTypedFps(r, text);
+            }
+            return;
+        }
+        if (typingNumber_) {
+            for (char32_t c : in.typed())
+                if (c >= '0' && c <= '9' && textBuf_.size() < 7) textBuf_ += char(c);
+            if (in.pressed(KEY_BACKSPACE) && !textBuf_.empty()) textBuf_.pop_back();
+            if (in.pressed(KEY_ESCAPE)) {
+                typingNumber_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                typingNumber_ = false;
+                setTypedFps(r, textBuf_);
+            }
+            return;
+        }
         if (waiting_) {
             const int code = in.firstPressed();
             if (code == KEY_ESCAPE) { waiting_ = false; sfxPlay(Sfx::Cancel); }
@@ -473,7 +872,15 @@ public:
                 if (in.up()) { catSel_ = (catSel_ + n - 1) % n; sfxPlay(Sfx::Scroll); }
                 if (in.down()) { catSel_ = (catSel_ + 1) % n; sfxPlay(Sfx::Scroll); }
                 if (in.accept() && n > 0) {
-                    cat_ = h[size_t(catSel_)];
+                    const int c = h[size_t(catSel_)];
+                    // A category of one screen (Adjust Delay and Combo, as Psych's): that screen at once.
+                    if (categoryEnd(c) == c + 2 && rows_[size_t(c + 1)].kind == Row::Action && rows_[size_t(c + 1)].action) {
+                        gLastOptionsRow = rows_[size_t(c + 1)].label;
+                        sfxPlay(Sfx::Confirm);
+                        rows_[size_t(c + 1)].action();
+                        return;
+                    }
+                    cat_ = c;
                     sel_ = cat_ + 1;
                     rowAnim_ = float(sel_);
                     gLastOptionsRow = rows_[size_t(sel_)].label;
@@ -513,12 +920,22 @@ public:
                 }
                 break;
             case Row::Choice:
+                if (fpsRow(r) && in.accept()) {  // typed (issue #104)
+                    textBuf_.clear();
+                    if (platform::kMobile && platform::askText(r.label, textBuf_)) askingNumber_ = true;
+                    else typingNumber_ = true;
+                    sfxPlay(Sfx::Scroll);
+                    break;
+                }
                 if (dir) {
                     size_t idx = 0;
                     for (size_t k = 0; k < r.choices.size(); ++k)
                         if (r.choices[k] == *r.i) idx = k;
-                    idx = (idx + r.choices.size() + size_t(dir)) % r.choices.size();
+                    // Long lists (1 to 1000 FPS) go 10 at a time with SHIFT.
+                    const size_t n = r.choices.size(), by = shift && n > 30 ? 10 : 1;
+                    idx = (idx + n * by + size_t(dir) * by) % n;  // dir -1: back `by` (mod n)
                     *r.i = r.choices[idx];
+                    if (r.i == &a.settings.notePreset) a.applyNotePalette();  // Quant-Based's own colours on or off
                     changed = true;
                 }
                 break;
@@ -544,9 +961,17 @@ public:
             a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
             a.settings.splashSkin = splashSkinIdx_ <= 0 || size_t(splashSkinIdx_) >= splashSkins_.size() ? std::string()
                                                                                                         : splashSkins_[size_t(splashSkinIdx_)];
+            if (showcaseFontIdx_ >= 0 && size_t(showcaseFontIdx_) < showcaseFonts_.size())
+                a.settings.showcaseFont = showcaseFonts_[size_t(showcaseFontIdx_)];
+            if (fpsFontIdx_ >= 0 && size_t(fpsFontIdx_) < fpsFonts_.size()) a.settings.fpsFont = fpsFonts_[size_t(fpsFontIdx_)];
             a.applyLanguage();
             a.applyVolumes();
             a.saveSettings();
+        }
+        if (in.back() && !in.pressed(KEY_BACKSPACE) && !search_.empty()) {  // the search goes first
+            setSearch("");
+            sfxPlay(Sfx::Cancel);
+            return;
         }
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             if (pm::on() && cat_ >= 0) {  // Psych: back to the categories
@@ -588,6 +1013,7 @@ private:
         if (header.rfind("CONTROLS", 0) == 0) return "Controls";
         if (header == "INTERFACE") return "Visuals and UI";
         if (header == "RENDER MODE VIDEOS") return "Render Mode";
+        if (header == "ADJUST DELAY AND COMBO") return "Adjust Delay and Combo";
         std::string s = header;
         for (size_t i = 1; i < s.size(); ++i) s[i] = char(std::tolower((unsigned char)s[i]));
         return s;
@@ -615,7 +1041,7 @@ private:
         pf::background(now);
         pf::surface(pf::Surface::Options, now);
         pf::title("OPTIONS");
-        if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back");
+        if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   F search   ESC save and back");
         pf::volume();
         const Row& cur = rows_[size_t(sel_)];
         const std::vector<std::string> help = pf::wrap(cur.help, 1.15f, gfx::W - 84);
@@ -639,6 +1065,7 @@ private:
         DrawRectangleRec({0, 672 - helpH, gfx::W, 48 + helpH}, p.header);
         i18n::Untranslated already;
         for (size_t k = 0; k < help.size(); ++k) pf::text(help[k], 42, 689 - helpH + 14.0f * float(k), 1.15f, pf::kGood);
+        drawSearch();
         gfx::endCanvas();
     }
 
@@ -647,11 +1074,13 @@ private:
         switch (r.kind) {
             case Row::Number: return r.fmt(*r.f);
             case Row::Choice:
+                if (typingNumber_ && &rows_[size_t(sel_)] == &r) return textBuf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " ");
                 if (!r.names.empty()) {
                     for (size_t k = 0; k < r.choices.size() && k < r.names.size(); ++k)
                         if (r.choices[k] == *r.i) return r.names[k];
                     return "";
                 }
+                if (r.fmt) return r.fmt(float(*r.i));
                 return *r.i == 0 ? std::string("Unlimited") : std::string(TextFormat("%d FPS", *r.i));
             case Row::Action: return r.value ? r.value() : std::string();
             case Row::Key: {
@@ -685,6 +1114,7 @@ private:
                     pm::bold("<", x + w + 15, y, 68);
                 }
             }
+            drawSearch();
             gfx::endCanvas();
             return;
         }
@@ -737,6 +1167,7 @@ private:
             DrawRectangleRec({(gfx::W - tw) * 0.5f - 10, ty - 10, tw + 20, th + 25}, fade(BLACK, 0.6f));
             for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         }
+        drawSearch();
         gfx::endCanvas();
     }
 
@@ -783,6 +1214,143 @@ private:
     }
     bool pickingFolder_ = false;
 
+    // The search (issue #104): every option, and the words typed.
+    std::vector<Row> all_;
+    std::string search_;
+    bool searching_ = false, askingSearch_ = false;
+    bool reload_ = false;  // settings imported: the rows built again
+public:
+    // Export settings and Import settings (issue #104): saves/<Export name>.json
+    // (issue #154: several presets side by side, Import picks one).
+    static std::string exportFileName() {
+        const std::string n = exportNameClean(app().settings.exportName);
+        return (n.empty() ? std::string("settings") : n) + ".json";
+    }
+    static void exportSettings() {
+        gOptionsSubScreen = false;  // no screen opened
+        App& a = app();
+        a.saveSettings();
+        std::error_code ec;
+        const std::string dir = a.userDir + "saves";
+        std::filesystem::create_directories(std::filesystem::path(std::u8string(dir.begin(), dir.end())), ec);
+        const std::string path = a.userDir + "saves/" + exportFileName();
+        if (a.settings.exportJson(path, GH_DISPLAY_VERSION))
+            a.notify(TextFormat(i18n::trf("Settings exported to %s"), platform::displayPath(path).c_str()));
+        else
+            a.notify(TextFormat(i18n::trf("Could not write %s"), platform::displayPath(path).c_str()));
+    }
+    static bool importSettings(const std::string& path) {
+        gOptionsSubScreen = false;
+        App& a = app();
+        Settings next = a.settings;
+        std::string err;
+        if (!next.importJson(path, &err)) {
+            a.notify(TextFormat(i18n::trf("Could not import %s: %s"), platform::displayPath(path).c_str(),
+                                i18n::trText(err).c_str()));
+            return false;
+        }
+        const bool full = a.settings.fullscreen;
+        a.settings = next;
+        if (!platform::kMobile && a.settings.fullscreen != full) {  // as F11 would
+            a.settings.fullscreen = full;
+            a.toggleFullscreen();
+        }
+        platform::setVsync(a.settings.vsync);
+        psychUi().setSmooth(a.settings.antialiasing);
+        a.applyPsychUi();
+        a.applyNotePalette();
+        a.applyLanguage();
+        a.applyVolumes();
+        a.chooseMenuMusic();
+        a.saveSettings();
+        a.notify(TextFormat(i18n::trf("Settings imported from %s"), platform::displayPath(path).c_str()));
+        return true;
+    }
+
+private:
+    double noMatchAt_ = -10;  // when a search last found nothing ("No options found")
+    static std::string lowered(std::string s) {
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+    static bool rowMatches(const Row& r, const std::string& q) {
+        std::string label = r.label;
+        while (!label.empty() && label.front() == ' ') label.erase(label.begin());
+        return lowered(label).find(q) != std::string::npos || lowered(std::string(i18n::tr(r.label))).find(q) != std::string::npos;
+    }
+    // The list for these words: the options whose names (English or in the
+    // language) have them, under one SEARCH RESULTS heading; all of them when
+    // there are none. Words that find nothing keep the list as it was, saying so.
+    void setSearch(const std::string& text) {
+        std::string q = text;
+        while (!q.empty() && q.back() == ' ') q.pop_back();
+        while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+        const std::string chosen = rows_.empty() ? std::string() : rows_[size_t(sel_)].label;
+        if (q.empty()) {
+            search_.clear();
+            rows_ = all_;
+            sel_ = 1;
+            for (int i = 0; i < int(rows_.size()); ++i)
+                if (rows_[size_t(i)].kind != Row::Header && rows_[size_t(i)].label == chosen) sel_ = i;
+            if (pm::on()) {  // Psych: the category of the option chosen
+                cat_ = -1;
+                for (int h : headers())
+                    if (h < sel_) cat_ = h;
+            }
+        } else {
+            const std::string lq = lowered(q);
+            std::vector<Row> found{{Row::Header, "SEARCH RESULTS", ""}};
+            for (const Row& r : all_)
+                if (r.kind != Row::Header && rowMatches(r, lq)) found.push_back(r);
+            search_ = text;
+            if (found.size() == 1) {
+                noMatchAt_ = app().now;
+                return;
+            }
+            rows_ = std::move(found);
+            sel_ = 1;
+            for (int i = 1; i < int(rows_.size()); ++i)
+                if (rows_[size_t(i)].label == chosen) sel_ = i;
+            if (pm::on()) cat_ = 0;
+        }
+        catSel_ = 0;
+        rowAnim_ = anim_ = float(sel_);
+        changedAt_.assign(rows_.size(), -10.0);
+    }
+    Rectangle searchBox() const { return pm::on() ? Rectangle{780, 8, 490, 40} : Rectangle{800, 63, 330, 26}; }
+    // The search box: the words typed (a cursor while typing), or how to search.
+    void drawSearch() const {
+        const App& a = app();
+        const Rectangle b = searchBox();
+        const bool none = a.now - noMatchAt_ < 3.0;
+        std::string t;
+        {
+            const std::string label(i18n::tr("Search"));
+            i18n::Untranslated typed;
+            t = label + ": " + search_ + (searching_ && std::fmod(a.now, 1.0) < 0.5 ? "_" : "");
+            if (!searching_ && search_.empty()) t = label + " (F)";
+        }
+        i18n::Untranslated already;
+        if (pm::on()) {
+            DrawRectangleRec(b, Color{255, 255, 255, 230});
+            DrawRectangleLinesEx(b, 2, searching_ ? Color{0, 120, 255, 255} : BLACK);
+            pm::vcr(t, b.x + 10, b.y + 6, 24, BLACK, -1, 0);
+        } else {
+            const pf::Palette p = pf::palette();
+            DrawRectangleRec(b, p.header);
+            DrawRectangleLinesEx(b, 1, searching_ ? p.accent : fade(p.accent, 0.5f));
+            pf::text(pf::fit(t, 1.15f, b.width - 16), b.x + 8, b.y + 9, 1.15f, searching_ ? p.title : p.text);
+        }
+        if (none) {  // as JS Engine's: in the middle for 3 seconds
+            const std::string msg(i18n::tr("No options found matching your query"));
+            if (pm::on()) pm::vcr(msg, gfx::W * 0.5f, gfx::H * 0.5f - 8, 16 * 1.5f, WHITE, 0, 2.0f);
+            else {
+                const float w = pf::width(msg, 1.6f);
+                DrawRectangleRec({(gfx::W - w) * 0.5f - 16, gfx::H * 0.5f - 22, w + 32, 40}, fade(BLACK, 0.8f));
+                pf::text(msg, gfx::W * 0.5f, gfx::H * 0.5f - 6, 1.6f, pf::palette().accent, gfx::Align::Center);
+            }
+        }
+    }
     void move(int d) {
         const int n = int(rows_.size());
         do { sel_ = (sel_ + d + n) % n; } while (rows_[size_t(sel_)].kind == Row::Header);
@@ -816,6 +1384,96 @@ private:
             splashSkinIdx_ = int(splashSkins_.size() - 1);
         }
     }
+    // Options > HaxePixel's font (issue #139): its pixel letters, Psych's VCR,
+    // the game's two fonts, then each .ttf and .otf of the game's fonts/,
+    // the Psych copy's assets/fonts/ and the mods' fonts/ folders (kept as a
+    // path under the game's folder when it is there).
+    std::vector<std::string> showcaseFonts_, showcaseFontNames_;
+    int showcaseFontIdx_ = 0;
+    // Options > FPS font (issue #104): the same fonts, the game's own first.
+    std::vector<std::string> fpsFonts_, fpsFontNames_;
+    int fpsFontIdx_ = 0;
+    void findShowcaseFonts() {
+        namespace fs = std::filesystem;
+        App& a = app();
+        showcaseFonts_ = {"", "vcr", "ui", "title"};
+        showcaseFontNames_ = {"Pixel (HaxePixel's)", "VCR (Psych's)", "Rajdhani (the game's)", "Luckiest Guy (the game's)"};
+        auto u8 = [](const fs::path& p) {
+            const std::u8string s = p.generic_u8string();
+            return std::string(s.begin(), s.end());
+        };
+        std::vector<std::pair<std::string, std::string>> dirs{{a.base + "fonts/", "fonts"}};
+        if (!a.psychFolderInUse.empty()) {
+            std::string b = a.psychFolderInUse;
+            if (b.back() != '/' && b.back() != '\\') b += '/';
+            dirs.push_back({b + "assets/fonts/", "Psych"});
+        }
+        for (const std::string& r : a.library.allAssetRoots()) {
+            const fs::path rp(std::u8string(r.begin(), r.end()));
+            dirs.push_back({r + "fonts/", u8(rp.parent_path().filename())});
+        }
+        std::set<std::string> seen;
+        for (const auto& [dir, where] : dirs) {
+            std::error_code ec;
+            std::vector<fs::path> files;
+            for (fs::directory_iterator it(fs::path(std::u8string(dir.begin(), dir.end())), ec), end; !ec && it != end; it.increment(ec))
+                if (endsWithI(u8(it->path()), ".ttf") || endsWithI(u8(it->path()), ".otf")) files.push_back(it->path());
+            std::sort(files.begin(), files.end());
+            for (const fs::path& f : files) {
+                std::string full = u8(fs::weakly_canonical(f, ec));
+                if (ec) full = u8(f);
+                if (!seen.insert(toLower(full)).second) continue;
+                std::string base = u8(fs::weakly_canonical(fs::path(std::u8string(a.base.begin(), a.base.end())), ec));
+                if (!base.empty() && base.back() != '/') base += '/';
+                showcaseFonts_.push_back(!base.empty() && full.rfind(base, 0) == 0 ? full.substr(base.size()) : full);
+                showcaseFontNames_.push_back(u8(f.filename()) + " (" + where + ")");
+            }
+        }
+        // The FPS counter's: the game's letters first ("" there), the pixel ones as "pixel".
+        fpsFonts_ = {"", "vcr", "title", "pixel"};
+        fpsFontNames_ = {"Rajdhani (the game's)", psychUi().font() ? "VCR (Psych's)" : "VCR (Psych's: no Psych copy yet)",
+                         "Luckiest Guy (the game's)", "Pixel (HaxePixel's)"};
+        fpsFonts_.insert(fpsFonts_.end(), showcaseFonts_.begin() + 4, showcaseFonts_.end());
+        fpsFontNames_.insert(fpsFontNames_.end(), showcaseFontNames_.begin() + 4, showcaseFontNames_.end());
+        auto pick = [](std::vector<std::string>& paths, std::vector<std::string>& names, const std::string& cur) {
+            for (size_t k = 0; k < paths.size(); ++k)
+                if (paths[k] == cur) return int(k);
+            paths.push_back(cur);  // chosen before, not found now: kept
+            names.push_back(cur);
+            return int(paths.size() - 1);
+        };
+        showcaseFontIdx_ = pick(showcaseFonts_, showcaseFontNames_, a.settings.showcaseFont);
+        fpsFontIdx_ = pick(fpsFonts_, fpsFontNames_, a.settings.fpsFont);
+    }
+    // Frames per second, 1 to 1000 (issue #104), then Unlimited (0) for the frame limit.
+    static std::vector<int> fpsChoices(bool unlimited) {
+        std::vector<int> v(1000);
+        for (int k = 0; k < 1000; ++k) v[size_t(k)] = k + 1;
+        if (unlimited) v.push_back(0);
+        return v;
+    }
+    static std::vector<int> stepChoices(int from, int to, int step) {
+        std::vector<int> v;
+        for (int k = from; k <= to; k += step) v.push_back(k);
+        return v;
+    }
+    static std::vector<std::string> percentNames(int from, int to, int step) {
+        std::vector<std::string> v;
+        for (int k = from; k <= to; k += step) v.push_back(std::to_string(k) + "%");
+        return v;
+    }
+    static std::vector<int> rangeChoices(int from, int to) {
+        std::vector<int> v(size_t(to - from + 1));
+        for (int k = from; k <= to; ++k) v[size_t(k - from)] = k;
+        return v;
+    }
+    // A row of numbers typed with ENTER: frames per second, Max notes shown.
+    static bool fpsRow(const Row& r) { return r.kind == Row::Choice && r.names.empty() && r.choices.size() >= 1000; }
+    static std::vector<int> indexChoices(size_t n) {
+        std::vector<int> v(n);
+        for (size_t k = 0; k < n; ++k) v[k] = int(k);
+        return v;
+    }
     std::vector<int> splashSkinChoices() const {
         std::vector<int> v(splashSkins_.size());
         for (size_t k = 0; k < v.size(); ++k) v[k] = int(k);
@@ -833,9 +1491,32 @@ private:
     }
     float anim_ = 1;
     bool waiting_ = false;
+    bool typingText_ = false, askingText_ = false;  // the YT watermark's text or the export name being typed
+    std::string* textTarget_ = nullptr;                 // which of the two
+    std::string (*textClean_)(const std::string&) = nullptr;
+    bool typingNumber_ = false, askingNumber_ = false;  // a frame rate being typed (textBuf_)
+    // The number typed into such a row, within its choices: 1 to 1000 FPS, 1
+    // to 20,000 notes (Unlimited / No limit for nothing or 0 where the row has it).
+    void setTypedFps(Row& r, const std::string& text) {
+        App& a = app();
+        long long v = 0;
+        for (char c : text)
+            if (c >= '0' && c <= '9') v = std::min(v * 10 + (c - '0'), 100000000LL);
+        bool unlimited = false;
+        long long lo = LLONG_MAX, hi = 1;
+        for (int c : r.choices) {
+            if (c == 0) unlimited = true;
+            else lo = std::min(lo, (long long)c), hi = std::max(hi, (long long)c);
+        }
+        *r.i = v <= 0 ? (unlimited ? 0 : *r.i) : int(std::clamp(v, std::min(lo, hi), hi));
+        sfxPlay(Sfx::Confirm);
+        a.saveSettings();
+    }
+    std::string textBuf_;
 
 public:
-    bool keyReserved(int) const override { return waiting_; }  // rebinding: the next key is the binding
+    // Rebinding: the next key is the binding; typing: the keys are letters.
+    bool keyReserved(int) const override { return waiting_ || typingText_ || typingNumber_ || searching_; }
 };
 
 // ----------------------------------------------------------- Key bindings --
@@ -846,6 +1527,7 @@ public:
 
 class KeyBindState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.keys = {{"FEWER KEYS", KEY_PAGE_DOWN}, {"MORE KEYS", KEY_PAGE_UP}, {"RESET LANE", KEY_DELETE}, {"RESET ALL", KEY_R}};
@@ -1140,28 +1822,66 @@ private:
 // Psych's Note Colors: each direction's main colour, highlight and outline
 // (the three channels of Psych 0.7's colour-template note skins), changed by
 // hue, saturation and brightness. The notes show the Psych interface's skin
-// when it is on.
+// when it is on. Issue #104 adds JS Engine's quants - the Quant-Based
+// preset's colours, three for each beat division (TAB switches the set) -
+// a palette to pick from, copy and paste, a hex code typed in, resets of a
+// colour, a note or all, and presets of the player's own (top right).
 class NoteColorsState : public State {
 public:
-    // Touchscreens (issue #55): RESET for the note picked (R) or for all four
-    // (T), and BACK. A tap on a note picks it, a finger on a bar sets it (the
-    // arrows would cover the colours on the left).
+    // Touchscreens (issue #55): every action has a button on the screen; a
+    // tap on a note picks it, a finger on a bar or the palette sets a colour.
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
-        t.keys = {{"RESET", KEY_R}, {"RESET ALL", KEY_T}, {"BACK", KEY_ESCAPE}};
+        t.keys = {{"BACK", KEY_ESCAPE}};
         return t;
     }
+    // Typing a hex code or a preset's name: the keys are the text's.
+    bool keyReserved(int) const override { return typing_ != Typing::None; }
     void enter() override {
         const Settings& s = app().settings;
-        for (int d = 0; d < 4; ++d)
-            for (int k = 0; k < 3; ++k) hsv_[d][k] = toHsv(s.noteColors[d][k]);
+        quants_ = s.colorPreset() == notecolor::kQuant;  // the set songs show now
+        loadHsv();
         psychUi().setPalette(s.noteColors);  // the colours being set, even with Enable note colors off
+        strip_ = float(firstShown());
     }
-    void update(double) override {
+    void update(double dt) override {
         App& a = app();
         Input& in = a.input;
         const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        strip_ = approach(strip_, float(firstShown()), 12.0f, float(dt));
+        if (asking_) {  // phones and tablets: the system's text box
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                asking_ = false;
+                platform::resetText();
+                const Typing what = typing_;
+                typing_ = Typing::None;
+                if (st == platform::TextAsk::Done) finishTyping(what, text);
+            }
+            return;
+        }
+        if (typing_ != Typing::None) {
+            for (const char32_t c : in.typed()) {
+                if (typing_ == Typing::Hex) {
+                    if (c < 128 && std::isxdigit(int(c)) && buf_.size() < 6) buf_ += char(std::toupper(int(c)));
+                } else if (c >= 32 && c != 127 && c != '|') {
+                    buf_ += edui::utf8(c);
+                    while (buf_.size() > 40) edui::popUtf8(buf_);
+                }
+            }
+            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(buf_);
+            if (in.pressed(KEY_ESCAPE)) {
+                typing_ = Typing::None;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                const Typing what = typing_;
+                typing_ = Typing::None;
+                finishTyping(what, buf_);
+            }
+            return;
+        }
         if (in.back() && !in.pressed(KEY_BACKSPACE)) {
             a.saveSettings();
             a.applyNotePalette();
@@ -1169,116 +1889,242 @@ public:
             a.change(makeOptions());
             return;
         }
-        if (in.pressed(KEY_Q) || in.pressed(KEY_PAGE_UP)) { dir_ = (dir_ + 3) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.pressed(KEY_E) || in.pressed(KEY_PAGE_DOWN)) { dir_ = (dir_ + 1) % 4; sfxPlay(Sfx::Scroll); }
-        if (in.up()) { row_ = (row_ + 8) % 9; sfxPlay(Sfx::Scroll); }
-        if (in.down()) { row_ = (row_ + 1) % 9; sfxPlay(Sfx::Scroll); }
-        const int step = in.left() ? -1 : in.right() ? 1 : 0;
+        if (in.pressed(KEY_TAB)) {
+            if (quants_) {  // then Psych 0.6.3's (issue #150)
+                to063();
+                return;
+            }
+            switchSet();
+        }
+        if (in.pressed(KEY_Q) || in.pressed(KEY_PAGE_UP)) pick(sel() - 1);
+        if (in.pressed(KEY_E) || in.pressed(KEY_PAGE_DOWN)) pick(sel() + 1);
+        // The arrows alone (W/A/S/D and the other letters are shortcuts here).
+        if (in.arrowUp()) { row_ = (row_ + 8) % 9; sfxPlay(Sfx::Scroll); }
+        if (in.arrowDown()) { row_ = (row_ + 1) % 9; sfxPlay(Sfx::Scroll); }
+        const int step = in.arrowLeft() ? -1 : in.arrowRight() ? 1 : 0;
         if (step) {
-            float& v = hsv_[dir_][row_ / 3][row_ % 3];
+            float& v = hsvAt(sel(), row_ / 3)[size_t(row_ % 3)];
             v = row_ % 3 == 0 ? std::fmod(v + step * (shift ? 30.0f : 3.0f) + 360.0f, 360.0f)
                               : clampv(v + step * (shift ? 0.1f : 0.02f), 0.0f, 1.0f);
             apply();
         }
-        if (in.pressed(KEY_R) || in.pressed(KEY_T)) {  // this direction (T: all four) back to Psych's colours
-            const Settings d;
-            const int picked = dir_;
-            for (int dir = 0; dir < 4; ++dir) {
-                if (dir != picked && !in.pressed(KEY_T)) continue;
-                dir_ = dir;
-                for (int k = 0; k < 3; ++k) hsv_[dir][k] = toHsv(d.noteColors[dir][k]);
-                apply();
-            }
-            dir_ = picked;
-            sfxPlay(Sfx::Confirm);
-        }
-        // The mouse: a click on a note picks it; dragging a bar sets it.
-        const Vector2 m = gfx::toCanvas(GetMousePosition());
-        if (in.mousePressed(MOUSE_BUTTON_LEFT))
-            for (int d = 0; d < 4; ++d)
-                if (CheckCollisionPointRec(m, noteBox(d))) dir_ = d;
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
-            for (int r = 0; r < 9; ++r) {
-                const Rectangle b = bar(r);
-                if (!CheckCollisionPointRec(m, {b.x - 4, b.y - 6, b.width + 8, b.height + 12})) continue;
-                row_ = r;
-                const float f = saturate((m.x - b.x) / b.width);
-                hsv_[dir_][r / 3][r % 3] = r % 3 == 0 ? f * 359.9f : f;
-                apply();
-            }
+        if (in.pressed(KEY_C)) copy(shift);
+        if (in.pressed(KEY_V)) paste();
+        if (in.pressed(KEY_H)) startHex();
+        if (in.pressed(KEY_R)) reset(shift ? Reset::Note : Reset::Colour);
+        if (in.pressed(KEY_T)) reset(Reset::All);
+        if (in.pressed(KEY_S)) startSave();
+        if (in.pressed(KEY_L)) loadPreset();
+        if (in.pressed(KEY_DELETE)) deletePreset();
+        if (in.pressed(KEY_LEFT_BRACKET)) pickPreset(presetSel_ - 1);
+        if (in.pressed(KEY_RIGHT_BRACKET)) pickPreset(presetSel_ + 1);
+        mouse(in);
     }
     void draw() override {
         App& a = app();
+        const Settings& s = a.settings;
         const PsychUi& ui = psychUi();
         gfx::beginCanvas();
         const bool forge = pf::on();
         const pf::Palette fp = pf::palette();
         const Color gold = forge ? fp.accent : kGold, ivory = forge ? fp.text : kIvory;
-        // A label in the screen's letters: PulseForge's 8 x 8 ones, or God's Hand's.
-        auto label = [&](std::string_view t, float x, float y, float size, Color c, Align al, float spacing) {
-            if (forge) pf::sized(t, x, y, size, c, al);
-            else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
-        };
-        const char* keys = "Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back";
+        const char* keys =
+            "TAB set (then 0.6.3)   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back";
         if (forge) {
             pf::frame("NOTE COLORS", pf::Surface::Generic, keys, a.now);
         } else {
             drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
             DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.35f));
-            gfx::text(FontId::Title, "NOTE COLORS", 60, 22, 48, kGold, Align::Left, 2.0f);
+            gfx::text(FontId::Title, "NOTE COLORS", 60, 18, 44, kGold, Align::Left, 2.0f);
         }
-        static const char* dirs[4] = {"LEFT", "DOWN", "UP", "RIGHT"};
-        for (int d = 0; d < 4; ++d) {
-            const Rectangle b = noteBox(d);
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+
+        // The two sets, and what songs show of them now.
+        static const char* tabs[3] = {"ARROWS", "QUANTS", "0.6.3"};
+        for (int t = 0; t < 3; ++t) button(tabBox(t), tabs[t], CheckCollisionPointRec(m, tabBox(t)), t < 2 && (t == 1) == quants_);
+        const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
+                           : !quants_ && ui.fixedColours() ? "This skin has its own colours: songs use the 0.6.3 tab's."
+                           : quants_ && s.colorPreset() != notecolor::kQuant ? "Songs show these with Note color preset: Quant-Based."
+                           : !quants_ && s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
+                                                                                : "";
+        if (*note) {
+            i18n::Untranslated already;
+            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr(note)), 16, 320);
+            for (size_t k = 0; k < lines.size() && k < 2; ++k)
+                label(lines[k], 560, tabBox(0).y + (lines.size() > 1 ? 0.0f : 8.0f) + 18.0f * float(k), 16, fade(ivory, 0.8f), Align::Left, 1.0f);
+        }
+
+        // The notes: the four directions, or the twenty divisions (seven at a time).
+        const Vector2 o = gfx::canvasOrigin();
+        const float cs = gfx::canvasScale();
+        const Rectangle strip = stripArea();
+        BeginScissorMode(int(o.x + strip.x * cs), int(o.y + strip.y * cs), int(strip.width * cs), int(strip.height * cs));
+        for (int i = 0; i < count(); ++i) {
+            const Rectangle b = noteBox(i);
+            if (b.x + b.width < strip.x || b.x > strip.x + strip.width) continue;
             const Vector2 c{b.x + b.width * 0.5f, b.y + b.height * 0.5f};
-            if (d == dir_ && forge) DrawRectangleLinesEx(b, 2, gold);
-            else if (d == dir_) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
-            ui.beginDir(d);
-            const bool drawn = ui.note(d, c, 120, 1, 0);
-            ui.endDir();
-            if (!drawn) {  // no Psych skin: the three colours as rings
-                DrawCircleV(c, 52, rgb(a.settings.noteColors[d][2]));
-                DrawCircleV(c, 44, rgb(a.settings.noteColors[d][0]));
-                DrawCircleV({c.x - 14, c.y - 14}, 10, rgb(a.settings.noteColors[d][1]));
+            const bool on = i == sel();
+            if (on && forge) DrawRectangleLinesEx(b, 2, gold);
+            else if (on) DrawRectangleRoundedLinesEx(b, 0.15f, 8, 3, kGold);
+            const uint32_t* col = colorsOf(i);
+            const int dir = i % 4;
+            const float size = b.width * 0.8f;
+            bool drawn = false;
+            if (!quants_ && !ui.fixedColours()) {
+                ui.beginDir(dir);
+                drawn = ui.note(dir, c, size, 1, 0);
+                ui.endDir();
+            } else if (ui.colourTemplate()) {
+                ui.beginColours(col);
+                drawn = ui.note(dir, c, size, 1, 0);
+                ui.endColours();
+            } else if (ui.active()) {  // colours of its own: swapped to the main one
+                ui.beginTinted(dir);
+                drawn = ui.note(dir, c, size, 1, 0, col[0]);
+                ui.endDir();
             }
-            label(dirs[d], c.x, b.y + b.height + 6, 20, d == dir_ ? gold : ivory, Align::Center, 1.5f);
+            if (!drawn) {  // no Psych skin: the three colours as rings
+                DrawCircleV(c, size * 0.43f, rgb(col[2]));
+                DrawCircleV(c, size * 0.37f, rgb(col[0]));
+                DrawCircleV({c.x - size * 0.12f, c.y - size * 0.12f}, size * 0.08f, rgb(col[1]));
+            }
+            static const char* dirs[4] = {"LEFT", "DOWN", "UP", "RIGHT"};
+            i18n::Untranslated names;  // 4th, 8th... as JS Engine writes them
+            const std::string name = quants_ ? notecolor::quantName(i) : std::string(i18n::tr(dirs[i]));
+            label(name, c.x, b.y + b.height + 4, 18, on ? gold : ivory, Align::Center, 1.0f);
         }
+        EndScissorMode();
+        if (quants_) {  // more on either side
+            if (strip_ > 0.05f) label("<", strip.x - 18, strip.y + 40, 30, gold, Align::Center, 1.0f);
+            if (strip_ < float(count() - kShown) - 0.05f) label(">", strip.x + strip.width + 18, strip.y + 40, 30, gold, Align::Center, 1.0f);
+        }
+
+        // The selected note's colours and their bars.
         static const char* channels[3] = {"Main", "Highlight", "Outline"};
         static const char* parts[3] = {"Hue", "Saturation", "Brightness"};
         for (int r = 0; r < 9; ++r) {
             const Rectangle b = bar(r);
             const int ch = r / 3, part = r % 3;
             if (part == 0) {
-                const uint32_t c = a.settings.noteColors[dir_][ch];
-                label(channels[ch], 120, b.y - 4, 24, ivory, Align::Left, 1.5f);
-                DrawRectangleRounded({120, b.y + 26, 120, 40}, 0.3f, 6, rgb(c));
-                label(TextFormat("#%06X", unsigned(c)), 180, b.y + 72, 16, ivory, Align::Center, 1.0f);
+                const uint32_t c = colorsOf(sel())[ch];
+                label(channels[ch], 60, b.y - 4, 24, row_ / 3 == ch ? gold : ivory, Align::Left, 1.5f);
+                const Rectangle sw = swatchBox(ch);
+                DrawRectangleRounded(sw, 0.3f, 6, rgb(c));
+                if (row_ / 3 == ch) DrawRectangleRoundedLinesEx(sw, 0.3f, 6, 2, gold);
+                i18n::Untranslated hex;
+                label(TextFormat("#%06X", unsigned(c)), sw.x + sw.width * 0.5f, sw.y + sw.height + 6, 16, ivory, Align::Center, 1.0f);
             }
             // The bar shows what each value would give.
-            const Vector3 h = {hsv_[dir_][ch][0], hsv_[dir_][ch][1], hsv_[dir_][ch][2]};
+            const std::array<float, 3>& h = hsvAt(sel(), ch);
             for (int i = 0; i < 48; ++i) {
                 const float f = (i + 0.5f) / 48.0f;
-                Vector3 q = h;
+                Vector3 q{h[0], h[1], h[2]};
                 if (part == 0) q.x = f * 360.0f;
                 else if (part == 1) q.y = f;
                 else q.z = f;
                 DrawRectangleRec({b.x + b.width * i / 48.0f, b.y, b.width / 48.0f + 1, b.height}, ColorFromHSV(q.x, q.y, q.z));
             }
-            const float v = part == 0 ? h.x / 360.0f : part == 1 ? h.y : h.z;
+            const float v = part == 0 ? h[0] / 360.0f : h[size_t(part)];
             DrawRectangleLinesEx(b, r == row_ ? 2.5f : 1.0f, r == row_ ? gold : fade(ivory, 0.5f));
             DrawRectangleRec({b.x + b.width * v - 3, b.y - 5, 6, b.height + 10}, WHITE);
             label(parts[part], b.x - 14, b.y - 1, 18, r == row_ ? gold : fade(ivory, 0.8f), Align::Right, 1.0f);
         }
+
+        // Presets, top right: the saved ones of this set.
+        const Rectangle pl = presetPanel();
+        if (forge) pf::panel(pl);
+        else DrawRectangleRounded(pl, 0.06f, 8, Color{0, 0, 0, 140});
+        label("PRESETS", pl.x + 12, pl.y + 6, 20, gold, Align::Left, 1.5f);
+        const std::vector<int> rows = presetRows();
+        if (rows.empty()) {
+            i18n::Untranslated already;
+            const std::vector<std::string> lines = wrapPlain(std::string(i18n::tr("No presets yet: S saves these colours as one.")), 18, pl.width - 24);
+            for (size_t k = 0; k < lines.size() && k < 4; ++k) label(lines[k], pl.x + 12, pl.y + 40 + 22.0f * float(k), 18, fade(ivory, 0.7f), Align::Left, 1.0f);
+        }
+        const int top = presetTop(int(rows.size()));
+        for (int k = 0; k < kPresetRows && top + k < int(rows.size()); ++k) {
+            const Rectangle rb = presetRow(k);
+            const bool on = top + k == presetSel_;
+            if (on) DrawRectangleRec(rb, forge ? fp.selected : Color{100, 71, 220, 150});
+            i18n::Untranslated name;
+            label(fitWidth(a.settings.colorPresets[size_t(rows[size_t(top + k)])].name, rb.width - 16), rb.x + 8, rb.y + 2, 18,
+                  on ? gold : ivory, Align::Left, 1.0f);
+        }
+        static const char* presetButtons[3] = {"SAVE", "LOAD", "DELETE"};
+        for (int k = 0; k < 3; ++k) button(presetButton(k), presetButtons[k], CheckCollisionPointRec(m, presetButton(k)), false);
+
+        // The palette (JS Engine's), and the buttons.
+        for (int r = 0; r < notecolor::kPaletteRows; ++r)
+            for (int c = 0; c < notecolor::kPaletteColumns; ++c) DrawRectangleRec(paletteBox(r, c), rgb(notecolor::kPalette[r][c]));
+        const Rectangle pa = paletteArea();
+        DrawRectangleLinesEx({pa.x - 2, pa.y - 2, pa.width + 4, pa.height + 4}, 1.5f, fade(ivory, 0.6f));
+        for (int r = 0; r < notecolor::kPaletteRows; ++r)
+            for (int c = 0; c < notecolor::kPaletteColumns; ++c)
+                if (CheckCollisionPointRec(m, paletteBox(r, c))) DrawRectangleLinesEx(paletteBox(r, c), 2, WHITE);
+        for (int k = 0; k < kButtons; ++k) button(actionButton(k), kButtonNames[k], CheckCollisionPointRec(m, actionButton(k)), false);
+
+        // What the last action did.
+        if (!status_.empty() && a.now - statusAt_ < 4.0) {
+            const float al = saturate(float(4.0 - (a.now - statusAt_)));
+            i18n::Untranslated already;  // in the player's language already, with names they typed
+            const std::vector<std::string> lines = wrapPlain(status_, 18, 340);
+            for (size_t k = 0; k < lines.size() && k < 3; ++k) label(lines[k], 900, statusY() + 22.0f * float(k), 18, fade(statusOk_ ? ivory : Color{255, 154, 154, 255}, al), Align::Left, 1.0f);
+        }
+
+        // Typing a hex code or a name.
+        if (typing_ != Typing::None) {
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.55f));
+            const Rectangle box{gfx::W * 0.5f - 300, gfx::H * 0.5f - 70, 600, 140};
+            if (forge) pf::panel(box);
+            else {
+                DrawRectangleRounded(box, 0.1f, 8, Color{12, 16, 40, 240});
+                DrawRectangleRoundedLinesEx(box, 0.1f, 8, 2, kGold);
+            }
+            label(typing_ == Typing::Hex ? "Hex colour (RRGGBB):" : "Preset name:", box.x + 24, box.y + 18, 22, gold, Align::Left, 1.0f);
+            {
+                i18n::Untranslated typed;
+                label(buf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " "), box.x + 24, box.y + 56, 28, ivory, Align::Left, 1.0f);
+            }
+            label("ENTER keep   ESC cancel", box.x + box.width - 24, box.y + box.height - 30, 18, fade(ivory, 0.7f), Align::Right, 1.0f);
+        }
+
         if (!a.touchMode && !forge) {
-            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
-            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
+            DrawRectangleRec({0, gfx::H - 34, gfx::W, 34}, Color{0, 0, 0, 150});
+            // Smaller when a language makes it wider than the screen.
+            const std::string shown(i18n::trText(keys));
+            i18n::Untranslated already;
+            const float w = gfx::measure(FontId::Ui, shown, 18).x, size = w > gfx::W - 40 ? std::max(12.0f, 18 * (gfx::W - 40) / w) : 18;
+            gfx::text(FontId::Ui, shown, gfx::W / 2, gfx::H - 17 - size * 0.67f, size, Color{220, 214, 235, 255}, Align::Center);
         }
         gfx::endCanvas();
     }
 
 private:
-    std::array<float, 3> hsv_[4][3] = {};
-    int dir_ = 0, row_ = 0;
+    enum class Typing { None, Hex, Name };
+    enum class Reset { Colour, Note, All };
+    static constexpr int kShown = 7;       // quants in view at once
+    static constexpr int kPresetRows = 6;  // presets in view at once
+    static constexpr int kButtons = 6;
+    static constexpr const char* kButtonNames[kButtons] = {"COPY", "PASTE", "RESET COLOR", "RESET NOTE", "RESET ALL", "TYPE HEX"};
+
+    bool quants_ = false;  // the quants' colours (else the arrows')
+    int sel_[2] = {0, 0};  // the note picked in each set
+    int row_ = 0;          // the bar: channel x 3 + hue/saturation/brightness
+    // Each note's channels as hue (degrees), saturation and brightness: a
+    // grey keeps the hue it had while its saturation is 0.
+    std::vector<std::array<float, 3>> hsv_;
+    float strip_ = 0;  // the first quant in view (eased)
+    int presetSel_ = 0;
+    int deleteArmed_ = -1;  // DEL once: the preset a second DEL deletes
+    double deleteAt_ = -10;
+    Typing typing_ = Typing::None;
+    bool asking_ = false;
+    std::string buf_;
+    std::string status_;
+    bool statusOk_ = true;
+    double statusAt_ = -10;
+    // The game's own clipboard: phones have no system one the game can reach.
+    static inline std::string clip_;
 
     static Color rgb(uint32_t c) { return Color{(unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c, 255}; }
     static std::array<float, 3> toHsv(uint32_t c) {
@@ -1286,16 +2132,338 @@ private:
         return {v.x, v.y, v.z};
     }
     static float below() { return pf::on() ? 28.0f : 0.0f; }  // under PulseForge's header band
-    Rectangle noteBox(int d) const { return {300.0f + d * 180.0f, 90 + below(), 150, 150}; }
-    Rectangle bar(int r) const { return {470, 300.0f + below() + (r / 3) * 120.0f + (r % 3) * 34.0f, 640, 22}; }
-    void apply() {
+    int count() const { return quants_ ? notecolor::kQuantCount : 4; }
+    int sel() const { return sel_[quants_ ? 1 : 0]; }
+    uint32_t* colorsOf(int i) const {
         Settings& s = app().settings;
-        for (int k = 0; k < 3; ++k) {
-            const float* q = hsv_[dir_][k].data();
-            const Color c = ColorFromHSV(q[0], q[1], q[2]);
-            s.noteColors[dir_][k] = uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b;
+        return quants_ ? s.quantColors[i] : s.noteColors[i];
+    }
+    const uint32_t* defaultsOf(int i) const {
+        static const Settings psych;
+        return quants_ ? notecolor::kDefaultQuantColors[i] : psych.noteColors[i];
+    }
+    std::array<float, 3>& hsvAt(int i, int ch) { return hsv_[size_t(i * 3 + ch)]; }
+    const std::array<float, 3>& hsvAt(int i, int ch) const { return hsv_[size_t(i * 3 + ch)]; }
+    void loadHsv() {
+        hsv_.assign(size_t(count() * 3), {0, 0, 0});
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) hsvAt(i, k) = toHsv(colorsOf(i)[k]);
+    }
+
+    // Layout (1280 x 720).
+    Rectangle tabBox(int t) const { return {60.0f + 160.0f * float(t), 78 + below(), 150, 34}; }
+    Rectangle stripArea() const { return {60, 120 + below(), 800, 156}; }
+    Rectangle noteBox(int i) const {
+        const Rectangle s = stripArea();
+        if (!quants_) return {s.x + 95.0f + 160.0f * float(i), s.y + 6, 130, 130};
+        return {s.x + 8.0f + 114.0f * (float(i) - strip_), s.y + 14, 100, 100};
+    }
+    int firstShown() const { return quants_ ? std::clamp(sel() - 3, 0, count() - kShown) : 0; }
+    Rectangle bar(int r) const { return {380, 300.0f + below() + float(r / 3) * 120.0f + float(r % 3) * 34.0f, 480, 22}; }
+    Rectangle swatchBox(int ch) const { return {60, 326.0f + below() + float(ch) * 120.0f, 120, 40}; }
+    Rectangle presetPanel() const { return {900, 78 + below(), 340, 232}; }
+    Rectangle presetRow(int k) const { return {908, 112 + below() + 24.0f * float(k), 324, 24}; }
+    Rectangle presetButton(int k) const { return {908.0f + 110.0f * float(k), 268 + below(), 104, 32}; }
+    Rectangle paletteArea() const { return {902, 324 + below(), 336, 84}; }
+    Rectangle paletteBox(int r, int c) const { return {902.0f + 21.0f * float(c), 324 + below() + 21.0f * float(r), 21, 21}; }
+    Rectangle actionButton(int k) const { return {900.0f + 172.0f * float(k % 2), 422 + below() + 42.0f * float(k / 2), 166, 34}; }
+    float statusY() const { return 546 + below(); }
+    int presetTop(int n) const { return std::clamp(presetSel_ - kPresetRows / 2, 0, std::max(0, n - kPresetRows)); }
+
+    void label(std::string_view t, float x, float y, float size, Color c, Align al, float spacing) const {
+        if (pf::on()) pf::sized(t, x, y, size, c, al);
+        else gfx::text(FontId::Ui, t, x, y, size, c, al, spacing);
+    }
+    // How wide a text is as label() draws it (PulseForge's letters or the game's).
+    static float textWidth(const std::string& t, float size) {
+        return pf::on() ? pf::width(t, size / 13.0f) : gfx::measure(FontId::Ui, t, size).x;
+    }
+    // Words on lines within `width`, as they are (not translated again).
+    static std::vector<std::string> wrapPlain(const std::string& text, float size, float width) {
+        std::vector<std::string> lines;
+        std::string cur;
+        size_t i = 0;
+        while (i < text.size()) {
+            size_t j = text.find(' ', i);
+            if (j == std::string::npos) j = text.size();
+            const std::string word = text.substr(i, j - i);
+            const std::string tryLine = cur.empty() ? word : cur + " " + word;
+            if (!cur.empty() && textWidth(tryLine, size) > width) {
+                lines.push_back(cur);
+                cur = word;
+            } else {
+                cur = tryLine;
+            }
+            i = j + 1;
         }
-        psychUi().setPalette(s.noteColors);
+        if (!cur.empty()) lines.push_back(cur);
+        return lines;
+    }
+    static std::string fitWidth(const std::string& t, float w) {
+        if (textWidth(t, 18) <= w) return t;
+        std::string s = t;
+        while (!s.empty() && textWidth(s + "...", 18) > w) edui::popUtf8(s);
+        return s + "...";
+    }
+    void button(Rectangle b, const char* text, bool hot, bool on) const {
+        const bool forge = pf::on();
+        // Smaller when a language makes the word wider than the button.
+        const std::string shown(i18n::tr(text));
+        i18n::Untranslated already;
+        const float most = forge ? 16.0f : 20.0f, w = textWidth(shown, most);
+        const float size = w > b.width - 10 ? std::max(9.0f, most * (b.width - 10) / w) : most;
+        if (forge) {
+            const pf::Palette fp = pf::palette();
+            DrawRectangleRec(b, on ? fp.selected : hot ? fade(fp.selected, 0.6f) : fp.header);
+            DrawRectangleLinesEx(b, 1, fp.accent);
+            pf::sized(shown, b.x + b.width * 0.5f, b.y + (b.height - size) * 0.5f, size, on ? fp.title : fp.text, Align::Center);
+            return;
+        }
+        DrawRectangleRounded(b, 0.3f, 6, on ? Color{100, 71, 220, 220} : hot ? Color{70, 50, 150, 200} : Color{0, 0, 0, 150});
+        DrawRectangleRoundedLinesEx(b, 0.3f, 6, 1.5f, fade(kGold, on || hot ? 0.9f : 0.5f));
+        gfx::text(FontId::Ui, shown, b.x + b.width * 0.5f, b.y + (b.height - size) * 0.5f, size, on ? kGold : kIvory, Align::Center, 1.0f);
+    }
+    void say(std::string text, bool ok) {
+        status_ = std::move(text);
+        statusOk_ = ok;
+        statusAt_ = app().now;
+        sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);
+    }
+
+    // The selected note's colours from its bars, into the settings.
+    void apply() {
+        uint32_t* c = colorsOf(sel());
+        for (int k = 0; k < 3; ++k) {
+            const std::array<float, 3>& q = hsvAt(sel(), k);
+            const Color v = ColorFromHSV(q[0], q[1], q[2]);
+            c[k] = uint32_t(v.r) << 16 | uint32_t(v.g) << 8 | v.b;
+        }
+        if (!quants_) psychUi().setPalette(app().settings.noteColors);
+    }
+    void setColour(int i, int ch, uint32_t rgbValue) {
+        colorsOf(i)[ch] = rgbValue & 0xFFFFFFu;
+        hsvAt(i, ch) = toHsv(rgbValue);
+        if (!quants_) psychUi().setPalette(app().settings.noteColors);
+    }
+    void to063() {
+        App& a = app();
+        a.saveSettings();
+        a.applyNotePalette();
+        sfxPlay(Sfx::Scroll);
+        a.change(makeNoteColors063());
+    }
+    void switchSet() {
+        quants_ = !quants_;
+        loadHsv();
+        strip_ = float(firstShown());
+        presetSel_ = 0;
+        deleteArmed_ = -1;
+        sfxPlay(Sfx::Scroll);
+    }
+    void pick(int i) {
+        const int n = count();
+        sel_[quants_ ? 1 : 0] = ((i % n) + n) % n;
+        sfxPlay(Sfx::Scroll);
+    }
+
+    void copy(bool whole) {
+        const uint32_t* c = colorsOf(sel());
+        clip_ = whole ? notecolor::hexText(c, 3) : notecolor::hexText(c + row_ / 3, 1);
+        if (!platform::kMobile) SetClipboardText(clip_.c_str());
+        say(whole ? TextFormat(i18n::trf("Copied the note's colours: %s"), clip_.c_str()) : TextFormat(i18n::trf("Copied #%s"), clip_.c_str()), true);
+    }
+    // Three colours or more: the whole note; one or two: the colour picked.
+    void paste() {
+        std::vector<uint32_t> c;
+        const char* sys = platform::kMobile ? nullptr : GetClipboardText();
+        if (!(sys && notecolor::parseHexColors(sys, c)) && !notecolor::parseHexColors(clip_, c)) {
+            say(std::string(i18n::tr("The clipboard has no colour.")), false);
+            return;
+        }
+        if (c.size() >= 3) {
+            for (int k = 0; k < 3; ++k) setColour(sel(), k, c[size_t(k)]);
+            say(std::string(i18n::tr("Pasted the note's colours.")), true);
+        } else {
+            setColour(sel(), row_ / 3, c[0]);
+            say(TextFormat(i18n::trf("Pasted #%06X"), unsigned(c[0])), true);
+        }
+    }
+    void reset(Reset what) {
+        for (int i = 0; i < count(); ++i) {
+            if (what != Reset::All && i != sel()) continue;
+            for (int k = 0; k < 3; ++k)
+                if (what != Reset::Colour || k == row_ / 3) setColour(i, k, defaultsOf(i)[k]);
+        }
+        say(std::string(i18n::tr(what == Reset::Colour ? "The colour is back to its default."
+                                 : what == Reset::Note ? "The note's colours are back to their defaults."
+                                                       : "Every note's colours are back to their defaults.")),
+            true);
+    }
+
+    void startTyping(Typing what, const std::string& initial, const char* title) {
+        typing_ = what;
+        buf_ = initial;
+        if (platform::kMobile && platform::askText(std::string(i18n::tr(title)), initial)) asking_ = true;
+        sfxPlay(Sfx::Scroll);
+    }
+    void startHex() {
+        char b[8];
+        std::snprintf(b, sizeof b, "%06X", unsigned(colorsOf(sel())[row_ / 3] & 0xFFFFFFu));
+        startTyping(Typing::Hex, b, "Hex colour (RRGGBB):");
+    }
+    void startSave() { startTyping(Typing::Name, TextFormat(i18n::trf("Preset %d"), int(presetRows().size()) + 1), "Preset name:"); }
+    void finishTyping(Typing what, const std::string& text) {
+        if (what == Typing::Hex) {
+            std::vector<uint32_t> c;
+            if (!notecolor::parseHexColors(text, c)) {
+                i18n::Untranslated typed;
+                say(TextFormat(i18n::trf("Not a colour: %s"), text.c_str()), false);
+                return;
+            }
+            setColour(sel(), row_ / 3, c[0]);
+            say(TextFormat(i18n::trf("Set #%06X"), unsigned(c[0])), true);
+            return;
+        }
+        savePreset(notecolor::cleanPresetName(text));
+    }
+
+    // The saved presets of the set in view: indices into Settings::colorPresets.
+    std::vector<int> presetRows() const {
+        std::vector<int> r;
+        const std::vector<notecolor::SavedPreset>& all = app().settings.colorPresets;
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].quants == quants_) r.push_back(int(i));
+        return r;
+    }
+    void pickPreset(int k) {
+        const int n = int(presetRows().size());
+        if (n == 0) return;
+        presetSel_ = std::clamp(k, 0, n - 1);
+        deleteArmed_ = -1;
+        sfxPlay(Sfx::Scroll);
+    }
+    void savePreset(const std::string& name) {
+        App& a = app();
+        notecolor::SavedPreset p;
+        p.name = name;
+        p.quants = quants_;
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) p.colors.push_back(colorsOf(i)[k]);
+        std::vector<notecolor::SavedPreset>& all = a.settings.colorPresets;
+        auto same = std::find_if(all.begin(), all.end(), [&](const notecolor::SavedPreset& q) { return q.quants == quants_ && q.name == name; });
+        if (same != all.end()) {
+            *same = p;  // the same name: saved over
+        } else if (all.size() >= Settings::kMostColorPresets) {
+            say(std::string(i18n::tr("1,000 presets is the most: DELETE one first.")), false);
+            return;
+        } else {
+            all.push_back(p);
+        }
+        a.saveSettings();
+        const std::vector<int> rows = presetRows();
+        for (size_t k = 0; k < rows.size(); ++k)
+            if (all[size_t(rows[k])].name == name) presetSel_ = int(k);
+        i18n::Untranslated typed;
+        say(TextFormat(i18n::trf("Saved the preset \"%s\"."), name.c_str()), true);
+    }
+    void loadPreset() {
+        const std::vector<int> rows = presetRows();
+        if (rows.empty() || presetSel_ >= int(rows.size())) {
+            say(std::string(i18n::tr("No preset to load: S saves these colours as one.")), false);
+            return;
+        }
+        const notecolor::SavedPreset& p = app().settings.colorPresets[size_t(rows[size_t(presetSel_)])];
+        for (int i = 0; i < count(); ++i)
+            for (int k = 0; k < 3; ++k) setColour(i, k, p.colors[size_t(i * 3 + k)]);
+        i18n::Untranslated named;
+        say(TextFormat(i18n::trf("Loaded the preset \"%s\"."), p.name.c_str()), true);
+    }
+    void deletePreset() {
+        App& a = app();
+        const std::vector<int> rows = presetRows();
+        if (rows.empty() || presetSel_ >= int(rows.size())) return;
+        const int at = rows[size_t(presetSel_)];
+        const std::string name = a.settings.colorPresets[size_t(at)].name;
+        i18n::Untranslated named;
+        if (deleteArmed_ != at || a.now - deleteAt_ > 3.0) {  // twice, to be sure
+            deleteArmed_ = at;
+            deleteAt_ = a.now;
+            status_ = TextFormat(i18n::trf("DELETE again to delete \"%s\"."), name.c_str());
+            statusOk_ = true;
+            statusAt_ = a.now;
+            sfxPlay(Sfx::Scroll);
+            return;
+        }
+        a.settings.colorPresets.erase(a.settings.colorPresets.begin() + at);
+        a.saveSettings();
+        deleteArmed_ = -1;
+        presetSel_ = std::max(0, std::min(presetSel_, int(presetRows().size()) - 1));
+        say(TextFormat(i18n::trf("Deleted the preset \"%s\"."), name.c_str()), true);
+    }
+
+    // The mouse (and a finger): a click on a set, a note, a colour, the
+    // palette, a preset or a button; dragging a bar sets it; the wheel moves
+    // through the notes, or the presets when over them.
+    void mouse(Input& in) {
+        App& a = app();
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        const float wheel = in.wheel();
+        if (wheel != 0) {
+            if (CheckCollisionPointRec(m, presetPanel())) pickPreset(presetSel_ + (wheel > 0 ? -1 : 1));
+            else if (CheckCollisionPointRec(m, stripArea())) pick(sel() + (wheel > 0 ? -1 : 1));
+        }
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            auto hit = [&](Rectangle r) { return CheckCollisionPointRec(m, r); };
+            for (int t = 0; t < 2; ++t)
+                if (hit(tabBox(t)) && (t == 1) != quants_) switchSet();
+            if (hit(tabBox(2))) {
+                to063();
+                return;
+            }
+            if (hit(stripArea()))
+                for (int i = 0; i < count(); ++i)
+                    if (hit(noteBox(i)) && i != sel()) pick(i);
+            for (int ch = 0; ch < 3; ++ch) {
+                const Rectangle sw = swatchBox(ch);
+                if (hit(sw)) row_ = ch * 3;
+                if (hit({sw.x, sw.y + sw.height, sw.width, 26})) {  // its hex code: typed in
+                    row_ = ch * 3;
+                    startHex();
+                }
+            }
+            for (int r = 0; r < notecolor::kPaletteRows; ++r)
+                for (int c = 0; c < notecolor::kPaletteColumns; ++c)
+                    if (hit(paletteBox(r, c))) {
+                        setColour(sel(), row_ / 3, notecolor::kPalette[r][c]);
+                        sfxPlay(Sfx::Scroll);
+                    }
+            const int n = int(presetRows().size()), top = presetTop(n);
+            for (int k = 0; k < kPresetRows && top + k < n; ++k)
+                if (hit(presetRow(k))) pickPreset(top + k);
+            if (hit(presetButton(0))) startSave();
+            if (hit(presetButton(1))) loadPreset();
+            if (hit(presetButton(2))) deletePreset();
+            for (int k = 0; k < kButtons; ++k) {
+                if (!hit(actionButton(k))) continue;
+                switch (k) {
+                    case 0: copy(false); break;
+                    case 1: paste(); break;
+                    case 2: reset(Reset::Colour); break;
+                    case 3: reset(Reset::Note); break;
+                    case 4: reset(Reset::All); break;
+                    default: startHex(); break;
+                }
+            }
+        }
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && typing_ == Typing::None)
+            for (int r = 0; r < 9; ++r) {
+                const Rectangle b = bar(r);
+                if (!CheckCollisionPointRec(m, {b.x - 4, b.y - 6, b.width + 8, b.height + 12})) continue;
+                row_ = r;
+                const float f = saturate((m.x - b.x) / b.width);
+                hsvAt(sel(), r / 3)[size_t(r % 3)] = r % 3 == 0 ? f * 359.9f : f;
+                apply();
+            }
     }
 };
 
@@ -1307,6 +2475,226 @@ private:
 // holds and the receptors' hit animation. UP/DOWN (or a click on a name)
 // change it at once; P turns the Psych Engine interface, which the skins
 // belong to, on or off; ENTER or ESC save and go back.
+// Psych 0.6.3's Note Colors (issue #150): each arrow's hue, saturation and
+// brightness shifts, what a note skin with colours of its own takes (Note
+// colors' RGB colours are a colour template's, 0.7.3 and later). Laid out and
+// worked as 0.6.3's NotesSubState, as JS Engine had it before 0.7.3's colours
+// (issue #169): the four arrows down the left over menuDesat in pink, the
+// chosen one whole and the rest smaller and faded, the black bar behind it
+// with "Hue Saturation Brightness" and the three values in bold letters.
+// UP/DOWN the arrow, LEFT/RIGHT the value, ENTER changes it (LEFT/RIGHT, held
+// faster after half a second; ENTER or ESC stop), RESET (R) puts the arrow's
+// three (while changing, the value) back to 0. Beyond 0.6.3: SHIFT steps by
+// 10, the wheel changes the value, a click picks it (again: changes it), T
+// resets every arrow, TAB opens the 0.7.3+ tab.
+class NoteColors063State : public State {
+public:
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.keys = {{"RESET", KEY_R}, {"0.7.3+", KEY_TAB}};
+        return t;
+    }
+    void enter() override { value_ = app().settings.noteHsv[dir_][part_]; }
+    void update(double dt) override {
+        App& a = app();
+        Input& in = a.input;
+        Settings& s = a.settings;
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        if (in.pressed(KEY_TAB)) {  // the colour templates' colours
+            a.saveSettings();
+            a.applyNotePalette();
+            sfxPlay(Sfx::Scroll);
+            a.change(makeNoteColors());
+            return;
+        }
+        if (in.pressed(KEY_T)) {
+            for (int d = 0; d < 4; ++d)
+                for (int k = 0; k < 3; ++k) set(d, k, 0);
+            value_ = 0;
+            sfxPlay(Sfx::Cancel);
+        }
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            for (int d = 0; d < 4; ++d) {
+                for (int k = 0; k < 3; ++k)
+                    if (CheckCollisionPointRec(m, numberBox(d, k))) {
+                        if (d == dir_ && k == part_ && !changing_) {
+                            changing_ = true;
+                            hold_ = 0;
+                        } else {
+                            changing_ = false;
+                            dir_ = d, part_ = k;
+                        }
+                        value_ = s.noteHsv[dir_][part_];
+                        sfxPlay(Sfx::Scroll);
+                    }
+                if (!changing_ && CheckCollisionPointRec(m, Rectangle{kPosX, rowY(d), 157, 157}) && d != dir_) {
+                    dir_ = d;
+                    value_ = s.noteHsv[dir_][part_];
+                    sfxPlay(Sfx::Scroll);
+                }
+            }
+        }
+        if (changing_) {
+            const bool l = navDown(in, 2), r = navDown(in, 3);
+            if (hold_ < 0.5) {
+                const double step = shift ? 10 : 1;
+                if (navPressed(in, 2)) {
+                    change(-step);
+                    sfxPlay(Sfx::Scroll);
+                } else if (navPressed(in, 3)) {
+                    change(step);
+                    sfxPlay(Sfx::Scroll);
+                } else if (in.pressed(KEY_R)) {
+                    set(dir_, part_, 0);
+                    value_ = 0;
+                    sfxPlay(Sfx::Scroll);
+                }
+                hold_ = l || r ? hold_ + dt : 0;
+            } else {  // held: 90 a second for the hue, 50 for the others
+                const double add = part_ ? 50 : 90;
+                if (l) change(-dt * add);
+                else if (r) change(dt * add);
+                if (!l && !r) {
+                    sfxPlay(Sfx::Scroll);
+                    hold_ = 0;
+                }
+            }
+            if (in.back() || in.accept()) {
+                changing_ = false;
+                sfxPlay(Sfx::Cancel);
+            }
+        } else {
+            if (navPressed(in, 0)) pick((dir_ + 3) % 4, part_);
+            if (navPressed(in, 1)) pick((dir_ + 1) % 4, part_);
+            if (navPressed(in, 2) || in.pressed(KEY_Q)) pick(dir_, (part_ + 2) % 3);
+            if (navPressed(in, 3) || in.pressed(KEY_E)) pick(dir_, (part_ + 1) % 3);
+            if (in.pressed(KEY_R)) {
+                for (int k = 0; k < 3; ++k) set(dir_, k, 0);
+                value_ = 0;
+                sfxPlay(Sfx::Scroll);
+            }
+            if (in.accept()) {
+                changing_ = true;
+                hold_ = 0;
+                sfxPlay(Sfx::Scroll);
+            } else if (in.back()) {
+                a.saveSettings();
+                a.applyNotePalette();
+                sfxPlay(Sfx::Cancel);
+                a.change(makeOptions());
+                return;
+            }
+        }
+        const float wheel = in.wheel();
+        if (wheel != 0) {
+            value_ = s.noteHsv[dir_][part_];
+            change((wheel > 0 ? 1 : -1) * (shift ? 10 : 1));
+        }
+    }
+    void draw() override {
+        App& a = app();
+        const Settings& s = a.settings;
+        const PsychUi& ui = psychUi();
+        gfx::beginCanvas();
+        const auto bg = [&] { pm::background(pm::kDesat, Color{0xEA, 0x71, 0xFD, 255}); };
+        if (s.menuBlur) gfx::drawBlurred(bg);
+        else bg();
+        const float selY = rowY(dir_);
+        DrawRectangleRec({kPosX - 25, selY - 20, 870, 200}, fade(BLACK, 0.4f));
+        for (int d = 0; d < 4; ++d) {
+            const bool on = d == dir_;
+            const float alpha = on ? 1.0f : changing_ ? 0.0f : 0.6f, scale = on ? 1.0f : 0.75f;
+            if (alpha <= 0) continue;
+            ui.beginDir(d);
+            const bool drawn = ui.noteSprite(d, {kPosX, rowY(d)}, scale, alpha);
+            ui.endDir();
+            if (!drawn) gfx::drawNote(d, {kPosX + 78.5f, rowY(d) + 78.5f}, 150.0f * scale, alpha);
+            for (int k = 0; k < 3; ++k) {
+                const bool picked = on && k == part_;
+                const float na = picked ? 1.0f : changing_ ? 0.0f : 0.6f;
+                if (na > 0) pm::bold063(std::to_string(s.noteHsv[d][k]), numberBox(d, k).x, rowY(d) + 60, 1.0f, na);
+            }
+        }
+        // "Hue    Saturation  Brightness", Alphabet's plain letters at 0.6:
+        // set_scaleX scales the letters' places from the screen's left edge,
+        // so the words begin at 0.6 x 790 and sit on a line 110 under the bar's
+        // top + 50 (spaces 28, 2 between letters, all at 0.6).
+        const float A = ui.alphabetLetterHeight(false), h = (A > 0 ? A : 60.0f) * 0.6f, base = selY + 40;
+        static const char* words[3] = {"Hue", "Saturation", "Brightness"};
+        static const int spaces[3] = {4, 2, 0};
+        float x = 0.6f * (kPosX + 560);
+        for (int k = 0; k < 3; ++k) {
+            const std::string w = i18n::trText(words[k]);
+            i18n::Untranslated already;
+            pm::plain(w, x, base - h, h);
+            x += pm::plainWidth(w, h) + 0.6f * (2.0f * float(w.size()) + 28.0f * float(spaces[k]));
+        }
+        // What 0.6.3 leaves out: when these won't show in songs, why.
+        const char* note = !s.noteColorsOn ? "Enable note colors is off: songs show Psych's colours."
+                           : !ui.fixedColours() ? "For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's."
+                           : s.colorPreset() != notecolor::kNormal ? "Songs show these with Note color preset: Normal."
+                                                                   : "";
+        if (*note) {
+            const std::string t(i18n::trText(note));
+            i18n::Untranslated already;
+            const float tw = pm::vcrWidth(t, 18);
+            DrawRectangleRec({(gfx::W - tw) * 0.5f - 8, gfx::H - 26, tw + 16, 26}, fade(BLACK, 0.6f));
+            pm::vcr(t, gfx::W * 0.5f, gfx::H - 23, 18, WHITE, 0, 1.25f);
+        }
+        gfx::endCanvas();
+    }
+
+private:
+    static constexpr float kPosX = 230;
+    inline static int dir_ = 0, part_ = 0;  // as 0.6.3's, kept between visits
+    bool changing_ = false;
+    double hold_ = 0, value_ = 0;
+    static float rowY(int d) { return 165.0f * float(d) + 35.0f; }
+    // Where a value's bold letters go: 225 apart from 480, moved left by 20 a
+    // letter past the first (and 10 for a minus) as 0.6.3 centres them.
+    static Rectangle numberBox(int d, int k) {
+        const int v = app().settings.noteHsv[d][k];
+        const std::string t = std::to_string(v);
+        const float x = kPosX + 225.0f * float(k) + 250.0f - 20.0f * float(t.size() - 1) - (v < 0 ? 10.0f : 0.0f);
+        const float w = pm::boldWidth(t, 68);
+        return {x, rowY(d) + 60, std::max(60.0f, w), 70};
+    }
+    static bool navPressed(const Input& in, int d) {
+        static const int keys[4][3] = {{KEY_UP, KEY_W, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_UP},
+                                       {KEY_DOWN, KEY_S, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_DOWN},
+                                       {KEY_LEFT, KEY_A, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_LEFT},
+                                       {KEY_RIGHT, KEY_D, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT}};
+        return in.pressed(keys[d][0]) || in.pressed(keys[d][1]) || in.pressed(keys[d][2]);
+    }
+    static bool navDown(const Input& in, int d) {
+        static const int keys[4][3] = {{KEY_UP, KEY_W, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_UP},
+                                       {KEY_DOWN, KEY_S, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_DOWN},
+                                       {KEY_LEFT, KEY_A, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_LEFT},
+                                       {KEY_RIGHT, KEY_D, kPadBase + GAMEPAD_BUTTON_LEFT_FACE_RIGHT}};
+        return in.isDown(keys[d][0]) || in.isDown(keys[d][1]) || in.isDown(keys[d][2]);
+    }
+    void pick(int d, int k) {
+        dir_ = d, part_ = k;
+        value_ = app().settings.noteHsv[d][k];
+        sfxPlay(Sfx::Scroll);
+    }
+    // 0.6.3's updateValue: the value moved, held at -180..180 (hue) or
+    // -100..100, kept rounded.
+    void change(double by) {
+        const double most = part_ ? 100 : 180;
+        value_ += by;
+        if (std::floor(value_ + 0.5) < -most) value_ = -most;
+        else if (std::floor(value_ + 0.5) > most) value_ = most;
+        set(dir_, part_, int(std::floor(value_ + 0.5)));
+    }
+    static void set(int d, int k, int v) {
+        Settings& s = app().settings;
+        s.noteHsv[d][k] = clampv(v, k ? -100 : -180, k ? 100 : 180);
+        psychUi().setArrowHsv(s.noteHsv);
+    }
+};
+
 class NoteSkinState : public State {
 public:
     TouchLayout touchLayout() const override {
@@ -1446,24 +2834,41 @@ public:
         const float alphaAll = 1.0f;
         const Vector2 o = gfx::canvasOrigin();
         const float cs = gfx::canvasScale();
+        // A skin with colours of its own under a note color preset: as songs
+        // draw it (issue #174), every lane from the red arrow, each note in
+        // the preset's colour (the pattern at 120 BPM, Boyfriend's for Char-Based).
+        const bool tinted = skinOn && ui.presetArrows();
+        auto colourAt = [&](double t) -> uint32_t {
+            if (!tinted) return notecolor::kOwn;
+            const double beats = t / 500.0;
+            return notecolor::of(a.settings.colorPreset(), 1, 0, beats, 0x31B0D1, notecolor::rainbowTurns(t, beats, a.settings.rainbowTime),
+                                 0, true);
+        };
+        auto beginLane = [&](int dir, uint32_t rgb) {
+            if (rgb != notecolor::kOwn) ui.beginTinted(dir);
+            else beginDir(dir);
+        };
         BeginScissorMode(int(o.x + p.x * cs), int(o.y + p.y * cs), int(p.width * cs), int(p.height * cs));
         for (int dir = 0; dir < 4; ++dir) {
             const Vector2 c{p.x + p.width * 0.5f + (float(dir) - 1.5f) * gap, strumY};
             // The receptor lights up while a note of its lane is being hit.
             float conf = 0;
             double since = 1e9;  // the lighting note's hit, for the animation's frame
+            double litAt = 0;    // when that note was hit
             for (const PreviewNote& n : kPattern) {
                 if (n.lane != dir) continue;
                 const double at = std::fmod(ms - n.t + loop * 4, loop);  // time since this note's last hit
                 const double lit = std::max(n.len, 140.0);
                 if (at < lit) {
                     conf = std::max(conf, float(n.len > 0 && at < n.len ? 1.0 : 1.0 - (at - std::max(0.0, n.len)) / 140.0));
+                    if (at / 1000.0 < since) litAt = ms - at;
                     since = std::min(since, at / 1000.0);
                 }
             }
             const int state = conf > 0.01f ? 2 : 0;
-            if (state) beginDir(dir);  // idle receptors stay grey
-            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, notecolor::kOwn, sk);
+            const uint32_t litRgb = state ? colourAt(litAt) : notecolor::kOwn;
+            if (state) beginLane(dir, litRgb);  // idle receptors stay grey
+            const bool drawn = ui.strum(dir, c, size, state, alphaAll, 0, since, litRgb, sk);
             if (state) endDir();
             if (!drawn) {
                 if (conf > 0.01f) {
@@ -1474,24 +2879,25 @@ public:
                 }
             }
             // The notes coming up, and their holds, under the pattern's loop.
-            beginDir(dir);
+            beginLane(dir, tinted ? 0u : notecolor::kOwn);
             const double cycle = std::floor(ms / loop);
             for (int k = 0; k < 3; ++k)
                 for (const PreviewNote& n : kPattern) {
                     if (n.lane != dir) continue;
                     const double t = n.t + (cycle + k) * loop;
+                    const uint32_t rgb = colourAt(t);
                     if (n.len > 0 && ms < t + n.len) {
                         const float y0 = strumY + float(std::max(0.0, t - ms)) * speed;
                         const float y1 = strumY + float(t + n.len - ms) * speed;
                         const float al = alphaAll * saturate((fadeY - y0) / 80.0f);
-                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, notecolor::kOwn, true, sk))
+                        if (y1 > y0 + 1 && al > 0.01f && !ui.hold(dir, c.x, y0, y1, size * 0.3f, al, rgb, true, sk))
                             gfx::drawSustain(dir, c.x, y0, y1, size * 0.3f, al * 0.85f + 0.15f, true);
                     }
                     if (t < ms) continue;
                     const float y = strumY + float(t - ms) * speed;
                     const float al = alphaAll * saturate((fadeY - y) / 80.0f);
                     if (al <= 0.01f) continue;
-                    if (!ui.note(dir, {c.x, y}, size, al, 0, notecolor::kOwn, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
+                    if (!ui.note(dir, {c.x, y}, size, al, 0, rgb, sk)) gfx::drawNote(dir, {c.x, y}, size, al);
                 }
             endDir();
         }
@@ -1587,11 +2993,308 @@ private:
     }
 };
 
+// Options > Import settings... (issue #154, as H-Slice+JS's): the presets
+// in the saves folder - the JSON files Export settings wrote, under any
+// Export name - to choose the one that becomes the settings.
+class SettingsPresetsState : public State {
+public:
+    void enter() override {
+        App& a = app();
+        dir_ = a.userDir + "saves/";
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(std::u8string(dir_.begin(), dir_.end())), ec)) {
+            if (ec) break;
+            const std::u8string u = e.path().filename().u8string();
+            const std::string name(u.begin(), u.end());
+            if (e.is_regular_file(ec) && name.size() > 5 && toLower(name.substr(name.size() - 5)) == ".json") names_.push_back(name);
+        }
+        std::sort(names_.begin(), names_.end(), [](const std::string& x, const std::string& y) { return toLower(x) < toLower(y); });
+        // The one Export settings writes now first under the cursor.
+        for (size_t i = 0; i < names_.size(); ++i)
+            if (names_[i] == OptionsState::exportFileName()) sel_ = int(i);
+        anim_ = float(sel_);
+    }
+    void update(double dt) override {
+        App& a = app();
+        Input& in = a.input;
+        anim_ = approach(anim_, float(sel_), 14.0f, float(dt));
+        if (in.back() && !in.pressed(KEY_BACKSPACE)) {
+            sfxPlay(Sfx::Cancel);
+            back();
+            return;
+        }
+        const int n = int(names_.size());
+        if (n == 0) return;
+        int to = sel_;
+        if (in.up()) to = (sel_ + n - 1) % n;
+        if (in.down()) to = (sel_ + 1) % n;
+        const float wheel = in.wheel();
+        if (wheel > 0.5f) to = std::max(0, sel_ - 1);
+        if (wheel < -0.5f) to = std::min(n - 1, sel_ + 1);
+        bool pick = in.accept();
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            const Vector2 m = gfx::toCanvas(GetMousePosition());
+            for (int i = 0; i < n; ++i)
+                if (CheckCollisionPointRec(m, rowBox(i))) {
+                    pick = pick || i == sel_;  // a second click on it chooses it
+                    to = i;
+                }
+        }
+        if (to != sel_) {
+            sel_ = to;
+            sfxPlay(Sfx::Scroll);
+        } else if (pick) {
+            const bool ok = OptionsState::importSettings(dir_ + names_[size_t(sel_)]);
+            sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);
+            if (ok) back();
+        }
+    }
+    void draw() override {
+        App& a = app();
+        gfx::beginCanvas();
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = "UP/DOWN: preset   ENTER or click it again: import   ESC back";
+        const std::string info = names_.empty() ? std::string(i18n::tr("No presets yet: Export settings writes one"))
+                                                : std::string(TextFormat(i18n::trf("%d to choose from"), int(names_.size())));
+        const std::string where = platform::displayPath(dir_);
+        if (forge) {
+            pf::frame("IMPORT SETTINGS", pf::Surface::Generic, keys, a.now);
+            i18n::Untranslated already;
+            pf::statusBar(info + "  //  " + where, names_.empty() ? pf::kBad : pf::kGood);
+        } else {
+            drawMenuBackground(a.now, 0x5C9CFF, menuPulse());
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.3f));
+            gfx::text(FontId::Title, "IMPORT SETTINGS", 60, 22, 48, kGold, Align::Left, 2.0f);
+            i18n::Untranslated already;
+            gfx::text(FontId::Ui, info + "  //  " + where, 64, 82, 22, fade(kIvory, 0.8f), Align::Left, 1.0f);
+        }
+        const float top = 120, bottom = a.touchMode ? 390.0f : 640.0f, mid = (top + bottom) * 0.5f - 22;
+        for (int i = 0; i < int(names_.size()); ++i) {
+            const Rectangle b = rowBox(i);
+            if (b.y < top - 4 || b.y + b.height > bottom + 4) continue;
+            const bool on = i == sel_;
+            const float alpha = saturate(1.0f - std::fabs(b.y - mid) / (bottom - top) * 1.2f) * 0.7f + 0.3f;
+            const std::string& name = names_[size_t(i)];
+            i18n::Untranslated already;
+            if (forge) {
+                if (on) {
+                    DrawRectangleRec(b, fp.selected);
+                    DrawRectangleLinesEx(b, 1, fp.accent);
+                    DrawRectangleRec({b.x, b.y, 4, b.height}, fp.accent);
+                }
+                pf::text(pf::fit((on ? "> " : "  ") + name, 1.6f, b.width - 24), b.x + 16, b.y + 15, 1.6f, fade(on ? fp.title : fp.text, alpha));
+                continue;
+            }
+            if (on) DrawRectangleRounded(b, 0.3f, 8, Color{100, 71, 220, 110});
+            gfx::text(FontId::Ui, on ? "> " + name : name, b.x + 16, b.y + 6, 30, fade(on ? kGold : kIvory, alpha), Align::Left, 1.5f);
+        }
+        if (!forge) gfx::text(FontId::Ui, keys, gfx::W * 0.5f, gfx::H - 34, 20, fade(kIvory, 0.7f), Align::Center, 1.0f);
+        gfx::endCanvas();
+    }
+
+private:
+    std::string dir_;
+    std::vector<std::string> names_;
+    int sel_ = 0;
+    float anim_ = 0;
+    Rectangle rowBox(int i) const {
+        const float mid = (120.0f + (app().touchMode ? 390.0f : 640.0f)) * 0.5f - 22;
+        return {80, mid + (float(i) - anim_) * 48, 900, 44};
+    }
+    static void back() {
+        gLastOptionsRow = "Import settings...";
+        app().change(makeOptions());
+    }
+};
+
 std::unique_ptr<State> makeNoteSkins() { return std::make_unique<NoteSkinState>(); }
+std::unique_ptr<State> makeSettingsPresets() { return std::make_unique<SettingsPresetsState>(); }
 std::unique_ptr<State> makeNoteColors() { return std::make_unique<NoteColorsState>(); }
+std::unique_ptr<State> makeNoteColors063() { return std::make_unique<NoteColors063State>(); }
 std::unique_ptr<State> makeKeyBindings() { return std::make_unique<KeyBindState>(); }
 
 std::unique_ptr<State> makeOptions() { return std::make_unique<OptionsState>(); }
+// Options > Adjust Delay and Combo (issue #104, Psych's NoteOffsetState):
+// the rating and the combo's digits where songs pop them up, dragged with
+// the mouse or a finger, or moved with the arrows (the rating) and W A S D
+// (the digits), SHIFT for ten pixels at a time; TAB turns to the delay, the
+// audio offset set with the arrows against a metronome and a falling note
+// that shows where the beat is with it. R resets what is shown; ESC or
+// ENTER keeps the changes.
+class AdjustComboState : public State {
+public:
+    bool wantsMenuMusic() const override { return false; }
+    TouchLayout touchLayout() const override {
+        TouchLayout t;
+        t.pad = false;
+        if (delay_) t.keys = {{"-", KEY_LEFT}, {"+", KEY_RIGHT}, {"COMBO", KEY_TAB}, {"RESET", KEY_R}, {"BACK", KEY_ESCAPE}};
+        else t.keys = {{"DELAY", KEY_TAB}, {"RESET", KEY_R}, {"BACK", KEY_ESCAPE}};
+        return t;
+    }
+    void enter() override {
+        App& a = app();
+        a.stopMenuMusic();
+        // The calibration's metronome: 16 beats at 120 BPM, accent on every bar.
+        synth::Stereo st(size_t(8.0 * synth::SR));
+        for (int b = 0; b < 16; ++b) {
+            synth::bell(st, nullptr, b * 0.5, b % 4 == 0 ? 88 : 81, 0.9f, 0);
+            synth::kick(st, b * 0.5, 0.5f, 0.6f);
+        }
+        auto pcm = std::make_shared<Pcm>();
+        pcm->channels = 2;
+        pcm->data = synth::toPcm16(st, 0.8f);
+        a.mixer.setTracks(pcm, nullptr, nullptr);
+        a.mixer.setRate(1.0);
+        a.mixer.setLoop(true, 0, 8.0);
+        a.mixer.play(0);
+    }
+    void update(double) override {
+        App& a = app();
+        Input& in = a.input;
+        Settings& s = a.settings;
+        clock_ = a.mixer.time(a.now) * 1000.0;
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        const float step = shift ? 10.0f : 1.0f;
+        if (in.pressed(KEY_ESCAPE) || in.pressed(KEY_BACKSPACE) || in.pressed(KEY_ENTER)) {
+            a.saveSettings();
+            sfxPlay(in.pressed(KEY_ENTER) ? Sfx::Confirm : Sfx::Cancel);
+            gOptionsSubScreen = true;
+            a.change(makeOptions());
+            return;
+        }
+        if (in.pressed(KEY_TAB)) {
+            delay_ = !delay_;
+            dragging_ = -1;
+            sfxPlay(Sfx::Scroll);
+        }
+        if (delay_) {
+            if (in.pressed(KEY_R)) s.offsetMs = 0;
+            const int dir = in.left() ? -1 : in.right() ? 1 : 0;
+            if (dir) s.offsetMs = std::clamp(s.offsetMs + float(dir) * step, -300.0f, 300.0f);
+            return;
+        }
+        float* off = s.comboOffset;
+        if (in.pressed(KEY_R)) off[0] = off[1] = off[2] = off[3] = 0;
+        auto nudge = [&](int k, float d, float lim) { off[k] = std::clamp(off[k] + d, -lim, lim); };
+        if (in.left()) nudge(0, -step, 600);
+        if (in.right()) nudge(0, step, 600);
+        if (in.up()) nudge(1, step, 400);
+        if (in.down()) nudge(1, -step, 400);
+        if (in.pressed(KEY_A)) nudge(2, -step, 600);
+        if (in.pressed(KEY_D)) nudge(2, step, 600);
+        if (in.pressed(KEY_W)) nudge(3, step, 400);
+        if (in.pressed(KEY_S)) nudge(3, -step, 400);
+        // The mouse or a finger: grab one and move it.
+        const Vector2 m = gfx::toCanvas(GetMousePosition());
+        if (in.mousePressed(MOUSE_BUTTON_LEFT) && !(a.touchMode && a.touch.covers(GetMousePosition()))) {
+            dragging_ = CheckCollisionPointRec(m, ratingBox()) ? 0 : CheckCollisionPointRec(m, comboBox()) ? 1 : -1;
+            grab_ = m;
+        }
+        if (dragging_ >= 0 && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            const int k = dragging_ * 2;
+            nudge(k, m.x - grab_.x, 600);
+            nudge(k + 1, grab_.y - m.y, 400);  // y goes up
+            grab_ = m;
+        }
+        if (in.mouseReleased(MOUSE_BUTTON_LEFT)) dragging_ = -1;
+    }
+    void draw() override {
+        App& a = app();
+        const Settings& s = a.settings;
+        const PsychUi& ui = psychUi();
+        gfx::beginCanvas();
+        const bool forge = pf::on();
+        const pf::Palette fp = pf::palette();
+        const char* keys = delay_ ? (a.touchMode ? "- / + change the delay" : "LEFT/RIGHT delay (SHIFT: 10 ms)   TAB combo   R reset   ESC back")
+                                  : (a.touchMode ? "Drag the rating and the combo where you want them"
+                                                 : "ARROWS rating   W A S D combo   SHIFT: 10 px   drag with the mouse   TAB delay   R reset   ESC back");
+        if (forge) pf::frame("ADJUST DELAY AND COMBO", pf::Surface::Generic, keys, a.now);
+        else {
+            drawMenuBackground(a.now, 0x5CC8FF, 0);
+            gfx::text(FontId::Title, "ADJUST DELAY AND COMBO", gfx::W / 2, 40, 44, kGold, Align::Center, 2.0f);
+        }
+        const Color ink = forge ? fp.text : kIvory, accent = forge ? fp.accent : kGold;
+        if (delay_) {
+            // The beat as the note shows it, the offset taken away as songs take it.
+            const double vis = clock_ - s.offsetMs;
+            const double frac = std::fmod(vis / 500.0 + 1000.0, 1.0);
+            const float pulse = float(std::exp(-frac * 7.0));
+            gfx::glow({640, 300}, 110 + 50 * pulse, fade(accent, 0.35f + 0.4f * pulse));
+            DrawCircleV({640, 300}, 44 + 12 * pulse, fade(accent, 0.85f));
+            gfx::drawReceptor(gfx::kDown, {640, 520}, 90, WHITE);
+            for (int k = -1; k < 6; ++k) {
+                const double beatT = (std::floor(vis / 500.0) + k) * 500.0;
+                const float y = 520 + float(beatT - vis) * 0.9f;
+                if (y > 460 && y < 760) gfx::drawNote(gfx::kDown, {640, y}, 90);
+            }
+            const std::string t = TextFormat(i18n::trf("Audio offset: %+d ms"), int(std::lround(s.offsetMs)));
+            i18n::Untranslated already;
+            if (forge) pf::text(t, gfx::W / 2, 150, 2.0f, fp.title, Align::Center);
+            else gfx::text(FontId::Ui, t, gfx::W / 2, 140, 34, WHITE, Align::Center, 1.5f);
+        } else {
+            // Where songs pop them up (the middle of the screen as the stage's).
+            DrawLine(0, gfx::H / 2, gfx::W, gfx::H / 2, fade(ink, 0.15f));
+            DrawLine(int(gfx::W * 0.35f), 0, int(gfx::W * 0.35f), gfx::H, fade(ink, 0.15f));
+            const Rectangle rb = ratingBox(), cb = comboBox();
+            if (dragging_ == 0) DrawRectangleLinesEx(rb, 2, fade(accent, 0.8f));
+            if (dragging_ == 1) DrawRectangleLinesEx(cb, 2, fade(accent, 0.8f));
+            if (psychLook()) {
+                const Vector2 rs = ui.ratingSize(0);
+                ui.ratingAt(0, rb.x, rb.y, std::floor(rs.x * 0.7f) / rs.x, 1.0f);
+                float x = cb.x;
+                for (const char d : std::string("123")) {
+                    const Vector2 ns = ui.numSize(d - '0');
+                    if (ns.x > 0) ui.numAt(d - '0', x, cb.y, std::floor(ns.x * 0.5f) / ns.x, 1.0f);
+                    x += 43.0f;
+                }
+            } else {
+                gfx::text(FontId::Title, ratingInfo(kDivine).name, rb.x + rb.width * 0.5f, rb.y, 46, Color{255, 215, 100, 255}, Align::Center, 2.5f);
+                gfx::text(FontId::Ui, "x123", cb.x + cb.width * 0.5f, cb.y, 34, WHITE, Align::Center, 2.0f);
+            }
+            const std::string t = TextFormat(i18n::trf("Rating: %+d, %+d    Combo: %+d, %+d"), int(std::lround(s.comboOffset[0])),
+                                             int(std::lround(s.comboOffset[1])), int(std::lround(s.comboOffset[2])),
+                                             int(std::lround(s.comboOffset[3])));
+            i18n::Untranslated already;
+            if (forge) pf::text(t, gfx::W / 2, 122, 1.3f, fp.muted, Align::Center);
+            else gfx::text(FontId::Ui, t, gfx::W / 2, 96, 24, fade(kIvory, 0.8f), Align::Center);
+        }
+        if (!forge) {
+            DrawRectangleRec({0, gfx::H - 40, gfx::W, 40}, Color{0, 0, 0, 150});
+            gfx::text(FontId::Ui, keys, gfx::W / 2, gfx::H - 33, 20, Color{220, 214, 235, 255}, Align::Center);
+        }
+        gfx::endCanvas();
+    }
+
+private:
+    // Psych's pictures when the Psych Engine interface has them, else the game's own letters.
+    static bool psychLook() { return psychUi().active() && psychUi().ratingSize(0).x > 0; }
+    // Where the rating and the digits are, as songs place them (popUpScore's, before they fall).
+    Rectangle ratingBox() const {
+        const float* off = app().settings.comboOffset;
+        if (psychLook()) {
+            const Vector2 rs = psychUi().ratingSize(0);
+            const float k = std::floor(rs.x * 0.7f) / rs.x;
+            return {gfx::W * 0.35f - 40.0f + off[0], (gfx::H - rs.y) * 0.5f - 60.0f - off[1], rs.x * k, rs.y * k};
+        }
+        return {gfx::W / 2 + off[0] - 110, 300 - off[1], 220, 52};
+    }
+    Rectangle comboBox() const {
+        const float* off = app().settings.comboOffset;
+        if (psychLook()) {
+            const Vector2 ns = psychUi().numSize(1);
+            const float h = ns.y * (ns.x > 0 ? std::floor(ns.x * 0.5f) / ns.x : 0.5f);
+            return {gfx::W * 0.35f - 90.0f + off[2], (gfx::H - ns.y) * 0.5f + 80.0f - off[3], 43.0f * 3, std::max(h, 30.0f)};
+        }
+        return {gfx::W / 2 + off[2] - 60, 352 - off[3], 120, 40};
+    }
+    bool delay_ = false;
+    int dragging_ = -1;  // 0 the rating, 1 the combo
+    Vector2 grab_{};
+    double clock_ = 0;
+};
+
 std::unique_ptr<State> makeCalibration() { return std::make_unique<CalibrationState>(); }
+std::unique_ptr<State> makeAdjustCombo() { return std::make_unique<AdjustComboState>(); }
 
 }  // namespace gh

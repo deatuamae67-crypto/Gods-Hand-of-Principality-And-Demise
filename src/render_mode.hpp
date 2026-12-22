@@ -28,12 +28,126 @@
 
 namespace gh {
 
+// The render limiter's settings (issue #166: Options > Render mode, under
+// Limiter audio).
+struct LimiterSettings {
+    float ceilingDb = -1.0f;  // the loudest the sound goes: -1 dBTP leaves room for the encoder's overshoot
+    float gainDb = 0;         // the sound's gain on its way in
+    float releaseMs = 100;    // back to the sound's own level after a peak
+    float lookMs = 3;         // the gain starts falling this long before a peak
+    bool truePeak = true;     // the wave between the samples held under the ceiling too (off: the samples alone)
+    // Disable loudness (issue #173): the loudness held too, not just the
+    // peaks - no 400 ms of the sound louder than loudnessLufs - and nothing
+    // made louder (a gain over 0 dB not applied).
+    bool disableLoudness = false;
+    float loudnessLufs = -14.0f;
+    // Shotcut's Limiter (issue #176): as the filter of the Shotcut video
+    // editor limits - its Input gain, Limit (ceilingDb) and Release, a
+    // look-ahead of 5 ms, the samples' peaks held (not the wave between
+    // them), both channels at one gain falling in a straight line to each
+    // peak, and the gain back to 0 dB over the whole release (in a straight
+    // line in dB from where it was), so the sound right after a loud hit -
+    // its echo - is held down with it instead of coming straight back.
+    bool shotcut = false;
+    static constexpr float kShotcutLookMs = 5.0f;
+    // The Limiter style setting's (0: the game's, 1: Shotcut's) settings for the limiter.
+    static LimiterSettings forStyle(int style, const LimiterSettings& game, float shotcutGainDb, float shotcutLimitDb,
+                                    float shotcutReleaseS) {
+        LimiterSettings s = game;
+        if (style != 1) return s;
+        s.shotcut = true;
+        s.gainDb = shotcutGainDb;
+        s.ceilingDb = shotcutLimitDb;
+        s.releaseMs = shotcutReleaseS * 1000.0f;
+        s.lookMs = kShotcutLookMs;
+        s.truePeak = false;
+        return s;
+    }
+};
+
 struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
     int encoder = 0;  // index into renderEncoders()
     int bitrateMbps = 20;  // 0: lossless
     bool audio = true;
+    bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
+    LimiterSettings limit;
+};
+
+// Render mode videos (issue #104): a look-ahead peak limiter for the video's
+// sound. The gain falls over the look-ahead before a peak (3 ms), so no
+// sample passes the ceiling and nothing is cut off, and comes back over the
+// release (about 100 ms). The peaks it keeps under the ceiling are the true
+// ones (issue #165): the wave between the samples too, four times as fine, as
+// an AAC decoder rebuilds it, so the encoded sound does not go past full scale
+// either. Its sound comes out latency() frames late: the first ones out are
+// dropped and flush() gives the last ones, so every sample of the video stays
+// in its place. LimiterSettings (issue #166) change its ceiling, input gain,
+// release, look-ahead and true peak. With Disable loudness (issue #173) the
+// sound's loudness is held first: ITU-R BS.1770's (K-weighted, as LUFS, what
+// YouTube measures) over every 400 ms, under the limit - each frame at the
+// gain the loudest 400 ms around it allows, worked out 400 ms ahead, so a
+// loud part comes down before it starts and stays down to its end; the
+// gain comes back over half a second, and nothing is made louder.
+class AudioLimiter {
+public:
+    static constexpr unsigned kRate = 44100;
+    static constexpr unsigned kTaps = 12, kAhead = 6;  // the between-samples filter: 12 frames, 6 of them ahead
+    static constexpr unsigned kLoudWin = kRate * 2 / 5;  // 400 ms: BS.1770's momentary loudness
+    explicit AudioLimiter(const LimiterSettings& s = {});
+    // Stereo frames in; `out` gets the ones ready (as many as come in, less
+    // the first latency() of all).
+    void process(const float* in, unsigned frames, std::vector<float>& out);
+    void flush(std::vector<float>& out);  // the last latency() frames
+    unsigned latency() const { return look_ + kAhead + (level_ ? kLoudWin - 1 : 0); }
+    float ceiling() const { return ceiling_; }  // linear: 10^(dB / 20)
+    float gain() const { return gain_; }   // the last frame's
+    // The true peak of a stereo stream (the samples and four points between
+    // each two, the first and last kAhead frames read but not measured): what
+    // the limiter keeps under its ceiling. For the tests.
+    static float truePeak(const float* stereo, size_t frames);
+    // A stereo stream's loudness in LUFS (BS.1770, K-weighted, ungated):
+    // all of it, and its loudest 400 ms (every 10 ms). For the tests.
+    static double loudness(const float* stereo, size_t frames);
+    static double loudestMomentary(const float* stereo, size_t frames);
+
+private:
+    void step(float l, float r, std::vector<float>& out);
+    bool level(float& l, float& r);  // the loudness stage: false while its window fills
+    void limit(float l, float r, float peak, std::vector<float>& out);
+    float ceiling_, release_, gainIn_;
+    unsigned look_;                // the look-ahead, in frames
+    bool truePeak_;
+    float ring_[2][16] = {};       // the last kTaps frames in, for the filter
+    uint64_t in_ = 0;              // frames in so far
+    float segBefore_ = 0;          // the true peak between the frame limited last and the one before it
+    float gain_ = 1.0f;
+    bool shotcut_ = false;         // Shotcut's release (back to 0 dB over releaseFrames_)
+    float releaseFrames_ = 1;
+    double riseBy_ = 0;            // Shotcut's release: ln(gain) up by this a frame (0: not rising)
+    double riseLn_ = 0;            // and ln(gain) on its way back to 0 dB
+    uint64_t n_ = 0;               // frames in so far
+    std::vector<float> delay_;     // the last look_ + 1 frames in (stereo)
+    std::vector<float> mins_;      // the last look_ window minima, averaged
+    double minSum_ = 0;
+    std::deque<std::pair<uint64_t, float>> window_;  // the gains wanted, rising: their sliding minimum
+    // The loudness stage (Disable loudness).
+    struct KWeighting {  // BS.1770's two filters, both channels
+        double pre[5], rlb[5];
+        double s[2][4] = {};
+        KWeighting();
+        double run(int ch, double x);
+    };
+    bool level_ = false;
+    double levelTarget_ = 0;            // the limit as a sum of K-weighted squares over the window
+    KWeighting kw_;
+    std::vector<float> levelDelay_;     // the last kLoudWin frames in (stereo)
+    std::vector<double> levelSq_;       // their K-weighted squares, left and right added
+    double levelSum_ = 0;
+    uint64_t levelN_ = 0;
+    std::deque<std::pair<uint64_t, float>> levelMin_;  // the gains the windows want: their sliding minimum
+    float levelGain_ = 1.0f, levelRelease_ = 0;
 };
 
 // The encoders on offer: the label in the options and the container they use.
@@ -94,6 +208,9 @@ private:
     FILE* wav_ = nullptr;
     uint64_t audioFrames_ = 0;
     std::vector<int16_t> pcm_;
+    std::unique_ptr<AudioLimiter> limiter_;
+    std::vector<float> limited_;
+    void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
 
     // The encoder's thread: frames (and, on Android, sound) wait here, at

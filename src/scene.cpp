@@ -2,6 +2,7 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "scene.hpp"
+#include "flixel_default.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -174,6 +175,22 @@ std::string Files::find(const std::string& relIn) const {
         if (!(found = resolveIn(r, rel)).empty()) break;
     sharedFound_.emplace(rel, found);
     return found;
+}
+
+std::string Files::findFirst(std::initializer_list<std::string> rels, size_t rootFirst) const {
+    for (size_t i = 0; i < std::min(rootFirst, roots_.size()); ++i)
+        for (const std::string& relIn : rels) {
+            std::string rel = relIn;
+            while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) rel.erase(0, 1);
+            if (rel.empty() || rel.find("..") != std::string::npos) continue;
+            std::string f = resolveIn(roots_[i], rel);
+            if (!f.empty()) return f;
+        }
+    for (const std::string& rel : rels) {
+        std::string f = find(rel);
+        if (!f.empty()) return f;
+    }
+    return "";
 }
 
 std::string Files::findOwn(const std::string& relIn) const {
@@ -677,10 +694,17 @@ void Character::dance() {
     }
 }
 
+static uint64_t gAnimSerial = 0;
+uint64_t animSerial() { return gAnimSerial; }
+static double gFrameStamp = 0;
+void setFrameStamp(double t) { gFrameStamp = t; }
+double frameStamp() { return gFrameStamp; }
+
 void Character::playAnim(const std::string& n, bool force, bool rev, int startFrame) {
     specialAnim = false;
     lastAnim = n;
     lastAnimAt = now;
+    lastAnimSerial = ++gAnimSerial;
     if (builtin) return;
     play(n, force, rev, startFrame);
     if (name == "gf" || name.rfind("gf-", 0) == 0) {
@@ -690,12 +714,28 @@ void Character::playAnim(const std::string& n, bool force, bool rev, int startFr
     }
 }
 
-void Character::sing(const std::string& anim) {
+void Character::sing(const std::string& anim, double noteMs) {
     holdTimer = 0;
-    // Every note starts the pose over, as Psych and JS Engine do (issue #92:
-    // spam shows as spam). The same pose twice in one frame is one start.
-    if (!builtin && anim == lastAnim && now == lastAnimAt && !specialAnim) return;
+    // Every note starts the pose over (issue #92: spam shows as spam), once a
+    // frame: the frame's first note's (H-Slice's bfHit, issues #153 and #163).
+    // Spam in several directions then changes pose every frame as in
+    // H-Slice+JS, instead of the last lane hit taking it every frame.
+    if (!builtin && !specialAnim && now == singFrame && gFrameStamp == singStamp && !(noteMs < singNoteMs)) return;
+    singFrame = now;
+    singStamp = gFrameStamp;
+    singNoteMs = noteMs;
     playAnim(anim, true);
+}
+
+static int gPoseLength[2] = {0, 0};  // Options: Sing pose length (yours, the others')
+static double gPoseRate = 1.0, gPoseMult = 1.0;  // the playback rate, JS Engine's singDurMult
+void Character::setPoseLengths(int player, int others) {
+    gPoseLength[0] = std::clamp(player, 0, 4);
+    gPoseLength[1] = std::clamp(others, 0, 4);
+}
+void Character::setPoseTiming(double rate, double mult) {
+    gPoseRate = rate > 0 ? rate : 1.0;
+    gPoseMult = mult > 0 ? mult : 1.0;
 }
 
 void Character::updateChar(double dt, double stepMs, bool playerHolding) {
@@ -718,11 +758,21 @@ void Character::updateChar(double dt, double stepMs, bool playerHolding) {
     const bool singing = an.rfind("sing", 0) == 0;
     if (singing) holdTimer += dt;
     else if (isPlayer) holdTimer = 0;
-    // Psych's stepCrochet * 0.0011 * singDuration, but never under 0.2 s: past
-    // ~330 BPM a pose would flick back to idle between notes (JS Engine
-    // lengthens it from 500 BPM for the same reason).
-    const double limit = std::max(stepMs * 0.0011 * singDuration, 0.2);
-    if (singing && holdTimer >= limit) {
+    // Psych's, JS Engine's and Threadripper's stepCrochet * 0.0011 / playback
+    // rate * singDuration, at the song's tempo of the moment (its BPM changes
+    // too) and as short as that makes it (issue #167: poses were held at least
+    // 0.2 s, so from about 330 BPM they no longer followed the song), times JS
+    // Engine's singDurMult (the GF speed from 500 BPM). Options: Sing pose
+    // length (#104) - Slow, Medium and Fast as at 100, 150 and 250 BPM
+    // whatever the song's (Slow is Threadripper's Fixed); Full-Animation to
+    // the end of the pose's animation too.
+    const int mode = isPlayer ? gPoseLength[0] : gPoseLength[1];
+    static constexpr double kFixedStep[5] = {0, 0, 150.0, 100.0, 60.0};
+    const double step = mode >= 2 && mode <= 4 ? kFixedStep[mode] : stepMs;
+    const double limit = step * 0.0011 / gPoseRate * singDuration * gPoseMult;
+    const Anim* ca = builtin ? nullptr : curAnim();
+    const bool waitAnim = mode == 1 && ca && !ca->loop && !finished;
+    if (singing && holdTimer >= limit && !waitAnim) {
         const bool missAnim = an.size() >= 4 && an.compare(an.size() - 4, 4, "miss") == 0;
         if (!isPlayer || (!playerHolding && !missAnim)) {
             dance();
@@ -1097,32 +1147,76 @@ bool Scene::crossFade(const Character& c, uint8_t group, int limit, int mode, bo
     return true;
 }
 
+int Scene::memberCount() const { return memberIndex(order.size()); }
+
+int Scene::memberIndex(size_t pos) const {
+    int m = 0;
+    for (size_t i = 0; i < pos && i < order.size(); ++i)
+        if (!inGfGroup(i)) ++m;
+    return m;
+}
+
+size_t Scene::insertPos(int member) const {
+    // The first place with that many members before it that is not inside
+    // gfGroup: inserting just past gfGroup goes after gf too.
+    int m = 0;
+    size_t i = 0;
+    for (; i < order.size(); ++i) {
+        if (inGfGroup(i)) continue;
+        if (m >= member) break;
+        ++m;
+    }
+    return i;
+}
+
+SpritePtr Scene::member(int index) const {
+    if (index < 0) return nullptr;
+    int m = 0;
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (inGfGroup(i)) continue;
+        if (m++ == index) return order[i];
+    }
+    return nullptr;
+}
+
+void Scene::insertMember(int member, const SpritePtr& s) {
+    remove(s);
+    order.insert(order.begin() + std::ptrdiff_t(insertPos(std::max(0, member))), s);
+    s->inScene = true;
+}
+
 int Scene::indexOf(std::string_view name) const {
     const Sprite* target = nullptr;
     const std::string l = toLower(name);
     if (l == "gfgroup") target = gfMarker.get();
     else target = find(name);
     for (size_t i = 0; i < order.size(); ++i)
-        if (order[i].get() == target) return int(i);
+        if (order[i].get() == target) return memberIndex(inGfGroup(i) ? i - 1 : i);  // gf: gfGroup's index
     return -1;
 }
 
 void Scene::setOrder(std::string_view name, int pos) {
     // Psych: remove(obj) then insert(position, obj), so a sprite made but
     // never added (makeAnimatedLuaSprite without addLuaSprite, as extra
-    // character scripts do) joins the scene there.
-    SpritePtr s;
-    if (const int i = indexOf(name); i >= 0) {
-        s = order[size_t(i)];
-        order.erase(order.begin() + i);
-    } else {
+    // character scripts do) joins the scene there. gfGroup moves with gf.
+    const std::string l = toLower(name);
+    const Sprite* target = l == "gfgroup" ? gfMarker.get() : find(name);
+    std::vector<SpritePtr> moving;
+    for (size_t i = 0; target && i < order.size(); ++i) {
+        if (order[i].get() != target) continue;
+        const bool withGf = order[i] == gfMarker && inGfGroup(i + 1);
+        moving.assign(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(i + (withGf ? 2 : 1)));
+        order.erase(order.begin() + std::ptrdiff_t(i), order.begin() + std::ptrdiff_t(i + moving.size()));
+        break;
+    }
+    if (moving.empty()) {
         const auto it = objects.find(name);
         if (it == objects.end() || !it->second) return;
-        s = it->second;
+        moving.push_back(it->second);
     }
-    pos = clampv(pos, 0, int(order.size()));
-    order.insert(order.begin() + pos, s);
-    s->inScene = true;
+    const size_t at = insertPos(clampv(pos, 0, memberCount()));
+    order.insert(order.begin() + std::ptrdiff_t(at), moving.begin(), moving.end());
+    for (const SpritePtr& s : moving) s->inScene = true;
 }
 
 Strum* Scene::strumByGroup(std::string_view group, int index) {
@@ -1162,7 +1256,8 @@ bool Scene::getProp(std::string_view path, Value& out) const {
     if (path == "defaultCamZoom") { out = defaultCamZoom; return true; }
     if (path == "cameraSpeed") { out = cameraSpeed; return true; }
     if (path == "camZooming") { out = camZooming; return true; }
-    if (path == "camZoomingMult") { out = camZoomingMult; return true; }
+    if (path == "camZoomingMult" || path == "camBopIntensity") { out = camZoomingMult; return true; }
+    if (path == "camBopInterval") { out = camBopInterval; return true; }
     if (path == "camZoomingDecay") { out = camZoomingDecay; return true; }
     if (path == "isCameraOnForcedPos") { out = camForced; return true; }
     if (path == "gfSpeed") { out = gfSpeed; return true; }
@@ -1219,7 +1314,12 @@ bool Scene::setProp(std::string_view path, const Value& v) {
     if (path == "defaultCamZoom") { defaultCamZoom = toNum(v, defaultCamZoom); return true; }
     if (path == "cameraSpeed") { cameraSpeed = toNum(v, 1); return true; }
     if (path == "camZooming") { camZooming = toBool(v); return true; }
-    if (path == "camZoomingMult") { camZoomingMult = toNum(v, 1); return true; }
+    if (path == "camZoomingMult" || path == "camBopIntensity") { camZoomingMult = toNum(v, 1); return true; }
+    if (path == "camBopInterval") {
+        const double d = toNum(v, 4);
+        camBopInterval = std::isfinite(d) ? std::max(0.0, d) : 4.0;
+        return true;
+    }
     if (path == "camZoomingDecay") { camZoomingDecay = toNum(v, 1); return true; }
     if (path == "isCameraOnForcedPos") { camForced = toBool(v); return true; }
     if (path == "gfSpeed") { gfSpeed = std::max(1.0, toNum(v, 1)); return true; }
@@ -1417,7 +1517,33 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     }
 }
 
+const char* const kFlixelDefaultFile = "embedded:flixel/images/logo/default.png";
+
+GraphicPtr flixelDefaultGraphic() {
+    static const GraphicPtr g = [] {
+        auto p = std::make_shared<Graphic>();
+        p->files.push_back(kFlixelDefaultFile);
+        p->sizes.push_back({16, 16});
+        psych::AtlasFrame f;
+        f.name = "default";
+        f.w = f.fw = 16;
+        f.h = f.fh = 16;
+        p->frames.push_back(f);
+        return p;
+    }();
+    return g;
+}
+
+void checkEmptyFrame(Sprite& s) {
+    if (s.graphic || s.kind != Kind::Sprite || (!s.shader && s.moreShaders.empty())) return;
+    s.setGraphic(flixelDefaultGraphic());
+}
+
 bool readFile(const std::string& path, std::string& out) {
+    if (path == kFlixelDefaultFile) {
+        out.assign(reinterpret_cast<const char*>(kFlixelDefaultPng), kFlixelDefaultPngSize);
+        return true;
+    }
     std::ifstream f(toPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());

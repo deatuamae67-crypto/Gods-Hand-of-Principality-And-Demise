@@ -682,14 +682,25 @@ void testBigitCharts() {
     StreamedNotes nb, nc;
     UCHECK(readBigitChart(ghb, sb, nb, err) && readBinaryChart(ghc, sc, nc, err));
     UCHECK(sb == skeleton && sc == skeleton);
-    bool same = nb.notes.size() == nc.notes.size() && nb.notes.size() == total;
-    for (size_t i = 0; same && i < total; ++i) {
+    // Every note written as a note of its own (2.9.0: a stack as that many),
+    // read back stacked again as a chart's JSON is - the same notes either
+    // way: the two readers alike, every note counted, the sections in step
+    // (the same note twice in a row, as written here, is one stack of two).
+    bool same = nb.notes.size() == nc.notes.size() && nb.notes.size() <= total && nb.notes.size() + 16 >= total;
+    for (size_t i = 0; same && i < nb.notes.size(); ++i) {
         const StreamedNote &a = nb.notes[i], &b = nc.notes[i];
         same = a.time == b.time && a.length == b.length && a.noteData() == b.noteData() && a.stack == b.stack && a.type == b.type;
     }
     UCHECK(same);
-    UCHECK(nb.rangeStart == sn.rangeStart && nb.types == sn.types && nb.maxData == sn.maxData && nb.rawCount == sn.rawCount);
-    UCHECK(nb.dataCount == sn.dataCount);
+    uint64_t wrote = 0, read = 0;
+    for (const StreamedNote& n : sn.notes) wrote += n.stack;
+    for (const StreamedNote& n : nb.notes) read += n.stack;
+    UCHECK(read == wrote && nb.rawCount == wrote && nc.rawCount == wrote && nb.big.empty());
+    UCHECK(nb.rangeStart == nc.rangeStart && nb.rangeStart.size() == sn.rangeStart.size() && nb.rangeStart.back() == nb.notes.size() &&
+           nb.types == sn.types && nb.maxData == sn.maxData);
+    uint64_t counted = 0;
+    for (uint64_t c : nb.dataCount) counted += c;
+    UCHECK(nb.dataCount == nc.dataCount && counted == wrote);  // the file's notes, each one
     std::string head;
     UCHECK(readBigitSkeleton(ghb, head) && head == skeleton);
     UCHECK(fs::file_size(ghb) < fs::file_size(ghc));

@@ -27,7 +27,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
-          ref: 126e702cbb4404fbf11af51c6f37fbc5c1f22106
+          # The GHX commit third_party/ghx is synced to (UPSTREAM.md): its
+          # reader knows what the engine writes (GHXD manifests among them).
+          ref: a027d54a6e797cc9dcdbe9d441e029e1ea589568
           path: upstream-ghx
           persist-credentials: false
       - uses: actions/setup-python@v5

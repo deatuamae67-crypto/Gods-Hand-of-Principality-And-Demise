@@ -52,7 +52,7 @@ Waits for the screen's refresh. OFF: the frame limit below decides (most precise
 Low latency	Niedrige Latenz
 With VSync: no frames waiting in the driver, and each one drawn just before the screen shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.	Mit VSync: keine Frames, die im Treiber warten, und jeder kurz bevor der Bildschirm ihn zeigt gezeichnet, während die Tasten jede Millisekunde gelesen werden. Was du drückst, erscheint eine Aktualisierung oder mehr früher.
 Frame limit	Bildlimit
-Higher limits make notes smoother. Input is polled at ~1000 Hz regardless.	Höhere Limits machen die Noten flüssiger. Die Eingabe wird ohnehin mit ~1000 Hz abgefragt.
+Higher limits make notes smoother. Input is polled at ~1000 Hz regardless. 1 to 1000 FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	Höhere Limits machen die Noten flüssiger. Die Eingabe wird ohnehin mit ~1000 Hz abgefragt. 1 bis 1000 FPS oder Unbegrenzt: LINKS/RECHTS (UMSCHALT: 10 auf einmal) oder ENTER zum Eintippen.
 Show FPS	FPS anzeigen
 The frame rate at the top left.	Die Bilder pro Sekunde oben links.
 FPS: memory	FPS: Speicher
@@ -90,7 +90,7 @@ Notes hit so far, under the score: your side only, or both sides added up.	Bishe
 Your side	Deine Seite
 Both sides	Beide Seiten
   Rendered notes	  Noten auf dem Bildschirm
-The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's).	Die Noten, die auf den Bildschirm kommen, jede Note eines Stapels mal den Notenmultiplikator, wie H-Slice und JS Engine sie zählen. Notenzähler: jetzt/höchstens, im Notenzähler. Bildschirm/Max: dasselbe in einer eigenen Zeile über der Lebensleiste (wie JS Engine). Bildschirm/Übersprungen: dort, mit den getroffenen Noten, die nicht gezeichnet wurden (die eines Spam-Charts), und jeweils dem Maximum (wie H-Slice).
+The notes coming on screen, every note of a stack times the note multiplier, as H-Slice and JS Engine count them. Note counter: now/most, in the note counter. Rendered/Max: the same in a line of its own over the health bar (JS Engine's). Rendered/Skipped: there, with the notes hit without being drawn (a spam chart's) and the most of each (H-Slice's). Each ends with the note multipliers (NM) when a song sets them and [WR Mode] in WR mode.	Die Noten, die auf den Bildschirm kommen, jede Note eines Stapels mal den Notenmultiplikator, wie H-Slice und JS Engine sie zählen. Notenzähler: jetzt/höchstens, im Notenzähler. Bildschirm/Max: dasselbe in einer eigenen Zeile über der Lebensleiste (wie JS Engine). Bildschirm/Übersprungen: dort, mit den getroffenen Noten, die nicht gezeichnet wurden (die eines Spam-Charts), und jeweils dem Maximum (wie H-Slice). Jede endet mit den Notenmultiplikatoren (NM), wenn ein Song sie setzt, und mit [WR Mode] im WR-Modus.
 Psych Engine interface	Psych-Engine-Oberfläche
 Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy.	Psychs Noten, Bewertungen, Lebens- und Zeitleisten, Schriften, Pausenmenü und Sounds, aus deiner eigenen Kopie.
   Psych menus	  Psych-Menüs
@@ -135,12 +135,11 @@ Note skin...	Noten-Skin...
 The note skin, with its notes on show: Default, the game's own (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) and the noteSkins/ pictures of your Psych copy and of every installed mod. With or without the Psych interface.	Der Noten-Skin, mit seinen Noten zu sehen: Default, die eigenen des Spiels (Bubble, Sharp, Outline, Circles, Bars, Diamonds, Pixel) und die noteSkins/-Bilder deiner Psych-Kopie und jeder installierten Mod. Mit oder ohne die Psych-Oberfläche.
 Note colors...	Notenfarben...
 Note color preset	Notenfarben-Vorlage
-How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). Psych note skins with fixed colours keep them.	Wie Noten in Songs gefärbt werden; Empfänger und Splashes leuchten in der Farbe der getroffenen Note. Normal: die Farben jeder Richtung (Notenfarben...). Nach Figur: die Lebensleistenfarbe der singenden Figur. Nach Quantisierung: die Taktunterteilung, auf die eine Note fällt (1/4 rot, 1/8 blau, 1/12 lila, 1/16 gelb...). Graustufen: grau. Regenbogen: ein Farbton, der sich mit dem Song dreht (Regenbogen-Tempo). Psych-Skins mit festen Farben behalten sie.
+How notes are coloured in songs; receptors and splashes light up in the colour of the note hit. Normal: each direction's colours (Note colors...). Char-Based: the singer's health bar colour. Quant-Based: the beat division a note falls on (4th red, 8th blue, 12th purple, 16th yellow...). Grayscale: grey. Rainbow: a hue turning with the song (Rainbow shift speed). A Psych 0.6.3 note skin (colours of its own) is drawn as JS Engine 0.6.3 draws it: every lane from the red arrow, turned, in these colours.	Wie Noten in Songs gefärbt werden; Empfänger und Splashes leuchten in der Farbe der getroffenen Note. Normal: die Farben jeder Richtung (Notenfarben...). Nach Figur: die Lebensleistenfarbe der singenden Figur. Nach Quantisierung: die Taktunterteilung, auf die eine Note fällt (1/4 rot, 1/8 blau, 1/12 lila, 1/16 gelb...). Graustufen: grau. Regenbogen: ein Farbton, der sich mit dem Song dreht (Regenbogen-Tempo). Ein Psych-0.6.3-Notenskin (mit eigenen Farben) wird wie in JS Engine 0.6.3 gezeichnet: jede Spur aus dem roten Pfeil, gedreht, in diesen Farben.
 Char-Based	Nach Figur
 Quant-Based	Nach Quantisierung
 Grayscale	Graustufen
 Rainbow	Regenbogen
-The Psych interface's note colours, as in Psych's Note Colors menu.	Die Notenfarben der Psych-Oberfläche, wie in Psychs Note-Colors-Menü.
 Rating position X	Bewertungsposition X
 Where the ratings pop up (Psych's Adjust Combo).	Wo die Bewertungen erscheinen (Psychs Adjust Combo).
 Rating position Y	Bewertungsposition Y
@@ -179,7 +178,7 @@ Scripts hear every hit and miss (goodNoteHit, noteMiss...). OFF is faster on spa
 hit window	Trefferfenster
 Default	Standard
 press a key...	drücke eine Taste...
-UP/DOWN select   LEFT/RIGHT change   ENTER toggle   ESC save and back	HOCH/RUNTER wählen   LINKS/RECHTS ändern   ENTER an/aus   ESC speichern und zurück
+UP/DOWN select   LEFT/RIGHT change   ENTER toggle   F search   ESC save and back	HOCH/RUNTER wählen   LINKS/RECHTS ändern   ENTER an/aus   F suchen   ESC speichern und zurück
 Controls	Steuerung
 Visuals and UI	Optik und Oberfläche
 Render Mode	Aufnahmemodus
@@ -214,7 +213,6 @@ Outline	Umriss
 Hue	Farbton
 Saturation	Sättigung
 Brightness	Helligkeit
-Q/E or click: note   UP/DOWN: bar   LEFT/RIGHT change (SHIFT faster)   R reset   T reset all   ESC back	Q/E oder Klick: Note   HOCH/RUNTER: Leiste   LINKS/RECHTS ändern (SHIFT schneller)   R zurücksetzen   T alles zurücksetzen   ESC zurück
 PSYCH UI: ON	PSYCH-OBERFLÄCHE: AN
 PSYCH UI: OFF	PSYCH-OBERFLÄCHE: AUS
 NOTE SKIN	NOTEN-SKIN
@@ -250,10 +248,10 @@ Choosing a song (Freeplay)	Wählt einen Song (Freeplay)
 CHART EDITOR	CHART-EDITOR
 IMPORT ZIP	ZIP IMPORTIEREN
 Search songs	Songs suchen
-Pick one or more mod .zip files	Wähle eine oder mehrere Mod-.zip-Dateien
+Pick one or more mod .zip or .7z files	Wähle eine oder mehrere Mod-.zip- oder -.7z-Dateien
 The file picker is not available	Die Dateiauswahl ist nicht verfügbar
-Imported %d mod zip(s)	%d Mod-Zip(s) importiert
-Nothing imported (mods must be .zip files)	Nichts importiert (Mods müssen .zip-Dateien sein)
+Imported %d mod archive(s)	%d Mod-Archiv(e) importiert
+Nothing imported (mods must be .zip or .7z files)	Nichts importiert (Mods müssen .zip- oder .7z-Dateien sein)
 Copying...	Kopiere...
 Tip: get mods in MOD PACKS, or copy them to 	Tipp: hol dir Mods unter MOD-PAKETE, oder kopiere sie nach 
  and tap RESCAN	 und tippe auf RESCAN
@@ -638,7 +636,7 @@ Chart converter   mod: 	Chart-Konverter   Mod:
 Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.	Liest .json, .ghx, .thr, .bin, .raid, .ghc, .ghn und .ghb: die neueste Datei des Charts.
 No charts in this mod.	Keine Charts in diesem Mod.
 Converting...   ESC stop	Konvertiere...   ESC stoppen
-UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   ESC zurück
+UP/DOWN choose   ENTER convert this one   A convert all   F format   S search   ESC back	HOCH/RUNTER wählen   ENTER diesen konvertieren   A alle konvertieren   F Format   S suchen   ESC zurück
 only the 	nur die 
 %.1fx smaller, %.2f s	%.1fx kleiner, %.2f s
 Type to edit   CTRL+S save   CTRL+Z undo   CTRL+N new script   CTRL+PGUP/PGDN file   click a file   ESC back	Tippen zum Bearbeiten   STRG+S speichern   STRG+Z rückgängig   STRG+N neues Skript   STRG+BILD AUF/AB Datei   Datei anklicken   ESC zurück
@@ -679,15 +677,31 @@ which lane, how many. Stop at any time: what it learned is kept, and the next ru
 %d / %d songs   learned %d   skipped %d   note frames %llu	%d / %d Songs   gelernt %d   übersprungen %d   Noten-Frames %llu
 Finding the songs...	Suche die Songs...
 Now: 	Jetzt: 
-ENTER play   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER play   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
-ENTER record   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER record   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER play   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER spielen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER play   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER spielen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER record   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER aufnehmen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER record   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER aufnehmen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 This chart has compressed spam (notes worth more than one), kept only as iutk .bin, which failed: 	Dieses Chart hat Compressed Spam (Noten, die mehr als eine wert sind), nur als iutk-.bin gespeichert, was fehlschlug: 
 Saved as iutk .bin (this chart has compressed spam, which .ghx and JSON do not hold): 	Als iutk-.bin gespeichert (dieses Chart hat Compressed Spam, den .ghx und JSON nicht aufnehmen): 
 A JSON writes each of its 	Ein JSON schreibt jede seiner 
  notes out as text: Save as .ghx (Song tab), which lists any number of them	 Noten als Text: als .ghx speichern (Reiter Song), das beliebig viele auflistet
-Compressed spam (notes worth more than one): it saves as iutk .bin, its own format	Compressed Spam (Noten, die mehr als eine wert sind): wird als iutk-.bin gespeichert, sein eigenes Format
+The game's own chart: each note a record, any number of them.	Das eigene Chart des Spiels: jede Note ein Eintrag, beliebig viele.
+The game's own chart: no JSON made, every note listed, any number of them.	Das eigene Chart des Spiels: ohne JSON, jede Note aufgelistet, beliebig viele.
+The game's binary chart of before: every note listed, up to 4,294,967,295.	Das frühere Binär-Chart des Spiels: jede Note aufgelistet, bis zu 4.294.967.295.
+The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295.	Das frühere Bigit-Chart des Spiels, das kleinste: jede Note aufgelistet, bis zu 4.294.967.295.
+The game's count chart of before: every note listed, up to 4,294,967,295.	Das frühere Zähl-Chart des Spiels: jede Note aufgelistet, bis zu 4.294.967.295.
+The threadripper engine's chart: every note a record, up to 2^53.	Der Chart der threadripper-Engine: jede Note ein Eintrag, bis zu 2^53.
+The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647.	Der Chart der iutk-Engine (FNC1): vier Bahnen pro Seite, keine Haltenoten; jede Note eine Zelle, bis zu 2.147.483.647.
+The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes.	Der Chart der iutk-Engine (FNC1): vier Bahnen pro Seite, keine Haltenoten; bis zu 2.147.483.647 Noten.
+ Past a billion notes: every one listed.	 Über eine Milliarde Noten: jede aufgelistet.
+Made by AutoChart: it saves as .ghx or .ghac only, which keep the shame watermark	Von AutoChart gemacht: wird nur als .ghx oder .ghac gespeichert, die das Schand-Wasserzeichen behalten
+Compressed spam (notes worth more than one): saving lists every one of its notes, in any format	Compressed Spam (Noten, die mehr als eine wert sind): beim Speichern wird jede seiner Noten aufgelistet, in jedem Format
+Save as	Speichern als
+Psych JSON	Psych-JSON
+Both	Beide
+Compressed JSON	Komprimiertes JSON
+.ghx (AutoChart's)	.ghx (von AutoChart)
+.ghac (AutoChart's)	.ghac (von AutoChart)
 Past a billion notes: it saves as .ghc, as it was found (Save as .ghx lists every note: gigabytes)	Über eine Milliarde Noten: wird als .ghc gespeichert, wie es gefunden wurde (als .ghx speichern listet jede Note: Gigabytes)
 Past a billion notes: it saves as .ghx, every one listed (as .ghc when there are 2^64 or more)	Über eine Milliarde Noten: wird als .ghx gespeichert, jede gelistet (als .ghc ab 2^64)
 The notes were saved, but not the events: events.json could not be written: 	Die Noten wurden gespeichert, die Events nicht: events.json konnte nicht geschrieben werden: 
@@ -748,8 +762,8 @@ EDIT	BEARBEITEN
 BACK	ZURÜCK
 Its chart from FL Studio projects and MIDI files, as SNIFF makes it	Sein Chart aus FL-Studio-Projekten und MIDI-Dateien, wie SNIFF es macht
 SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio - each channel the player's, the opponent's, SNIFF's own keys (C3-D#3 and C4-D#4, with the camera and alt marks) or off - saved beside the song's charts as Psych's JSON or .ghx. OFF: it is not on the menu.	SNIFF im Hauptmenü: die FL-Studio-Projekte und MIDI-Dateien eines Songs zu seinem Chart gemacht, wie SNIFF es tut, auf einem Bildschirm wie FL Studio aufgebaut - jeder Kanal dem Spieler, dem Gegner, SNIFFs eigenen Tasten (C3-D#3 und C4-D#4, mit den Kamera- und Alt-Markierungen) oder aus - neben den Charts des Songs als Psych-JSON oder .ghx gespeichert. AUS: es ist nicht im Menü.
-ENTER open   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
-ENTER open   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
+ENTER open   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back	ENTER öffnen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren   7 Chart-Editor   M Mod-Pakete   R neu suchen   ESC zurück
+ENTER open   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor	ENTER öffnen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren   7 Chart-Editor
 ENTER open	ENTER öffnen
 Note multipliers   	Notenmultiplikatoren   
 Remove Note Multipliers	Multiplikatoren entfernen
@@ -768,13 +782,7 @@ SNAP +	RASTER +
 Testing on Android and ideas from JS Engine: strum light-up styles, rainbow shift speed, touch buttons, showcase and note colour presets, and many fixes	Tests auf Android und Ideen aus JS Engine: Strum-Leuchtstile, Regenbogen-Geschwindigkeit, Touch-Tasten, Showcase und Notenfarben-Vorlagen, und viele Korrekturen
 testing and ideas (Android)	Tests und Ideen (Android)
 Writes each chart as 	Schreibt jeden Chart als 
-The game's own chart: each note a record, any number of them (more than the disk holds listed: saved as .ghc).	Das eigene Chart des Spiels: jede Note ein Eintrag, beliebig viele (mehr als die Festplatte aufgelistet fasst: als .ghc gespeichert).
-The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele, klein bei jeder Anzahl (Issue #122).
 Psych's JSON: every engine reads it.	Psychs JSON: jede Engine liest es.
-The game's own chart: no JSON made, every note listed (more than the disk holds: saved as .ghc).	Das eigene Chart des Spiels: ohne JSON, jede Note aufgelistet (mehr als die Festplatte fasst: als .ghc gespeichert).
-The game's old chart: each stack one note with its count, any number of them (issue #122).	Das alte Chart des Spiels: jeder Stapel eine Note mit ihrer Anzahl, beliebig viele (Issue #122).
-The threadripper engine's chart.	Der Chart der threadripper-Engine.
-The iutk engine's chart (FNC1).	Der Chart der iutk-Engine (FNC1).
 READ FROM	GELESEN AUS
 %s notes, %.2f s	%s Noten, %.2f s
 CONVERT ALL	ALLE KONVERTIEREN
@@ -783,20 +791,25 @@ FORMAT: 	FORMAT:
 converting...	konvertiere...
 Parts in any format the game reads, mixed: .json, .ghx, .thr, .bin, .raid.	Teile in jedem Format, das das Spiel liest, gemischt: .json, .ghx, .thr, .bin, .raid.
 More spammable inputs	Spammbarere Eingaben
-As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Im WR-Modus aus.
 Icon bounce	Icon-Hüpfen
-How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too).	Wie die Lebens-Icons bei jedem Schlag hüpfen, wie JS Engines Icon Bounce: New Psych ist Psychs eigenes; die anderen stammen aus älteren Engines und Mods (Dave and Bambi staucht sie je nach deinem Leben, Plank Engine und Strident Crisis drehen sie auch).
+How the health icons bounce on each beat, as JS Engine's Icon Bounce: New Psych is Psych's own; the others are older engines' and mods' (Dave and Bambi squash them by your health, Plank Engine and Strident Crisis turn them too); H-Slice's grow them (Horizontal and Vertical squash them, Drill and HRK Style turn them); Golden Apple's stretch them by your health.	Wie die Lebensicons bei jedem Beat hüpfen, wie JS Engine's Icon Bounce: New Psych ist das von Psych selbst; die anderen stammen von älteren Engines und Mods (Dave and Bambi drücken sie nach deinem Leben zusammen, Plank Engine und Strident Crisis drehen sie auch); die von H-Slice vergrößern sie (Horizontal und Vertical drücken sie zusammen, Drill und HRK Style drehen sie); Golden Apple dehnt sie nach deinem Leben.
 Opponent health drain   	Lebensentzug durch den Gegner   
 Health drain level   %.1f	Stärke des Lebensentzugs   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Lebensentzug: Jede Note, die der Gegner trifft, nimmt dir etwas Leben (mal der Stärke)
 Showcase mode	Showcase-Modus
-The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes alone; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading; JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second), over the whole picture as the watermark: fades and HUD zooms leave it be. Scores are not saved.	Der Song spielt sich selbst, für Videos, wie der Showcase Mode von JS Engine: AMZ zeigt nur die Noten; JS (V1) die Treffer und Noten pro Sekunde beider Seiten an der Stelle von BOTPLAY, ohne zu blinken; JS (V2) die Treffer und Noten pro Sekunde jeder Seite unter ihren Empfängern, in der Farbe ihres Teils der Lebensleiste, und die beider Seiten zusammen in der Mitte; JS (V2 Weißer Text) dasselbe, alles in Weiß; HaxePixels Version eine Reihe von Kästen oben (die Noten pro Sekunde der linken Seite, ihre Treffer, alle Treffer, die Treffer der rechten Seite, ihre Noten pro Sekunde), über dem ganzen Bild wie das Wasserzeichen: Überblendungen und HUD-Zooms lassen sie in Ruhe. Punktzahlen werden nicht gespeichert.
+The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: each side's in its health bar colour); JS (V2) each side's hits and notes per second under its receptors, in its health bar colour, and both sides' together in the middle; JS (V2 White Text) the same, all in white; HaxePixel's Version a row of boxes along the top (the left side's notes per second, its hits, all hits, the right side's hits, its notes per second); Notes Only the notes alone, Notes and Time Only the time bar too; MegaOllz's Version all notes over the receptors and each side's in its top corner, in italics and its colour (White Text: in white); H-Slice+JS Version the time bar, each side's and all notes per second over the health bar and "Notes: opponent's + yours = all | HP" under it (Colored: each side's in its colour). HaxePixel's and MegaOllz's go over the whole picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.	Der Song spielt sich selbst, für Videos, wie der Showcase Mode von JS Engine: AMZ zeigt die Noten und die Lebensleiste; JS (V1) die Treffer und Noten pro Sekunde beider Seiten an der Stelle von BOTPLAY, ohne zu blinken (Farbig: die jeder Seite in der Farbe ihres Teils der Lebensleiste); JS (V2) die Treffer und Noten pro Sekunde jeder Seite unter ihren Empfängern, in der Farbe ihres Teils der Lebensleiste, und die beider Seiten zusammen in der Mitte; JS (V2 Weißer Text) dasselbe, alles in Weiß; HaxePixels Version eine Reihe von Kästen oben (die Noten pro Sekunde der linken Seite, ihre Treffer, alle Treffer, die Treffer der rechten Seite, ihre Noten pro Sekunde); Nur Noten zeigt nur die Noten, Nur Noten und Zeit dazu die Zeitleiste; MegaOllz' Version alle Noten über den Empfängern und die jeder Seite in ihrer oberen Ecke, kursiv und in ihrer Farbe (Weißer Text: in Weiß); die H-Slice+JS-Version die Zeitleiste, die Noten pro Sekunde jeder Seite und aller über der Lebensleiste und "Notes: die des Gegners + deine = alle | HP" darunter (Farbig: die jeder Seite in ihrer Farbe). Die von HaxePixel und MegaOllz liegen über dem ganzen Bild wie das Wasserzeichen: Überblendungen und HUD-Zooms lassen sie in Ruhe. Punktzahlen werden nicht gespeichert.
   Showcase green screen	  Showcase-Greenscreen
   HaxePixel's boxes	  HaxePixels Kästen
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	In HaxePixels Version: jeder Kasten so breit wie seine Zahl, der mittlere (alle Treffer) in der Bildschirmmitte festgehalten und die anderen daneben, wie in HaxePixels Videos (der Audio-Visualizer geht in die untere rechte Ecke) - sanft wachsend und schrumpfend oder auf einmal.
+  HaxePixel's font	  HaxePixels Schrift
+In HaxePixel's Version: the boxes' letters - HaxePixel's pixel ones, Psych's VCR, the game's own two fonts, or any .ttf or .otf font in the game's fonts folder, your Psych copy's assets/fonts or a mod's fonts folder (put one there and it is listed).	In HaxePixels Version: die Buchstaben der Kästen - HaxePixels Pixelbuchstaben, Psychs VCR, die zwei Schriften des Spiels oder jede .ttf- oder .otf-Schrift im fonts-Ordner des Spiels, im assets/fonts deiner Psych-Kopie oder im fonts-Ordner eines Mods (leg eine dort hin, und sie steht in der Liste).
+Pixel (HaxePixel's)	Pixel (HaxePixels)
+VCR (Psych's)	VCR (Psychs)
+Rajdhani (the game's)	Rajdhani (die des Spiels)
+Luckiest Guy (the game's)	Luckiest Guy (die des Spiels)
 Smooth	Sanft
 Instant	Sofort
-In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (not with AMZ: the notes alone), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	Im Showcase-Modus: ein Greenscreen anstelle der Bühne und der Figuren, mit den getroffenen Noten, den Noten pro Sekunde und der Videobeschleunigung links (nicht mit AMZ: nur die Noten), wie der Showcase von JS Engine mit ausgeschaltetem Characters and BG - um die Noten über ein Video zu keyen.
+In Showcase Mode: a green screen in place of the stage and the characters, with the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a video.	Im Showcase-Modus: ein Greenscreen anstelle der Bühne und der Figuren, mit den getroffenen Noten, den Noten pro Sekunde und der Videobeschleunigung links (mit jeder Vorgabe: Nur Noten und Nur Noten und Zeit zeigen sie nur hier), wie der Showcase von JS Engine mit ausgeschaltetem Characters and BG - um die Noten über ein Video zu keyen.
 HaxePixel's Version	HaxePixels Version
   Splash style	  Stil der Note Splashes
 How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those versions' pictures, frame rates, places and colours, from the song's mod, the other mods or your Psych copy; the splashes scripts give note types (Hurt Note's electric one) too.	Wie die Splashes aussehen. Auto: die von Psych Engine mit der Psych-Oberfläche (die von 0.6.3, wenn die Mod des Songs nur das alte Bild hat), sonst die Lichtblitze von Pulseforge Rewrite. Psych 0.6.3 und Psych 0.7.3+: Bilder, Bildraten, Positionen und Farben dieser Versionen, aus der Mod des Songs, den anderen Mods oder deiner Psych-Kopie; auch die Splashes, die Skripte Notentypen geben (der elektrische der Hurt Note).
@@ -885,7 +898,7 @@ twiddlefinger4734 - FLPBM Counter in Rust (SNIFF's COUNT)	twiddlefinger4734 - FL
 FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its playlist, as it does	FLPBM Counter in Rust: ZÄHLEN in SNIFF zählt die Noten eines FL-Studio-Projekts so, wie FL Studio seine Playlist spielt, wie er es tut
  More notes than the .ghx could list here: saved as .ghc, every note counted.	 Mehr Noten, als die .ghx hier auflisten konnte: als .ghc gespeichert, jede Note mitgezählt.
  Past a billion notes: every one listed in the .ghx.	 Über eine Milliarde Noten: jede in der .ghx aufgelistet.
-No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor	Noch kein Chart (AutoChart ist vorerst geschlossen): drücke 7, um es im Chart-Editor zu erstellen
+No chart yet: chart it here, then "Save and play"	Noch kein Chart: erstelle es hier, dann "Save and play"
 Characters and BG	Figuren und Hintergrund
 OFF: songs draw no stage, no characters and no background video - the notes and the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).	AUS: Songs zeichnen keine Bühne, keine Figuren und kein Hintergrundvideo - die Noten und das HUD auf Schwarz, wie Characters and BG von JS Engine (leichter für langsame Rechner; Skripte laufen weiter).
 render time	Renderzeit
@@ -907,7 +920,7 @@ No Limit	No Limit
 MODS	MODS
 UP/DOWN mod   RIGHT/LEFT buttons   ENTER on/off   ESC save and back	AUF/AB Mod   RECHTS/LINKS Knöpfe   ENTER an/aus   ESC speichern und zurück
 NO MODS INSTALLED	KEINE MODS INSTALLIERT
-Put mods in the mods folder (or a .zip),	Lege Mods in den Ordner mods (oder ein .zip),
+Put mods in the mods folder (or a .zip or .7z),	Lege Mods in den Ordner mods (oder ein .zip oder .7z),
 then RELOAD.	dann NEU LADEN.
 RELOAD	NEU LADEN
 No mods  //  %s	Keine Mods  //  %s
@@ -955,3 +968,379 @@ Stopping...	Halte an...
 ESC stop saving	ESC Speichern abbrechen
 Saving stopped: nothing was saved.	Speichern abgebrochen: nichts wurde gespeichert.
  notes	 Noten
+Health gain   x%.2f	Lebensgewinn   x%.2f
+Health loss   x%.2f	Lebensverlust   x%.2f
+Instakill on miss   	Sofort-K.o. bei Fehlern   
+Play both sides   	Beide Seiten spielen   
+Jack amount   %d	Jacks   %d
+Notes per hit   	Noten pro Treffer   
+Scroll speed changes   	Tempowechsel   
+Type a value	Wert eingeben
+Type a value: ENTER keeps it, ESC leaves it	Wert eingeben: ENTER übernimmt ihn, ESC verwirft ihn
+The song's speed: 0.05x to 100x with the arrows, ENTER to type more	Das Tempo des Songs: 0.05x bis 100x mit den Pfeilen, ENTER für mehr
+Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)	Multipliziert: 0.05x bis 125x das Tempo des Charts; konstant: 0.5 bis 50 (ENTER für mehr)
+What hits and held notes give: 0.1x to 100x	Was Treffer und gehaltene Noten geben: 0.1x bis 100x
+What misses, mines and ghost taps take: 0.1x to 100x	Was Fehler, Minen und Leertasten nehmen: 0.1x bis 100x
+Any miss ends the song (not in practice or botplay)	Jeder Fehler beendet den Song (nicht in Übung oder Botplay)
+Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)	Die Noten beider Seiten gehören dir, in der Mitte; der Gegner singt seine eigenen (nicht im WR-Modus)
+Each note again this many times, a step apart (not in WR mode)	Jede Note so oft noch einmal, einen Schritt später (nicht im WR-Modus)
+Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)	Jede Note so viele echte Noten zu ihrer Zeit: 2 verdoppelt sie (ENTER gibt jede Zahl ein; nicht im WR-Modus)
+OFF: scroll speed events and scripts leave the speed as the song starts	AUS: Scrolltempo-Events und Skripte lassen das Tempo wie zu Beginn des Songs
+JS (V1) Colored	JS (V1) Farbig
+Notes Only	Nur Noten
+Notes and Time Only	Nur Noten und Zeit
+MegaOllz's Version	MegaOllz' Version
+MegaOllz's Version (White Text)	MegaOllz' Version (Weißer Text)
+H-Slice+JS Version	H-Slice+JS-Version
+H-Slice+JS Version Colored	H-Slice+JS-Version Farbig
+BF Only	Nur BF
+Opponent Only	Nur Gegner
+Modern	Modern
+VLC Spectrometer	VLC-Spektrometer
+  MegaOllz's rendered line	  MegaOllz' Render-Zeile
+  JS (V2)'s middle shrinks	  Mitte von JS (V2) schrumpft
+Over health	Lebensüberschuss
+  Visualizer bars	  Visualisierer-Balken
+  Visualizer scope	  Visualisierer-Scope
+  Visualizer time	  Zeit im Visualisierer
+In MegaOllz's Version: ON, the rendered notes line (Show rendered notes) is the last line of its top block, as in MegaOllz's videos; OFF, it goes back to its usual place over the health bar.	In MegaOllz' Version: AN, die Zeile der gerenderten Noten (Gerenderte Noten zeigen) ist die letzte Zeile ihres oberen Blocks, wie in MegaOllz' Videos; AUS, sie kehrt an ihren üblichen Platz über der Lebensleiste zurück.
+In JS (V2) and JS (V2 White Text): ON, both sides' counts in the middle get smaller letters (down to half their size) where they would cover receptors; OFF, they keep their size however big the counts and the notes per second get.	In JS (V2) und JS (V2 Weißer Text): AN, die Zählungen beider Seiten in der Mitte bekommen kleinere Buchstaben (bis zur halben Größe), wo sie Empfänger verdecken würden; AUS, sie behalten ihre Größe, wie groß die Zählungen und die Noten pro Sekunde auch werden.
+The audio visualizer's bars: Modern (glassy, glowing, with a reflection), HaxePixel's (thin flat bars with sharp edges in a dark box, as in HaxePixel's showcase videos) or VLC's Spectrometer (bands of lit blocks, green to yellow to red, their peaks hanging over them).	Die Balken des Audio-Visualisierers: Modern (gläsern, leuchtend, mit Spiegelung), HaxePixel (dünne flache Balken mit scharfen Kanten in einem dunklen Kasten, wie in HaxePixels Showcase-Videos) oder das VLC-Spektrometer (Bänder aus leuchtenden Blöcken, von Grün über Gelb zu Rot, ihre Spitzen darüber schwebend).
+VLC's Scope under the audio visualizer's bars: the wave of what you hear now.	VLCs Scope unter den Balken des Audio-Visualisierers: die Welle dessen, was du gerade hörst.
+The song's time and its length ("1:07 / 3:40") in the audio visualizer's corner.	Die Zeit des Songs und seine Länge ("1:07 / 3:40") in der Ecke des Audio-Visualisierers.
+Perfect judgement	Perfect-Bewertung
+JS Engine's: a Sick hit within the Perfect window says "Perfect!!!" (in the simple popups too; a mod's or the Psych copy's perfect.png when there is one). It scores as a Sick.	Wie in JS Engine: Ein Sick-Treffer im Perfect-Fenster zeigt "Perfect!!!" (auch in den einfachen Popups; das perfect.png eines Mods oder der Psych-Kopie, wenn es eines gibt). Er zählt als Sick.
+  Perfect window	  Perfect-Fenster
+How close to the note a Sick is a Perfect (JS Engine: 15 ms).	Wie nah an der Note ein Sick ein Perfect ist (JS Engine: 15 ms).
+ADJUST DELAY AND COMBO	VERZÖGERUNG UND COMBO
+Adjust Delay and Combo...	Verzögerung und Combo anpassen...
+Adjust Delay and Combo	Verzögerung und Combo anpassen
+Psych's: drag the rating and the combo's digits where songs pop them up (or move them with the arrows and W A S D), and set the audio offset against a metronome (TAB).	Wie in Psych: Zieh die Bewertung und die Combo-Ziffern dorthin, wo Songs sie aufpoppen lassen (oder bewege sie mit den Pfeilen und W A S D), und stelle den Audio-Versatz zu einem Metronom ein (TAB).
+Show rating pop-up	Bewertungs-Popup zeigen
+The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.	Die Bewertung (Sick!!, Good...), die bei jedem Treffer aufpoppt, wie in H-Slice+JS.
+Show combo number pop-up	Combo-Zahl-Popup zeigen
+The combo's digits that pop up on each hit, as H-Slice+JS's.	Die Combo-Ziffern, die bei jedem Treffer aufpoppen, wie in H-Slice+JS.
+  Simple rating popups	  Einfache Bewertungs-Popups
+JS Engine's: the rating's name and the combo as text in the rating's colour ("Sick!!" over "21") in place of the pictures, the newest alone.	Wie in JS Engine: Name der Bewertung und Combo als Text in der Farbe der Bewertung ("Sick!!" über "21") statt der Bilder, nur der neueste.
+  Pop-up speed	  Popup-Geschwindigkeit
+How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, the digits two); Full Animation, their whole fall off the screen; or Slow, Medium and Fast (1, 0.5 and 0.25 seconds).	Wie lange Bewertungs- und Combo-Popups bleiben: Nach BPM, wie in Psych (die Bewertung einen Beat, die Ziffern zwei); Volle Animation, ihr ganzer Fall aus dem Bildschirm; oder Langsam, Mittel und Schnell (1, 0,5 und 0,25 Sekunden).
+Full Animation	Volle Animation
+Slow	Langsam
+Fast	Schnell
+Middle	Mitte
+  Combo <-> Notes	  Combo <-> Noten
+H-Slice+JS's: the popups count the notes both sides have hit instead of the combo, and the opponent's hits pop up too.	Wie in H-Slice+JS: Die Popups zählen die von beiden Seiten getroffenen Noten statt der Combo, und auch die Treffer des Gegners poppen auf.
+The bar at the top of the screen, as in Psych, and JS Engine's: Modern Time ("0:12 / 1:07"), Song Name + Time ("Song (0:12 / 1:07)") and the No Bar ones, the time without the bar.	Die Leiste oben am Bildschirm, wie in Psych, und die von JS Engine: Moderne Zeit ("0:12 / 1:07"), Songname + Zeit ("Song (0:12 / 1:07)") und die ohne Leiste, nur die Zeit.
+Modern Time	Moderne Zeit
+Song Name + Time	Songname + Zeit
+Time left (no bar)	Restzeit (ohne Leiste)
+Time elapsed (no bar)	Vergangene Zeit (ohne Leiste)
+Modern Time (no bar)	Moderne Zeit (ohne Leiste)
+  Time text precision	  Genauigkeit der Zeit
+Decimals of the seconds in the time bar's time and in the render time (while recording and on the results screen).	Nachkommastellen der Sekunden in der Zeit der Zeitleiste und in der Renderzeit (beim Aufnehmen und auf dem Ergebnisbildschirm).
+  Time text bounce	  Zeit hüpft
+The time bar's time bounces on each beat of the song.	Die Zeit der Zeitleiste hüpft bei jedem Beat des Songs.
+Song percentage	Song-Prozent
+Custom	Eigene
+  Percentage decimals	  Prozent-Nachkommastellen
+  Percentage X	  Prozent X
+  Percentage Y	  Prozent Y
+Custom: the middle of the percentage, from the left of the screen (1280 wide).	Eigene: die Mitte der Prozentangabe, vom linken Bildschirmrand aus (1280 breit).
+Custom: from the top of the screen (720 high).	Eigene: vom oberen Bildschirmrand aus (720 hoch).
+DELAY	VERZUG
+- / + change the delay	- / + ändern die Verzögerung
+LEFT/RIGHT delay (SHIFT: 10 ms)   TAB combo   R reset   ESC back	LINKS/RECHTS Verzögerung (SHIFT: 10 ms)   TAB Combo   R zurücksetzen   ESC zurück
+Drag the rating and the combo where you want them	Zieh die Bewertung und die Combo dorthin, wo du sie willst
+ARROWS rating   W A S D combo   SHIFT: 10 px   drag with the mouse   TAB delay   R reset   ESC back	PFEILE Bewertung   W A S D Combo   SHIFT: 10 px   mit der Maus ziehen   TAB Verzögerung   R zurücksetzen   ESC zurück
+Audio offset: %+d ms	Audio-Versatz: %+d ms
+Rating: %+d, %+d    Combo: %+d, %+d	Bewertung: %+d, %+d    Combo: %+d, %+d
+Three digit delimiter	Tausendertrennzeichen
+A comma every three digits of a number (1,839,929): note counts, combo numbers, the showcase, the chart editor, what scripts write. OFF: the digits alone (1839929).	Ein Komma alle drei Ziffern einer Zahl (1,839,929): Notenzähler, Combo-Zahlen, der Showcase, der Chart-Editor, was Skripte schreiben. AUS: nur die Ziffern (1839929).
+  On the score	  Auch beim Score
+With the delimiter: the score too. OFF: the score's digits alone.	Mit dem Trennzeichen: auch der Score. AUS: nur die Ziffern des Scores.
+  Combo commas	  Combo-Kommas
+The comma between the combo numbers: drawn like the numbers (as H-Slice+JS) or a plain one.	Das Komma zwischen den Combo-Zahlen: wie die Zahlen gezeichnet (wie in H-Slice+JS) oder ein einfaches.
+Like the numbers	Wie die Zahlen
+Plain	Einfach
+Count style	Zählweise
+Counts above a trillion: their name (1.56 quadrillion, 5.34 octillion, and on as far as the count goes), the power of ten (1.56e15), or every digit.	Zahlen über einer Billion: ihr Name (1.56 quadrillion, 5.34 octillion, und so weiter, so weit die Zahl geht), die Zehnerpotenz (1.56e15) oder jede Ziffer.
+Names	Namen
+Scientific	Wissenschaftlich
+  From a thousand	  Ab tausend
+With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, 7.45 billion) instead of from a trillion.	Mit Namen oder Wissenschaftlich: Notenzahlen ab tausend gekürzt (1.34 thousand, 7.45 billion) statt erst ab einer Billion.
+As JS Engine's: a key pressed with more than two of its lane's notes in reach hits all of them, not only the first. Notes come in reach half the window early, as in JS Engine, so mashing never takes health with early WACKs. Off in WR mode.	Wie in JS Engine: Eine Taste, die mit mehr als zwei Noten ihrer Spur in Reichweite gedrückt wird, trifft alle, nicht nur die erste. Noten kommen ein halbes Fenster früh in Reichweite, wie in JS Engine, sodass Hämmern nie mit frühen WACKs Leben kostet. Im WR-Modus aus.
+Lanes for charts with this many keys. Violet: a key you chose.	Spuren für Charts mit so vielen Tasten. Violett: eine von dir gewählte Taste.
+Menu style	Menüstil
+  Splashes over notes	  Splashes über den Noten
+The splashes in front of the notes, as JS Engine draws them. OFF: under the notes, as Psych.	Die Splashes vor den Noten, wie JS Engine sie zeichnet. AUS: unter den Noten, wie in Psych.
+  Opponent note splashes	  Gegner-Splashes
+The opponent's hits splash on its receptors too, as H-Slice+JS's Opponent Note Splash.	Die Treffer des Gegners lassen auch seine Empfänger aufspritzen, wie H-Slice+JS's Opponent Note Splash.
+  Hold note splashes	  Splashes bei gehaltenen Noten
+  Opponent hold splashes	  Gegner-Splashes bei gehaltenen Noten
+The same on the opponent's receptors while it holds its notes.	Dasselbe auf den Empfängern des Gegners, solange er seine Noten hält.
+  Splash count	  Anzahl der Splashes
+How many splashes a receptor shows at once (No limit: every one). A skin's splash takes the oldest one's place; the game's own bursts wait for room (spam stays light).	Wie viele Splashes ein Empfänger gleichzeitig zeigt (Keine Grenze: alle). Der Splash eines Skins nimmt den Platz des ältesten ein; die eigenen Ausbrüche des Spiels warten auf Platz (Spam bleibt leicht).
+No limit	Keine Grenze
+Taunt on 'Go'	Jubel bei 'Go'
+The characters cheer on the countdown's "Go!" (their hey or cheer animation, else their up pose), as JS Engine's Taunt on 'GO'.	Die Figuren jubeln beim "Go!" des Countdowns (ihre hey- oder cheer-Animation, sonst ihre Pose nach oben), wie JS Engine's Taunt on 'GO'.
+  Icon strength	  Icon-Stärke
+    In the game's own look	    Im eigenen Aussehen des Spiels
+Icon strength in the game's own look (without the Psych Engine interface). ON: the icons bounce as Icon bounce says, as strong as the health, and grow away from the split, as Psych's, so with Over health an icon pushed off the screen grows back over it. OFF: that look's own small pulse, as before.	Die Icon-Stärke im eigenen Aussehen des Spiels (ohne die Psych-Engine-Oberfläche). AN: Die Icons hüpfen, wie Icon-Hüpfen es sagt, so stark wie die Gesundheit, und wachsen von der Trennlinie weg, wie in Psych, sodass mit Lebensüberschuss ein aus dem Bildschirm geschobenes Icon wieder über ihn wächst. AUS: das kleine Pulsieren dieses Aussehens, wie bisher.
+The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more the more health you have, the opponent's the less. With Over health, by as much as the health goes past the bar, so an icon pushed off the screen grows back over it.	Die Icons hüpfen nach dem Leben, wie H-Slice+JS's Icon Strength on HP: deines umso mehr, je mehr Leben du hast, das des Gegners umso weniger. Mit Lebensüberschuss so stark, wie die Gesundheit über die Leiste hinausgeht, sodass ein aus dem Bildschirm geschobenes Icon wieder über ihn wächst.
+Smooth health bar	Weiche Lebensleiste
+The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes where the health is at once, each frame.	Die Lebensleiste gleitet zum Leben, wie JS Engine's Health Tweening. AUS: sie springt sofort dorthin, wo das Leben ist, jedes Bild.
+Show holds behind notes	Gehaltene Noten über den Noten
+Held notes' trails drawn over the notes of their lane: the notes go behind the holds. OFF: the notes over the trails, as Psych.	Die Spuren gehaltener Noten über den Noten ihrer Spur gezeichnet: die Noten liegen hinter den gehaltenen. AUS: die Noten über den Spuren, wie in Psych.
+Act as one hit for holds	Gehaltene Noten als ein Treffer
+As Psych 1.0's Sustains as One Note: a held note gives health only when hit. OFF: as Psych 0.6.3, a little more for each step it is held (0.023 a step, times the health gain).	Wie Psych 1.0's Sustains as One Note: eine gehaltene Note gibt nur beim Treffen Leben. AUS: wie Psych 0.6.3, ein wenig mehr für jeden Schritt, den sie gehalten wird (0.023 pro Schritt, mal dem Lebensgewinn).
+Multi-color health bar	Mehrfarbige Lebensleiste
+Songs where more characters sing on a side (Girlfriend's notes, characters the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.	Songs, in denen auf einer Seite mehr Figuren singen (die Noten von Girlfriend, Figuren aus den Skripten des Songs): der Teil dieser Seite in der Leiste gestreift, in der Farbe jeder Figur. AUS: die eigene Farbe der Seite.
+Denpa Engine health bug   	Lebens-Bug der Denpa Engine   
+With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)	Mit dem Lebensentzug: die Leiste sinkt und kehrt dann zu deinem Leben zurück (der Bug der Denpa Engine: er nimmt nichts)
+Skip Time	Zeit überspringen
+UP/DOWN select   ENTER accept   ESC resume	HOCH/RUNTER wählen   ENTER bestätigen   ESC weiter
+LEFT/RIGHT time   ENTER play from there   ESC resume	LINKS/RECHTS Zeit   ENTER ab dort spielen   ESC weiter
+YT watermark	YT-Wasserzeichen
+A text of your own - your channel's name - over songs and the videos Render Mode records, as on YouTube videos. Its text, place, size and opacity are under it.	Ein Text von dir - der Name deines Kanals - über den Songs und den Videos, die der Render Mode aufnimmt, wie auf YouTube-Videos. Text, Platz, Größe und Deckkraft stehen darunter.
+  YT watermark text...	  Text des YT-Wasserzeichens...
+ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTER, um den Text des Wasserzeichens zu tippen (bis zu 80 Zeichen), wieder ENTER, um ihn zu behalten, ESC, um ihn zu lassen, wie er war.
+  YT watermark place	  Platz des YT-Wasserzeichens
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Wohin der Text kommt: eine Ecke, die Mitte des Bildschirms oder die Mitte seines oberen oder unteren Randes.
+  YT watermark size	  Größe des YT-Wasserzeichens
+How tall its letters are, in the 1280x720 screen.	Wie hoch die Buchstaben sind, im 1280x720-Bildschirm.
+  YT watermark opacity	  Deckkraft des YT-Wasserzeichens
+How much it shows: 10% (faint) to 100%.	Wie sehr es zu sehen ist: 10 % (schwach) bis 100 %.
+Bottom right	Unten rechts
+Top right	Oben rechts
+Top left	Oben links
+Bottom left	Unten links
+Top middle	Oben Mitte
+Bottom middle	Unten Mitte
+ARROWS	PFEILE
+QUANTS	QUANTS
+PRESETS	VORLAGEN
+LOAD	LADEN
+DELETE	LÖSCHEN
+PASTE	EINFÜGEN
+RESET COLOR	FARBE ZURÜCK
+RESET NOTE	NOTE ZURÜCK
+TYPE HEX	HEX TIPPEN
+Enable note colors is off: songs show Psych's colours.	Notenfarben aktivieren ist aus: Die Songs zeigen Psychs Farben.
+Songs show these with Note color preset: Quant-Based.	Die Songs zeigen diese mit Notenfarben-Vorlage: Nach Quantisierung.
+Songs show these with Note color preset: Normal.	Die Songs zeigen diese mit Notenfarben-Vorlage: Normal.
+No presets yet: S saves these colours as one.	Noch keine Vorlagen: S speichert diese Farben als eine.
+Hex colour (RRGGBB):	Hex-Farbe (RRGGBB):
+Preset name:	Name der Vorlage:
+ENTER keep   ESC cancel	ENTER behalten   ESC abbrechen
+Copied the note's colours: %s	Die Farben der Note kopiert: %s
+Copied #%s	#%s kopiert
+Pasted #%06X	#%06X eingefügt
+Set #%06X	#%06X gesetzt
+Not a colour: %s	Keine Farbe: %s
+Preset %d	Vorlage %d
+Saved the preset "%s".	Vorlage "%s" gespeichert.
+Loaded the preset "%s".	Vorlage "%s" geladen.
+DELETE again to delete "%s".	Noch einmal ENTF, um "%s" zu löschen.
+Deleted the preset "%s".	Vorlage "%s" gelöscht.
+The clipboard has no colour.	In der Zwischenablage ist keine Farbe.
+Pasted the note's colours.	Die Farben der Note eingefügt.
+The colour is back to its default.	Die Farbe ist wieder wie zu Beginn.
+The note's colours are back to their defaults.	Die Farben der Note sind wieder wie zu Beginn.
+Every note's colours are back to their defaults.	Die Farben aller Noten sind wieder wie zu Beginn.
+No preset to load: S saves these colours as one.	Keine Vorlage zum Laden: S speichert diese Farben als eine.
+1,000 presets is the most: DELETE one first.	1.000 Vorlagen sind das Höchste: Lösche zuerst eine (ENTF).
+  JS (V2)'s counts follow notes	  JS (V2): Zahlen folgen den Noten
+In JS (V2) and JS (V2 White Text): ON, each side's counts move with its receptors when a song's scripts move them (a modchart), as in JS Engine; OFF, they stay at their fixed place, where the receptors start, whatever the receptors do.	In JS (V2) und JS (V2 White Text): AN, die Zahlen jeder Seite bewegen sich mit ihren Empfängern, wenn die Skripte eines Songs sie bewegen (ein Modchart), wie in der JS Engine; AUS, sie bleiben an ihrem festen Platz, wo die Empfänger beginnen, was die Empfänger auch tun.
+The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	Die Bilder der Videos pro Sekunde, 1 bis 1000 wie in JS Engine und H-Slice+JS: LINKS/RECHTS (UMSCHALT: 10 auf einmal) oder ENTER zum Eintippen.
+FPS font	FPS-Schrift
+The FPS counter's letters: the game's, Psych's VCR, the game's title letters, HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a mod's fonts/.	Die Schrift des FPS-Zählers: die des Spiels, Psychs VCR, die Titelschrift des Spiels, die Pixelschrift von HaxePixel oder jede .ttf oder .otf im Ordner fonts/ des Spiels, in assets/fonts/ der Psych-Kopie oder in fonts/ eines Mods.
+VCR (Psych's: no Psych copy yet)	VCR (Psychs: noch keine Psych-Kopie)
+Search	Suche
+SEARCH RESULTS	SUCHERGEBNISSE
+Search results	Suchergebnisse
+No options found matching your query	Keine Optionen passen zu deiner Suche
+Auto listen song	Song automatisch anhören
+Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE (LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its speed, R from the start at 1x, ESC stop.	Freeplay spielt den gewählten Song von selbst. AUS: Er spielt nur, wenn du LEERTASTE drückst (ANHÖREN auf Handys und Tablets). LEERTASTE öffnet das Anhören: LEERTASTE Pause, LINKS/RECHTS zurück oder vor, HOCH/RUNTER sein Tempo, R von vorn mit 1x, ESC stopp.
+Listen from the start	Vom Anfang anhören
+Freeplay plays the song from its start, not from its middle: the song chosen and the one listened to (SPACE).	Freeplay spielt den Song von seinem Anfang, nicht aus seiner Mitte: den gewählten und den angehörten (LEERTASTE).
+SETTINGS FILE	EINSTELLUNGSDATEI
+Settings file	Einstellungsdatei
+Export settings	Einstellungen exportieren
+Writes every setting to settings.json in the saves folder (JSON), to keep them or to take them to another device.	Schreibt jede Einstellung in settings.json im Ordner saves (JSON), um sie aufzubewahren oder auf ein anderes Gerät mitzunehmen.
+Import settings	Einstellungen importieren
+Reads the settings back from settings.json in the saves folder, as Export settings wrote it (here or on another device).	Liest die Einstellungen aus settings.json im Ordner saves zurück, wie Einstellungen exportieren sie schrieb (hier oder auf einem anderen Gerät).
+Settings exported to %s	Einstellungen exportiert nach %s
+Could not write %s	%s konnte nicht geschrieben werden
+Could not import %s: %s	%s konnte nicht importiert werden: %s
+Settings imported from %s	Einstellungen importiert aus %s
+no such file	die Datei gibt es nicht
+no settings in it	keine Einstellungen darin
+not JSON: 	kein JSON: 
+No charts found matching your query	Keine Charts passen zu deiner Suche
+Type to search   UP/DOWN choose   ENTER done   ESC clear	Tippe zum Suchen   HOCH/RUNTER wählen   ENTER fertig   ESC leeren
+SPACE pause   LEFT/RIGHT go back or on   UP/DOWN speed   R reset   ENTER play   ESC stop	LEERTASTE Pause   LINKS/RECHTS zurück oder vor   HOCH/RUNTER Tempo   R zurücksetzen   ENTER spielen   ESC stopp
+PLAYING: 	ES LÄUFT: 
+PAUSED: 	PAUSIERT: 
+LOADING: 	LÄDT: 
+This song's audio could not be read	Der Ton dieses Songs ließ sich nicht lesen
+RESUME	WEITER
+Sort notes	Noten sortieren
+The order each lane's notes are drawn in (H-Slice+JS's Sort Notes). Normal: the farthest first, the nearer ones over them. Reversed: the nearest first. Chaotic: the two in turn, a frame each. Shuffle: every frame an order of its own. Random: Normal or Reversed, at random each frame.	Die Reihenfolge, in der die Noten jeder Spur gezeichnet werden (Sort Notes von H-Slice+JS). Normal: die fernsten zuerst, die näheren darüber. Umgekehrt: die nächsten zuerst. Chaotisch: beides abwechselnd, je ein Bild. Gemischt: jedes Bild in eigener Reihenfolge. Zufällig: Normal oder Umgekehrt, in jedem Bild zufällig.
+Reversed	Umgekehrt
+Chaotic	Chaotisch
+Shuffle	Gemischt
+Random	Zufällig
+Max notes shown	Max. angezeigte Noten
+At most this many notes on screen, the nearest ones still to play over every lane (H-Slice+JS's and JS Engine's Max Notes Shown); the next ones come on as these go. Every note is still played and counted. No limit, or 1 to 20,000: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.	Höchstens so viele Noten auf dem Bildschirm, die nächsten noch zu spielenden über alle Spuren (Max Notes Shown von H-Slice+JS und JS Engine); die nächsten kommen, wenn diese gehen. Jede Note wird weiterhin gespielt und gezählt. Kein Limit oder 1 bis 20.000: LINKS/RECHTS (UMSCHALT: 10 auf einmal) oder ENTER zum Eintippen.
+START	START
+END	ENDE
+  Limiter audio	  Audio-Limiter
+The video's sound held under full scale by a limiter: where the song and the hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. OFF: as it is mixed.	Der Ton des Videos bleibt durch einen Limiter unter Vollaussteuerung: wo das Lied und die Treffergeräusche zusammen darüber gingen (oder schon die Dateien des Liedes, wie bei zu laut gemasterten Liedern), wird der Ton kurz und weich leiser gemacht, statt abgeschnitten zu werden (Knistern), auch die Welle zwischen den Samples. AUS: so wie gemischt.
+    Ceiling	    Obergrenze
+    Input gain	    Eingangsverstärkung
+    Look-ahead	    Vorausschau
+    True peak	    True Peak
+The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the default, leaves room for the encoder; nearer 0 is louder, lower is quieter.	Die größte Lautstärke des Videotons, in dB unter Vollaussteuerung (der True Peak, wenn True Peak an ist): -1 dB, der Standard, lässt dem Encoder Spielraum; näher an 0 ist lauter, tiefer ist leiser.
+The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down to it, so the video sounds louder without crackling. 0 dB: as it is mixed.	Der Ton wird auf dem Weg in den Limiter lauter (oder leiser): was über die Obergrenze geht, wird auf ihr gehalten, so klingt das Video lauter ohne Knacken. 0 dB: so, wie er gemischt ist.
+How fast the sound comes back to its level after the limiter lowered it: shorter is louder but can pump, longer is smoother.	Wie schnell der Ton nach dem Absenken durch den Limiter auf seinen Pegel zurückkehrt: kürzer ist lauter, kann aber pumpen, länger ist weicher.
+How early the limiter sees a peak coming and starts lowering the sound: longer is gentler, shorter keeps the hits' punch. The sound stays in its place in the video either way.	Wie früh der Limiter eine Spitze kommen sieht und den Ton zu senken beginnt: länger ist sanfter, kürzer behält den Punch der Treffer. Der Ton bleibt so oder so an seiner Stelle im Video.
+ON: the wave between the samples is held under the ceiling too, as a decoder rebuilds it, so the encoded video does not crackle either. OFF: only the samples.	AN: auch die Welle zwischen den Samples bleibt unter der Obergrenze, so wie ein Decoder sie wiederherstellt, damit auch das kodierte Video nicht knackt. AUS: nur die Samples.
+    Disable loudness	    Lautheit deaktivieren
+ON: the video is never loud: no 400 ms of its sound goes past the Loudness limit (-14 LUFS, the level YouTube plays videos at), its loud parts brought down as a whole - smoothly, from a moment before they start - not only their peaks, and nothing is made louder (an input gain over 0 dB is not applied). OFF: only the peaks are held.	AN: Das Video ist nie laut: Kein 400-ms-Abschnitt seines Tons geht über die Lautheitsgrenze (-14 LUFS, der Pegel, mit dem YouTube Videos abspielt); seine lauten Teile werden als Ganzes abgesenkt - sanft, schon kurz bevor sie beginnen - nicht nur ihre Spitzen, und nichts wird lauter gemacht (eine Eingangsverstärkung über 0 dB wird nicht angewendet). AUS: Nur die Spitzen werden gehalten.
+    Loudness limit	    Lautheitsgrenze
+The loudest the video's sound can be with Disable loudness on, in LUFS over 400 ms (ITU-R BS.1770, as YouTube and streaming services measure it): -14, YouTube's level, by default; -23 is television's; lower is quieter.	Wie laut der Ton des Videos mit Lautheit deaktivieren höchstens sein kann, in LUFS über 400 ms (ITU-R BS.1770, wie YouTube und Streamingdienste ihn messen): -14, YouTubes Pegel, als Standard; -23 ist der des Fernsehens; niedriger ist leiser.
+  Include countdown audio	  Countdown-Ton einschließen
+The countdown's "3, 2, 1, Go!" in the video, on its beats: the mod's own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) has none.	Das "3, 2, 1, Go!" des Countdowns im Video, auf seinen Beats: die eigenen Sounds des Mods oder die der Psych-Kopie, wenn sie welche haben. Ein Lied, dessen Skript den Countdown überspringt (skipCountdown), hat keinen.
+As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past them, then comes back to the end. BF Only: what your hits give past the top. Opponent Only: what the opponent's drain takes past an empty bar (the drain never ends the run; a miss there does). Both: the two.	Wie bei H-Slice+JS: Die Gesundheit geht für ein Bild über die Enden der Leiste hinaus und nimmt die Icons mit, dann kehrt sie zum Ende zurück. Nur BF: was deine Treffer über das Maximum hinaus geben. Nur Gegner: was der Entzug des Gegners über eine leere Leiste hinaus nimmt (der Entzug beendet den Lauf nie; ein Verfehlen dort schon). Beide: beides.
+How far the song is, in percent: left or right of the time bar, in the middle under its time (over it in downscroll), or where Percentage X and Y put it. Not with the time bar off.	Wie weit der Song ist, in Prozent: links oder rechts der Zeitleiste, in der Mitte unter ihrer Zeit (darüber bei Downscroll) oder dort, wo Prozent X und Y es hinsetzen. Nicht bei ausgeschalteter Zeitleiste.
+A splash on the receptor while you hold a note, and a burst when the hold ends, as H-Slice+JS's Hold Splashes: Psych's hold splash picture (noteSplashes/holdSplashes) or H-Slice's holdCover when your Psych copy or the mod has one.	Ein Splash auf dem Empfänger, solange du eine Note hältst, und ein Ausbruch, wenn sie endet, wie H-Slice+JS's Hold Splashes: Psychs Hold-Splash-Bild (noteSplashes/holdSplashes) oder H-Slices holdCover, wenn deine Psych-Kopie oder der Mod eines hat.
+The Psych interface's note colours, as in Psych's Note Colors menu, and JS Engine's quant colours (TAB): copy and paste them, type them in hex, pick them from a palette and keep them as presets. A note skin with colours of its own (Psych 0.6.3's) takes 0.6.3's hue, saturation and brightness instead (the 0.6.3 tab, opened first while such a skin is in use).	Die Notenfarben der Psych-Oberfläche wie in Psychs Note-Colors-Menü und die Quant-Farben von JS Engine (TAB): kopieren und einfügen, als Hex eingeben, aus einer Palette wählen und als Voreinstellungen behalten. Ein Notenskin mit eigenen Farben (der von Psych 0.6.3) nimmt stattdessen Farbton, Sättigung und Helligkeit von 0.6.3 (der Tab 0.6.3, zuerst geöffnet, solange ein solcher Skin benutzt wird).
+TAB set (then 0.6.3)   Q/E note   ARROWS bars   C/V copy/paste   H hex   R reset (SHIFT note, T all)   S/L/DEL preset   ESC back	TAB Satz (dann 0.6.3)   Q/E Note   PFEILE Balken   C/V kopieren/einfügen   H Hex   R zurücksetzen (SHIFT Note, T alle)   S/L/DEL Voreinstellung   ESC zurück
+This skin has its own colours: songs use the 0.6.3 tab's.	Dieser Skin hat eigene Farben: Songs nutzen die des Tabs 0.6.3.
+For skins with their own colours (0.6.3's); this one uses the 0.7.3+ tab's.	Für Skins mit eigenen Farben (die von 0.6.3); dieser nutzt die des Tabs 0.7.3+.
+VALUE	WERT
+Sing pose length (yours)	Dauer der Pose (deine)
+How long your character keeps its pose after a note, as Threadripper's Sing Pose Length. BPM-Based: Psych's, a few steps of the song (a fast song's poses are short). Full Animation: that long and to the end of the pose's animation too. Slow, Medium and Fast: as long as at 100, 150 and 250 BPM, whatever the song's tempo (Slow is Threadripper's Fixed).	Wie lange deine Figur ihre Pose nach einer Note hält, wie Threadrippers Sing Pose Length. BPM-Based: die von Psych, ein paar Schritte des Songs (die Posen eines schnellen Songs sind kurz). Full Animation: so lange und auch bis zum Ende der Animation der Pose. Slow, Medium und Fast: so lange wie bei 100, 150 und 250 BPM, egal welches Tempo der Song hat (Slow ist Threadrippers Fixed).
+Sing pose length (opponent)	Dauer der Pose (Gegner)
+The same for the opponent's characters (and the others singing).	Dasselbe für die Figuren des Gegners (und die anderen, die singen).
+Pixel notes	Pixel-Noten
+Pixel stages (Thorns, Senpai...) use Psych's pixel notes and receptors, as Psych.	Pixel-Bühnen (Thorns, Senpai...) nutzen Psychs Pixel-Noten und -Empfänger, wie in Psych.
+  Shader resolution	  Shader-Auflösung
+How many pixels the screen's shaders (a camera's) work on. Screen: every pixel of the screen. 720p: the game's 1280x720 at most, drawn back over the whole screen - a big phone screen's shaders cost a fraction (videos being recorded keep every pixel). Half: 640x360, the fastest. Auto: 720p, and fewer pixels while the shaders make the game lag (the cameras with shaders on their sprites too), back up once it keeps its frame rate.	Auf wie vielen Pixeln die Shader des Bildschirms (die einer Kamera) arbeiten. Screen: jeder Pixel des Bildschirms. 720p: höchstens die 1280x720 des Spiels, zurück über den ganzen Bildschirm gezeichnet - die Shader eines großen Handybildschirms kosten einen Bruchteil (Videos, die aufgenommen werden, behalten jeden Pixel). Half: 640x360, am schnellsten. Auto: 720p, und weniger Pixel, solange die Shader das Spiel ruckeln lassen (auch die Kameras mit Shadern auf ihren Sprites), wieder mehr, sobald es seine Bildrate hält.
+Half	Hälfte
+  Export name...	  Name des Exports...
+The name Export settings gives its file in the saves folder (ENTER to type it), so several presets can be kept side by side: settings, android, recording...	Der Name, den Einstellungen exportieren seiner Datei im Ordner saves gibt (ENTER zum Eintippen), damit mehrere Presets nebeneinander bleiben: settings, android, recording...
+Writes every setting to a JSON file of that name in the saves folder, to keep them or to take them to another device.	Schreibt jede Einstellung in eine JSON-Datei dieses Namens im Ordner saves, um sie zu behalten oder auf ein anderes Gerät mitzunehmen.
+Import settings...	Einstellungen importieren...
+Lists the presets in the saves folder (the JSON files Export settings wrote, here or on another device): the one you choose becomes your settings.	Listet die Presets im Ordner saves (die JSON-Dateien, die Einstellungen exportieren geschrieben hat, hier oder auf einem anderen Gerät): das gewählte wird zu deinen Einstellungen.
+Storage type	Speicherort
+Where the game keeps its folders (mods, songs, saves...). Data: the app's own folder (Android/data). External: .PulseforgeRewrite in the phone's own storage, where any file manager reaches it (Android asks for All files access). From the next start; the settings and saves come along, the mods and songs stay where they were.	Wo das Spiel seine Ordner ablegt (mods, songs, saves...). Data: der eigene Ordner der App (Android/data). External: .PulseforgeRewrite im Speicher des Handys, wo jeder Dateimanager hinkommt (Android fragt nach Zugriff auf alle Dateien). Ab dem nächsten Start; Einstellungen und Spielstände kommen mit, Mods und Songs bleiben, wo sie waren.
+Export name	Name des Exports
+External	Extern
+Data	Daten
+(next start)	(nächster Start)
+Could not keep the storage type	Der Speicherort konnte nicht gespeichert werden
+Storage type: %s from the next start	Speicherort: %s ab dem nächsten Start
+UP/DOWN: preset   ENTER or click it again: import   ESC back	HOCH/RUNTER: Preset   ENTER oder erneut klicken: importieren   ESC zurück
+No presets yet: Export settings writes one	Noch keine Presets: Einstellungen exportieren schreibt eins
+IMPORT SETTINGS	EINSTELLUNGEN IMPORTIEREN
+%s = %.2f Hz: %s notes over %.4g steps	%s = %.2f Hz: %s Noten über %.4g Steps
+%s notes of %s (%.2f Hz) in lane %d%s	%s Noten von %s (%.2f Hz) in Bahn %d%s
+Could not save %s	%s konnte nicht gespeichert werden
+ (%.2f beats, %s ticks)	 (%.2f Beats, %s Ticks)
+ (x clips: %s)	 (x Clips: %s)
+Each pattern's notes times its clips (trims left out): %s	Noten jedes Patterns mal seine Clips (ohne Kürzungen): %s
+LOCKED	GESPERRT
+None of this week's songs is installed.	Keiner der Songs dieser Woche ist installiert.
+ORDER: %s (O)	REIHENFOLGE: %s (O)
+Patterns ordered by %s	Patterns sortiert nach %s
+Press BACK to Skip	ZURÜCK drücken zum Überspringen
+The report is saved: %s	Der Bericht ist gespeichert: %s
+UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back	HOCH/RUNTER Woche   LINKS/RECHTS Schwierigkeit   ENTER Woche starten   ESC zurück
+WEEK SCORE:	WOCHENPUNKTE:
+track	Lied
+tracks	Lieder
+pattern number	Pattern-Nummer
+pattern name A-Z	Pattern-Name A-Z
+notes low to high	Noten aufsteigend
+notes high to low	Noten absteigend
+clips low to high	Clips aufsteigend
+clips high to low	Clips absteigend
+notes x clips low to high	Noten x Clips aufsteigend
+notes x clips high to low	Noten x Clips absteigend
+notes played low to high	gespielte Noten aufsteigend
+notes played high to low	gespielte Noten absteigend
+Lanes 1-%d: the opponent's, %d-%d: yours	Bahnen 1-%d: die des Gegners, %d-%d: deine
+Week Editor	Wochen-Editor
+Dialogue Editor	Dialog-Editor
+Dialogue Portrait Editor	Dialogporträt-Editor
+Note Splash Debug	Notensplash-Debug
+Story Mode's weeks of this mod: songs, characters, background, locks, Freeplay colours	Die Story-Modus-Wochen dieses Mods: Songs, Figuren, Hintergrund, Sperren, Freeplay-Farben
+A song's dialogue: each line's character, expression, box, speed, sound and text	Der Dialog eines Songs: Figur, Ausdruck, Box, Tempo, Ton und Text jeder Zeile
+Dialogue characters: picture, place, scale and animations with their offsets	Dialogfiguren: Bild, Platz, Größe und Animationen mit ihren Offsets
+Note splash skins: each splash's animation, frame rates and offsets	Notensplash-Skins: Animation, Bildraten und Offsets jedes Splashes
+CTRL+S save   ESC back	STRG+S speichern   ESC zurück
+UP/DOWN song   CTRL+S save   ESC back	HOCH/RUNTER Song   STRG+S speichern   ESC zurück
+A/D line   W/S expression   O remove   P add   SPACE type again   TAB panel   CTRL+S save   ESC back	A/D Zeile   W/S Ausdruck   O entfernen   P hinzufügen   LEERTASTE neu tippen   TAB Leiste   STRG+S speichern   ESC zurück
+TAB panel   CTRL+S save   ESC back	TAB Leiste   STRG+S speichern   ESC zurück
+A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice save   ESC back	A/D Note   Pfeile Offset   W/S Animation   Q/E Bild   LEERTASTE neu   2x ENTER speichern   ESC zurück
+WEEK EDITOR	WOCHEN-EDITOR
+Editor look	Aussehen der Editoren
+The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or Pulseforge Rewrite's own purple ones.	Die Knöpfe, Felder, Kästen und Reiter der Editoren: die der Psych Engine, wie Psych 1.0 und H-Slice sie zeichnen (graue Knöpfe, die unter der Maus weiß werden, weiße Felder, schwarze Kästen, der gewählte Reiter weiß), oder die violetten von Pulseforge Rewrite selbst.
+# The media player (issue #114)
+MEDIA PLAYER	MEDIENPLAYER
+Media player	Medienplayer
+Your own songs and videos while you play, chart or look around (CTRL+M anywhere): the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays only in YouTube's own apps.	Deine eigenen Lieder und Videos, während du spielst, chartest oder dich umsiehst (STRG+M überall): die aus dem Medienordner oder eine Datei, die über ihren direkten Link heruntergeladen wurde. YouTube Music kann hier nicht laufen: seine Musik läuft nur in YouTubes eigenen Apps.
+converting with ffmpeg...	wird mit ffmpeg umgewandelt...
+No songs or videos yet	Noch keine Lieder oder Videos
+Nothing playing	Es läuft nichts
+Previous	Zurück
+Play	Abspielen
+Pause	Pause
+Next	Weiter
+Repeat: Off	Wiederholen: Aus
+Repeat: List	Wiederholen: Liste
+Repeat: Track	Wiederholen: Titel
+Put songs and videos in the media folder	Lege Lieder und Videos in den Medienordner
+A song: no picture	Ein Lied: kein Bild
+Videos show here	Videos erscheinen hier
+Video in the corner: ON	Video in der Ecke: AN
+Video in the corner: OFF	Video in der Ecke: AUS
+Open the media folder	Medienordner öffnen
+Look again	Erneut suchen
+%d file	%d Datei
+%d files	%d Dateien
+Link	Link
+Download	Herunterladen
+Downloading	Lädt herunter
+Downloading...	Wird heruntergeladen...
+Songs and videos:	Lieder und Videos:
+CTRL+M shows and hides the player. YouTube Music cannot play here: its music plays only in YouTube's own apps.	STRG+M zeigt und verbirgt den Player. YouTube Music kann hier nicht laufen: seine Musik läuft nur in YouTubes eigenen Apps.
+Paused	Pausiert
+Playing	Läuft
+Could not play	Konnte nicht abgespielt werden
+Could not read	Konnte nicht gelesen werden
+Saved	Gespeichert
+No songs or videos yet: put them in the media folder, or download one by its link	Noch keine Lieder oder Videos: lege sie in den Medienordner oder lade eines über seinen Link herunter
+YouTube links cannot be downloaded: its music and videos play only in its own apps. A direct link to a file works.	YouTube-Links können nicht heruntergeladen werden: seine Musik und Videos laufen nur in seinen eigenen Apps. Ein direkter Link zu einer Datei funktioniert.
+A link starts with https://	Ein Link beginnt mit https://
+A download is on its way already	Ein Download läuft bereits
+No way to download here (curl was not found)	Hier kann nichts heruntergeladen werden (curl wurde nicht gefunden)
+The download failed	Der Download ist fehlgeschlagen
+That link is not a song or a video (a page, or a file the player does not know)	Dieser Link ist kein Lied und kein Video (eine Seite oder eine Datei, die der Player nicht kennt)
+Could not keep it in the media folder	Konnte nicht im Medienordner gespeichert werden
+The media folder	Der Medienordner
+Needs ffmpeg to play (install it, or put ffmpeg next to the game)	Braucht ffmpeg zum Abspielen (installiere es oder lege ffmpeg neben das Spiel)
+Could not convert with ffmpeg	Umwandlung mit ffmpeg fehlgeschlagen
+FPS size	FPS-Größe
+The FPS counter's size: its letters, lines, box and graph, from 50% to 300% of their own.	Die Größe des FPS-Zählers: seine Buchstaben, Zeilen, Box und Grafik, von 50 % bis 300 % ihrer eigenen Größe.
+FPS box	FPS-Box
+A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it has one anyway).	Eine Box hinter dem FPS-Zähler, wenn er nur die Bildrate zeigt (mit mehr Zeilen hat er ohnehin eine).
+    Limiter style	    Limiter-Stil
+Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held, and the sound back to its level over the whole release, so the echo after a loud part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.	Shotcut: wie der Limiter-Filter des Videoeditors Shotcut - sein Input gain, Limit und Release (die drei Shotcut-Zeilen unten), 5 ms Vorausschau, die Spitzen der Samples begrenzt und der Ton über die ganze Release-Zeit zurück auf seinen Pegel, sodass das Echo nach einem lauten Teil mit ihm unten gehalten wird. Pulseforge: der eigene Limiter des Spiels, mit den Zeilen Obergrenze, Eingangsverstärkung, Release, Vorausschau und True Peak.
+    Shotcut input gain	    Shotcut-Eingangsverstärkung
+Shotcut's Input gain: the sound made louder or quieter on its way into the limiter, from -20 to +20 dB (Shotcut's default: 0 dB).	Shotcuts Input gain: der Ton auf dem Weg in den Limiter lauter oder leiser gemacht, von -20 bis +20 dB (Shotcuts Standard: 0 dB).
+    Shotcut limit	    Shotcut-Limit
+Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's default: 0 dB, up to full scale; -1 dB leaves room for the encoder).	Shotcuts Limit: das Lauteste, was der Ton des Videos erreicht, von -20 bis 0 dB (Shotcuts Standard: 0 dB, bis zur Vollaussteuerung; -1 dB lässt dem Encoder Spielraum).
+    Shotcut release	    Shotcut-Release
+Shotcut's Release: how long the sound takes to come back to its level after the limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s). Short is louder but can pump; long holds a loud part's echo down with it.	Shotcuts Release: wie lange der Ton braucht, um auf seinen Pegel zurückzukehren, nachdem der Limiter ihn gesenkt hat, von 0,01 bis 2 s (Shotcuts Standard: 0,51 s). Kurz ist lauter, kann aber pumpen; lang hält das Echo eines lauten Teils mit ihm unten.

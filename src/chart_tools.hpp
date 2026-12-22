@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "planck_time.hpp"
 #include "psych.hpp"
 
 namespace gh {
@@ -33,7 +34,18 @@ struct EdNote {
     uint16_t type = 0;   // the editor's note type list (0: a normal note)
     uint16_t col = 0;    // 0..K-1 opponent, K..2K-1 player
     bool sel = false;
+    // Issue #114 (a Planck time's precision): 1 + its entry in the editor's
+    // ExactTimes, while `t` is still that time's double; 0: none. In the
+    // bytes the note had spare, so it stays 32 bytes.
+    uint8_t fineHi = 0;
+    uint16_t fineLo = 0;
+    uint32_t fine() const { return uint32_t(fineHi) << 16 | fineLo; }
+    void setFine(uint32_t i) {
+        fineHi = uint8_t(i >> 16);
+        fineLo = uint16_t(i);
+    }
 };
+static_assert(sizeof(EdNote) == 32, "the editor keeps millions of notes");
 
 struct EdSection {
     bool mustHit = true, altAnim = false, gf = false;
@@ -96,10 +108,24 @@ size_t stretch(Notes& notes, double a, double b, double by, const Grid& g);
 size_t shiftSteps(Notes& notes, double a, double b, double steps, const Grid& g);
 size_t shiftLanes(Notes& notes, double a, double b, int by, int keys, bool cap);
 size_t duplicate(Notes& notes, double a, double b, long long copies, double steps, const Grid& g, size_t maxAdd);
+// The same for the selected notes alone, wherever they are (issue #144).
+size_t duplicateSelected(Notes& notes, long long copies, double steps, const Grid& g, size_t maxAdd);
 struct Unstacked {
     size_t removed = 0, flattened = 0;
 };
 Unstacked removeStacked(Notes& notes, double a, double b, double ms);
+
+// Spam tuning (issue #110, FL Studio's way of hearing spam): a spam's notes
+// at `hz` a second sound as that pitch with the hitsounds on (a note of A4
+// is 440 notes a second). tuneHz: the frequency of `semitone` (0 C .. 11 B)
+// in `octave` (A4 = 440 Hz, equal temperament); tuneName: "C#5".
+double tuneHz(int semitone, int octave);
+std::string tuneName(int semitone, int octave);
+// The notes of lane `col` from t0 for lenMs, 1000/hz ms apart, each a note
+// of its own; the ones of a millisecond are one stack (what the editor
+// keeps; saving writes each one). Returns the notes made (stacks counted
+// whole); at most maxAdd notes of the editor are added.
+double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size_t maxAdd);
 
 // Threadripper's Repeat Sections: each section from `first` to `last` gets
 // the notes of the section `back` before it (what was there goes), timed to
@@ -249,6 +275,41 @@ struct VSliceOut {
 };
 VSliceOut vslice(const VSliceSong& s, const Notes& notes, const std::vector<std::string>& typeNames,
                  const std::vector<EdSection>& sections, const Grid& g, const std::vector<psych::ChartEvent>& events);
+
+// Issue #114: "Allow a precision of planck time". Notes' times finer than a
+// double holds, to 10^-47 ms (a Planck time is 5,391,247 of those): the
+// editor keeps them here, writes them beside the chart's notes (the song's
+// "exactTimes": the notes themselves have their doubles, to six decimals,
+// as before) in its JSON and .ghx, and the game plays the nearest double.
+class ExactTimes {
+public:
+    static constexpr uint32_t kMax = (1u << 24) - 1;  // what EdNote::fine holds
+    // The note's time: the exact one set for it while its time is still that
+    // one's double, else its double (its shortest digits).
+    PreciseTime of(const EdNote& n) const;
+    bool has(const EdNote& n) const;
+    // `n` at `p`: its time the nearest double, `p` kept when the chart's six
+    // decimals would not hold it. False: no room left (the double alone).
+    // Entries are never taken away: undo steps keep pointing at theirs.
+    bool set(EdNote& n, const PreciseTime& p);
+    size_t size() const { return v_.size(); }
+    // A double to the six decimals the chart writes, exactly.
+    static PreciseTime sixDecimals(double ms);
+
+private:
+    struct Entry {
+        PreciseTime exact;
+        double ms = 0;
+    };
+    std::vector<Entry> v_;
+};
+
+// The song's "exactTimes" for `notes`: [[column, "ms"], ...], or empty when
+// none has an exact time.
+std::string exactTimesJson(const Notes& notes, const ExactTimes& ex);
+// That list put back on `notes` (sorted): each time on the note of its
+// column within a microsecond of it (the chart's six decimals). How many.
+size_t restoreExactTimes(std::string_view list, Notes& notes, ExactTimes& ex);
 
 }  // namespace edtools
 }  // namespace gh

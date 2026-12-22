@@ -27,6 +27,7 @@ enum ghx_lzma_ret {
 typedef int lzma_bool;
 
 constexpr std::uint64_t LZMA_VLI_UNKNOWN = ~std::uint64_t(0);
+#define LZMA_PRESET_EXTREME (UINT32_C(1) << 31)  // a preset's flag (the encoder names it; nothing encodes here)
 constexpr std::uint64_t LZMA_FILTER_LZMA2 = 0x21;
 
 struct ghx_lzma_options_lzma {

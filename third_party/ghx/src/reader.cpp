@@ -31,6 +31,32 @@ U le(V data,std::size_t offset,unsigned n) {
     U x=0; for(unsigned i=0;i<n;++i) x|=U(static_cast<unsigned char>(data[offset+i]))<<(8*i);
     return x;
 }
+#ifdef GHX_PORTABLE_CODECS
+// A GHXD manifest is zlib with the preset dictionary of codec.hpp (FDICT).
+// miniz has no inflateSetDictionary, so the portable build checks the zlib
+// header and the dictionary's Adler-32 itself, inflates the raw deflate after
+// the dictionary in one buffer (back references reach into it, as zlib's
+// window does), then checks the Adler-32 of what it made.
+std::string inflate_preset_manifest(V stored,std::size_t n) {
+    check(stored.size()>=10,"truncated compressed manifest");
+    const auto cmf=static_cast<unsigned char>(stored[0]),flg=static_cast<unsigned char>(stored[1]);
+    check((cmf&15u)==8u && (cmf>>4)<=7u && (cmf*256u+flg)%31u==0 && (flg&32u),"invalid compressed manifest");
+    auto be=[&](std::size_t at){U x=0;for(unsigned i=0;i<4;++i)x=x<<8|static_cast<unsigned char>(stored[at+i]);return x;};
+    const auto& dict=manifest_dictionary;
+    check(be(2)==mz_adler32(MZ_ADLER32_INIT,reinterpret_cast<const unsigned char*>(dict.data()),dict.size()),"invalid compressed manifest");
+    std::string buf(dict.size()+n,'\0');
+    std::copy(dict.begin(),dict.end(),buf.begin());
+    tinfl_decompressor d;tinfl_init(&d);
+    std::size_t in=stored.size()-6,out=n;
+    auto* base=reinterpret_cast<mz_uint8*>(buf.data());
+    auto status=tinfl_decompress(&d,reinterpret_cast<const mz_uint8*>(stored.data())+6,&in,base,base+dict.size(),&out,
+                                 TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    check(status==TINFL_STATUS_DONE && out==n && 6+in+4==stored.size(),"invalid compressed manifest");
+    check(be(6+in)==mz_adler32(MZ_ADLER32_INIT,base+dict.size(),n),"invalid compressed manifest");
+    buf.erase(0,dict.size());
+    return buf;
+}
+#endif
 std::string read(std::ifstream& f,U bytes) {
     const auto n=limits::checked_read_size(bytes);
     std::string result(n,'\0');
@@ -436,7 +462,7 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
     wire_revision_=revision_=static_cast<unsigned>(revision);
     seek(file_,size-52); auto footer=read(file_,52);
     auto tag=V(footer).substr(0,4);
-    check(revision_>=3?tag==(revision_==8?"GHP8":revision_==7?"GHP7":revision_==6?"GHP6":revision_==5?"GHP5":revision_==4?"GHP4":"GHP3"):(tag=="GHXE" || tag=="GHXZ"),"invalid GHX footer");
+    check(revision_>=3?tag==(revision_==8?"GHP8":revision_==7?"GHP7":revision_==6?"GHP6":revision_==5?"GHP5":revision_==4?"GHP4":"GHP3"):(tag=="GHXE" || tag=="GHXZ" || tag=="GHXD"),"invalid GHX footer");
     manifest_offset_=le(footer,4,8); U length=le(footer,12,8);
     check(manifest_offset_>=8 && manifest_offset_<=size-52 && length>0 &&
           length<=U(limits::manifest_bytes())+(revision_>=3?9u:0u) && length==size-52-manifest_offset_,"invalid manifest bounds");
@@ -451,16 +477,25 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
         root_compressed=mode==1;
         if(!root_compressed)manifest_.erase(0,9);
     }
-    if(tag=="GHXZ" || root_compressed) {
+    // GHXD (GHX a027d54): a flat manifest deflated with the preset dictionary.
+    const bool preset=tag=="GHXD";
+    if(tag=="GHXZ" || preset || root_compressed) {
         auto prefix=root_compressed?9u:4u;
         check(manifest_.size()>prefix,"truncated compressed manifest");
         auto n=le(manifest_,root_compressed?1:0,root_compressed?8:4);
         check(n>0 && n<=limits::manifest_bytes(),"invalid expanded manifest size");
+#ifdef GHX_PORTABLE_CODECS
+        if(preset) {
+            manifest_=inflate_preset_manifest(V(manifest_).substr(prefix),std::size_t(n));
+        } else
+#endif
+        {
         std::string raw(std::size_t(n)+1,'\0');
         z_stream z{};
         check(inflateInit(&z)==Z_OK,"manifest zlib init failed");
         // zlib's uInt and total_out may be 32-bit; use chunked accounting.
         std::size_t input=prefix,output=0;
+        bool installed=false;
         int r=Z_OK;
         while(r==Z_OK) {
             if(!z.avail_in && input<manifest_.size()) {
@@ -475,12 +510,21 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
             auto before=z.avail_in;
             r=inflate(&z,Z_NO_FLUSH);
             auto made=k-z.avail_out;output+=made;
+#ifndef GHX_PORTABLE_CODECS
+            if(r==Z_NEED_DICT && preset && !installed){
+                r=inflateSetDictionary(&z,reinterpret_cast<const Bytef*>(manifest_dictionary.data()),
+                                       static_cast<uInt>(manifest_dictionary.size()));
+                installed=r==Z_OK;
+                continue;
+            }
+#endif
             if(r==Z_OK && !made && before==z.avail_in)break;
         }
-        bool ok=r==Z_STREAM_END && z.avail_in==0 && input==manifest_.size() && output==n;
+        bool ok=r==Z_STREAM_END && installed==preset && z.avail_in==0 && input==manifest_.size() && output==n;
         inflateEnd(&z);
         check(ok,"invalid compressed manifest");
         raw.resize(std::size_t(n));manifest_=std::move(raw);
+        }
     }
     auto root=parse(manifest_,limits::manifest_nodes());
     if(wire_revision_==8){

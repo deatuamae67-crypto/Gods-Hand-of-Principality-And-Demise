@@ -264,6 +264,51 @@ void Chart::mirror() {
     std::swap(sideKeys[0], sideKeys[1]);
 }
 
+void Chart::playBothSides() {
+    const int K = std::max(1, keysOf(1));
+    bool any = false;
+    for (Note& n : notes) {
+        if (n.side == 1) continue;
+        n.side = 1;
+        n.lane = uint16_t(n.lane % K);
+        n.flags = uint8_t(n.flags | kFlagOppSings);
+        any = true;
+    }
+    if (!any) return;
+    // Sorted again, and the notes that now share a lane within 1 ms stacked.
+    finalize(tempo.empty() ? 120.0 : tempo[0].bpm);
+}
+
+int Chart::addJacks(int copies, size_t maxNotes) {
+    if (copies <= 0 || notes.empty()) return 0;
+    const size_t fit = maxNotes / notes.size();  // what each note may become
+    if (fit < size_t(copies) + 1) copies = fit > 1 ? int(fit - 1) : 0;
+    if (copies <= 0) return 0;
+    const double step = 15000.0 / (tempo.empty() || !(tempo[0].bpm > 0) ? 120.0 : tempo[0].bpm);
+    const size_t n0 = notes.size();
+    notes.reserve(n0 * size_t(copies + 1));
+    for (size_t i = 0; i < n0; ++i) {
+        Note c = notes[i];
+        c.length = 0;
+        for (int j = 1; j <= copies; ++j) {
+            c.time = notes[i].time + step * j;
+            notes.push_back(c);
+        }
+    }
+    finalize(tempo.empty() ? 120.0 : tempo[0].bpm);
+    return copies;
+}
+
+void Chart::multiplyNotes(uint64_t times) {
+    if (times <= 1 || notes.empty()) return;
+    // A note of a .ghx is drawn and played as one record: now it is a stack.
+    preserveIndividualNotes = false;
+    for (Note& n : notes) setCount(n, countOf(n).times(times));
+    playerNotes = playerNotes.times(times);
+    opponentNotes = opponentNotes.times(times);
+    rawNoteCount = rawNoteCount.times(times);
+}
+
 // --------------------------------------------------------------- parsing ---
 
 void applyNoteType(std::string_view type, Note& n, Chart& c) {
@@ -441,7 +486,8 @@ static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, 
             if (own) continue;
             std::string v;
             doc.dump(doc.valAt(s, i), v);
-            if (v.size() <= (size_t(1) << 20)) out.songExtras.emplace_back(std::string(k), std::move(v));
+            // (The chart editor's exact times, issue #114, at any length.)
+            if (v.size() <= (size_t(1) << 20) || k == "exactTimes") out.songExtras.emplace_back(std::string(k), std::move(v));
         }
     }
     const size_t sectionCount = lone ? 1 : doc.size(*sections);

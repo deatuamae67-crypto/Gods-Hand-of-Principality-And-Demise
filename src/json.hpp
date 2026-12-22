@@ -91,4 +91,11 @@ private:
     std::string err_;
 };
 
+// What std::to_chars(general) without a precision writes - the shortest
+// digits that read back as the same double, scientific when its exponent is
+// below -4 or from 6 up - made with printf's %e and %f in the "C" locale, for
+// standard libraries without floating-point to_chars (Apple's and the
+// Android NDK's libc++, GCC 10's libstdc++).
+std::string generalNumber(double d);
+
 }  // namespace json

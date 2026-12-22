@@ -82,17 +82,50 @@ void AudioVisualizer::opponentHit() { oppPulse_ = std::max(oppPulse_, 0.7f); }
 void AudioVisualizer::miss() { missPulse_ = 1.0f; }
 void AudioVisualizer::beat() { beatPulse_ = 1.0f; }
 
+void AudioVisualizer::setLook(int style, bool scope) {
+    style_ = std::clamp(style, 0, 2);
+    scope_ = scope;
+    // More, thinner bars for HaxePixel's; VLC's Spectrometer counts 32 bands.
+    const int bars = style_ == 1 ? 64 : style_ == 2 ? 32 : 40;
+    if (spec_.bars() != bars) spec_ = Spectrum(bars, 4096);
+}
+
+Color AudioVisualizer::baseColour() const {
+    return Color{(unsigned char)std::lround(base_[0] * 255), (unsigned char)std::lround(base_[1] * 255),
+                 (unsigned char)std::lround(base_[2] * 255), 255};
+}
+
+// The bars stand on a floor (80% of the way down, the rest their reflection;
+// 62% with the scope under them), the scope fills what is under it, and the
+// song's time and length go in the top right corner, where the bars are
+// lowest (the treble), over them with a dark edge as a player shows it.
+void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) const {
+    if (alpha <= 0.01f || area.width < 8 || area.height < 8) return;
+    const float floorY = area.y + area.height * (scope_ ? 0.62f : 0.8f);
+    switch (style_) {
+        case 1: drawHaxePixel(area, alpha, floorY); break;
+        case 2: drawSpectrometer(area, alpha, floorY); break;
+        default: drawModern(area, alpha, floorY); break;
+    }
+    if (scope_) drawScope({area.x, floorY + 3.0f, area.width, area.y + area.height - floorY - 3.0f}, alpha);
+    if (!time.empty()) {
+        const Rectangle pane{area.x - 9, area.y - 6, area.width + 18, area.height + 12};
+        const float size = std::clamp(area.height * 0.3f, 12.0f, 16.0f);
+        const Vector2 m = gfx::measure(gfx::FontId::Ui, time, size);
+        gfx::text(gfx::FontId::Ui, time, pane.x + pane.width - 7.0f - m.x, pane.y + 3.0f, size, withAlpha(mix(WHITE, baseColour(), 0.15f), 0.92f * alpha),
+                  gfx::Align::Left, 1.25f, withAlpha(Color{6, 8, 22, 255}, 0.85f * alpha));
+    }
+}
+
 // Issue #31: a modern look. A pane of tinted glass with a gloss and a rim
 // that lights up with the bass; rounded, glossy bars that glow when they are
 // tall; a line of light running over their tips; the peaks as small dots;
 // a reflection under a floor of light. The colours still follow the chart.
-void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) const {
-    if (alpha <= 0.01f || area.width < 8 || area.height < 8) return;
+void AudioVisualizer::drawModern(Rectangle area, float alpha, float floorY) const {
     const int B = std::min(spec_.bars(), 64);
     const std::vector<float>& lv = spec_.levels();
     const std::vector<float>& pk = spec_.peaks();
-    const Color base{(unsigned char)std::lround(base_[0] * 255), (unsigned char)std::lround(base_[1] * 255),
-                     (unsigned char)std::lround(base_[2] * 255), 255};
+    const Color base = baseColour();
     const Vector3 hsv = ColorToHSV(base);
     // The tips: brighter and warmer the thicker the notes get.
     const Color top = ColorFromHSV(std::fmod(hsv.x + 25.0f + 70.0f * heat_, 360.0f), std::min(1.0f, hsv.y * 0.7f + 0.25f), 1.0f);
@@ -109,9 +142,7 @@ void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) c
     DrawRectangleRoundedLinesEx(pane, round, 10, 1.4f,
                                 withAlpha(mix(mix(WHITE, base, 0.55f), Color{255, 60, 80, 255}, danger), (0.30f + 0.45f * bass + 0.15f * beatPulse_) * alpha));
 
-    // The bars stand on a floor 80% of the way down; the rest is their reflection.
-    const float floorY = area.y + area.height * 0.8f;
-    const float room = floorY - area.y, below = area.y + area.height - floorY;
+    const float room = floorY - area.y, below = scope_ ? 0.0f : area.y + area.height - floorY;
     const float gap = 2.0f, bw = std::max(2.0f, (area.width - gap * float(B - 1)) / float(B));
     Color tips[64], feet[64];
     Vector2 line[64];
@@ -170,13 +201,92 @@ void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) c
     const float fa = (0.55f + 0.45f * bass) * alpha;
     DrawRectangleGradientEx({fx - fw, floorY, fw, 2}, withAlpha(floorC, 0), withAlpha(floorC, 0), withAlpha(floorC, fa), withAlpha(floorC, fa));
     DrawRectangleGradientEx({fx, floorY, fw, 2}, withAlpha(floorC, fa), withAlpha(floorC, fa), withAlpha(floorC, 0), withAlpha(floorC, 0));
-    // The song's time and length in the top right corner, where the bars are
-    // lowest (the treble), over them with a dark edge as a player shows it.
-    if (!time.empty()) {
-        const float size = std::clamp(area.height * 0.3f, 12.0f, 16.0f);
-        const Vector2 m = gfx::measure(gfx::FontId::Ui, time, size);
-        gfx::text(gfx::FontId::Ui, time, pane.x + pane.width - 7.0f - m.x, pane.y + 3.0f, size, withAlpha(mix(WHITE, base, 0.15f), 0.92f * alpha),
-                  gfx::Align::Left, 1.25f, withAlpha(Color{6, 8, 22, 255}, 0.85f * alpha));
+}
+
+// Issue #108, HaxePixel's look: the dark box of his showcase's counts and
+// thin, flat bars with sharp edges on whole pixels - the colour of whose turn
+// it is, a lighter top edge, the peak a line over each - with no glass, glow
+// or reflection. Hits, misses and low health still tint them.
+void AudioVisualizer::drawHaxePixel(Rectangle area, float alpha, float floorY) const {
+    const int B = spec_.bars();
+    const std::vector<float>& lv = spec_.levels();
+    const std::vector<float>& pk = spec_.peaks();
+    const Rectangle pane{area.x - 9, area.y - 6, area.width + 18, area.height + 12};
+    DrawRectangleRounded(pane, 0.2f, 4, withAlpha(Color{0, 0, 0, 255}, 0.53f * alpha));
+    const float danger = danger_ * (0.45f + 0.55f * beatPulse_);
+    Color c = mix(mix(baseColour(), WHITE, 0.3f), hitColor_, 0.4f * hitPulse_);
+    c = mix(c, Color{255, 60, 70, 255}, std::max(0.75f * missPulse_, 0.7f * danger));
+    const Color edge = mix(c, WHITE, 0.6f);
+    const float room = std::floor(floorY - area.y);
+    const float x0 = std::floor(area.x), fy = std::floor(floorY);
+    const float step = area.width / float(B);
+    const float bw = std::max(1.0f, std::floor(step) - 1.0f);  // a pixel between bars
+    for (int b = 0; b < B; ++b) {
+        const float x = x0 + std::floor(float(b) * step);
+        const float h = std::max(1.0f, std::round(lv[size_t(b)] * room));
+        DrawRectangleRec({x, fy - h, bw, h}, withAlpha(c, 0.95f * alpha));
+        DrawRectangleRec({x, fy - h, bw, std::min(2.0f, h)}, withAlpha(edge, alpha));
+        const float p = std::round(pk[size_t(b)] * room);
+        if (p > h + 2.0f) DrawRectangleRec({x, fy - p, bw, 1.0f}, withAlpha(WHITE, 0.85f * alpha));
+    }
+    DrawRectangleRec({x0, fy, std::floor(area.width), 1.0f}, withAlpha(Color{235, 235, 240, 255}, 0.55f * alpha));
+}
+
+// Issue #108, VLC's Spectrometer: on black, 32 bands of lit blocks with a
+// line between each, green at the foot to yellow and red at the top, the
+// peak a block hanging over each band, on a white base line.
+void AudioVisualizer::drawSpectrometer(Rectangle area, float alpha, float floorY) const {
+    const int B = spec_.bars();
+    const std::vector<float>& lv = spec_.levels();
+    const std::vector<float>& pk = spec_.peaks();
+    const Rectangle pane{area.x - 9, area.y - 6, area.width + 18, area.height + 12};
+    DrawRectangleRec(pane, withAlpha(BLACK, 0.72f * alpha));
+    const float room = std::floor(floorY - area.y) - 1.0f;
+    const float x0 = std::floor(area.x), fy = std::floor(floorY);
+    const float step = area.width / float(B);
+    const float bw = std::max(1.0f, std::floor(step) - 2.0f);
+    constexpr float kBlock = 3, kPeriod = 4;  // a block of 3 pixels and a line of 1
+    const int blocks = std::max(1, int(room / kPeriod));
+    for (int b = 0; b < B; ++b) {
+        const float x = x0 + std::floor(float(b) * step);
+        const int lit = int(std::lround(lv[size_t(b)] * float(blocks)));
+        for (int k = 0; k < lit; ++k) {
+            const float f = float(k) / float(std::max(1, blocks - 1));
+            DrawRectangleRec({x, fy - kPeriod * float(k + 1) + 1.0f, bw, kBlock}, withAlpha(ColorFromHSV(120.0f * (1.0f - f), 0.95f, 1.0f), alpha));
+        }
+        const int peak = int(std::lround(pk[size_t(b)] * float(blocks)));
+        if (peak > lit) {
+            const float f = float(peak - 1) / float(std::max(1, blocks - 1));
+            DrawRectangleRec({x, fy - kPeriod * float(peak) + 1.0f, bw, kBlock - 1.0f},
+                             withAlpha(mix(ColorFromHSV(120.0f * (1.0f - f), 0.6f, 1.0f), WHITE, 0.35f), 0.9f * alpha));
+        }
+    }
+    DrawRectangleRec({x0, fy + 1.0f, std::floor(area.width), 1.0f}, withAlpha(WHITE, 0.8f * alpha));
+}
+
+// Issue #108, VLC's Scope: the newest 23 ms of what is heard as a wave
+// around a middle line - each pixel column from its lowest sample to its
+// highest, so nothing between them is lost - in VLC's green, or the bars'
+// colours in the other looks.
+void AudioVisualizer::drawScope(Rectangle r, float alpha) const {
+    if (r.height < 4 || r.width < 8 || buf_.empty()) return;
+    if (style_ == 2) DrawRectangleRec(r, withAlpha(BLACK, 0.45f * alpha));
+    const Color c = style_ == 2 ? Color{40, 255, 110, 255} : style_ == 1 ? Color{235, 235, 240, 255} : mix(baseColour(), WHITE, 0.45f);
+    const float mid = std::floor(r.y + r.height * 0.5f), half = r.height * 0.5f - 1.0f;
+    DrawRectangleRec({std::floor(r.x), mid, std::floor(r.width), 1.0f}, withAlpha(c, 0.25f * alpha));
+    const size_t n = std::min<size_t>(1024, buf_.size()), first = buf_.size() - n;
+    const int cols = std::max(1, int(r.width));
+    for (int x = 0; x < cols; ++x) {
+        const size_t a = first + n * size_t(x) / size_t(cols), b = std::max(a + 1, first + n * size_t(x + 1) / size_t(cols));
+        float lo = 1, hi = -1;
+        for (size_t i = a; i < b && i < buf_.size(); ++i) {
+            lo = std::min(lo, buf_[i]);
+            hi = std::max(hi, buf_[i]);
+        }
+        lo = std::clamp(lo, -1.0f, 1.0f);
+        hi = std::clamp(hi, -1.0f, 1.0f);
+        const float y0 = std::floor(mid - hi * half), y1 = std::floor(mid - lo * half);
+        DrawRectangleRec({std::floor(r.x) + float(x), y0, 1.0f, std::max(1.0f, y1 - y0 + 1.0f)}, withAlpha(c, 0.9f * alpha));
     }
 }
 

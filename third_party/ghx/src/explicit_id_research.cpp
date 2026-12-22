@@ -314,6 +314,7 @@ S compress_single(unsigned mode,V raw,int level=-1,int strategy=Z_DEFAULT_STRATE
         auto r=deflate(&z,Z_FINISH);auto n=z.total_out;deflateEnd(&z);
         need(r==Z_STREAM_END,"explicit deflate encode");out.resize(n);return out;
     }
+#ifndef GHX_PORTABLE_CODECS  // the portable build's stand-ins decode bzip2 and LZMA2 but do not encode them
     if(mode==3){
         unsigned n=static_cast<unsigned>(raw.size()+raw.size()/100+601);S out(n,'\0');
         auto r=BZ2_bzBuffToBuffCompress(out.data(),&n,const_cast<char*>(raw.data()),static_cast<unsigned>(raw.size()),level<0?9:level,0,30);
@@ -330,6 +331,7 @@ S compress_single(unsigned mode,V raw,int level=-1,int strategy=Z_DEFAULT_STRATE
              reinterpret_cast<uint8_t*>(out.data()),&n,out.size());
         need(r==LZMA_OK,"explicit LZMA encode");out.resize(n);return out;
     }
+#endif
     if(mode==5){
         S out(ZSTD_compressBound(raw.size()),'\0');auto n=ZSTD_compress(out.data(),out.size(),raw.data(),raw.size(),level<0?19:level);
         need(!ZSTD_isError(n),"explicit Zstd encode");out.resize(n);return out;
@@ -355,12 +357,18 @@ std::pair<unsigned,S> store_component_uncached(V raw,bool tuned){
         if(candidate.size()<best.second.size()||(candidate.size()==best.second.size()&&mode<best.first))
             best={mode,std::move(candidate)};
     };
+#ifdef GHX_PORTABLE_CODECS
+    auto encodes=[](unsigned mode){return mode!=3 && mode!=4;};  // no bzip2 or LZMA2 encoder there
+#else
+    auto encodes=[](unsigned){return true;};
+#endif
     for(unsigned inner=1;inner<=limit;++inner){
+        if(!encodes(inner))continue;
         auto first=compress_single(inner,raw);
         if(first.size()>=raw.size())continue;
         offer(inner,first);
         if(first.size()<=5)continue;
-        for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer){
+        for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer && encodes(outer)){
             S second;put(second,first.size(),4);second+=compress_single(outer,first);
             if(second.size()<first.size())offer(inner|(outer<<4),std::move(second));
         }
@@ -376,6 +384,7 @@ std::pair<unsigned,S> store_component_uncached(V raw,bool tuned){
             if(candidate.size()<best.second.size())best={mode,std::move(candidate)};
         };
         for(unsigned inner=1;inner<=limit;++inner){
+            if(!encodes(inner))continue;
             S first=compress_single(inner,raw);
             auto trial=[&](S next){
                 if(next.size()<first.size()||(next.size()==first.size()&&less(next,first)))first=std::move(next);
@@ -399,7 +408,7 @@ std::pair<unsigned,S> store_component_uncached(V raw,bool tuned){
             if(first.size()>=raw.size())continue;
             improve(inner,first);
             if(first.size()<=5)continue;
-            for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer){
+            for(unsigned outer=1;outer<=limit;++outer)if(inner!=outer && encodes(outer)){
                 S second;put(second,first.size(),4);second+=compress_single(outer,first);
                 if(second.size()<first.size())improve(inner|(outer<<4),std::move(second));
             }

@@ -47,6 +47,8 @@ scene::Sprite* spriteOf(Interp& ip, const Host& h) {
 Value& groupField(const Host& h, const char* f);
 std::vector<Value>& groupMembers(const Host& h);
 bool isGroup(const Value& v);
+// where: 0 add (front), 1 insert at member index pos (game.insert), 2-4
+// behind gf / bf / dad, 5 at place pos of the draw order (next to a group).
 void addToScene(Interp& ip, const Value& obj, int where, int pos = 0);
 
 // Path of an object in scene property terms ("boyfriend", "camGame", "tag.scale").
@@ -125,7 +127,9 @@ void addToScene(Interp& ip, const Value& obj, int where, int pos) {
     if (sc.contains(sp)) return;  // FlxGroup.add and insert leave a member where it is
     if (where == 0) { sc.addFront(sp); return; }
     sc.remove(sp);
-    if (where == 1) {  // insert(pos, obj)
+    if (where == 1) {  // insert(pos, obj), pos a member index
+        sc.insertMember(clampv(pos, 0, sc.memberCount()), sp);
+    } else if (where == 5) {
         pos = clampv(pos, 0, int(sc.order.size()));
         sc.order.insert(sc.order.begin() + pos, sp);
     } else {  // behind gf / bf / dad
@@ -394,7 +398,7 @@ void groupAdd(Interp& ip, const Host& g, const Value& x, int pos = -1) {
             for (size_t i = 0; t && i < ip.sc.order.size(); ++i)
                 if (ip.sc.order[i].get() == t && &e != &m.back()) at = std::max(at, int(i));
         }
-        if (at >= 0) addToScene(ip, x, 1, at + 1);
+        if (at >= 0) addToScene(ip, x, 5, at + 1);
         else addToScene(ip, x, 0, 0);
     }
 }
@@ -418,7 +422,7 @@ void charGroupAdd(Interp& ip, const std::string& group, const Value& x) {
     for (const std::string& t : list)
         for (size_t i = 0; i < ip.sc.order.size(); ++i)
             if (ip.sc.order[i].get() == ip.sc.find(t) && t != x.host->path) at = std::max(at, i + 1);
-    addToScene(ip, x, 1, int(at));
+    addToScene(ip, x, 5, int(at));
 }
 
 // A character's array (cameraPosition, positionArray, healthColorArray).
@@ -464,7 +468,7 @@ Value hostGet(Interp& ip, const Host& h, const std::string& f) {
         return Value();
     }
     if (k == "scenemembers") {
-        if (f == "length") return Value(double(ip.sc.order.size()));
+        if (f == "length") return Value(double(ip.sc.memberCount()));
         return Value();
     }
     if (k == "charray") {
@@ -831,7 +835,7 @@ void hostSet(Interp& ip, const Host& h, const std::string& f, const Value& v) {
 
 Value hostIndex(Interp& ip, const Host& h, const Value& index) {
     const int i = int(index.num());
-    if (h.kind == "scenemembers") return i >= 0 && i < int(ip.sc.order.size()) ? orderHandle(ip, ip.sc.order[size_t(i)]) : Value();
+    if (h.kind == "scenemembers") return orderHandle(ip, ip.sc.member(i));
     if (h.kind == "hxgroup" && h.extra.t == T::Object) {
         const std::vector<Value>& m = groupMembers(h);
         return i >= 0 && i < int(m.size()) ? m[size_t(i)] : Value();
@@ -867,9 +871,9 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
     if (k == "scenemembers") {  // game.members
         if (m == "indexOf" || m == "contains") {
             const scene::Sprite* t = orderTarget(ip, arg(a, 0));
-            int at = -1;
+            int at = -1;  // Psych's member index: gf is inside gfGroup
             for (size_t i = 0; t && i < sc.order.size(); ++i)
-                if (sc.order[i].get() == t) { at = int(i); break; }
+                if (sc.order[i].get() == t) { at = sc.memberIndex(sc.inGfGroup(i) ? i - 1 : i); break; }
             return m == "indexOf" ? Value(double(at)) : Value(at >= 0);
         }
         return Value();
@@ -1198,6 +1202,10 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
     if (k == "class") {
         const std::string& c = h.path;
         if (c == "FlxEase") return Value(psych::ease(m, arg(a, 0).num()));  // FlxEase.circOut(t)
+        if (c == "ClientPrefs" && m == "getGameplaySetting") {  // Freeplay's modifiers, by Psych's names
+            const Value v = sceneProp(ip, "class:ClientPrefs.gameplaySettings." + arg(a, 0).str());
+            return v.isNull() ? arg(a, 1) : v;
+        }
         if (c == "Type") {
             auto lastPart = [](const std::string& n) {
                 const size_t d = n.rfind('.');

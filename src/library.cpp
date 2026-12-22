@@ -214,9 +214,14 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             p.chart.autoCharted = true;  // the shame watermark (issue #36)
         }
     } else {
-        size_t idx = 0;
+        // The difficulty by its name; in any letter case when no name is
+        // exactly it (a Psych week's "Hard" is a song's hard chart).
+        size_t idx = e.diffs.size();
         for (size_t i = 0; i < e.diffs.size(); ++i)
             if (e.diffs[i] == diff) idx = i;
+        for (size_t i = 0; i < e.diffs.size() && idx == e.diffs.size(); ++i)
+            if (equalsI(e.diffs[i], diff)) idx = i;
+        if (idx == e.diffs.size()) idx = 0;
         if (idx >= e.chartPaths.size() && !given) { p.error = "no chart for difficulty " + diff; return p; }
         if (given) {
             if (!override()) return p;
@@ -225,18 +230,29 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
             std::string err;
             p.chartPath = e.chartPaths[idx];
+            bool loaded = false;
 #ifdef GH_ENABLE_GHX
-            if (pagedGhx && hasGhxExtension(p.chartPath)) {
+            // Paged, each record a note, up to what the paged reader admits.
+            // Past it (the charts made in SNIFF: trillions of notes listed),
+            // and what it does not take (mirror, records not in time order),
+            // read whole when the chart can be: run by run past ten million
+            // records (ghx_listed.hpp).
+            std::string pagedWhy;
+            if (pagedGhx && hasGhxExtension(p.chartPath) && !mirror &&
+                ghxDeclaredNotes(p.chartPath) <= ghxDesktopAdmission().maxNotes) {
                 try {
-                    if (mirror) throw std::runtime_error("Paged GHX: mirror is not supported");
                     p.paged=std::make_unique<GhxGameplaySource>(p.chartPath,diff,extraKeys,ghxDesktopAdmission());
                     if (!p.paged->chronological()) throw std::runtime_error("Paged GHX requires globally time-ordered records");
                     p.chart=p.paged->metadata();
                     ghxMinScrollMultiplier(p.chart);
-                } catch(const std::exception& ex) {p.error=ex.what();p.paged.reset();return p;}
-            } else
+                    loaded = true;
+                } catch(const std::exception& ex) {pagedWhy=ex.what();p.paged.reset();p.chart=Chart();}
+            }
 #endif
-            if (!loadChartFile(p.chartPath, diff, p.chart, err, meta, 0, extraKeys)) {
+            if (!loaded && !loadChartFile(p.chartPath, diff, p.chart, err, meta, 0, extraKeys)) {
+#ifdef GH_ENABLE_GHX
+                if (!pagedWhy.empty()) err = pagedWhy + "; " + err;
+#endif
                 p.error = err;
                 return p;
             }
@@ -328,17 +344,35 @@ Prepared Library::reloadAudio(const SongEntry& e) {
     return p;
 }
 
-PcmPtr Library::preview(const SongEntry& e) {
+PcmPtr Library::preview(const SongEntry& e, double startFraction) {
     if (e.builtin && e.def) return builtinAudio(*e.def).inst;
     std::lock_guard<std::mutex> lk(customMtx_);
     if (customInstKey_ != e.id) {
         // Only the instrumental is needed for a preview; prepare() loads voices.
-        // The menu plays it from 30% in: decoded from there first.
+        // The menu plays it from 30% in (or its start): decoded from there first.
         customInstKey_ = e.id;
         customCacheKey_.clear();
-        customInst_ = streamOrNull(e.inst, 0.3);
+        customInst_ = streamOrNull(e.inst, startFraction);
     }
     return customInst_;
+}
+
+Library::ListenTracks Library::listen(const SongEntry& e, double startFraction) {
+    ListenTracks t;
+    if (e.builtin && e.def) {
+        const BuiltinAudio a = builtinAudio(*e.def);
+        t.inst = a.inst;
+        t.vp = a.vp;
+        t.vo = a.vo;
+        return t;
+    }
+    t.inst = preview(e, startFraction);
+    if (!e.voices.empty()) t.vp = streamOrNull(e.voices, startFraction);
+    else {
+        t.vp = streamOrNull(e.voicesP, startFraction);
+        t.vo = streamOrNull(e.voicesO, startFraction);
+    }
+    return t;
 }
 
 PcmPtr Library::menuMusic(double* loopSec) {

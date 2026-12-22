@@ -56,3 +56,46 @@ Use the upstream lexical string handling in the portable configuration and
 retain the fork's bounded numeric parsing and verification. Only the decoder
 is linked in this configuration. The full desktop configuration keeps its
 existing RapidJSON path, native compression libraries and writer.
+
+## Pulseforge Rewrite 2.9.0 (2026-12-19)
+
+`Reader::block_offset` is public: the engine's run reader
+(`src/ghx_listed.cpp`) reads frames of revisions 1 to 3 itself, checking
+each as `Reader::read_frame` does, so that a block repeated byte for byte
+is checked once and a codec 35 block of one record is checked without
+laying its records out. Nothing else here changed.
+
+At the owner's request (2026-12-19: the "charts made in sniff" made into
+GHX "so that they are real"), the engine writes a chart whose notes count
+for more than one (stacks, a count chart's cells) with each of them a
+record of its own (`src/ghx_listed.cpp`): no record counts for more than
+the one note it is. A chart of unit notes keeps the verified writer.
+
+## Standalone a027d54 (2026-12-22)
+
+The standalone repository's work of December 9 to 22 (pull requests 13
+to 20) was brought in selectively, as a full merge clashed with the
+fork's own reader API in about 63 places:
+
+- `src/codec.cpp` and `src/encoder.cpp` match `a027d54`, with the fork's
+  `encodes_codec`, its portable-codec guard around raw LZMA and its
+  `parse_ieee_token` fallback kept: the automatic profile
+  (`CompressionProfile::automatic`), integer records decoded in one pass
+  into a fixed buffer, the tuned Absolute candidates and codec 35
+  dictionary records.
+- `include/ghx/codec.hpp` and `include/ghx/encoder.hpp` are merged: the
+  `automatic` profile and `manifest_dictionary` (byte for byte the
+  standalone Python `MANIFEST_DICTIONARY`, 352 bytes).
+- `src/note_shape.hpp` is new, copied from `a027d54`.
+- The preset-dictionary manifest (footer `GHXD`) is read by every build:
+  the full one through zlib's `inflateSetDictionary`, the portable one
+  through miniz's `tinfl` with the dictionary laid in the output window
+  first (its DICTID and Adler-32 checked). Only the full build writes it,
+  as the standalone writer does: with the automatic profile, a manifest
+  of at most 1 MiB, when it is smaller than `GHXZ`.
+- `src/reader.cpp`, `src/writer.cpp` and `src/temporal.cpp` otherwise
+  keep the fork's code.
+
+The engine now writes large charts with the automatic profile (the
+standalone writer's default) and small ones with both maximum and
+automatic, keeping the smaller file; `GHX_COMPRESSION` still picks one.

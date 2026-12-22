@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace gh {
 
@@ -16,6 +17,11 @@ namespace gh {
 // colours become BT.709 YUV 4:2:0, as players expect of HD video.
 void rgbaToYuv420(const uint8_t* rgbaBottomUp, int w, int h, uint8_t* y, int yStride, uint8_t* u, uint8_t* v, int uvStride,
                   int uvStep);
+
+// The video bitrates the phone's encoder is offered, best first (issue
+// #171): the one chosen, then the lower choices for an encoder that refuses
+// it; lossless (0) has no Android encoder, so the most phones take.
+std::vector<int> androidBitrates(int mbps);
 
 class AndroidEncoder {
 public:

@@ -24,12 +24,22 @@ namespace gh {
 // read (fixes: how many changes, 0 when it is returned as it was).
 std::string repairLuaEnds(lua_State* L, const std::string& code, const std::string& chunk, int* fixes);
 
+class Script3D;
+
 // Gameplay side of the API, implemented by the play state (and by a stub in
 // the tests).
 class ScriptGame {
 public:
     virtual ~ScriptGame() = default;
+    // The scripts' 3D views and models (issue #114); none where the game
+    // draws no stage (the tests).
+    virtual Script3D* views3d() { return nullptr; }
     virtual double songPosition() const = 0;  // ms
+    // os.clock: the seconds the game's clock has run since the game started
+    // (issue #127): in Rendering mode the video's, so shaders animated with
+    // it keep their speed in the video however slowly its frames are made.
+    // < 0: the real time since the game started.
+    virtual double gameClock() const { return -1; }
     // Game-level properties: health, songScore, botPlay, ClientPrefs, ...
     virtual bool getGameProp(std::string_view path, scene::Value& out) = 0;
     virtual bool setGameProp(std::string_view path, const scene::Value& v) = 0;
@@ -66,6 +76,13 @@ public:
     virtual void changeCharacter(int who, const std::string& name) {}
     // Videos: false when the video cannot play (the script then moves on).
     virtual bool startVideo(const std::string& name, bool canSkip) { return false; }
+    // Psych's startDialogue: data/<song>/<file>.json as DialogueBoxPsych,
+    // `music` (music/<name>) faded in under it. Without the file the
+    // countdown (or the song's end) goes on, as in Psych.
+    virtual bool startDialogue(const std::string& file, const std::string& music) {
+        startAndEnd();
+        return false;
+    }
     virtual bool makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,
                                  bool loop) { return false; }
     virtual std::string saveDir() { return ""; }  // where initSaveData files live ("" = memory only)

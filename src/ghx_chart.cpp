@@ -1,6 +1,11 @@
+// Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
+// All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 #include "ghxs_source.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_listed.hpp"
+#include "json.hpp"
 #include <algorithm>
+#include <functional>
 #include <cctype>
 #include <atomic>
 #include <filesystem>
@@ -43,6 +48,9 @@ bool hasGhxExtension(const std::string& path) {
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 namespace {
 constexpr uint64_t residentBudget=10000000;
+// Past residentBudget a chart is read run by run (ghx_listed.hpp): each run
+// of the same record one note counting all of it. This many runs at most.
+constexpr uint64_t listedRuns=64000000;
 uint64_t scanLimit() {
 #ifdef GH_ENABLE_GHX
     return ghxDesktopAdmission().maxNotes;
@@ -72,12 +80,17 @@ bool isGhxChart(const std::string& path) {
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());
 #ifdef GH_GHX_PORTABLE_READER
-        // Do not hide a playable fallback chart with a file that needs paging.
-        return reader.base_revision()<6 && reader.declared_notes()<=residentBudget;
+        // Do not hide a playable fallback chart with a file that needs paging:
+        // past the resident budget, only what the run reader plays.
+        return reader.base_revision()<6 && (reader.declared_notes()<=residentBudget || reader.revision()<=3);
 #else
         return true;
 #endif
     }catch(...){return false;}
+}
+uint64_t ghxDeclaredNotes(const std::string& path) {
+    if(!hasGhxExtension(path)||isGhxsExtension(path))return 0;
+    try{ghx::Reader reader(utf8path(path));return reader.declared_notes();}catch(...){return 0;}
 }
 bool isResidentGhxAutoChart(const std::string& path) {
     if(!hasGhxExtension(path))return false;
@@ -88,6 +101,16 @@ bool isResidentGhxAutoChart(const std::string& path) {
         json::Document doc;
         if(!doc.parse(reader.manifest_json()))return false;
         return json::Document::boolean(doc.get(songOf(doc),"autochart"),false);
+    } catch(...) {return false;}
+}
+bool isGhxAutoChart(const std::string& path) {
+    std::string chart;
+    if(!hasGhxExtension(path)||!readGhxChartJson(path,chart))return false;
+    try {
+        json::Document doc;
+        if(!doc.parse(chart))return false;
+        const auto* song=doc.get(doc.root(),"song");
+        return song && song->type==json::Type::Object && json::Document::boolean(doc.get(*song,"autochart"),false);
     } catch(...) {return false;}
 }
 ChartPeek peekGhxChart(const std::string& path) {
@@ -103,11 +126,19 @@ ChartPeek peekGhxChart(const std::string& path) {
     } catch(...) {}
     return pk;
 }
-bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart) {
+bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
+    if(listed)*listed=false;
     try {
-        PreparedGhxSource source(utf8path(path),residentBudget);
+        PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());
-        require(reader.base_revision()<6,"section-paged GHX resident import not yet supported");
+        if(reader.declared_notes()>residentBudget) {
+            // Run by run (issue #124): a chart listing long runs of the same
+            // note, trillions of them, each block checked.
+            const auto p=source.path().u8string();
+            if(!readListedGhx(std::string(p.begin(),p.end()),skeleton,sn,err,autoChart,listedRuns))return false;
+            if(listed)*listed=true;
+            return true;
+        }
         // This import path holds the playable chart in memory.
         require(reader.declared_notes()<=residentBudget,"GHX exceeds resident gameplay limit (10 million notes)");
         json::Document doc;
@@ -169,10 +200,16 @@ bool readGhxChartJson(const std::string& path,std::string& out){
         ghx::Reader reader(source.path());out=reader.chart_json();return true;}catch(...){return false;}
 }
 bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& out,std::string& err,bool extraKeys){
-    std::string skeleton;StreamedNotes sn;bool autoChart=false;
-    if(!readGhxChart(path,skeleton,sn,err,&autoChart))return false;
+    std::string skeleton;StreamedNotes sn;bool autoChart=false,listed=false;
+    if(!readGhxChart(path,skeleton,sn,err,&autoChart,&listed))return false;
     Chart result;
     if(!parseChartStreamed(skeleton,sn,difficulty,result,err,extraKeys))return false;
+    if(listed){
+        // Each run one note counting all of its records: every note there,
+        // each a record of the file (WR mode counts every one).
+        if(result.compressedSpam){err="GHX gameplay count mismatch";return false;}
+        result.autoCharted=autoChart;out=std::move(result);return true;
+    }
     const auto count=sn.notes.size();
     if(!result.preserveIndividualNotes||result.compressedSpam||result.notes.size()!=count||
        result.rawNoteCount!=Count(count)||result.playerNotes+result.opponentNotes!=Count(count)){
@@ -184,10 +221,12 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     result.autoCharted=autoChart;out=std::move(result);return true;
 }
 #else
-bool readGhxChart(const std::string&,std::string&,StreamedNotes&,std::string& err,bool*){err="GHX support is disabled in this build";return false;}
+bool readGhxChart(const std::string&,std::string&,StreamedNotes&,std::string& err,bool*,bool*){err="GHX support is disabled in this build";return false;}
 bool readGhxChartJson(const std::string&,std::string&){return false;}
 bool isGhxChart(const std::string&){return false;}
 bool isResidentGhxAutoChart(const std::string&){return false;}
+bool isGhxAutoChart(const std::string&){return false;}
+uint64_t ghxDeclaredNotes(const std::string&){return 0;}
 ChartPeek peekGhxChart(const std::string&){return {};}
 bool loadGhxChart(const std::string&,const std::string&,Chart&,std::string& err,bool) {
     err="GHX support is disabled in this build (GH_ENABLE_GHX)";return false;
@@ -202,12 +241,11 @@ void progressCheck(){if(activeProgress&&activeProgress->cancel.load())throw std:
 #ifdef GH_ENABLE_GHX
 std::string number(double n){
     require(std::isfinite(n),"nonfinite chart note");
-#ifdef __APPLE__
-    std::ostringstream stream;
-    stream.imbue(std::locale::classic());
-    stream << std::setprecision(std::numeric_limits<double>::max_digits10) << n;
-    require(bool(stream),"cannot serialize chart number");
-    return stream.str();
+#if defined(__APPLE__) || !defined(__cpp_lib_to_chars)
+    // No floating-point to_chars in Apple's libc++ for the systems supported,
+    // the Android NDK's or GCC 10's (the Windows Vista and 7 builds): the
+    // same text made with printf (json::generalNumber).
+    return json::generalNumber(n);
 #else
     char buffer[64];auto result=std::to_chars(buffer,buffer+sizeof(buffer),n,std::chars_format::general);
     require(result.ec==std::errc{},"cannot serialize chart number");
@@ -291,6 +329,16 @@ void stageUnitJson(const std::string& skeleton,const StreamedNotes& sn,const fs:
 void setGhxListedPast(uint64_t n){listedThreshold=n?n:kGhxMaxNotes;}
 uint64_t ghxListedPast(){return listedThreshold.load();}
 void setGhxProgress(GhxProgress* p){activeProgress=p;}
+GhxProgress* ghxActiveProgress(){return activeProgress;}
+void ghxProgressStart(uint64_t total){
+    if(GhxProgress* p=activeProgress){p->written=0;p->total=std::max<uint64_t>(1,total);p->phase=GhxExportPhase::writing;}
+}
+bool ghxProgressWritten(uint64_t notes){
+    GhxProgress* p=activeProgress;
+    if(!p)return true;
+    p->written.fetch_add(notes,std::memory_order_relaxed);
+    return !p->cancel.load(std::memory_order_relaxed);
+}
 std::string ghxProgressText(const GhxProgress& p){
     if(p.cancel.load())return "Stopping...";
     const auto phase=p.phase.load();
@@ -301,24 +349,61 @@ std::string ghxProgressText(const GhxProgress& p){
     const char* stage=phase==GhxExportPhase::writing?"Writing":phase==GhxExportPhase::verifying?"Verifying":"Preparing";
     return std::string(stage)+" "+std::to_string(done)+(total?" / "+std::to_string(total):"")+" notes";
 }
-Count streamedTotal(const StreamedNotes& sn){Count total(0);for(size_t i=0;i<sn.notes.size();++i)total+=sn.countAt(i);return total;}
+Count streamedTotal(const StreamedNotes& sn){
+    // The stack bytes in a machine word (255 a note at most: no overflow
+    // before 2^56 notes), each note past them (stack 0) by its count.
+    uint64_t small=0,zeros=0;
+    for(const StreamedNote& n:sn.notes){small+=n.stack;zeros+=n.stack==0;}
+    Count total(small);
+    for(const auto& [i,v]:sn.big)
+        if(i<sn.notes.size()&&sn.notes[size_t(i)].stack==0&&v<sn.bigValues.size()&&zeros){total+=sn.bigValues[v];--zeros;}
+    return total+Count(zeros);  // a stack 0 with no count of its own counts one (countAt)
+}
 std::string ghcBeside(const std::string& path){auto p=ghxPath(path);p.replace_extension(".ghc");auto q=p.u8string();return std::string(q.begin(),q.end());}
-std::string ghxBytesText(uint64_t bytes){return std::to_string(bytes)+" bytes";}
-OwnChartPlan planOwnChart(const std::string&,const StreamedNotes& sn){
+std::string ghxBytesText(uint64_t bytes){return ghxSizeText(double(bytes));}
+OwnChartPlan planOwnChart(const std::string& path,const StreamedNotes& sn){
     OwnChartPlan plan;plan.total=streamedTotal(sn);plan.pastBillion=plan.total>Count(ghxListedPast());
-    // Strict GHX never silently falls back to GHC or expands counts.
+    if(!plan.pastBillion)return plan;
+    // Every note listed all the same (issue #124), when it can be.
+    double need=0;
+    plan.tooBig=!planListedGhx(path,sn,plan.total,plan.blockTarget,need,plan.whyTooBig);
+    plan.estimate=uint64_t(std::min(need,1.8e19));
     return plan;
 }
 #ifdef GH_ENABLE_GHX
+namespace {
+// The verified exports publish to a fresh name only, never over a file. The
+// game saves over its own chart (the chart editor, the converter): written
+// and checked under a fresh name beside it, then moved in place.
+void publishOver(const std::string& path,const std::function<void(const fs::path&)>& exportTo){
+    const fs::path dest=ghxPath(path);
+    std::error_code ec;
+    if(!fs::exists(fs::symlink_status(dest,ec))){exportTo(dest);return;}
+    fs::path fresh;
+    for(int k=0;;++k){
+        require(k<1000,"no fresh name beside the chart");
+        fresh=dest;fresh+=".part"+std::to_string(k);
+        if(!fs::exists(fs::symlink_status(fresh,ec)))break;
+    }
+    try{exportTo(fresh);}catch(...){fs::remove(fresh,ec);throw;}
+    fs::rename(fresh,dest,ec);
+    if(ec){  // Windows does not rename over a file: the old chart goes first
+        std::error_code rm;fs::remove(dest,rm);ec.clear();fs::rename(fresh,dest,ec);
+    }
+    if(ec){fs::remove(fresh,ec);throw std::runtime_error("cannot replace "+path);}
+}
+}
 bool writePhysicalGhx(const std::string& source,const std::string& path,PhysicalImport stage,std::string& err,GhxWriteStats* stats){
     try {
         std::string input=source;
         int part=0;
         if(stage==stageThrNotes)thrChartPath(source,input,part);
-        exportPhysicalGhx(ghxPath(input),ghxPath(path),[&](PhysicalGhx& sink){
-            std::string why;
-            if(!stage(source,sink,why))throw std::runtime_error(why);
-        },activeProgress,stats);
+        publishOver(path,[&](const fs::path& to){
+            exportPhysicalGhx(ghxPath(input),to,[&](PhysicalGhx& sink){
+                std::string why;
+                if(!stage(source,sink,why))throw std::runtime_error(why);
+            },activeProgress,stats);
+        });
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 }
@@ -326,51 +411,100 @@ bool writePhysicalGhx(const std::string& source,const std::string& path,Physical
 bool writeExplicitJsonGhx(const std::string& source,const std::string& path,std::string& err,GhxWriteStats* stats){
 #ifdef GH_ENABLE_GHX
     try{
-        exportExplicitGhx(ghxPath(source),ghxPath(path),{},activeProgress,stats);
+        publishOver(path,[&](const fs::path& to){exportExplicitGhx(ghxPath(source),to,{},activeProgress,stats);});
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 #else
     (void)source;(void)path;(void)stats;err="GHX support is disabled in this build";return false;
 #endif
 }
+namespace {
+// Whether the verified writer takes these notes as they are: each a note of
+// its own (no stack, no count chart's cell), a Psych chart's sections each
+// holding its marker alone, and at least one note. Anything else is written
+// with every note listed (ghx_listed.hpp).
+bool unitStageable(const std::string& skeleton,const StreamedNotes& sn){
+    if(sn.compressedSpam||!sn.big.empty()||sn.notes.empty()||sn.rawCount!=sn.notes.size())return false;
+    for(const auto& n:sn.notes)if(n.stack!=1||(n.typeIdx()&&(n.alt()||n.typeIdx()>sn.types.size())))return false;
+    json::Document d;
+    if(!d.parse(skeleton))return false;
+    const json::Value* song=d.get(d.root(),"song");
+    if(!song||song->type!=json::Type::Object)song=&d.root();
+    const json::Value* sections=d.get(*song,"notes");
+    if(!sections||sections->type!=json::Type::Array)return false;
+    size_t arrays=0;
+    for(size_t j=0;j<d.size(*sections);++j){
+        const json::Value& section=d.at(*sections,j);
+        if(section.type!=json::Type::Object)return false;
+        const json::Value* notes=d.get(section,"sectionNotes");
+        if(!notes)continue;
+        if(notes->type!=json::Type::Array||d.size(*notes)>1)return false;
+        if(d.size(*notes)){
+            const json::Value* marker=d.get(d.at(*notes,0),"__gh_stream");
+            if(!marker||marker->type!=json::Type::Number||marker->num!=double(arrays++))return false;
+        }
+    }
+    return arrays+1==sn.rangeStart.size();
+}
+}
 bool writeGhx(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& err,GhxWriteStats* stats,bool countEachOnce){
+    // Each stack once would leave notes out: no file the game writes does.
     if(countEachOnce){err="GHX refuses count expansion or count reduction";return false;}
 #ifdef GH_ENABLE_GHX
-    try{
-        exportGeneratedGhx(ghxPath(path),sn.notes.size(),[&](const fs::path& source){
-            stageUnitJson(skeleton,sn,source);
-        },activeProgress,stats);
-        return true;
-    }catch(const std::exception& e){err=e.what();return false;}
-#else
-    (void)path;(void)skeleton;(void)sn;(void)stats;err="GHX support is disabled in this build";return false;
+    if(sn.notes.size()<=ghxListedPast()&&unitStageable(skeleton,sn)){
+        try{
+            publishOver(path,[&](const fs::path& to){
+                exportGeneratedGhx(to,sn.notes.size(),[&](const fs::path& source){
+                    stageUnitJson(skeleton,sn,source);
+                },activeProgress,stats);
+            });
+            if(stats){stats->total=Count(uint64_t(sn.notes.size()));stats->notes=sn.notes.size();}
+            return true;
+        }catch(const std::exception& e){err=e.what();return false;}
+    }
 #endif
+    // Notes counting more, listed one by one (2.9.0), up to ghxListedPast().
+    return writeListedGhx(path,skeleton,sn,err,stats,false);
 }
 bool writeChartAsGhx(const std::string& path,const Chart& chart,std::string& err,GhxWriteStats* stats,bool once){
-    if(chart.autoCharted||chart.compressedSpam||wrModeRefusal(chart)!=WrRefusal::kWrPlayable){
-        err="strict GHX refuses AutoChart, compressed spam and multipliers";return false;
-    }
-    for(const auto& n:chart.notes)if(n.count32()!=1||(n.flags&kFlagBigCount)){err="GHX export requires unit records";return false;}
     std::string skeleton;StreamedNotes sn;
-    return chartAsStreamed(chart,skeleton,sn,err)&&writeGhx(path,skeleton,sn,err,stats,once);
+    // An AutoChart chart keeps its mark ("autochart": true).
+    return chartAsStreamed(chart,skeleton,sn,err,true)&&writeGhx(path,skeleton,sn,err,stats,once);
 }
 bool writeOwnChart(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& saved,std::string& err,GhxWriteStats* stats){
-    if(!writeGhx(path,skeleton,sn,err,stats))return false;saved=path;return true;
+    saved=path;
+    if(!(streamedTotal(sn)>Count(ghxListedPast())))return writeGhx(path,skeleton,sn,err,stats);
+    // Past a billion (issue #124): every note listed all the same, whatever
+    // the file's size - when the disk holds it and there are fewer than 2^64
+    // of them. Else nothing is written: err says why.
+    return writeListedGhx(path,skeleton,sn,err,stats,true);
 }
 bool writeChartAsOwn(const std::string& path,const Chart& chart,std::string& saved,std::string& err,GhxWriteStats* stats){
-    if(!writeChartAsGhx(path,chart,err,stats))return false;saved=path;return true;
+    std::string skeleton;StreamedNotes sn;
+    return chartAsStreamed(chart,skeleton,sn,err,true)&&writeOwnChart(path,skeleton,sn,saved,err,stats);
 }
 bool writeOwnGhc(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& err,GhxWriteStats* stats){
-    GhxWriteStats st;st.total=streamedTotal(sn);st.notes=sn.notes.size();st.asGhc=true;
-    const bool ok=writeBinaryChart(path,skeleton,sn,3,err,st.total>Count(kGhxMaxNotes));
-    if(ok)st.bytes=fileSize(path);if(stats)*stats=st;return ok;
+    GhxWriteStats st;st.total=streamedTotal(sn);st.asGhc=true;
+    const bool ok=writeBinaryChart(path,skeleton,sn,3,err);
+    if(ok){st.notes=st.total.sat64();st.bytes=fileSize(path);}  // every one listed (2.9.0)
+    if(stats)*stats=st;return ok;
 }
 bool writeChartAsOwnGhc(const std::string& path,const Chart& chart,std::string& err,GhxWriteStats* stats){
     std::string skeleton;StreamedNotes sn;return chartAsStreamed(chart,skeleton,sn,err)&&writeOwnGhc(path,skeleton,sn,err,stats);
 }
 bool isLegacyOwnChart(const std::string& path){return isBinaryChart(path)||isBigitChart(path)||countChartKind(path)==CountChartKind::Ghn;}
-bool convertLegacyToGhx(const std::string&,std::string&,std::string& err,GhxWriteStats*,bool){
-    err="automatic legacy migration disabled: use an explicit individual-note JSON source";return false;
+bool convertLegacyToGhx(const std::string& path,std::string& saved,std::string& err,GhxWriteStats* stats,bool countEachOnce){
+    if(countEachOnce){err="GHX refuses count expansion or count reduction";return false;}
+    auto out=ghxPath(path);out.replace_extension(kGhxExt);
+    const auto u=out.u8string();
+    const std::string ghx(u.begin(),u.end());
+    std::string skeleton;StreamedNotes sn;
+    if(isBinaryChart(path)||isBigitChart(path)){
+        const bool read=isBinaryChart(path)?readBinaryChart(path,skeleton,sn,err):readBigitChart(path,skeleton,sn,err);
+        return read&&writeOwnChart(ghx,skeleton,sn,saved,err,stats);
+    }
+    Chart chart;
+    return loadChartFile(path,"",chart,err)&&writeChartAsOwn(ghx,chart,saved,err,stats);
 }
 
 }

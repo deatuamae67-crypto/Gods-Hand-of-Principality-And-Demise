@@ -12,13 +12,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "auto_res.hpp"
 #include "audio.hpp"
 #include "audio_decode.hpp"
 #include "process.hpp"
+#include "android_encoder.hpp"
 #include "render_mode.hpp"
 #include "settings.hpp"
 #include "sysinfo.hpp"
@@ -131,12 +134,76 @@ void testResample(const std::string& dir) {
     for (size_t o = 0; o + 2 < frames * 2 && same; ++o) {
         const size_t i = o / 2;
         const int a = sampleM(i), b = sampleM(i + 1);
-        const int want = (o % 2) ? a + ((b - a) * 22050) / 44100 : a;
+        const int want = (o % 2) ? int(std::lround((a + b) / 2.0)) : a;  // half way, rounded
         const int16_t* p = pcm->stream->get(o / PcmStream::kBlockFrames);
         same = p && p[o % PcmStream::kBlockFrames] == want;
         if (!same) std::printf("  resample differs at %zu: %d vs %d\n", o, p ? p[o % PcmStream::kBlockFrames] : -1, want);
     }
     ACHECK(same);
+}
+
+// A float WAV past full scale (issue #165: a song mastered past 0 dBFS). The
+// stream keeps its peaks (those blocks at a shift), the mixer's raw sum (what
+// Render Mode's limiter gets) has them whole, the mixer's own sum softens
+// them under full scale, and a 16-bit decode cuts them off as a 16-bit file would.
+void testOverFullScale(const std::string& dir) {
+    const std::string path = dir + "/hot.wav";
+    const size_t frames = 44100, quiet = 20000;
+    auto wave = [&](size_t k) { return float((k < quiet ? 0.5 : 2.5) * std::sin(2 * 3.14159265358979 * 441.0 * double(k) / 44100.0)); };
+    {
+        FILE* f = std::fopen(path.c_str(), "wb");
+        ACHECK(f);
+        if (!f) return;
+        const uint32_t bytes = uint32_t(frames * 2 * 4);
+        auto w32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+        auto w16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+        std::fwrite("RIFF", 1, 4, f);
+        w32(36 + bytes);
+        std::fwrite("WAVEfmt ", 1, 8, f);
+        w32(16); w16(3); w16(2); w32(44100); w32(44100 * 8); w16(8); w16(32);  // IEEE float, stereo
+        std::fwrite("data", 1, 4, f);
+        w32(bytes);
+        std::vector<float> d(frames * 2);
+        for (size_t k = 0; k < frames; ++k) d[2 * k] = d[2 * k + 1] = wave(k);
+        std::fwrite(d.data(), 4, d.size(), f);
+        ACHECK(std::fclose(f) == 0);
+    }
+    auto pcm = openAudioStream(path);
+    ACHECK(pcm && pcm->stream);
+    if (!pcm || !pcm->stream) return;
+    const PcmStream& s = *pcm->stream;
+    ACHECK(waitFinished(s));
+    ACHECK(s.get(0) && PcmStream::shiftOf(s.get(0)) == 0);  // under full scale: as before
+    ACHECK(s.get(2) && PcmStream::shiftOf(s.get(2)) == 2);  // 2.5: kept at a quarter
+    bool close = true;
+    for (size_t k = 0; k < frames && close; k += 37) {
+        const int16_t* p = s.get(k / PcmStream::kBlockFrames);
+        const float got = p[(k % PcmStream::kBlockFrames) * 2] * PcmStream::gainOf(p) / 32768.0f;
+        close = std::fabs(got - wave(k)) <= 7e-5f;  // half a step at shift 2
+    }
+    ACHECK(close);
+
+    auto mix = [&](bool raw) {
+        Mixer m;  // offline: no sound device needed
+        m.setOffline(true);
+        m.setRawTracks(raw);
+        m.setTracks(pcm, nullptr, nullptr);
+        m.play(0);
+        std::vector<float> out(frames * 2);
+        for (size_t at = 0; at < frames; at += 512) m.mixOffline(out.data() + at * 2, unsigned(std::min<size_t>(512, frames - at)));
+        float before = 0, after = 0;
+        for (size_t k = 2000; k < frames; ++k) (k < quiet ? before : after) = std::max(k < quiet ? before : after, std::fabs(out[2 * k]));
+        return std::pair<float, float>(before, after);
+    };
+    const auto raw = mix(true), soft = mix(false);
+    ACHECK(std::fabs(raw.first - 0.5f) < 0.01f && std::fabs(raw.second - 2.5f) < 0.01f);  // whole, for the limiter
+    ACHECK(std::fabs(soft.first - 0.5f) < 0.01f && soft.second > 0.95f && soft.second <= 1.0f);  // softened
+
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    const auto mm = std::minmax_element(whole.data.begin(), whole.data.end());
+    ACHECK(mm.first != whole.data.end() && *mm.first == -32768 && *mm.second == 32767);
 }
 
 void testWindow(const std::string& dir) {
@@ -246,6 +313,14 @@ void testRenderMode(const std::string& dir) {
     std::vector<std::string> a = renderVideoArgs(o, "out.mp4");
     auto has = [&](const std::string& x) { return std::find(a.begin(), a.end(), x) != a.end(); };
     ACHECK(has("1920x1080") && has("libx264") && has("20M") && has("vflip") && a.back() == "out.mp4");
+    // 100 Mbps (issue #171): x264's top rate with a buffer twice that; a
+    // phone's encoder offered it, then the lower choices.
+    o.bitrateMbps = 100;
+    a = renderVideoArgs(o, "out.mp4");
+    ACHECK(has("100M") && has("200M"));
+    ACHECK((androidBitrates(100) == std::vector<int>{100, 80, 40, 20, 10, 5}) && (androidBitrates(40) == std::vector<int>{40, 20, 10, 5}));
+    ACHECK((androidBitrates(0) == std::vector<int>{150, 100, 80, 40}) && (androidBitrates(5) == std::vector<int>{5}));
+    o.bitrateMbps = 20;
     o.encoder = 2;
     a = renderVideoArgs(o, "out.webm");
     ACHECK(has("libvpx-vp9"));
@@ -421,7 +496,307 @@ void testHitBatch(){
     }
 }
 
+// Render mode videos (issue #104): the limiter keeps every sample under its
+// ceiling, leaves sound under it as it is and in its place (the 3 ms it holds
+// back come out of flush), and moves the gain smoothly.
+void testAudioLimiter() {
+    const unsigned n = 44100;
+    std::vector<float> in(size_t(n) * 2);
+    for (unsigned i = 0; i < n; ++i) {
+        float v = float(0.5 * std::sin(2 * 3.14159265358979 * 440.0 * double(i) / 44100.0));
+        if (i >= 20000 && i < 24000) v *= 3.0f;  // a burst far past full scale
+        in[size_t(i) * 2] = v;
+        in[size_t(i) * 2 + 1] = -0.8f * v;
+    }
+    AudioLimiter lim;
+    std::vector<float> out, part;
+    for (unsigned at = 0; at < n; at += 735) {  // a video frame's worth at a time, as the renderer gives it
+        lim.process(in.data() + size_t(at) * 2, std::min(735u, n - at), part);
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    lim.flush(part);
+    out.insert(out.end(), part.begin(), part.end());
+    ACHECK(out.size() == in.size());
+    float most = 0;
+    for (float v : out) most = std::max(most, std::fabs(v));
+    ACHECK(most <= lim.ceiling() + 1e-4f && most > 0.85f);
+    bool same = true;  // before the burst comes near: untouched, sample for sample
+    for (size_t i = 0; i < size_t(19000) * 2; ++i) same = same && std::fabs(out[i] - in[i]) < 1e-6f;
+    ACHECK(same);
+    float jump = 0, last = -1;  // the gain, where there is sound to tell it
+    for (unsigned i = 19000; i < 30000; ++i) {
+        const float x = in[size_t(i) * 2];
+        if (std::fabs(x) < 0.25f) {
+            last = -1;
+            continue;
+        }
+        const float g = out[size_t(i) * 2] / x;
+        if (last >= 0) jump = std::max(jump, std::fabs(g - last));
+        last = g;
+    }
+    ACHECK(jump < 0.01f);
+    // Peaks between the samples (issue #165): a tone at a quarter of the rate
+    // whose samples sit at 0.85 and its wave at 1.2 between them. The encoded
+    // video's decoder rebuilds that wave, so it is brought under the ceiling.
+    const unsigned m = 8000;
+    std::vector<float> tone(size_t(m) * 2), toneOut;
+    for (unsigned i = 0; i < m; ++i)
+        tone[size_t(i) * 2] = tone[size_t(i) * 2 + 1] = float(1.2 * std::sin(3.14159265358979 * (0.5 * i + 0.25)));
+    ACHECK(AudioLimiter::truePeak(tone.data() + 200, m - 200) > 1.19f);
+    AudioLimiter between;
+    between.process(tone.data(), m, part);
+    toneOut = part;
+    between.flush(part);
+    toneOut.insert(toneOut.end(), part.begin(), part.end());
+    ACHECK(toneOut.size() == tone.size());
+    const float tp = AudioLimiter::truePeak(toneOut.data() + 2000, 4000);
+    ACHECK(tp <= between.ceiling() * 1.003f && tp > 0.87f);
+    std::printf("  limiter: tone with samples at 0.85 and true peak %.3f comes out at %.3f\n",
+                AudioLimiter::truePeak(tone.data() + 200, m - 200), tp);
+    // A quiet stream of fewer frames than it holds back still comes out whole.
+    AudioLimiter shortOne;
+    const float few[6] = {0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f};
+    shortOne.process(few, 3, part);
+    ACHECK(part.empty());
+    shortOne.flush(part);
+    ACHECK(part.size() == 6 && std::fabs(part[4] - 0.3f) < 1e-6f);
+
+    // Its settings (issue #166, Options > Render mode): the ceiling, the gain
+    // on the way in, the release, the look-ahead and true peak.
+    auto run = [](const LimiterSettings& st, const std::vector<float>& src) {
+        AudioLimiter l(st);
+        std::vector<float> o, p;
+        const size_t frames = src.size() / 2;
+        for (size_t at = 0; at < frames; at += 735) {
+            l.process(src.data() + at * 2, unsigned(std::min<size_t>(735, frames - at)), p);
+            o.insert(o.end(), p.begin(), p.end());
+        }
+        l.flush(p);
+        o.insert(o.end(), p.begin(), p.end());
+        return o;
+    };
+    auto loudest = [](const std::vector<float>& v) {
+        float m = 0;
+        for (float x : v) m = std::max(m, std::fabs(x));
+        return m;
+    };
+    LimiterSettings low;
+    low.ceilingDb = -6;
+    const std::vector<float> o6 = run(low, in);
+    ACHECK(o6.size() == in.size() && loudest(o6) <= 0.5012f + 1e-4f && loudest(o6) > 0.47f);
+    LimiterSettings louder;  // +1.5 dB in: the start (0.5 * 1.19, under the ceiling) that much louder, sample for sample
+    louder.gainDb = 1.5f;
+    const std::vector<float> og = run(louder, in);
+    const float g15 = std::pow(10.0f, 1.5f / 20.0f);
+    bool scaled = og.size() == in.size();
+    for (size_t i = 0; scaled && i < size_t(19000) * 2; ++i) scaled = std::fabs(og[i] - in[i] * g15) < 1e-5f;
+    ACHECK(scaled && loudest(og) <= AudioLimiter().ceiling() + 1e-4f);
+    LimiterSettings samples;  // true peak off: the tone's samples (0.85) are under the ceiling, its wave (1.2) is let through
+    samples.truePeak = false;
+    const std::vector<float> ot = run(samples, tone);
+    ACHECK(ot.size() == tone.size() && loudest(ot) <= 0.8913f && AudioLimiter::truePeak(ot.data() + 2000, 4000) > 1.15f);
+    for (float ms : {1.0f, 10.0f}) {  // a shorter or longer look-ahead: the burst still held, every sample in its place
+        LimiterSettings la;
+        la.lookMs = ms;
+        const std::vector<float> o = run(la, in);
+        bool same2 = o.size() == in.size();
+        for (size_t i = 0; same2 && i < size_t(19000) * 2; ++i) same2 = std::fabs(o[i] - in[i]) < 1e-6f;
+        ACHECK(same2 && loudest(o) <= AudioLimiter(la).ceiling() + 1e-4f && AudioLimiter(la).latency() > AudioLimiter::kAhead);
+    }
+    LimiterSettings fast, slow;  // 68 ms after the burst: a 10 ms release is back, an 800 ms one still low
+    fast.releaseMs = 10;
+    slow.releaseMs = 800;
+    const std::vector<float> of = run(fast, in), os = run(slow, in);
+    auto gainAt = [&](const std::vector<float>& o, unsigned from) {
+        for (unsigned i = from; i < from + 400; ++i)
+            if (std::fabs(in[size_t(i) * 2]) > 0.3f) return o[size_t(i) * 2] / in[size_t(i) * 2];
+        return 0.0f;
+    };
+    const float gf = gainAt(of, 27000), gs = gainAt(os, 27000);
+    ACHECK(gf > 0.98f && gs > 0.5f && gs < 0.8f);
+    std::printf("  limiter settings: -6 dB ceiling %.3f, 68 ms after a burst the gain is %.3f (10 ms release), %.3f (800 ms)\n",
+                loudest(o6), gf, gs);
+
+    // Disable loudness (issue #173). The loudness meter first: BS.1770's
+    // 1 kHz sine at 0.5 on both channels is -6.02 LUFS (full scale on one, -3.01).
+    const unsigned r = AudioLimiter::kRate;
+    auto sine = [&](unsigned frames, double amp, double hz, bool bothSides) {
+        std::vector<float> v(size_t(frames) * 2);
+        for (unsigned i = 0; i < frames; ++i) {
+            const float x = float(amp * std::sin(2 * 3.14159265358979 * hz * double(i) / r));
+            v[size_t(i) * 2] = x;
+            v[size_t(i) * 2 + 1] = bothSides ? x : 0.0f;
+        }
+        return v;
+    };
+    const std::vector<float> ref = sine(r * 2, 0.5, 1000, true), refOne = sine(r * 2, 1.0, 1000, false);
+    const double lRef = AudioLimiter::loudness(ref.data() + size_t(r) * 2, r), lOne = AudioLimiter::loudness(refOne.data() + size_t(r) * 2, r);
+    ACHECK(std::fabs(lRef + 6.02) < 0.05 && std::fabs(lOne + 3.01) < 0.05);
+    ACHECK(std::fabs(AudioLimiter::loudestMomentary(ref.data(), r * 2) + 6.02) < 0.05);
+    // A quiet second (-26 LUFS), two loud ones (a song mastered loud: 0.95,
+    // under 0 LUFS) and a quiet one again.
+    std::vector<float> song = sine(r * 4, 0.05, 440, true);
+    for (unsigned i = r; i < r * 3; ++i)
+        for (int c = 0; c < 2; ++c)
+            song[size_t(i) * 2 + c] = float(0.95 * std::sin(2 * 3.14159265358979 * 440.0 * double(i) / r));
+    LimiterSettings quiet;
+    quiet.disableLoudness = true;
+    const std::vector<float> oq = run(quiet, song), op = run(LimiterSettings{}, song);
+    const double mq = AudioLimiter::loudestMomentary(oq.data(), r * 4), mp = AudioLimiter::loudestMomentary(op.data(), r * 4);
+    ACHECK(oq.size() == song.size() && mq <= -14.0 + 0.05 && mq > -14.6 && mp > -3.0);
+    ACHECK(AudioLimiter(quiet).latency() == AudioLimiter().latency() + AudioLimiter::kLoudWin - 1);
+    bool before = true;  // more than 400 ms before the loud part: untouched, sample for sample
+    for (size_t i = 0; i < size_t(r - AudioLimiter::kLoudWin) * 2; ++i) before = before && std::fabs(oq[i] - song[i]) < 1e-6f;
+    ACHECK(before && std::fabs(oq[size_t(r) * 2 - 2]) < std::fabs(song[size_t(r) * 2 - 2]) + 1e-6f);
+    // In the loud part, the sound brought down as a whole: the gain steady
+    // (a sine's own shape, not squashed) and the loudness at the limit.
+    double lo = 9, hi = 0;
+    for (unsigned i = r + r / 2; i < r * 5 / 2; ++i) {
+        const double x = song[size_t(i) * 2];
+        if (std::fabs(x) < 0.3) continue;
+        const double g = oq[size_t(i) * 2] / x;
+        lo = std::min(lo, g);
+        hi = std::max(hi, g);
+    }
+    ACHECK(hi - lo < 0.002 && std::fabs(AudioLimiter::loudness(oq.data() + size_t(r + r / 2) * 2, r) + 14.0) < 0.1);
+    // Nothing made louder: an input gain over 0 dB is not applied (under it, it is).
+    LimiterSettings boosted = quiet, softer = quiet;
+    boosted.gainDb = 12;
+    softer.gainDb = -6;
+    const std::vector<float> ob = run(boosted, song), os6 = run(softer, song);
+    bool unboosted = ob.size() == oq.size();
+    for (size_t i = 0; unboosted && i < ob.size(); ++i) unboosted = std::fabs(ob[i] - oq[i]) < 1e-6f;
+    ACHECK(unboosted && std::fabs(os6[1000] - song[1000] * 0.5012f) < 1e-4f);
+    // Hit sounds stacked into a buzz at full scale (spam): held at the limit
+    // too, and a lower limit is quieter still.
+    std::vector<float> buzz(size_t(r) * 3 * 2, 0.0f);
+    for (unsigned i = 0; i < r * 3; ++i)
+        if (i % 147 < 40) buzz[size_t(i) * 2] = buzz[size_t(i) * 2 + 1] = (i % 147 < 20) ? 1.0f : -1.0f;
+    LimiterSettings tv = quiet;
+    tv.loudnessLufs = -23;
+    const std::vector<float> obz = run(quiet, buzz), otv = run(tv, buzz);
+    const double mb = AudioLimiter::loudestMomentary(obz.data(), r * 3), mtv = AudioLimiter::loudestMomentary(otv.data(), r * 3);
+    ACHECK(mb <= -14.0 + 0.05 && mb > -14.6 && mtv <= -23.0 + 0.05 && mtv > -23.6 && loudest(obz) <= AudioLimiter().ceiling() + 1e-4f);
+    std::printf("  disable loudness: a loud song at %.1f LUFS comes out at %.2f (%.2f without), a full-scale buzz at %.2f "
+                "(%.2f with a -23 limit)\n",
+                AudioLimiter::loudestMomentary(song.data(), r * 4), mq, mp, mb, mtv);
+
+    // Shotcut's Limiter (issue #176): a loud hit (2.0, +6 dB) and its echoes,
+    // each 120 ms after the last and 0.7 of it (the third, 0.98, is under full
+    // scale), on a quiet sine; both channels at one gain.
+    std::vector<float> echo = sine(r * 3, 0.01, 220, true);
+    for (int k = 0; k < 6; ++k) {
+        const unsigned at = r / 2 + unsigned(k) * (r * 12 / 100);
+        const double amp = 2.0 * std::pow(0.7, k);
+        for (unsigned i = 0; i < r / 50; ++i) {  // 20 ms of 880 Hz
+            const double x = amp * std::sin(2 * 3.14159265358979 * 880.0 * i / r) * (1.0 - double(i) / (r / 50));
+            echo[size_t(at + i) * 2] += float(x);
+            echo[size_t(at + i) * 2 + 1] += float(-0.5 * x);
+        }
+    }
+    const LimiterSettings shot = LimiterSettings::forStyle(1, LimiterSettings{}, 0.0f, 0.0f, 0.51f);
+    ACHECK(shot.shotcut && !shot.truePeak && shot.lookMs == 5.0f && shot.ceilingDb == 0.0f && shot.releaseMs > 509.0f &&
+           !LimiterSettings::forStyle(0, LimiterSettings{}, 0, 0, 0.51f).shotcut);
+    const std::vector<float> oe = run(shot, echo);
+    ACHECK(oe.size() == echo.size() && loudest(oe) <= 1.0f && loudest(oe) > 0.95f);
+    // The lines in and out as one: the left at the gain the right gets too.
+    bool linked = true;
+    for (size_t i = 0; linked && i < echo.size(); i += 2)
+        if (std::fabs(echo[i]) > 0.2f) linked = std::fabs(oe[i + 1] / oe[i] - echo[i + 1] / echo[i]) < 1e-3f;
+    ACHECK(linked);
+    auto gainNear = [&](const std::vector<float>& o, unsigned from) {  // the gain on the loudest sample of 20 ms from `from`
+        unsigned best = from;
+        for (unsigned i = from; i < from + r / 50; ++i)
+            if (std::fabs(echo[size_t(i) * 2]) > std::fabs(echo[size_t(best) * 2])) best = i;
+        return o[size_t(best) * 2] / echo[size_t(best) * 2];
+    };
+    // The third echo (240 ms after the hit, under full scale) held down with
+    // the hit by Shotcut's 0.51 s release; with a 10 ms release it is not.
+    const float g2 = gainNear(oe, r / 2 + r * 24 / 100);
+    const std::vector<float> oeFast = run(LimiterSettings::forStyle(1, LimiterSettings{}, 0.0f, 0.0f, 0.01f), echo);
+    const float g2fast = gainNear(oeFast, r / 2 + r * 24 / 100);
+    ACHECK(g2 > 0.55f && g2 < 0.9f && g2fast > 0.99f && loudest(oeFast) <= 1.0f);
+    // Back to 0 dB over the release: the hit's reduction (from 0.5 s; the
+    // echoes after it want less) gone by 1.3 s, the quiet sine there untouched.
+    bool back = true;
+    for (unsigned i = r * 13 / 10; i < r * 2; ++i) back = back && std::fabs(oe[size_t(i) * 2] - echo[size_t(i) * 2]) < 1e-5f;
+    ACHECK(back);
+    // Input gain and Limit: +6 dB in and a -6 dB limit: nothing past 0.501.
+    const std::vector<float> oe6 = run(LimiterSettings::forStyle(1, LimiterSettings{}, 6.0f, -6.0f, 0.51f), echo);
+    ACHECK(loudest(oe6) <= 0.50119f && loudest(oe6) > 0.48f);
+    std::printf("  Shotcut limiter: an echo 240 ms after a +6 dB hit at gain %.3f (0.51 s release), %.3f (0.01 s); "
+                "loudest %.4f, %.4f at a -6 dB limit\n", g2, g2fast, loudest(oe), loudest(oe6));
+}
+
+// Cues (issue #104: the countdown in render mode videos): each starts on its
+// very sample of the song and plays at its own speed whatever the rate; a
+// stop clears them.
+void testCues() {
+    auto run = [](double rate, double at, bool clear) {
+        Mixer m;
+        m.setOffline(true);
+        auto silent = std::make_shared<Pcm>();
+        silent->channels = 2;
+        silent->data.assign(size_t(2) * 44100 * 4, 0);
+        m.setTracks(silent, nullptr, nullptr);
+        m.setRate(rate);
+        m.play(0);
+        m.cueAt(at, std::make_shared<const std::vector<float>>(std::vector<float>(100, 0.5f)), 0.5f);
+        if (clear) m.clearHits();
+        std::vector<float> out(size_t(44100) * 2);
+        for (size_t f = 0; f < 44100; f += 512) m.mixOffline(out.data() + f * 2, unsigned(std::min<size_t>(512, 44100 - f)));
+        size_t first = 0, count = 0;
+        while (first < 44100 && out[first * 2] == 0) ++first;
+        for (size_t f = first; f < 44100 && out[f * 2] != 0; ++f) count += std::fabs(out[f * 2] - 0.25f) < 1e-6f;
+        return std::make_pair(first, count);
+    };
+    ACHECK((run(1.0, 0.25, false) == std::make_pair(size_t(11025), size_t(100))));
+    ACHECK((run(2.0, 0.5, false) == std::make_pair(size_t(11025), size_t(100))));  // the song twice as fast, the sound as it is
+    ACHECK(run(1.0, 0.25, true).first == 44100);  // cleared: nothing
+}
+
 // The chart editor's preview window is kept between sessions (issue #36).
+// Options > Shader resolution: Auto (issue #114's performance).
+void testAutoShaderRes() {
+    const double budget = 1.0 / 60.0;
+    // Frames whose time `ft` gives from the resolution chosen for them.
+    auto run = [](gh::AutoShaderRes& r, double seconds, double budget, auto ft, bool shaders = true) {
+        for (double t = 0; t < seconds;) {
+            const double d = ft(r.scale());
+            r.frame(d, budget, shaders);
+            t += d;
+        }
+    };
+    auto onTime = [budget](float) { return budget; };
+    gh::AutoShaderRes r;
+    run(r, 5, budget, onTime);  // keeping up: every pixel
+    ACHECK(r.scale() == 1.0f);
+    // Lagging because of the shaders (the frame's time follows the pixels):
+    // down to half while still slow...
+    run(r, 30, budget, [](float s) { return 0.080 * s * s + 0.004; });
+    ACHECK(r.scale() == 0.5f);
+    // ...and no further down than it takes to stop lagging (54 frames a second at 0.6).
+    gh::AutoShaderRes enough;
+    run(enough, 30, budget, [](float s) { return 0.040 * s * s + 0.004; });
+    ACHECK(enough.scale() == 0.6f);
+    // Lagging because of something else: the step down is taken back.
+    gh::AutoShaderRes cpu;
+    run(cpu, 30, budget, [](float) { return 0.040; });
+    ACHECK(cpu.scale() == 1.0f);
+    // Fast again (past the heavy part): back up, step by step.
+    run(r, 60, budget, onTime);
+    ACHECK(r.scale() == 1.0f);
+    // No shaders drawn: nothing measured, nothing changed; a hitch neither.
+    gh::AutoShaderRes idle;
+    run(idle, 10, budget, [](float) { return 0.040; }, false);
+    idle.frame(2.0, budget, true);
+    ACHECK(idle.scale() == 1.0f);
+    // A frame limit of 30: lagging only under 25 frames a second.
+    gh::AutoShaderRes cap30;
+    run(cap30, 10, 1.0 / 30.0, [](float) { return 1.0 / 30.0; });
+    ACHECK(cap30.scale() == 1.0f);
+}
+
 void testEditorPreviewSettings(const std::string& dir) {
     const std::string path = dir + "/settings.cfg";
     Settings a;
@@ -437,7 +812,45 @@ void testEditorPreviewSettings(const std::string& dir) {
     ACHECK(b.editorPreview == 2 && b.editorPreviewDown);
     ACHECK(b.editorPreviewBox[0] == 312 && b.editorPreviewBox[1] == 190 && b.editorPreviewBox[2] == 555 && b.editorPreviewBox[3] == 456);
     const Settings fresh;
-    ACHECK(fresh.editorPreview == 1 && !fresh.editorPreviewDown);  // the notes, as before
+    ACHECK(fresh.editorPreview == 2 && !fresh.editorPreviewDown);  // the song as the game shows it (issue #114)
+    {
+        // Settings saved before 2.9.0 with the notes-only preview (the old
+        // default) get the full one, once; chosen again, it stays.
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "editorPreview=1\neditorGrid=4\n";
+    }
+    Settings m;
+    ACHECK(m.load(path) && m.editorPreview == 2);
+    m.editorPreview = 1;
+    ACHECK(m.save(path));
+    Settings kept;
+    ACHECK(kept.load(path) && kept.editorPreview == 1);
+    // Issue #114: the editors look as Psych Engine's (PsychUI) unless the
+    // game's own look is chosen, which is kept.
+    ACHECK(fresh.editorLook == 0 && kept.editorLook == 0);
+    kept.editorLook = 1;
+    ACHECK(kept.save(path));
+    Settings look;
+    ACHECK(look.load(path) && look.editorLook == 1);
+    // Shader resolution: Auto by default; settings saved with 720p (the
+    // default before) get Auto once, and 720p chosen again stays.
+    ACHECK(fresh.shaderRes == 3);
+    {
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "shaderRes=1\neditorGrid=4\n";
+    }
+    Settings sr;
+    ACHECK(sr.load(path) && sr.shaderRes == 3);
+    sr.shaderRes = 1;
+    ACHECK(sr.save(path));
+    Settings srKept;
+    ACHECK(srKept.load(path) && srKept.shaderRes == 1);
+    {
+        std::ofstream old(path, std::ios::binary | std::ios::trunc);
+        old << "shaderRes=2\n";
+    }
+    Settings half;
+    ACHECK(half.load(path) && half.shaderRes == 2);
     // Issues #54 and #57: the strum light up style (BPM-Based by default, as
     // asked) and Rainbow's shift speed (JS Engine's 5 s by default), kept.
     ACHECK(fresh.strumLitStyle == 0 && fresh.rainbowTime == 5.0f);
@@ -486,13 +899,17 @@ void runAudioTests() {
     startAudioDecoders();
     testStreamExact(d);
     testResample(d);
+    testOverFullScale(d);
     testWindow(d);
     testLoopHold(d);
     testNotAudio(d);
     testRenderMode(d);
     testHitsounds();
     testHitBatch();
+    testAudioLimiter();
+    testCues();
     testEditorPreviewSettings(d);
+    testAutoShaderRes();
     testSystemFigures();
     stopAudioDecoders();
     ACHECK(liveAudioDecoders() == 0);

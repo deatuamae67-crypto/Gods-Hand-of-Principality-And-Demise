@@ -16,6 +16,7 @@
 #include "chart_tools.hpp"
 #include "common.hpp"
 #include "effects.hpp"
+#include "note_colors.hpp"
 #include "platform.hpp"
 #include "psych_ui.hpp"
 #include "state_play.hpp"
@@ -330,12 +331,13 @@ void PlayState::setupFileCharacters() {
     }
 }
 
-void PlayState::fileCharSing(int side, const GameEvent& ev) {
+void PlayState::fileCharSing(int side, const GameEvent& ev, int laneSide) {
     Character* ch = fileCharOf(side);
     if (!ch || (ev.flags & kFlagNoAnim)) return;
-    std::string anim = singAnim(side, ev.lane, ev.flags);
-    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
-    ch->sing(anim);
+    const int ls = laneSide < 0 ? side : laneSide;
+    std::string anim = singAnim(ls, ev.lane, ev.flags);
+    if ((ev.flags & kFlagAlt) && !ch->hasAnim(anim)) anim = singAnim(ls, ev.lane, 0);
+    ch->sing(anim, ev.time);
     if ((ev.flags & kFlagHey) && ch->hasAnim("hey")) {
         ch->playAnim("hey", true);
         ch->specialAnim = true;
@@ -344,7 +346,7 @@ void PlayState::fileCharSing(int side, const GameEvent& ev) {
 }
 
 void PlayState::fileCharMiss(const GameEvent& ev) {
-    Character* ch = fileCharOf(1);
+    Character* ch = fileCharOf(singerOf(ev.flags));
     if (!ch) return;
     if (ev.type == GameEvent::PlayerMine && ch->hasAnim("hurt")) {
         ch->playAnim("hurt", true);
@@ -448,11 +450,11 @@ void PlayState::setScriptGlobals() {
     set("mustHitSection", sec0 ? sec0->mustHit : chart_.focusAt(0) == 1);
     set("altAnim", sec0 && sec0->alt);
     set("gfSection", sec0 && sec0->gf);
-    set("healthGainMult", 1.0);
-    set("healthLossMult", 1.0);
+    set("healthGainMult", cfg_.healthGain);  // the Game Modifiers' (issue #104)
+    set("healthLossMult", cfg_.healthLoss);
     set("playbackRate", rate_);
     set("guitarHeroSustains", false);
-    set("instakillOnMiss", false);
+    set("instakillOnMiss", cfg_.instakill);
     set("botPlay", cfg_.botplay);
     set("practice", cfg_.practice);
     for (int i = 0; i < chart_.keys && i < kMaxKeys; ++i) {
@@ -473,11 +475,11 @@ void PlayState::setScriptGlobals() {
     set("dadName", sc.dad ? sc.dad->name : std::string());
     set("gfName", sc.gf ? sc.gf->name : std::string());
     set("downscroll", s.downscroll);
-    set("middlescroll", s.middlescroll);
+    set("middlescroll", middle());  // Play Both Sides: in the middle (JS Engine's middleScroll)
     set("framerate", double(s.fpsCap > 0 ? s.fpsCap : 240));
     set("ghostTapping", s.ghostTapping);
     set("hideHud", false);
-    set("timeBarType", std::string("Time Left"));
+    set("timeBarType", std::string(kTimeBarTypeNames[clampv(s.timeBar, 0, kTimeBarTypeCount - 1)]));
     set("scoreZoom", true);
     set("cameraZoomOnBeat", s.camZoom);
     set("flashingLights", s.flashing);
@@ -953,17 +955,22 @@ void PlayState::psychUpdate(double dt) {
 void PlayState::holdPose(Character& ch, int side, int lane, uint8_t flags) {
     std::string anim = singAnim(side, lane, flags);
     if ((flags & kFlagAlt) && !ch.builtin && !ch.hasAnim(anim)) anim = singAnim(side, lane, 0);
+    const std::string hold = anim + "-hold";
+    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
+    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
+    const bool inHold = hasHold && (cur == hold || cur == hold + "-loop");
     if (app().settings.sustainAnim == 1) {
-        ch.holdTimer = 0;  // JS Engine: the note's pose stays, not started over
+        // JS Engine: the note's pose stays, not started over. A character
+        // with a "-hold" pose (Psych 1.0's) holds in that, played once and
+        // kept to the end (issue #155) - not the whole sing animation.
+        if (hasHold && !inHold) ch.sing(hold, songMs_);
+        else ch.holdTimer = 0;
         return;
     }
     // Psych: each piece starts the pose over, or plays the character's
     // "-hold" pose once (Psych 1.0).
-    const std::string hold = anim + "-hold";
-    const bool hasHold = !ch.builtin && ch.hasAnim(hold);
-    const std::string cur = ch.builtin ? ch.lastAnim : ch.curAnimName();
-    if (hasHold && (cur == hold || cur == hold + "-loop")) ch.holdTimer = 0;
-    else ch.sing(hasHold ? hold : anim);
+    if (inHold) ch.holdTimer = 0;
+    else ch.sing(hasHold ? hold : anim, songMs_);
 }
 
 void PlayState::psychHoldRefresh() {
@@ -976,9 +983,10 @@ void PlayState::psychHoldRefresh() {
             if (now - holdRefresh_[side][l] < stepSec) continue;
             holdRefresh_[side][l] = now;
             const LaneNote& n = session_.lane(side, l)[size_t(h)];
-            Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(side);
+            const int who = side == 1 ? singerOf(n.flags) : 0;  // Play Both Sides: the opponent holds its own notes
+            Character* ch = (n.flags & kFlagGF) && scene_->gf ? scene_->gf.get() : charForSide(who);
             if (ch && !(n.flags & kFlagNoAnim)) holdPose(*ch, side, l, n.flags);
-            crossFadeHit(n.type, n.flags, side == 0);  // JS Engine: each piece of a sustain is a hit too
+            crossFadeHit(n.type, n.flags, who == 0);  // JS Engine: each piece of a sustain is a hit too
             const char* fn = side == 1 ? "goodNoteHit" : "opponentNoteHit";
             if (noteCallbacksFor(n.type))
                 scripts_->call(fn, {Value(double(n.id)), Value(double(l)), Value(chart_.noteTypes[n.type]), Value(true)});
@@ -988,11 +996,13 @@ void PlayState::psychHoldRefresh() {
 void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
     scene::Scene& sc = *scene_;
     const int side = opponent ? 0 : 1;
-    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(side);
+    const int who = opponent ? 0 : singerOf(ev.flags);  // Play Both Sides: the opponent sings its own notes (JS Engine)
+    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(who);
+    const uint64_t posesBefore = scene::animSerial();
     if (ch && !(ev.flags & kFlagNoAnim)) {
         std::string anim = singAnim(side, ev.lane, ev.flags);
         if ((ev.flags & kFlagAlt) && !ch->builtin && !ch->hasAnim(anim)) anim = singAnim(side, ev.lane, 0);
-        if (!doubleGhostHit(ev, side, *ch, anim)) ch->sing(anim);
+        if (!doubleGhostHit(ev, side, *ch, anim)) ch->sing(anim, ev.time);
         if (ev.flags & kFlagHey) {
             const char* chk = ch == sc.gf.get() ? "cheer" : "hey";
             if (ch->hasAnim(chk)) {
@@ -1011,7 +1021,7 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         sc.camGame.shakeTime = sc.camHud.shakeTime = dur;
     }
     holdRefresh_[side][ev.lane] = app().now;
-    crossFadeHit(ev.noteType, ev.flags, opponent);
+    crossFadeHit(ev.noteType, ev.flags, who == 0);
     const std::string& type = chart_.noteTypes[ev.noteType < chart_.noteTypes.size() ? ev.noteType : 0];
     // A note hit on either side starts the camera bops and lets zoom events
     // ease back (Psych / JS Engine: camZooming; Tutorial keeps its own zoom).
@@ -1025,6 +1035,46 @@ void PlayState::psychNoteHit(const GameEvent& ev, bool opponent) {
         if (noteCallbacksFor(ev.noteType))
             scripts_->call("goodNoteHit", {Value(double(ev.id)), Value(double(ev.lane)), Value(type), Value(false)});
     }
+    if (sc.gf || !extraChars_.empty()) noteSingers(ev, side, who, ch, posesBefore);
+}
+
+// Issue #104: who sang the note besides the side's own character -
+// Girlfriend (her notes), or characters the song's scripts made that took a
+// sing pose while its callbacks ran - for the multi-color health bar and
+// Char-Based notes (the colour of the one singing).
+void PlayState::noteSingers(const GameEvent& ev, int side, int who, const Character* ch, uint64_t posesBefore) {
+    const int part = (who == 1) == playerLeft_ ? 0 : 1;
+    const uint32_t own = barColor_[part] & 0xFFFFFFu;
+    uint32_t other = 0;
+    auto add = [&](uint32_t rgb) {
+        rgb &= 0xFFFFFFu;
+        other = rgb;
+        std::vector<uint32_t>& v = singerColors_[part];
+        if (rgb != own && v.size() < 8 && std::find(v.begin(), v.end(), rgb) == v.end()) v.push_back(rgb);
+    };
+    if (ch && ch == scene_->gf.get() && !(ev.flags & kFlagNoAnim)) add(ch->barColor);
+    for (size_t i = 0; i < extraChars_.size();) {
+        const scene::CharacterPtr c = extraChars_[i].lock();
+        if (!c) {
+            extraChars_.erase(extraChars_.begin() + std::ptrdiff_t(i));
+            continue;
+        }
+        if (c->active && c->lastAnimSerial > posesBefore && c->lastAnim.rfind("sing", 0) == 0) add(c->barColor);
+        ++i;
+    }
+    const uint32_t was = lastSinger_[part];
+    if (other) lastSinger_[part] = other;
+    else if (!(ev.flags & kFlagNoAnim)) lastSinger_[part] = 0;  // its own sang it
+    if (lastSinger_[part] != was && app().settings.colorPreset() == notecolor::kCharacter && ev.lane < kMaxKeys)
+        confirmColor_[side][ev.lane] = presetColor(side, ev.lane, ev.time, ev.flags);  // the receptor lights in the singer's colour
+}
+
+void PlayState::forgetSingers(int part) {
+    for (int p = 0; p < 2; ++p)
+        if (part < 0 || p == part) {
+            singerColors_[p].clear();
+            lastSinger_[p] = 0;
+        }
 }
 
 bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& ch, const std::string& anim) {
@@ -1055,7 +1105,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
     const bool newRow = ch.ghostRow != row;
     if (newRow) {
         const std::string firstAnim = singAnim(side, first, 0);
-        ch.sing(ch.hasAnim(firstAnim) ? firstAnim : anim);
+        ch.sing(ch.hasAnim(firstAnim) ? firstAnim : anim, ev.time);
     }
     if (side == 1 || newRow) {
         auto up = [](uint32_t c, int sh) { return std::min(255u, ((c >> sh) & 255u) + 50u) << sh; };
@@ -1126,7 +1176,7 @@ void PlayState::crossFadeHit(uint16_t noteType, uint8_t flags, bool opponent) {
 
 void PlayState::psychMiss(const GameEvent& ev, bool ghost) {
     scene::Scene& sc = *scene_;
-    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(1);
+    Character* ch = (ev.flags & kFlagGF) && sc.gf ? sc.gf.get() : charForSide(singerOf(ev.flags));
     if (ghost) {
         if (ch && ch->hasMiss) ch->playAnim(singAnim(1, ev.lane, 0) + "miss", true);
         if (app().settings.luaNoteCallbacks) scripts_->call("noteMissPress", {Value(double(ev.lane))});
@@ -1170,7 +1220,7 @@ void PlayState::psychBeat(int64_t b) {
         const std::string an = c->builtin ? c->lastAnim : c->curAnimName();
         if (((b % every) + every) % every == 0 && an.rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
-    if (b >= 0 && bopEvery_ > 0 && std::fmod(double(b), bopEvery_) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
+    if (b >= 0 && sc.camBopInterval > 0 && std::fmod(double(b), sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
         a.settings.camZoom) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
@@ -1474,7 +1524,7 @@ bool PlayState::handleSliceEvent(const psych::ChartEvent& e) {
     if (n == "Set Camera Bopping" || n == "SetCameraBop" || n == "__vslice_bop") {
         // Every value 1 beats (0: no bops), value 2 times as strong.
         const double every = numOr(e.v1, 4), mult = numOr(e.v2, 1);
-        bopEvery_ = std::isfinite(every) ? std::max(0.0, every) : 4.0;
+        sc.camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
         sc.camZoomingMult = std::isfinite(mult) ? mult : 1.0;
         return true;
     }
@@ -1615,6 +1665,26 @@ bool PlayState::handleDekEvent(const psych::ChartEvent& e) {
 
 // ------------------------------------------------------ JS Engine events --
 
+// JS Engine's Change Note Multiplier, from the event's own time on: a note
+// counts with the multiplier of its time, whichever frame plays it (issue #151).
+void PlayState::applyNoteMultiplier(const psych::ChartEvent& e) {
+    const std::string v1 = trim(e.v1), v2 = trim(e.v2);
+    const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
+    if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m, e.timeMs);
+    if (v2.empty() || v2 == "2") session_.setNoteMultiplier(playerLeft_ ? 0 : 1, m, e.timeMs);
+}
+
+// The chart's multipliers go to the session up front, each at its event's
+// time, so the notes a frame plays past one count as they should and every
+// play (a restart too) counts the same (issue #151). A mod's own script for
+// the event, WR mode and Note multipliers OFF leave them out, as the event.
+void PlayState::presetNoteMultipliers() {
+    static const std::string kName = "Change Note Multiplier";
+    if (noMultipliers() || std::find(scriptedEvents_.begin(), scriptedEvents_.end(), kName) != scriptedEvents_.end()) return;
+    for (const psych::ChartEvent& e : chart_.events)
+        if (e.name == kName) applyNoteMultiplier(e);
+}
+
 bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     App& a = app();
     const std::string& n = e.name;
@@ -1672,8 +1742,8 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         return true;
     }
     if (n == "Camera Bopping") {
-        bopEvery_ = std::max(1, int(numOr(v1, 4)));
-        if (sc) sc->camZoomingMult = numOr(v2, 1);
+        scene_->camBopInterval = std::max(1, int(numOr(v1, 4)));
+        scene_->camZoomingMult = numOr(v2, 1);
         return true;
     }
     if (n == "Camera Twist") {  // JS Engine: value 1 camTwistIntensity, value 2 camTwistIntensity2 (0 stops)
@@ -1696,9 +1766,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     }
     if (n == "Change Note Multiplier" && noMultipliers()) return true;  // WR mode / Note multipliers OFF: every hit counts its own notes
     if (n == "Change Note Multiplier") {
-        const long long m = std::max(1LL, std::llround(clampv(numOr(v1, 1), 1.0, 1e15)));
-        if (v2.empty() || v2 == "1") session_.setNoteMultiplier(playerLeft_ ? 1 : 0, m);
-        if (v2.empty() || v2 == "2") session_.setNoteMultiplier(playerLeft_ ? 0 : 1, m);
+        applyNoteMultiplier(e);
         return true;
     }
     if (n == "Fake Song Length") {
@@ -1782,7 +1850,7 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     if (n == "Change Zoom Interval") {
         // Denpa Engine: the camera bops every value 1 beats (0: never).
         const double every = numOr(v1, 4);
-        bopEvery_ = std::isfinite(every) ? std::max(0.0, every) : 4.0;
+        scene_->camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
         return true;
     }
     if (n == "Popup" || n == "Popup (No Pause)") {
@@ -1873,9 +1941,9 @@ void PlayState::updateJsEngine(double dt) {
 
 void PlayState::drawNotices() {
     const double now = app().now;
-    // Showcase AMZ is the notes alone (issue #85): no credits or toasts, only what waits for OK.
+    // Showcase AMZ and the Notes presets (issues #85 and #109): no credits or toasts, only what waits for OK.
     for (const Notice& n : notices_) {
-        if (showcase_ == kShowcaseAmz) break;
+        if (showcaseNotesAlone()) break;
         const double age = now - n.t0;
         if (n.kind == 0) {  // credits: slides in from the left, waits, slides back
             const float w = std::max(360.0f, gfx::measure(FontId::Title, n.title, 34).x + 60);
@@ -1917,7 +1985,7 @@ void PlayState::drawNotices() {
 }
 
 void PlayState::drawBotEnergy() {
-    if (energyAlpha_ <= 0.01f || showcase_ == kShowcaseAmz) return;  // Showcase AMZ: the notes alone (issue #85)
+    if (energyAlpha_ <= 0.01f || showcaseNotesAlone()) return;  // Showcase AMZ and the Notes presets (issues #85 and #109)
     const float al = energyAlpha_;
     const float x = gameW_ - 60, y0 = 160, h = 400;
     const float fill = float(clampv(botEnergy_ / 2.0, 0.0, 1.0));
@@ -1931,8 +1999,9 @@ void PlayState::drawBotEnergy() {
 
 // JS Engine's health drain (issues #59 and #65). Freeplay's Opponent Health
 // Drain: each note the opponent hits takes a note's health (0.023) times the
-// Health Drain Level, while the health is above 0.1 (in practice mode,
-// whatever it is). Without it, an opponent whose character has health_drain
+// Health Drain Level, down to an empty bar (issue #104: HP 0, without ending
+// the run; JS Engine stopped at 0.1) - past it with the opponent's Over
+// Health. Without it, an opponent whose character has health_drain
 // takes its drain_amount (times the level) while the health is above its
 // drain_floor - not in practice mode. Replays drain as they were played.
 void PlayState::updateDrain() {
@@ -1942,8 +2011,16 @@ void PlayState::updateDrain() {
     const double level = replaying_ ? playback_.drainLevel : freeplay ? a.mods.drainLevel : 1.0;
     const bool practice = replaying_ ? playback_.practice : cfg_.practice;
     double perHit = 0, floor = 0.1;
+    denpaDrain_ = 0;
     if (oppDrain) {
         perHit = 0.023 * level;
+        floor = 0;
+        // Denpa Engine's health bug (issue #104): the drain on the bar alone,
+        // which goes back to the health - none of it taken.
+        if (replaying_ ? playback_.denpaBug : freeplay && a.mods.denpaBug) {
+            denpaDrain_ = perHit;
+            perHit = 0;
+        }
     } else if (!practice && psych_ && scene_) {
         if (const Character* opp = charForSide(0); opp && opp->def.healthDrain) {
             perHit = opp->def.drainAmount * level;
@@ -1986,6 +2063,7 @@ void PlayState::changeCharacter(int who, const std::string& name) {
     renderer_.preload(sc);
     if (!customBarColors_ && who < 2) {
         barColor_[who == 1 ? 0 : 1] = next->barColor;
+        forgetSingers(who == 1 ? 0 : 1);
         leftColor_ = Color{(unsigned char)(barColor_[0] >> 16), (unsigned char)(barColor_[0] >> 8), (unsigned char)barColor_[0], 255};
         rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
     }
@@ -2095,16 +2173,41 @@ void PlayState::psychDraw() {
     auto marker = [&](const scene::Sprite& m) {
         if (hudPass && &m == sc.hudMarker.get()) drawHudLayer();
     };
-    // Sprites with several shaders (addSpriteShader) go through them first,
-    // outside the canvas.
-    if (std::any_of(sc.order.begin(), sc.order.end(), [](const scene::SpritePtr& p) { return !p->moreShaders.empty(); })) {
+    // The scripts' 3D views (issue #114) draw their pictures first, outside
+    // the canvas, for their sprites (and their shaders) to show.
+    if (views3d_ && views3d_->any()) {
+        gfx::endCanvas();
+        views3d_->render(sc, renderer_);
+        gfx::beginCanvas();
+    }
+    // Sprites with several shaders (addSpriteShader), and texts with any
+    // (issue #137), go through them first, outside the canvas.
+    if (std::any_of(sc.order.begin(), sc.order.end(), [](const scene::SpritePtr& p) {
+            return !p->moreShaders.empty() || (p->kind == scene::Kind::Text && p->shader && p->visible);
+        })) {
         gfx::endCanvas();
         renderer_.prepareShaderLayers(sc);
         gfx::beginCanvas();
     }
+    // Options > Shader resolution: Auto - the shaders' pixels follow how well
+    // the frames keep up (AutoShaderRes). The cameras with shaders on their
+    // sprites count, and are drawn through the texture too while lowered.
+    const bool autoRes = !rendering_ && a.settings.shaderRes == 3 && phase_ != Phase::Paused;
+    bool spriteShaded[256] = {};
+    bool shaderWork = false;
+    for (const scene::SpritePtr& p : sc.order)
+        if (p->shader && p->visible && p->alpha > 0.002f) {
+            spriteShaded[size_t(p->cam)] = true;
+            shaderWork = true;
+        }
+    for (const scene::Cam c : sc.camList)
+        if (!sc.cam(c).filters.empty() && sc.cam(c).visible) shaderWork = true;
+    if (autoRes) autoRes_.frame(a.dt, a.frameBudget(), shaderWork && a.settings.shaders);  // the game's frame time (raylib's is not kept)
+    const float dyn = autoRes ? autoRes_.scale() : 1.0f;
     // One camera; with shaders (ShaderFilter) it is drawn to a texture first.
     auto pass = [&](scene::Cam which, scene::Camera& cam, bool isHud) {
-        if (cam.filters.empty() || !cam.visible) {
+        const bool lowered = dyn < 0.999f && spriteShaded[size_t(which)];
+        if ((cam.filters.empty() && !lowered) || !cam.visible) {
             hudPass = isHud;
             renderer_.drawCamera(sc, which, marker, builtin);
             hudPass = false;
@@ -2114,10 +2217,21 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         const float s = gfx::canvasScale();
         const Vector2 origin = gfx::canvasOrigin();
-        const int rw = std::max(1, int(gfx::W * s)), rh = std::max(1, int(gfx::H * s));
+        const int fw = std::max(1, int(gfx::W * s)), fh = std::max(1, int(gfx::H * s));
+        // Options > Shader resolution (issue #149): the camera and its shaders
+        // at the game's 1280x720 at most (Half: 640x360), drawn back over the
+        // whole screen - a big phone screen's shaders cost a fraction. A video
+        // being recorded keeps every pixel.
+        float q = 1.0f;
+        if (!rendering_ && app().settings.shaderRes > 0) {
+            q = std::min(1.0f, 1.0f / std::max(1e-3f, s));
+            if (app().settings.shaderRes == 2) q *= 0.5f;
+            if (app().settings.shaderRes == 3) q *= dyn;  // Auto
+        }
+        const int rw = std::max(1, int(float(fw) * q)), rh = std::max(1, int(float(fh) * q));
         if (!camRt_.id || camRt_.texture.width != rw || camRt_.texture.height != rh) {
             if (camRt_.id) UnloadRenderTexture(camRt_);
-            camRt_ = LoadRenderTexture(rw, rh);
+            camRt_ = LoadRenderTexture(rw, rh);  // drawFiltered smooths it when drawn bigger
         }
         gfx::beginTexture(camRt_);
         ClearBackground(BLANK);
@@ -2132,7 +2246,7 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         gfx::setRenderTargetSize(0, 0);
         gfx::endTexture();
-        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(rw), float(rh)});
+        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(fw), float(fh)});
         gfx::beginCanvas();
     };
     // The cameras in FlxG.cameras' order, bottom first: Psych's three and
@@ -2148,6 +2262,7 @@ void PlayState::psychDraw() {
     for (const scene::Cam c : cams) {
         if (c != scene::Cam::Game) {
             pass(c, sc.cam(c), c == scene::Cam::Hud);
+            if (c == scene::Cam::Hud && dialogue_) dialogue_->draw(renderer_);  // Psych puts it on camHUD
             continue;
         }
         if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
@@ -2310,6 +2425,75 @@ bool PlayState::startVideo(const std::string& name, bool canSkip) {
     return true;
 }
 
+bool PlayState::startDialogue(const std::string& file, const std::string& music) {
+    if (!psych_ || req_.preview || !entry_) {  // no cutscenes in the editor's preview
+        startAndEnd();
+        return false;
+    }
+    if (dialogue_) return false;  // one at a time, as Psych
+    std::string name = file;
+    if (endsWithI(name, ".json")) name.resize(name.size() - 5);
+    const std::string dir = "data/" + entry_->songKey + "/";
+    // Psych 1.0 tries the language's own first (<file>_<lang>.json).
+    std::string path;
+    if (!app().settings.language.empty() && app().settings.language != "auto")
+        path = scene_->files.find(dir + name + "_" + app().settings.language + ".json");
+    if (path.empty()) path = scene_->files.find(dir + name + ".json");
+    if (path.empty()) {
+        debugNotice("startDialogue: Dialogue file not found", true, false);
+        startAndEnd();
+        return false;
+    }
+    std::string text;
+    dialogue::File d;
+    if (!scene::readFile(path, text) || !dialogue::parse(text, d) || d.lines.empty()) {
+        debugNotice("startDialogue: Your dialogue file is badly formatted!", true, false);
+        return false;
+    }
+    dialogue::Box::Hooks h;
+    h.sound = [this](const std::string& s, float v) { playSound(s, v, "", false); };
+    h.next = [this](int n) { if (scripts_) scripts_->call("onNextDialogue", {Value(double(n))}); };
+    h.skip = [this](int n) { if (scripts_) scripts_->call("onSkipDialogue", {Value(double(n))}); };
+    const bool withMusic = !music.empty();
+    h.fadeOutMusic = [this, withMusic] { if (withMusic) soundCommand("__music", "fadeOut", 1, 0, 0); };
+    if (withMusic) {
+        playSound(music, 0, "__music", true);
+        soundCommand("__music", "fadeIn", 2, 0, 1);
+    }
+    dialogue_ = std::make_unique<dialogue::Box>(scene_->files, std::move(d), std::move(h));
+    dialogueIdle_ = 0;
+    inCutscene_ = true;
+    return true;
+}
+
+void PlayState::updateDialogue(double dt) {
+    App& a = app();
+    // Nobody to press ENTER (a video being made, a run by itself): a line
+    // goes on 1.5 s after it is typed.
+    const bool alone = rendering_ || a.autoRun.enabled;
+    bool accept = !alone && a.input.accept(), back = !alone && a.input.back();
+    if (alone) {
+        dialogueIdle_ = dialogue_->lineTyped() ? dialogueIdle_ + dt : 0;
+        if (dialogueIdle_ > 1.5) {
+            accept = true;
+            dialogueIdle_ = 0;
+        }
+    }
+    dialogue_->update(dt, accept, back);
+    if (!dialogue_->finished()) return;
+    dialogue_.reset();
+    soundCommand("__music", "stop", 0, 0, 0);
+    inCutscene_ = false;
+    waitStart_ = a.now;
+    startAndEnd();
+}
+
+Script3D* PlayState::views3d() {
+    if (!psych_ || !scene_) return nullptr;
+    if (!views3d_) views3d_ = std::make_unique<Views3D>();
+    return views3d_.get();
+}
+
 bool PlayState::makeVideoSprite(const std::string& tag, const std::string& name, float x, float y, const std::string& cam,
                                 bool loop) {
     if (!psych_ || tag.empty()) return false;
@@ -2366,6 +2550,7 @@ bool PlayState::makeExtraCharacter(const std::string& tag, const std::string& na
     c->tag = tag;
     scene_->objects[tag] = c;
     renderer_.preload(*scene_);
+    extraChars_.push_back(c);  // its sing poses count it among the singers (issue #104)
     return true;
 }
 
@@ -2456,6 +2641,8 @@ void PlayState::drawCutscene() {
 
 // ------------------------------------------------------------- script API --
 
+double PlayState::gameClock() const { return app().scriptClock(); }
+
 bool PlayState::getGameProp(std::string_view path, Value& out) {
     App& a = app();
     const Settings& s = a.settings;
@@ -2500,10 +2687,11 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "notes.length") return num(noteCount("notes"));
     if (path == "unspawnNotes.length") return num(noteCount("unspawnNotes"));
     if (path == "eventNotes.length") return num(noteCount("eventNotes"));
-    if (path == "instakillOnMiss") return flag(false);
-    if (path == "healthGain" || path == "healthLoss") return num(1);
+    if (path == "instakillOnMiss") return flag(session_.instakill());
+    if (path == "healthGain") return num(session_.healthGain());
+    if (path == "healthLoss") return num(session_.healthLoss());
     if (path == "showRating" || path == "showCombo" || path == "showComboNum") return flag(true);
-    if (path == "skipCountdown") return flag(false);
+    if (path == "skipCountdown") return flag(skipCountdown_);
     if (path == "guitarHeroSustains") return flag(false);
     if (path == "spawnTime") return num(2000);
     if (path.rfind("class:", 0) != 0) return false;
@@ -2566,7 +2754,8 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.oldSusStyle" || c == "ClientPrefs.lessBotLag") return flag(false);
     // Showcase Mode (issue #69): JS Engine's flags for it, and its rendering mode.
     if (c == "ClientPrefs.showcaseMode") return flag(showcase_ != kShowcaseOff);
-    if (c == "ClientPrefs.showcaseST") { out = std::string(showcase_ == kShowcaseAmz ? "AMZ" : "JS"); return true; }
+    // JS Engine's two: AMZ for the presets of the notes alone (issue #109's too), JS for the others.
+    if (c == "ClientPrefs.showcaseST") { out = std::string(showcaseNotesAlone() ? "AMZ" : "JS"); return true; }
     if (c == "ClientPrefs.charsAndBG") return flag(!bgHidden_);
     if (c == "ClientPrefs.ffmpegMode") return flag(rendering_);
     if (c == "ClientPrefs.ezSpam") return flag(cfg_.ezSpam);
@@ -2599,7 +2788,28 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
         return true;
     }
     if (c == "ClientPrefs.downScroll") return flag(s.downscroll);
-    if (c == "ClientPrefs.middleScroll") return flag(s.middlescroll);
+    if (c == "ClientPrefs.middleScroll") return flag(middle());
+    // Psych's ClientPrefs.getGameplaySetting(name) / data.gameplaySettings:
+    // Freeplay's modifiers by their names (JS Engine's too).
+    if (c.rfind("ClientPrefs.gameplaySettings.", 0) == 0) {
+        const std::string_view g = c.substr(29);  // after "ClientPrefs.gameplaySettings."
+        const Modifiers& m = app().mods;
+        if (g == "scrollspeed") return num(m.scrollType == 0 ? 1.0 : m.scrollValue);
+        if (g == "scrolltype") { out = std::string(m.scrollType == 2 ? "constant" : "multiplicative"); return true; }
+        if (g == "songspeed") return num(rate_);
+        if (g == "healthgain") return num(session_.healthGain());
+        if (g == "healthloss") return num(session_.healthLoss());
+        if (g == "instakill") return flag(session_.instakill());
+        if (g == "practice") return flag(cfg_.practice);
+        if (g == "botplay") return flag(session_.botplay());
+        if (g == "opponentplay") return flag(playerLeft_);
+        if (g == "bothsides") return flag(bothSides_);
+        if (g == "jacks") return num(jacks_);
+        if (g == "opponentdrain") return flag(!req_.story && !req_.preview && m.opponentDrain);
+        if (g == "drainlevel") return num(!req_.story && !req_.preview ? m.drainLevel : 1.0);
+        if (g == "denpahealthbug") return flag(denpaDrain_ != 0);
+        return false;
+    }
     if (c == "ClientPrefs.ghostTapping") return flag(s.ghostTapping);
     if (c == "ClientPrefs.flashing") return flag(s.flashing);
     if (c == "ClientPrefs.camZooms") return flag(s.camZoom);
@@ -2611,8 +2821,7 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (c == "ClientPrefs.shaders") return flag(s.shaders);
     if (c == "ClientPrefs.healthBarAlpha") return num(s.healthBarAlpha);
     if (c == "ClientPrefs.timeBarType") {
-        static const char* types[4] = {"Time Left", "Time Elapsed", "Song Name", "Disabled"};
-        out = std::string(types[clampv(s.timeBar, 0, 3)]);
+        out = std::string(kTimeBarTypeNames[clampv(s.timeBar, 0, kTimeBarTypeCount - 1)]);  // JS Engine's names too (#104)
         return true;
     }
     if (c == "Conductor.songPosition") return num(songMs_);
@@ -2638,12 +2847,9 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
 bool PlayState::setGameProp(std::string_view path, const Value& v) {
     const double d = scene::toNum(v);
     if(pagedMode() && (path=="songScore"||path=="songMisses"||path=="combo"||path=="songSpeed"||path=="class:PlayState.SONG.speed"||path=="practiceMode"||path=="cpuControlled"||path=="botPlay"))return true;
-    if (path == "health") { session_.setHealth(clampv(d, 0.0, session_.maxHealth)); return true; }
+    if (path == "health") { session_.scriptHealth(d); return true; }  // 0 or less ends the run, as Psych's doDeathCheck
     if (path == "maxHealth") {  // JS Engine's changeMaxHealth: the bar's top, health kept under it
-        if (d > 0 && std::isfinite(d)) {
-            session_.maxHealth = d;
-            session_.setHealth(std::min(session_.health, d));
-        }
+        if (d > 0 && std::isfinite(d)) session_.setMaxHealth(d);
         return true;
     }
     // The score line shows what scripts set (it is drawn from these values).
@@ -2668,7 +2874,11 @@ bool PlayState::setGameProp(std::string_view path, const Value& v) {
     }
     if (path == "cpuControlled" || path == "botPlay") { session_.setBotplay(scene::toBool(v)); cfg_.botplay = scene::toBool(v); return true; }
     if (path == "practiceMode") { session_.setPractice(scene::toBool(v)); cfg_.practice = scene::toBool(v); return true; }
+    if (path == "healthGain") { session_.setHealthGain(d); return true; }
+    if (path == "healthLoss") { session_.setHealthLoss(d); return true; }
+    if (path == "instakillOnMiss") { session_.setInstakill(scene::toBool(v)); return true; }
     if (path == "inCutscene") { inCutscene_ = scene::toBool(v); return true; }
+    if (path == "skipCountdown") { skipCountdown_ = scene::toBool(v); return true; }
     if (path.rfind("class:", 0) != 0) return false;
     const std::string_view c = path.substr(6);
     if (c == "FlxG.sound.music.volume") { mixer().setTrackVolume(Mixer::kInst, float(d)); return true; }
@@ -2747,6 +2957,7 @@ void PlayState::endSong() {
 void PlayState::restartSong() {
     App& a = app();
     if (req_.preview) return;
+    req_.startOnMs = -1;  // from the start, whatever Skip Time chose (issue #104)
     if (psych_) {
         mixer().stop();
         a.change(makePlay(req_));  // fresh scene and scripts, like Psych's resetState

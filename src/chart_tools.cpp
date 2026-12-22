@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <map>
 #include <numeric>
+#include <string>
 #include <unordered_set>
 
 #include "chart.hpp"
@@ -362,6 +364,57 @@ size_t duplicate(Notes& notes, double a, double b, long long copies, double step
     }
     addSorted(notes, add);
     return add.size();
+}
+
+size_t duplicateSelected(Notes& notes, long long copies, double steps, const Grid& g, size_t maxAdd) {
+    size_t sel = 0;
+    for (const EdNote& n : notes) sel += n.sel ? 1 : 0;
+    if (copies < 1 || sel == 0) return 0;
+    copies = std::min<long long>(copies, (long long)(maxAdd / sel));
+    Notes add;
+    for (const EdNote& src : notes) {
+        if (!src.sel) continue;
+        const double gap = steps * g.stepMs(g.at(src.t));
+        for (long long c = 1; c <= copies; ++c) {
+            EdNote n = src;
+            n.t = std::max(0.0, src.t + gap * double(c));
+            n.sel = false;
+            add.push_back(n);
+        }
+    }
+    addSorted(notes, add);
+    return add.size();
+}
+
+double tuneHz(int semitone, int octave) {
+    const int midi = 12 * (octave + 1) + std::clamp(semitone, 0, 11);
+    return 440.0 * std::pow(2.0, (midi - 69) / 12.0);
+}
+
+std::string tuneName(int semitone, int octave) {
+    static const char* names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return std::string(names[std::clamp(semitone, 0, 11)]) + std::to_string(octave);
+}
+
+double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size_t maxAdd) {
+    if (!(hz > 0) || !(lenMs > 0) || col < 0) return 0;
+    const double gap = 1000.0 / hz;
+    const double total = std::floor(lenMs / gap - 1e-9) + 1;  // notes from t0 on, before t0 + lenMs
+    Notes add;
+    double made = 0;
+    for (double j = 0; j < total && add.size() < maxAdd;) {
+        // The note j and those after it within its millisecond: one stack.
+        const double inMs = std::min(total - j, std::floor((1.0 - 1e-9) / gap) + 1);
+        EdNote n;
+        n.t = t0 + gap * j;
+        n.col = uint16_t(col);
+        n.stack = uint32_t(inMs);
+        add.push_back(n);
+        made += inMs;
+        j += inMs;
+    }
+    addSorted(notes, add);
+    return made;
 }
 
 Unstacked removeStacked(Notes& notes, double a, double b, double ms) {
@@ -1295,6 +1348,71 @@ long noteAt(const Notes& notes, int col, double tm, double boxMs, bool cells, do
         }
     }
     return best;
+}
+
+// ------------------------------------------------ exact times (issue #114) --
+PreciseTime ExactTimes::sixDecimals(double ms) {
+    char b[400];
+    std::snprintf(b, sizeof b, "%.6f", ms);
+    PreciseTime p;
+    if (!PreciseTime::parse(b, p)) p = PreciseTime::fromDouble(ms);  // past 10^29 ms
+    return p;
+}
+PreciseTime ExactTimes::of(const EdNote& n) const {
+    const uint32_t f = n.fine();
+    if (f && f <= v_.size() && v_[f - 1].ms == n.t) return v_[f - 1].exact;
+    return PreciseTime::fromDouble(n.t);
+}
+bool ExactTimes::has(const EdNote& n) const {
+    const uint32_t f = n.fine();
+    return f && f <= v_.size() && v_[f - 1].ms == n.t;
+}
+bool ExactTimes::set(EdNote& n, const PreciseTime& p) {
+    n.t = p.toMs();
+    n.setFine(0);
+    if (sixDecimals(n.t) == p) return true;  // the chart holds it as it is
+    if (v_.size() >= kMax) return false;
+    v_.push_back({p, n.t});
+    n.setFine(uint32_t(v_.size()));
+    return true;
+}
+
+std::string exactTimesJson(const Notes& notes, const ExactTimes& ex) {
+    std::string o;
+    if (!ex.size()) return o;
+    for (const EdNote& n : notes)
+        if (ex.has(n)) o += std::string(o.empty() ? "[" : ", ") + "[" + std::to_string(n.col) + ", \"" + ex.of(n).str() + "\"]";
+    if (!o.empty()) o += "]";
+    return o;
+}
+
+size_t restoreExactTimes(std::string_view list, Notes& notes, ExactTimes& ex) {
+    json::Document d;
+    if (!d.parse(list)) return 0;
+    const json::Value& r = d.root();
+    if (r.type != json::Type::Array) return 0;
+    size_t got = 0;
+    bool moved = false;
+    for (size_t i = 0; i < d.size(r); ++i) {
+        const json::Value& e = d.at(r, i);
+        if (e.type != json::Type::Array || d.size(e) < 2) continue;
+        const json::Value& c = d.at(e, 0);
+        const json::Value& s = d.at(e, 1);
+        PreciseTime p;
+        if (c.type != json::Type::Number || s.type != json::Type::String || !PreciseTime::parse(d.str(s), p) || p.negative()) continue;
+        const double ms = p.toMs(), tol = 1e-6 + std::fabs(ms) * 1e-15;
+        auto it = std::lower_bound(notes.begin(), notes.end(), ms - tol, [](const EdNote& n, double t) { return n.t < t; });
+        EdNote* best = nullptr;
+        for (; it != notes.end() && it->t <= ms + tol; ++it)
+            if (double(it->col) == c.num && !ex.has(*it) && (!best || std::fabs(it->t - ms) < std::fabs(best->t - ms))) best = &*it;
+        if (!best) continue;
+        const double was = best->t;
+        if (!ex.set(*best, p)) break;
+        moved = moved || best->t != was;
+        ++got;
+    }
+    if (moved) sortNotes(notes);
+    return got;
 }
 
 }  // namespace edtools

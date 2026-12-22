@@ -33,7 +33,7 @@ bool Replay::save(const std::string& path) const {
     f << "song=" << songId << "\ndiff=" << diff << "\ntitle=" << title << "\ndate=" << date << "\n";
     f << "rate=" << rate << "\nmirror=" << mirror << "\nghost=" << ghostTapping << "\nkeys=" << keys << "\n";
     {
-        char w[160];
+        char w[512];
         std::snprintf(w, sizeof w, "windows=%.4f,%.4f,%.4f,%.4f\nratingOffset=%.4f\n", windows[0], windows[1], windows[2], windows[3],
                       ratingOffset);
         f << w;
@@ -41,6 +41,10 @@ bool Replay::save(const std::string& path) const {
                       practice ? 1 : 0);
         f << w;
         if (noMultipliers >= 0) f << "nomult=" << (noMultipliers ? 1 : 0) << "\n";
+        if (denpaBug) f << "denpa=1\n";
+        std::snprintf(w, sizeof w, "health=%.4f,%.4f\ninstakill=%d\nbothsides=%d\njacks=%d\nperhit=%d\noverhealth=%d\nholdonehit=%d\n",
+                      healthGain, healthLoss, instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit, overHealth, holdsOneHit ? 1 : 0);
+        f << w;
     }
     f << "score=" << score << "\nacc=" << acc << "\nmisses=" << misses << "\nevents=" << events.size() << "\n";
     char buf[64];
@@ -75,6 +79,17 @@ bool Replay::load(const std::string& path) {
         else if (k == "ezspam") ezSpam = v == "1";
         else if (k == "practice") practice = v == "1";
         else if (k == "nomult") noMultipliers = v == "1" ? 1 : 0;
+        else if (k == "health") {
+            if (std::sscanf(v.c_str(), "%lf,%lf", &healthGain, &healthLoss) != 2 || !(healthGain > 0) || !(healthLoss > 0))
+                healthGain = healthLoss = 1.0;
+        }
+        else if (k == "instakill") instakill = v == "1";
+        else if (k == "bothsides") bothSides = v == "1";
+        else if (k == "jacks") jacks = clampv(std::atoi(v.c_str()), 0, 100);
+        else if (k == "perhit") notesPerHit = clampv(std::atoi(v.c_str()), 1, 1000000000);
+        else if (k == "overhealth") overHealth = clampv(std::atoi(v.c_str()), 0, 3);
+        else if (k == "holdonehit") holdsOneHit = v == "1";
+        else if (k == "denpa") denpaBug = v == "1";
         else if (k == "drain") {
             int on = 0;
             if (std::sscanf(v.c_str(), "%d,%lf", &on, &drainLevel) >= 1) opponentDrain = on != 0;

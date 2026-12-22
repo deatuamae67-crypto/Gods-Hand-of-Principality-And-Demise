@@ -198,6 +198,7 @@ int main(){
             le(raw,i/250);le(raw,static_cast<uint32_t>(note.size()));raw+=note;
         }
         for(unsigned codec=0;codec<27;++codec){
+            if(!encodes_codec(codec)){std::cout<<"codec "<<codec<<": read, not written in this build\n";continue;}
             auto packed=encode_block_as(codec,raw);
             check(decode_block(codec,packed,raw.size())==raw,"forced codec exact roundtrip");
             bool rejected=false;
@@ -255,6 +256,13 @@ int main(){
         check(now.payload.size()<=old.payload.size(),"absolute regressed against codec 22 profile");
         check(decode_block(now.codec,now.payload,raw.size())==raw,"absolute roundtrip");
         std::cout<<"absolute codec "<<now.codec<<" bytes "<<now.payload.size()<<" vs previous "<<old.payload.size()<<"\n";
+        // GHX a027d54's automatic profile: exact on the same records.
+        for(const std::string* input:{&raw,&polynomial}){
+            auto automatic=encode_block(*input,CompressionProfile::automatic);
+            check(decode_block(automatic.codec,automatic.payload,input->size())==*input,"automatic roundtrip");
+            auto balanced=encode_block(*input,CompressionProfile::balanced);
+            std::cout<<"automatic codec "<<automatic.codec<<" bytes "<<automatic.payload.size()<<" vs balanced "<<balanced.payload.size()<<"\n";
+        }
 #endif
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

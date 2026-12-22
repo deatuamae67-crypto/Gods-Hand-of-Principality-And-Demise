@@ -8,6 +8,7 @@
 #include <map>
 #include <cmath>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "app.hpp"
@@ -18,11 +19,16 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "platform.hpp"
+#include "psych.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
 #include "raylib.h"
+#include "rlgl.h"
+#include "scene.hpp"
+#include "scene_draw.hpp"
 #include "song_icons.hpp"
 #include "video.hpp"
+#include "weeks.hpp"
 
 #include "display_version.hpp"
 
@@ -65,11 +71,11 @@ double lastBeatTime() {
 
 // Background jobs that must not block the UI (or the exit) while composing.
 std::atomic<int> g_jobs{0};
-struct PcmJob {
+template <class T> struct BgJob {
     struct Slot {
         std::mutex m;
         bool ready = false;
-        PcmPtr pcm;
+        T pcm;
     };
     std::shared_ptr<Slot> slot;
     template <class F> void start(F fn) {
@@ -77,7 +83,7 @@ struct PcmJob {
         auto s = slot;
         ++g_jobs;
         std::thread([s, fn] {
-            PcmPtr r = fn();
+            T r = fn();
             {
                 std::lock_guard<std::mutex> lk(s->m);
                 s->pcm = r;
@@ -92,8 +98,8 @@ struct PcmJob {
         std::lock_guard<std::mutex> lk(slot->m);
         return slot->ready;
     }
-    PcmPtr take() {
-        PcmPtr r;
+    T take() {
+        T r{};
         if (slot) {
             std::lock_guard<std::mutex> lk(slot->m);
             r = slot->pcm;
@@ -102,6 +108,7 @@ struct PcmJob {
         return r;
     }
 };
+using PcmJob = BgJob<PcmPtr>;
 
 }  // namespace
 
@@ -257,6 +264,7 @@ std::vector<MainEntry> mainItems() {
 
 class MainMenuState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     // Touchscreens: the arrows, OK and BACK, and EDITORS (issue #56): the
     // editors' menu, as 7 opens it on a keyboard (Psych's Master Editor Menu).
     TouchLayout touchLayout() const override {
@@ -436,38 +444,183 @@ private:
 
 // ------------------------------------------------------------------ Story --
 
+// A week of Story Mode (issue #104): the game's own, or a mod's
+// weeks/<file>.json (Psych's WeekData), with its pictures read when it is
+// first shown.
+struct StoryWeek {
+    bool builtin = false;
+    weeks::Week w;
+    std::vector<std::string> songIds;  // the library's ids of its songs found, in its order
+    std::vector<std::string> tracks;   // its songs' names, as it lists them
+    std::vector<std::string> diffs;
+    bool locked = false;
+    // Psych's look: storymenu/<file>, menubackgrounds/menu_<background>,
+    // images/menucharacters/<name>.json and menudifficulties/<difficulty>,
+    // the mod's own first.
+    scene::Files files;
+    scene::GraphicCache gfx{files};
+    bool loaded = false;
+    scene::Sprite item, bg;
+    std::array<scene::Sprite, 3> chars;
+    std::array<bool, 3> shown{}, confirm{};
+    std::map<std::string, scene::Sprite> diffPics;  // by lower-case name; no picture: no graphic
+    float itemH = 110, y = 0, targetY = 0;          // Psych's MenuItem
+    std::string scoreKey() const { return "week:" + (builtin ? std::string("ascension") : w.id()); }
+    std::string label() const {
+        if (builtin) return std::string(i18n::trText("WEEK 1"));
+        return pf::upper(w.storyName.empty() ? prettyName(w.file) : w.storyName);
+    }
+};
+
+// The weeks: the game's own first, then every enabled mod's in the songs'
+// order (Psych's mods/weeks/ last). Psych's rules: hideStoryMode leaves a
+// week out; a week is locked until the one its weekBefore names is done
+// (a score for any of its difficulties) unless startUnlocked - one the mod
+// does not have locks nothing here (Psych's base game weeks are not here) -
+// and hiddenUntilUnlocked hides it while locked.
+std::vector<std::unique_ptr<StoryWeek>> storyWeeks() {
+    App& a = app();
+    std::vector<std::unique_ptr<StoryWeek>> out;
+    {
+        auto own = std::make_unique<StoryWeek>();
+        own->builtin = true;
+        own->w.file = "ascension";
+        own->w.storyName = "THE BIG SHOW";
+        own->songIds = {"builtin:principality", "builtin:godshand", "builtin:demise"};
+        own->tracks = {"Principality", "Godshand", "Demise"};
+        own->diffs = {"Easy", "Normal", "Hard"};
+        out.push_back(std::move(own));
+    }
+    std::vector<weeks::Root> roots;
+    std::set<std::string> packs;
+    for (const SongEntry& e : a.library.songs())
+        if (!e.builtin && !e.pack.empty() && !e.modRoot.empty() && packs.insert(e.pack).second) roots.push_back({e.modRoot, e.pack});
+    roots.push_back({a.base + "mods/", ""});
+    const std::vector<weeks::Week> found = weeks::scan(roots);
+    auto done = [&](const weeks::Week& w) {
+        for (const std::string& d : weeks::difficultiesOf(w))
+            if (a.scores.get(Scores::key("week:" + w.id(), d))) return true;
+        return false;
+    };
+    for (const weeks::Week& w : found) {
+        if (w.hideStoryMode) continue;
+        bool locked = false;
+        if (!w.startUnlocked && !w.before.empty())
+            for (const weeks::Week& b : found)
+                if ((b.pack == w.pack || b.pack.empty()) && equalsI(b.file, w.before)) {
+                    locked = !done(b);
+                    break;
+                }
+        if (locked && w.hiddenUntilUnlocked) continue;
+        auto sw = std::make_unique<StoryWeek>();
+        sw->w = w;
+        sw->locked = locked;
+        sw->diffs = weeks::difficultiesOf(w);
+        for (const weeks::Song& song : w.songs) {
+            sw->tracks.push_back(song.name);
+            const std::string key = weeks::songKey(song.name);
+            const SongEntry* hit = nullptr;
+            for (const SongEntry& e : a.library.songs()) {
+                if (e.builtin || key.empty() || weeks::songKey(e.songKey) != key) continue;
+                if (e.pack == w.pack) {
+                    hit = &e;
+                    break;
+                }
+                if (!hit) hit = &e;
+            }
+            if (hit) sw->songIds.push_back(hit->id);
+        }
+        out.push_back(std::move(sw));
+    }
+    return out;
+}
+
 class StoryState : public State {
 public:
-    void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
-    void update(double) override {
+    StoryState() {
         App& a = app();
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        int& d = a.storyDiff;
-        d = clampv(d, 0, 2);
+        weeks_ = storyWeeks();
+        for (size_t i = 0; i < weeks_.size(); ++i)
+            if (weeks_[i]->scoreKey() == "week:" + a.storyWeekId) sel_ = int(i);
+        float targetY = 0;
+        for (auto& p : weeks_) {
+            setRoots(*p);
+            if (!p->builtin)
+                if (auto g = p->gfx.image("storymenu/" + p->w.file)) p->item.setGraphic(g);
+            p->itemH = p->item.graphic ? p->item.height : 64;
+            p->targetY = targetY;  // Psych: each under the last, at least 110 apart, and 10 more
+            targetY += std::max(p->itemH, 110.0f) + 10;
+        }
+        for (auto& p : weeks_) p->y = p->targetY - weeks_[size_t(sel_)]->targetY + 480;
+        pickDiff();
+        lerpScore_ = intended();
+    }
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
+    void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
+    void update(double dt) override {
+        App& a = app();
+        StoryWeek& w = cur();
+        loadPictures(w);
+        for (int i = 0; i < 3; ++i)
+            if (w.shown[size_t(i)]) w.chars[size_t(i)].updateAnim(dt);
+        // Psych's MenuItem: the chosen week slides to 480.
+        const float offY = w.targetY, k = float(std::exp(-dt * 10.2));
+        for (auto& p : weeks_) {
+            const float to = p->targetY - offY + 480;
+            p->y = to + (p->y - to) * k;
+        }
+        // The score counts up to the week's (Psych's lerpScore).
+        const long long want = intended();
+        lerpScore_ = (long long)std::floor(double(lerpScore_) + (double(want) - double(lerpScore_)) * std::clamp(dt * 30.0, 0.0, 1.0));
+        if (std::llabs(want - lerpScore_) < 10) lerpScore_ = want;
         if (go_) {  // Psych: the week flashes for a second, then the first song
-            if (a.now - goAt_ > 1.0) startWeek(diffs[d]);
+            if (a.now - goAt_ > 1.0) startWeek();
             return;
         }
-        if (a.input.left()) { d = (d + 2) % 3; sfxPlay(Sfx::Scroll); }
-        if (a.input.right()) { d = (d + 1) % 3; sfxPlay(Sfx::Scroll); }
-        if (a.input.back()) { sfxPlay(Sfx::Cancel); a.change(makeMainMenu()); }
+        const int n = int(weeks_.size());
+        if (a.input.up() || a.input.down()) {
+            sel_ = (sel_ + (a.input.up() ? n - 1 : 1)) % n;
+            a.storyWeekId = cur().scoreKey().substr(5);
+            sfxPlay(Sfx::Scroll);
+            pickDiff();
+        }
+        const int nd = int(cur().diffs.size());
+        if (nd > 0 && (a.input.left() || a.input.right())) {
+            diff_ = (diff_ + (a.input.left() ? nd - 1 : 1)) % nd;
+            a.storyDiffName = cur().diffs[size_t(diff_)];
+            diffAt_ = a.now;
+            sfxPlay(Sfx::Scroll);
+        }
+        if (a.input.back()) {
+            sfxPlay(Sfx::Cancel);
+            a.change(makeMainMenu());
+            return;
+        }
         if (a.input.accept()) {
+            StoryWeek& c = cur();
+            if (c.locked || c.songIds.empty()) {  // Psych: a locked week only says no
+                sfxPlay(Sfx::Cancel);
+                if (!c.locked) a.notify(std::string(i18n::tr("None of this week's songs is installed.")));
+                return;
+            }
             go_ = true;
             goAt_ = a.now;
             sfxPlay(Sfx::Confirm);
-            if (!pm::on()) startWeek(diffs[d]);
+            for (size_t i = 0; i < 3; ++i)
+                if (c.confirm[i]) c.chars[i].play("confirm", true);
+            if (!pm::on()) startWeek();
         }
     }
-    void startWeek(const char* diff) {
+    void startWeek() {
         App& a = app();
-        {
-            PlayRequest r;
-            r.songId = "builtin:principality";
-            r.diff = diff;
-            r.story = true;
-            r.storyQueue = {"builtin:godshand", "builtin:demise"};
-            a.change(makePlay(r));
-        }
+        const StoryWeek& w = cur();
+        PlayRequest r;
+        r.songId = w.songIds.front();
+        r.diff = diffName();
+        r.story = true;
+        r.storyQueue.assign(w.songIds.begin() + 1, w.songIds.end());
+        r.storyWeek = w.scoreKey().substr(5);
+        a.change(makePlay(r));
     }
     void draw() override {
         if (pm::on()) drawPsych();
@@ -475,91 +628,293 @@ public:
     }
 
 private:
-    // PulseForge's story mode: the week as a row of its campaign grid, its
-    // tracks, the difficulty between arrows and the week's score.
+    StoryWeek& cur() { return *weeks_[size_t(clampv(sel_, 0, int(weeks_.size()) - 1))]; }
+    const StoryWeek& cur() const { return *weeks_[size_t(clampv(sel_, 0, int(weeks_.size()) - 1))]; }
+    std::string diffName() const {
+        const StoryWeek& w = cur();
+        return w.diffs.empty() ? std::string("Normal") : w.diffs[size_t(clampv(diff_, 0, int(w.diffs.size()) - 1))];
+    }
+    long long intended() const {
+        const ScoreEntry* best = app().scores.get(Scores::key(cur().scoreKey(), diffName()));
+        return best ? best->score : 0;
+    }
+    // Psych: the last difficulty's name when the week has it, else Normal,
+    // else its first.
+    void pickDiff() {
+        App& a = app();
+        const StoryWeek& w = cur();
+        diff_ = 0;
+        bool found = false;
+        for (size_t i = 0; i < w.diffs.size() && !found; ++i)
+            if (equalsI(w.diffs[i], a.storyDiffName)) { diff_ = int(i); found = true; }
+        for (size_t i = 0; i < w.diffs.size() && !found; ++i)
+            if (equalsI(w.diffs[i], "Normal")) { diff_ = int(i); found = true; }
+        diffAt_ = a.now;
+    }
+    void setRoots(StoryWeek& w) {
+        if (w.builtin) return;
+        App& a = app();
+        std::vector<std::string> own;
+        if (auto it = a.library.packRoots().find(w.w.pack); it != a.library.packRoots().end()) own = it->second;
+        if (own.empty() && !w.w.root.empty()) own.push_back(w.w.root);
+        w.files.setRoots(own);
+        std::vector<std::string> shared = a.library.allAssetRoots();
+        if (!a.psychFolderInUse.empty()) {  // Psych's own menu characters (bf, gf, dad...)
+            std::string base = a.psychFolderInUse;
+            if (base.back() != '/' && base.back() != '\\') base += '/';
+            for (const char* sub : {"assets/shared/", "assets/", ""})
+                if (DirectoryExists((base + sub).c_str())) shared.push_back(base + sub);
+        }
+        w.files.setSharedRoots(shared);
+    }
+    // Psych's MenuCharacter: images/menucharacters/<name>.json, its atlas
+    // menucharacters/<image>, idle looping at 24 fps and the confirm once,
+    // scaled, flipped and offset by its position; a name with no file shows
+    // bf's in black at 0.6, and "" none.
+    void loadPictures(StoryWeek& w) {
+        if (w.loaded) return;
+        w.loaded = true;
+        if (w.builtin) return;
+        App& a = app();
+        if (!w.w.background.empty())
+            if (auto g = w.gfx.image("menubackgrounds/menu_" + w.w.background)) {
+                w.bg.setGraphic(g);
+                w.bg.x = 0;
+                w.bg.y = 56;
+            }
+        for (size_t i = 0; i < 3; ++i) {
+            const std::string& name = w.w.chars[i];
+            if (name.empty()) continue;
+            std::string path = w.files.find("images/menucharacters/" + name + ".json");
+            const bool stand = path.empty();
+            if (stand) path = w.files.find("images/menucharacters/bf.json");
+            std::string text;
+            weeks::MenuCharacter mc;
+            if (path.empty() || !scene::readFile(path, text) || !weeks::parseMenuCharacter(text, mc)) continue;
+            scene::GraphicPtr g = w.gfx.atlas("menucharacters/" + mc.image);
+            if (!g) continue;
+            scene::Sprite& s = w.chars[i];
+            s.setGraphic(g);
+            s.addAnim(scene::Anim{"idle", psych::framesByPrefix(g->frames, mc.idleAnim), 24, true});
+            if (!mc.confirmAnim.empty() && mc.confirmAnim != mc.idleAnim) {
+                std::vector<int> f = psych::framesByPrefix(g->frames, mc.confirmAnim);
+                if (!f.empty()) {
+                    s.addAnim(scene::Anim{"confirm", std::move(f), 24, false});
+                    w.confirm[i] = true;
+                }
+            }
+            s.flipX = mc.flipX;
+            if (mc.scale != 1) {
+                s.scaleX = s.scaleY = mc.scale;
+                s.updateHitbox();
+            }
+            s.offsetX = mc.x;
+            s.offsetY = mc.y;
+            s.x = 320.0f * float(i + 1) - 150;
+            s.y = 70;
+            s.antialiasing = a.settings.antialiasing && mc.antialiasing;
+            if (stand) {
+                s.color = 0x000000;
+                s.alpha = 0.6f;
+            }
+            s.play("idle", true);
+            w.shown[i] = true;
+        }
+    }
+    const scene::Sprite* diffPicture(StoryWeek& w, const std::string& name) {
+        const std::string key = toLower(name);
+        auto it = w.diffPics.find(key);
+        if (it == w.diffPics.end()) {
+            scene::Sprite s;
+            if (!w.builtin)
+                if (auto g = w.gfx.image("menudifficulties/" + weeks::songPath(name))) s.setGraphic(g);
+            it = w.diffPics.emplace(key, std::move(s)).first;
+        }
+        return it->second.graphic ? &it->second : nullptr;
+    }
+    // A week's three menu characters in the 1280x720 frame, moved and scaled.
+    void drawMenuChars(StoryWeek& w, Vector2 at, float k) {
+        rlDrawRenderBatchActive();
+        rlPushMatrix();
+        rlTranslatef(at.x, at.y, 0);
+        rlScalef(k, k, 1);
+        SceneRenderer::smoothScaling = app().settings.antialiasing;
+        for (size_t i = 0; i < 3; ++i)
+            if (w.shown[i]) renderer_.drawLoose(w.chars[i]);
+        rlDrawRenderBatchActive();
+        rlPopMatrix();
+    }
+
+    // PulseForge's story mode: the weeks as rows of its campaign grid, the
+    // chosen one's tracks, the difficulty between arrows and the week's score.
     void drawPulseForge() {
         App& a = app();
         const double now = a.now;
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
+        StoryWeek& w = cur();
+        const std::string d = diffName();
         const pf::Palette p = pf::palette();
         gfx::beginCanvas();
         pf::background(now);
         pf::surface(pf::Surface::Story, now);
         pf::title("STORY MODE");
-        pf::hint("LEFT/RIGHT difficulty   ENTER start the week   ESC back");
+        pf::hint("UP/DOWN week   LEFT/RIGHT difficulty   ENTER start the week   ESC back");
         pf::volume();
         pf::panel({150, 118, 980, 540});
-        pf::list({std::string(i18n::trText("WEEK 1")) + "  //  " + std::string(i18n::trText("THE BIG SHOW"))}, 0, {150, 118, 980, 60}, 40,
-                 1.45f, now, pf::kAccent, 1.0f, go_);
-        pf::text("TRACKS", 210, 200, 1.15f, p.muted);
-        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
-        for (int i = 0; i < 3; ++i) pf::text(tracks[i], 230, 232.0f + float(i) * 34, 1.45f, p.text);
-        pf::text("DIFFICULTY", 210, 370, 1.15f, p.muted);
-        const float bob = std::sin(float(now) * 4.0f) * 3.0f;
-        const std::string dn = pf::upper(i18n::trText(d));
+        pf::list(int(weeks_.size()), [&](int i) {
+            const StoryWeek& r = *weeks_[size_t(i)];
+            std::string row = r.label();
+            if (r.builtin) row += "  //  " + std::string(i18n::trText("THE BIG SHOW"));
+            else if (!r.w.pack.empty()) row += "  //  " + r.w.pack;
+            if (r.locked) row += "  (" + std::string(i18n::trText("LOCKED")) + ")";
+            return row;
+        }, sel_, {150, 118, 450, 540}, 40, 1.2f, now, pf::kAccent, 0.75f, go_);
+        const float x0 = 640;
+        pf::text("TRACKS", x0, 140, 1.15f, p.muted);
+        const size_t shownTracks = std::min<size_t>(w.tracks.size(), 6);
+        for (size_t i = 0; i < shownTracks; ++i) {
+            i18n::Untranslated already;
+            pf::text(w.tracks[i], x0 + 20, 172.0f + float(i) * 34, 1.45f, p.text);
+        }
+        if (w.tracks.size() > shownTracks) {
+            i18n::Untranslated already;
+            pf::text("+" + std::to_string(w.tracks.size() - shownTracks), x0 + 20, 172.0f + float(shownTracks) * 34, 1.3f, p.muted);
+        }
+        pf::text("DIFFICULTY", x0, 400, 1.15f, p.muted);
+        if (w.locked) {
+            pf::text("LOCKED", x0 + 20, 432, 2.0f, pf::kBad);
+        } else {
+            const float bob = std::sin(float(now) * 4.0f) * 3.0f;
+            const std::string dn = pf::upper(i18n::trText(d));
+            i18n::Untranslated already;
+            pf::text("<  " + dn + "  >", x0 + 20 + bob, 432, 2.0f, diffColor(d));
+        }
+        const ScoreEntry* best = a.scores.get(Scores::key(w.scoreKey(), d));
         {
             i18n::Untranslated already;
-            pf::text("<  " + dn + "  >", 230 + bob, 402, 2.0f, diffColor(d));
+            pf::text(std::string(i18n::trText("WEEK SCORE:")) + " " + (best ? fmtScore(best->score) : std::string("-")), x0, 490, 1.45f, p.accent);
         }
-        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        pf::text(best ? ("WEEK SCORE: " + fmtScore(best->score)) : std::string("WEEK SCORE: -"), 210, 470, 1.45f, p.accent);
-        // The week's three, small, at the right of the panel.
-        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-        const double bt = lastBeatTime();
-        for (int i = 0; i < 3; ++i) {
-            CharacterState c;
-            c.id = ids[i];
-            c.beatAt = bt;
-            drawCharacter(c, {720.0f + float(i) * 140.0f, 560}, 0.34f, now, false);
+        // The week's three, small, at the bottom right of the panel.
+        if (w.builtin) {
+            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
+            const double bt = lastBeatTime();
+            for (int i = 0; i < 3; ++i) {
+                CharacterState c;
+                c.id = ids[i];
+                c.beatAt = bt;
+                drawCharacter(c, {700.0f + float(i) * 140.0f, 645}, 0.3f, now, false);
+            }
+        } else {
+            drawMenuChars(w, {x0 - 20, 520}, 0.38f);
         }
-        pf::statusBar(std::string("Week 1  //  ") + std::string(i18n::trText(d)) + "  //  3 tracks", pf::kGood);
+        {
+            i18n::Untranslated already;
+            const std::string tracksN = std::to_string(w.tracks.size()) + " " + std::string(i18n::trText(w.tracks.size() == 1 ? "track" : "tracks"));
+            pf::statusBar(w.label() + "  //  " + std::string(i18n::trText(d)) + "  //  " + tracksN, w.locked ? pf::kBad : pf::kGood);
+        }
         gfx::endCanvas();
     }
 
-    // Psych's StoryMenuState: a black bar with the week's score and title,
-    // the yellow band (0xF9CF51) with the week's characters, the week under
-    // it, the difficulty between its arrows on the right, and the tracks in
-    // pink under Menu_Tracks.
+    // Psych's StoryMenuState: the weeks' pictures sliding under the yellow
+    // band (0xF9CF51) with the chosen week's characters and background, the
+    // black bar with the week's score and name over them, the difficulty
+    // between its arrows on the right, and the tracks in pink under
+    // Menu_Tracks.
     void drawPsych() {
         App& a = app();
         const double now = a.now;
-        static const char* diffs[3] = {"Easy", "Normal", "Hard"};
-        const std::string d = diffs[clampv(a.storyDiff, 0, 2)];
+        StoryWeek& w = cur();
+        const std::string d = diffName();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
         gfx::beginCanvas();
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, BLACK);
-        const ScoreEntry* best = a.scores.get(Scores::key("week:ascension", d));
-        pm::vcr("WEEK SCORE: " + std::to_string(best ? best->score : 0), 10, 10, 32, WHITE, -1, 0);
-        pm::vcr("THE BIG SHOW", gfx::W - 10, 10, 32, fade(WHITE, 0.7f), 1, 0);
-        DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
-        const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-        const double bt = lastBeatTime();
-        for (int i = 0; i < 3; ++i) {  // Psych: at a quarter of the width apart
-            CharacterState c;
-            c.id = ids[i];
-            c.beatAt = bt;
-            drawCharacter(c, {gfx::W * 0.25f * float(i + 1), 420}, i == 2 ? 0.56f : 0.6f, now, false);
+        // The weeks (storymenu/<file>.png; lettered without one), the chosen
+        // one at full alpha unless locked, flashing when picked.
+        pm::Sheet& ui = pm::assets().arrows;
+        const std::vector<int> lockAnim = ui.ok() ? ui.anim("lock") : std::vector<int>{};
+        for (size_t i = 0; i < weeks_.size(); ++i) {
+            StoryWeek& r = *weeks_[i];
+            if (r.y > gfx::H || r.y + r.itemH < 56) continue;
+            const float alpha = (int(i) == sel_ && !r.locked) ? 1.0f : 0.6f;
+            const bool flash = go_ && int(i) == sel_ && std::fmod((now - goAt_) * 10.0, 2.0) < 1.0;
+            float right = 0;
+            if (r.item.graphic) {
+                r.item.x = (gfx::W - r.item.width) * 0.5f;
+                r.item.y = r.y;
+                r.item.alpha = alpha;
+                r.item.color = flash ? 0x33FFFF : 0xFFFFFF;
+                renderer_.drawLoose(r.item);
+                right = r.item.x + r.item.width;
+            } else {
+                const std::string label = r.label();
+                const float ww = pm::boldWidth(label, 64);
+                pm::bold(label, (gfx::W - ww) * 0.5f, r.y, 64, alpha * (flash ? 0.35f : 1.0f));
+                right = (gfx::W + ww) * 0.5f;
+            }
+            if (r.locked) {
+                if (!lockAnim.empty()) {
+                    const Vector2 ls = ui.size(lockAnim[0]);
+                    ui.draw(lockAnim[0], {right + 10, r.y + r.itemH * 0.5f - ls.y * 0.5f}, 1.0f, WHITE);
+                } else {
+                    i18n::Untranslated already;
+                    pm::vcr("LOCKED", right + 10, r.y + r.itemH * 0.5f - 16, 32, WHITE, -1, 1.25f);
+                }
+            }
         }
-        // The week (storymenu/<week>.png in Psych; lettered here, it has no picture).
-        const float ww = pm::boldWidth("WEEK 1", 64);  // chosen: it flashes, as Psych's
-        pm::bold("WEEK 1", (gfx::W - ww) * 0.5f, 466, 64, go_ && std::fmod((now - goAt_) * 10.0, 2.0) < 1.0 ? 0.35f : 1.0f);
-        // Difficulty: < picture >
-        const Vector2 as = pm::storyArrowSize();
-        const float lx = 850, ly = 476;
-        pm::storyArrow(true, a.input.isDown(KEY_LEFT), {lx, ly});
-        pm::storyArrow(false, a.input.isDown(KEY_RIGHT), {lx + 376, ly});
-        pm::difficulty(d, {lx + as.x + (376 - as.x) * 0.5f, ly + as.y * 0.5f}, 1.0f, diffColor(d));
+        DrawRectangleRec({0, 0, gfx::W, 56}, BLACK);
+        // Difficulty: < picture >, hidden while the week is locked.
+        if (!w.locked) {
+            const Vector2 as = pm::storyArrowSize();
+            const float lx = 850, ly = 462;
+            pm::storyArrow(true, a.input.isDown(KEY_LEFT), {lx, ly});
+            pm::storyArrow(false, a.input.isDown(KEY_RIGHT), {lx + 376, ly});
+            // Psych: it drops 30 pixels into place and fades in, in 0.07 s.
+            const float t = float(std::clamp((a.now - diffAt_) / 0.07, 0.0, 1.0));
+            if (const scene::Sprite* pic = diffPicture(w, d)) {
+                scene::Sprite s = *pic;
+                s.x = lx + 60 + (308 - s.width) / 3;
+                s.y = ly - s.height + 50 + 30 * t;
+                s.alpha = t;
+                renderer_.drawLoose(s);
+            } else {
+                pm::difficulty(d, {lx + as.x + (376 - as.x) * 0.5f, ly + as.y * 0.5f}, t, diffColor(d));
+            }
+        }
+        DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
+        if (w.bg.graphic) renderer_.drawLoose(w.bg);
+        if (w.builtin) {
+            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
+            const double bt = lastBeatTime();
+            for (int i = 0; i < 3; ++i) {  // Psych: at a quarter of the width apart
+                CharacterState c;
+                c.id = ids[i];
+                c.beatAt = bt;
+                drawCharacter(c, {gfx::W * 0.25f * float(i + 1), 420}, i == 2 ? 0.56f : 0.6f, now, false);
+            }
+        } else {
+            for (size_t i = 0; i < 3; ++i)
+                if (w.shown[i]) renderer_.drawLoose(w.chars[i]);
+        }
         // Tracks
-        const Assets& pa = pm::assets();
-        if (pa.tracks.id) DrawTexture(pa.tracks, int(gfx::W * 0.07f + 100), 56 + 425, WHITE);
-        else pm::vcr("TRACKS", gfx::W * 0.07f + 200, 56 + 430, 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
-        const char* tracks[3] = {"Principality", "Godshand", "Demise"};
-        for (int i = 0; i < 3; ++i)
-            pm::vcr(tracks[i], gfx::W * 0.5f - gfx::W * 0.35f, 56 + 485 + 32.0f * float(i), 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+        const pm::Assets& pa = pm::assets();
+        if (pa.tracks.id) DrawTexture(pa.tracks, int(gfx::W * 0.07f + 100 - pa.tracks.width * 0.5f), 56 + 425, WHITE);
+        else pm::vcr("TRACKS", gfx::W * 0.07f + 100, 56 + 430, 32, Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+        {
+            i18n::Untranslated already;
+            for (size_t i = 0; i < w.tracks.size() && i < 8; ++i)
+                pm::vcr(pf::upper(w.tracks[i]), gfx::W * 0.5f - gfx::W * 0.35f, 56 + 485 + 32.0f * float(i), 32,
+                        Color{0xE5, 0x57, 0x77, 255}, 0, 0);
+            pm::vcr(std::string(i18n::trText("WEEK SCORE:")) + std::to_string(lerpScore_), 10, 10, 32, WHITE, -1, 0);
+            const std::string title = w.builtin ? std::string(i18n::trText("THE BIG SHOW")) : pf::upper(w.w.storyName);
+            pm::vcr(title, gfx::W - 10, 10, 32, fade(WHITE, 0.7f), 1, 0);
+        }
         gfx::endCanvas();
     }
-    using Assets = pm::Assets;
 
+    std::vector<std::unique_ptr<StoryWeek>> weeks_;
+    SceneRenderer renderer_;
+    int sel_ = 0, diff_ = 0;
+    double diffAt_ = 0;
+    long long lerpScore_ = 0;
     bool go_ = false;
     double goAt_ = 0;
 };
@@ -568,6 +923,7 @@ private:
 
 class FreeplayState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void presence(discord::Activity& a) const override { a.details = "Choosing a song (Freeplay)"; }
     void enter() override {
         rebuild();
@@ -578,12 +934,16 @@ public:
     bool wantsMenuMusic() const override { return !previewPlaying_; }
     TouchLayout touchLayout() const override {
         TouchLayout t;
-        if (!modsOpen_) t.keys = {{"SEARCH", KEY_F}, {"MODIFIERS", KEY_TAB}, {"MOD PACKS", KEY_M}, {"CHART EDITOR", KEY_SEVEN}, {"RESCAN", KEY_R}};
-        if (!modsOpen_ && platform::kMobile) t.keys.insert(t.keys.begin() + 3, {"IMPORT ZIP", KEY_I});
+        if (listening_) {  // the listening's own (issue #104)
+            t.keys = {{app().mixer.paused() ? "RESUME" : "PAUSE", KEY_SPACE}, {"RESET", KEY_R}, {"STOP", KEY_ESCAPE}};
+            return t;
+        }
+        if (!modsOpen_) t.keys = {{"LISTEN", KEY_SPACE}, {"SEARCH", KEY_F}, {"MODIFIERS", KEY_TAB}, {"MOD PACKS", KEY_M}, {"CHART EDITOR", KEY_SEVEN}, {"RESCAN", KEY_R}};
+        if (!modsOpen_ && platform::kMobile) t.keys.insert(t.keys.begin() + 4, {"IMPORT ZIP", KEY_I});
         return t;
     }
     // While typing a search, the volume keys and the other letters type.
-    bool keyReserved(int) const override { return typing_; }
+    bool keyReserved(int) const override { return typing_ || modTyping_; }
 
     void update(double dt) override {
         App& a = app();
@@ -603,7 +963,11 @@ public:
             if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
                 askingText_ = false;
                 platform::resetText();
-                if (st == platform::TextAsk::Done) setQuery(text);
+                if (st == platform::TextAsk::Done) {
+                    if (askingMod_ >= 0) typedMod(askingMod_, text);
+                    else setQuery(text);
+                }
+                askingMod_ = -1;
             }
             return;
         }
@@ -625,6 +989,7 @@ public:
             if (q != query_) setQuery(q);
             return;
         }
+        if (listening_ && updateListen(dt)) return;
         if (!modsOpen_ && (in.pressed(KEY_F) || in.pressed(KEY_SLASH))) {
             sfxPlay(Sfx::Scroll);
             if (platform::kMobile && platform::askText("Search songs", query_)) askingText_ = true;
@@ -637,43 +1002,12 @@ public:
             return;
         }
         if (modsOpen_) {
-            Modifiers& m = a.mods;
-            if (in.up()) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }
-            if (in.down()) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
-            const int dir = in.left() ? -1 : (in.right() ? 1 : 0);
-            if (dir || in.accept()) {
-                sfxPlay(Sfx::Scroll);
-                if (modSel_ == 0) m.rate = clampv(std::round((m.rate + 0.05 * (dir ? dir : 1)) * 20.0) / 20.0, 0.5, 2.0);
-                if (modSel_ == 1) m.botplay = !m.botplay;
-                if (modSel_ == 2) m.practice = !m.practice;
-                if (modSel_ == 3) m.mirror = !m.mirror;
-                if (modSel_ == 4) {
-                    m.scrollType = (m.scrollType + (dir ? dir : 1) + 3) % 3;
-                    m.scrollValue = m.scrollType == 2 ? 2.5 : 1.0;
-                }
-                if (modSel_ == 5 && m.scrollType != 0) {
-                    const double step = m.scrollType == 1 ? 0.05 : 0.1;
-                    m.scrollValue = std::round((m.scrollValue + step * (dir ? dir : 1)) / step) * step;
-                    m.scrollValue = m.scrollType == 1 ? clampv(m.scrollValue, 0.25, 5.0) : clampv(m.scrollValue, 0.5, 10.0);
-                }
-                if (modSel_ == 6) m.noMultipliers = !m.noMultipliers;
-                if (modSel_ == 7) m.opponentDrain = !m.opponentDrain;  // JS Engine's Opponent Health Drain (issue #65)
-                if (modSel_ == 8)  // its Health Drain Level: -1 to 10, a tenth at a time
-                    m.drainLevel = clampv(std::round((m.drainLevel + 0.1 * (dir ? dir : 1)) * 10.0) / 10.0, -1.0, 10.0);
-                // Kept for the next time the game starts, like the options.
-                Settings& s = a.settings;
-                s.modRate = float(m.rate);
-                s.modBotplay = m.botplay;
-                s.modPractice = m.practice;
-                s.modMirror = m.mirror;
-                s.modNoMultipliers = m.noMultipliers;
-                s.modOpponentDrain = m.opponentDrain;
-                s.modDrainLevel = float(m.drainLevel);
-                s.modScrollType = m.scrollType;
-                s.modScrollValue = float(m.scrollValue);
-                a.saveSettings();
-            }
-            if (in.back() || in.pressed(KEY_TAB)) modsOpen_ = false;
+            updateMods();
+            return;
+        }
+        // SPACE: the song listened to, as Psych's Freeplay (issue #104).
+        if (in.pressed(KEY_SPACE) && n > 0) {
+            startListen(list_[size_t(sel)]);
             return;
         }
         if (n > 0) {
@@ -689,7 +1023,7 @@ public:
         // Android: mod zips picked in the system file browser are copied to mods/.
         if (platform::kMobile && in.pressed(KEY_I) && !importing_) {
             importing_ = platform::pickModZips();
-            note(importing_ ? "Pick one or more mod .zip files" : "The file picker is not available");
+            note(importing_ ? "Pick one or more mod .zip or .7z files" : "The file picker is not available");
         }
         bool rescan = in.pressed(KEY_R);
         if (importing_) {
@@ -700,9 +1034,9 @@ public:
                 platform::resetImport();
                 if (st == platform::Import::Done) {
                     rescan = true;
-                    note(TextFormat(i18n::trf("Imported %d mod zip(s)"), count));
+                    note(TextFormat(i18n::trf("Imported %d mod archive(s)"), count));
                 } else {
-                    note("Nothing imported (mods must be .zip files)");
+                    note("Nothing imported (mods must be .zip or .7z files)");
                 }
             } else if (st == platform::Import::Copying) {
                 note("Copying...");
@@ -727,28 +1061,31 @@ public:
                 return;
             }
         }
-        if (in.accept() && n > 0 && autoMode()) {  // AUTOCHART: its screen, for this song
+        if (in.enter() && n > 0 && autoMode()) {  // AUTOCHART: its screen, for this song
             remember();
             sfxPlay(Sfx::Confirm);
             a.change(makeAutoChartStudio(list_[size_t(sel)]->id, diffIndex()));
             return;
         }
-        if (in.accept() && n > 0 && sniffMode()) {  // SNIFF: its screen, for this song and difficulty
+        if (in.enter() && n > 0 && sniffMode()) {  // SNIFF: its screen, for this song and difficulty
             const SongEntry* e = list_[size_t(sel)];
             remember();
             sfxPlay(Sfx::Confirm);
             a.change(makeSniffStudio(e->id, diffsOf(e).empty() ? std::string("Normal") : diffsOf(e)[size_t(diffIndex())]));
             return;
         }
-        if (in.accept() && n > 0) {
+        if (in.enter() && n > 0) {
             const SongEntry* e = list_[size_t(sel)];
             const int d = diffIndex();
             if (!kAutoChartOpen && e->autoChart && !diffsOf(e).empty() &&
                 (size_t(d) >= e->chartPaths.size() || e->chartPaths[size_t(d)].empty())) {
                 // A song with audio alone: AutoChart would make its chart as it
-                // starts, and AutoChart is closed for now (issue #114).
-                sfxPlay(Sfx::Cancel);
-                note(std::string(i18n::tr("No chart yet (AutoChart is closed for now): press 7 to chart it in the chart editor")));
+                // starts, and AutoChart is closed for now (issue #114). The
+                // chart editor opens on it, a grid to chart it on (issue #133).
+                remember();
+                sfxPlay(Sfx::Confirm);
+                a.notify(std::string(i18n::tr("No chart yet: chart it here, then \"Save and play\"")));
+                a.change(makeChartEditor(e->id, diffsOf(e)[size_t(d)]));
                 return;
             }
             if (!diffsOf(e).empty()) {
@@ -763,13 +1100,15 @@ public:
                 return;
             }
         }
-        // song preview
-        if (n > 0) {
+        // The song chosen plays by itself (Auto listen song; issue #104), from
+        // its middle or its start (Listen from the start).
+        if (n > 0 && a.settings.autoListen) {
             const SongEntry* e = list_[size_t(sel)];
             if (!job_.running() && previewId_ != e->id && a.now - selChangedAt_ > 0.45) {
                 pendingId_ = e->id;
                 const SongEntry copy = *e;
-                job_.start([copy] { return app().library.preview(copy); });
+                const double from = a.settings.listenFromStart ? 0.0 : 0.3;
+                job_.start([copy, from] { return app().library.preview(copy, from); });
             }
             if (job_.ready()) {
                 PcmPtr pcm = job_.take();
@@ -777,7 +1116,7 @@ public:
                     a.stopMenuMusic();
                     a.mixer.setTracks(pcm, nullptr, nullptr);
                     const double len = double(pcm->frames()) / Mixer::kRate;
-                    const double start = e->builtin ? len * 0.38 : len * 0.3;
+                    const double start = a.settings.listenFromStart ? 0.0 : e->builtin ? len * 0.38 : len * 0.3;
                     a.mixer.setLoop(true, start, len);
                     a.mixer.setRate(1.0);
                     a.mixer.play(start);
@@ -833,11 +1172,8 @@ public:
                           1035, 640, 18, fade(kIvory, 0.75f), Align::Center);
         }
         if (modsOpen_) drawMods();
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
-        const std::string help = typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
-                                 : query_.empty()
-                                     ? std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
-                                     : std::string(go) + "   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor";
+        const std::string help = helpLine();
+        if (listening_) drawListen(psych);
         if (psych) {
             // Psych's bottom line: a dark band with the keys in vcr.ttf.
             if (!a.touchMode) {
@@ -885,10 +1221,7 @@ private:
         const double now = a.now;
         const pf::Palette p = pf::palette(pf::kFreeplayAccent);
         const int n = int(list_.size());
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
-        if (!a.touchMode)
-            pf::hint(typing_ ? std::string("Type the song's name   ENTER keep   BACKSPACE erase   ESC clear")
-                             : std::string(go) + "   LEFT/RIGHT difficulty   F search   TAB modifiers   7 editor   M mod packs   R rescan   ESC back");
+        if (!a.touchMode) pf::hint(helpLine());
         std::string bar = std::string(i18n::tr("SEARCH")) + ": " + (query_.empty() && !typing_ ? std::string("<all>") : query_) +
                           (typing_ && std::fmod(now, 1.0) < 0.5 ? "_" : "");
         Color barColor = pf::kGood;
@@ -923,6 +1256,7 @@ private:
         if (!note_.empty() && a.now - noteAt_ < 4.0)
             pf::text(note_, 170, 620, 1.2f, gfx::fade(p.accent, float(std::min(1.0, 4.0 - (a.now - noteAt_)))));
         if (modsOpen_) drawMods();
+        if (listening_) drawListen(false);
     }
 
     // Psych's FreeplayState: menuDesat tinted with the song's colour, the
@@ -951,8 +1285,9 @@ private:
             if (const Texture2D* t = icons_.get(*e, &frames)) drawSongIcon(*t, frames, ic, 150, alpha);
             else drawIcon(e->builtin ? charFromName(e->opponent) : CharId::Shade, gfx::rgb(e->color), ic, 110, false, now);
         }
-        // PERSONAL BEST: score (accuracy%), and the difficulty under it.
-        if (n > 0) {
+        // PERSONAL BEST: score (accuracy%), and the difficulty under it (the
+        // listening's box instead while a song is listened to, as Psych's).
+        if (n > 0 && !listening_) {
             const SongEntry* e = list_[size_t(a.freeplaySel)];
             const std::vector<std::string> diffs = diffsOf(e);
             std::string diff = diffs.empty() ? std::string("NORMAL") : diffs[size_t(diffIndex())];
@@ -977,6 +1312,136 @@ private:
     }
 
 private:
+    // The keys along the bottom.
+    std::string helpLine() const {
+        const App& a = app();
+        if (typing_) return "Type the song's name   ENTER keep   BACKSPACE erase   ESC clear";
+        if (listening_) return "SPACE pause   LEFT/RIGHT go back or on   UP/DOWN speed   R reset   ENTER play   ESC stop";
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
+        return query_.empty()
+                   ? std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
+                   : std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor";
+    }
+    void startListen(const SongEntry* e) {
+        App& a = app();
+        listening_ = true;
+        listenReady_ = false;
+        listenId_ = e->id;
+        listenTitle_ = e->title;
+        listenFrom_ = a.settings.listenFromStart ? 0.0 : e->builtin ? 0.38 : 0.3;
+        // The song chosen already playing: on from where it is, its voices added.
+        listenAt_ = previewPlaying_ && previewId_ == e->id && a.mixer.playing() ? a.mixer.time(a.now) : -1;
+        const SongEntry copy = *e;
+        const double from = listenFrom_;
+        listenJob_.start([copy, from] { return app().library.listen(copy, from); });
+        sfxPlay(Sfx::Confirm);
+    }
+    void stopListen() {
+        App& a = app();
+        listening_ = listenReady_ = false;
+        listenJob_.take();  // still loading: dropped when it is done
+        a.mixer.stop();
+        a.mixer.setRate(1.0);
+        previewId_.clear();
+        // Auto listen song: the song chosen plays again by itself; off, the menu's music.
+        previewPlaying_ = a.settings.autoListen;
+        selChangedAt_ = a.now - 1.0;
+    }
+    // Psych's music player: SPACE pause, LEFT/RIGHT a second back or on (held:
+    // 40 seconds a second), UP/DOWN its speed by 0.05 (0.25x to 3x, the pitch
+    // with it), R from the start at 1x, ESC stop. ENTER plays the song (false:
+    // the rest of update() sees it).
+    bool updateListen(double dt) {
+        App& a = app();
+        Input& in = a.input;
+        if (in.back()) {
+            stopListen();
+            sfxPlay(Sfx::Cancel);
+            return true;
+        }
+        if (in.enter()) {
+            stopListen();
+            return false;
+        }
+        if (!listenReady_) {
+            if (!listenJob_.ready()) return true;
+            const Library::ListenTracks t = listenJob_.take();
+            if (!t.inst) {
+                stopListen();
+                note("This song's audio could not be read");
+                return true;
+            }
+            a.stopMenuMusic();
+            a.mixer.setTracks(t.inst, t.vp, t.vo);
+            listenLen_ = double(t.inst->frames()) / Mixer::kRate;
+            a.mixer.setLoop(true, 0, listenLen_);
+            a.mixer.setRate(listenRate());
+            a.mixer.play(listenAt_ >= 0 && listenAt_ < listenLen_ ? listenAt_ : listenLen_ * listenFrom_);
+            previewPlaying_ = true;
+            previewId_ = listenId_;
+            listenReady_ = true;
+            return true;
+        }
+        if (in.pressed(KEY_SPACE)) {
+            if (a.mixer.paused()) a.mixer.resume();
+            else a.mixer.pause();
+        }
+        double by = 0;
+        if (in.left() && in.heldFor(2) < 0.5) by -= 1.0;
+        if (in.right() && in.heldFor(3) < 0.5) by += 1.0;
+        if (in.heldFor(2) >= 0.5) by -= 40.0 * dt;
+        if (in.heldFor(3) >= 0.5) by += 40.0 * dt;
+        if (by != 0) a.mixer.seek(std::clamp(a.mixer.time(a.now) + by, 0.0, std::max(0.0, listenLen_ - 0.05)));
+        const int r = in.up() ? 1 : in.down() ? -1 : 0;
+        if (r) {
+            listenRate() = std::clamp(std::round((listenRate() + 0.05 * r) * 100.0) / 100.0, 0.25, 3.0);
+            a.mixer.setRate(listenRate());
+        }
+        if (in.pressed(KEY_R)) {
+            listenRate() = 1.0;
+            a.mixer.setRate(1.0);
+            a.mixer.seek(0);
+        }
+        return true;
+    }
+    static std::string clock(double sec) {
+        const int s = int(std::max(0.0, sec));
+        return TextFormat("%d:%02d", s / 60, s % 60);
+    }
+    // The listening's box: PLAYING (or PAUSED) and the song, how far it is,
+    // the time, and the speed with its arrows - Psych's at the top right.
+    void drawListen(bool psych) {
+        App& a = app();
+        const bool paused = a.mixer.paused();
+        const double t = listenReady_ ? std::fmod(std::max(0.0, a.mixer.time(a.now)), std::max(1e-6, listenLen_)) : 0.0;
+        i18n::Untranslated own;  // translated here, the song's name as it is
+        const std::string state(i18n::tr(!listenReady_ ? "LOADING: " : paused ? "PAUSED: " : "PLAYING: "));
+        const std::string song = state + listenTitle_;
+        const std::string time = "< " + clock(t) + " / " + clock(listenLen_) + " >";
+        const std::string rate = TextFormat("%.2fx", listenRate());
+        const float f = listenLen_ > 0 ? float(t / listenLen_) : 0.0f;
+        if (psych) {
+            const float sw = std::max(pm::vcrWidth(song, 32), pm::vcrWidth(time, 32)), bx = gfx::W - sw - 18;
+            DrawRectangleRec({bx, 0, gfx::W - bx, 100}, fade(BLACK, 0.6f));
+            pm::vcr(song, gfx::W - 6, 5, 32, WHITE, 1, 0);
+            const float bw = pm::vcrWidth(song, 32), barX = gfx::W - 6 - bw;
+            DrawRectangleRec({barX, 47, bw, 5}, WHITE);
+            DrawRectangleRec({barX, 47, bw * f, 5}, BLACK);
+            pm::vcr(time, bx + (gfx::W - bx) * 0.5f, 62, 32, WHITE, 0, 0);
+            const float rw = pm::vcrWidth(rate, 32) + 30, rx = bx - rw;
+            DrawRectangleRec({rx, 0, rw, 100}, fade(BLACK, 0.6f));
+            pm::vcr("^", rx + rw * 0.5f, 2, 32, WHITE, 0, 0);
+            pm::vcr(rate, rx + rw * 0.5f, 34, 32, WHITE, 0, 0);
+            pm::vcr("v", rx + rw * 0.5f, 64, 32, WHITE, 0, 0);
+            return;
+        }
+        // PulseForge's: the band along the bottom says it, how far it is along its top edge.
+        const pf::Palette p = pf::palette(pf::kFreeplayAccent);
+        const std::string line = song + "  //  " + time + "  //  " + rate;
+        pf::statusBar(pf::fit(line, 1.45f, gfx::W - 84), paused || !listenReady_ ? p.muted : pf::kGood, pf::kFreeplayAccent);
+        DrawRectangleRec({0, 672, gfx::W, 3}, fade(p.muted, 0.35f));
+        DrawRectangleRec({0, 672, gfx::W * f, 3}, p.accent);
+    }
     void rebuild() {
         App& a = app();
         const std::string keep = !list_.empty() ? list_[size_t(clampv(a.freeplaySel, 0, int(list_.size()) - 1))]->id : std::string();
@@ -1052,30 +1517,233 @@ private:
         if (list_.empty()) return kGold;
         return gfx::rgb(list_[size_t(app().freeplaySel)]->color);
     }
+    // Freeplay's Game Modifiers (TAB), as Psych's and JS Engine's gameplay
+    // changers. The arrows go from each row's least to its most; ENTER on a
+    // number types one, which may go past the most (issue #104).
+    enum ModRow {
+        kModRate, kModBotplay, kModPractice, kModMirror, kModScrollType, kModScrollValue, kModNoMult, kModDrain,
+        kModDrainLevel, kModDenpa, kModHealthGain, kModHealthLoss, kModInstakill, kModBothSides, kModJacks, kModPerHit,
+        kModSpeedChanges, kModRows
+    };
+    static bool numberRow(int r) {
+        return r == kModRate || r == kModScrollValue || r == kModDrainLevel || r == kModHealthGain || r == kModHealthLoss ||
+               r == kModJacks || r == kModPerHit;
+    }
+    // A step of the arrows: finer near 1x, coarser far from it.
+    static double modStep(double v, int dir, double fine, double mid, double coarse, double midFrom, double coarseFrom) {
+        const double at = dir < 0 ? v - 1e-9 : v + 1e-9;
+        return at < midFrom ? fine : at < coarseFrom ? mid : coarse;
+    }
+    static double stepped(double v, int dir, double step, double lo, double hi) {
+        if (dir > 0 && v >= hi) return v;  // typed past the most: the arrows leave it
+        const double n = std::round((v + step * dir) / step) * step;
+        return clampv(n, lo, std::max(hi, dir < 0 ? std::min(v, hi) : hi));
+    }
+    // The least and the most a typed value takes.
+    static void typedRange(int r, const Modifiers& m, double& lo, double& hi) {
+        switch (r) {
+            case kModRate: lo = kRateMin, hi = kRateTyped; break;
+            case kModScrollValue: lo = m.scrollType == 1 ? kScrollMultMin : kScrollConstMin, hi = kScrollTyped; break;
+            case kModDrainLevel: lo = -1, hi = 10; break;
+            case kModHealthGain: case kModHealthLoss: lo = kHealthMultMin, hi = kHealthMultMax; break;
+            case kModJacks: lo = 0, hi = kJacksMax; break;
+            case kModPerHit: lo = 1, hi = kNotesPerHitTyped; break;
+            default: lo = hi = 0;
+        }
+    }
+    void typedMod(int r, const std::string& text) {
+        Modifiers& m = app().mods;
+        std::string t = text;
+        for (char& c : t) if (c == ',') c = '.';
+        char* endp = nullptr;
+        const double v = std::strtod(t.c_str(), &endp);
+        if (t.empty() || endp == t.c_str() || !std::isfinite(v)) { sfxPlay(Sfx::Cancel); return; }
+        double lo, hi;
+        typedRange(r, m, lo, hi);
+        const double c = clampv(v, lo, hi);
+        switch (r) {
+            case kModRate: m.rate = c; break;
+            case kModScrollValue: if (m.scrollType != 0) m.scrollValue = c; break;
+            case kModDrainLevel: m.drainLevel = c; break;
+            case kModHealthGain: m.healthGain = c; break;
+            case kModHealthLoss: m.healthLoss = c; break;
+            case kModJacks: m.jacks = int(std::round(c)); break;
+            case kModPerHit: m.notesPerHit = int(std::round(c)); break;
+            default: break;
+        }
+        sfxPlay(Sfx::Confirm);
+        saveMods();
+    }
+    void saveMods() {
+        App& a = app();
+        const Modifiers& m = a.mods;
+        // Kept for the next time the game starts, like the options.
+        Settings& s = a.settings;
+        s.modRate = float(m.rate);
+        s.modBotplay = m.botplay;
+        s.modPractice = m.practice;
+        s.modMirror = m.mirror;
+        s.modNoMultipliers = m.noMultipliers;
+        s.modOpponentDrain = m.opponentDrain;
+        s.modDrainLevel = float(m.drainLevel);
+        s.modDenpaBug = m.denpaBug;
+        s.modScrollType = m.scrollType;
+        s.modScrollValue = float(m.scrollValue);
+        s.modHealthGain = float(m.healthGain);
+        s.modHealthLoss = float(m.healthLoss);
+        s.modInstakill = m.instakill;
+        s.modBothSides = m.bothSides;
+        s.modNoSpeedChanges = m.noSpeedChanges;
+        s.modJacks = m.jacks;
+        s.modNotesPerHit = m.notesPerHit;
+        a.saveSettings();
+    }
+    void updateMods() {
+        App& a = app();
+        Input& in = a.input;
+        Modifiers& m = a.mods;
+        if (modTyping_) {
+            for (char32_t c : in.typed())
+                if ((c >= '0' && c <= '9') || c == '.' || c == ',' || (c == '-' && modText_.empty())) modText_ += char(c);
+            if (in.pressed(KEY_BACKSPACE) && !modText_.empty()) modText_.pop_back();
+            if (in.pressed(KEY_ESCAPE)) {
+                modTyping_ = false;
+                sfxPlay(Sfx::Cancel);
+            } else if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                modTyping_ = false;
+                typedMod(modSel_, modText_);
+            }
+            return;
+        }
+        if (in.up()) { modSel_ = (modSel_ + kModRows - 1) % kModRows; sfxPlay(Sfx::Scroll); }  // the wheel too (wheelMoves)
+        if (in.down()) { modSel_ = (modSel_ + 1) % kModRows; sfxPlay(Sfx::Scroll); }
+        const int dir = in.left() ? -1 : (in.right() ? 1 : 0);
+        if (in.accept() && numberRow(modSel_) && !(modSel_ == kModScrollValue && m.scrollType == 0)) {
+            // A value typed in: past the arrows' most, as JS Engine and H-Slice let it be.
+            sfxPlay(Sfx::Scroll);
+            modText_.clear();
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Type a value")), "")) {
+                askingText_ = true;
+                askingMod_ = modSel_;
+            } else {
+                modTyping_ = true;
+            }
+            return;
+        }
+        if (dir || in.accept()) {
+            const int d = dir ? dir : 1;
+            sfxPlay(Sfx::Scroll);
+            switch (modSel_) {
+                case kModRate: m.rate = stepped(m.rate, d, modStep(m.rate, d, 0.05, 0.25, 1.0, 2.0, 10.0), kRateMin, kRateMax); break;
+                case kModBotplay: m.botplay = !m.botplay; break;
+                case kModPractice: m.practice = !m.practice; break;
+                case kModMirror: m.mirror = !m.mirror; break;
+                case kModScrollType:
+                    m.scrollType = (m.scrollType + d + 3) % 3;
+                    m.scrollValue = m.scrollType == 2 ? 2.5 : 1.0;
+                    break;
+                case kModScrollValue:
+                    if (m.scrollType == 1)
+                        m.scrollValue = stepped(m.scrollValue, d, modStep(m.scrollValue, d, 0.05, 0.25, 1.0, 2.0, 10.0), kScrollMultMin,
+                                                kScrollMultMax);
+                    else if (m.scrollType == 2)
+                        m.scrollValue = stepped(m.scrollValue, d, modStep(m.scrollValue, d, 0.1, 0.5, 0.5, 10.0, 10.0), kScrollConstMin,
+                                                kScrollConstMax);
+                    break;
+                case kModNoMult: m.noMultipliers = !m.noMultipliers; break;
+                case kModDrain: m.opponentDrain = !m.opponentDrain; break;  // JS Engine's Opponent Health Drain (issue #65)
+                case kModDrainLevel: m.drainLevel = stepped(m.drainLevel, d, 0.1, -1.0, 10.0); break;  // -1 to 10, a tenth at a time
+                case kModDenpa: m.denpaBug = !m.denpaBug; break;
+                case kModHealthGain:
+                    m.healthGain = stepped(m.healthGain, d, modStep(m.healthGain, d, 0.1, 0.5, 1.0, 2.0, 10.0), kHealthMultMin, kHealthMultMax);
+                    break;
+                case kModHealthLoss:
+                    m.healthLoss = stepped(m.healthLoss, d, modStep(m.healthLoss, d, 0.1, 0.5, 1.0, 2.0, 10.0), kHealthMultMin, kHealthMultMax);
+                    break;
+                case kModInstakill: m.instakill = !m.instakill; break;
+                case kModBothSides: m.bothSides = !m.bothSides; break;
+                case kModJacks: m.jacks = clampv(m.jacks + d, 0, kJacksMax); break;
+                case kModPerHit:
+                    if (!(d > 0 && m.notesPerHit >= kNotesPerHitMax)) m.notesPerHit = clampv(m.notesPerHit + d, 1, std::max(kNotesPerHitMax, d < 0 ? m.notesPerHit : 1));
+                    break;
+                case kModSpeedChanges: m.noSpeedChanges = !m.noSpeedChanges; break;
+                default: break;
+            }
+            saveMods();
+        }
+        if (in.back() || in.pressed(KEY_TAB)) modsOpen_ = false;
+    }
+    std::string modRowText(int r) const {
+        const Modifiers& m = app().mods;
+        const bool wr = app().settings.wrMode;
+        auto onOff = [](bool b) { return std::string(i18n::tr(b ? "ON" : "OFF")); };
+        static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
+        switch (r) {
+            case kModRate: return TextFormat(i18n::trf("Playback rate   %.2fx"), m.rate);
+            case kModBotplay: return std::string(i18n::tr("Botplay   ")) + onOff(m.botplay);
+            case kModPractice: return std::string(i18n::tr("Practice (no death)   ")) + onOff(m.practice);
+            case kModMirror: return std::string(i18n::tr("Play as the opponent   ")) + onOff(m.mirror);
+            case kModScrollType: return std::string(i18n::tr("Scroll speed   ")) + std::string(i18n::tr(scrollTypes[m.scrollType]));
+            case kModScrollValue:
+                return m.scrollType == 0 ? std::string(i18n::tr("Scroll value   -"))
+                                         : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue));
+            case kModNoMult: return std::string(i18n::tr("Note multipliers   ")) + onOff(!(m.noMultipliers || wr));
+            case kModDrain: return std::string(i18n::tr("Opponent health drain   ")) + onOff(m.opponentDrain);
+            case kModDrainLevel: return TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel);
+            case kModDenpa: return std::string(i18n::tr("Denpa Engine health bug   ")) + onOff(m.denpaBug);
+            case kModHealthGain: return TextFormat(i18n::trf("Health gain   x%.2f"), m.healthGain);
+            case kModHealthLoss: return TextFormat(i18n::trf("Health loss   x%.2f"), m.healthLoss);
+            case kModInstakill: return std::string(i18n::tr("Instakill on miss   ")) + onOff(m.instakill);
+            case kModBothSides: return std::string(i18n::tr("Play both sides   ")) + onOff(m.bothSides && !wr);
+            case kModJacks: return TextFormat(i18n::trf("Jack amount   %d"), wr ? 0 : m.jacks);
+            case kModPerHit: return std::string(i18n::tr("Notes per hit   ")) + fmtCount(Count(uint64_t(wr ? 1 : m.notesPerHit)));
+            case kModSpeedChanges: return std::string(i18n::tr("Scroll speed changes   ")) + onOff(!m.noSpeedChanges);
+            default: return "";
+        }
+    }
+    static const char* modHelp(int r) {
+        switch (r) {
+            case kModRate: return "The song's speed: 0.05x to 100x with the arrows, ENTER to type more";
+            case kModScrollType: case kModScrollValue:
+                return "Multiplied: 0.05x to 125x the chart's speed; constant: 0.5 to 50 (ENTER types more)";
+            case kModNoMult: return "Note multipliers OFF: no multiplier events, compressed spam counted note by note";
+            case kModDrain: case kModDrainLevel: return "Health drain: each note the opponent hits takes some of your health (the level times it)";
+            case kModDenpa: return "With the health drain: the bar drains, then goes back to your health (Denpa Engine's bug: it takes none)";
+            case kModHealthGain: return "What hits and held notes give: 0.1x to 100x";
+            case kModHealthLoss: return "What misses, mines and ghost taps take: 0.1x to 100x";
+            case kModInstakill: return "Any miss ends the song (not in practice or botplay)";
+            case kModBothSides: return "Both sides' notes are yours, in the middle; the opponent sings its own (not in WR mode)";
+            case kModJacks: return "Each note again this many times, a step apart (not in WR mode)";
+            case kModPerHit: return "Each note that many real notes at its time: 2 doubles them (ENTER types any number; not in WR mode)";
+            case kModSpeedChanges: return "OFF: scroll speed events and scripts leave the speed as the song starts";
+            default: return "Scores are only saved at 1.00x or faster, without botplay or practice";
+        }
+    }
     void drawMods() {
         const Modifiers& m = app().mods;
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{0, 0, 0, 150});
-        DrawRectangleRounded({370, 140, 540, 480}, 0.08f, 12, Color{16, 10, 30, 245});
-        gfx::text(FontId::Title, "MODIFIERS", 640, 158, 38, kGold, Align::Center, 2.0f);
-        static const char* scrollTypes[3] = {"the chart's", "multiplied", "constant"};
-        const std::string rows[kModRows] = {
-            TextFormat(i18n::trf("Playback rate   %.2fx"), m.rate), std::string("Botplay   ") + (m.botplay ? "ON" : "OFF"),
-            std::string("Practice (no death)   ") + (m.practice ? "ON" : "OFF"),
-            std::string("Play as the opponent   ") + (m.mirror ? "ON" : "OFF"), std::string("Scroll speed   ") + scrollTypes[m.scrollType],
-            m.scrollType == 0 ? std::string("Scroll value   -")
-                              : std::string(TextFormat(i18n::trf(m.scrollType == 1 ? "Scroll value   x%.2f" : "Scroll value   %.1f"), m.scrollValue)),
-            std::string(i18n::tr("Note multipliers   ")) + std::string(i18n::tr(m.noMultipliers || app().settings.wrMode ? "OFF" : "ON")),
-            std::string(i18n::tr("Opponent health drain   ")) + std::string(i18n::tr(m.opponentDrain ? "ON" : "OFF")),
-            TextFormat(i18n::trf("Health drain level   %.1f"), m.drainLevel)};
-        for (int i = 0; i < kModRows; ++i)
-            gfx::text(FontId::Ui, rows[i], 640, 214.0f + i * 40, 26, i == modSel_ ? kGold : (i == 5 && m.scrollType == 0 ? fade(kIvory, 0.4f) : kIvory),
-                      Align::Center, 1.5f);
-        gfx::text(FontId::Ui, "Scores are only saved at 1.00x or faster, without botplay or practice", 640, 572, 18,
-                  fade(kIvory, 0.6f), Align::Center);
-        gfx::text(FontId::Ui,
-                  modSel_ >= 7 ? "Health drain: each note the opponent hits takes some of your health (the level times it)"
-                               : "Note multipliers OFF: no multiplier events, compressed spam counted note by note",
-                  640, 594, 16, fade(kIvory, 0.5f), Align::Center);
+        DrawRectangleRounded({330, 110, 620, 540}, 0.06f, 12, Color{16, 10, 30, 245});
+        gfx::text(FontId::Title, "MODIFIERS", 640, 126, 38, kGold, Align::Center, 2.0f);
+        constexpr int kShown = 11;
+        constexpr float kRowH = 36, kTop = 186;
+        modTop_ = clampv(modTop_, std::max(0, modSel_ - kShown + 1), std::min(modSel_, kModRows - kShown));
+        for (int k = 0; k < kShown; ++k) {
+            const int i = modTop_ + k;
+            if (i >= kModRows) break;
+            std::string row = modRowText(i);
+            if (modTyping_ && i == modSel_) {
+                const size_t cut = row.rfind("   ");
+                row = (cut == std::string::npos ? row : row.substr(0, cut + 3)) + modText_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
+            }
+            const bool dim = i == kModScrollValue && m.scrollType == 0;
+            gfx::text(FontId::Ui, row, 640, kTop + k * kRowH, 24, i == modSel_ ? kGold : (dim ? fade(kIvory, 0.4f) : kIvory), Align::Center,
+                      1.5f);
+        }
+        if (modTop_ > 0) gfx::text(FontId::Ui, "...", 640, kTop - 26, 20, fade(kIvory, 0.5f), Align::Center);
+        if (modTop_ + kShown < kModRows) gfx::text(FontId::Ui, "...", 640, kTop + kShown * kRowH - 10, 20, fade(kIvory, 0.5f), Align::Center);
+        gfx::text(FontId::Ui, modTyping_ ? "Type a value: ENTER keeps it, ESC leaves it" : "Scores are only saved at 1.00x or faster, without botplay or practice",
+                  640, 600, 18, fade(kIvory, 0.6f), Align::Center);
+        gfx::text(FontId::Ui, modHelp(modSel_), 640, 622, 16, fade(kIvory, 0.5f), Align::Center);
     }
 
     std::vector<const SongEntry*> list_;
@@ -1086,9 +1754,21 @@ private:
     PcmJob job_;
     std::string pendingId_, previewId_;
     bool previewPlaying_ = false;
+    // Listening (SPACE, issue #104), as Psych's Freeplay music player: the
+    // song with its voices, paused, gone back or on, faster or slower.
+    BgJob<Library::ListenTracks> listenJob_;
+    bool listening_ = false, listenReady_ = false;
+    std::string listenId_, listenTitle_;
+    double listenFrom_ = 0.3, listenAt_ = -1, listenLen_ = 0;
+    static double& listenRate() {  // kept while the game runs
+        static double r = 1.0;
+        return r;
+    }
     bool modsOpen_ = false;
-    static constexpr int kModRows = 9;
-    int modSel_ = 0;
+    int modSel_ = 0, modTop_ = 0;
+    bool modTyping_ = false;  // a modifier's value being typed
+    std::string modText_;
+    int askingMod_ = -1;      // phones: the system's text box asks for this row's value
     bool importing_ = false;
     std::string query_;        // the search (empty: every song)
     bool typing_ = false;      // typing it with the keyboard
@@ -1109,6 +1789,7 @@ struct PsychCredit {
 
 class CreditsState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void enter() override {
         t0_ = app().now;
         sel_ = 1;

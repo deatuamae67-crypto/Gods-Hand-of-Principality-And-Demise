@@ -12,7 +12,11 @@
 // characters stand and where the camera looks at each, shown over the stage
 // itself (its JSON objects and its Lua script) with the characters dragged by
 // the mouse. Event editor: custom events (custom_events/<name>.txt and .lua)
-// from a template. Files keep the fields the editors do not know.
+// from a template. JS Engine's Week Editor (weeks/<file>.json), Dialogue
+// Editor (data/<song>/<name>.json), Dialogue Portrait Editor
+// (images/dialogue/<name>.json) and Note Splash Debug
+// (images/noteSplashes/<name>.txt). Files keep the fields the editors do not
+// know.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,18 +37,25 @@
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
+#include "dialogue.hpp"
 #include "editor_ui.hpp"
 #include "gfx.hpp"
 #include "ghx_chart.hpp"
 #include "i18n.hpp"
 #include "json.hpp"
 #include "lua_host.hpp"
+#include "note_splash.hpp"
+#include "platform.hpp"
 #include "process.hpp"
 #include "psych.hpp"
+#include "psych_menus.hpp"
+#include "psych_ui.hpp"
 #include "pulseforge_ui.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 #include "scene.hpp"
 #include "scene_draw.hpp"
+#include "weeks.hpp"
 
 namespace gh {
 
@@ -350,8 +361,8 @@ void cross(Vector2 c, float r, Color col) {
 }
 
 void panelBox(float y0, float y1) {
-    DrawRectangleRounded({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, kPanel);
-    DrawRectangleRoundedLinesEx({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
+    panelBg({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f);
+    if (!psychLook()) DrawRectangleRoundedLinesEx({kPanelX - 6, y0, kPanelW + 12, y1 - y0}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
 }
 
 void feedUi(Ui& ui) {
@@ -410,6 +421,8 @@ struct Status {
 
 class ChartConverterState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
+    bool keyReserved(int) const override { return searching_; }  // every key types the search
     void enter() override {
         mod_ = currentMod();
         rows();
@@ -431,7 +444,53 @@ public:
             a.library.scan(a.base);
             rows();
         }
+        // The search (issue #104): the charts whose song, difficulty or mod
+        // have the words typed (S, or a click on the box; on phones and
+        // tablets the system's text box), listed as they are typed.
+        if (askingSearch_) {
+            std::string text;
+            const platform::TextAsk st = platform::textStatus(&text);
+            if (st == platform::TextAsk::Done || st == platform::TextAsk::Cancelled) {
+                askingSearch_ = false;
+                platform::resetText();
+                if (st == platform::TextAsk::Done) setQuery(text);
+            }
+            return;
+        }
+        if (searching_) {
+            std::string q = query_;
+            for (char32_t c : in.typed())
+                if (c >= 32 && c != 127 && q.size() < 40) q += utf8(c);
+            if (in.pressed(KEY_BACKSPACE)) popUtf8(q);
+            if (in.pressed(KEY_ESCAPE)) {
+                searching_ = false;
+                setQuery("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
+            if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+                searching_ = false;
+                sfxPlay(Sfx::Confirm);
+            }
+            if (q != query_) setQuery(q);
+            const int n = int(rows_.size());
+            if (searching_ && n && in.pressed(KEY_UP)) sel_ = (sel_ + n - 1) % n;  // the arrows still choose among the ones found
+            if (searching_ && n && in.pressed(KEY_DOWN)) sel_ = (sel_ + 1) % n;
+            return;  // ENTER ends the search; it converts nothing
+        }
+        if (in.pressed(KEY_S) ||
+            (in.mousePressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox()))) {
+            sfxPlay(Sfx::Scroll);
+            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), query_)) askingSearch_ = true;
+            else searching_ = true;
+            return;
+        }
         if (in.back()) {
+            if (!query_.empty()) {  // the search goes first
+                setQuery("");
+                sfxPlay(Sfx::Cancel);
+                return;
+            }
             sfxPlay(Sfx::Cancel);
             a.change(makeEditorMenu());
             return;
@@ -462,8 +521,10 @@ public:
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
         gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
+        drawSearch();
         std::lock_guard<std::mutex> lk(mtx_);
-        if (rows_.empty()) gfx::text(FontId::Ui, "No charts in this mod.", 60, 150, 22, kIvory);
+        if (rows_.empty())
+            gfx::text(FontId::Ui, query_.empty() ? "No charts in this mod." : "No charts found matching your query", 60, 150, 22, kIvory);
         const int visible = 16, first = std::clamp(sel_ - visible / 2, 0, std::max(0, int(rows_.size()) - visible));
         for (int i = first; i < std::min(int(rows_.size()), first + visible); ++i) {
             const Row& r = rows_[size_t(i)];
@@ -483,7 +544,8 @@ public:
         gfx::text(FontId::Ui, "READ FROM", 700, 126, 15, fade(kIvory, 0.5f), Align::Right);
         gfx::text(FontId::Ui, t.ext, 840, 126, 15, fade(kIvory, 0.5f), Align::Right);
         hints(running_.load() ? "Converting...   ESC stop"
-                              : "UP/DOWN choose   ENTER convert this one   A convert all   F format   ESC back");
+              : searching_    ? "Type to search   UP/DOWN choose   ENTER done   ESC clear"
+                              : "UP/DOWN choose   ENTER convert this one   A convert all   F format   S search   ESC back");
         gfx::endCanvas();
     }
     TouchLayout touchLayout() const override {
@@ -493,7 +555,7 @@ public:
             t.keys = {{"STOP", KEY_ESCAPE}};
             return t;
         }
-        t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}};
+        t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}, {"SEARCH", KEY_S}};
         return t;
     }
 
@@ -503,22 +565,26 @@ private:
         uint64_t fromBytes = 0, toBytes = 0;
         bool bad = false;
     };
-    // What the converter writes. Not .thr or .bin: beside a chart the game
-    // would list them as more difficulties (--convert writes them).
+    // What the converter writes: every format the game reads and wrote
+    // before (2.9.0), each listing every note as a note of its own - never
+    // one counting for more. Written beside the chart: the game plays the
+    // newest file of a name (iutk's .bin only when it is the only one).
     struct Target {
         const char* ext;
         const char* what;
     };
     static constexpr Target kTargets[] = {
-#ifdef GH_ENABLE_GHX
-        {".ghx", "Explicit Psych JSON to verified GHX; new destination only."},
-#endif
+        {".ghx", "The game's own chart: each note a record, any number of them."},
         {".json", "Psych's JSON: every engine reads it."},
-        {".ghc", "The game's old chart: each stack one note with its count, any number of them, small at any count (issue #122)."},
+        {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
+        {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
+        {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
+        {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+        {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647."},
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).
-    static constexpr const char* kSources[] = {".ghx", ".json", ".thr", ".bin", ".raid", ".ghc", ".ghn", ".ghb"};
+    static constexpr const char* kSources[] = {".ghx", ".json", ".ghc", ".ghn", ".ghb", ".thr", ".bin", ".raid"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -526,6 +592,29 @@ private:
 
     static std::string megabytes(uint64_t b) {
         return b >= 1000000 ? TextFormat("%.1f MB", double(b) / 1e6) : TextFormat("%.1f KB", double(b) / 1e3);
+    }
+    void setQuery(const std::string& q) {
+        query_ = q;
+        sel_ = 0;
+        rows();
+    }
+    static Rectangle searchBox() { return {gfx::W - 420.0f, 40, 360, 30}; }
+    // The search box: the words typed (a cursor while typing), or how to search.
+    void drawSearch() const {
+        const Rectangle b = searchBox();
+        std::string t;
+        {
+            const std::string label(i18n::tr("Search"));
+            i18n::Untranslated typed;
+            t = label + ": " + query_ + (searching_ && std::fmod(app().now, 1.0) < 0.5 ? "_" : "");
+            if (!searching_ && query_.empty()) t = label + " (S)";
+        }
+        i18n::Untranslated already;
+        DrawRectangleRec(b, fade(BLACK, 0.55f));
+        DrawRectangleLinesEx(b, searching_ ? 2.0f : 1.0f, searching_ ? kGold : fade(kIvory, 0.45f));
+        float sz = 19;
+        while (sz > 11 && gfx::measure(FontId::Ui, t, sz).x > b.width - 16) sz -= 1;
+        gfx::text(FontId::Ui, t, b.x + 8, b.y + (b.height - sz) * 0.5f, sz, searching_ ? kGold : kIvory);
     }
     static std::string extOf(const std::string& p) {
         for (const char* e : kSources)
@@ -540,11 +629,15 @@ private:
         std::lock_guard<std::mutex> lk(mtx_);
         rows_.clear();
         const std::string to = kTargets[target()].ext;
+        std::string q = toLower(query_);
+        while (!q.empty() && q.back() == ' ') q.pop_back();
+        while (!q.empty() && q.front() == ' ') q.erase(q.begin());
         std::set<std::string> seen;
         for (const SongEntry& e : app().library.songs()) {
             if (e.builtin || e.autoChart || !e.metaPath.empty()) continue;
             if (!mod_.name.empty() && e.pack != mod_.name) continue;
             for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i) {
+                if (!q.empty() && toLower(e.title + " " + e.diffs[i] + " " + e.pack).find(q) == std::string::npos) continue;
                 const std::string& p = e.chartPaths[i];
                 const std::string ext = extOf(p);
                 if (ext.empty()) continue;
@@ -610,7 +703,7 @@ private:
                     r.note = err;
                     continue;
                 }
-                if (!info.written.empty()) r.to = info.written;  // a .ghc past a billion notes (issue #120)
+                if (!info.written.empty()) r.to = info.written;
                 r.toBytes = info.outBytes;
                 r.note = info.outBytes < r.fromBytes
                              ? TextFormat(i18n::trf("%.1fx smaller, %.2f s"), double(r.fromBytes) / double(std::max<uint64_t>(1, info.outBytes)),
@@ -625,6 +718,8 @@ private:
     ModChoice mod_;
     std::vector<Row> rows_;
     int sel_ = 0;
+    std::string query_;  // the search (issue #104)
+    bool searching_ = false, askingSearch_ = false;
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> running_{false}, stop_{false};
@@ -1013,6 +1108,7 @@ private:
 
 class EditorMenuState : public State {
 public:
+    bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void update(double) override {
         App& a = app();
         Input& in = a.input;
@@ -1037,6 +1133,10 @@ public:
             case 2: a.change(makeStageEditor()); break;
             case 3: a.change(makeEventEditor()); break;
             case 4: a.change(makeScriptEditor()); break;
+            case 5: a.change(makeWeekEditor()); break;
+            case 6: a.change(makeDialogueEditor()); break;
+            case 7: a.change(makeDialoguePortraitEditor()); break;
+            case 8: a.change(makeSplashDebug()); break;
             default: a.change(makeChartConverter()); break;
         }
     }
@@ -1052,10 +1152,10 @@ public:
         gfx::text(FontId::Title, "EDITORS", gfx::W / 2, 60, 64, kGold, Align::Center, 2.0f);
         for (int i = 0; i < kItems; ++i) {
             const bool on = i == sel_;
-            const float y = 140.0f + i * 74.0f;
-            gfx::text(FontId::Title, kNames[i], gfx::W / 2, y, on ? 50.0f : 40.0f, on ? kGold : fade(kIvory, 0.55f), Align::Center, 2.0f);
-            if (on) gfx::text(FontId::Ui, kAbout[i], gfx::W / 2, y + 50, 18, fade(kIvory, 0.85f), Align::Center, 1.5f);
+            const float y = 104.0f + i * 44.0f;
+            gfx::text(FontId::Title, kNames[i], gfx::W / 2, y, on ? 42.0f : 32.0f, on ? kGold : fade(kIvory, 0.55f), Align::Center, 2.0f);
         }
+        gfx::text(FontId::Ui, kAbout[sel_], gfx::W / 2, gfx::H - 146, 18, fade(kIvory, 0.85f), Align::Center, 1.5f);
         const ModChoice m = currentMod();
         gfx::text(FontId::Ui, "<  Mod: " + modLabel(m) + "  >", gfx::W / 2, gfx::H - 112, 26, kIvory, Align::Center, 1.5f);
         gfx::text(FontId::Ui, std::string(i18n::tr("The editors save into ")) + m.roots[0], gfx::W / 2, gfx::H - 80, 16, fade(kIvory, 0.6f), Align::Center, 1.0f);
@@ -1065,14 +1165,20 @@ public:
     TouchLayout touchLayout() const override { return {}; }
 
 private:
-    static constexpr int kItems = 6;
-    static constexpr const char* kNames[kItems] = {"Chart Editor", "Character Editor", "Stage Editor", "Event Editor", "Script Editor",
+    static constexpr int kItems = 10;
+    static constexpr const char* kNames[kItems] = {"Chart Editor",    "Character Editor", "Stage Editor",
+                                                   "Event Editor",    "Script Editor",    "Week Editor",
+                                                   "Dialogue Editor", "Dialogue Portrait Editor", "Note Splash Debug",
                                                    "Chart Converter"};
     static constexpr const char* kAbout[kItems] = {"A song of this mod (the one chosen in Freeplay if it is here)",
                                                    "Animations, offsets, image, icon and colours of a character",
                                                    "Zoom, where the characters stand and what the camera sees",
                                                    "New events for charts: a description and a Lua script",
                                                    "The mod's Lua and HScript scripts and its shaders",
+                                                   "Story Mode's weeks of this mod: songs, characters, background, locks, Freeplay colours",
+                                                   "A song's dialogue: each line's character, expression, box, speed, sound and text",
+                                                   "Dialogue characters: picture, place, scale and animations with their offsets",
+                                                   "Note splash skins: each splash's animation, frame rates and offsets",
                                                    "The mod's charts to the game's .ghx: much smaller, loaded faster"};
     int sel_ = 0;
 
@@ -1088,7 +1194,7 @@ private:
         if (!a.touchMode) pf::hint("UP/DOWN choose   LEFT/RIGHT mod   ENTER open   ESC back");
         pf::volume();
         pf::panel({150, 118, 980, 546});
-        pf::list(kItems, [](int i) { return std::string(i18n::trText(kNames[i])); }, sel_, {150, 130, 980, 360}, 54, 1.7f, now);
+        pf::list(kItems, [](int i) { return std::string(i18n::trText(kNames[i])); }, sel_, {150, 130, 980, 360}, 36, 1.45f, now);
         const std::vector<std::string> about = pf::wrap(kAbout[sel_], 1.2f, 900);
         {
             i18n::Untranslated already;
@@ -1344,8 +1450,8 @@ private:
         panelBox(8, gfx::H - 40);
         float y = 16;
         const float x = kPanelX, w = kPanelW, rh = 30;
-        if (ui_.button({x, y, w * 0.5f - 4, rh}, "Character", tab_ == 0)) tab_ = 0;
-        if (ui_.button({x + w * 0.5f + 4, y, w * 0.5f - 4, rh}, "Animations", tab_ == 1)) tab_ = 1;
+        if (ui_.tab({x, y, w * 0.5f - 4, rh}, "Character", tab_ == 0)) tab_ = 0;
+        if (ui_.tab({x + w * 0.5f + 4, y, w * 0.5f - 4, rh}, "Animations", tab_ == 1)) tab_ = 1;
         y += rh + 12;
         if (tab_ == 0) drawCharacterTab(x, y, w, rh);
         else drawAnimTab(x, y, w, rh);
@@ -1961,7 +2067,7 @@ private:
         const float x = kPanelX, w = kPanelW, rh = 30;
         static const char* tabs[5] = {"Stage", "BF", "GF", "Dad", "Objects"};
         for (int i = 0; i < 5; ++i)
-            if (ui_.button({x + i * (w / 5), y, w / 5 - 4, rh}, tabs[i], tab_ == i)) tab_ = i;
+            if (ui_.tab({x + i * (w / 5), y, w / 5 - 4, rh}, tabs[i], tab_ == i)) tab_ = i;
         y += rh + 12;
         if (tab_ == 0) drawStageTab(x, y, w, rh);
         else if (tab_ == 4) drawObjectsTab(x, y, w, rh);
@@ -2355,7 +2461,7 @@ private:
 
     void drawList() {
         const Rectangle box{40, 104, 400, gfx::H - 160};
-        DrawRectangleRounded(box, 0.02f, 6, kPanel);
+        panelBg(box, 0.02f);
         const float row = 26;
         const int rows = int((box.height - 8) / row), n = int(names_.size());
         if (CheckCollisionPointRec(ui_.mouse, box) && ui_.wheel != 0) scroll_ = clampv(scroll_ - ui_.wheel * 3, 0.0f, float(std::max(0, n - rows)));
@@ -2377,7 +2483,7 @@ private:
     void drawForm() {
         const float x = 470, w = gfx::W - x - 40, rh = 30;
         float y = 104;
-        DrawRectangleRounded({x - 10, y - 8, w + 20, gfx::H - 152}, 0.02f, 6, kPanel);
+        panelBg({x - 10, y - 8, w + 20, gfx::H - 152}, 0.02f);
         ui_.text("name", {x, y, w, rh}, "Name", name_);
         y += rh + 8;
         ui_.text("desc", {x, y, w, rh}, "Description", desc_);
@@ -2476,6 +2582,1494 @@ private:
     }
 };
 
+// =================================================== JS Engine's editors ==
+// Issue #104: JS Engine's Week Editor, Dialogue Editor, Dialogue Portrait
+// Editor and Note Splash Debug (Psych 0.6.3's and 0.7's), in the editors'
+// menu. They read the chosen mod's files, then the other mods' and the Psych
+// copy's, and save into the mod.
+
+// The Psych copy's asset folders after the mods': its menu characters,
+// speech bubble, dialogue portraits and note splashes.
+std::vector<std::string> sharedWithPsych() {
+    App& a = app();
+    std::vector<std::string> shared = a.library.allAssetRoots();
+    if (!a.psychFolderInUse.empty()) {
+        std::string base = a.psychFolderInUse;
+        if (base.back() != '/' && base.back() != '\\') base += '/';
+        for (const char* sub : {"assets/shared/", "assets/", ""})
+            if (DirectoryExists((base + sub).c_str())) shared.push_back(base + sub);
+    }
+    return shared;
+}
+
+void useModAndPsych(scene::Scene& sc, const ModChoice& m) {
+    useMod(sc, m);
+    sc.files.setSharedRoots(sharedWithPsych());
+}
+
+std::string withSlash(std::string s) {
+    if (!s.empty() && s.back() != '/' && s.back() != '\\') s += '/';
+    return s;
+}
+
+bool ctrlDown(const Input& in) { return in.isDown(KEY_LEFT_CONTROL) || in.isDown(KEY_RIGHT_CONTROL); }
+bool shiftDown(const Input& in) { return in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT); }
+
+// An editor's leaving: ESC, then ESC again when something is not saved.
+bool leaveEditor(bool dirty, bool& armed, Status& status) {
+    if (dirty && !armed) {
+        armed = true;
+        status.set(std::string(i18n::tr("Unsaved changes: ESC again to leave without saving (CTRL+S saves)")), true);
+        return false;
+    }
+    app().change(makeEditorMenu());
+    return true;
+}
+
+// The sounds the dialogue editors make (sounds/<name>), each read once.
+class EditorSounds {
+public:
+    EditorSounds() = default;
+    EditorSounds(const EditorSounds&) = delete;
+    EditorSounds& operator=(const EditorSounds&) = delete;
+    ~EditorSounds() {
+        if (IsAudioDeviceReady())
+            for (auto& [n, s] : loaded_)
+                if (IsSoundValid(s)) UnloadSound(s);
+    }
+    void play(const scene::Files& f, const std::string& name, float volume) {
+        if (name.empty()) return;
+        auto it = loaded_.find(name);
+        if (it == loaded_.end()) {
+            Sound snd{};
+            for (const char* ext : {".ogg", ".mp3", ".wav"}) {
+                const std::string p = f.find("sounds/" + name + ext);
+                std::string data;
+                if (p.empty() || !scene::readFile(p, data)) continue;
+                Wave w = LoadWaveFromMemory(ext, reinterpret_cast<const unsigned char*>(data.data()), int(data.size()));
+                if (w.data) {
+                    snd = LoadSoundFromWave(w);
+                    UnloadWave(w);
+                }
+                break;
+            }
+            it = loaded_.emplace(name, snd).first;
+        }
+        if (!IsSoundValid(it->second)) return;
+        SetSoundVolume(it->second, std::clamp(volume, 0.0f, 1.0f) * app().settings.sfxVol);
+        PlaySound(it->second);
+    }
+
+private:
+    std::map<std::string, Sound> loaded_;
+};
+
+// ------------------------------------------------------------ week editor --
+
+// Psych's MenuCharacter, the i-th of Story Mode's three: its
+// images/menucharacters/<name>.json and atlas, idle looping; a name with no
+// file shows bf's in black at 0.6, "" none.
+bool loadMenuCharacter(scene::Scene& sc, const std::string& name, int i, scene::Sprite& s) {
+    s = scene::Sprite{};
+    if (name.empty()) return false;
+    std::string path = sc.files.find("images/menucharacters/" + name + ".json");
+    const bool stand = path.empty();
+    if (stand) path = sc.files.find("images/menucharacters/bf.json");
+    std::string text;
+    weeks::MenuCharacter mc;
+    if (path.empty() || !scene::readFile(path, text) || !weeks::parseMenuCharacter(text, mc)) return false;
+    scene::GraphicPtr g = sc.gfx.atlas("menucharacters/" + mc.image);
+    sc.gfx.missing.clear();
+    if (!g || g->frames.empty()) return false;
+    s.setGraphic(g);
+    s.addAnim(scene::Anim{"idle", psych::framesByPrefix(g->frames, mc.idleAnim), 24, true});
+    s.flipX = mc.flipX;
+    if (mc.scale != 1) {
+        s.scaleX = s.scaleY = mc.scale;
+        s.updateHitbox();
+    }
+    s.offsetX = mc.x;
+    s.offsetY = mc.y;
+    s.x = 320.0f * float(i + 1) - 150;
+    s.y = 70;
+    s.antialiasing = app().settings.antialiasing && mc.antialiasing;
+    if (stand) {
+        s.color = 0x000000;
+        s.alpha = 0.6f;
+    }
+    s.play("idle", true);
+    return true;
+}
+
+// JS Engine's Week Editor: a week of Story Mode, weeks/<file>.json (Psych's
+// WeekData), over Story Mode's look of it - its picture, background, three
+// characters and tracks - and on the Freeplay tab each song's icon and
+// background colour over Freeplay's look.
+class WeekEditorState : public State {
+public:
+    void enter() override {
+        mod_ = currentMod();
+        useModAndPsych(sc_, mod_);
+        rescan();
+        if (!list_.empty()) open(0);
+        else fresh();
+    }
+    bool keyReserved(int) const override { return !ui_.focus.empty(); }
+
+    void update(double dt) override {
+        App& a = app();
+        feedUi(ui_);
+        refreshPictures();
+        for (size_t i = 0; i < 3; ++i)
+            if (shown_[i]) chars_[i].updateAnim(dt);
+        if (!ui_.focus.empty()) return;
+        Input& in = a.input;
+        if (in.pressed(KEY_ESCAPE)) {
+            leaveEditor(dirty_, leaveArmed_, status_);
+            return;
+        }
+        if (ctrlDown(in) && in.pressed(KEY_S)) save();
+        if (tab_ == 2 && !w_.songs.empty()) {  // Freeplay: UP and DOWN choose the song, as there
+            const int n = int(w_.songs.size());
+            if (in.pressed(KEY_UP)) song_ = (song_ + n - 1) % n;
+            if (in.pressed(KEY_DOWN)) song_ = (song_ + 1) % n;
+        }
+    }
+
+    void draw() override {
+        App& a = app();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
+        gfx::beginCanvas();
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{24, 20, 34, 255});
+        gfx::text(FontId::Title, "WEEK EDITOR", 24, 12, 34, kGold, Align::Left, 2.0f);
+        gfx::text(FontId::Ui, "Weeks of " + modLabel(mod_) + ": weeks/<file>.json, as Story Mode and Freeplay show them", 26, 54, 16, kIvory);
+        // Story Mode (or Freeplay) as the game draws it, in small.
+        const Rectangle view{16, 84, kPanelX - 34, (kPanelX - 34) * 9.0f / 16.0f};
+        DrawRectangleRec(view, BLACK);
+        ui_.scissor(view);
+        rlDrawRenderBatchActive();
+        rlPushMatrix();
+        rlTranslatef(view.x, view.y, 0);
+        const float k = view.width / gfx::W;
+        rlScalef(k, k, 1);
+        if (tab_ == 2) drawFreeplayLook();
+        else drawStoryLook();
+        rlDrawRenderBatchActive();
+        rlPopMatrix();
+        ui_.unscissor();
+        DrawRectangleLinesEx(view, 1.5f, Color{110, 92, 150, 200});
+        drawInfo(view.y + view.height + 10);
+        drawPanel();
+        ui_.overlays();
+        hints(tab_ == 2 ? "UP/DOWN song   CTRL+S save   ESC back" : "CTRL+S save   ESC back");
+        status_.draw();
+        gfx::endCanvas();
+    }
+
+private:
+    scene::Scene sc_;
+    SceneRenderer rend_;
+    Ui ui_;
+    Status status_;
+    ModChoice mod_;
+    std::vector<weeks::Week> list_;
+    weeks::Week w_;
+    std::string oldText_, songsText_, loadedPath_, missingSongs_;
+    int tab_ = 0, song_ = 0, pick_ = 0;
+    bool dirty_ = false, leaveArmed_ = false, haveCopy_ = false;
+    uint32_t copied_ = 0;
+    // Story Mode's pictures of the week, read again when their names change.
+    scene::Sprite item_, bg_;
+    std::array<scene::Sprite, 3> chars_;
+    std::array<bool, 3> shown_{};
+    std::string itemKey_ = "\n", bgKey_ = "\n";
+    std::array<std::string, 3> charKeys_ = {"\n", "\n", "\n"};
+
+    void rescan() {
+        std::vector<weeks::Root> roots;
+        for (const std::string& r : mod_.roots) roots.push_back({withSlash(r), mod_.name});
+        list_ = weeks::scan(roots);
+    }
+
+    void loaded() {
+        songsText_.clear();
+        for (size_t i = 0; i < w_.songs.size(); ++i) songsText_ += (i ? ", " : "") + w_.songs[i].name;
+        song_ = 0;
+        dirty_ = leaveArmed_ = false;
+        checkSongs();
+    }
+
+    void open(int i) {
+        if (i < 0 || i >= int(list_.size())) return;
+        w_ = list_[size_t(i)];
+        pick_ = i;
+        loadedPath_ = withSlash(w_.root) + "weeks/" + w_.file + ".json";
+        oldText_.clear();
+        scene::readFile(loadedPath_, oldText_);
+        loaded();
+    }
+
+    // Psych's new week: Bopeebo, Fresh and Dad Battle, with dad, bf and gf.
+    void fresh() {
+        w_ = weeks::Week{};
+        weeks::parse("{}", w_);
+        w_.file = "week1";
+        for (int n = 2; std::any_of(list_.begin(), list_.end(), [&](const weeks::Week& k) { return k.file == w_.file; }); ++n)
+            w_.file = "week" + std::to_string(n);
+        w_.pack = mod_.name;
+        oldText_.clear();
+        loadedPath_.clear();
+        loaded();
+        dirty_ = true;
+    }
+
+    // JS Engine: the names typed, each song keeping its icon and colour; new
+    // ones dad's, in Psych's purple.
+    void setSongs() {
+        std::vector<std::string> names;
+        size_t p = 0;
+        while (p <= songsText_.size()) {
+            size_t c = songsText_.find(',', p);
+            if (c == std::string::npos) c = songsText_.size();
+            const std::string n = trim(songsText_.substr(p, c - p));
+            if (!n.empty()) names.push_back(n);
+            p = c + 1;
+        }
+        while (w_.songs.size() > names.size()) w_.songs.pop_back();
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (i >= w_.songs.size()) w_.songs.push_back({names[i], "dad", 0x9271FD});
+            else w_.songs[i].name = names[i];
+        }
+        song_ = clampv(song_, 0, std::max(0, int(w_.songs.size()) - 1));
+        checkSongs();
+    }
+
+    // The week's songs the game has not got (matched as Story Mode does).
+    void checkSongs() {
+        missingSongs_.clear();
+        for (const weeks::Song& s : w_.songs) {
+            const std::string key = weeks::songKey(s.name);
+            bool found = false;
+            for (const SongEntry& e : app().library.songs())
+                if (!e.builtin && weeks::songKey(e.songKey) == key) {
+                    found = true;
+                    break;
+                }
+            if (!found) missingSongs_ += (missingSongs_.empty() ? "" : ", ") + s.name;
+        }
+    }
+
+    void save() {
+        const std::string f = fileName(w_.file);
+        if (f.empty()) {
+            status_.set("Type the week file's name", true);
+            tab_ = 0;
+            return;
+        }
+        w_.file = f;
+        const std::string path = withSlash(mod_.roots[0]) + "weeks/" + f + ".json";
+        const std::string text = weeks::write(w_, oldText_);
+        std::string err;
+        if (!saveText(path, text, err)) {
+            status_.set(err, true);
+            return;
+        }
+        oldText_ = text;
+        loadedPath_ = path;
+        dirty_ = leaveArmed_ = false;
+        rescan();
+        for (size_t i = 0; i < list_.size(); ++i)
+            if (list_[i].file == f) pick_ = int(i);
+        status_.set("Saved " + path);
+    }
+
+    void refreshPictures() {
+        if (itemKey_ != w_.file) {
+            itemKey_ = w_.file;
+            item_ = scene::Sprite{};
+            if (!w_.file.empty())
+                if (auto g = sc_.gfx.image("storymenu/" + w_.file)) item_.setGraphic(g);
+        }
+        if (bgKey_ != w_.background) {
+            bgKey_ = w_.background;
+            bg_ = scene::Sprite{};
+            if (!w_.background.empty())
+                if (auto g = sc_.gfx.image("menubackgrounds/menu_" + w_.background)) {
+                    bg_.setGraphic(g);
+                    bg_.x = 0;
+                    bg_.y = 56;
+                }
+        }
+        for (size_t i = 0; i < 3; ++i)
+            if (charKeys_[i] != w_.chars[i]) {
+                charKeys_[i] = w_.chars[i];
+                shown_[i] = loadMenuCharacter(sc_, w_.chars[i], int(i), chars_[i]);
+            }
+        sc_.gfx.missing.clear();
+    }
+
+    // Psych's StoryMenuState with this week chosen: its picture where the
+    // chosen week stands, the yellow band with its background and
+    // characters, the tracks in pink and its name at the top right.
+    void drawStoryLook() {
+        if (item_.graphic) {
+            item_.x = (gfx::W - item_.width) * 0.5f;
+            item_.y = 480;
+            rend_.drawLoose(item_);
+        } else {
+            i18n::Untranslated asIs;
+            pm::vcr("MISSING FILE: images/storymenu/" + w_.file + ".png", gfx::W * 0.5f, 500, 24, Color{255, 80, 80, 255}, 0, 2);
+        }
+        DrawRectangleRec({0, 0, gfx::W, 56}, BLACK);
+        DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
+        if (bg_.graphic) rend_.drawLoose(bg_);
+        for (size_t i = 0; i < 3; ++i)
+            if (shown_[i]) rend_.drawLoose(chars_[i]);
+        const pm::Assets& pa = pm::assets();
+        const Color pink{0xE5, 0x57, 0x77, 255};
+        i18n::Untranslated asIs;
+        if (pa.tracks.id) DrawTexture(pa.tracks, int(gfx::W * 0.07f + 100 - pa.tracks.width * 0.5f), 56 + 425, WHITE);
+        else pm::vcr("TRACKS", gfx::W * 0.07f + 100, 56 + 430, 32, pink, 0, 0);
+        for (size_t i = 0; i < w_.songs.size() && i < 8; ++i)
+            pm::vcr(pf::upper(w_.songs[i].name), gfx::W * 0.15f, 56 + 485 + 32.0f * float(i), 32, pink, 0, 0);
+        pm::vcr("WEEK SCORE:0", 10, 10, 32, WHITE, -1, 0);
+        pm::vcr(pf::upper(w_.storyName), gfx::W - 10, 10, 32, fade(WHITE, 0.7f), 1, 0);
+    }
+
+    // Psych 0.6.3's FreeplayState with the week's songs: the desaturated
+    // background in the chosen song's colour, the names in bold letters
+    // stepping down to the right and each icon after its name.
+    void drawFreeplayLook() {
+        const uint32_t c = w_.songs.empty() ? w_.freeplayColor : w_.songs[size_t(clampv(song_, 0, int(w_.songs.size()) - 1))].color;
+        pm::background(pm::kDesat, Color{(unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c, 255});
+        i18n::Untranslated asIs;
+        for (int i = 0; i < int(w_.songs.size()); ++i) {
+            const int t = i - song_;
+            const float y = float(t) * 1.3f * 120 + gfx::H * 0.48f, x = float(t) * 20 + 90;
+            if (y < -160 || y > gfx::H + 60) continue;
+            const float alpha = t == 0 ? 1.0f : 0.6f;
+            const float tw = pm::bold(w_.songs[size_t(i)].name, x, y, 70, alpha);
+            const std::string ip = iconPath(sc_, w_.songs[size_t(i)].icon);
+            if (Texture2D* tex = ip.empty() ? nullptr : rend_.texture(ip)) {
+                const float fw = tex->width >= tex->height * 2 ? float(tex->height) : float(tex->width);
+                DrawTexturePro(*tex, {0, 0, fw, float(tex->height)}, {x + tw + 12, y - 30, 150, 150}, {0, 0}, 0, fade(WHITE, alpha));
+            }
+        }
+    }
+
+    void drawInfo(float y) {
+        std::string diffs;
+        for (const std::string& d : weeks::difficultiesOf(w_)) diffs += (diffs.empty() ? "" : ", ") + d;
+        gfx::text(FontId::Ui, "weeks/" + w_.file + ".json" + std::string(loadedPath_.empty() ? "  (new)" : "") + (dirty_ ? "  *" : ""), 20, y, 18, kInk);
+        y += 24;
+        std::string lock = w_.startUnlocked ? std::string("Unlocked from the start") : "Locked until \"" + w_.before + "\" is beaten";
+        if (!w_.startUnlocked && w_.hiddenUntilUnlocked) lock += ", hidden until then";
+        gfx::text(FontId::Ui, "Difficulties: " + diffs + "    " + lock, 20, y, 16, kDim);
+        y += 22;
+        if (missingSongs_.empty()) gfx::text(FontId::Ui, "Every song of the week is installed", 20, y, 16, kDim);
+        else gfx::text(FontId::Ui, "Not installed: " + missingSongs_, 20, y, 16, Color{255, 150, 120, 255});
+    }
+
+    void drawPanel() {
+        const float x = kPanelX, w = kPanelW, rh = 28;
+        panelBox(8, gfx::H - 48);
+        float y = 16;
+        static const char* const tabs[3] = {"Week", "Other", "Freeplay"};
+        const float tw = (w - 8) / 3;
+        for (int i = 0; i < 3; ++i)
+            if (ui_.tab({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i)) tab_ = i;
+        y += rh + 14;
+        auto changed = [&] {
+            dirty_ = true;
+            leaveArmed_ = false;
+        };
+        auto field = [&](const char* id, const char* label, std::string& s) {
+            const bool ch = ui_.text(id, {x, y, w, rh}, label, s, 128);
+            if (ch) changed();
+            y += rh + 6;
+            return ch;
+        };
+        auto note = [&](const std::string& s) {
+            gfx::text(FontId::Ui, s, x, y - 2, 15, kDim);
+            y += 20;
+        };
+        auto tick = [&](const char* label, bool& v) {
+            if (ui_.check({x, y, w, rh}, label, v)) changed();
+            y += rh + 4;
+        };
+        if (tab_ == 0) {
+            if (field("songs", "Songs", songsText_)) setSongs();
+            note("Their names, with commas between them");
+            field("opp", "Opponent", w_.chars[0]);
+            field("bf", "Boyfriend", w_.chars[1]);
+            field("gf", "Girlfriend", w_.chars[2]);
+            field("bg", "Background", w_.background);
+            note("images/menubackgrounds/menu_<name>.png");
+            field("story", "Display name", w_.storyName);
+            field("wname", "Week name", w_.weekName);
+            note("For the Reset Score menu");
+            field("file", "Week file", w_.file);
+            note("weeks/<file>.json; its picture images/storymenu/<file>.png");
+            tick("Hide week from Story Mode", w_.hideStoryMode);
+        } else if (tab_ == 1) {
+            bool locked = !w_.startUnlocked;
+            tick("Week starts locked", locked);
+            w_.startUnlocked = !locked;
+            tick("Hidden until unlocked", w_.hiddenUntilUnlocked);
+            y += 6;
+            field("before", "Week before", w_.before);
+            note("The week file to beat to unlock this one");
+            field("diffs", "Difficulties", w_.difficulties);
+            note("Empty: Easy, Normal and Hard");
+        } else {
+            if (w_.songs.empty()) {
+                note("The week has no songs");
+            } else {
+                song_ = clampv(song_, 0, int(w_.songs.size()) - 1);
+                std::vector<std::string> names;
+                for (const weeks::Song& s : w_.songs) names.push_back(s.name);
+                ui_.choice({x, y, w, rh}, "Song", names, song_, 128);
+                y += rh + 10;
+                weeks::Song& s = w_.songs[size_t(song_)];
+                double r = double((s.color >> 16) & 255), g = double((s.color >> 8) & 255), b = double(s.color & 255);
+                bool ch = ui_.stepper({x, y, w, rh}, "Red", r, 1, 0, 255, "%.0f");
+                y += rh + 4;
+                ch |= ui_.stepper({x, y, w, rh}, "Green", g, 1, 0, 255, "%.0f");
+                y += rh + 4;
+                ch |= ui_.stepper({x, y, w, rh}, "Blue", b, 1, 0, 255, "%.0f");
+                y += rh + 8;
+                if (ch) {
+                    s.color = uint32_t(clampv(r, 0.0, 255.0)) << 16 | uint32_t(clampv(g, 0.0, 255.0)) << 8 | uint32_t(clampv(b, 0.0, 255.0));
+                    changed();
+                }
+                const float bw = (w - 8) / 3;
+                if (ui_.button({x, y, bw, rh}, "Copy colour")) {
+                    copied_ = s.color;
+                    haveCopy_ = true;
+                    status_.set("Colour copied");
+                }
+                if (ui_.button({x + bw + 4, y, bw, rh}, "Paste colour") && haveCopy_) {
+                    s.color = copied_;
+                    changed();
+                }
+                if (ui_.button({x + 2 * (bw + 4), y, bw, rh}, "Icon's colour")) {
+                    uint32_t c = 0;
+                    const std::string ip = iconPath(sc_, s.icon);
+                    if (!ip.empty() && iconColor(ip, c)) {
+                        s.color = c;
+                        changed();
+                    } else {
+                        status_.set("No icon to take a colour from: images/icons/icon-" + s.icon + ".png", true);
+                    }
+                }
+                y += rh + 10;
+                field("icon", "Icon", s.icon);
+                note("images/icons/icon-<name>.png");
+            }
+            tick("Hide week from Freeplay", w_.hideFreeplay);
+        }
+        // Open a week of the mod, start a new one, save.
+        y = gfx::H - 48 - 2 * (rh + 6) - 6;
+        std::vector<std::string> names;
+        for (const weeks::Week& k : list_) names.push_back(k.file);
+        if (names.empty()) names.push_back("(no weeks yet)");
+        int pick = pick_;
+        if (ui_.dropdown("open", {x, y, w, rh}, "Open", names, pick, 128) && !list_.empty()) open(pick);
+        y += rh + 6;
+        if (ui_.button({x, y, w * 0.5f - 3, rh}, "New week")) fresh();
+        if (ui_.button({x + w * 0.5f + 3, y, w * 0.5f - 3, rh}, "Save week")) save();
+    }
+};
+
+// -------------------------------------------------------- dialogue editor --
+
+std::string escapeLines(const std::string& s) {
+    std::string o;
+    for (char c : s) o += c == '\n' ? std::string("\\n") : std::string(1, c);
+    return o;
+}
+std::string unescapeLines(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') {
+            o += '\n';
+            ++i;
+        } else {
+            o += s[i];
+        }
+    }
+    return o;
+}
+
+// The dialogues of a mod: data/<song>/<name>.json with "dialog" in the name
+// (Psych's dialogue.json, dialogueEnd.json...).
+struct DialogueFileRef {
+    std::string song, name, path;
+};
+std::vector<DialogueFileRef> dialogueFiles(const ModChoice& m) {
+    std::vector<DialogueFileRef> out;
+    std::set<std::string> seen;
+    for (const std::string& r : m.roots) {
+        std::error_code ec;
+        for (const auto& dir : fs::directory_iterator(toPath(withSlash(r) + "data"), ec)) {
+            if (!dir.is_directory(ec)) continue;
+            std::error_code ec2;
+            for (const auto& e : fs::directory_iterator(dir.path(), ec2)) {
+                if (!e.is_regular_file(ec2)) continue;
+                std::string n = pathStr(e.path().filename());
+                if (!endsWithI(n, ".json") || toLower(n).find("dialog") == std::string::npos) continue;
+                n.resize(n.size() - 5);
+                const std::string song = pathStr(dir.path().filename());
+                if (seen.insert(song + "/" + n).second) out.push_back({song, n, pathStr(e.path())});
+            }
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const DialogueFileRef& a, const DialogueFileRef& b) {
+        return toLower(a.song + "/" + a.name) < toLower(b.song + "/" + b.name);
+    });
+    return out;
+}
+
+// JS Engine's Dialogue Editor: a song's dialogue, line by line, played in
+// Psych's dialogue box as it is edited - each line's character, expression
+// (W/S), box, speed, sound and text.
+class DialogueEditorState : public State {
+public:
+    void enter() override {
+        mod_ = currentMod();
+        useModAndPsych(sc_, mod_);
+        files_ = dialogueFiles(mod_);
+        if (!files_.empty()) open(0);
+        else fresh();
+    }
+    bool keyReserved(int) const override { return !ui_.focus.empty(); }
+
+    void update(double dt) override {
+        App& a = app();
+        feedUi(ui_);
+        if (box_) box_->update(dt, false, false);
+        if (!ui_.focus.empty()) return;
+        Input& in = a.input;
+        if (in.pressed(KEY_ESCAPE)) {
+            leaveEditor(dirty_, leaveArmed_, status_);
+            return;
+        }
+        if (ctrlDown(in)) {
+            if (in.pressed(KEY_S)) save();
+            return;
+        }
+        if (in.pressed(KEY_A)) select(cur_ - 1);
+        else if (in.pressed(KEY_D)) select(cur_ + 1);
+        if (in.pressed(KEY_W)) expression(-1);
+        else if (in.pressed(KEY_S)) expression(1);
+        if (in.pressed(KEY_O)) removeLine();
+        else if (in.pressed(KEY_P)) addLine();
+        if (in.pressed(KEY_SPACE)) rebuild();
+        if (in.pressed(KEY_TAB)) panel_ = !panel_;
+    }
+
+    void draw() override {
+        App& a = app();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
+        gfx::beginCanvas();
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{128, 128, 128, 255});  // JS Engine's grey
+        if (box_) box_->draw(rend_);
+        {
+            i18n::Untranslated asIs;
+            pm::vcr("Press O to remove the current dialogue line, Press P to add another line after the current one.", 10, 10, 16, WHITE, -1, 1.25f);
+            pm::vcr("Line: (" + std::to_string(cur_ + 1) + " / " + std::to_string(d_.lines.size()) + ") - Press A or D to scroll", 10, 32, 24, WHITE,
+                    -1, 1.25f);
+            pm::vcr(animText(), 10, 62, 24, WHITE, -1, 1.25f);
+        }
+        if (panel_) drawPanel();
+        ui_.overlays();
+        hints("A/D line   W/S expression   O remove   P add   SPACE type again   TAB panel   CTRL+S save   ESC back");
+        status_.draw();
+        gfx::endCanvas();
+    }
+
+private:
+    scene::Scene sc_;
+    SceneRenderer rend_;
+    Ui ui_;
+    Status status_;
+    ModChoice mod_;
+    EditorSounds sounds_;
+    std::vector<DialogueFileRef> files_;
+    dialogue::File d_;
+    std::unique_ptr<dialogue::Box> box_;
+    std::string song_, name_, textEdit_;
+    int cur_ = 0, pick_ = 0;
+    bool dirty_ = false, leaveArmed_ = false, panel_ = true;
+
+    static dialogue::Line defaultLine() {
+        dialogue::Line l;
+        l.portrait = "bf";
+        l.expression = "talk";
+        l.text = "coolswag";
+        l.boxState = "normal";
+        l.speed = 0.05;
+        return l;
+    }
+
+    // The expressions the line's character has (its animations), from the box.
+    const std::vector<dialogue::Anim>* anims() const {
+        if (!box_ || d_.lines.empty()) return nullptr;
+        const std::string& who = d_.lines[size_t(cur_)].portrait;
+        for (const auto& p : box_->portraits())
+            if (p->name == who) return &p->def.anims;
+        return nullptr;
+    }
+
+    std::string animText() const {
+        const std::vector<dialogue::Anim>* list = anims();
+        if (!list || list->empty()) return "ERROR! NO ANIMATIONS FOUND";
+        const std::string& e = d_.lines[size_t(cur_)].expression;
+        int k = 0;
+        for (size_t i = 0; i < list->size(); ++i)
+            if ((*list)[i].anim == e) k = int(i);
+        return "Animation: " + (*list)[size_t(k)].anim + " (" + std::to_string(k + 1) + " / " + std::to_string(list->size()) +
+               ") - Press W or S to scroll";
+    }
+
+    void changed() {
+        dirty_ = true;
+        leaveArmed_ = false;
+    }
+
+    // The box again, on the line chosen: typed from its start.
+    void rebuild() {
+        if (d_.lines.empty()) d_.lines.push_back(defaultLine());
+        cur_ = clampv(cur_, 0, int(d_.lines.size()) - 1);
+        dialogue::Box::Hooks h;
+        h.sound = [this](const std::string& s, float v) { sounds_.play(sc_.files, s, v); };
+        box_ = std::make_unique<dialogue::Box>(sc_.files, d_, std::move(h));
+        box_->setEditorLook(true);
+        box_->showLine(cur_);
+    }
+
+    void select(int i) {
+        const int n = std::max(1, int(d_.lines.size()));
+        cur_ = ((i % n) + n) % n;
+        if (!d_.lines.empty()) textEdit_ = escapeLines(d_.lines[size_t(cur_)].text);
+        rebuild();
+    }
+
+    void expression(int dir) {
+        const std::vector<dialogue::Anim>* list = anims();
+        if (!list || list->empty()) return;
+        std::string& e = d_.lines[size_t(cur_)].expression;
+        int k = 0;
+        for (size_t i = 0; i < list->size(); ++i)
+            if ((*list)[i].anim == e) k = int(i);
+        const int n = int(list->size());
+        k = ((k + dir) % n + n) % n;
+        e = (*list)[size_t(k)].anim;
+        changed();
+        rebuild();
+    }
+
+    void removeLine() {
+        if (!d_.lines.empty()) d_.lines.erase(d_.lines.begin() + cur_);
+        if (d_.lines.empty()) d_.lines.push_back(defaultLine());
+        changed();
+        select(std::min(cur_, int(d_.lines.size()) - 1));
+    }
+
+    void addLine() {
+        d_.lines.insert(d_.lines.begin() + std::min(cur_ + 1, int(d_.lines.size())), defaultLine());
+        changed();
+        select(cur_ + 1);
+    }
+
+    void open(int i) {
+        if (i < 0 || i >= int(files_.size())) return;
+        const DialogueFileRef& f = files_[size_t(i)];
+        std::string text;
+        dialogue::File d;
+        if (!scene::readFile(f.path, text) || !dialogue::parse(text, d)) {
+            status_.set("Not a dialogue: " + f.path, true);
+            return;
+        }
+        d_ = std::move(d);
+        song_ = f.song;
+        name_ = f.name;
+        pick_ = i;
+        dirty_ = leaveArmed_ = false;
+        select(0);
+    }
+
+    void fresh() {
+        d_.lines = {defaultLine()};
+        name_ = "dialogue";
+        song_.clear();
+        App& a = app();
+        const auto& songs = a.library.songs();
+        if (a.freeplaySel >= 0 && a.freeplaySel < int(songs.size())) {
+            const SongEntry& e = songs[size_t(a.freeplaySel)];
+            if (!e.builtin && (mod_.name.empty() || e.pack == mod_.name)) song_ = e.songKey;
+        }
+        dirty_ = true;
+        leaveArmed_ = false;
+        select(0);
+    }
+
+    void save() {
+        const std::string s = fileName(song_), n = fileName(name_);
+        if (s.empty() || n.empty()) {
+            status_.set("Type the song's folder (data/<song>/) and the file's name", true);
+            return;
+        }
+        const std::string path = withSlash(mod_.roots[0]) + "data/" + s + "/" + n + ".json";
+        std::string err;
+        if (!saveText(path, dialogue::write(d_), err)) {
+            status_.set(err, true);
+            return;
+        }
+        dirty_ = leaveArmed_ = false;
+        files_ = dialogueFiles(mod_);
+        for (size_t i = 0; i < files_.size(); ++i)
+            if (files_[i].song == s && files_[i].name == n) pick_ = int(i);
+        status_.set("Saved " + path);
+    }
+
+    // At the top right, over nothing the box draws (as JS Engine's).
+    void drawPanel() {
+        const float x = kPanelX, w = kPanelW, rh = 26;
+        float y = 14;
+        panelBg({x - 6, 8, w + 12, 356}, 0.03f);
+        DrawRectangleRoundedLinesEx({x - 6, 8, w + 12, 356}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
+        std::vector<std::string> names;
+        for (const DialogueFileRef& f : files_) names.push_back(f.song + "/" + f.name);
+        if (names.empty()) names.push_back("(no dialogues yet)");
+        int pick = pick_;
+        if (ui_.dropdown("open", {x, y, w, rh}, "Open", names, pick, 110) && !files_.empty()) open(pick);
+        y += rh + 4;
+        ui_.text("song", {x, y, w * 0.55f - 3, rh}, "Song", song_, 52);
+        ui_.text("name", {x + w * 0.55f + 3, y, w * 0.45f - 3, rh}, "File", name_, 40);
+        y += rh + 4;
+        if (ui_.button({x, y, w * 0.5f - 3, rh}, "New dialogue")) fresh();
+        if (ui_.button({x + w * 0.5f + 3, y, w * 0.5f - 3, rh}, "Save dialogue")) save();
+        y += rh + 10;
+        DrawRectangleRec({x, y - 5, w, 1}, Color{110, 92, 150, 160});
+        if (d_.lines.empty()) return;
+        dialogue::Line& l = d_.lines[size_t(cur_)];
+        bool rebuildNow = false;
+        if (ui_.text("char", {x, y, w, rh}, "Character", l.portrait, 110)) rebuildNow = true;
+        y += rh + 4;
+        double speed = l.speed;
+        if (ui_.stepper({x, y, w, rh}, "Speed (s)", speed, 0.005, 0, 0.5, "%.3f")) {
+            l.speed = speed;
+            rebuildNow = true;
+        }
+        y += rh + 4;
+        bool angry = l.boxState == "angry";
+        if (ui_.check({x, y, w, rh}, "Angry Textbox", angry)) {
+            l.boxState = angry ? "angry" : "normal";
+            rebuildNow = true;
+        }
+        y += rh + 4;
+        if (ui_.text("sound", {x, y, w, rh}, "Sound", l.sound, 110)) rebuildNow = true;
+        y += rh + 4;
+        if (ui_.text("text", {x, y, w, rh}, "Text", textEdit_, 110)) {
+            l.text = unescapeLines(textEdit_);
+            rebuildNow = true;
+        }
+        y += rh + 4;
+        gfx::text(FontId::Ui, "Sound: sounds/<name> (\"dialogue\" when empty); \\n: a new line", x, y, 15, kDim);
+        if (rebuildNow) {
+            changed();
+            rebuild();
+        }
+    }
+};
+
+// ----------------------------------------------- dialogue portrait editor --
+
+// JS Engine's Dialogue Portrait Editor: a dialogue character,
+// images/dialogue/<name>.json - where it stands, its picture, position and
+// scale, and its animations with the offsets of their talking (red) and
+// idle (blue) parts - shown in Psych's dialogue box.
+class DialoguePortraitEditorState : public State {
+public:
+    void enter() override {
+        mod_ = currentMod();
+        useModAndPsych(sc_, mod_);
+        names_ = listNames(sc_, "images/dialogue/", ".json");
+        names_.erase(std::remove_if(names_.begin(), names_.end(), [](const std::string& n) { return n == "speech_bubble"; }), names_.end());
+        auto it = std::find(names_.begin(), names_.end(), "bf");
+        load(it != names_.end() ? *it : names_.empty() ? std::string("bf") : names_[0]);
+    }
+    bool keyReserved(int) const override { return !ui_.focus.empty(); }
+
+    void update(double dt) override {
+        App& a = app();
+        feedUi(ui_);
+        if (box_) box_->update(dt, false, false);
+        for (scene::Sprite* g : {&ghostLoop_, &ghostIdle_}) {
+            g->updateAnim(dt);
+            if (g->finished && g->cur >= 0) g->play(g->curAnimName(), true);
+        }
+        if (!ui_.focus.empty()) return;
+        Input& in = a.input;
+        if (in.pressed(KEY_ESCAPE)) {
+            leaveEditor(dirty_, leaveArmed_, status_);
+            return;
+        }
+        if (ctrlDown(in)) {
+            if (in.pressed(KEY_S)) save();
+            return;
+        }
+        if (in.pressed(KEY_TAB)) panel_ = !panel_;
+        const bool shift = shiftDown(in);
+        // JKLI move what is shown (4x with SHIFT), Q/E zoom, R puts it back.
+        const float sp = float(dt) * (shift ? 1200.0f : 300.0f);
+        if (in.isDown(KEY_J)) camX_ += sp;
+        if (in.isDown(KEY_L)) camX_ -= sp;
+        if (in.isDown(KEY_I)) camY_ += sp;
+        if (in.isDown(KEY_K)) camY_ -= sp;
+        if (in.isDown(KEY_Q)) zoom_ = std::max(0.1f, zoom_ - float(dt) * zoom_);
+        if (in.isDown(KEY_E)) zoom_ = std::min(1.0f, zoom_ + float(dt) * zoom_);
+        if (in.pressed(KEY_R)) {
+            zoom_ = 1;
+            camX_ = camY_ = 0;
+            bubble_ = true;
+            if (box_) box_->setBubble(true);
+        }
+        if (in.pressed(KEY_H)) {
+            if (tab_ == 1) {
+                ghosts_ = (ghosts_ + 1) % 3;
+            } else {
+                bubble_ = !bubble_;
+                if (box_) box_->setBubble(bubble_);
+            }
+        }
+        if (tab_ == 1) {
+            if (anim_ < 0 || anim_ >= int(def_.anims.size())) return;
+            dialogue::Anim& an = def_.anims[size_t(anim_)];
+            const float step = shift ? 10.0f : 1.0f;
+            // As Flixel's offsets: a bigger x draws it further left.
+            float dx = 0, dy = 0, ix = 0, iy = 0;
+            if (in.pressed(KEY_A)) dx += step;
+            if (in.pressed(KEY_D)) dx -= step;
+            if (in.pressed(KEY_W)) dy += step;
+            if (in.pressed(KEY_S)) dy -= step;
+            if (in.pressed(KEY_LEFT)) ix += step;
+            if (in.pressed(KEY_RIGHT)) ix -= step;
+            if (in.pressed(KEY_UP)) iy += step;
+            if (in.pressed(KEY_DOWN)) iy -= step;
+            if (dx != 0 || dy != 0 || ix != 0 || iy != 0) {
+                an.loopX += dx;
+                an.loopY += dy;
+                an.idleX += ix;
+                an.idleY += iy;
+                ghostLoop_.offsetX = an.loopX;
+                ghostLoop_.offsetY = an.loopY;
+                ghostIdle_.offsetX = an.idleX;
+                ghostIdle_.offsetY = an.idleY;
+                changed();
+            }
+        } else {
+            const int n = int(def_.anims.size());
+            if (n > 0 && (in.pressed(KEY_W) || in.pressed(KEY_S))) {
+                anim_ = ((anim_ + (in.pressed(KEY_W) ? -1 : 1)) % n + n) % n;
+                rebuild();
+            }
+            if (in.pressed(KEY_SPACE)) rebuild();
+        }
+    }
+
+    void draw() override {
+        App& a = app();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
+        gfx::beginCanvas();
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{128, 128, 128, 255});
+        rlDrawRenderBatchActive();
+        rlPushMatrix();
+        rlTranslatef(gfx::W * 0.5f, gfx::H * 0.5f, 0);
+        rlScalef(zoom_, zoom_, 1);
+        rlTranslatef(-gfx::W * 0.5f + camX_, -gfx::H * 0.5f + camY_, 0);
+        if (tab_ == 1) {
+            if (ghostOn_) {
+                ghostLoop_.alpha = ghosts_ == 2 ? 1.0f : 0.6f;
+                ghostIdle_.alpha = ghosts_ == 1 ? 1.0f : 0.6f;
+                if (ghosts_ != 1) rend_.drawLoose(ghostLoop_);
+                if (ghosts_ != 2) rend_.drawLoose(ghostIdle_);
+            }
+        } else if (box_) {
+            box_->draw(rend_);
+        }
+        rlDrawRenderBatchActive();
+        rlPopMatrix();
+        {
+            i18n::Untranslated asIs;
+            const std::vector<std::string> tips =
+                tab_ == 1 ? std::vector<std::string>{"JKLI - Move camera (Hold Shift to move 4x faster)", "Q/E - Zoom out/in", "R - Reset Camera",
+                                                     "H - Toggle Ghosts", "WASD - Move Looping animation offset (Red)",
+                                                     "Arrow Keys - Move Idle/Finished animation offset (Blue)", "Hold Shift to move offsets 10x faster"}
+                          : std::vector<std::string>{"JKLI - Move camera (Hold Shift to move 4x faster)", "Q/E - Zoom out/in", "R - Reset Camera",
+                                                     "H - Toggle Speech Bubble", "Space - Reset text", "W/S - Animation", "TAB - Hide the panel"};
+            const float tx = panel_ ? kPanelX - 16 : gfx::W - 10;
+            for (size_t i = 0; i < tips.size(); ++i) pm::vcr(tips[i], tx, 10 + 20.0f * float(i), 16, WHITE, 1, 1.25f);
+            if (tab_ == 1 && anim_ >= 0 && anim_ < int(def_.anims.size())) {
+                const dialogue::Anim& an = def_.anims[size_t(anim_)];
+                pm::vcr("Loop: [" + jnum(an.loopX) + ", " + jnum(an.loopY) + "]", 10, gfx::H - 120, 32, WHITE, -1, 1.25f);
+                pm::vcr("Idle: [" + jnum(an.idleX) + ", " + jnum(an.idleY) + "]", 10, gfx::H - 84, 32, WHITE, -1, 1.25f);
+            } else if (tab_ != 1) {
+                pm::vcr(def_.anims.empty() ? std::string("ERROR! NO ANIMATIONS FOUND")
+                                           : "Animation: " + def_.anims[size_t(clampv(anim_, 0, int(def_.anims.size()) - 1))].anim + " (" +
+                                                 std::to_string(anim_ + 1) + " / " + std::to_string(def_.anims.size()) + ") - Press W or S to scroll",
+                        10, gfx::H - 84, 24, WHITE, -1, 1.25f);
+            }
+        }
+        if (panel_) drawPanel();
+        ui_.overlays();
+        hints("TAB panel   CTRL+S save   ESC back");
+        status_.draw();
+        gfx::endCanvas();
+    }
+
+private:
+    scene::Scene sc_;
+    SceneRenderer rend_;
+    Ui ui_;
+    Status status_;
+    ModChoice mod_;
+    std::vector<std::string> names_;
+    std::string name_, oldText_, animName_, loopName_, idleName_;
+    dialogue::Character def_;
+    std::unique_ptr<dialogue::Box> box_;
+    scene::Sprite ghostLoop_, ghostIdle_;
+    int tab_ = 0, anim_ = 0, pickName_ = 0, ghosts_ = 0;
+    float camX_ = 0, camY_ = 0, zoom_ = 1;
+    bool dirty_ = false, leaveArmed_ = false, bubble_ = true, ghostOn_ = false, panel_ = true;
+
+    void changed() {
+        dirty_ = true;
+        leaveArmed_ = false;
+    }
+
+    void load(const std::string& name) {
+        name_ = name;
+        def_ = dialogue::Character{};
+        oldText_.clear();
+        const std::string p = sc_.files.find("images/dialogue/" + name + ".json");
+        if (!p.empty() && scene::readFile(p, oldText_) && !dialogue::parseCharacter(oldText_, def_)) {
+            status_.set("Not a dialogue character: " + p, true);
+            def_ = dialogue::Character{};
+        }
+        if (p.empty()) {  // Psych's new one: bf's picture and animations
+            def_.anims = {{"talk", "BF Talk", "BF Talk", 0, 0, 0, 0}};
+            dirty_ = true;
+        } else {
+            dirty_ = false;
+        }
+        auto it = std::find(names_.begin(), names_.end(), name);
+        pickName_ = it == names_.end() ? 0 : int(it - names_.begin());
+        anim_ = 0;
+        pickAnim(0);
+        leaveArmed_ = false;
+        rebuild();
+    }
+
+    void pickAnim(int i) {
+        anim_ = def_.anims.empty() ? 0 : clampv(i, 0, int(def_.anims.size()) - 1);
+        if (def_.anims.empty()) return;
+        const dialogue::Anim& an = def_.anims[size_t(anim_)];
+        animName_ = an.anim;
+        loopName_ = an.loopName;
+        idleName_ = an.idleName;
+    }
+
+    // Psych's dialogue box with one line of this character, typed again,
+    // and the ghosts of the chosen animation where it stands.
+    void rebuild() {
+        dialogue::File d;
+        dialogue::Line l;
+        l.portrait = name_.empty() ? std::string("bf") : name_;
+        l.expression = def_.anims.empty() ? std::string("talk") : def_.anims[size_t(clampv(anim_, 0, int(def_.anims.size()) - 1))].anim;
+        l.text = "Lorem ipsum dolor sit amet";
+        d.lines.push_back(l);
+        dialogue::Box::Hooks h;
+        const std::string who = l.portrait;
+        h.character = [this, who](const std::string& n, dialogue::Character& out) {
+            if (n != who) return false;
+            out = def_;
+            return true;
+        };
+        box_ = std::make_unique<dialogue::Box>(sc_.files, std::move(d), std::move(h));
+        box_->setEditorLook(true);
+        box_->setBubble(bubble_);
+        box_->showLine(0);
+        // The ghosts: copies of the character where it stops.
+        ghostOn_ = false;
+        if (box_->portraits().empty() || def_.anims.empty()) return;
+        const dialogue::Portrait& p = *box_->portraits().front();
+        if (!p.sprite.graphic) return;
+        ghostLoop_ = p.sprite;
+        ghostIdle_ = p.sprite;
+        const float gx = p.def.pos == "center" ? p.sprite.x : p.startingPos, gy = p.def.pos == "center" ? p.startingPos : p.sprite.y;
+        const dialogue::Anim& an = def_.anims[size_t(clampv(anim_, 0, int(def_.anims.size()) - 1))];
+        for (scene::Sprite* g : {&ghostLoop_, &ghostIdle_}) {
+            g->x = gx;
+            g->y = gy;
+            g->alpha = 0.6f;
+        }
+        ghostLoop_.color = 0xFF0000;
+        ghostIdle_.color = 0x0000FF;
+        if (!ghostLoop_.play(an.anim, true)) ghostLoop_.play(an.anim + dialogue::Box::kIdleSuffix, true);
+        if (!ghostIdle_.play(an.anim + dialogue::Box::kIdleSuffix, true)) ghostIdle_.play(an.anim, true);
+        ghostLoop_.offsetX = an.loopX;
+        ghostLoop_.offsetY = an.loopY;
+        ghostIdle_.offsetX = an.idleX;
+        ghostIdle_.offsetY = an.idleY;
+        ghostOn_ = true;
+    }
+
+    void save() {
+        const std::string n = fileName(name_);
+        if (n.empty()) {
+            status_.set("Type the character's file name", true);
+            return;
+        }
+        const std::string path = withSlash(mod_.roots[0]) + "images/dialogue/" + n + ".json";
+        const std::string text = dialogue::writeCharacter(def_, oldText_);
+        std::string err;
+        if (!saveText(path, text, err)) {
+            status_.set(err, true);
+            return;
+        }
+        oldText_ = text;
+        name_ = n;
+        dirty_ = leaveArmed_ = false;
+        names_ = listNames(sc_, "images/dialogue/", ".json");
+        status_.set("Saved " + path);
+    }
+
+    void drawPanel() {
+        const float x = kPanelX, w = kPanelW, rh = 26;
+        panelBg({x - 6, 8, w + 12, 420}, 0.03f);
+        DrawRectangleRoundedLinesEx({x - 6, 8, w + 12, 420}, 0.03f, 6, 1.5f, Color{110, 92, 150, 160});
+        float y = 14;
+        static const char* const tabs[3] = {"Type", "Animations", "Character"};
+        const float tw = (w - 8) / 3;
+        for (int i = 0; i < 3; ++i)
+            if (ui_.tab({x + float(i) * (tw + 4), y, tw, rh}, tabs[i], tab_ == i) && tab_ != i) {
+                tab_ = i;
+                rebuild();
+            }
+        y += rh + 12;
+        if (tab_ == 0) {
+            static const char* const where[3] = {"left", "center", "right"};
+            static const char* const labels[3] = {"Left", "Center", "Right"};
+            for (int i = 0; i < 3; ++i) {
+                bool on = def_.pos == where[i];
+                if (ui_.check({x, y, w, rh}, labels[i], on) && on) {
+                    def_.pos = where[i];
+                    changed();
+                    rebuild();
+                }
+                y += rh + 8;
+            }
+            gfx::text(FontId::Ui, "Where it stands when it speaks", x, y, 15, kDim);
+        } else if (tab_ == 1) {
+            std::vector<std::string> list;
+            for (const dialogue::Anim& an : def_.anims) list.push_back(an.anim);
+            if (list.empty()) list.push_back("(none)");
+            int pick = anim_;
+            if (ui_.dropdown("anims", {x, y, w, rh}, "Animations", list, pick, 120) && !def_.anims.empty()) {
+                pickAnim(pick);
+                rebuild();
+            }
+            y += rh + 10;
+            ui_.text("aname", {x, y, w, rh}, "Animation name", animName_, 150);
+            y += rh + 4;
+            ui_.text("aloop", {x, y, w, rh}, "Loop name (.xml)", loopName_, 150);
+            y += rh + 4;
+            ui_.text("aidle", {x, y, w, rh}, "Idle name (.xml)", idleName_, 150);
+            y += rh + 8;
+            if (ui_.button({x, y, w * 0.5f - 3, rh}, "Add/Update")) addOrUpdate();
+            if (ui_.button({x + w * 0.5f + 3, y, w * 0.5f - 3, rh}, "Remove")) removeAnim();
+            y += rh + 8;
+            gfx::text(FontId::Ui, "Loop: its talking frames; Idle: when the line is typed", x, y, 15, kDim);
+        } else {
+            if (ui_.text("image", {x, y, w, rh}, "Image file", def_.image, 120)) changed();
+            y += rh + 4;
+            double px = def_.x, py = def_.y, sc = def_.scale;
+            if (ui_.stepper({x, y, w, rh}, "Position X", px, 10, -2000, 2000, "%.0f")) {
+                def_.x = float(px);
+                changed();
+                rebuild();
+            }
+            y += rh + 4;
+            if (ui_.stepper({x, y, w, rh}, "Position Y", py, 10, -2000, 2000, "%.0f")) {
+                def_.y = float(py);
+                changed();
+                rebuild();
+            }
+            y += rh + 4;
+            if (ui_.stepper({x, y, w, rh}, "Scale", sc, 0.05, 0.1, 10, "%.2f")) {
+                def_.scale = float(sc);
+                changed();
+                rebuild();
+            }
+            y += rh + 4;
+            if (ui_.check({x, y, w, rh}, "No Antialiasing", def_.noAntialiasing)) {
+                changed();
+                rebuild();
+            }
+            y += rh + 8;
+            if (ui_.button({x, y, w, rh}, "Reload Image")) rebuild();
+            y += rh + 12;
+            std::vector<std::string> list = names_;
+            if (list.empty()) list.push_back("(none yet)");
+            int pick = pickName_;
+            if (ui_.dropdown("load", {x, y, w, rh}, "Load", list, pick, 120) && !names_.empty()) load(names_[size_t(pick)]);
+            y += rh + 4;
+            ui_.text("fname", {x, y, w * 0.62f, rh}, "File name", name_, 120);
+            if (ui_.button({x + w * 0.62f + 6, y, w * 0.38f - 6, rh}, "Save")) save();
+            y += rh + 6;
+            gfx::text(FontId::Ui, "images/dialogue/<file>.json; picture images/dialogue/<image>", x, y, 15, kDim);
+        }
+    }
+
+    // JS Engine: a name it has changes that animation's parts; a new name adds one.
+    void addOrUpdate() {
+        const std::string n = trim(animName_);
+        if (n.empty()) {
+            status_.set("Type the animation's name", true);
+            return;
+        }
+        int at = -1;
+        for (size_t i = 0; i < def_.anims.size(); ++i)
+            if (def_.anims[i].anim == n) at = int(i);
+        if (at < 0) {
+            def_.anims.push_back({n, loopName_, idleName_, 0, 0, 0, 0});
+            at = int(def_.anims.size()) - 1;
+        } else {
+            def_.anims[size_t(at)].loopName = loopName_;
+            def_.anims[size_t(at)].idleName = idleName_;
+        }
+        changed();
+        pickAnim(at);
+        rebuild();
+    }
+
+    void removeAnim() {
+        const std::string n = trim(animName_);
+        const auto it = std::find_if(def_.anims.begin(), def_.anims.end(), [&](const dialogue::Anim& a) { return a.anim == n; });
+        if (it == def_.anims.end()) return;
+        def_.anims.erase(it);
+        changed();
+        pickAnim(std::min(anim_, int(def_.anims.size()) - 1));
+        rebuild();
+    }
+};
+
+// ------------------------------------------------------- note splash debug --
+
+// JS Engine's (Psych 0.7's) Note Splash Debug: a note splash skin,
+// images/noteSplashes/<name>.png, its four splashes over their receptors,
+// each animation's offsets moved with the arrow keys and its frame rates,
+// saved as Psych 0.7's .txt beside the picture (ENTER twice).
+class SplashDebugState : public State {
+public:
+    void enter() override {
+        mod_ = currentMod();
+        useModAndPsych(sc_, mod_);
+        loadFrames();
+    }
+    bool keyReserved(int) const override { return !ui_.focus.empty(); }
+
+    void update(double dt) override {
+        App& a = app();
+        feedUi(ui_);
+        if (forceFrame_ < 0)
+            for (scene::Sprite& s : splash_) s.updateAnim(dt);
+        visibleTime_ -= dt;
+        pressEnterToSave_ -= dt;
+        missingTime_ -= dt;
+        if (!ui_.focus.empty()) return;
+        Input& in = a.input;
+        if (in.pressed(KEY_ESCAPE)) {
+            a.change(makeEditorMenu());
+            return;
+        }
+        if (in.pressed(KEY_A)) select(sel_ - 1);
+        else if (in.pressed(KEY_D)) select(sel_ + 1);
+        if (maxAnims_ < 1) return;
+        int mx = 0, my = 0;
+        if (in.pressed(KEY_LEFT)) mx = -1;
+        else if (in.pressed(KEY_RIGHT)) mx = 1;
+        if (in.pressed(KEY_UP)) my = 1;
+        else if (in.pressed(KEY_DOWN)) my = -1;
+        if (shiftDown(in)) mx *= 10, my *= 10;
+        if (mx != 0 || my != 0) {
+            std::pair<float, float>& o = offsets(sel_);
+            o.first -= float(mx);
+            o.second += float(my);
+            applyOffsets();
+        }
+        if (ctrlDown(in)) {
+            if (in.pressed(KEY_C)) {
+                copied_ = offsets(sel_);
+                haveCopy_ = true;
+            } else if (in.pressed(KEY_V) && haveCopy_) {
+                offsets(sel_) = copied_;
+                applyOffsets();
+            }
+        }
+        if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) {
+            if (pressEnterToSave_ > 0) {
+                saveFile();
+                sfxPlay(Sfx::Confirm);
+                pressEnterToSave_ = 0;
+                visibleTime_ = 3;
+            } else {
+                savedText_ = "Press ENTER again to save.";
+                pressEnterToSave_ = 0.5;
+                visibleTime_ = 0.5;
+            }
+        }
+        if (in.pressed(KEY_SPACE)) changeAnim(0);
+        else if (in.pressed(KEY_S) && !ctrlDown(in)) changeAnim(-1);
+        else if (in.pressed(KEY_W)) changeAnim(1);
+        bool moved = false;
+        if (in.pressed(KEY_Q)) moved = true, --forceFrame_;
+        else if (in.pressed(KEY_E)) moved = true, ++forceFrame_;
+        if (moved) {
+            forceFrame_ = clampv(forceFrame_, 0, std::max(0, maxFrame_ - 1));
+            for (scene::Sprite& s : splash_) {
+                const scene::Anim* an = s.curAnim();
+                if (!an || an->frames.empty()) continue;
+                s.paused = true;
+                s.animFrame = std::min(forceFrame_, int(an->frames.size()) - 1);
+                s.frame = an->frames[size_t(s.animFrame)];
+                s.finished = false;
+            }
+        }
+    }
+
+    void draw() override {
+        App& a = app();
+        SceneRenderer::smoothScaling = a.settings.antialiasing;
+        gfx::beginCanvas();
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{128, 128, 128, 255});
+        DrawRectangleRec({float(sel_) * 220 + 220, 270, 150, 150}, fade(BLACK, 0.4f));
+        PsychUi& ui = psychUi();
+        for (int i = 0; i < 4; ++i) {
+            const float x = float(i) * 220 + 240, y = 290;
+            if (!ui.strum(i, {x + kSwag * 0.5f, y + kSwag * 0.5f}, kSwag, 0, 0.75f, 0, 0))
+                DrawRectangleRoundedLinesEx({x, y, kSwag, kSwag}, 0.3f, 6, 3, fade(WHITE, 0.75f));
+        }
+        // In the receptors' colours, as Psych's RGB shader draws them.
+        for (int i = 0; i < 4; ++i) {
+            const scene::Sprite& s = splash_[size_t(i)];
+            if (!s.graphic || s.cur < 0) continue;
+            ui.beginColours(a.settings.noteColors[i]);
+            rend_.drawLoose(s);
+            ui.endColours();
+        }
+        {
+            i18n::Untranslated asIs;
+            if (maxAnims_ > 0) {
+                pm::vcr("Current Animation: " + std::to_string(curAnim_) + " / " + std::to_string(maxAnims_), 640, 50, 16, WHITE, 0, 1.25f);
+                pm::vcr("(Press W/S to change)", 640, 68, 16, WHITE, 0, 1.25f);
+                pm::vcr(forceFrame_ < 0 ? std::string("Force Frame Disabled")
+                                        : "Force Frame: " + std::to_string(forceFrame_ + 1) + " / " + std::to_string(maxFrame_),
+                        640, 100, 16, WHITE, 0, 1.25f);
+                pm::vcr("(Press Q/E to change)", 640, 118, 16, WHITE, 0, 1.25f);
+                const std::pair<float, float> o = offsets(sel_);
+                pm::vcr("[" + jnum(o.first) + ", " + jnum(o.second) + "]", 640, 150, 16, WHITE, 0, 1.25f);
+            } else {
+                pm::vcr("INVALID ANIMATION NAME", 640, 50, 16, WHITE, 0, 1.25f);
+            }
+            static const char* const help[4] = {"Press SPACE to Reset animation", "Press ENTER twice to save to the mod's images/noteSplashes/",
+                                                "A/D change selected note - Arrow Keys to change offset (Hold shift for 10x)", "Ctrl + C/V - Copy & Paste"};
+            for (int i = 0; i < 4; ++i) pm::vcr(help[i], 840, 520 + 22.0f * float(i), 16, WHITE, 0, 1.25f);
+            if (visibleTime_ > 0) pm::vcr(savedText_, 640, 340, 24, WHITE, 0, 1.5f);
+        }
+        drawWidgets();
+        if (missingTime_ > 0) {
+            DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.6f));
+            i18n::Untranslated asIs;
+            pm::vcr("ERROR WHILE LOADING IMAGE:", 640, 320, 24, WHITE, 0, 1.5f);
+            pm::vcr(missingName_, 640, 352, 24, WHITE, 0, 1.5f);
+        }
+        ui_.overlays();
+        hints("A/D note   arrows offset   W/S animation   Q/E frame   SPACE again   ENTER twice save   ESC back");
+        gfx::endCanvas();
+    }
+
+private:
+    static constexpr float kSwag = 160 * 0.7f;  // Note.swagWidth
+    static constexpr const char* kColours[4] = {"purple", "blue", "green", "red"};
+    scene::Scene sc_;
+    SceneRenderer rend_;
+    Ui ui_;
+    ModChoice mod_;
+    SplashConfig cfg_;
+    std::array<scene::Sprite, 4> splash_;
+    std::string texture_ = "noteSplashes", imageEdit_ = "noteSplashes", animEdit_, savedText_, missingName_;
+    int sel_ = 0, curAnim_ = 1, maxAnims_ = 0, maxFrame_ = 0, forceFrame_ = -1;
+    double visibleTime_ = 0, pressEnterToSave_ = 0, missingTime_ = 0;
+    std::pair<float, float> copied_{0, 0};
+    bool haveCopy_ = false;
+
+    // Psych 0.7: images/noteSplashes/<name>.png and its .txt, the default's
+    // settings when it has none.
+    void loadFrames() {
+        scene::GraphicPtr g = sc_.gfx.atlas("noteSplashes/" + texture_);
+        sc_.gfx.missing.clear();
+        if (!g || g->frames.empty()) {
+            missingName_ = imageEdit_;
+            missingTime_ = 2.5;
+            sfxPlay(Sfx::Cancel);
+            if (texture_ != "noteSplashes") {
+                texture_ = imageEdit_ = "noteSplashes";
+                loadFrames();
+            }
+            return;
+        }
+        for (int i = 0; i < 4; ++i) {
+            scene::Sprite& s = splash_[size_t(i)];
+            s = scene::Sprite{};
+            s.setGraphic(g);
+            s.x = float(i) * 220 + 240 - kSwag * 0.95f;
+            s.y = 290 - kSwag;
+            s.antialiasing = app().settings.antialiasing;
+        }
+        cfg_ = SplashConfig{};
+        std::string text;
+        std::string p = sc_.files.find("images/noteSplashes/" + texture_ + ".txt");
+        if (p.empty()) p = sc_.files.find("images/noteSplashes/noteSplashes.txt");
+        if (!p.empty() && scene::readFile(p, text)) parseSplashTxt(text, cfg_);
+        if (cfg_.anim.empty()) cfg_.anim = "note splash";
+        if (cfg_.offsets.empty()) cfg_.offsets.push_back({0, 0});
+        animEdit_ = cfg_.anim;
+        reloadAnims();
+    }
+
+    void reloadAnims() {
+        maxAnims_ = 0;
+        for (scene::Sprite& s : splash_) {
+            s.anims.clear();
+            s.cur = -1;
+        }
+        if (!splash_[0].graphic) return;
+        const std::vector<psych::AtlasFrame>& frames = splash_[0].graphic->frames;
+        for (int k = 1; k < 100; ++k) {
+            std::array<std::vector<int>, 4> f;
+            bool all = true;
+            for (int d = 0; d < 4 && all; ++d) {
+                f[size_t(d)] = psych::framesByPrefix(frames, cfg_.anim + " " + kColours[d] + " " + std::to_string(k));
+                all = !f[size_t(d)].empty();
+            }
+            if (!all) break;
+            for (int d = 0; d < 4; ++d)
+                splash_[size_t(d)].addAnim(scene::Anim{"note" + std::to_string(d) + "-" + std::to_string(k), std::move(f[size_t(d)]), 24, false});
+            ++maxAnims_;
+        }
+        curAnim_ = 1;
+        changeAnim(0);
+    }
+
+    static int wrap(int v, int lo, int hi) {
+        const int n = hi - lo + 1;
+        return n <= 0 ? lo : lo + (((v - lo) % n) + n) % n;
+    }
+
+    // The offsets of note `sel` in the animation shown: Psych's id, the
+    // list grown by copies of its own entries as Psych's selectedArray does.
+    std::pair<float, float>& offsets(int sel) {
+        const int id = sel + (curAnim_ - 1) * 4;
+        if (cfg_.offsets.empty()) cfg_.offsets.push_back({0, 0});
+        while (int(cfg_.offsets.size()) <= id) cfg_.offsets.push_back(cfg_.offsets[size_t(wrap(id, 0, int(cfg_.offsets.size()) - 1))]);
+        return cfg_.offsets[size_t(id)];
+    }
+
+    void applyOffsets() {
+        for (int i = 0; i < 4; ++i) {
+            const std::pair<float, float> o = offsets(i);
+            splash_[size_t(i)].offsetX = 10 + o.first;
+            splash_[size_t(i)].offsetY = 10 + o.second;
+        }
+    }
+
+    void changeAnim(int change) {
+        maxFrame_ = 0;
+        forceFrame_ = -1;
+        if (maxAnims_ < 1) return;
+        curAnim_ += change;
+        if (curAnim_ > maxAnims_) curAnim_ = 1;
+        else if (curAnim_ < 1) curAnim_ = maxAnims_;
+        for (int i = 0; i < 4; ++i) {
+            scene::Sprite& s = splash_[size_t(i)];
+            s.paused = false;
+            s.play("note" + std::to_string(i) + "-" + std::to_string(curAnim_), true);
+            if (scene::Anim* an = s.anim("note" + std::to_string(i) + "-" + std::to_string(curAnim_))) {
+                maxFrame_ = std::max(maxFrame_, int(an->frames.size()));
+                const int lo = std::min(cfg_.fpsMin, cfg_.fpsMax), hi = std::max(cfg_.fpsMin, cfg_.fpsMax);
+                an->fps = double(GetRandomValue(lo, hi));
+            }
+        }
+        applyOffsets();
+    }
+
+    void select(int i) { sel_ = ((i % 4) + 4) % 4; }
+
+    void saveFile() {
+        const size_t maxLen = size_t(std::max(1, maxAnims_)) * 4;
+        while (cfg_.offsets.size() > maxLen) cfg_.offsets.pop_back();
+        std::string s = cfg_.anim + "\n" + std::to_string(cfg_.fpsMin) + " " + std::to_string(cfg_.fpsMax);
+        for (const auto& [x, y] : cfg_.offsets) s += "\n" + jnum(x) + " " + jnum(y);
+        const std::string path = withSlash(mod_.roots[0]) + "images/noteSplashes/" + fileName(texture_) + ".txt";
+        std::string err;
+        savedText_ = saveText(path, s, err) ? "Saved to: " + path : err;
+    }
+
+    void drawWidgets() {
+        const float x = 40, w = 400, rh = 26;
+        panelBg({x - 8, 470, w + 16, 238}, 0.04f);
+        float y = 478;
+        if (ui_.text("img", {x, y, w, rh}, "Image name", imageEdit_, 140) && false) {
+        }
+        if (ui_.focus != "img" && imageEdit_ != texture_ && !imageEdit_.empty()) {  // finished typing: the new picture
+            texture_ = fileName(imageEdit_);
+            loadFrames();
+        }
+        y += rh + 6;
+        double lo = cfg_.fpsMin, hi = cfg_.fpsMax;
+        if (ui_.stepper({x, y, w, rh}, "Min framerate", lo, 1, 1, 60, "%.0f")) {
+            cfg_.fpsMin = int(lo);
+            if (cfg_.fpsMax < cfg_.fpsMin) cfg_.fpsMax = cfg_.fpsMin;
+        }
+        y += rh + 4;
+        if (ui_.stepper({x, y, w, rh}, "Max framerate", hi, 1, 1, 60, "%.0f")) {
+            cfg_.fpsMax = int(hi);
+            if (cfg_.fpsMin > cfg_.fpsMax) cfg_.fpsMin = cfg_.fpsMax;
+        }
+        y += rh + 6;
+        if (ui_.text("anim", {x, y, w, rh}, "Animation name", animEdit_, 140)) {
+            cfg_.anim = animEdit_;
+            reloadAnims();
+        }
+        y += rh + 8;
+        std::vector<std::string> skins = listNames(sc_, "images/noteSplashes/", ".png");
+        if (!skins.empty()) {
+            int pick = 0;
+            for (size_t i = 0; i < skins.size(); ++i)
+                if (skins[i] == texture_) pick = int(i);
+            if (ui_.dropdown("skins", {x, y, w, rh}, "Skins", skins, pick, 140)) {
+                texture_ = imageEdit_ = skins[size_t(pick)];
+                loadFrames();
+            }
+        }
+        y += rh + 8;
+        gfx::text(FontId::Ui, "Saved into " + modLabel(mod_) + ": images/noteSplashes/<name>.txt", x, y, 15, kDim);
+    }
+};
+
 }  // namespace
 
 std::unique_ptr<State> makeScriptEditor() { return std::make_unique<ScriptEditorState>(); }
@@ -2484,5 +4078,9 @@ std::unique_ptr<State> makeEditorMenu() { return std::make_unique<EditorMenuStat
 std::unique_ptr<State> makeCharacterEditor() { return std::make_unique<CharacterEditorState>(); }
 std::unique_ptr<State> makeStageEditor() { return std::make_unique<StageEditorState>(); }
 std::unique_ptr<State> makeEventEditor() { return std::make_unique<EventEditorState>(); }
+std::unique_ptr<State> makeWeekEditor() { return std::make_unique<WeekEditorState>(); }
+std::unique_ptr<State> makeDialogueEditor() { return std::make_unique<DialogueEditorState>(); }
+std::unique_ptr<State> makeDialoguePortraitEditor() { return std::make_unique<DialoguePortraitEditorState>(); }
+std::unique_ptr<State> makeSplashDebug() { return std::make_unique<SplashDebugState>(); }
 
 }  // namespace gh

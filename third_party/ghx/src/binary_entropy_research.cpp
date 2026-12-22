@@ -121,6 +121,7 @@ S encode_binary_entropy(V raw){
     for(const auto& stored_wire:binary_entropy_stored_candidates(raw)){
         V body=V(stored_wire).substr(5);
         for(unsigned codec:{0u,1u,2u,21u}){
+            if(!encodes_codec(codec))continue;  // a portable build writes no bzip2 or LZMA2
             auto stored=encode_outer(codec,body);if(codec&&stored.size()>=body.size())continue;
             S wire;put(wire,codec,1);put(wire,body.size(),4);wire+=stored;
             if(wire.size()>max_block)continue;

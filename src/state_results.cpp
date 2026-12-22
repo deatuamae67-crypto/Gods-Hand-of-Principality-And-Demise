@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "app.hpp"
+#include "hud_text.hpp"
 #include "i18n.hpp"
 #include "pulseforge_ui.hpp"
 #include "common.hpp"
@@ -111,7 +112,8 @@ private:
         else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
         if (r_.renderSeconds >= 0) {  // Render Mode: how long recording the song took
             i18n::Untranslated asIs;
-            pf::text(std::string(i18n::tr("RENDER TIME")) + "  " + fmtDuration(r_.renderSeconds), 290, ly, 1.15f, p.accent, Align::Center);
+            pf::text(std::string(i18n::tr("RENDER TIME")) + "  " + fmtDurationDec(r_.renderSeconds, app().settings.timeDecimals), 290, ly, 1.15f,
+                     p.accent, Align::Center);
             ly += 22;
             if (r_.renderSeconds > 0.01 && r_.renderVideoSeconds > 0)
                 pf::text(TextFormat(i18n::trf("%s of video, %.2fx real time"), fmtDuration(r_.renderVideoSeconds).c_str(),

@@ -37,6 +37,11 @@ public:
     double duration() const;
     void setVolume(float v);
     void close();
+    // The media player (issue #114): where it is, a jump, and a pause (the
+    // sound stops with the picture; update() is not called meanwhile).
+    double time() const;
+    void seek(double seconds);
+    void pause(bool on);
 
     // pl_mpeg callbacks
     void onVideo(void* frame);
@@ -63,6 +68,11 @@ struct VideoSource {
     bool converting = false;
 };
 VideoSource findVideo(const scene::Files& files, const std::string& name, const std::string& baseDir);
+
+// A file of the media player (issue #114) as it can play: itself, or a copy
+// converted once with ffmpeg into cache/ (a video into MPEG-1, a song into
+// Ogg Vorbis), as findVideo's.
+VideoSource playableMedia(const std::string& path, bool video, const std::string& baseDir);
 
 // A song's background video: Background.mpg (or .mpeg, any letter case) in
 // the folder of one of `places` (a song's audio file, its chart folder...).

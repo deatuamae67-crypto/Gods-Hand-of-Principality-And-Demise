@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <limits>
 
 namespace gh {
 
@@ -80,7 +82,8 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     combo = maxCombo = misses = Count();
     opponentHits = Count();
     autoLanes_.reset();
-    mult_[0] = mult_[1] = 1;
+    multSteps_[0].clear();
+    multSteps_[1].clear();
     counts.fill(Count());
     health = 1.0;
     dead = false;
@@ -92,8 +95,22 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
 }
 
 void Session::addHealth(double v) {
-    health = std::min(maxHealth, std::max(0.0, health + v));
-    if (health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
+    // Over Health (issues #104 and #140): yours past the top to the end of
+    // the frame (settleOver); under 0 - where only the opponent's drain takes
+    // it (drainHealth) - a gain climbs back from where it is, and a loss ends
+    // the run as at 0.
+    const double top = cfg_.overBf ? std::max(maxHealth, health + v) : maxHealth;
+    const double bottom = std::min(0.0, health);
+    health = std::clamp(health + v, bottom, std::max(bottom, top));
+    if (v < 0 && health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
+}
+
+// The opponent's drain (issue #104): it empties the bar down to 0 at most -
+// past it for the frame with the opponent's Over Health - and never ends the
+// run itself.
+void Session::drainHealth(double v) {
+    if (v < 0) return addHealth(-v);  // a negative drain gives health
+    health = std::max(cfg_.overOpp ? -std::numeric_limits<double>::infinity() : std::min(0.0, health), health - v);
 }
 
 void Session::emit(const GameEvent& event,const EventVisitor* visitor){
@@ -120,13 +137,18 @@ void Session::hitNote(int lane, size_t idx, double songMs, bool bot,const EventV
     const RatingInfo& info = kRatings[r];
     Count small, scaled;
     const Count& base = countRef(n, small);
-    const Count& k = mult_[1] == 1 ? base : (scaled = base.times(uint64_t(mult_[1])));
+    const long long mul = multAt(1, n.t);
+    const Count& k = mul == 1 ? base : (scaled = base.times(uint64_t(mul)));
     hitUnseen(n, k);
     score.addTimes(k, uint64_t(info.score));
     combo += k;
     if (maxCombo < combo) maxCombo = combo;
     counts[r] += k;
-    addHealth(info.health);
+    // Times the note multiplier, as the opponent's drain is (issue #104: a
+    // side hitting far more notes than the opponent keeps its health), and
+    // for every note of the stack (issue #161); a bad hit's loss once, as a miss.
+    if (info.health >= 0) gainHealth(stackHealth(n, info.health * double(mul)));
+    else loseHealth(-info.health);
     // Timing errors for the results graph: past kMaxHitErrors hits only every
     // other one is kept (then every fourth...), so memory stays bounded.
     if (++errTick_ >= errStride_) {
@@ -161,7 +183,8 @@ void Session::missNote(int lane, size_t idx,const EventVisitor* visitor) {
     misses += c;
     combo = Count();
     score.subTimes(c, 10);
-    addHealth(-0.0475);  // once per stack, like Psych removing the stacked duplicates
+    loseHealth(0.0475);  // once per stack, like Psych removing the stacked duplicates
+    missed();
     GameEvent e{};
     e.type = GameEvent::PlayerMiss;
     e.lane = uint16_t(lane);
@@ -180,6 +203,12 @@ void Session::press(int lane, double songMs) {
     std::vector<LaneNote>& v = lanes_[1][lane];
     const double win = cfg_.windows[kSinful] * cfg_.rate;  // Safe Frames
     const double mineWin = cfg_.windows[kDivine] * cfg_.rate;
+    // More Spammable Inputs reaches notes as JS Engine does (Psych 0.6.3's
+    // earlyHitMult of 0.5): half the window early, the whole window late.
+    // A key mashed through a stream then hits each note as it comes near,
+    // not the moment it enters the window, 166 ms early, as a WACK that
+    // takes health (issue #134: a full combo with no misses still died).
+    const double ahead = cfg_.ezSpam ? win * 0.5 : win;
     long long best = -1, mine = -1;
     size_t reach = 0;  // More Spammable Inputs: the notes in reach, up to 3
     size_t first = cursor_[1][lane];
@@ -200,12 +229,13 @@ void Session::press(int lane, double songMs) {
             if (mine < 0 && std::fabs(n.t - songMs) <= mineWin) mine = (long long)j;
             continue;
         }
+        if (n.t > songMs + ahead) continue;  // not in reach yet (a mine still can be)
         if (best < 0) best = (long long)j;
         if (!cfg_.ezSpam || ++reach > 2) break;
     }
     if (best >= 0 && reach > 2) {
         // JS Engine: more than two in reach, every one of them is hit.
-        for (size_t j = size_t(best); j < v.size() && v[j].t <= songMs + win; ++j)
+        for (size_t j = size_t(best); j < v.size() && v[j].t <= songMs + ahead; ++j)
             if (v[j].state == kPending && v[j].kind != kMine && v[j].t >= songMs - win) hitNote(lane, j, songMs, false);
     } else if (best >= 0) {
         hitNote(lane, size_t(best), songMs, false);
@@ -213,7 +243,8 @@ void Session::press(int lane, double songMs) {
         LaneNote& n = v[size_t(mine)];
         n.state = kMineHit;
         combo = Count();
-        addHealth(-0.3);
+        loseHealth(0.3);  // Psych's Hurt Note: a miss of 0.3 (JS Engine: Instakill on Miss too)
+        missed();
         GameEvent e{};
         e.type = GameEvent::PlayerMine;
         e.lane = uint16_t(lane);
@@ -225,7 +256,8 @@ void Session::press(int lane, double songMs) {
         ++misses;
         combo = Count();
         score.sub(10);
-        addHealth(-0.04);
+        loseHealth(0.04);
+        missed();
         GameEvent e{};
         e.type = GameEvent::GhostMiss;
         e.lane = uint16_t(lane);
@@ -272,9 +304,11 @@ void Session::letGo(int lane, size_t idx, double songMs) {
         n.state = kDropped;
         ++misses;
         combo = Count();
-        addHealth(-0.0475);
+        loseHealth(0.0475);
+        missed();
         e.type = GameEvent::HoldDrop;
     } else {
+        holdPieces(n, std::numeric_limits<double>::infinity());  // let go of at its very end: held
         n.state = kHeldDone;
         e.type = GameEvent::HoldDone;
     }
@@ -298,10 +332,49 @@ void Session::startHold(int side, int lane, size_t idx, double songMs,const Even
     ah = (long long)idx;
 }
 
+double Session::pieceStep(LaneNote& n) const {
+    if (!(n.pieceStep > 0)) {
+        const double step = cfg_.stepMsAt ? cfg_.stepMsAt(n.t) : 125.0;
+        n.pieceStep = float(step > 0.01 && std::isfinite(step) ? step : 125.0);
+    }
+    return n.pieceStep;
+}
+
+void Session::holdPieces(LaneNote& n, double songMs) {
+    if (cfg_.holdsOneHit || n.len <= 0) return;
+    const double step = pieceStep(n);
+    if (n.len < step) return;  // no pieces: shorter than a step
+    // floor(length / step) + 1 pieces (a hair's leeway: the step is kept as a float).
+    const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    const double piece = stackHealth(n, 0.023);  // each held note of the stack (issue #161)
+    while (n.pieces < total && n.t + step * n.pieces <= songMs) {
+        gainHealth(piece * double(multAt(1, n.t + step * n.pieces)));
+        ++n.pieces;
+    }
+}
+
+// The opponent's held notes (issue #143): with Act as one hit for holds off,
+// each of their pieces drains as a note of its own does - as your pieces
+// give health, and JS Engine's sustain pieces drain it.
+void Session::drainPieces(LaneNote& n, double songMs) {
+    if (cfg_.holdsOneHit || n.len <= 0 || cfg_.drain == 0) return;
+    const double step = pieceStep(n);
+    if (n.len < step) return;
+    const double total = std::min(65535.0, std::floor(n.len / step + 1e-4) + 1);
+    const double piece = stackHealth(n, cfg_.drain);  // each held note of the stack (issue #161)
+    while (n.pieces < total && n.t + step * n.pieces <= songMs) {
+        const double mul = double(multAt(0, n.t + step * n.pieces));
+        if (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * mul)
+            drainHealth(piece * mul);
+        ++n.pieces;
+    }
+}
+
 void Session::finishHold(int side, int lane, size_t idx,const EventVisitor* visitor) {
     LaneNote& n = lanes_[side][lane][idx];
     n.state = kHeldDone;
-    if (side != 1) return;
+    if (side != 1) return drainPieces(n, std::numeric_limits<double>::infinity());
+    holdPieces(n, std::numeric_limits<double>::infinity());  // held to its end: every piece
     GameEvent e{};
     e.type = GameEvent::HoldDone;
     e.id = n.id;
@@ -317,7 +390,6 @@ void Session::updateStreaming(double songMs,const EventVisitor& visitor){
     updateImpl(songMs,&visitor);
 }
 void Session::updateImpl(double songMs,const EventVisitor* visitor) {
-    const double dt = lastMs_ > -1e17 ? std::max(0.0, songMs - lastMs_) : 0.0;
     lastMs_ = songMs;
     const double win = cfg_.windows[kSinful] * cfg_.rate;
     for (int lane = 0; lane < keys_; ++lane) {
@@ -330,7 +402,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                 finishHold(1, lane, size_t(h),visitor);
                 h = -1;
             } else {
-                addHealth(0.00018 * dt / cfg_.rate);
+                holdPieces(n, songMs);
             }
         }
         size_t& c = cursor_[1][lane];
@@ -361,11 +433,13 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                 } else {
                     Count small;
                     const Count& c = countRef(n, small);
-                    opponentHits.addTimes(c, uint64_t(mult_[0]));
-                    if (!n.seen) skipped_.addTimes(c, uint64_t(mult_[0]));
-                    // JS Engine's health drain: once a note (a stack once, as a miss), times the multiplier.
-                    if (cfg_.drain != 0 && (cfg_.drainAlways || health > cfg_.drainFloor * double(mult_[0])))
-                        addHealth(-cfg_.drain * double(mult_[0]));
+                    const long long mul = multAt(0, n.t);
+                    opponentHits.addTimes(c, uint64_t(mul));
+                    if (!n.seen) skipped_.addTimes(c, uint64_t(mul));
+                    // JS Engine's health drain: each note (every note of a stack, issue
+                    // #161, as JS Engine's opponentNoteHit drains for each), times the multiplier.
+                    if (cfg_.drain != 0 && (cfg_.drainAlways || cfg_.overOpp || health > cfg_.drainFloor * double(mul)))
+                        drainHealth(stackHealth(n, cfg_.drain * double(mul)));
                     n.state = n.len > 0 ? kHolding : kHit;
                     if (n.len > 0) startHold(0, lane, oc, songMs,visitor);  // a sustain still running goes on
                     GameEvent e{};
@@ -382,9 +456,15 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
             }
             ++oc;
         }
-        if (oh >= 0 && songMs >= o[size_t(oh)].t + o[size_t(oh)].len) {
-            o[size_t(oh)].state = kHeldDone;
-            oh = -1;
+        if (oh >= 0) {
+            LaneNote& n = o[size_t(oh)];
+            if (songMs >= n.t + n.len) {
+                drainPieces(n, std::numeric_limits<double>::infinity());
+                n.state = kHeldDone;
+                oh = -1;
+            } else {
+                drainPieces(n, songMs);
+            }
         }
     }
     // Holds overlapped by a later one in their lane, each to its own end.
@@ -398,7 +478,8 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
         if (songMs >= n.t + n.len) {
             finishHold(b.side, b.lane, b.idx,visitor);
         } else {
-            if (b.side == 1) addHealth(0.00018 * dt / cfg_.rate);
+            if (b.side == 1) holdPieces(n, songMs);
+            else drainPieces(n, songMs);
             bgHolds_[kept++] = b;
         }
     }
@@ -415,6 +496,7 @@ void Session::rewindTo(double songMs) {
             for (size_t i = first; i < v.size(); ++i) {
                 v[i].state = kPending;
                 v[i].seen = 0;
+                v[i].pieces = 0;
             }
             cursor_[s][l] = first;
             activeHold_[s][l] = -1;
@@ -502,6 +584,23 @@ Count Session::countsIn(int side, int lane, size_t from, size_t to) const {
     return out;
 }
 
+void Session::setNoteMultiplier(int side, long long m, double atMs) {
+    m = std::max(1LL, m);
+    if (paged_ && m != 1) throw std::runtime_error("multipliers forbidden in paged GHX");
+    std::vector<MultStep>& v = multSteps_[side & 1];
+    auto it = std::lower_bound(v.begin(), v.end(), atMs, [](const MultStep& s, double t) { return s.t < t; });
+    if (it != v.end() && it->t == atMs) it->m = m;  // the same moment again: the last one set
+    else v.insert(it, MultStep{atMs, m});
+}
+
+long long Session::multAt(int side, double t) const {
+    const std::vector<MultStep>& v = multSteps_[side & 1];
+    if (v.empty() || t < v.front().t) return 1;
+    if (t >= v.back().t) return v.back().m;
+    auto it = std::upper_bound(v.begin(), v.end(), t, [](double x, const MultStep& s) { return x < s.t; });
+    return std::prev(it)->m;
+}
+
 Count Session::pendingUntil(int side, double toMs) const {
     side &= 1;
     Count total;
@@ -525,7 +624,46 @@ Count Session::pendingUntil(int side, double toMs) const {
     for (const BgHold& b : bgHolds_)
         if (b.side == side) addNote(lanes_[b.side][b.lane][b.idx]);
     tally.addTo(total);
-    return mult_[side] == 1 ? total : total.times(uint64_t(mult_[side]));
+    const long long mul = noteMultiplier(side);
+    return mul == 1 ? total : total.times(uint64_t(mul));
+}
+
+bool nearestNoteEnds(const std::vector<const std::vector<LaneNote>*>& lanes, const std::vector<size_t>& from,
+                     size_t count, double untilMs, std::vector<size_t>& end) {
+    struct Next {
+        double t;
+        size_t lane;
+        bool operator>(const Next& o) const { return t > o.t || (t == o.t && lane > o.lane); }
+    };
+    std::vector<Next> heap;
+    heap.reserve(lanes.size());
+    std::vector<size_t> at(lanes.size());
+    size_t total = 0;
+    for (size_t i = 0; i < lanes.size(); ++i) {
+        const std::vector<LaneNote>& v = *lanes[i];
+        const size_t c = std::min(i < from.size() ? from[i] : 0, v.size());
+        const auto stop = std::upper_bound(v.begin() + long(c), v.end(), untilMs,
+                                           [](double t, const LaneNote& n) { return t < n.t; });
+        at[i] = c;
+        total += size_t(stop - v.begin()) - c;
+        if (v.begin() + long(c) != stop) heap.push_back({v[c].t, i});
+    }
+    if (total <= count) return false;
+    // A merge of the lanes, nearest first, until `count` notes are taken.
+    std::make_heap(heap.begin(), heap.end(), std::greater<Next>());
+    for (size_t taken = 0; taken < count && !heap.empty(); ++taken) {
+        std::pop_heap(heap.begin(), heap.end(), std::greater<Next>());
+        Next& n = heap.back();
+        const std::vector<LaneNote>& v = *lanes[n.lane];
+        if (++at[n.lane] < v.size() && v[at[n.lane]].t <= untilMs) {
+            n.t = v[at[n.lane]].t;
+            std::push_heap(heap.begin(), heap.end(), std::greater<Next>());
+        } else {
+            heap.pop_back();
+        }
+    }
+    end = std::move(at);
+    return true;
 }
 
 bool Session::allResolved() const {

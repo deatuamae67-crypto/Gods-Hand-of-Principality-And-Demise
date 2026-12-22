@@ -4,10 +4,14 @@
 // Persistent options, key bindings and best scores (plain text files).
 #pragma once
 
+#include <cctype>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <string>
 #include <vector>
+
+#include "note_colors.hpp"
 
 namespace gh {
 
@@ -16,10 +20,81 @@ constexpr int kPadBase = 1000;  // gamepad buttons are mapped to codes 1000+butt
 // JS Engine's Icon Bounce types (issue #65), in its order.
 enum IconBounce : int {
     kBounceSwing, kBounceDaveBambi, kBounceOldPsych, kBounceNewPsych, kBounceVsSteve, kBouncePlank, kBounceStrident, kBounceNone,
+    // Issue #104: H-Slice's Icon Bop Types and Golden Apple's (after None, so saved settings keep theirs).
+    kBounceHSlice, kBounceHorizontal, kBounceVertical, kBounceDrill, kBounceHrk, kBounceGoldenApple,
     kIconBounceCount
 };
-inline constexpr const char* kIconBounceNames[kIconBounceCount] = {"Swing",    "Dave and Bambi", "Old Psych",       "New Psych",
-                                                                  "VS Steve", "Plank Engine",   "Strident Crisis", "None"};
+inline constexpr const char* kIconBounceNames[kIconBounceCount] = {
+    "Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "None",
+    "H-Slice", "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple"};
+
+// Options > Time bar: Psych's types, then JS Engine's of issue #104, in the
+// settings' numbering (Disabled stays 3, as before them).
+enum TimeBarType : int {
+    kTimeLeft, kTimeElapsed, kTimeSongName, kTimeOff,
+    kTimeModern, kTimeNameAndTime, kTimeLeftNoBar, kTimeElapsedNoBar, kTimeModernNoBar,
+    kTimeBarTypeCount
+};
+inline constexpr const char* kTimeBarTypeNames[kTimeBarTypeCount] = {
+    "Time Left", "Time Elapsed", "Song Name", "Disabled", "Modern Time", "Song Name + Time",
+    "Time Left (No Bar)", "Time Elapsed (No Bar)", "Modern Time (No Bar)"};
+// Whether a type draws the bar (the No Bar ones write the time alone).
+inline constexpr bool timeBarHasBar(int t) { return t == kTimeLeft || t == kTimeElapsed || t == kTimeSongName || t == kTimeModern || t == kTimeNameAndTime; }
+// Whether its text is the song's name alone, or begins with it (Psych's smaller letters).
+inline constexpr bool timeBarNamed(int t) { return t == kTimeSongName || t == kTimeNameAndTime; }
+// Options > Song percentage (issue #104): where it is written.
+enum SongPercentPlace : int { kPercentOff, kPercentLeft, kPercentMiddle, kPercentRight, kPercentCustom, kPercentPlaceCount };
+
+// Options > Pop-up speed (issue #104): how long the rating and combo popups
+// last - a beat (the rating) and two (the digits), as Psych's, or the whole
+// fall, or set times.
+enum PopupSpeed : int { kPopupBpm, kPopupFull, kPopupSlow, kPopupMedium, kPopupFast, kPopupSpeedCount };
+// Options > YT watermark place (issue #104): where the player's own text goes.
+enum YtPlace : int { kYtBottomRight, kYtTopRight, kYtTopLeft, kYtBottomLeft, kYtMiddle, kYtTopMiddle, kYtBottomMiddle, kYtPlaceCount };
+inline constexpr const char* kYtPlaceNames[kYtPlaceCount] = {"Bottom right", "Top right", "Top left", "Bottom left",
+                                                             "Middle", "Top middle", "Bottom middle"};
+// The YT watermark's text as kept: no line breaks or other control
+// characters (settings.cfg keeps one a line), at most 80 bytes, whole letters.
+inline std::string ytWatermarkClean(const std::string& in) {
+    std::string out;
+    for (unsigned char c : in)
+        if (c >= 32 && c != 127) out += char(c);
+    if (out.size() > 80) {
+        out.resize(80);
+        // The last letter, when the cut left it without all its bytes, goes.
+        size_t lead = out.size();
+        while (lead > 0 && (static_cast<unsigned char>(out[lead - 1]) & 0xC0) == 0x80) --lead;
+        if (lead > 0) {
+            const unsigned char b = static_cast<unsigned char>(out[lead - 1]);
+            const size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+            if (out.size() - (lead - 1) < need) out.resize(lead - 1);
+        }
+    }
+    return out;
+}
+// Options > Export name (issue #154): a file name for saves/<name>.json -
+// letters, digits, spaces, '-', '_', '.' and '(' ')' (other characters go),
+// 60 bytes at most, never empty ("settings") or starting with a dot.
+inline std::string exportNameClean(const std::string& in) {
+    std::string out;
+    for (unsigned char c : in)
+        if (std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')') out += char(c);
+    while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
+    if (out.size() > 60) out.resize(60);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.size() > 5 && out.compare(out.size() - 5, 5, ".json") == 0) out.resize(out.size() - 5);
+    return out;
+}
+// The time a popup's rating stays before fading (its digits twice that), at `bpm`.
+inline constexpr float popupBeat(int speed, double bpm) {
+    switch (speed) {
+        case kPopupFull: return 1.6f;  // Psych's fall takes it off the screen first
+        case kPopupSlow: return 1.0f;
+        case kPopupMedium: return 0.5f;
+        case kPopupFast: return 0.25f;
+        default: return float(60.0 / (bpm > 1.0 ? bpm : 1.0));
+    }
+}
 
 // How note splashes look (issue #76): Auto is Psych 0.6.3's or 0.7.3's with
 // the Psych interface when their pictures are found, God's Hand's otherwise.
@@ -33,8 +108,41 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pu
 // HaxePixel's Version a row of boxes along the top, over the whole picture
 // as the watermark (issue #96); JS (V2 White Text) JS (V2) in white (issue
 // #98) - last, so the numbers saved before it stay the same presets.
-enum Showcase : int { kShowcaseOff, kShowcaseAmz, kShowcaseJsV1, kShowcaseJsV2, kShowcaseHaxePixel, kShowcaseJsV2White, kShowcaseCount };
-inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off", "AMZ", "JS (V1)", "JS (V2)", "HaxePixel's Version", "JS (V2 White Text)"};
+// Issue #109 added Notes Only, Notes and Time Only, MegaOllz's Version (and
+// its White Text), H-Slice+JS Version (and Colored) and JS (V1) Colored -
+// after the others, so settings.cfg's numbers keep their presets.
+enum Showcase : int {
+    kShowcaseOff,
+    kShowcaseAmz,
+    kShowcaseJsV1,
+    kShowcaseJsV2,
+    kShowcaseHaxePixel,
+    kShowcaseJsV2White,
+    kShowcaseNotesOnly,
+    kShowcaseNotesTime,
+    kShowcaseMegaOllz,
+    kShowcaseMegaOllzWhite,
+    kShowcaseHSlice,
+    kShowcaseHSliceColored,
+    kShowcaseJsV1Colored,
+    kShowcaseCount
+};
+// Options > Over health (issue #104): which side's health may pass the bar's end.
+enum OverHealth : int { kOverHealthOff, kOverHealthBf, kOverHealthOpp, kOverHealthBoth };
+inline constexpr const char* kOverHealthNames[4] = {"Off", "BF Only", "Opponent Only", "Both"};
+inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
+                                                               "AMZ",
+                                                               "JS (V1)",
+                                                               "JS (V2)",
+                                                               "HaxePixel's Version",
+                                                               "JS (V2 White Text)",
+                                                               "Notes Only",
+                                                               "Notes and Time Only",
+                                                               "MegaOllz's Version",
+                                                               "MegaOllz's Version (White Text)",
+                                                               "H-Slice+JS Version",
+                                                               "H-Slice+JS Version Colored",
+                                                               "JS (V1) Colored"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -98,6 +206,65 @@ struct Settings {
     // HaxePixel's boxes (#104): each as wide as its count, growing and
     // shrinking smoothly (0) or at once (1).
     int showcaseBoxes = 0;
+    // HaxePixel's boxes' letters (#139): "" its 8x8 pixel ones, "vcr" Psych's
+    // VCR, "ui" and "title" the game's two fonts, or a .ttf / .otf file (a
+    // path under the game's folder, or a whole one).
+    std::string showcaseFont;
+    // The FPS counter's letters (issue #104): "" the game's (Rajdhani),
+    // "vcr" Psych's, "title", "pixel", or a .ttf/.otf (under the game's
+    // folder when it is there).
+    std::string fpsFont;
+    // The FPS counter's size (issue #178): its letters, lines, box and graph,
+    // in % of their own size (50 to 300).
+    int fpsSize = 100;
+    // A box behind the FPS counter when it shows the frame rate alone (issue
+    // #179); with more lines in it, it has one anyway.
+    bool fpsBox = false;
+    // MegaOllz's Version (#109): the rendered notes line in its top block
+    // (true), or in its own place over the health bar as without it.
+    bool showcaseRendered = true;
+    // JS (V2) (#104): both sides' counts in the middle get smaller letters to
+    // fit between the receptors (true), or keep their size whatever the counts.
+    bool showcaseShrink = true;
+    // JS (V2) (#104): each side's counts follow its receptors where scripts
+    // move them (true), or stay where the receptors start (false).
+    bool showcaseFollow = true;
+    // Freeplay (issue #104): the song chosen plays by itself (off: SPACE, or
+    // LISTEN, plays it), and from its start instead of its middle.
+    bool autoListen = true;
+    bool listenFromStart = false;
+    // H-Slice+JS's Sort Notes (#104): the order each lane's notes are drawn
+    // in. 0 Normal (the farthest first, the nearer ones over them), 1 Reversed
+    // (the nearest first), 2 Chaotic (the two in turn, a frame each), 3 Shuffle
+    // (every frame an order of its own), 4 Random (Normal or Reversed, at
+    // random each frame).
+    int sortNotes = 0;
+    // H-Slice+JS's and JS Engine's Max Notes Shown (#104): at most this many
+    // of the notes still to play are drawn, the nearest ones over every lane
+    // (0: no limit). Every note is still played and counted.
+    int maxNotesShown = 0;
+    // Render mode videos (#104): the video's sound kept under full scale by a
+    // limiter (off: what goes past it is cut off), and the countdown's sounds
+    // (the mod's or the Psych copy's own when it has them) in it.
+    bool renderLimiter = true;
+    // The limiter's own settings (issue #166): its ceiling (dB under full
+    // scale), the gain the sound gets on its way in (dB: what gets louder than
+    // the ceiling is held down to it), how fast the sound comes back after a
+    // peak (release, ms), how early it sees a peak coming and starts lowering
+    // (look-ahead, ms), and whether the wave between the samples is held
+    // under the ceiling too (true peak) or the samples alone.
+    float renderLimitCeiling = -1.0f, renderLimitGain = 0, renderLimitRelease = 100, renderLimitLook = 3;
+    bool renderLimitTruePeak = true;
+    // Disable loudness (issue #173): the loudness held under renderLimitLufs
+    // (BS.1770 over 400 ms) too, and nothing made louder.
+    bool renderLimitNoLoudness = false;
+    float renderLimitLufs = -14.0f;
+    // Limiter style (issue #176): 1 Shotcut's Limiter filter, with its own
+    // Input gain (dB), Limit (dB) and Release (s), Shotcut's defaults; 0 the
+    // game's own, with the settings above.
+    int renderLimitStyle = 1;
+    float renderShotcutGain = 0, renderShotcutLimit = 0, renderShotcutRelease = 0.51f;
+    bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
     // (Showcase's green screen keeps its green).
@@ -148,6 +315,12 @@ struct Settings {
     // Sustain Note Style"); 1 they play once and stay until the note ends,
     // as JS Engine.
     int sustainAnim = 0;
+    // How long a singer keeps its pose after a note (#104, Threadripper's Sing
+    // Pose Length), yours and the opponent's: 0 BPM-Based (Psych's steps x
+    // 0.0011 x sing duration), 1 Full-Animation (and to the end of its
+    // animation), 2 Slow (as at 100 BPM, Threadripper's Fixed), 3 Medium (150
+    // BPM), 4 Fast (250 BPM).
+    int poseLengthBf = 0, poseLengthOpp = 0;
     // Held notes' trails (issue #91): whole instead of Psych's 60%, and
     // under the receptors (the receptor drawn over its hold).
     bool holdsOpaque = false;
@@ -157,7 +330,7 @@ struct Settings {
     // has it (issue #64; about 46 MB, once, into the data folder's pulseforge/).
     bool pulseForgeDownload = true;
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
-    int timeBar = 0;           // 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych)
+    int timeBar = 0;           // TimeBarType: 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych), 4-8 JS Engine's
     float healthBarAlpha = 1.0f;
     // Psych Engine's own options (Visuals and UI, Gameplay).
     bool hideHud = false;       // health bar, icons, score line and ratings hidden
@@ -169,6 +342,11 @@ struct Settings {
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
+    // Its look (issue #108): the bars' (0 Modern, 1 HaxePixel's, 2 VLC's
+    // Spectrometer), VLC's Scope under them, and the song's time (#104).
+    int visualizerStyle = 0;
+    bool visualizerScope = false;
+    bool visualizerTime = true;
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
@@ -206,6 +384,18 @@ struct Settings {
                                  {0x00FFFF, 0xFFFFFF, 0x1542B7},
                                  {0x12FA05, 0xFFFFFF, 0x0A4447},
                                  {0xF9393F, 0xFFFFFF, 0x651038}};
+    // Psych 0.6.3's Note Colors (issue #150): for a note skin with colours
+    // of its own (0.6.3's NOTE_assets), each direction's hue (-180 to 180),
+    // saturation and brightness (-100 to 100) shifts, as its arrowHSV. The
+    // colours above are for colour-template skins (0.7.3 and later).
+    int noteHsv[4][3] = {};
+    // The Quant-Based preset's colours (issue #104, JS Engine's quantRGB):
+    // for each beat division, 4th to 6144th, the main colour, the highlight
+    // and the outline (notecolor::kDefaultQuantColors until changed).
+    uint32_t quantColors[notecolor::kQuantCount][3] = {};
+    // Note colors' saved presets (Save/Load), in the order they were saved.
+    static constexpr size_t kMostColorPresets = 1000;
+    std::vector<notecolor::SavedPreset> colorPresets;
     std::string psychFolder;   // a Psych Engine / JS Engine copy to take that interface from
     bool fullscreen = false;
     bool showTimings = true;
@@ -218,7 +408,7 @@ struct Settings {
     // The chart editor's preview window (issue #36): 0 hidden, 1 the notes,
     // 2 the song as it plays (stage, characters, scripts, events); its
     // downscroll; where it is and its size, title bar included (canvas pixels).
-    int editorPreview = 1;
+    int editorPreview = 2;  // the chart editor's preview: 0 off, 1 notes, 2 as the game shows it (issue #114)
     bool editorPreviewDown = false;
     float editorPreviewBox[4] = {12, 478, 228, 230};
     // The chart editor's own settings (issue #86): autosave (on, every so
@@ -263,6 +453,9 @@ struct Settings {
     // in the cell clicked, a click on a note deletes it - or 1 lines (notes on
     // the snap lines, as God's Hand's editor was before 2.8.0).
     int editorGrid = 0;
+    // The editors' buttons, fields, boxes and tabs (issue #114): 0 Psych
+    // Engine 1.0's PsychUI (as H-Slice's), 1 the game's own (PulseForge's).
+    int editorLook = 0;
     // Options > Colorblind filter (colorblind::Kind: 0 off, 1 protanopia, 2
     // deuteranopia, 3 tritanopia): the screen's colours corrected for it, or
     // (colorblindSimulate) shown as a player with it sees them.
@@ -280,6 +473,93 @@ struct Settings {
     // interface on, else Hype; opponentChar "": each song's own.
     std::string playerChar;
     std::string opponentChar;
+    // Freeplay's Game Modifiers of issue #104 (Modifiers), as they were left.
+    float modHealthGain = 1.0f, modHealthLoss = 1.0f;
+    bool modInstakill = false, modBothSides = false, modNoSpeedChanges = false;
+    bool modDenpaBug = false;  // Denpa Engine's health bug (with Opponent health drain)
+    int modJacks = 0;
+    int modNotesPerHit = 1;
+    // Options > Gameplay > Over health (issue #104, H-Slice+JS's): health
+    // past the bar's ends is kept - yours over its top (BF Only), the
+    // opponent's drain under its bottom without ending the run (Opponent
+    // Only), or both. kOverHealthNames.
+    int overHealth = 0;
+    // Options > Gameplay > Act as one hit for holds (issue #104, Psych 1.0's
+    // Sustains as One Note): a held note gives health only when hit. Off:
+    // Psych 0.6.3's, a little more each step it is held.
+    bool holdsOneHit = false;
+    // The time bar (issue #104): decimals of the time text and of the render
+    // time (0 to 3), the song percentage (SongPercentPlace; Custom at
+    // songPercentX/Y, its middle, in the 1280x720 screen) and its decimals,
+    // and the time text's bounce on each beat.
+    int timeDecimals = 0;
+    int songPercent = 0;
+    int songPercentDecimals = 0;
+    float songPercentX = 640, songPercentY = 60;
+    bool timeBounce = false;
+    // Hit popups (issue #104, H-Slice+JS's and JS Engine's): the combo number
+    // popup apart from the rating one (hitPopups), simple ones (the rating's
+    // name and the combo as text, in its colour), the Perfect judgement (a
+    // Sick hit within perfectWindow ms says "Perfect!!"), Combo <-> Notes
+    // (the popups count both sides' notes, and the opponent's hits pop up
+    // too) and how long they last (PopupSpeed).
+    bool comboPopups = true;
+    bool simplePopups = false;
+    bool perfectJudge = false;
+    float perfectWindow = 15;
+    bool comboNotes = false;
+    int popupSpeed = 0;
+    // Note splashes (issue #104, H-Slice+JS's): over the notes (JS Engine's
+    // layers; Psych draws them under), the opponent's hits splash too, a
+    // splash on held notes while they are held and when they end (each side
+    // its own), and how many splashes a receptor shows at once (0: no limit).
+    bool splashesOverNotes = true;
+    bool opponentSplashes = false;
+    bool holdSplashes = true;
+    bool opponentHoldSplashes = false;
+    int splashCount = 0;
+    // Health and icons (issue #104): the health bar eases to the health
+    // (JS Engine's Health Tweening; off: where it is each frame), the icons'
+    // bounce follows the health (H-Slice's Icon Strength on HP), the
+    // characters taunt on the countdown's "Go!" (JS Engine's Taunt on 'GO'),
+    // and hold trails go over the notes (they show where notes hide them).
+    bool smoothHealth = true;
+    bool iconStrength = false;
+    // Icon strength in the game's own look (issue #168): on, the icons bounce
+    // as Icon bounce says, as strong as the health, and grow away from the
+    // split as Psych's; off, that look's own small pulse, as before.
+    bool iconStrengthOwn = true;
+    bool tauntOnGo = false;
+    bool holdsOverNotes = false;
+    // Multi-color health bar (issue #104): a side where more characters sing
+    // (Girlfriend's notes, characters scripts made) has its part of the bar
+    // striped in each one's health bar colour.
+    bool multiColorBar = true;
+    // YT watermark (issue #104): a text of the player's own (their channel)
+    // over songs and the videos Render Mode records - where (YtPlace), how
+    // big (letters' height in the 1280x720 screen) and how opaque.
+    bool ytWatermark = false;
+    std::string ytWatermarkText = "YT: @YourChannel";
+    // Options > Shader resolution (issue #149): the cameras with shaders drawn
+    // at 0 the screen's resolution, 1 the game's 1280x720 at most, 2 half that,
+    // 3 Auto: 1280x720 at most, fewer pixels while the shaders make the game
+    // lag (AutoShaderRes).
+    int shaderRes = 3;
+    // The media player (issue #114): its volume (0-100), shuffle, repeat
+    // (0 off, 1 the list, 2 the track), and a video's picture in the corner
+    // while the player is hidden.
+    int mediaVolume = 70;
+    bool mediaShuffle = false;
+    int mediaRepeat = 1;
+    bool mediaCorner = true;
+    // Psych's pixel notes on pixel stages (#104, Thorns).
+    bool pixelNotes = true;
+    // Options > Export name (issue #154): Export settings writes
+    // saves/<exportName>.json, so several presets can be kept side by side.
+    std::string exportName = "settings";
+    int ytWatermarkPlace = 0;
+    float ytWatermarkSize = 28.0f;
+    float ytWatermarkAlpha = 0.6f;
 
     // Calls f(key, field) for each setting of the list; numbers also get
     // their least and greatest values: f(key, field, lo, hi).
@@ -291,18 +571,99 @@ struct Settings {
         f("countFromThousand", countFromThousand);
         f("comboComma", comboComma, 0, 1);
         f("editorGrid", editorGrid, 0, 1);
+        f("editorLook", editorLook, 0, 1);
         f("charsAndBg", charsAndBg);
         f("colorblind", colorblind, 0, 3);
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("showcaseFont", showcaseFont);
+        f("fpsFont", fpsFont);
+        f("fpsSize", fpsSize, 50, 300);
+        f("fpsBox", fpsBox);
+        f("showcaseRendered", showcaseRendered);
+        f("showcaseShrink", showcaseShrink);
+        f("showcaseFollow", showcaseFollow);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
+        f("modHealthGain", modHealthGain, 0.1f, 100.0f);
+        f("modHealthLoss", modHealthLoss, 0.1f, 100.0f);
+        f("modInstakill", modInstakill);
+        f("modDenpaBug", modDenpaBug);
+        f("modBothSides", modBothSides);
+        f("modNoSpeedChanges", modNoSpeedChanges);
+        f("modJacks", modJacks, 0, 100);
+        f("modNotesPerHit", modNotesPerHit, 1, 1000000000);
+        f("overHealth", overHealth, 0, 3);
+        f("holdsOneHit", holdsOneHit);
+        f("visualizerStyle", visualizerStyle, 0, 2);
+        f("visualizerScope", visualizerScope);
+        f("visualizerTime", visualizerTime);
+        f("timeDecimals", timeDecimals, 0, 3);
+        f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
+        f("songPercentDecimals", songPercentDecimals, 0, 3);
+        f("songPercentX", songPercentX, 0.0f, 1280.0f);
+        f("songPercentY", songPercentY, 0.0f, 720.0f);
+        f("timeBounce", timeBounce);
+        f("comboPopups", comboPopups);
+        f("simplePopups", simplePopups);
+        f("perfectJudge", perfectJudge);
+        f("perfectWindow", perfectWindow, 1.0f, 45.0f);
+        f("comboNotes", comboNotes);
+        f("popupSpeed", popupSpeed, 0, kPopupSpeedCount - 1);
+        f("splashesOverNotes", splashesOverNotes);
+        f("opponentSplashes", opponentSplashes);
+        f("holdSplashes", holdSplashes);
+        f("opponentHoldSplashes", opponentHoldSplashes);
+        f("splashCount", splashCount, 0, 15);
+        f("smoothHealth", smoothHealth);
+        f("multiColorBar", multiColorBar);
+        f("ytWatermark", ytWatermark);
+        f("ytWatermarkText", ytWatermarkText);
+        f("ytWatermarkPlace", ytWatermarkPlace, 0, kYtPlaceCount - 1);
+        f("ytWatermarkSize", ytWatermarkSize, 12.0f, 96.0f);
+        f("ytWatermarkAlpha", ytWatermarkAlpha, 0.1f, 1.0f);
+        f("iconStrength", iconStrength);
+        f("iconStrengthOwn", iconStrengthOwn);
+        f("tauntOnGo", tauntOnGo);
+        f("holdsOverNotes", holdsOverNotes);
+        f("autoListen", autoListen);
+        f("listenFromStart", listenFromStart);
+        f("sortNotes", sortNotes, 0, 4);
+        f("maxNotesShown", maxNotesShown, 0, 20000);
+        f("renderLimiter", renderLimiter);
+        f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
+        f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);
+        f("renderLimitRelease", renderLimitRelease, 5.0f, 2000.0f);
+        f("renderLimitLook", renderLimitLook, 0.5f, 20.0f);
+        f("renderLimitTruePeak", renderLimitTruePeak);
+        f("renderLimitNoLoudness", renderLimitNoLoudness);
+        f("renderLimitLufs", renderLimitLufs, -40.0f, -5.0f);
+        f("renderLimitStyle", renderLimitStyle, 0, 1);
+        f("renderShotcutGain", renderShotcutGain, -20.0f, 20.0f);
+        f("renderShotcutLimit", renderShotcutLimit, -20.0f, 0.0f);
+        f("renderShotcutRelease", renderShotcutRelease, 0.01f, 2.0f);
+        f("renderCountdown", renderCountdown);
+        f("poseLengthBf", poseLengthBf, 0, 4);
+        f("poseLengthOpp", poseLengthOpp, 0, 4);
+        f("exportName", exportName);
+        f("shaderRes", shaderRes, 0, 3);
+        f("mediaVolume", mediaVolume, 0, 100);
+        f("mediaShuffle", mediaShuffle);
+        f("mediaRepeat", mediaRepeat, 0, 2);
+        f("mediaCorner", mediaCorner);
+        f("pixelNotes", pixelNotes);
     }
 
     Settings();
     bool load(const std::string& path);
     bool save(const std::string& path) const;
+    bool loadFrom(std::istream& in);
+    void writeTo(std::ostream& out) const;
+    // Every setting as JSON (Options > Export settings, issue #104: the
+    // saves folder), and read back over the settings as they are.
+    bool exportJson(const std::string& path, const std::string& version) const;
+    bool importJson(const std::string& path, std::string* err);
     // Key codes for each lane of a K-key chart (4K uses keys4, others presets).
     std::vector<std::vector<int>> laneKeys(int keys) const;
     static std::vector<std::vector<int>> defaultLaneKeys(int keys);  // the keys before any rebinding

@@ -35,11 +35,11 @@ GHAC = base64.b64decode(
 )
 
 
-def check_chart(path):
+def check_chart(path, repeated=()):
     song = json.loads(path.read_text(encoding="utf-8"))["song"]
     assert song.get("shortHolds") is True, song
     notes = [n[:3] for sec in song["notes"] for n in sec["sectionNotes"]]
-    assert notes == [[100, 0, 0], [2100, 1, 200]], notes
+    assert notes == [[100, 0, 0], *repeated, [2100, 1, 200]], notes
 
 
 def main(build):
@@ -100,18 +100,22 @@ def main(build):
                 assert dest.read_bytes() == raw and not list(folder.glob(".gh-save-*"))
                 if case == "collision":
                     assert "already exists" in log and ghx.read_bytes() == b"existing file", log
-                elif case != "author":
+                elif case == "multiplier":
                     assert not ghx.exists(), log
-                    assert ("individual unit notes" if case == "block" else "multipliers are forbidden") in log, log
+                    assert "multipliers are forbidden" in log, log
                 else:
+                    # Every note a record of its own (2.9.0: "every single note
+                    # individually processed and saved"), the two at 100 ms of
+                    # "block" too - never one note counting for both.
+                    repeated = [[100, 0, 0]] if case == "block" else []
                     assert "Saved chart.ghx" in log and ghx.read_bytes()[:4] == b"GHX1", log
                     with tempfile.TemporaryDirectory() as output:
                         exported = Path(output) / "restored.json"
                         subprocess.run([build / "ghx-edit", ghx, "export-json", exported], check=True, timeout=30)
-                        check_chart(exported)
+                        check_chart(exported, repeated)
                     play = json.loads(subprocess.check_output([build / "ghx-paged-play", ghx,
                                       "--stream-events", "--event-digest"], timeout=30))
-                    assert int(play["verified_notes"]) == int(play["loaded_notes"]) == 2, play
+                    assert int(play["verified_notes"]) == int(play["loaded_notes"]) == 2 + len(repeated), play
                     assert int(play["misses"]) == int(play["skipped_notes"]) == 0, play
                 continue
             if case == "ghac":

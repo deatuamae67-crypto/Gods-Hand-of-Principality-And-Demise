@@ -182,16 +182,26 @@ uint64_t exportExplicitGhx(const fs::path& source,const fs::path& destination,st
     exportStep(destination,progress,GhxExportPhase::hashing,0,expected.value_or(0));
     const auto before=fileHash(source,nullptr,progress);
     const auto admission=ghxDesktopAdmission();
-    auto options=authored::optionsFor(admission,fs::file_size(source)<=(256u<<10));
+    auto options=authored::optionsFor(admission,fs::file_size(source)<=(256u<<10));  // its profile set below
     options.pack_progress=[&](ghx::PackPhase phase,uint64_t done,uint64_t total){
         const auto step=phase==ghx::PackPhase::writing?GhxExportPhase::writing:
                         phase==ghx::PackPhase::verifying?GhxExportPhase::verifying:GhxExportPhase::hashing;
         exportStep(destination,progress,step,done,total?total:expected.value_or(0));
     };
     Temp staging(destination.has_parent_path()?destination.parent_path():fs::path("."));
-    const auto candidate=staging.dir/"verified.ghx";
+    auto candidate=staging.dir/"verified.ghx";
+    const bool small=fs::file_size(source)<=(256u<<10);
+    if(authored::tryBothProfiles(small))options.profile=ghx::CompressionProfile::maximum;
     const auto count=ghx::pack_json(source,candidate,options,admission.indexBytes,admission.cacheBytes);
     require(count>0&&(!expected||count==*expected),"GHX source occurrence count mismatch");
+    if(authored::tryBothProfiles(small)){
+        // Small charts: automatic too, the smaller file kept.
+        const auto other=staging.dir/"automatic.ghx";
+        options.profile=ghx::CompressionProfile::automatic;
+        require(ghx::pack_json(source,other,options,admission.indexBytes,admission.cacheBytes)==count,
+                "GHX source occurrence count mismatch");
+        if(fs::file_size(other)<fs::file_size(candidate))candidate=other;
+    }
     require(fileHash(source,nullptr,progress)==before,"GHX source changed during export");
     GhxWriteStats result;
     if(stats){

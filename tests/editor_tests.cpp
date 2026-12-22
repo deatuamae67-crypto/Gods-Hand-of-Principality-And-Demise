@@ -6,10 +6,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
 
 #include "chart.hpp"
 #include "chart_tools.hpp"
+#include "planck_time.hpp"
+#include "dialogue.hpp"
+#include "weeks.hpp"
 
 using namespace gh;
 using namespace gh::edtools;
@@ -127,11 +132,29 @@ void testSpamTools() {
     CHECK(duplicate(n, 0, 1e9, 3, 2, g, 1000) == 6 && n.size() == 8 && has(n, 750, 0) && has(n, 875, 1) && sorted(n));
     n = {note(0, 0), note(125, 1)};
     CHECK(duplicate(n, 0, 1e9, 100, 1, g, 7) == 6);  // 3 copies each fit in 7
+    // Issue #144: the selected notes alone, wherever they are.
+    n = {note(0, 0), note(125, 1), note(5000, 2)};
+    n[0].sel = n[2].sel = true;
+    CHECK(duplicateSelected(n, 2, 1, g, 1000) == 4 && n.size() == 7 && has(n, 250, 0) && has(n, 5250, 2) && !has(n, 250, 1) &&
+          sorted(n));
+    n = {note(0, 0)};
+    CHECK(duplicateSelected(n, 5, 1, g, 1000) == 0 && n.size() == 1);  // nothing selected: nothing
     // Stacked: notes of a lane within the gap go, stacks become one note.
     n = {note(0, 0), note(0.4, 0), note(5, 0), note(5, 1)};
     n[3].stack = 9;
     const Unstacked u = removeStacked(n, 0, 1e9, 1);
     CHECK(u.removed == 1 && u.flattened == 1 && n.size() == 3 && n[2].stack == 1);
+    // Spam tuning (issue #110): A4 is 440 notes a second, C4 261.63.
+    CHECK(std::fabs(tuneHz(9, 4) - 440.0) < 1e-9 && std::fabs(tuneHz(0, 4) - 261.6256) < 1e-3 &&
+          std::fabs(tuneHz(9, 5) - 880.0) < 1e-9 && tuneName(1, 5) == "C#5" && tuneName(11, 0) == "B0");
+    n.clear();
+    CHECK(tunedSpam(n, 1000, 1000, 440, 3, 1000000) == 440 && n.size() == 440 && sorted(n) && n.front().t == 1000 &&
+          n.back().col == 3 && std::fabs(n[1].t - n[0].t - 1000.0 / 440) < 1e-9);
+    n.clear();
+    // 4,000 a second: four notes a millisecond, one stack each.
+    CHECK(tunedSpam(n, 0, 10, 4000, 0, 1000000) == 40 && n.size() == 10 && n[0].stack == 4);
+    CHECK(tunedSpam(n, 0, 1000, 440, 0, 5) == 5 && n.size() == 15);  // at most maxAdd
+    CHECK(tunedSpam(n, 0, 0, 440, 0, 5) == 0 && tunedSpam(n, 0, 10, 0, 0, 5) == 0);
 }
 
 void testRepeat() {
@@ -392,7 +415,227 @@ void testSectionsOf() {
     CHECK(s.size() == 4 && s[3].bpm == 120);
 }
 
+// Psych's dialogue files and Alphabet's rows (issue #104).
+void testDialogueFiles() {
+    namespace dl = gh::dialogue;
+    dl::File f;
+    CHECK(dl::parse(R"({"dialogue":[{"expression":"talk","text":"Hey","boxState":"normal","speed":0.05,"portrait":"bf"},)"
+                    R"({"portrait":"gf","expression":"angry","text":"Beep \"you\"!\nOk","boxState":"angry","speed":0.1,"sound":"beep"},3,{}]})",
+                    f));
+    CHECK(f.lines.size() == 3);
+    if (f.lines.size() == 3) {
+        CHECK(f.lines[0].portrait == "bf" && f.lines[0].text == "Hey" && f.lines[0].sound.empty());
+        CHECK(f.lines[1].portrait == "gf" && f.lines[1].boxState == "angry" && f.lines[1].speed == 0.1 && f.lines[1].sound == "beep" &&
+              f.lines[1].text == "Beep \"you\"!\nOk");
+        // An empty line takes Psych's defaults.
+        CHECK(f.lines[2].portrait == "bf" && f.lines[2].expression == "talk" && f.lines[2].boxState == "normal" && f.lines[2].speed == 0.05);
+    }
+    dl::File back;
+    CHECK(dl::parse(dl::write(f), back) && back.lines.size() == f.lines.size());
+    for (size_t i = 0; i < back.lines.size() && i < f.lines.size(); ++i)
+        CHECK(back.lines[i].portrait == f.lines[i].portrait && back.lines[i].expression == f.lines[i].expression &&
+              back.lines[i].text == f.lines[i].text && back.lines[i].boxState == f.lines[i].boxState &&
+              back.lines[i].speed == f.lines[i].speed && back.lines[i].sound == f.lines[i].sound);
+    CHECK(dl::parse(dl::write(dl::File{}), back) && back.lines.empty());
+    CHECK(!dl::parse("[]", back) && !dl::parse(R"({"lines":[]})", back) && !dl::parse("{", back));
+
+    dl::Character c;
+    CHECK(dl::parseCharacter(R"({"animations":[{"anim":"talk","loop_name":"BF Talk","loop_offsets":[0,0],"idle_name":"BF Idle","idle_offsets":[5,-3]},)"
+                             R"({"loop_name":"no name"}],"no_antialiasing":true,"image":"GF_Dialogue","position":[10,20.5],"dialogue_pos":"right",)"
+                             R"("scale":0.9,"modder":{"a":[1,2]}})",
+                             c));
+    CHECK(c.image == "GF_Dialogue" && c.pos == "right" && c.noAntialiasing && c.x == 10 && c.y == 20.5f && std::fabs(c.scale - 0.9f) < 1e-6f);
+    CHECK(c.anims.size() == 1 && c.anims[0].loopName == "BF Talk" && c.anims[0].idleX == 5 && c.anims[0].idleY == -3);
+    const std::string saved = dl::writeCharacter(c, R"({"image":"old","modder":{"a":[1,2]}})");
+    CHECK(saved.find("\"modder\"") != std::string::npos && saved.find("\"old\"") == std::string::npos);
+    dl::Character c2;
+    CHECK(dl::parseCharacter(saved, c2) && c2.image == c.image && c2.pos == c.pos && c2.anims.size() == 1 && c2.anims[0].idleY == -3 &&
+          c2.y == 20.5f && c2.noAntialiasing);
+    CHECK(dl::parseCharacter("{}", c2) && c2.image == "BF_Dialogue" && c2.pos == "left" && c2.scale == 1 && c2.anims.empty());
+
+    // Rows: a word that would start at 65% of the screen (832 pixels) or
+    // past it goes to the next row; '\n' starts one.
+    auto w = [](const std::string& s) { return 20.0f * float(s.size()); };
+    std::string text;
+    for (int i = 0; i < 20; ++i) text += i ? " ab" : "ab";
+    std::vector<std::string> rows = dl::wrapRows(text, 1, w);
+    CHECK(rows.size() == 2 && rows[0].size() == 13 * 3 - 1 && rows[1].size() == 7 * 3 - 1);
+    rows = dl::wrapRows("a\n\nb\n", 1, w);
+    CHECK(rows.size() == 3 && rows[0] == "a" && rows[1].empty() && rows[2] == "b");
+    CHECK(dl::wrapRows("", 1, w).size() == 1);
+    CHECK(dl::letterCount("Hey you!") == 7 && dl::letterCount("can\xc3\xa7\xc3\xa3o") == 6 && dl::letterCount(" \n") == 0);
+}
+
+// Psych's weeks: the files, the difficulties and the scan's order (issue #104).
+void testWeekFiles() {
+    namespace wk = gh::weeks;
+    wk::Week w;
+    w.file = "week1";
+    CHECK(wk::parse(R"({"songs":[["Bopeebo","dad",[146,113,253]],["Fresh","dad"],"Dad Battle",7,["Pico","pico",[300,-5,"x"]]],)"
+                    R"("weekCharacters":["dad","bf"],"weekBackground":"stage","weekBefore":"tutorial","storyName":"DADDY DEAREST",)"
+                    R"("weekName":"Week 1","startUnlocked":false,"hideFreeplay":true,"difficulties":" Easy ,, Erect,","modder":[1]})",
+                    w));
+    CHECK(w.file == "week1" && w.songs.size() == 4 && w.storyName == "DADDY DEAREST" && !w.startUnlocked && w.hideFreeplay && !w.hideStoryMode);
+    if (w.songs.size() == 4) {
+        CHECK(w.songs[0].name == "Bopeebo" && w.songs[0].icon == "dad" && w.songs[0].color == 0x9271FD);
+        CHECK(w.songs[1].icon == "dad" && w.songs[2].name == "Dad Battle" && w.songs[2].icon == "face");
+        CHECK(w.songs[3].color == 0xFF71FD);  // 300 is 255, -5 and "x" keep the default's parts
+    }
+    CHECK(w.chars[0] == "dad" && w.chars[1] == "bf" && w.chars[2].empty());
+    const std::vector<std::string> diffs = wk::difficultiesOf(w);
+    CHECK(diffs.size() == 2 && diffs[0] == "Easy" && diffs[1] == "Erect");
+    wk::Week none;
+    CHECK(wk::difficultiesOf(none).size() == 3 && wk::difficultiesOf(none)[2] == "Hard");
+    const std::string saved = wk::write(w, R"({"songs":[],"modder":[1]})");
+    CHECK(saved.find("\"modder\": [1]") != std::string::npos);
+    wk::Week back;
+    CHECK(wk::parse(saved, back) && back.songs.size() == 4 && back.songs[3].color == 0xFF71FD && back.chars[2].empty() &&
+          back.difficulties == w.difficulties && !back.startUnlocked && back.weekName == "Week 1");
+    CHECK(!wk::parse("[1]", back) && !wk::parse("", back));
+    wk::Week fresh;
+    CHECK(wk::parse("{}", fresh) && fresh.songs.size() == 3 && fresh.chars[0] == "dad" && fresh.startUnlocked);
+    CHECK(wk::songPath("Dad Battle") == "dad-battle" && wk::songPath("Who's There?!") == "whos-there" && wk::songPath("a:b#c") == "a-b-c");
+    CHECK(wk::songKey("Dad_Battle") == wk::songKey("dad-battle") && wk::songKey("Dad Battle") == "dadbattle");
+    wk::MenuCharacter mc;
+    CHECK(wk::parseMenuCharacter(R"({"image":"Menu_BF","scale":1.1,"position":[15,-40],"idle_anim":"M BF Idle","confirm_anim":"M bf HEY","flipX":true})", mc));
+    CHECK(mc.image == "Menu_BF" && mc.x == 15 && mc.y == -40 && mc.flipX && mc.confirmAnim == "M bf HEY" && std::fabs(mc.scale - 1.1f) < 1e-6f);
+    CHECK(!wk::parseMenuCharacter(R"({"scale":1})", mc));
+
+    // The scan: weekList.txt's order first, then the rest by name.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "gh_weeks_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "a" / "weeks", ec);
+    fs::create_directories(root / "b" / "weeks", ec);
+    auto put = [](const fs::path& p, const std::string& t) { std::ofstream(p, std::ios::binary) << t; };
+    put(root / "a" / "weeks" / "zeta.json", R"({"storyName":"Z"})");
+    put(root / "a" / "weeks" / "Alpha.json", R"({"storyName":"A"})");
+    put(root / "a" / "weeks" / "mid.json", R"({"storyName":"M"})");
+    put(root / "a" / "weeks" / "broken.json", "{");
+    put(root / "a" / "weeks" / "weekList.txt", "zeta\r\n\r\nnothing\nMID\n");
+    put(root / "b" / "weeks" / "alpha.json", R"({"storyName":"B"})");
+    std::vector<std::string> bad;
+    const std::string ra = (root / "a").string(), rb = (root / "b").string();
+    std::vector<wk::Week> found = wk::scan({{ra, "modA"}, {ra, "modA"}, {rb, "modB"}, {rb, "modB"}}, &bad);
+    CHECK(found.size() == 4 && bad.size() == 1);
+    if (found.size() == 4) {
+        CHECK(found[0].storyName == "Z" && found[1].storyName == "M" && found[2].storyName == "A" && found[3].storyName == "B");
+        CHECK(found[0].pack == "modA" && found[3].pack == "modB" && found[3].id() == "modB/alpha" && found[2].file == "Alpha");
+    }
+    fs::remove_all(root, ec);
+}
+
+// Issue #114: "Allow a precision of planck time" - note times held exactly
+// to 10^-47 ms, a Planck time (5.391247e-44 s) being 5,391,247 of those units.
+void testPreciseTime() {
+    PreciseTime a;
+    CHECK(PreciseTime::parse("1000", a) && a.str() == "1000" && a.toMs() == 1000.0);
+    CHECK(PreciseTime::parse("-12.5", a) && a.str() == "-12.5" && a.negative());
+    CHECK(PreciseTime::parse("  0.000  ", a) && a.str() == "0" && a.isZero() && !a.negative());
+    CHECK(PreciseTime::parse("-0", a) && a.str() == "0" && !a.negative());
+    CHECK(PreciseTime::parse("1.5e3", a) && a.str() == "1500");
+    CHECK(PreciseTime::parse("5.391247e-41", a) && a == PreciseTime::planck());
+    CHECK(PreciseTime::planck().str() == "0.00000000000000000000000000000000000000005391247");
+    // One Planck time past a second: every digit kept, the game playing the nearest double.
+    PreciseTime b;
+    CHECK(PreciseTime::parse("1000", b));
+    const PreciseTime c = b + PreciseTime::planck();
+    CHECK(c.str() == "1000.00000000000000000000000000000000000000005391247");
+    CHECK(c.toMs() == 1000.0 && c != b && c > b && b < c);
+    CHECK(c - PreciseTime::planck() == b);
+    PreciseTime back;
+    CHECK(PreciseTime::parse(c.str(), back) && back == c);
+    // Past the 47th decimal: rounded half away from zero; past the range: refused.
+    CHECK(PreciseTime::parse("0.000000000000000000000000000000000000000000000004", a) && a.isZero());
+    CHECK(PreciseTime::parse("0.000000000000000000000000000000000000000000000005", a) && a.str() == "0.00000000000000000000000000000000000000000000001");
+    CHECK(PreciseTime::parse("-0.000000000000000000000000000000000000000000000005", a) && a.str() == "-0.00000000000000000000000000000000000000000000001");
+    CHECK(!PreciseTime::parse("1e40", a) && !PreciseTime::parse("abc", a) && !PreciseTime::parse("1.2.3", a) && !PreciseTime::parse("", a) &&
+          !PreciseTime::parse("1e", a) && !PreciseTime::parse("--1", a));
+    CHECK(PreciseTime::parse("1e28", a) && a.str() == "10000000000000000000000000000");
+    // A double as a JSON writer writes it (its shortest digits), exactly.
+    CHECK(PreciseTime::fromDouble(0.1).str() == "0.1");
+    CHECK(PreciseTime::fromDouble(1234.567891).str() == "1234.567891");
+    CHECK(PreciseTime::fromDouble(-2.5).str() == "-2.5");
+    CHECK(PreciseTime::fromDouble(1e-300).isZero());
+    for (double d : {0.0, 1.0, 0.1, 1234.567891, 99999.999999, 1.0 / 3.0, 6000000.125}) CHECK(PreciseTime::fromDouble(d).toMs() == d);
+    // Steps from a millisecond down to a quectosecond, and multiples.
+    CHECK(PreciseTime::pow10ms(0).str() == "1" && PreciseTime::pow10ms(-3).str() == "0.001");
+    CHECK(PreciseTime::pow10ms(-27).str() == "0.000000000000000000000000001");
+    bool ok = false;
+    CHECK(PreciseTime::planck().times(-3, &ok).str() == "-0.00000000000000000000000000000000000000016173741" && ok);
+    PreciseTime huge;
+    CHECK(PreciseTime::parse("10000000000000000000000000000", huge));
+    huge.times(1000000000, &ok);
+    CHECK(!ok);
+    // The nearest multiple of a step (ties away from zero).
+    PreciseTime r;
+    CHECK(PreciseTime::parse("1000.00000000000000000000000000000000000000008", r));
+    CHECK(r.roundTo(PreciseTime::planck()).str() == "1000.00000000000000000000000000000000000000008177814");  // the nearest whole number of Planck times
+    CHECK(PreciseTime::parse("7.5", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "8");
+    CHECK(PreciseTime::parse("-7.5", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "-8");
+    CHECK(PreciseTime::parse("7.4", r) && r.roundTo(PreciseTime::pow10ms(0)).str() == "7");
+    // Order across signs.
+    PreciseTime n1, n2;
+    CHECK(PreciseTime::parse("-1", n1) && PreciseTime::parse("0.5", n2) && n1 < n2 && -n1 > n2);
+}
+
+// The editor's exact times (issue #114): kept beside the notes, written as
+// the song's "exactTimes" and put back on the notes read again.
+void testExactTimes() {
+    ExactTimes ex;
+    Notes ns = {note(500, 1), note(1000, 0), note(1000, 5), note(2000, 3)};
+    PreciseTime p, q, r, later;
+    CHECK(PreciseTime::parse("1000.00000000000000000000000000000000000000005391247", p));
+    CHECK(ex.set(ns[2], p) && ex.has(ns[2]) && ns[2].t == 1000.0 && ex.of(ns[2]) == p && ex.size() == 1);
+    // Six decimals or fewer: the chart holds them as they are, no entry.
+    CHECK(PreciseTime::parse("2000.125", q) && ex.set(ns[3], q) && !ex.has(ns[3]) && ns[3].t == 2000.125 && ex.size() == 1);
+    // A double finer than the chart's six decimals: kept too.
+    CHECK(PreciseTime::parse("500.0000001", r) && ex.set(ns[0], r) && ex.has(ns[0]) && ns[0].t == 500.0000001);
+    // A note moved some other way: its double again.
+    EdNote moved = ns[2];
+    moved.t = 1250;
+    CHECK(!ex.has(moved) && ex.of(moved).str() == "1250");
+    const std::string list = exactTimesJson(ns, ex);
+    CHECK(list == "[[1, \"500.0000001\"], [5, \"1000.00000000000000000000000000000000000000005391247\"]]");
+    // Read back on the chart as it was written (six decimals).
+    Notes back = {note(500.0, 1), note(1000, 0), note(1000, 5), note(2000.125, 3)};
+    ExactTimes ex2;
+    CHECK(restoreExactTimes(list, back, ex2) == 2);
+    CHECK(ex2.of(back[0]) == r && ex2.of(back[2]) == p && !ex2.has(back[1]) && !ex2.has(back[3]) && sorted(back));
+    CHECK(exactTimesJson(back, ex2) == list);
+    // A list that does not fit the notes (moved, other columns) puts nothing back.
+    Notes other = {note(700, 1), note(1000, 4)};
+    ExactTimes ex3;
+    CHECK(restoreExactTimes(list, other, ex3) == 0 && ex3.size() == 0 && exactTimesJson(other, ex3).empty());
+    CHECK(restoreExactTimes("not json", other, ex3) == 0 && restoreExactTimes("{}", other, ex3) == 0);
+    // Entries are never taken away: an undo step's copy keeps its time.
+    const EdNote copy = ns[2];
+    CHECK(PreciseTime::parse("3000.5", later) && ex.set(ns[2], later));
+    CHECK(ex.of(copy) == p && ns[2].t == 3000.5 && !ex.has(ns[2]));
+    // Through the chart reader: the song's "exactTimes" kept as written, every digit.
+    const std::string json = std::string("{\"song\": {\"song\": \"t\", \"bpm\": 120, \"speed\": 1, \"player1\": \"bf\", \"player2\": \"dad\", ") +
+                             "\"notes\": [{\"sectionBeats\": 4, \"mustHitSection\": true, \"sectionNotes\": [[500.0, 1, 0], [1000.0, 0, 0], [1000.0, 5, 0]]}], " +
+                             "\"exactTimes\": " + list + "}}";
+    Chart c;
+    std::string err;
+    CHECK(parseChart(json, "normal", c, err));
+    bool found = false;
+    for (const auto& [k, v] : c.songExtras)
+        if (k == "exactTimes") {
+            found = true;
+            Notes fromChart = {note(500.0, 1), note(1000, 0), note(1000, 5)};
+            ExactTimes ex4;
+            CHECK(restoreExactTimes(v, fromChart, ex4) == 2 && ex4.of(fromChart[2]) == p);
+        }
+    CHECK(found);
+}
+
 void runEditorTests() {
+    testPreciseTime();
+    testExactTimes();
+    testWeekFiles();
+    testDialogueFiles();
     testNoteAt();
     testSectionsOf();
     testSides();

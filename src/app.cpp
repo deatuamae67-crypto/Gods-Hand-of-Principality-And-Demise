@@ -14,6 +14,7 @@
 #include "performance.hpp"
 #include "scene_draw.hpp"
 #include "psych_ui.hpp"
+#include "editor_ui.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -30,6 +31,7 @@
 #include "autochart.hpp"
 #include "common.hpp"
 #include "gfx.hpp"
+#include "hud_text.hpp"
 #include "ghx_chart.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
@@ -48,6 +50,9 @@ extern unsigned int GhAudioPeriodMs, GhAudioPeriods;
 #include "display_version.hpp"
 
 namespace gh {
+
+// --press "ctrl+<key>": the key with CTRL held (a bit above every key code).
+constexpr int kAutoCtrl = 1 << 20;
 
 static App* g_app = nullptr;
 App& app() { return *g_app; }
@@ -109,6 +114,10 @@ void App::stopMenuMusic() {
     mixer.stop();
     mixer.clear();
     menuMusic_ = false;
+    if (menuHushed_) {  // the media player's hush ends with it
+        mixer.setTrackVolume(Mixer::kInst, 1.0f);
+        menuHushed_ = false;
+    }
 }
 
 double App::menuBeat() {
@@ -207,6 +216,15 @@ void App::applyNotePalette() {
         const Settings psych;
         psychUi().setPalette(psych.noteColors);
     }
+    // Psych 0.6.3's (issue #150), for skins with colours of their own.
+    const int none[4][3] = {};
+    psychUi().setArrowHsv(settings.noteColorsOn ? settings.noteHsv : none);
+    // Quant-Based's colours (issue #104): the division's main one for any
+    // note, its highlight and outline for a colour-template skin's.
+    notecolor::setQuantColors(settings.quantColors);
+    psychUi().setQuantPalette(settings.quantColors, settings.colorPreset() == notecolor::kQuant);
+    // And a skin with colours of its own under a preset: JS Engine 0.6.3's look (issue #174).
+    psychUi().setPreset(settings.colorPreset());
 }
 
 std::vector<std::string> App::skinRoots() const {
@@ -357,18 +375,20 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--state")) { autoRun.enabled = true; autoRun.state = next(); }
         else if (!std::strcmp(a, "--shots")) autoRun.shots = parseList(next());
         else if (!std::strcmp(a, "--press")) {
-            // "seconds:key,...": enter, esc, up, down, left, right, space, or a letter / digit.
+            // "seconds:key,...": enter, esc, up, down, left, right, space, tab, del, bksp, home, end, f1-f12, or a letter / digit.
             for (const std::string& item : splitCommas(next())) {
                 const size_t c = item.find(':');
                 if (c == std::string::npos) continue;
-                const std::string k = toLower(trim(item.substr(c + 1)));
+                std::string k = toLower(trim(item.substr(c + 1)));
+                const bool ctrl = k.rfind("ctrl+", 0) == 0;  // "ctrl+m": with CTRL held
+                if (ctrl) k = k.substr(5);
                 int code = k == "enter" ? KEY_ENTER : k == "esc" ? KEY_ESCAPE : k == "up" ? KEY_UP : k == "down" ? KEY_DOWN
                          : k == "left" ? KEY_LEFT : k == "right" ? KEY_RIGHT : k == "space" ? KEY_SPACE : k == "tab" ? KEY_TAB
-                         : k == "del" ? KEY_DELETE : 0;
+                         : k == "del" ? KEY_DELETE : k == "bksp" ? KEY_BACKSPACE : k == "home" ? KEY_HOME : k == "end" ? KEY_END : 0;
                 if (!code && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && std::isdigit(static_cast<unsigned char>(k[1])))
                     code = KEY_F1 + std::clamp(std::atoi(k.c_str() + 1), 1, 12) - 1;  // f1 to f12
                 if (!code && k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) code = std::toupper(static_cast<unsigned char>(k[0]));
-                if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code});
+                if (code) autoRun.presses.push_back({std::atof(item.substr(0, c).c_str()), code | (ctrl ? kAutoCtrl : 0)});
             }
         }
         else if (!std::strcmp(a, "--click")) {
@@ -384,10 +404,26 @@ int App::run(int argc, char** argv) {
                 autoRun.clicks.push_back(c);
             }
         }
+        else if (!std::strcmp(a, "--type")) {  // "seconds:text": typed into the field in focus (ASCII)
+            const std::string item = next();
+            const size_t c = item.find(':');
+            if (c != std::string::npos) autoRun.typing.push_back({std::atof(item.substr(0, c).c_str()), item.substr(c + 1)});
+        }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
         else if (!std::strcmp(a, "--quit-after")) autoRun.quitAfter = std::atof(next());
-        else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), 0.5, 2.0);
+        else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), kRateMin, kRateTyped);
         else if (!std::strcmp(a, "--mirror")) mods.mirror = true;
+        else if (!std::strcmp(a, "--both-sides")) mods.bothSides = true;  // the Game Modifiers of issue #104
+        else if (!std::strcmp(a, "--jacks")) mods.jacks = clampv(std::atoi(next()), 0, kJacksMax);
+        else if (!std::strcmp(a, "--instakill")) mods.instakill = true;
+        else if (!std::strcmp(a, "--opponent-drain")) {  // <level>: Opponent health drain at that Health drain level
+            mods.opponentDrain = true;
+            mods.drainLevel = clampv(std::atof(next()), -1.0, 10.0);
+        } else if (!std::strcmp(a, "--denpa-bug")) mods.denpaBug = true;  // with it: Denpa Engine's health bug
+        else if (!std::strcmp(a, "--health-gain")) mods.healthGain = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
+        else if (!std::strcmp(a, "--health-loss")) mods.healthLoss = clampv(std::atof(next()), kHealthMultMin, kHealthMultMax);
+        else if (!std::strcmp(a, "--no-speed-changes")) mods.noSpeedChanges = true;
+        else if (!std::strcmp(a, "--notes-per-hit")) mods.notesPerHit = clampv(std::atoi(next()), 1, kNotesPerHitTyped);
         else if (!std::strcmp(a, "--base")) base = next();
         else if (!std::strcmp(a, "--lang")) langArg = next();  // en, pt, es, fr, de, it or auto
         else if (!std::strcmp(a, "--editor")) {
@@ -468,8 +504,6 @@ int App::run(int argc, char** argv) {
     }
     if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
-        // A .ghx lists every note (a billion at most): ten million unless told.
-        if (maxNotesTotal.empty() && endsWithI(maxNotesOut, kGhxExt)) maxNotes.total = Count(10000000);
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
                          maxNotesTotal.c_str());
@@ -576,8 +610,16 @@ int App::run(int argc, char** argv) {
         mods.noMultipliers = settings.modNoMultipliers;
         mods.opponentDrain = settings.modOpponentDrain;
         mods.drainLevel = settings.modDrainLevel;
+        mods.denpaBug = settings.modDenpaBug;
         mods.scrollType = settings.modScrollType;
         mods.scrollValue = settings.modScrollValue;
+        mods.healthGain = settings.modHealthGain;
+        mods.healthLoss = settings.modHealthLoss;
+        mods.instakill = settings.modInstakill;
+        mods.bothSides = settings.modBothSides;
+        mods.noSpeedChanges = settings.modNoSpeedChanges;
+        mods.jacks = settings.modJacks;
+        mods.notesPerHit = settings.modNotesPerHit;
         freeplayDiff = settings.freeplayDiff;
     }
     // Big charts read once load from here afterwards (chart_stream.hpp).
@@ -671,6 +713,9 @@ int App::run(int argc, char** argv) {
 
     menuBpm_ = menuTheme().bpm;
     findForgeMusic();
+    // The media player's folder (issue #114): beside the settings and saves
+    // (the game's own folder when it is portable, or with --base).
+    if (!userDir.empty()) media.setup(userDir + "media/", base);
     if (settings.psychUi) applyPsychUi();  // chooses the menu music too
     else chooseMenuMusic();
 
@@ -697,6 +742,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "options") state_ = makeOptions();
     else if (autoRun.state == "credits") state_ = makeCredits();
     else if (autoRun.state == "calibration") state_ = makeCalibration();
+    else if (autoRun.state == "adjustcombo") state_ = makeAdjustCombo();
     else if (autoRun.state == "modpacks") state_ = makeModPacks();
     else if (autoRun.state == "mods") state_ = makeMods();
     else if (autoRun.state == "editors") state_ = makeEditorMenu();
@@ -705,6 +751,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "converter") state_ = makeChartConverter();
     else if (autoRun.state == "json-merge") state_ = makeJsonMerge();
     else if (autoRun.state == "note-colors") state_ = makeNoteColors();
+    else if (autoRun.state == "note-colors-063") state_ = makeNoteColors063();
     else if (autoRun.state == "note-skins") state_ = makeNoteSkins();
     else if (autoRun.state == "characters") state_ = makeCharacters();
     else if (autoRun.state == "key-bindings") state_ = makeKeyBindings();
@@ -732,6 +779,7 @@ int App::run(int argc, char** argv) {
             const double step = renderer.frameTime() / double(renderSubframes());
             renderClock_ += step;
             now = renderClock_;
+            frameReal_ = nowSec();
             input.poll(now);
             if (touchMode) touch.update(input, now);  // STOP on a touchscreen (issue #63)
             dt = step;
@@ -792,6 +840,11 @@ int App::run(int argc, char** argv) {
     next_.reset();
     SceneRenderer::releaseKept();
     waitForBackgroundJobs();
+    // The menu music still being composed (a quick quit: --quit-after) is
+    // waited for: the game's App is never destroyed, and the thread would
+    // otherwise run on into the exit's teardown (a crash in CI).
+    if (menuJob_.valid()) menuJob_.wait();
+    media.shutdown();
     mixer.shutdown();
     psychUi().unload();
     sfxShutdown();
@@ -820,6 +873,7 @@ double App::frameBudget() const {
 
 void App::frame() {
     frameStart_ = nowSec();
+    input.setWheelNav(state_ && state_->wheelMoves());
     input.beginFrame(dt);
     mixer.setHitMode(settings.hitsoundMode);  // Options: Hit sound polyphony
     if (GetScreenWidth() != shownW_ || GetScreenHeight() != shownH_) {
@@ -836,6 +890,14 @@ void App::frame() {
     if (input.pressed(KEY_F11) || (input.pressed(KEY_ENTER) && (input.isDown(KEY_LEFT_ALT) || input.isDown(KEY_RIGHT_ALT))))
         toggleFullscreen();
     volumeKeys();
+    // The media player (issue #114): CTRL+M anywhere; its panel takes the
+    // frame's presses while it is shown, and the menus' music waits, muted,
+    // while it plays.
+    if (media.update(input, dt)) input.swallow();
+    if (const bool hush = menuMusic_ && media.playing(); hush != menuHushed_) {
+        mixer.setTrackVolume(Mixer::kInst, hush ? 0.0f : 1.0f);
+        menuHushed_ = hush;
+    }
 
     if (!menuPcm_ && menuJob_.valid() &&
         menuJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
@@ -920,6 +982,7 @@ void App::frame() {
         gfx::beginFrameTarget(mbFrame_);
         ClearBackground(BLACK);
     }
+    edui::setLook(settings.editorLook == 1 ? edui::Look::PulseForge : edui::Look::Psych);  // the editors' (issue #114)
     state_->draw();
     if (blurLive) {
         gfx::endFrameTarget();
@@ -977,6 +1040,7 @@ void App::frame() {
     }
     gfx::beginCanvas();
     if (fade_ > 0) DrawRectangleRec({-10, -10, gfx::W + 20, gfx::H + 20}, gfx::fade(BLACK, fade_));
+    media.draw();
     drawVolumeTray();
     if (renderer.active()) drawRenderBadge();
     const std::string msg = VideoRenderer::takeMessage();
@@ -1095,9 +1159,11 @@ void App::drawFpsPanel() {
     // The panel is drawn into a picture of its own ten times a second and the
     // picture put on the screen every frame (issue #36): its text, outlines
     // and graph cost nothing per frame, however many lines it shows.
-    const float cs = gfx::canvasScale();
+    // FPS size (issue #178): the whole panel at its size, drawn at that scale
+    // into its picture (the letters as sharp as at 100%).
+    const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
-                      int(rec) << 5;
+                      int(rec) << 5 | int(s.fpsBox) << 6;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1186,18 +1252,36 @@ void App::refreshFpsPanel() {
     // The panel fits what it shows (issue #36): no line is cut short; one
     // wider than the screen wraps at its spaces. The FPS in 18 pixels, the
     // rest in 14.
-    const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = float(gfx::W) - 24;
+    // At FPS size (issue #178) the panel is drawn bigger or smaller: the
+    // widest it can be is the screen's width at that size.
+    const float sizeScale = float(clampv(s.fpsSize, 50, 300)) / 100.0f;
+    const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = (float(gfx::W) - 24) / sizeScale;
     const bool fpsFirst = s.showFps;
+    // Options > FPS font (issue #104): the game's letters, Psych's VCR, the
+    // title ones, the pixel ones, or a .ttf/.otf.
+    const Font* ff = nullptr;
+    gfx::FontId fid = gfx::FontId::Ui;
+    if (s.fpsFont == "title") fid = gfx::FontId::Title;
+    else if (s.fpsFont == "pixel") fid = gfx::FontId::Pixel;
+    else if (s.fpsFont == "vcr") ff = psychUi().font();
+    else if (!s.fpsFont.empty())
+        ff = gfx::fileFont(std::filesystem::path(std::u8string(s.fpsFont.begin(), s.fpsFont.end())).is_absolute() ? s.fpsFont
+                                                                                                                 : base + s.fpsFont);
+    // The pixel letters are 8 high at size 8: a little smaller than the others for the same height.
+    const float fontScale = !ff && fid == gfx::FontId::Pixel ? 0.75f : 1.0f;
+    auto measure = [&](const std::string& t, float sz) {
+        return ff ? MeasureTextEx(*ff, t.c_str(), sz, 1.0f).x : gfx::measure(fid, t, sz * fontScale).x;
+    };
     std::vector<std::pair<std::string, Color>> fit;
     std::vector<bool> big;
     for (size_t i = 0; i < lines.size(); ++i) {
         const float sz = i == 0 && fpsFirst ? firstSize : size;
         std::string rest = lines[i].first;
         bool wrapped = false;
-        while (gfx::measure(gfx::FontId::Ui, rest, sz).x > maxW) {
+        while (measure(rest, sz) > maxW) {
             size_t cut = std::string::npos;  // the last space that keeps the line narrow enough
             for (size_t sp = rest.find(' ', 1); sp != std::string::npos; sp = rest.find(' ', sp + 1)) {
-                if (gfx::measure(gfx::FontId::Ui, rest.substr(0, sp), sz).x > maxW) break;
+                if (measure(rest.substr(0, sp), sz) > maxW) break;
                 cut = sp;
             }
             if (cut == std::string::npos) break;  // one long word: it stays whole
@@ -1215,12 +1299,13 @@ void App::refreshFpsPanel() {
     lines.swap(fit);
     float w = 0, textH = 0;
     for (size_t i = 0; i < lines.size(); ++i) {
-        w = std::max(w, gfx::measure(gfx::FontId::Ui, lines[i].first, big[i] ? firstSize : size).x);
+        w = std::max(w, measure(lines[i].first, big[i] ? firstSize : size));
         textH += big[i] ? firstH : lineH;
     }
     const float graphW = 200, graphH = s.fpsFrameTimes ? 36.0f : 0.0f;
     if (graphH > 0) w = std::max(w, graphW);
-    const bool panel = lines.size() > 1 || graphH > 0;
+    // FPS box (issue #179): the box behind the frame rate alone too.
+    const bool panel = lines.size() > 1 || graphH > 0 || s.fpsBox;
     // It grows at once and shrinks only by more than a few pixels, so that
     // numbers whose width changes do not make it twitch.
     const float wantW = w + 12, wantH = textH + graphH + 6;
@@ -1242,7 +1327,9 @@ void App::refreshFpsPanel() {
     if (panel) DrawRectangleRec({0, 0, fpsPanelW_, fpsPanelH_}, gfx::fade(BLACK, 0.55f));
     float y = 3;
     for (size_t i = 0; i < lines.size(); ++i) {
-        gfx::text(gfx::FontId::Ui, lines[i].first, 6, y, big[i] ? firstSize : size, lines[i].second, gfx::Align::Left, 1.5f);
+        const float sz = big[i] ? firstSize : size;
+        if (ff) DrawTextEx(*ff, lines[i].first.c_str(), {6, y + 1}, sz, 1.0f, lines[i].second);
+        else gfx::text(fid, lines[i].first, 6, y + (fid == gfx::FontId::Pixel ? sz * 0.15f : 0.0f), sz * fontScale, lines[i].second, gfx::Align::Left, 1.5f);
         y += big[i] ? firstH : lineH;
     }
     if (graphH > 0) {
@@ -1289,6 +1376,18 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;
     o.audio = settings.renderAudio;
+    o.limiter = settings.renderLimiter;
+    LimiterSettings game;
+    game.ceilingDb = settings.renderLimitCeiling;
+    game.gainDb = settings.renderLimitGain;
+    game.releaseMs = settings.renderLimitRelease;
+    game.lookMs = settings.renderLimitLook;
+    game.truePeak = settings.renderLimitTruePeak;
+    game.disableLoudness = settings.renderLimitNoLoudness;
+    game.loudnessLufs = settings.renderLimitLufs;
+    // Limiter style (issue #176): Shotcut's, with its own three settings, or the game's.
+    o.limit = LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
+                                        settings.renderShotcutRelease);
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);
@@ -1303,6 +1402,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
         return false;
     }
     mixer.setOffline(true);
+    mixer.setRawTracks(o.audio && o.limiter);  // the limiter alone brings the peaks down (issue #157)
     renderClock_ = now;
     renderT0_ = now;
     renderStartReal_ = nowSec();
@@ -1318,6 +1418,7 @@ void App::stopRender() {
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
+    mixer.setRawTracks(false);
     // The game's clock goes on from where the video ended - for the audio
     // thread, the keys and the touches too (issue #66).
     clockShift().store(clockShift().load() + (now - nowSec()));
@@ -1355,14 +1456,18 @@ bool App::colorblindTarget(int w, int h) {
 // --press: one key at a time, held for a frame.
 void App::autoPress() {
     if (autoRun.held) {
-        input.setVirtual(autoRun.held, false, now);
+        input.setVirtual(autoRun.held & ~kAutoCtrl, false, now);
+        if (autoRun.held & kAutoCtrl) input.setVirtual(KEY_LEFT_CONTROL, false, now);
         autoRun.held = 0;
         return;
     }
     if (autoRun.pressIndex < autoRun.presses.size() && now - startTime >= autoRun.presses[autoRun.pressIndex].first) {
         autoRun.held = autoRun.presses[autoRun.pressIndex++].second;
-        input.setVirtual(autoRun.held, true, now);
+        if (autoRun.held & kAutoCtrl) input.setVirtual(KEY_LEFT_CONTROL, true, now);
+        input.setVirtual(autoRun.held & ~kAutoCtrl, true, now);
     }
+    while (autoRun.typeIndex < autoRun.typing.size() && now - startTime >= autoRun.typing[autoRun.typeIndex].first)
+        input.injectText(autoRun.typing[autoRun.typeIndex++].second);
     // --click: the pointer goes there (canvas coordinates), then the button or the wheel.
     while (autoRun.clickIndex < autoRun.clicks.size() && now - startTime >= autoRun.clicks[autoRun.clickIndex].t) {
         const Automation::Click& c = autoRun.clicks[autoRun.clickIndex++];
@@ -1410,7 +1515,7 @@ void App::drawRenderBadge() {
     if (!renderLabel.empty()) s += "  |  song " + renderLabel;
     // How long the recording has taken, and (after a few seconds, once the
     // pace is known) about how long the rest of the song will take.
-    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDuration(real);
+    s += "  |  " + std::string(i18n::tr("render time")) + " " + fmtDurationDec(real, settings.timeDecimals);  // Time text precision (#104)
     const double speed = video / real, left = renderSongLen - renderSongAt;
     if (real > 3.0 && speed > 1e-6 && left > 0.5) s += TextFormat(i18n::trf(" (%s left)"), fmtDuration(left / speed).c_str());
     s += TextFormat(i18n::trf("  |  %.2fx real time  |  %s"), speed, i18n::trf(touchMode ? "STOP ends it" : "ESC stops"));
@@ -1429,6 +1534,11 @@ float menuPulse() {
     const double b = app().menuBeat();
     const double frac = b - std::floor(b);
     return float(std::exp(-frac * 6.0));
+}
+
+double App::scriptClock() const {
+    if (!renderer.active()) return -1;
+    return now - startTime + std::max(0.0, nowSec() - frameReal_);
 }
 
 void drawMenuBackground(double now, unsigned tintHex, float pulse) {
