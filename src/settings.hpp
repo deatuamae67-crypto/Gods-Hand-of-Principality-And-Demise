@@ -241,6 +241,14 @@ struct Settings {
     // limiter (off: what goes past it is cut off), and the countdown's sounds
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
+    // The limiter's own settings (issue #166): its ceiling (dB under full
+    // scale), the gain the sound gets on its way in (dB: what gets louder than
+    // the ceiling is held down to it), how fast the sound comes back after a
+    // peak (release, ms), how early it sees a peak coming and starts lowering
+    // (look-ahead, ms), and whether the wave between the samples is held
+    // under the ceiling too (true peak) or the samples alone.
+    float renderLimitCeiling = -1.0f, renderLimitGain = 0, renderLimitRelease = 100, renderLimitLook = 3;
+    bool renderLimitTruePeak = true;
     bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
@@ -602,6 +610,11 @@ struct Settings {
         f("sortNotes", sortNotes, 0, 4);
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
+        f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
+        f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);
+        f("renderLimitRelease", renderLimitRelease, 5.0f, 2000.0f);
+        f("renderLimitLook", renderLimitLook, 0.5f, 20.0f);
+        f("renderLimitTruePeak", renderLimitTruePeak);
         f("renderCountdown", renderCountdown);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);

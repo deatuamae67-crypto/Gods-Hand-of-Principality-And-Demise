@@ -1090,7 +1090,7 @@ No limit	Sem limite
 Taunt on 'Go'	Provocar no 'Go'
 The characters cheer on the countdown's "Go!" (their hey or cheer animation, else their up pose), as JS Engine's Taunt on 'GO'.	As personagens festejam no "Go!" da contagem (a animação hey ou cheer, senão a pose para cima), como o Taunt on 'GO' da JS Engine.
   Icon strength	  Força dos ícones
-The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more the more health you have, the opponent's the less.	Os ícones saltam conforme a vida, como o Icon Strength on HP da H-Slice+JS: o teu mais quanto mais vida tens, o do adversário menos.
+The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more the more health you have, the opponent's the less. With Over Health, by as much as the health goes past the bar, so an icon pushed off the screen grows back over it.	Os ícones saltam conforme a vida, como o Icon Strength on HP da H-Slice+JS: o teu mais quanto mais vida tens, o do adversário menos. Com Over Health, tanto quanto a vida passa da barra, por isso um ícone empurrado para fora do ecrã cresce de volta por cima dele.
 Smooth health bar	Barra de vida suave
 The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes where the health is at once, each frame.	A barra de vida desliza até à vida, como o Health Tweening da JS Engine. DESLIGADO: vai logo para onde a vida está, a cada frame.
 Show holds behind notes	Notas longas por cima das notas
@@ -1200,6 +1200,16 @@ START	INÍCIO
 END	FIM
   Limiter audio	  Limitador de áudio
 The video's sound held under full scale by a limiter: where the song and the hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. OFF: as it is mixed.	O som do vídeo fica abaixo do máximo graças a um limitador: onde a música e os sons dos acertos juntos o passariam (ou os próprios ficheiros da música, como nas músicas masterizadas alto demais), o som é baixado suavemente por um momento em vez de ser cortado (estalidos), também a onda entre as amostras. OFF: tal como é misturado.
+    Ceiling	    Teto
+    Input gain	    Ganho de entrada
+    Release	    Recuperação
+    Look-ahead	    Antecipação
+    True peak	    Pico real
+The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the default, leaves room for the encoder; nearer 0 is louder, lower is quieter.	O volume máximo do som do vídeo, em dB abaixo do máximo absoluto (o pico real, com Pico real ligado): -1 dB, o padrão, deixa margem para o codificador; mais perto de 0 soa mais alto, mais abaixo soa mais baixo.
+The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down to it, so the video sounds louder without crackling. 0 dB: as it is mixed.	O som fica mais alto (ou mais baixo) ao entrar no limitador: o que passar o teto é mantido nele, por isso o vídeo soa mais alto sem estalidos. 0 dB: tal como é misturado.
+How fast the sound comes back to its level after the limiter lowered it: shorter is louder but can pump, longer is smoother.	A rapidez com que o som volta ao seu nível depois de o limitador o baixar: mais curto soa mais alto mas pode "bombear", mais longo é mais suave.
+How early the limiter sees a peak coming and starts lowering the sound: longer is gentler, shorter keeps the hits' punch. The sound stays in its place in the video either way.	Quanto antes o limitador vê um pico a chegar e começa a baixar o som: mais longo é mais suave, mais curto mantém o impacto dos acertos. O som fica no seu lugar no vídeo de qualquer forma.
+ON: the wave between the samples is held under the ceiling too, as a decoder rebuilds it, so the encoded video does not crackle either. OFF: only the samples.	LIGADO: a onda entre as amostras também fica abaixo do teto, tal como um descodificador a reconstrói, por isso o vídeo codificado também não estala. DESLIGADO: só as amostras.
   Include countdown audio	  Incluir o áudio da contagem
 The countdown's "3, 2, 1, Go!" in the video, on its beats: the mod's own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) has none.	O "3, 2, 1, Go!" da contagem no vídeo, nos seus tempos: os sons do próprio mod ou os da cópia da Psych quando os têm. Uma música cujo script salta a contagem (skipCountdown) não tem nenhum.
 As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past them, then comes back to the end. BF Only: what your hits give past the top. Opponent Only: what the opponent's drain takes past an empty bar (the drain never ends the run; a miss there does). Both: the two.	Como na H-Slice+JS: a vida passa as pontas da barra durante uma imagem, levando os ícones para lá delas, e depois volta à ponta. Só BF: o que os teus acertos dão para lá do máximo. Só adversário: o que o dreno do adversário tira para lá de uma barra vazia (o dreno nunca acaba a partida; uma falha aí acaba). Ambos: os dois.

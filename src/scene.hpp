@@ -255,6 +255,10 @@ public:
     // How long poses are kept (Options: Sing pose length, #104): the player's
     // characters' and the others', 0 BPM-Based ... 4 Fast (Settings::poseLengthBf).
     static void setPoseLengths(int player, int others);
+    // The song's playback rate (poses last as long in the song at any rate,
+    // Psych's / pitch) and JS Engine's singDurMult (the GF speed from 500
+    // BPM), set every frame of a song (issue #167).
+    static void setPoseTiming(double rate, double mult);
     bool get(std::string_view field, Value& out) const override;
     bool set(std::string_view field, const Value& v) override;
 };

@@ -728,9 +728,14 @@ void Character::sing(const std::string& anim, double noteMs) {
 }
 
 static int gPoseLength[2] = {0, 0};  // Options: Sing pose length (yours, the others')
+static double gPoseRate = 1.0, gPoseMult = 1.0;  // the playback rate, JS Engine's singDurMult
 void Character::setPoseLengths(int player, int others) {
     gPoseLength[0] = std::clamp(player, 0, 4);
     gPoseLength[1] = std::clamp(others, 0, 4);
+}
+void Character::setPoseTiming(double rate, double mult) {
+    gPoseRate = rate > 0 ? rate : 1.0;
+    gPoseMult = mult > 0 ? mult : 1.0;
 }
 
 void Character::updateChar(double dt, double stepMs, bool playerHolding) {
@@ -753,16 +758,18 @@ void Character::updateChar(double dt, double stepMs, bool playerHolding) {
     const bool singing = an.rfind("sing", 0) == 0;
     if (singing) holdTimer += dt;
     else if (isPlayer) holdTimer = 0;
-    // Psych's stepCrochet * 0.0011 * singDuration, but never under 0.2 s: past
-    // ~330 BPM a pose would flick back to idle between notes (JS Engine
-    // lengthens it from 500 BPM for the same reason). Options: Sing pose length
-    // (#104) - Slow, Medium and Fast as at 100, 150 and 250 BPM whatever the
-    // song's (Slow is Threadripper's Fixed); Full-Animation to the end of the
-    // pose's animation too.
+    // Psych's, JS Engine's and Threadripper's stepCrochet * 0.0011 / playback
+    // rate * singDuration, at the song's tempo of the moment (its BPM changes
+    // too) and as short as that makes it (issue #167: poses were held at least
+    // 0.2 s, so from about 330 BPM they no longer followed the song), times JS
+    // Engine's singDurMult (the GF speed from 500 BPM). Options: Sing pose
+    // length (#104) - Slow, Medium and Fast as at 100, 150 and 250 BPM
+    // whatever the song's (Slow is Threadripper's Fixed); Full-Animation to
+    // the end of the pose's animation too.
     const int mode = isPlayer ? gPoseLength[0] : gPoseLength[1];
     static constexpr double kFixedStep[5] = {0, 0, 150.0, 100.0, 60.0};
     const double step = mode >= 2 && mode <= 4 ? kFixedStep[mode] : stepMs;
-    const double limit = std::max(step * 0.0011 * singDuration, 0.2);
+    const double limit = step * 0.0011 / gPoseRate * singDuration * gPoseMult;
     const Anim* ca = builtin ? nullptr : curAnim();
     const bool waitAnim = mode == 1 && ca && !ca->loop && !finished;
     if (singing && holdTimer >= limit && !waitAnim) {

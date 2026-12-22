@@ -28,6 +28,16 @@
 
 namespace gh {
 
+// The render limiter's settings (issue #166: Options > Render mode, under
+// Limiter audio).
+struct LimiterSettings {
+    float ceilingDb = -1.0f;  // the loudest the sound goes: -1 dBTP leaves room for the encoder's overshoot
+    float gainDb = 0;         // the sound's gain on its way in
+    float releaseMs = 100;    // back to the sound's own level after a peak
+    float lookMs = 3;         // the gain starts falling this long before a peak
+    bool truePeak = true;     // the wave between the samples held under the ceiling too (off: the samples alone)
+};
+
 struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
@@ -35,26 +45,30 @@ struct RenderOptions {
     int bitrateMbps = 20;  // 0: lossless
     bool audio = true;
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
+    LimiterSettings limit;
 };
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
-// sound. The gain falls over the 3 ms before a peak, so no sample passes the
-// ceiling and nothing is cut off, and comes back over about 100 ms. The peaks
-// it keeps under the ceiling are the true ones (issue #165): the wave between
-// the samples too, four times as fine, as an AAC decoder rebuilds it, so the
-// encoded sound does not go past full scale either. Its sound comes out
-// kLatency frames late: the first ones out are dropped and flush() gives the
-// last ones, so every sample of the video stays in its place.
+// sound. The gain falls over the look-ahead before a peak (3 ms), so no
+// sample passes the ceiling and nothing is cut off, and comes back over the
+// release (about 100 ms). The peaks it keeps under the ceiling are the true
+// ones (issue #165): the wave between the samples too, four times as fine, as
+// an AAC decoder rebuilds it, so the encoded sound does not go past full scale
+// either. Its sound comes out latency() frames late: the first ones out are
+// dropped and flush() gives the last ones, so every sample of the video stays
+// in its place. LimiterSettings (issue #166) change its ceiling, input gain,
+// release, look-ahead and true peak.
 class AudioLimiter {
 public:
-    static constexpr unsigned kLook = 132;  // 3 ms at 44.1 kHz
+    static constexpr unsigned kRate = 44100;
     static constexpr unsigned kTaps = 12, kAhead = 6;  // the between-samples filter: 12 frames, 6 of them ahead
-    static constexpr unsigned kLatency = kLook + kAhead;
-    explicit AudioLimiter(float ceiling = 0.891f);  // -1 dBTP: room for the encoder's overshoot
+    explicit AudioLimiter(const LimiterSettings& s = {});
     // Stereo frames in; `out` gets the ones ready (as many as come in, less
-    // the first kLatency of all).
+    // the first latency() of all).
     void process(const float* in, unsigned frames, std::vector<float>& out);
-    void flush(std::vector<float>& out);  // the last kLatency frames
+    void flush(std::vector<float>& out);  // the last latency() frames
+    unsigned latency() const { return look_ + kAhead; }
+    float ceiling() const { return ceiling_; }  // linear: 10^(dB / 20)
     float gain() const { return gain_; }   // the last frame's
     // The true peak of a stereo stream (the samples and four points between
     // each two, the first and last kAhead frames read but not measured): what
@@ -64,15 +78,17 @@ public:
 private:
     void step(float l, float r, std::vector<float>& out);
     void limit(float l, float r, float peak, std::vector<float>& out);
-    float ceiling_, release_;
+    float ceiling_, release_, gainIn_;
+    unsigned look_;                // the look-ahead, in frames
+    bool truePeak_;
     float ring_[2][16] = {};       // the last kTaps frames in, for the filter
     uint64_t in_ = 0;              // frames in so far
     float segBefore_ = 0;          // the true peak between the frame limited last and the one before it
     float gain_ = 1.0f;
     uint64_t n_ = 0;               // frames in so far
-    std::vector<float> delay_;     // the last kLook + 1 frames in (stereo)
-    std::vector<float> mins_;      // the last kLook window minima, averaged
-    double minSum_ = kLook;
+    std::vector<float> delay_;     // the last look_ + 1 frames in (stereo)
+    std::vector<float> mins_;      // the last look_ window minima, averaged
+    double minSum_ = 0;
     std::deque<std::pair<uint64_t, float>> window_;  // the gains wanted, rising: their sliding minimum
 };
 

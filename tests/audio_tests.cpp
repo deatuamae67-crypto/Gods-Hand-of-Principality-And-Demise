@@ -510,7 +510,7 @@ void testAudioLimiter() {
     ACHECK(out.size() == in.size());
     float most = 0;
     for (float v : out) most = std::max(most, std::fabs(v));
-    ACHECK(most <= 0.891f + 1e-4f && most > 0.85f);
+    ACHECK(most <= lim.ceiling() + 1e-4f && most > 0.85f);
     bool same = true;  // before the burst comes near: untouched, sample for sample
     for (size_t i = 0; i < size_t(19000) * 2; ++i) same = same && std::fabs(out[i] - in[i]) < 1e-6f;
     ACHECK(same);
@@ -541,7 +541,7 @@ void testAudioLimiter() {
     toneOut.insert(toneOut.end(), part.begin(), part.end());
     ACHECK(toneOut.size() == tone.size());
     const float tp = AudioLimiter::truePeak(toneOut.data() + 2000, 4000);
-    ACHECK(tp <= 0.891f * 1.003f && tp > 0.87f);
+    ACHECK(tp <= between.ceiling() * 1.003f && tp > 0.87f);
     std::printf("  limiter: tone with samples at 0.85 and true peak %.3f comes out at %.3f\n",
                 AudioLimiter::truePeak(tone.data() + 200, m - 200), tp);
     // A quiet stream of fewer frames than it holds back still comes out whole.
@@ -551,6 +551,62 @@ void testAudioLimiter() {
     ACHECK(part.empty());
     shortOne.flush(part);
     ACHECK(part.size() == 6 && std::fabs(part[4] - 0.3f) < 1e-6f);
+
+    // Its settings (issue #166, Options > Render mode): the ceiling, the gain
+    // on the way in, the release, the look-ahead and true peak.
+    auto run = [](const LimiterSettings& st, const std::vector<float>& src) {
+        AudioLimiter l(st);
+        std::vector<float> o, p;
+        const size_t frames = src.size() / 2;
+        for (size_t at = 0; at < frames; at += 735) {
+            l.process(src.data() + at * 2, unsigned(std::min<size_t>(735, frames - at)), p);
+            o.insert(o.end(), p.begin(), p.end());
+        }
+        l.flush(p);
+        o.insert(o.end(), p.begin(), p.end());
+        return o;
+    };
+    auto loudest = [](const std::vector<float>& v) {
+        float m = 0;
+        for (float x : v) m = std::max(m, std::fabs(x));
+        return m;
+    };
+    LimiterSettings low;
+    low.ceilingDb = -6;
+    const std::vector<float> o6 = run(low, in);
+    ACHECK(o6.size() == in.size() && loudest(o6) <= 0.5012f + 1e-4f && loudest(o6) > 0.47f);
+    LimiterSettings louder;  // +1.5 dB in: the start (0.5 * 1.19, under the ceiling) that much louder, sample for sample
+    louder.gainDb = 1.5f;
+    const std::vector<float> og = run(louder, in);
+    const float g15 = std::pow(10.0f, 1.5f / 20.0f);
+    bool scaled = og.size() == in.size();
+    for (size_t i = 0; scaled && i < size_t(19000) * 2; ++i) scaled = std::fabs(og[i] - in[i] * g15) < 1e-5f;
+    ACHECK(scaled && loudest(og) <= AudioLimiter().ceiling() + 1e-4f);
+    LimiterSettings samples;  // true peak off: the tone's samples (0.85) are under the ceiling, its wave (1.2) is let through
+    samples.truePeak = false;
+    const std::vector<float> ot = run(samples, tone);
+    ACHECK(ot.size() == tone.size() && loudest(ot) <= 0.8913f && AudioLimiter::truePeak(ot.data() + 2000, 4000) > 1.15f);
+    for (float ms : {1.0f, 10.0f}) {  // a shorter or longer look-ahead: the burst still held, every sample in its place
+        LimiterSettings la;
+        la.lookMs = ms;
+        const std::vector<float> o = run(la, in);
+        bool same2 = o.size() == in.size();
+        for (size_t i = 0; same2 && i < size_t(19000) * 2; ++i) same2 = std::fabs(o[i] - in[i]) < 1e-6f;
+        ACHECK(same2 && loudest(o) <= AudioLimiter(la).ceiling() + 1e-4f && AudioLimiter(la).latency() > AudioLimiter::kAhead);
+    }
+    LimiterSettings fast, slow;  // 68 ms after the burst: a 10 ms release is back, an 800 ms one still low
+    fast.releaseMs = 10;
+    slow.releaseMs = 800;
+    const std::vector<float> of = run(fast, in), os = run(slow, in);
+    auto gainAt = [&](const std::vector<float>& o, unsigned from) {
+        for (unsigned i = from; i < from + 400; ++i)
+            if (std::fabs(in[size_t(i) * 2]) > 0.3f) return o[size_t(i) * 2] / in[size_t(i) * 2];
+        return 0.0f;
+    };
+    const float gf = gainAt(of, 27000), gs = gainAt(os, 27000);
+    ACHECK(gf > 0.98f && gs > 0.5f && gs < 0.8f);
+    std::printf("  limiter settings: -6 dB ceiling %.3f, 68 ms after a burst the gain is %.3f (10 ms release), %.3f (800 ms)\n",
+                loudest(o6), gf, gs);
 }
 
 // Cues (issue #104: the countdown in render mode videos): each starts on its

@@ -330,7 +330,8 @@ public:
              {"Swing", "Dave and Bambi", "Old Psych", "New Psych", "VS Steve", "Plank Engine", "Strident Crisis", "H-Slice",
               "Horizontal", "Vertical", "Drill", "HRK Style", "Golden Apple", "None"}},
             {Row::Bool, "  Icon strength", "The icons bounce by the health, as H-Slice+JS's Icon Strength on HP: yours more "
-             "the more health you have, the opponent's the less.", &s.iconStrength},
+             "the more health you have, the opponent's the less. With Over Health, by as much as the health goes past the "
+             "bar, so an icon pushed off the screen grows back over it.", &s.iconStrength},
             {Row::Bool, "Smooth health bar", "The health bar eases to the health, as JS Engine's Health Tweening. OFF: it goes "
              "where the health is at once, each frame.", &s.smoothHealth},
             {Row::Bool, "Multi-color health bar", "Songs where more characters sing on a side (Girlfriend's notes, characters "
@@ -483,6 +484,16 @@ public:
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
              "OFF: as it is mixed.", &s.renderLimiter},
+            {Row::Number, "    Ceiling", "The loudest the video's sound goes, in dB under full scale (its true peak with True peak on): -1 dB, the "
+             "default, leaves room for the encoder; nearer 0 is louder, lower is quieter.", nullptr, &s.renderLimitCeiling, -12, 0, 0.1f},
+            {Row::Number, "    Input gain", "The sound made louder (or quieter) on its way into the limiter: what goes past the ceiling is held down "
+             "to it, so the video sounds louder without crackling. 0 dB: as it is mixed.", nullptr, &s.renderLimitGain, -12, 24, 0.5f},
+            {Row::Number, "    Release", "How fast the sound comes back to its level after the limiter lowered it: shorter is louder but can pump, "
+             "longer is smoother.", nullptr, &s.renderLimitRelease, 5, 2000, 5},
+            {Row::Number, "    Look-ahead", "How early the limiter sees a peak coming and starts lowering the sound: longer is gentler, shorter keeps "
+             "the hits' punch. The sound stays in its place in the video either way.", nullptr, &s.renderLimitLook, 0.5f, 20, 0.5f},
+            {Row::Bool, "    True peak", "ON: the wave between the samples is held under the ceiling too, as a decoder rebuilds it, so the encoded "
+             "video does not crackle either. OFF: only the samples.", &s.renderLimitTruePeak},
             {Row::Bool, "  Include countdown audio", "The countdown's \"3, 2, 1, Go!\" in the video, on its beats: the mod's "
              "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
              "has none.", &s.renderCountdown},
@@ -530,6 +541,10 @@ public:
             else if (r.label.find("hit window") != std::string::npos || r.label == "  Perfect window")
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "Safe frames") r.fmt = [](float v) { return std::string(TextFormat("%.1f", v)); };
+            else if (r.label == "    Ceiling") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
+            else if (r.label == "    Input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
+            else if (r.label == "    Release") r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
+            else if (r.label == "    Look-ahead") r.fmt = [](float v) { return std::string(TextFormat("%.1f ms", v)); };
             else if (r.label == "  Percentage X" || r.label == "  Percentage Y")
                 r.fmt = [](float v) { return std::string(TextFormat("%d", int(std::lround(v)))); };
             else if (r.label == "  Rainbow shift speed")

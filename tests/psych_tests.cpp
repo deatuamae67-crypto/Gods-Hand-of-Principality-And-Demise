@@ -321,9 +321,9 @@ void testSceneModel() {
         }
         k.recalcDance(true);
         k.dance();
-        auto tick = [&](double dt) {
+        auto tick = [&](double dt, double stepMs = 150.0) {  // 100 BPM unless said
             k.updateAnim(dt);
-            k.updateChar(dt, 15.0, false);  // 1000 BPM
+            k.updateChar(dt, stepMs, false);
         };
         k.sing("singLEFT");
         tick(0.09);
@@ -353,10 +353,33 @@ void testSceneModel() {
         k.sing("singRIGHT");
         k.sing("singRIGHT");  // twice in one frame: still one start
         PCHECK(k.curAnimName() == "singRIGHT" && k.animFrame == 0 && k.holdTimer == 0);
+        // Issue #167: a pose lasts Psych's stepCrochet * 0.0011 * singDuration
+        // at the song's tempo, however fast: 0.66 s at 100 BPM...
+        tick(0.6);
+        PCHECK(k.curAnimName() == "singRIGHT");
         tick(0.1);
-        PCHECK(k.curAnimName() == "singRIGHT");  // 0.1 s: still singing
-        tick(0.15);
-        PCHECK(k.curAnimName() == "idle");  // 0.25 s: back to idle
+        PCHECK(k.curAnimName() == "idle");
+        // ...66 ms at 1000 BPM (it was held at least 0.2 s)...
+        k.sing("singLEFT");
+        tick(0.05, 15.0);
+        PCHECK(k.curAnimName() == "singLEFT");
+        tick(0.03, 15.0);
+        PCHECK(k.curAnimName() == "idle");
+        // ...half as long at twice the rate (the same in the song), and JS
+        // Engine's singDurMult (the GF speed from 500 BPM) times it.
+        scene::Character::setPoseTiming(2, 1);
+        k.sing("singLEFT");
+        tick(0.3);
+        PCHECK(k.curAnimName() == "singLEFT");
+        tick(0.05);
+        PCHECK(k.curAnimName() == "idle");
+        scene::Character::setPoseTiming(1, 2);
+        k.sing("singRIGHT");
+        tick(0.1, 15.0);
+        PCHECK(k.curAnimName() == "singRIGHT");
+        tick(0.05, 15.0);
+        PCHECK(k.curAnimName() == "idle");
+        scene::Character::setPoseTiming(1, 1);
         k.playAnim("singLEFT", true);  // scripts are never held back
         k.playAnim("singRIGHT", true);
         PCHECK(k.curAnimName() == "singRIGHT");

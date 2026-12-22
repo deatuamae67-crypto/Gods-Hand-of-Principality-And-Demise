@@ -208,6 +208,10 @@ void PlayState::enter() {
 }
 
 void PlayState::update(double dt) {
+    // Poses as long in the song at any rate, and JS Engine's singDurMult:
+    // the GF speed from 500 BPM (issue #167).
+    scene::Character::setPoseTiming(
+        rate_, chart_.bpmAt(std::max(0.0, songMs_)) >= 500 && scene_ ? std::max(1.0, double(scene_->gfSpeed)) : 1.0);
     // Note renderer: pictures of the notes for the processor, made here where
     // no camera or render target is active.
     noteRaster_.setMode(app().settings.noteRenderer);
@@ -3576,18 +3580,22 @@ void PlayState::bopIcons(int64_t beat) {
     }
     // Icon strength (issue #104, H-Slice's Icon Strength on HP): each icon's
     // bounce raised to the power of its side's health (0 to 2, Psych's): the
-    // player's icon the health, the opponent's 2 less it. Over health keeps
-    // making it stronger past the bar's ends, as H-Slice+JS's (issue #159):
-    // yours past the top, the opponent's past an empty bar - up to ten times
-    // the icon's size, so it stays on the screen.
+    // player's icon the health, the opponent's 2 less it. Over health makes it
+    // stronger by as much as the health goes past the bar's ends, as
+    // H-Slice+JS's (issues #159 and #168): yours past the top, the opponent's
+    // past an empty bar, with no limit but a size floats still hold - so an
+    // icon the frame's health takes off the screen grows by it back over the
+    // screen (it was held to 10 times its size, and stayed off).
     if (app().settings.iconStrength) {
         const float frac = healthShown_ / float(std::max(1e-9, session_.maxHealth));
         const int playerIcon = playerLeft_ ? 0 : 1;
-        static constexpr float kMostScale = 10.0f, kMostPower = 40.0f;
-        auto strong = [](float v, float r) { return std::min(kMostScale, std::pow(std::max(0.01f, v), r)); };
+        static constexpr double kMostScale = 1e7;  // 1.5 billion pixels: past any screen, and finite
+        auto strong = [](float v, float r) {
+            return float(std::min(kMostScale, std::pow(double(std::max(0.01f, v)), double(r))));
+        };
         for (int i = 0; i < 2; ++i) {
             IconPose& p = iconPose_[i];
-            const float r = std::clamp(i == playerIcon ? 2 * frac : 2 - 2 * frac, 0.0f, kMostPower);
+            const float r = std::clamp(i == playerIcon ? 2 * frac : 2 - 2 * frac, 0.0f, 2 * kOverShown);
             p.sx = strong(p.sx, r);
             p.sy = strong(p.sy, r);
             if (p.tsx.on) p.tsx.from = strong(p.tsx.from, r);
@@ -3856,6 +3864,11 @@ void PlayState::drawHud() {
     // bouncing on each beat as the Icon Bounce option says (bopIcons). In
     // Psych songs the icon objects carry that (updateHudObjects).
     const float isz = 86.0f * (1.0f + 0.12f * beatPulse_);
+    // Icon strength in the game's own look too (issue #168): the icons bounce
+    // as Icon bounce says, as strong as the health, and grow away from the
+    // split as Psych's - so with Over Health an icon pushed off the screen
+    // grows back over it, as H-Slice+JS's.
+    const bool strongOwn = !look && s.iconStrength;
     for (int i = 0; i < 2 && !hideOwn; ++i) {  // 0 = left (opponent side), 1 = right
         const char* name = i == 0 ? "iconP2" : "iconP1";
         float ia = 1;
@@ -3870,30 +3883,35 @@ void PlayState::drawHud() {
             sx = io->scaleX;
             sy = io->scaleY;
         } else {
-            if (look && !io) {
+            if ((look || strongOwn) && !io) {
                 sx = iconPose_[i].sx;
                 sy = iconPose_[i].sy;
             }
+            // The own look's half width, and how far the icon reaches over the split (its inner edge stays there).
+            const float half = (hasPsychIcon_[i] && iconTex_[i].id ? 86.0f * 1.6f : 86.0f) * 0.5f, over = half - 36.0f;
             pos = look ? Vector2{i == 0 ? iconSplit - 75.0f * sx + 23.0f : iconSplit + 75.0f * sx - 26.0f, frame.y}
-                       : Vector2{iconSplit + (i == 0 ? -36.0f : 36.0f), by + bh * 0.5f};
+                  : strongOwn ? Vector2{i == 0 ? iconSplit + over - half * sx : iconSplit - over + half * sx, by + bh * 0.5f}
+                              : Vector2{iconSplit + (i == 0 ? -36.0f : 36.0f), by + bh * 0.5f};
             if (io) {
                 pos.x += io->x - iconHomeX_[i] - barMoved.x;
                 pos.y += io->y - hudHome_[name].y - barMoved.y;
             }
         }
-        const float angle = io ? io->angle : look ? iconPose_[i].angle : 0.0f;
+        const float angle = io ? io->angle : look || strongOwn ? iconPose_[i].angle : 0.0f;
         const bool flip = io ? io->flipX : i == 1;
         const bool losing = i == 0 ? (playerLeft_ ? playerLosing : oppLosing) : (playerLeft_ ? oppLosing : playerLosing);
         if (hasPsychIcon_[i] && iconTex_[i].id) {  // a Psych song's, or a character's from a file
             const int frames = std::max(1, iconFrames_[i]);
             const float fw = float(iconTex_[i].width) / float(frames), fh = float(iconTex_[i].height);
             const int fi = losing && frames > 1 ? 1 : 0;
-            const float dw = look ? fw * sx : isz * 1.6f, dh = look ? fh * sy : dw * fh / fw;
+            const float dw = look ? fw * sx : strongOwn ? 86.0f * 1.6f * sx : isz * 1.6f,
+                        dh = look ? fh * sy : strongOwn ? 86.0f * 1.6f * sy * fh / fw : dw * fh / fw;
             Rectangle src{fw * float(fi), 0, flip ? -fw : fw, fh};
             DrawTexturePro(iconTex_[i], src, {pos.x, pos.y, dw, dh}, {dw * 0.5f, dh * 0.5f}, angle, fade(WHITE, ia));
         } else {
             const CharacterState& cs = i == 0 ? left_ : right_;
-            turned(pos, angle, look ? sx : 1.0f, look ? sy : 1.0f, [&] { drawIcon(cs.id, cs.tint, pos, look ? 115.0f : isz, losing, now, flip); });
+            turned(pos, angle, look || strongOwn ? sx : 1.0f, look || strongOwn ? sy : 1.0f,
+                   [&] { drawIcon(cs.id, cs.tint, pos, look ? 115.0f : strongOwn ? 86.0f : isz, losing, now, flip); });
         }
     }
     // score line (Psych: 40 pixels under the bar's top; 36 in 0.6)

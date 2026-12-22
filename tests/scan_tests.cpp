@@ -3429,6 +3429,26 @@ void testPulseForgeStyle() {
             Settings m;
             SCHECK(m.load(str(base / "render.cfg")) && !m.renderLimiter && !m.renderCountdown);
         }
+        // The limiter's settings (issue #166): -1 dB, 0 dB in, 100 ms, 3 ms, true peak; kept; held in range.
+        {
+            const Settings d;
+            SCHECK(d.renderLimitCeiling == -1.0f && d.renderLimitGain == 0 && d.renderLimitRelease == 100 &&
+                   d.renderLimitLook == 3 && d.renderLimitTruePeak);
+            Settings l;
+            l.renderLimitCeiling = -3.5f;
+            l.renderLimitGain = 6;
+            l.renderLimitRelease = 400;
+            l.renderLimitLook = 10;
+            l.renderLimitTruePeak = false;
+            SCHECK(l.save(str(base / "limit.cfg")));
+            Settings m;
+            SCHECK(m.load(str(base / "limit.cfg")) && m.renderLimitCeiling == -3.5f && m.renderLimitGain == 6 &&
+                   m.renderLimitRelease == 400 && m.renderLimitLook == 10 && !m.renderLimitTruePeak);
+            std::ofstream(str(base / "limit-far.cfg")) << "renderLimitCeiling=5\nrenderLimitGain=99\nrenderLimitRelease=0\nrenderLimitLook=500\n";
+            Settings f;
+            SCHECK(f.load(str(base / "limit-far.cfg")) && f.renderLimitCeiling == 0 && f.renderLimitGain == 24 &&
+                   f.renderLimitRelease == 5 && f.renderLimitLook == 20);
+        }
         // Sort notes and Max notes shown (issue #104): Normal and no limit by default; kept; held in range.
         SCHECK(Settings().sortNotes == 0 && Settings().maxNotesShown == 0);
         {

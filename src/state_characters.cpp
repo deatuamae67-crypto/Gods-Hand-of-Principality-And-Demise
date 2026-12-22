@@ -432,6 +432,7 @@ private:
         }
         if (shown_) {
             shown_->updateAnim(dt);
+            scene::Character::setPoseTiming(1, 1);  // not a song's rate
             shown_->updateChar(dt, kBeat * 1000.0 / 4.0, false);
         }
     }
