@@ -207,6 +207,7 @@ struct Result {
 
 class SniffStudio : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     SniffStudio(std::string songId, std::string diff) : songId_(std::move(songId)), diff_(plainDiff(std::move(diff))) {}
     ~SniffStudio() override {
         stop_ = true;

@@ -5,9 +5,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 #include "audio.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
 
 namespace gh {
 
@@ -53,8 +56,13 @@ void AudioVisualizer::update(double dt, const Mixer& mixer, size_t behind, const
     if (st.playing) {
         mixer.scope(buf_.data(), n, behind);
         spec_.analyse(buf_.data(), dt);
+        // The loudness (issue #201): the samples heard since the last frame
+        // (a hundredth of a second at least).
+        const size_t fresh = std::clamp<size_t>(size_t(std::max(0.0, dt) * Mixer::kRate), std::min<size_t>(441, n), n);
+        level_.feed(buf_.data() + (n - fresh), fresh, dt);
     } else {
         spec_.decay(dt);
+        level_.idle(dt);
     }
     // The colour of whoever's turn it is, never too dark or too grey to see.
     side_[0] = st.side[0];
@@ -108,12 +116,32 @@ void AudioVisualizer::draw(Rectangle area, float alpha, std::string_view time) c
         default: drawModern(area, alpha, floorY); break;
     }
     if (scope_) drawScope({area.x, floorY + 3.0f, area.width, area.y + area.height - floorY - 3.0f}, alpha);
+    const Rectangle pane{area.x - 9, area.y - 6, area.width + 18, area.height + 12};
+    const float size = std::clamp(area.height * 0.3f, 12.0f, 16.0f);
+    float y = pane.y + 3.0f;
+    const Color ink = withAlpha(mix(WHITE, baseColour(), 0.15f), 0.92f * alpha), edge = withAlpha(Color{6, 8, 22, 255}, 0.85f * alpha);
     if (!time.empty()) {
-        const Rectangle pane{area.x - 9, area.y - 6, area.width + 18, area.height + 12};
-        const float size = std::clamp(area.height * 0.3f, 12.0f, 16.0f);
         const Vector2 m = gfx::measure(gfx::FontId::Ui, time, size);
-        gfx::text(gfx::FontId::Ui, time, pane.x + pane.width - 7.0f - m.x, pane.y + 3.0f, size, withAlpha(mix(WHITE, baseColour(), 0.15f), 0.92f * alpha),
-                  gfx::Align::Left, 1.25f, withAlpha(Color{6, 8, 22, 255}, 0.85f * alpha));
+        gfx::text(gfx::FontId::Ui, time, pane.x + pane.width - 7.0f - m.x, y, size, ink, gfx::Align::Left, 1.25f, edge);
+        y += size * 1.2f;
+    }
+    if (meter_) {  // issue #201: under the time
+        const auto db = [](float v) {
+            if (v <= -90.0f) return std::string("-inf");
+            char b[16];
+            std::snprintf(b, sizeof b, v > 0.05f ? "+%.1f" : "%.1f", double(v));
+            return std::string(b);
+        };
+        const float pk = level_.peakDb, rms = level_.rmsDb();
+        std::string t;
+        if (meter_ == 1) t = "Peak " + db(pk) + " dB";
+        else if (meter_ == 2) t = "RMS " + db(rms) + " dB";
+        else t = "Peak " + db(pk) + "  RMS " + db(rms) + " dB";
+        const bool over = (meter_ != 2 && pk > 0.05f) || (meter_ != 1 && rms > 0.05f);
+        i18n::Untranslated asIs;
+        const Vector2 m = gfx::measure(gfx::FontId::Ui, t, size);
+        gfx::text(gfx::FontId::Ui, t, pane.x + pane.width - 7.0f - m.x, y, size, over ? withAlpha(Color{255, 90, 90, 255}, 0.95f * alpha) : ink,
+                  gfx::Align::Left, 1.25f, edge);
     }
 }
 

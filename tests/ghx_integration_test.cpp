@@ -27,8 +27,13 @@ static void checkGameplayNotes() {
     check(typed.type == "Hurt Note" && typed.time == 1.25 && typed.length == 0.3 &&
           alt.alt && alt.type.empty() && !plain.alt && plain.type.empty() && escaped.type == "AB",
           "typed notes or scratch lifetime changed");
-    for (const char* value : {"[1,2048,0]", "[1,-1,0]", "[1,1,-1]", "[1,1,1e-60]",
-                              "[1,1,1e50]", "[1,1,0,{}]", "[1,1,0,true,null]"}) {
+    // Sustains the game cannot hold are taps, a type named by a number is
+    // none: as in the JSON (issue #187).
+    for (const char* value : {"[1,1,-36.3750000000031]", "[1,1,-1]", "[1,1,1e-60]", "[1,1,1e50]", "[1,1,0,3]"}) {
+        const auto tap = parseRecord(value, scratch);
+        check(tap.time == 1 && tap.lane == 1 && tap.length == 0 && tap.type.empty() && !tap.alt, "a tap of the JSON's changed");
+    }
+    for (const char* value : {"[1,2048,0]", "[1,-1,0]", "[1,1,0,{}]", "[1,1,0,[]]", "[1,1,0,true,null]"}) {
         bool refused=false;
         try { (void)parseRecord(value, scratch); }
         catch (const std::runtime_error&) { refused=true; }

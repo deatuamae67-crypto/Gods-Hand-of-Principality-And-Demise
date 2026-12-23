@@ -289,6 +289,7 @@ bool plainName(const std::string& p) { return !p.empty() && p.find_first_of(".["
 void storeVar(lua_State* L, const std::string& k, int i) {
     H(L).hxShared->vars[k] = luaToHx(L, i);
     SC(L).camVars.erase(k);  // no longer a camera's name
+    SC(L).spriteVars.erase(k);  // nor a sprite's
     const Value v = toValue(L, i);
     if (std::holds_alternative<std::monostate>(v)) SC(L).vars.erase(k);
     else SC(L).vars[k] = v;
@@ -1444,6 +1445,7 @@ int l_removeVar(lua_State* L) {
     const std::string k = str(L, 1);
     const bool had = H(L).hxShared->vars.erase(k) > 0;
     SC(L).camVars.erase(k);
+    SC(L).spriteVars.erase(k);
     return retBool(L, SC(L).vars.erase(k) > 0 || had);
 }
 

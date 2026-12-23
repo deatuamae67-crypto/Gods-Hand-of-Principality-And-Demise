@@ -142,6 +142,7 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
 
 class JsonMergeState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     ~JsonMergeState() override {
         stop_ = true;
         if (inspector_.joinable()) inspector_.join();

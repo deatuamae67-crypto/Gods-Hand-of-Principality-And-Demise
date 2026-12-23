@@ -619,7 +619,7 @@ void afterWindowInit() {
     SetSaveFileTextCallback(saveFileText);
     android_app* app = GetAndroidApp();
     if (!app) return;
-    ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+    keepAwake(true);  // until Options > Keep the screen on says otherwise (issue #199)
     if (app->onAppCmd != onAppCmd) {
         g_raylibCmd = app->onAppCmd;
         app->onAppCmd = onAppCmd;
@@ -628,6 +628,18 @@ void afterWindowInit() {
         g_raylibInput = app->onInputEvent;
         app->onInputEvent = onInputEvent;
     }
+}
+
+// Options > Keep the screen on (issue #199): the window's flag, changed only
+// when it changes.
+void keepAwake(bool on) {
+    static int was = -1;
+    if (int(on) == was) return;
+    android_app* app = GetAndroidApp();
+    if (!app || !app->activity) return;
+    was = int(on);
+    if (on) ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+    else ANativeActivity_setWindowFlags(app->activity, 0, AWINDOW_FLAG_KEEP_SCREEN_ON);
 }
 
 bool inBackground() { return g_background.load(); }
@@ -640,7 +652,12 @@ std::string displayPath(const std::string& path) {
     return path;
 }
 
-bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range) {
+bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range, Transfer* t,
+              uint64_t resumeFrom) {
+    if (t && t->stop.load()) {
+        err = "cancelled";
+        return false;
+    }
     Jni j;
     JNIEnv* env = j.env;
     if (!env) { err = "no Java environment"; return false; }
@@ -660,36 +677,60 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
         connCls = env->FindClass("java/net/HttpURLConnection");
         if (!connCls || j.failed(err, "HttpURLConnection")) break;
         env->CallVoidMethod(conn, env->GetMethodID(connCls, "setConnectTimeout", "(I)V"), 20000);
-        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setReadTimeout", "(I)V"), 60000);
+        // A stalled read gives up after 20 s (a cancel waits for a read to end).
+        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setReadTimeout", "(I)V"), 20000);
         env->CallVoidMethod(conn, env->GetMethodID(connCls, "setInstanceFollowRedirects", "(Z)V"), JNI_TRUE);
         env->CallVoidMethod(conn, env->GetMethodID(connCls, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V"),
                             env->NewStringUTF("User-Agent"), env->NewStringUTF("GodsHand"));
-        if (!range.empty())
+        const std::string want = !range.empty() ? range : resumeFrom ? std::to_string(resumeFrom) + "-" : std::string();
+        if (!want.empty())
             env->CallVoidMethod(conn, env->GetMethodID(connCls, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V"),
-                                env->NewStringUTF("Range"), env->NewStringUTF(("bytes=" + range).c_str()));
+                                env->NewStringUTF("Range"), env->NewStringUTF(("bytes=" + want).c_str()));
         if (j.failed(err, "request setup")) break;
         const jint code = env->CallIntMethod(conn, env->GetMethodID(connCls, "getResponseCode", "()I"));
         if (j.failed(err, "no response")) break;
+        if (resumeFrom && range.empty() && code == 416) {  // nothing past what it has: the whole file is there
+            ok = true;
+            break;
+        }
         if (code < 200 || code >= 300) {
             err = "HTTP " + std::to_string(code);
             break;
+        }
+        // Going on from resumeFrom only when the server sent that part (206).
+        const bool append = resumeFrom && range.empty() && code == 206;
+        uint64_t got = append ? resumeFrom : 0;
+        if (t) {
+            t->done = got;
+            jstring lenS = (jstring)env->CallObjectMethod(conn, env->GetMethodID(connCls, "getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;"),
+                                                          env->NewStringUTF("Content-Length"));
+            env->ExceptionClear();
+            if (lenS) {
+                const char* c = env->GetStringUTFChars(lenS, nullptr);
+                const uint64_t len = c ? std::strtoull(c, nullptr, 10) : 0;
+                if (c) env->ReleaseStringUTFChars(lenS, c);
+                if (len && !t->total.load()) t->total = got + len;
+            }
         }
         in = env->CallObjectMethod(conn, env->GetMethodID(connCls, "getInputStream", "()Ljava/io/InputStream;"));
         if (j.failed(err, "cannot read") || !in) break;
         inCls = env->FindClass("java/io/InputStream");
         jmethodID readM = env->GetMethodID(inCls, "read", "([B)I");
         jbyteArray buf = env->NewByteArray(1 << 16);
-        f = std::fopen(dest.c_str(), "wb");
+        f = std::fopen(dest.c_str(), append ? "ab" : "wb");
         if (!f) { err = "cannot write " + dest; break; }
         std::vector<jbyte> tmp(1 << 16);
         bool readOk = true;
         for (;;) {
+            if (t && t->stop.load()) { err = "cancelled"; readOk = false; break; }
             const jint n = env->CallIntMethod(in, readM, buf);
             if (j.failed(err, "download interrupted")) { readOk = false; break; }
             if (n < 0) break;
             if (n == 0) continue;
             env->GetByteArrayRegion(buf, 0, n, tmp.data());
             if (std::fwrite(tmp.data(), 1, size_t(n), f) != size_t(n)) { err = "disk full?"; readOk = false; break; }
+            got += uint64_t(n);
+            if (t) t->done = got;
         }
         ok = readOk;
     } while (false);
@@ -704,8 +745,10 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
     }
     env->PopLocalFrame(nullptr);
     if (!ok) {
+        // What came stays when it goes on from there next time (resumeFrom);
+        // a download of the whole file or of a range leaves nothing.
         std::error_code ec;
-        fs::remove(dest, ec);
+        if (!resumeFrom || !range.empty()) fs::remove(dest, ec);
         logInfo("download failed: " + url + " (" + err + ")");
     }
     return ok;
@@ -752,7 +795,7 @@ bool inBackground() { return false; }
 bool takeResumed() { return false; }
 void rememberVolume(float) {}
 std::string displayPath(const std::string& path) { return path; }
-bool download(const std::string&, const std::string&, std::string& err, const std::string&) {
+bool download(const std::string&, const std::string&, std::string& err, const std::string&, Transfer*, uint64_t) {
     err = "not available on this platform";
     return false;
 }
@@ -770,9 +813,7 @@ Import importStatus(int* count) {
     return Import::Idle;
 }
 void resetImport() {}
-bool askText(const std::string&, const std::string&) { return false; }
-TextAsk textStatus(std::string*) { return TextAsk::Idle; }
-void resetText() {}
+// askText, textStatus and resetText: system_ui.cpp (issue #193).
 
 #endif
 

@@ -177,8 +177,9 @@ struct Settings {
     bool shaders = true;       // mod shaders and screen effects
     // Spam charts: 0 adaptive (notes stacked closer than a few pixels are drawn
     // once while the frame rate is under its target; all are still played),
-    // 1 full (every pixel).
-    int noteDetail = 0;
+    // 1 full (issue #202, the default from 2.9.2: every note a pixel of the
+    // screen or more from the one drawn before it is drawn, whatever it costs).
+    int noteDetail = 1;
     int noteRenderer = 3;  // 0 GPU, 1 CPU with x86-64 assembly, 2 CPU with C++, 3 Auto
     int motionBlur = 0;    // songs: 0 off, 1 light, 2 medium, 3 strong (frames blended; recording: 2/4/8 subframes a frame)
     bool luaNoteCallbacks = true;  // goodNoteHit, opponentNoteHit, noteMiss... (OFF: faster spam charts)
@@ -188,6 +189,10 @@ struct Settings {
     int renderSize = 0;       // 0 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160, 4 Custom (issue #185)
     int renderWidth = 1080;   // Custom's size: even, 16 to kRenderSideMax (1080x1920: upright)
     int renderHeight = 1920;
+    // Custom picture (issue #188), for a Custom size of another shape than
+    // 16:9: 0 stretched over all of it, 1 filling it (edges cut), 2 in whole on
+    // a blurred copy of itself, 3 in whole with black bars (2.9.1's).
+    int renderFit = 0;
     static constexpr int kRenderSideMax = 7680;
     int renderFps = 60;
     int renderEncoder = 7;    // renderEncoders(); 7: Auto (the graphics card's encoder when it works, else x264)
@@ -223,6 +228,24 @@ struct Settings {
     // A box behind the FPS counter when it shows the frame rate alone (issue
     // #179); with more lines in it, it has one anyway.
     bool fpsBox = false;
+    // The FPS counter says how frames are paced (issue #203): 0 not, 1 "No
+    // V-Sync" when V-Sync is off, 2 "V-Sync" or "No V-Sync".
+    int fpsVsync = 1;
+    // The audio visualizer's decibels (issue #201): 0 none, 1 the peak, 2 the
+    // RMS level (as a VU meter), 3 both - of the song as it is mixed, dBFS.
+    int visualizerDb = 1;
+    // Issue #193 (computers): texts typed in a window of the system's
+    // (Windows', or zenity's or kdialog's on Linux), not in the game's box.
+    bool systemTextBox = false;
+    // Issue #197: the mouse pointer hidden - 0 never, 1 while a song is
+    // played, 2 always (but in the editors, which need it).
+    int hideCursor = 0;
+    // Issue #198 (Windows 10 and 11): the window's title bar 0 light, 1 dark.
+    int titleBar = 0;
+    // Issue #199: the screen kept from sleeping - 0 never (the system's own
+    // time), 1 while a song is played, 2 while the game is open (as before
+    // on phones).
+    int keepScreenOn = 2;
     // MegaOllz's Version (#109): the rendered notes line in its top block
     // (true), or in its own place over the health bar as without it.
     bool showcaseRendered = true;
@@ -264,9 +287,15 @@ struct Settings {
     float renderLimitLufs = -14.0f;
     // Limiter style (issue #176): 1 Shotcut's Limiter filter, with its own
     // Input gain (dB), Limit (dB) and Release (s), Shotcut's defaults; 0 the
-    // game's own, with the settings above.
-    int renderLimitStyle = 1;
+    // game's own, with the settings above; 2 (issue #189, the default from
+    // 2.9.2) a brickwall limiter: its type (LimiterSettings::BrickType: hard
+    // or soft limit, soft or hard clip), Input gain (dB), Limit (dB, the true
+    // peak), Hold and Release (ms) and Make-up gain.
+    int renderLimitStyle = 2;
     float renderShotcutGain = 0, renderShotcutLimit = 0, renderShotcutRelease = 0.51f;
+    int renderBrickType = 0;
+    float renderBrickGain = 0, renderBrickLimit = -1.0f, renderBrickHold = 10, renderBrickRelease = 50;
+    bool renderBrickMakeup = false;
     bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
@@ -584,6 +613,12 @@ struct Settings {
         f("fpsFont", fpsFont);
         f("fpsSize", fpsSize, 50, 300);
         f("fpsBox", fpsBox);
+        f("fpsVsync", fpsVsync, 0, 2);
+        f("visualizerDb", visualizerDb, 0, 3);
+        f("systemTextBox", systemTextBox);
+        f("hideCursor", hideCursor, 0, 2);
+        f("titleBar", titleBar, 0, 1);
+        f("keepScreenOn", keepScreenOn, 0, 2);
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
@@ -642,13 +677,20 @@ struct Settings {
         f("renderLimitTruePeak", renderLimitTruePeak);
         f("renderLimitNoLoudness", renderLimitNoLoudness);
         f("renderLimitLufs", renderLimitLufs, -40.0f, -5.0f);
-        f("renderLimitStyle", renderLimitStyle, 0, 1);
+        f("renderLimitStyle", renderLimitStyle, 0, 2);
+        f("renderBrickType", renderBrickType, 0, 3);
+        f("renderBrickGain", renderBrickGain, -20.0f, 20.0f);
+        f("renderBrickLimit", renderBrickLimit, -20.0f, 0.0f);
+        f("renderBrickHold", renderBrickHold, 0.0f, 50.0f);
+        f("renderBrickRelease", renderBrickRelease, 1.0f, 1000.0f);
+        f("renderBrickMakeup", renderBrickMakeup);
         f("renderShotcutGain", renderShotcutGain, -20.0f, 20.0f);
         f("renderShotcutLimit", renderShotcutLimit, -20.0f, 0.0f);
         f("renderShotcutRelease", renderShotcutRelease, 0.01f, 2.0f);
         f("renderCountdown", renderCountdown);
         f("renderWidth", renderWidth, 16, kRenderSideMax);
         f("renderHeight", renderHeight, 16, kRenderSideMax);
+        f("renderFit", renderFit, 0, 3);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);

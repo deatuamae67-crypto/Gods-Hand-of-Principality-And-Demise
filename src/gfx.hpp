@@ -70,7 +70,13 @@ inline bool inArea(const Rectangle& a, Vector2 c, float r) {
     return c.x + r >= a.x && c.x - r <= a.x + a.width && c.y + r >= a.y && c.y - r <= a.y + a.height;
 }
 void endCanvas();
-void drawLetterbox();
+// Black past the canvas (sides: also left and right of it - a screen that
+// draws across a wider window says no, issue #200).
+void drawLetterbox(bool sides = true);
+// The canvas' x at the window's left and right edges: past 0 and W on a
+// screen wider than 16:9 (issue #200); 0 and W while drawing into a picture.
+float visibleLeft();
+float visibleRight();
 // The part of the canvas shown in the window: x from 0 to viewWidth(), like
 // Flixel's FlxG.width (a script can narrow it to 960 for a 4:3 picture).
 void setViewWidth(float w);

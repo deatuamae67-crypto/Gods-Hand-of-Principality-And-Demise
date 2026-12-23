@@ -138,6 +138,21 @@ public class GameActivity extends NativeActivity {
     }
 
     /**
+     * The game closed for good (its EXIT, BACK out of it, or swiped away): the
+     * process ends with it (2.9.2). Android keeps a closed game's process for
+     * a while and starts the next launch in it, where raylib and the game
+     * would start with what the last run left (the black screen a player
+     * reported). By the time super.onDestroy() returns the game's thread has
+     * ended and saved what it had to. A screen turned or resized is not this
+     * (the game handles those itself, see the manifest's configChanges).
+     */
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (isFinishing() && !isChangingConfigurations()) System.exit(0);
+    }
+
+    /**
      * Rendering mode: copies a finished video into Movies/GodsHand (Android 10
      * and later), where the gallery shows it. Returns where it went, or "" (the
      * video then stays in the game's own folder). Called from the game thread.

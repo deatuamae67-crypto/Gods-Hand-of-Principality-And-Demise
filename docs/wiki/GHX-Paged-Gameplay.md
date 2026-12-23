@@ -79,6 +79,19 @@ Events with malformed or unsupported semantics are not general script
 commands. The legacy event parser still has its existing permissive
 interpretation of event layouts.
 
+**Charts whose song has scripts (2.9.2, issue #191).** Freeplay no longer
+stops such a chart with "Unsupported Event" or "Unsupported Shader". When
+the song has Lua or HScript files (its own, a stage's, a character's, a note
+type's or an event's, or the mod's scripts/ folder) or events outside the
+list above, the chart is read whole instead and played as from its JSON,
+scripts and shaders included - unless the chart sets song.ghxPagedScripts
+to true (its scripts written for paging): it is then paged as before. Only a chart too big to be read whole is still
+paged; it is then played with song.ghxPagedScripts on (the song's scripts
+run on the notes near the screen), and an event outside the list is passed
+by with a note on screen instead of being refused. The notice at the start
+says which: "Paged practice; no saved scores. The song's scripts run on the
+notes near the screen."
+
 Psych scenes are enabled when a supported event needs one, or when the
 chart explicitly sets the JSON boolean song.ghxPagedScripts to true.
 Without that opt-in no Lua/HScript files are run. Adapted scripts may use

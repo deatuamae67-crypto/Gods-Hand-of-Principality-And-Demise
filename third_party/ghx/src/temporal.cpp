@@ -147,6 +147,35 @@ bool plain_integer(V token,std::int64_t& value){
     auto result=std::from_chars(token.data(),token.data()+token.size(),value);
     return result.ec==std::errc{}&&result.ptr==token.data()+token.size();
 }
+// Canonical nonnegative integers of at most 18 digits (GHX 4cf43c6).
+bool short_integer(V text,U& value) {
+    if(text.empty() || text.size()>18 || (text.size()>1 && text.front()=='0'))return false;
+    auto stop=text.data()+text.size();
+    auto result=std::from_chars(text.data(),stop,value);
+    return result.ec==std::errc{} && result.ptr==stop;
+}
+// A nonnegative fixed-point token (digits, optionally '.' and digits) with
+// an integer part of at most 18 digits and no leading zero, so exactly the
+// spellings Time::parse accepts without an exponent. Its integer part is
+// enough to test membership in a half-open interval with integer endpoints,
+// and with equal integer parts the fractional digits sort as text
+// (GHX 4cf43c6). Anything else keeps the exact decimal path.
+bool fixed_floor(V text,U& value) {
+    if(text.empty() || text.size()>32)return false;
+    const auto start=text.data(),stop=start+text.size();
+    const auto result=std::from_chars(start,stop,value);
+    const auto whole=result.ptr-start;
+    if(result.ec!=std::errc{} || whole>18 || (whole>1 && *start=='0'))return false;
+    if(result.ptr==stop)return true;
+    return *result.ptr=='.' && result.ptr+1<stop && std::all_of(result.ptr+1,stop,digit);
+}
+// The first number of an already validated note, when it is spelled
+// directly after the bracket; empty otherwise (the exact path then runs).
+V leading_token(V json) {
+    if(json.empty() || json.front()!='[')return {};
+    const auto comma=json.find(',');
+    return comma==V::npos?V{}:json.substr(1,comma-1);
+}
 bool equal(const Time& a,const Time& b) { return !(a<b) && !(b<a); }
 U get32(V s,std::size_t p) {
     check(p<=s.size() && 4<=s.size()-p,"invalid cached record");
@@ -161,50 +190,64 @@ Block read_block(Reader& reader,std::size_t id,U budget) {
 }
 }
 struct TemporalBoundsAccumulator::Impl {
+    // Three exact accumulators, merged only in finish(): canonical int64
+    // notes, nonnegative fixed-point taps (sustain spelled "0") kept as
+    // their lowest and highest tokens (GHX 4cf43c6), and every other note
+    // through the exact decimal arithmetic. The union's extrema are the
+    // extrema of the parts, so the spelled bounds do not change.
     Time lo,hi,end;
     std::int64_t ilo=0,ihi=0,iend=0;
-    bool empty=true,integer=true;
+    U tlo=0,thi=0;std::string slo,shi;
+    bool exact=false,integer=false,taps=false;
 };
 TemporalBoundsAccumulator::TemporalBoundsAccumulator():impl_(std::make_unique<Impl>()){}
 TemporalBoundsAccumulator::~TemporalBoundsAccumulator()=default;
 void TemporalBoundsAccumulator::add(V note){
     auto& p=*impl_;
     auto tokens=time_tokens(note);
-    if(p.integer){
-        std::int64_t start=0,sustain=0;
-        if(plain_integer(tokens[0],start)&&plain_integer(tokens[1],sustain)&&
-            (sustain<=0||start<=std::numeric_limits<std::int64_t>::max()-sustain)){
-            auto end=sustain<=0?start:start+sustain;
-            if(p.empty||start<p.ilo)p.ilo=start;
-            if(p.empty||start>p.ihi)p.ihi=start;
-            if(p.empty||end>p.iend)p.iend=end;
-            p.empty=false;return;
-        }
-        // Promote the exact extrema once. No replay or approximation.
-        if(!p.empty){
-            p.lo=Time::parse(std::to_string(p.ilo));
-            p.hi=Time::parse(std::to_string(p.ihi));
-            p.end=Time::parse(std::to_string(p.iend));
-        }
-        p.integer=false;
+    std::int64_t start=0,sustain=0;
+    if(plain_integer(tokens[0],start)&&plain_integer(tokens[1],sustain)&&
+        (sustain<=0||start<=std::numeric_limits<std::int64_t>::max()-sustain)){
+        auto end=sustain<=0?start:start+sustain;
+        if(!p.integer||start<p.ilo)p.ilo=start;
+        if(!p.integer||start>p.ihi)p.ihi=start;
+        if(!p.integer||end>p.iend)p.iend=end;
+        p.integer=true;return;
+    }
+    U floor=0;
+    if(tokens[1]=="0" && fixed_floor(tokens[0],floor)){
+        // (integer part, token) orders these taps exactly; equal values
+        // spelled with different trailing zeroes normalize in finish().
+        if(!p.taps||floor<p.tlo||(floor==p.tlo&&tokens[0]<V(p.slo))){p.tlo=floor;p.slo.assign(tokens[0]);}
+        if(!p.taps||p.thi<floor||(floor==p.thi&&V(p.shi)<tokens[0])){p.thi=floor;p.shi.assign(tokens[0]);}
+        p.taps=true;return;
     }
     auto t=interval(tokens);
-    if(p.empty||t.start<p.lo)p.lo=t.start;
-    if(p.empty||p.hi<t.start)p.hi=t.start;
-    if(p.empty||p.end<t.end)p.end=std::move(t.end);
-    p.empty=false;
+    if(!p.exact||t.start<p.lo)p.lo=t.start;
+    if(!p.exact||p.hi<t.start)p.hi=t.start;
+    if(!p.exact||p.end<t.end)p.end=std::move(t.end);
+    p.exact=true;
 }
 std::array<std::string,3> TemporalBoundsAccumulator::finish() const {
-    const auto& p=*impl_;check(!p.empty,"empty block");
+    const auto& p=*impl_;check(p.integer||p.taps||p.exact,"empty block");
     auto spelling=[](const Time& t) {
         if(!t.sign) return std::string("0");
         auto exponent=t.point-static_cast<std::int64_t>(t.digits.size());
         check(exponent>=-1000000000 && exponent<=1000000000,"index exponent exceeds limit");
         return (t.sign<0?std::string("-"):std::string())+t.digits+"e"+std::to_string(exponent);
     };
-    if(p.integer)return {spelling(Time::parse(std::to_string(p.ilo))),
-        spelling(Time::parse(std::to_string(p.ihi))),spelling(Time::parse(std::to_string(p.iend)))};
-    return {spelling(p.lo),spelling(p.hi),spelling(p.end)};
+    Time lo,hi,end;bool any=false;
+    auto merge=[&](const Time& a,const Time& b,const Time& c){
+        if(!any||a<lo)lo=a;
+        if(!any||hi<b)hi=b;
+        if(!any||end<c)end=c;
+        any=true;
+    };
+    if(p.integer)merge(Time::parse(std::to_string(p.ilo)),Time::parse(std::to_string(p.ihi)),
+                       Time::parse(std::to_string(p.iend)));
+    if(p.taps){auto b=Time::parse(p.shi);merge(Time::parse(p.slo),b,b);}
+    if(p.exact)merge(p.lo,p.hi,p.end);
+    return {spelling(lo),spelling(hi),spelling(end)};
 }
 std::array<std::string,3> temporal_bounds(V raw) {
     TemporalBoundsAccumulator bounds;std::size_t p=0;
@@ -280,6 +323,30 @@ std::string transform_note(V note,std::int64_t time_delta,std::int64_t lane_delt
 }
 std::string shift_note_time(V note,std::int64_t delta_ms) {
     return transform_note(note,delta_ms,0,0);
+}
+// Membership test for cached rows, which have already passed full structural
+// and time validation. A starts query needs only the first number; with
+// integer endpoints a <= t < b is a <= floor(t) < b for the nonnegative
+// fixed-point stamps fixed_floor() accepts (GHX 4cf43c6). Exponents,
+// negatives, long tokens, spaces and fractional endpoints stay exact.
+namespace {
+struct WindowTest {
+    const Time& begin;const Time& end;QueryMode mode;
+    U left=0,right=0;bool whole=false;
+    WindowTest(const Time& b,const Time& e,QueryMode m,V start,V stop):begin(b),end(e),mode(m) {
+        whole=mode==QueryMode::starts && short_integer(start,left) && short_integer(stop,right);
+    }
+    bool operator()(V json) const {
+        if(mode==QueryMode::starts){
+            U stamp=0;
+            if(whole && fixed_floor(leading_token(json),stamp))return left<=stamp && stamp<right;
+            auto t=Time::parse(time_tokens(json)[0]);
+            return t<end && !(t<begin);
+        }
+        auto t=interval(json);
+        return t.start<end && (!(t.start<begin) || (mode==QueryMode::overlaps && begin<t.end));
+    }
+};
 }
 bool note_matches_interval(V note,V start,V stop,QueryMode mode) {
     auto begin=Time::parse(start),end=Time::parse(stop);
@@ -514,6 +581,7 @@ U TemporalReader::query(V start,V stop,const NoteVisitor& visitor,U budget,Query
     U count=0;
     check(!(end<begin),"reversed time interval");
     if(!(begin<end))return 0;
+    const WindowTest inside(begin,end,mode,start,stop);
     auto visit=[&](std::size_t id) {
         auto block=impl_->get(id); V bytes(*block);
         std::size_t p=0;
@@ -521,8 +589,7 @@ U TemporalReader::query(V start,V stop,const NoteVisitor& visitor,U budget,Query
             auto section=get32(bytes,p),n=get32(bytes,p+4); p+=8;
             check(n<=bytes.size()-p,"invalid cached note");
             auto json=bytes.substr(p,static_cast<std::size_t>(n)); p+=static_cast<std::size_t>(n);
-            auto t=interval(json);
-            if(t.start<end && (!(t.start<begin) || (mode==QueryMode::overlaps && begin<t.end))) {
+            if(inside(json)) {
                 check(count<budget,"query result exceeds note budget"); ++count;
                 if(visitor) visitor(NoteRecord{static_cast<std::uint32_t>(section),json});
             }
@@ -543,6 +610,7 @@ PagePosition TemporalReader::page(V start,V stop,PagePosition position,U max_rec
     U count=0;std::size_t charge=0;
     PagePosition result{{impl_->reader.blocks(),0},true};
     if(!(begin<end))return result;
+    const WindowTest inside(begin,end,mode,start,stop);
     auto visit=[&](std::size_t id){
         if(id<position.next.block)return true;
         auto block=impl_->get(id);V bytes(*block);
@@ -555,8 +623,7 @@ PagePosition TemporalReader::page(V start,V stop,PagePosition position,U max_rec
             check(n<=bytes.size()-p,"invalid cached note");
             auto json=bytes.substr(p,static_cast<std::size_t>(n));p+=static_cast<std::size_t>(n);
             auto ordinal=row++;
-            auto t=interval(json);
-            if(!(t.start<end && (!(t.start<begin) || (mode==QueryMode::overlaps && begin<t.end))))continue;
+            if(!inside(json))continue;
             auto cost=std::size_t(n)+8;
             check(cost<=max_bytes,"individual record exceeds page byte budget");
             if(count==max_records || cost>max_bytes-charge){result={{id,ordinal},false,record_start};return false;}

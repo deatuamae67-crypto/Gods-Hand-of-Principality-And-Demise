@@ -886,9 +886,14 @@ bool parseChart(std::string_view text, const std::string& difficulty, Chart& out
     if (!doc.parse(text, &e)) { err = "invalid JSON: " + e; return false; }
     if (isPulseForge(doc)) return parsePulseForge(doc, out, err, nullptr, extraKeys);
     const json::Value* notes = doc.get(doc.root(), "notes");
-    const bool ok = (!vsliceMetadata.empty() || (notes && notes->type == json::Type::Object))
-                        ? parseVSlice(doc, vsliceMetadata, difficulty, out, err)
-                        : parsePsych(doc, out, err, nullptr, extraKeys);
+    // V-Slice's chart: its notes by difficulty. One of Psych's shape (a
+    // "song", or a list of sections) is Psych's, its song's V-Slice
+    // metadata given or not: a chart of one difficulty the chart editor saved
+    // beside the V-Slice one (issue #187).
+    const json::Value* songV = doc.get(doc.root(), "song");
+    const bool psychShape = (songV && songV->type == json::Type::Object) || (notes && notes->type == json::Type::Array);
+    const bool vslice = (notes && notes->type == json::Type::Object) || (!vsliceMetadata.empty() && !psychShape);
+    const bool ok = vslice ? parseVSlice(doc, vsliceMetadata, difficulty, out, err) : parsePsych(doc, out, err, nullptr, extraKeys);
     if (ok) psych::parseEvents(doc, out.events);
     return ok;
 }

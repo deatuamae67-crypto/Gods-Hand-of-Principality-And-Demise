@@ -3,6 +3,8 @@
 #include "ghx_editor.hpp"
 #include "ghx_editor_timeline.hpp"
 #include "gfx.hpp"
+#include "i18n.hpp"
+#include "line_edit.hpp"
 #include "zst_file.hpp"
 #include <algorithm>
 #include <chrono>
@@ -23,13 +25,6 @@ std::string clipped(std::string s,size_t limit) {
     for(char& c:s)if(static_cast<unsigned char>(c)<32)c=' ';
     if(s.size()>limit){size_t n=limit;while(n&&((unsigned char)s[n]&0xc0)==0x80)--n;s.resize(n);s+="...";}
     return s;
-}
-void appendChar(std::string& s,char32_t c){
-    if(c<32||c>0x10ffff||(c>=0xd800&&c<=0xdfff))return;
-    if(c<128)s+=char(c);
-    else if(c<2048){s+=char(0xc0|(c>>6));s+=char(0x80|(c&63));}
-    else if(c<65536){s+=char(0xe0|(c>>12));s+=char(0x80|((c>>6)&63));s+=char(0x80|(c&63));}
-    else{s+=char(0xf0|(c>>18));s+=char(0x80|((c>>12)&63));s+=char(0x80|((c>>6)&63));s+=char(0x80|(c&63));}
 }
 class GhxEditorState final:public State {
     fs::path source_;
@@ -58,6 +53,34 @@ class GhxEditorState final:public State {
     enum class Mode{none,replace,appendSection,appendNote,seek,shift,lane,sustain,eventReplace,eventAppend,metadataKey,metadataValue};
     Mode mode_=Mode::none;
     std::string field_,status_="Verifying GHX archive...",error_;
+    // field_ as typed (issue #194): its cursor and selection; the part of
+    // it drawn last ([fieldWs_, fieldWe_) from fieldX_), for the mouse.
+    LineEdit fieldEdit_;
+    mutable size_t fieldWs_=0,fieldWe_=0;
+    mutable float fieldX_=106;
+    // The field: up to a mebibyte, so only the letters around the cursor
+    // (the ends cut show "..."), with the selection and the cursor.
+    void drawField(float x,float y,float size) const {
+        const std::string& t=fieldEdit_.text;
+        const size_t cur=std::min(fieldEdit_.cursor(),t.size());
+        auto back=[&](size_t i,size_t n){while(n--&&i>0){--i;while(i>0&&((unsigned char)t[i]&0xc0)==0x80)--i;}return i;};
+        auto fwd=[&](size_t i,size_t n){while(n--&&i<t.size()){++i;while(i<t.size()&&((unsigned char)t[i]&0xc0)==0x80)++i;}return i;};
+        size_t ws=back(cur,80),we=fwd(ws,112);
+        if(we==t.size())ws=back(we,112);
+        const i18n::Untranslated asTyped;
+        const std::string_view v(t);
+        auto w=[&](size_t a,size_t b){return b>a?gfx::measure(FontId::Ui,v.substr(a,b-a),size).x:0.0f;};
+        float tx=x;
+        if(ws>0){gfx::text(FontId::Ui,"...",x,y,size,LIGHTGRAY);tx+=gfx::measure(FontId::Ui,"...",size).x+2;}
+        if(fieldEdit_.hasSelection()){
+            const size_t s0=std::clamp(fieldEdit_.selStart(),ws,we),s1=std::clamp(fieldEdit_.selEnd(),ws,we);
+            if(s1>s0)DrawRectangleRec({tx+w(ws,s0),y-1,w(s0,s1),size+2},Color{70,140,255,130});
+        }
+        gfx::text(FontId::Ui,v.substr(ws,we-ws),tx,y,size,RAYWHITE);
+        if(we<t.size())gfx::text(FontId::Ui,"...",tx+w(ws,we)+2,y,size,LIGHTGRAY);
+        if(std::fmod(GetTime(),1.0)<0.5||fieldEdit_.dragging())DrawRectangleRec({tx+w(ws,cur)-1,y-1,2,size+2},RAYWHITE);
+        fieldWs_=ws;fieldWe_=we;fieldX_=tx;
+    }
     uint32_t section_=0;
     bool confirmExit_=false,confirmClear_=false,absolute_=false,train_=false,effective_=true,timeline_=false;
     std::vector<GhxTimelineRow> timelineRows_;
@@ -232,7 +255,7 @@ class GhxEditorState final:public State {
         span_=next;reload();status_="Window width: "+std::to_string(span_)+" ms";
         if(app().autoRun.enabled)std::printf("[ghx-editor] zoom=%lld\n",static_cast<long long>(span_));
     }
-    void field(Mode mode,std::string initial){stopPlayback();mode_=mode;field_=std::move(initial);}
+    void field(Mode mode,std::string initial){stopPlayback();mode_=mode;field_=std::move(initial);fieldEdit_.set(field_);fieldWs_=fieldWe_=0;fieldX_=106;}
     void submit(){
         switch(mode_){
             case Mode::replace:editor_->replace(selected(),field_);mode_=Mode::none;refreshEdits();status_="Replacement queued";break;
@@ -323,6 +346,7 @@ class GhxEditorState final:public State {
         status_="Saving and independently verifying new archive...";
     }
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     GhxEditorState(std::string path,const SongEntry& song):source_(nativePath(path)),song_(song){packedSource_=zst::isPackedChart(display(source_));}
     ~GhxEditorState()override{if(saveControl_)saveControl_->cancel=true;if(audioOwned_)app().mixer.stop();}
     void enter()override{
@@ -382,11 +406,17 @@ public:
                 // Input::back also matches Backspace; text editing owns that key.
                 if(in.back()&&!in.pressed(KEY_BACKSPACE)){mode_=Mode::none;return;}
                 if(in.enter()){submit();return;}
-                if(in.pressed(KEY_BACKSPACE)&&!field_.empty()){
-                    size_t n=field_.size()-1;while(n&&((unsigned char)field_[n]&0xc0)==0x80)--n;field_.resize(n);
+                // Issue #194: the cursor anywhere, a selection, the clipboard
+                // (CTRL+A all of it, CTRL+C / X / V), a click or a drag on the text.
+                fieldEdit_.keys(in,{},(1u<<20)-4);
+                {
+                    const size_t ws=fieldWs_,we=fieldWe_;const float tx=fieldX_;
+                    fieldEdit_.mouseWith(gfx::toCanvas(GetMousePosition()),in.mousePressed(MOUSE_BUTTON_LEFT),IsMouseButtonDown(MOUSE_BUTTON_LEFT),
+                        Rectangle{80,290,1120,60},[&](Vector2 p){
+                            const i18n::Untranslated asTyped;
+                            return fieldEdit_.indexIn(ws,we,p.x-tx,[](const std::string& s){return gfx::measure(FontId::Ui,s,20).x;});});
                 }
-                if((in.isDown(KEY_LEFT_CONTROL)||in.isDown(KEY_RIGHT_CONTROL))&&in.pressed(KEY_A))field_.clear();
-                else for(auto c:in.typed())if(field_.size()<((1u<<20)-4))appendChar(field_,c);
+                field_=fieldEdit_.text;
                 return;
             }
             // Modal confirmations survive idle frames and cannot be triggered
@@ -646,8 +676,8 @@ public:
             DrawRectangle(80,220,1120,220,gfx::rgb(0x293449));DrawRectangleLines(80,220,1120,220,SKYBLUE);
             const char* label=mode_==Mode::replace?"Replace exact JSON":mode_==Mode::appendNote?"Append exact JSON":mode_==Mode::appendSection?"Section number (zero based)":mode_==Mode::shift?"Shift selected records (integer ms)":mode_==Mode::lane?"Raw lane delta (integer)":mode_==Mode::sustain?"Sustain delta (integer ms)":mode_==Mode::eventReplace?"Replace exact event group JSON":mode_==Mode::eventAppend?"Append exact event group JSON":mode_==Mode::metadataKey?"Song field name (notes reserved)":mode_==Mode::metadataValue?"Exact JSON value":"Window start (ms)";
             text(label,106,245,26);
-            text(clipped(field_,112),106,310,20);
-            text("Enter apply | Esc cancel | Ctrl+A clear | Backspace | raw UTF-8 JSON (long records: CLI)",106,388,18,LIGHTGRAY);
+            drawField(106,310,20);
+            text("Enter apply | Esc cancel | Ctrl+A all, Ctrl+C/X/V | arrows, Home, End | raw UTF-8 JSON (long records: CLI)",106,388,18,LIGHTGRAY);
         }
         gfx::endCanvas();
     }

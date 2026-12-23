@@ -8,6 +8,7 @@
 #include <future>
 #include "limits.hpp"
 #include "worker_pool.hpp"
+#include "note_shape.hpp"
 #ifndef GH_GHX_PORTABLE_READER
 #include <rapidjson/reader.h>
 #include <rapidjson/memorystream.h>
@@ -360,8 +361,9 @@ bool simple_note(V data,rapidjson::Reader& reader){
 }
 #endif
 // Adapt the original engine's allocation-free plain-note check.
-// Accept an optional unescaped ASCII type after the three numbers.
-// Escape sequences, Unicode and nested metadata use the JSON parsers.
+// Accept an optional null, single digit or unescaped ASCII type after the
+// three numbers (GHX 4cf43c6). Escape sequences, Unicode, longer numbers
+// and nested metadata use the JSON parsers.
 bool compact_note(V d){
     std::size_t p=0;
     auto ws=[&]{while(p<d.size() && (d[p]==' ' || d[p]=='\t' || d[p]=='\r' || d[p]=='\n'))++p;};
@@ -394,13 +396,19 @@ bool compact_note(V d){
         ws();
         if(field==2 && p<d.size() && d[p]==',' && d.size()<=128){
             ++p;ws();
-            if(p==d.size() || d[p++]!='"')return false;
-            while(p<d.size() && d[p]!='"'){
-                const auto c=static_cast<unsigned char>(d[p++]);
-                if(c<0x20 || c>0x7e || c=='\\')return false;
-            }
             if(p==d.size())return false;
-            ++p;ws();
+            if(d.compare(p,4,"null")==0)p+=4;
+            else if(d[p]>='0' && d[p]<='9')++p; // another digit or a fraction fails below
+            else{
+                if(d[p++]!='"')return false;
+                while(p<d.size() && d[p]!='"'){
+                    const auto c=static_cast<unsigned char>(d[p++]);
+                    if(c<0x20 || c>0x7e || c=='\\')return false;
+                }
+                if(p==d.size())return false;
+                ++p;
+            }
+            ws();
         }
         if(p==d.size() || d[p++]!=(field==2?']':','))return false;
     }
@@ -905,12 +913,16 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
     // Local shared ownership protects the visitor against reentrant reads.
     std::string expanded;
     std::shared_ptr<const std::string> owned;
+    // Set only by this decode (GHX 4cf43c6): every field came from checked
+    // numeric coefficients, so the JSON shape is already known. A cache hit
+    // or a trained block keeps the full note validation.
+    detail::DecodedShape shape;
     const bool hit=reuse_decoded_blocks_&&decoded_window_&&codec==decoded_codec_&&
                    raw==decoded_size_&&packed==decoded_packed_;
     if(hit){owned=decoded_window_;++decoded_stats_.hits;}
     else{
         ++decoded_stats_.misses;
-        expanded=codec==27?decode_trained(packed,static_cast<std::size_t>(raw),models_):decode_block(codec,packed,static_cast<std::size_t>(raw));
+        expanded=codec==27?decode_trained(packed,static_cast<std::size_t>(raw),models_):detail::decode_for_reader(codec,packed,static_cast<std::size_t>(raw),shape);
         if(reuse_decoded_blocks_)owned=std::make_shared<const std::string>(std::move(expanded));
     }
     V data=owned?V(*owned):V(expanded);
@@ -931,7 +943,7 @@ U Reader::read_block(std::size_t index,const NoteVisitor& visitor,U budget,Verif
               "invalid note record");
         check(++found<=count && found<=budget,"actual note count exceeds declaration");
         auto note=data.substr(pos,static_cast<std::size_t>(n)); pos+=static_cast<std::size_t>(n);
-        note_shape(note,noteReader);
+        if(!shape.generated_json)note_shape(note,noteReader);
         if(bounds)bounds->add(note);
         if(result&&found==1)result->first_=static_cast<std::uint32_t>(section);
         if(visitor) visitor(NoteRecord{static_cast<std::uint32_t>(section),note});
@@ -1019,7 +1031,8 @@ U Reader::visit_all_addressed_parallel(const AddressedVisitor& visitor,U budget,
         bool has_bounds=indexed();
         auto expected=has_bounds?block_bounds(i):std::array<std::string,3>{};
         auto task=pool.submit([frame=std::move(frame),has_bounds,expected=std::move(expected),this]() -> Decoded {
-            auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):decode_block(frame.codec,frame.packed,frame.raw_size);
+            detail::DecodedShape shape;
+            auto bytes=frame.codec==27?decode_trained(frame.packed,frame.raw_size,models_):detail::decode_for_reader(frame.codec,frame.packed,frame.raw_size,shape);
             hash(bytes,frame.checksum);
             V raw(bytes);std::size_t pos=0;U count=0,previous=0;
             NoteScratch noteReader;
@@ -1030,7 +1043,8 @@ U Reader::visit_all_addressed_parallel(const AddressedVisitor& visitor,U budget,
                 auto section=le(raw,pos,4),n=le(raw,pos+4,4);pos+=8;
                 check(n>0&&n<=max_note&&n<=raw.size()-pos&&(!count||section>=previous)&&count<frame.count,"invalid parallel note");
                 auto note=raw.substr(pos,static_cast<std::size_t>(n));
-                note_shape(note,noteReader);if(bounds)bounds->add(note);
+                if(!shape.generated_json)note_shape(note,noteReader);
+                if(bounds)bounds->add(note);
                 pos+=static_cast<std::size_t>(n);++count;previous=section;
             }
             check(count==frame.count,"parallel block count mismatch");

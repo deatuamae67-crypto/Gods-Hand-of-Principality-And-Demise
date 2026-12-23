@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -59,7 +60,13 @@ struct ExtraSaver {
 
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
-    if (!f) return false;
+    if (!f) {
+        // Closed between removing the old file and putting the new one in
+        // its place (save, on a system that cannot rename over a file).
+        std::ifstream t(path + ".tmp");
+        if (!t) return false;
+        return loadFrom(t);
+    }
     return loadFrom(f);
 }
 
@@ -72,6 +79,7 @@ bool Settings::loadFrom(std::istream& f) {
     bool hasEditorGrid = false;     // written by 2.8.0 or later
     bool hasPreviewFull = false;    // written by 2.9.0 or later
     bool hasShaderAuto = false;     // written since Shader resolution has Auto
+    bool hasNoteDetailFull = false;  // written by 2.9.2 or later
     while (std::getline(f, line)) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -257,6 +265,7 @@ bool Settings::loadFrom(std::istream& f) {
         if (k == "editorGrid") hasEditorGrid = true;
         if (k == "editorPreviewFull") hasPreviewFull = true;
         if (k == "shaderResAuto") hasShaderAuto = true;
+        if (k == "noteDetailFull") hasNoteDetailFull = true;
         if (k == "comboPopups") hasComboPopups = true;
     }
     // 2.9.0: the chart editor's preview shows the song as the game does -
@@ -266,6 +275,9 @@ bool Settings::loadFrom(std::istream& f) {
     // 2.9.0: Shader resolution's Auto, the new default, once for settings
     // saved with 720p, the default before (Auto is 720p until the game lags).
     if (!hasShaderAuto && shaderRes == 1) shaderRes = 3;
+    // 2.9.2: Note detail "Full", the new default (issue #202: no notes hidden
+    // that could be told apart), once for settings saved with "Adaptive".
+    if (!hasNoteDetailFull && noteDetail == 0) noteDetail = 1;
     // Before 2.9.0 "Hit popups" was the combo's too (issue #104 parts them).
     if (!hasComboPopups) comboPopups = hitPopups;
     // 2.8.0's chart editor looks as Psych's (issue #114): the default theme
@@ -306,10 +318,26 @@ static std::string noteColorText(const Settings& s) {
 }
 
 bool Settings::save(const std::string& path) const {
-    std::ofstream f(path);
-    if (!f) return false;
-    writeTo(f);
-    return bool(f);
+    // Written beside it, then put in its place (2.9.2): the game closed while
+    // saving leaves the old settings, never half of them.
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(std::filesystem::path(std::u8string(tmp.begin(), tmp.end())), std::ios::binary);
+        if (!f) return false;
+        writeTo(f);
+        f.flush();
+        if (!f) return false;
+    }
+    std::error_code ec;
+    const std::filesystem::path from(std::u8string(tmp.begin(), tmp.end())), to(std::u8string(path.begin(), path.end()));
+    std::filesystem::rename(from, to, ec);
+    if (ec) {  // a system that cannot rename over a file: the old one first
+        std::filesystem::remove(to, ec);
+        ec.clear();
+        std::filesystem::rename(from, to, ec);
+    }
+    if (ec) std::filesystem::remove(from, ec);
+    return !ec;
 }
 
 void Settings::writeTo(std::ostream& f) const {
@@ -339,7 +367,7 @@ void Settings::writeTo(std::ostream& f) const {
       << "\nfullscreen=" << fullscreen << "\nshowTimings=" << showTimings << "\nopponentStrums=" << opponentStrums 
       << "\nfpsCap=" << fpsCap << "\noffsetMs=" << offsetMs << "\nscrollSpeed=" << scrollSpeed
       << "\nmasterVol=" << masterVol << "\nmusicVol=" << musicVol << "\nsfxVol=" << sfxVol
-      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewFull=1\nshaderResAuto=1\neditorPreviewDown=" << editorPreviewDown
+      << "\nhitsoundVol=" << hitsoundVol << "\nhitsoundMode=" << hitsoundMode << "\neditorPreview=" << editorPreview << "\neditorPreviewFull=1\nshaderResAuto=1\nnoteDetailFull=1\neditorPreviewDown=" << editorPreviewDown
       << "\neditorPreviewBox=" << editorPreviewBox[0] << "," << editorPreviewBox[1] << "," << editorPreviewBox[2] << "," << editorPreviewBox[3] << "\neditorAutosave=" << editorAutosave << "\neditorAutosaveMin=" << editorAutosaveMin
       << "\neditorAutosaveMax=" << editorAutosaveMax << "\neditorTheme=" << editorTheme << "\neditorCustom=" << editorCustomText(*this)
       << "\neditorView=" << editorView << "\neditorWave=" << editorWave << "\neditorFreeScroll=" << editorFreeScroll

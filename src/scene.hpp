@@ -67,13 +67,18 @@ struct Graphic {
     std::vector<psych::AtlasFrame> frames;
     bool solid = false;
     uint32_t solidColor = 0xFFFFFFFF;        // ARGB
+    // A picture from images/icons/: a health icon a script added beside
+    // iconP1 and iconP2 (issue #196), hidden with them by Showcase Mode.
+    bool healthIcon = false;
 };
 using GraphicPtr = std::shared_ptr<const Graphic>;
 
 class GraphicCache {
 public:
     explicit GraphicCache(const Files& f) : files_(f) {}
-    GraphicPtr image(const std::string& key, int gridW = 0, int gridH = 0);  // plain PNG (optionally a grid)
+    // A plain PNG, or a grid of frames when a size is given or `animated`:
+    // Flixel's loadGraphic(image, animated, frameWidth, frameHeight).
+    GraphicPtr image(const std::string& key, int gridW = 0, int gridH = 0, bool animated = false);
     GraphicPtr atlas(const std::string& keys);  // Sparrow/Packer; "a,b" merges several
     GraphicPtr solid(int w, int h, uint32_t argb);
     std::vector<std::string> missing;           // keys not found (for the debug log)
@@ -346,7 +351,16 @@ public:
     std::map<std::string, SpritePtr, std::less<>> objects;  // Lua tags and named stage objects
     std::vector<SpritePtr> order;                            // draw order (characters and markers included)
     CharacterPtr bf, dad, gf;
-    SpritePtr gfMarker, hudMarker;
+    // hudMarker: where the game draws Psych's timeBarBG, timeBar, timeTxt,
+    // strumLineNotes, grpNoteSplashes, notes, healthBarBG and healthBar;
+    // iconMarker, just after it: iconP1, iconP2, scoreTxt and botplayTxt. Each
+    // counts as that many members (issue #196), so a script's
+    // setObjectOrder(tag, getObjectOrder('iconP2') - 1) puts its sprite over
+    // the health bar and under the icons, as in Psych 0.6 and JS Engine.
+    SpritePtr gfMarker, hudMarker, iconMarker;
+    static constexpr const char* kHudMembers[] = {"timeBarBG", "timeBar", "timeTxt", "strumLineNotes",
+                                                  "grpNoteSplashes", "notes", "healthBarBG", "healthBar"};
+    static constexpr const char* kIconMembers[] = {"iconP1", "iconP2", "scoreTxt", "botplayTxt"};
     // HUD elements exposed to scripts (only visibility/alpha/offsets are used)
     std::map<std::string, SpritePtr, std::less<>> hud;
 
@@ -364,6 +378,11 @@ public:
     // The names scripts keep their cameras under (setVar): Psych 0.7.3's
     // cameraFromString looks there, so setObjectCamera('boyfriend', 'camChar').
     std::map<std::string, std::string, std::less<>> camVars;
+    // The names scripts keep sprites under (setVar, game.variables.set): as
+    // Psych's getObjectDirectly looks in PlayState.variables, Lua's
+    // setProperty('tristan.alpha', 1) reaches the character an HScript made
+    // with new Character(...) and kept as 'tristan' (issue #195). Name -> tag.
+    std::map<std::string, std::string, std::less<>> spriteVars;
     float followX = 0, followY = 0;
     bool camForced = false, camZooming = false;
     double defaultCamZoom = 1.05, cameraSpeed = 1, camZoomingMult = 1, camZoomingDecay = 1;
@@ -420,6 +439,7 @@ public:
         return pos > 0 && pos < order.size() && gf && order[pos] == gf && order[pos - 1] == gfMarker;
     }
     int memberCount() const;
+    int span(size_t pos) const;            // how many members order[pos] counts as (markers: their HUD's)
     int memberIndex(size_t pos) const;     // the member index of order[pos]
     size_t insertPos(int member) const;    // where insert(member, obj) puts obj in order
     SpritePtr member(int index) const;     // members[index], null outside

@@ -188,8 +188,36 @@ bool readSeekTable(FILE* f, uint64_t base, uint64_t fileSize, Table& t, std::str
     return true;
 }
 
-// A .zst without a seek table: its frames found one by one (each must say its
-// size), skippable ones left out.
+// What a frame that does not say its size unpacks to (zstd reading a pipe or
+// --no-content-size, 7-Zip's and other tools' .zst): learnt by unpacking it
+// once, nothing kept.
+bool measureFrame(const char* src, size_t packed, unsigned long long& raw, std::string& err) {
+    std::unique_ptr<ZSTD_DStream, DStreamFree> ds(ZSTD_createDStream());
+    if (!ds || ZSTD_isError(ZSTD_initDStream(ds.get()))) {
+        err = "out of memory";
+        return false;
+    }
+    std::vector<char> scratch(ZSTD_DStreamOutSize());
+    ZSTD_inBuffer in{src, packed, 0};
+    raw = 0;
+    for (;;) {
+        ZSTD_outBuffer out{scratch.data(), scratch.size(), 0};
+        const size_t left = ZSTD_decompressStream(ds.get(), &out, &in);
+        if (ZSTD_isError(left)) {
+            err = std::string("damaged (") + ZSTD_getErrorName(left) + ")";
+            return false;
+        }
+        raw += out.pos;
+        if (left == 0 || raw > kMaxFrame) return true;  // whole, or past what Table takes
+        if (in.pos == in.size && out.pos < out.size) {
+            err = "damaged (a frame cut short)";
+            return false;
+        }
+    }
+}
+
+// A .zst without a seek table: its frames found one by one, skippable ones
+// left out.
 bool findFrames(FILE* f, uint64_t base, uint64_t fileSize, Table& t, std::string& err) {
     if (fileSize > kPlainMax) {
         err = "not in zstd's seekable format and too big to read in place (unpack it first, or pack it in frames)";
@@ -208,15 +236,16 @@ bool findFrames(FILE* f, uint64_t base, uint64_t fileSize, Table& t, std::string
             err = at ? "damaged (a frame cut short)" : "not Zstandard";
             return false;
         }
-        const unsigned long long raw = ZSTD_getFrameContentSize(all.data() + at, all.size() - at);
+        unsigned long long raw = ZSTD_getFrameContentSize(all.data() + at, all.size() - at);
         const bool skippable = all.size() - at >= 4 && (le32(reinterpret_cast<const unsigned char*>(all.data() + at)) & 0xFFFFFFF0u) == 0x184D2A50u;
         if (skippable) {  // between frames, nothing it unpacks to: counted in the next frame's start
             t.packedAt.back() += packed;
         } else {
-            if (raw == ZSTD_CONTENTSIZE_ERROR || raw == ZSTD_CONTENTSIZE_UNKNOWN) {
-                err = "frames that do not say how much they unpack to (unpack it first, or pack it again)";
+            if (raw == ZSTD_CONTENTSIZE_ERROR) {
+                err = "damaged (a frame's header)";
                 return false;
             }
+            if (raw == ZSTD_CONTENTSIZE_UNKNOWN && !measureFrame(all.data() + at, packed, raw, err)) return false;
             if (!t.add(packed, raw, err)) return false;
         }
         at += packed;

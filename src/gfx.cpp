@@ -451,6 +451,9 @@ Vector2 canvasOrigin() {
     return {(sw - shownWidth() * s) * 0.5f, (sh - H * s) * 0.5f};
 }
 
+float visibleLeft() { return g_targetW > 0 ? 0.0f : -canvasOrigin().x / canvasScale(); }
+float visibleRight() { return g_targetW > 0 ? W : (float(GetScreenWidth()) - canvasOrigin().x) / canvasScale(); }
+
 Vector2 toCanvas(Vector2 p) {
     const Vector2 o = canvasOrigin();
     const float s = canvasScale();
@@ -486,13 +489,13 @@ Rectangle visibleArea() {
 }
 void endCanvas() { EndMode2D(); }
 
-void drawLetterbox() {
+void drawLetterbox(bool sides) {
     const float sw = float(targetWidth()), sh = float(targetHeight());
     const float s = canvasScale();
     const Vector2 o = canvasOrigin();
     const float right = o.x + g_viewW * s;
-    if (o.x > 0.5f) DrawRectangleRec({0, 0, o.x + 1, sh}, BLACK);
-    if (sw - right > 0.5f) DrawRectangleRec({right - 1, 0, sw - right + 2, sh}, BLACK);
+    if (sides && o.x > 0.5f) DrawRectangleRec({0, 0, o.x + 1, sh}, BLACK);
+    if (sides && sw - right > 0.5f) DrawRectangleRec({right - 1, 0, sw - right + 2, sh}, BLACK);
     if (o.y > 0.5f) {
         DrawRectangleRec({0, 0, sw, o.y + 1}, BLACK);
         DrawRectangleRec({0, sh - o.y - 1, sw, o.y + 2}, BLACK);

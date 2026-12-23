@@ -59,6 +59,25 @@ bool readHead(const std::string& path, std::string& out, size_t n);
 bool readEnds(const std::string& path, size_t headN, size_t tailN, std::string& head, std::string& tail);
 // True when the path is a file read from a zip.
 bool inZip(const std::string& path);
+// A zip's entry as its zip lists it: its unpacked size and CRC-32 (false for
+// a file on the disk). Tells two copies of a file apart without reading them.
+bool entryCrc(const std::string& path, uint64_t& size, uint32_t& crc);
+// While one is alive on a thread, nothing new is unpacked into the cache
+// there (2.9.2): looking for songs reads the ends of each chart, never a
+// whole one written out - a start unpacked gigabytes of a pack's JSON charts
+// each time, the screen black meanwhile. localPath then gives "" (what is in
+// the cache already is still used), openStreambuf throws and Reader::open
+// fails for an entry that would have to be unpacked.
+class NoUnpack {
+public:
+    NoUnpack();
+    ~NoUnpack();
+    NoUnpack(const NoUnpack&) = delete;
+    NoUnpack& operator=(const NoUnpack&) = delete;
+
+private:
+    bool was_;
+};
 // Where the file's bytes lie as they are: the file itself (offset 0), or the
 // zip that holds it stored (not deflated). Big charts (.ghx, .ghx.zst) are read so.
 struct Slice {
@@ -75,8 +94,12 @@ std::string localPath(const std::string& path, std::string* err = nullptr);
 // entry cannot be unpacked): for the readers that open a file by its name.
 std::string openable(const std::string& path);
 // The cache's folder; what it holds past `budget` bytes goes, the least
-// recently used first (at each start of the game).
+// recently used first (at each start of the game), and more while the disk
+// has less free than cacheMargin() - nothing is unpacked into it then either.
 void setCacheDir(const std::string& dir, uint64_t budget = uint64_t(1) << 30);
+// The room the cache leaves on the disk of `dir`: a twentieth of the disk,
+// at least 512 MiB (a phone's storage is never filled by it).
+uint64_t cacheMargin(const std::string& dir);
 // The file's bytes as a std::streambuf (reads and seeks), for readers that
 // take one (GHX's: ghx::set_source_opener): nullptr for a file on the disk
 // (open it as it is); for one in a zip, its bytes there (stored), in memory

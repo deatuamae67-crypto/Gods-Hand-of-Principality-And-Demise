@@ -96,8 +96,9 @@ bool packFile(const std::string& in, const std::string& out, std::string& err,
               const std::function<bool(uint64_t done, uint64_t total)>& progress = {});
 
 // A file packed with Zstandard, read where it is: what it unpacks to, any of
-// its bytes. In zstd's seekable format any size; a plain .zst (frames that
-// say their size, no seek table) up to 256 MB packed. Each frame is unpacked
+// its bytes. In zstd's seekable format any size; a plain .zst (no seek table:
+// what any zstd tool writes) up to 256 MB packed, a frame that does not say
+// its size unpacked once to learn it. Each frame is unpacked
 // alone (its checksum checked) and kept a while, shared by every File open
 // on the same file (GHX's reader and its workers among them), a few hundred
 // MB at most. Not for two threads at once; one File a thread.

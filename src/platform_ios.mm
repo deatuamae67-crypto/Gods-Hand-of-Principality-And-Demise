@@ -247,7 +247,13 @@ std::string displayPath(const std::string& path) {
     return "Files > On My " + fromNS(UIDevice.currentDevice.model) + " > Pulseforge Rewrite" + (rest.empty() ? "" : " > " + rest);
 }
 
-bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range) {
+bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range, Transfer* t,
+              uint64_t resumeFrom) {
+    (void)resumeFrom;  // the whole file each time (NSURLSession's own downloads)
+    if (t && t->stop.load()) {
+        err = "cancelled";
+        return false;
+    }
     NSURL* u = [NSURL URLWithString:toNS(url)];
     if (!u) {
         err = "bad address";

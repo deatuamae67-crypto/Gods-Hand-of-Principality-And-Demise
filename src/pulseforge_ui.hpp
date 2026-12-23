@@ -45,7 +45,9 @@ std::vector<std::string> wrap(std::string_view s, float scale, float maxWidth);
 enum class Surface { Generic, Options, Freeplay, Story, Mods, Controls, Credits, Results, Editors };
 
 void background(double now, Color accent = kAccent);                  // gradient, header band, accent line, motes
-void surface(Surface s, double now, Color accent = kAccent);          // the rails left and right
+// The rails left and right (leftShift/rightShift: moved by that much, to a
+// wider window's edges - issue #200).
+void surface(Surface s, double now, Color accent = kAccent, float leftShift = 0, float rightShift = 0);
 void title(std::string_view t, Color accent = kAccent);               // "PULSEFORGE REWRITE  //  <t>" in the header
 void hint(std::string_view keys);                                     // the keys, under the title
 void volume(Color accent = kAccent);                                  // the volume, top right

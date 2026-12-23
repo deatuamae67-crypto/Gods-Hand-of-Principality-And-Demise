@@ -10,6 +10,7 @@
 #include "app.hpp"
 #include "i18n.hpp"
 #include "psych_menus.hpp"
+#include "rlgl.h"
 
 namespace gh::pf {
 
@@ -77,14 +78,17 @@ std::vector<std::string> wrap(std::string_view s, float scale, float maxWidth) {
 void background(double now, Color accent) {
     const Palette p = palette(accent);
     // The gradient in 36 bands, as PulseForge paints it.
+    // As wide as the window when it is wider (issue #200: past the canvas'
+    // sides, where a screen shows there).
     constexpr int kBands = 36;
+    const float x0 = std::min(0.0f, gfx::visibleLeft()), xw = std::max(gfx::W, gfx::visibleRight()) - x0;
     for (int i = 0; i < kBands; ++i) {
         const float t = float(i) / float(kBands - 1);
         const float y0 = std::floor(float(i) * gfx::H / kBands), y1 = std::floor(float(i + 1) * gfx::H / kBands);
-        DrawRectangleRec({0, y0, gfx::W, y1 - y0}, gfx::mix(p.top, p.bottom, t));
+        DrawRectangleRec({x0, y0, xw, y1 - y0}, gfx::mix(p.top, p.bottom, t));
     }
-    DrawRectangleRec({0, 0, gfx::W, 108}, p.header);
-    DrawRectangleRec({0, 106, gfx::W, 2}, p.accent);
+    DrawRectangleRec({x0, 0, xw, 108}, p.header);
+    DrawRectangleRec({x0, 106, xw, 2}, p.accent);
     // Motes drifting to the right, each where its seed puts it.
     const uint64_t ticks = uint64_t(std::max(0.0, now) * 1000.0);
     for (int i = 0; i < 18; ++i) {
@@ -111,11 +115,13 @@ const char* surfaceLabel(Surface s) {
     return "SYSTEM MENU";
 }
 
-void surface(Surface s, double now, Color accent) {
+void surface(Surface s, double now, Color accent, float leftShift, float rightShift) {
     if (s == Surface::Generic) return;
     const Palette p = palette(accent);
     const Color soft{p.accent.r, p.accent.g, p.accent.b, 165};
     // Left: the screen's name over bars that breathe one after another.
+    rlPushMatrix();
+    rlTranslatef(leftShift, 0, 0);
     DrawRectangleRec({20, 132, 108, 532}, Color{24, 13, 53, 220});
     DrawRectangleLinesEx({20, 132, 108, 532}, 1, p.accent);
     DrawRectangleRec({31, 151, 86, 5}, p.accent);
@@ -125,7 +131,10 @@ void surface(Surface s, double now, Color accent) {
         const float wave = 0.5f + 0.5f * float(std::sin(now * 3.0 + double(i) * 0.72));
         DrawRectangleRec({31, 265.0f + float(i) * 29.0f, 22.0f + 52.0f * wave, 3}, soft);
     }
+    rlPopMatrix();
     // Right: the forge, squares inside squares.
+    rlPushMatrix();
+    rlTranslatef(rightShift, 0, 0);
     DrawRectangleRec({1154, 132, 106, 532}, Color{18, 10, 43, 185});
     DrawRectangleLinesEx({1154, 132, 106, 532}, 1, Color{p.accent.r, p.accent.g, p.accent.b, 130});
     text("FORGE", 1171, 157, 0.95f, p.title);
@@ -135,6 +144,7 @@ void surface(Surface s, double now, Color accent) {
                              Color{p.accent.r, p.accent.g, p.accent.b, (unsigned char)(150 - i * 12)});
     }
     text("READY", 1171, 626, 0.9f, p.accent);
+    rlPopMatrix();
 }
 
 void title(std::string_view t, Color accent) {

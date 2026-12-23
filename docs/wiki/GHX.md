@@ -68,14 +68,23 @@ Portable builds write revision 1 with stored or DEFLATE blocks. Full
 builds write indexed files and switch to paged directories above
 32,768 notes. The full JSON converter selects a compressed flat index
 for input files up to 256 KiB. Larger files keep paged directories.
-Full builds use the max profile on small charts and balanced on larger
-ones. Set `GHX_COMPRESSION` to `fast`, `balanced`, `max` or `absolute` before
-launching the game to override the compression search for new charts
-and conversions. The absolute search can make saving substantially slower.
+Full builds write small charts with both the max and automatic profiles
+and keep the smaller file, and larger ones with the automatic profile
+(GHX's own default; since GHX 4cf43c6 it also tries Zstandard level 19,
+and raw LZMA2 extreme, on the winning timestamp stream: about 13% smaller
+on large mod charts, saving about 10% slower). Set `GHX_COMPRESSION` to
+`fast`, `balanced`, `max`, `absolute` or `automatic` before launching the
+game to override the compression search for new charts and conversions.
+The absolute search can make saving substantially slower.
 For predictive columns up to 256 KiB, max and absolute compare two extra
 raw LZMA2 settings. Each candidate uses the existing codec 21 framing.
 Both resident and paged playback read compact integer triples directly.
 Decimal times, exponents and note types use the game's JSON parser.
+Reading still checks every block's SHA-256, framing, count, sections and
+time bounds. When a block's decoder built every number from checked
+coefficients (and its notes have no type, `null` or `0`), the second JSON
+check of each note is skipped (GHX 4cf43c6): about half the notes of large
+mod charts, a full read about 1.2 times faster.
 All saves do a full verification pass. For automated
 testing use `godshand --editor SONG Normal --editor-save-ghx` on a
 chart without a same-stem GHX.
@@ -192,7 +201,11 @@ bounds instead of trusting them. It retains a bounded temporal index and
 LRU decoded-block cache, not all note records. The default admission limit
 is 1 billion records (configurable); index budget 64 MiB, cache 32 MiB.
 This limit is not a tested capacity claim. The GHX manifest still has its
-64 MiB decoded limit. Archive must remain immutable while open.
+64 MiB decoded limit. Archive must remain immutable while open. A starts
+query reads only each note's first number, and when both ends are whole
+numbers it compares only the integer part of a plain decimal stamp
+(GHX 4cf43c6); fractional ends, exponents and negatives keep the exact
+decimal comparison.
 
 ```cpp
 GhxPageSource source(path);

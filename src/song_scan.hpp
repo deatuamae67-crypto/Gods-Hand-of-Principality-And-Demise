@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -55,6 +56,9 @@ struct SongScan {
     // scan order, and the same folders by mod.
     std::vector<std::string> sharedRoots;
     std::map<std::string, std::vector<std::string>> packRoots;
+    // Told the mod folder being looked at and how far the scan is (0..1),
+    // from the thread that scans: the start's loading screen shows it.
+    std::function<void(const std::string& folder, double f)> progress;
 };
 
 // The game's songs/ folder: loose audio (AutoChart) and song folders.

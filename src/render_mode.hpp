@@ -12,6 +12,7 @@
 // encoders (android_encoder.hpp) and puts the video in Movies/GodsHand.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "process.hpp"
@@ -58,6 +60,40 @@ struct LimiterSettings {
     // at a Limit of 0 dB the video's sound went 0.6 dB past full scale.
     float truePeakRoomDb = 0;
     static constexpr float kEncoderRoomDb = -1.0f;
+    // Brickwall (issue #189): the hold - the gain kept down this long after
+    // a peak before it comes back over the release - and the type's own
+    // parts: a soft knee (the limiting starting kneeDb under the ceiling,
+    // gently, never past it) and a clipper before the limiter (each sample
+    // past clipDb bent toward it, 1, or cut off at it, 2).
+    float holdMs = 0;
+    float kneeDb = 0;
+    int clip = 0;
+    float clipDb = 0;
+    // The Brickwall style's types (Options > Render mode > Brickwall type).
+    enum BrickType { HardLimit = 0, SoftLimit = 1, SoftClip = 2, HardClip = 3 };
+    static constexpr float kBrickLookMs = 5.0f;   // its look-ahead: the gain is down before a peak comes
+    static constexpr float kBrickKneeDb = 6.0f;   // Soft limit's knee
+    // The Brickwall style's settings for the limiter: its type, Input gain,
+    // Limit (dB: the loudest the sound goes, its true peak), Hold and Release
+    // (ms) and Make-up gain (the sound raised by as much as the Limit is
+    // under 0 dB, toward full scale). The wave between the samples is held
+    // under -1 dB too (the encoder's room); the loudness settings are game's.
+    static LimiterSettings forBrickwall(const LimiterSettings& game, int type, float gainDb, float limitDb, float holdMs,
+                                        float releaseMs, bool makeup) {
+        LimiterSettings s = game;
+        const float limit = std::min(0.0f, limitDb);
+        s.gainDb = gainDb + (makeup ? -limit : 0.0f);  // made up: the limit at full scale, the sound as much louder
+        s.ceilingDb = makeup ? 0.0f : limit;
+        s.truePeak = type == HardLimit || type == SoftLimit;  // the clippers hold the samples (and the room the wave)
+        s.truePeakRoomDb = kEncoderRoomDb;
+        s.lookMs = kBrickLookMs;
+        s.holdMs = holdMs;
+        s.releaseMs = releaseMs;
+        s.kneeDb = type == SoftLimit ? kBrickKneeDb : 0.0f;
+        s.clip = type == SoftClip ? 1 : type == HardClip ? 2 : 0;
+        s.clipDb = s.ceilingDb;
+        return s;
+    }
     // The Limiter style setting's (0: the game's, 1: Shotcut's) settings for the limiter.
     static LimiterSettings forStyle(int style, const LimiterSettings& game, float shotcutGainDb, float shotcutLimitDb,
                                     float shotcutReleaseS) {
@@ -74,6 +110,24 @@ struct LimiterSettings {
     }
 };
 
+// A video in another shape than the game's 16:9 (a Custom size, issue #188):
+// the game is drawn into a 16:9 picture, then put in the video. Stretch: all
+// of it, stretched to the video's shape (no bars, nothing cut). Fill: it
+// covers the video, its edges cut where the shapes differ. BlurredBars: all
+// of it, the rest of the video a blurred, darker copy of it. BlackBars: all of
+// it, with black bars (2.9.1's: drawn straight into the video).
+enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3 };
+constexpr int kFitMaxSide = 8192;  // the widest picture a graphics card is asked for
+// The 16:9 picture's size for a w x h video, as fine as the video in both
+// directions (BlurredBars: as big as it is shown); 0 x 0 when there is none
+// (a 16:9 video, or BlackBars).
+void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch);
+// The part of a cw x ch picture the video shows (src: its pixels, counted
+// from the top) and where it goes in the w x h video (dst).
+void fitRects(int w, int h, int cw, int ch, FrameFit fit, Rectangle& src, Rectangle& dst);
+// The sizes of the copies BlurredBars makes small, half the size each time.
+std::vector<std::pair<int, int>> fitBlurSizes(int cw, int ch);
+
 struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
@@ -82,6 +136,7 @@ struct RenderOptions {
     bool audio = true;
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
+    int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
 };
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
@@ -127,6 +182,10 @@ private:
     void limit(float l, float r, float want, std::vector<float>& out);
     float ceiling_, release_, gainIn_;
     unsigned look_;                // the look-ahead, in frames
+    unsigned hold_ = 0;            // the gain kept down this many frames after a peak (Brickwall)
+    float kneeFrom_ = 0;           // a soft knee's start (linear; 0: none): over it the sound is lowered gently
+    int clip_ = 0;                 // the clipper before the limiter: 1 soft, 2 hard (0: none)
+    float clipAt_ = 1.0f;          // and its level (linear)
     bool truePeak_;                // the ceiling holds the wave between the samples too
     float room_ = 0;               // and this holds it (linear; 0: off) - the Shotcut style's encoder room
     bool shotcut_ = false;         // Shotcut's release: back toward 0 dB, not toward what the coming peaks want
@@ -191,6 +250,11 @@ public:
     long long frames() const { return frames_; }
     const RenderOptions& options() const { return opt_; }
     const RenderTexture2D& target() const { return rt_; }
+    // What the game draws a frame into: the video's frame, or for a video of
+    // another shape than 16:9 (issue #188) a 16:9 picture compose() puts in it
+    // (raylib's own framebuffer bound after it).
+    const RenderTexture2D& drawTarget() const { return canvas_.id ? canvas_ : rt_; }
+    void compose();
     // Audio frames (44.1 kHz) that go with video frame `frame`.
     unsigned audioFramesFor(long long frame) const;
     // The frame drawn into target() goes to ffmpeg; false once ffmpeg stopped.
@@ -211,6 +275,10 @@ private:
     std::string ffmpeg_, outBase_, videoTmp_, wavTmp_, final_, log_;
     PipeProcess proc_;
     RenderTexture2D rt_{};
+    RenderTexture2D canvas_{};             // the 16:9 picture (issue #188), when the video has another shape
+    std::vector<RenderTexture2D> blur_;    // its small copies (Blurred bars)
+    void makeCanvas();
+    void releaseTargets();
     long long frames_ = 0;
     FILE* wav_ = nullptr;
     uint64_t audioFrames_ = 0;

@@ -1064,6 +1064,7 @@ void SceneRenderer::drawCamera(scene::Scene& sc, Cam which,
             drawText(s, cam);
             continue;
         }
+        if (hideHealthIcons && which != Cam::Game && s.graphic && s.graphic->healthIcon) continue;
         scene::checkEmptyFrame(s);  // a shader's sprite with no picture (issue #121)
         if (s.kind == scene::Kind::Character) {
             const auto& c = static_cast<const scene::Character&>(s);

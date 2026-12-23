@@ -97,9 +97,14 @@ scene::Cam camOf(const scene::Scene& sc, const Value& v) {
 }
 
 // setVar('camChar', camera): the name Lua's setObjectCamera finds it by.
-void keepCameraName(Interp& ip, const std::string& key, const Value& v) {
+// setVar('tristan', new Character(...)): the name Lua's setProperty finds
+// the sprite by (Psych looks in PlayState.variables, issue #195).
+void keepVarName(Interp& ip, const std::string& key, const Value& v) {
     if (v.t == T::Host && v.host && v.host->kind == "camera") ip.sc.camVars[key] = v.host->path;
     else ip.sc.camVars.erase(key);
+    const scene::Sprite* s = v.t == T::Host && v.host && v.host->kind != "camera" ? spriteOf(ip, *v.host) : nullptr;
+    if (s && !s->tag.empty() && s->tag != key) ip.sc.spriteVars[key] = s->tag;
+    else ip.sc.spriteVars.erase(key);
 }
 
 // FlxG.cameras.list, bottom first.
@@ -267,7 +272,7 @@ Value globalLookup(Interp& ip, const std::string& name, bool& found) {
             const scene::Value sv = Interp::toScene(arg(a, 1));
             if (std::holds_alternative<std::monostate>(sv)) ip.sc.vars.erase(k);  // null, or what Lua reads from the shared store
             else ip.sc.vars[k] = sv;
-            keepCameraName(ip, k, arg(a, 1));
+            keepVarName(ip, k, arg(a, 1));
             return arg(a, 1);
         });
     if (name == "getVar")
@@ -282,6 +287,7 @@ Value globalLookup(Interp& ip, const std::string& name, bool& found) {
             const std::string k = arg(a, 0).str();
             const bool had = ip.shared->vars.erase(k) > 0;
             ip.sc.camVars.erase(k);
+            ip.sc.spriteVars.erase(k);
             return Value(ip.sc.vars.erase(k) > 0 || had);
         });
     if (name == "debugPrint" || name == "trace")
@@ -874,6 +880,8 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             int at = -1;  // Psych's member index: gf is inside gfGroup
             for (size_t i = 0; t && i < sc.order.size(); ++i)
                 if (sc.order[i].get() == t) { at = sc.memberIndex(sc.inGfGroup(i) ? i - 1 : i); break; }
+            // game.iconP2 and the rest of Psych's HUD: their places among the HUD markers' members (issue #196).
+            if (at < 0 && t && sc.hud.count(t->tag)) at = sc.indexOf(t->tag);
             return m == "indexOf" ? Value(double(at)) : Value(at >= 0);
         }
         return Value();
@@ -1016,8 +1024,11 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
         }
         if (m == "loadGraphic") {
             const Value g = arg(a, 0);
+            // loadGraphic(image, animated, frameWidth, frameHeight): frames only when animated.
+            const bool animated = arg(a, 1).truthy();
             if (g.t == T::Str)
-                if (auto gr = sc.gfx.image(g.s, int(arg(a, 2).num()), int(arg(a, 3).num()))) s->setGraphic(gr);
+                if (auto gr = animated ? sc.gfx.image(g.s, int(arg(a, 2).num()), int(arg(a, 3).num()), true) : sc.gfx.image(g.s))
+                    s->setGraphic(gr);
             return hv(h.kind, h.path);
         }
         if (m == "kill") { s->visible = s->active = false; return Value(); }
@@ -1558,12 +1569,13 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             ip.shared->vars[key] = arg(a, 1);
             const scene::Value sv = Interp::toScene(arg(a, 1));
             if (!std::holds_alternative<std::monostate>(sv)) sc.vars[key] = sv;
-            keepCameraName(ip, key, arg(a, 1));
+            keepVarName(ip, key, arg(a, 1));
             return Value();
         }
         if (m == "exists") return Value(ip.shared->vars.count(key) > 0);
         if (m == "remove") {
             sc.camVars.erase(key);
+            sc.spriteVars.erase(key);
             return Value(ip.shared->vars.erase(key) > 0);
         }
         if (m == "keys") {

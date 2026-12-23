@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "level_meter.hpp"
 #include "raylib.h"
 #include "spectrum.hpp"
 
@@ -42,6 +43,10 @@ public:
     void setLook(int style, bool scope);
     int style() const { return style_; }
     bool scope() const { return scope_; }
+    // Issue #201: the song's loudness under the time - 0 none, 1 its peak,
+    // 2 its RMS level (a VU meter's), 3 both; in dBFS, red over 0.
+    void setMeter(int mode) { meter_ = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
+    const LevelMeter& level() const { return level_; }
 
 private:
     void drawModern(Rectangle area, float alpha, float floorY) const;
@@ -52,6 +57,8 @@ private:
     Spectrum spec_{40, 4096};
     int style_ = 0;
     bool scope_ = false;
+    int meter_ = 0;
+    LevelMeter level_;
     std::vector<float> buf_;
     float base_[3] = {0.6f, 0.4f, 1.0f};  // the colour of whose turn it is, eased (0..1 RGB)
     Color side_[2]{};

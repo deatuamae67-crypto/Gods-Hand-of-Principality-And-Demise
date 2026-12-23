@@ -4,6 +4,7 @@
 // Options menu and audio offset calibration.
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include "display_version.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
+#include "line_edit.hpp"
 #include "note_raster.hpp"
 #include "note_colors.hpp"
 #include "note_splash.hpp"
@@ -27,6 +29,7 @@
 #include "pulseforge_ui.hpp"
 #include "psych_ui.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 #include "synth.hpp"
 
 namespace gh {
@@ -86,6 +89,7 @@ std::vector<std::string> wrapWidth(FontId f, const std::string& s0, float size, 
 class OptionsState : public State {
 public:
     bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
+    bool wide() const override { return true; }         // across the whole window (issue #200)
     void enter() override {
         Settings& s = app().settings;
         auto pct = [](float v) { return std::string(TextFormat("%d%%", int(std::lround(v * 100)))); };
@@ -187,6 +191,16 @@ public:
              "them with the arrows and W A S D), and set the audio offset against a metronome (TAB)."},
             {Row::Header, "GRAPHICS", ""},
             {Row::Bool, "Fullscreen", "Borderless fullscreen (F11 works anywhere).", &s.fullscreen},
+            {Row::Choice, "Title bar", "The window's title bar, as JS Engine's: Light mode or Dark mode (Windows 10 and 11).", nullptr, nullptr, 0,
+             0, 0, &s.titleBar, {0, 1}, {"Light mode", "Dark mode"}},
+            {Row::Choice, "Hide the cursor", "The mouse pointer. During a song: hidden while a song is played (it comes back in the "
+             "pause menu). Always: hidden everywhere but the editors, which need it.", nullptr, nullptr, 0, 0, 0, &s.hideCursor,
+             {0, 1, 2}, {"Never", "During a song", "Always"}},
+            {Row::Choice, "Keep the screen on", "The screen kept from going to sleep: while the game is open (Always), only while a "
+             "song is played, or never (the system's own time).", nullptr, nullptr, 0, 0, 0, &s.keepScreenOn, {0, 1, 2},
+             {"Off", "During a song", "Always"}},
+            {Row::Bool, "System text box", "Texts (searches, names, values) typed in a window of the system's - with its own "
+             "keys, selection and paste - instead of the game's box. Windows; Linux with zenity or kdialog.", &s.systemTextBox},
             {Row::Bool, "VSync", "Waits for the screen's refresh. OFF: the frame limit below decides (most precise input).", &s.vsync},
             {Row::Bool, "Low latency", "With VSync: no frames waiting in the driver, and each one drawn just before the screen "
              "shows it while the keys are read every millisecond. What you press shows a refresh or more sooner.",
@@ -202,6 +216,8 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.fpsSize, stepChoices(50, 300, 10), percentNames(50, 300, 10)},
             {Row::Bool, "FPS box", "A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it "
              "has one anyway).", &s.fpsBox},
+            {Row::Choice, "FPS: V-Sync", "After the frame rate: \"No V-Sync\" while VSync is off, \"V-Sync\" or \"No V-Sync\" "
+             "always, or nothing.", nullptr, nullptr, 0, 0, 0, &s.fpsVsync, {0, 1, 2}, {"Off", "When it is off", "Always"}},
             {Row::Bool, "FPS: memory", "Under the frame rate: the memory the game uses, and the most it has used.", &s.fpsMemory},
             {Row::Bool, "FPS: frame times", "How long updating and drawing take, the slowest frame of the last second, and a graph.",
              &s.fpsFrameTimes},
@@ -249,9 +265,10 @@ public:
              "high scroll speeds look smoother (the same at any frame rate). Rendering mode: real motion blur, each video frame "
              "the average of 2, 4 or 8 drawn between it and the next (that many times slower to record).",
              nullptr, nullptr, 0, 0, 0, &s.motionBlur, {0, 1, 2, 3}, {"Off", "Light", "Medium", "Strong"}},
-            {Row::Choice, "Note detail", "Spam charts: Adaptive draws notes stacked a few pixels apart once while the frame rate is "
-             "under 60 (every note is still played). Full: every pixel.", nullptr, nullptr, 0, 0, 0, &s.noteDetail, {0, 1},
-             {"Adaptive", "Full"}},
+            {Row::Choice, "Note detail", "Spam charts. Full: every note as dense as the chart has it, whatever it costs - only a note "
+             "less than a pixel of the screen from the one drawn is left out, as the two look the same, at any scroll speed. "
+             "Adaptive: notes stacked a few pixels apart are drawn once while the frame rate is under 60. Every note is played "
+             "either way.", nullptr, nullptr, 0, 0, 0, &s.noteDetail, {0, 1}, {"Adaptive", "Full"}},
             {Row::Choice, "Sort notes", "The order each lane's notes are drawn in (H-Slice+JS's Sort Notes). Normal: the farthest "
              "first, the nearer ones over them. Reversed: the nearest first. Chaotic: the two in turn, a frame each. Shuffle: "
              "every frame an order of its own. Random: Normal or Reversed, at random each frame.", nullptr, nullptr, 0, 0, 0,
@@ -428,6 +445,9 @@ public:
              &s.visualizerScope},
             {Row::Bool, "  Visualizer time", "The song's time and its length (\"1:07 / 3:40\") in the audio visualizer's corner.",
              &s.visualizerTime},
+            {Row::Choice, "  Visualizer decibels", "How loud the song is, in decibels of full scale, in the audio visualizer's corner: "
+             "its peak (each sound's top), its RMS level (as a VU meter shows it), or both. Over 0 dB it is red.", nullptr, nullptr,
+             0, 0, 0, &s.visualizerDb, {0, 1, 2, 3}, {"Off", "Peak", "RMS", "Peak and RMS"}},
             {Row::Bool, "Score text zoom on hit", "The score line grows a little on each note hit, as in Psych, BOTPLAY's too.", &s.scoreZoom},
             {Row::Bool, "Botplay text", "BOTPLAY (or REPLAY) on screen while the game plays by itself.", &s.botplayText},
             {Row::Bool, "Discord status", "What you play, on your Discord profile, while Discord runs on this computer (as PulseForge "
@@ -481,13 +501,18 @@ public:
              &s.renderSize, {0, 1, 2, 3, 4},
              {"1280x720", "1920x1080", "2560x1440", "3840x2160", "Custom"}},
             {Row::Choice, "  Custom width", "Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT "
-             "(SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: the game's "
-             "16:9 picture is fitted in whole, with black bars where the shapes differ. Over 4096, Auto encodes with x264 (the "
-             "graphics cards' H.264 encoders stop there).", nullptr, nullptr, 0, 0, 0, &s.renderWidth,
+             "(SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: Custom picture "
+             "says how the game's 16:9 picture fills it. Over 4096, Auto encodes with x264 (the graphics cards' H.264 encoders "
+             "stop there).", nullptr, nullptr, 0, 0, 0, &s.renderWidth,
              stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
             {Row::Choice, "  Custom height", "Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT "
              "(SHIFT: 20 pixels at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderHeight,
              stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
+            {Row::Choice, "  Custom picture", "How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of "
+             "it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where "
+             "the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of "
+             "it, with black bars where the shapes differ.", nullptr, nullptr, 0, 0, 0, &s.renderFit, {0, 1, 2, 3},
+             {"Stretch", "Fill", "Blurred bars", "Black bars"}},
             {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
              "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
@@ -504,13 +529,33 @@ public:
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
              "OFF: as it is mixed.", &s.renderLimiter},
-            {Row::Choice, "    Limiter style", "Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, "
-             "Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held under the Limit "
-             "and the wave between them under -1 dB (the room the video's encoder needs), and the sound coming back as "
-             "Shotcut's does: what is left of the lowering shrinks to about a third every Release, so the echo after a loud "
-             "part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead "
-             "and True peak rows.", nullptr, nullptr, 0, 0,
-             0, &s.renderLimitStyle, {1, 0}, {"Shotcut", "Pulseforge"}},
+            {Row::Choice, "    Limiter style", "Brickwall (the default): a brickwall limiter - nothing goes past its Limit, the wave between the samples "
+             "neither - with four types and its own rows (the Brickwall rows below). Shotcut: as the Limiter filter of "
+             "the Shotcut video editor - its Input gain, Limit and Release (the three Shotcut rows), a look-ahead of 5 "
+             "ms, the samples' peaks held under the Limit and the wave between them under -1 dB (the room the video's "
+             "encoder needs), and the sound coming back as Shotcut's does: what is left of the lowering shrinks to "
+             "about a third every Release, so the echo after a loud part is held down with it. Pulseforge: the game's "
+             "own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.", nullptr, nullptr, 0, 0,
+             0, &s.renderLimitStyle, {2, 1, 0}, {"Brickwall", "Shotcut", "Pulseforge"}},
+            {Row::Choice, "    Brickwall type", "How the Brickwall style keeps the sound under its Limit. Hard limit: the sound lowered just before each "
+             "peak (5 ms ahead), kept down for the Hold, then back over the Release - the peaks held, the rest as it "
+             "was. Soft limit: the same, starting gently 6 dB under the Limit and lowering more and more toward it. "
+             "Soft clip: no lowering - each sample past half the Limit is bent smoothly toward it: louder, with some "
+             "grit on the peaks. Hard clip: each sample past the Limit cut off at it: the loudest, and harsh. In all "
+             "four the wave between the samples stays under -1 dB, the room the video's encoder needs.", nullptr, nullptr, 0, 0,
+             0, &s.renderBrickType, {0, 1, 2, 3}, {"Hard limit", "Soft limit", "Soft clip", "Hard clip"}},
+            {Row::Number, "    Brickwall input gain", "The sound made louder or quieter on its way into the Brickwall limiter, from -20 to +20 dB: louder "
+             "pushes more of it against the Limit (a louder, flatter video). 0 dB: as it is mixed.", nullptr, &s.renderBrickGain, -20, 20, 0.1f},
+            {Row::Number, "    Brickwall limit", "The loudest the video's sound goes with the Brickwall style, from -20 to 0 dB: with Hard or Soft limit "
+             "its true peak (the wave between the samples too), with Soft or Hard clip its samples. -1 dB, the "
+             "default, leaves room for the video's encoder.", nullptr, &s.renderBrickLimit, -20, 0, 0.1f},
+            {Row::Number, "    Brickwall hold", "With Hard or Soft limit: how long the sound stays lowered after a peak before it comes back, from 0 to "
+             "50 ms (default 10 ms). Longer keeps low notes from crackling; shorter is louder.", nullptr, &s.renderBrickHold, 0, 50, 1},
+            {Row::Number, "    Brickwall release", "With Hard or Soft limit: how fast the sound comes back after the Hold, from 1 to 1000 ms (default 50 "
+             "ms). Short keeps the song loud between the hits; long is smoother but holds the sound after a loud part "
+             "down with it.", nullptr, &s.renderBrickRelease, 1, 1000, 1},
+            {Row::Bool, "    Brickwall make-up gain", "ON: after limiting, the sound is raised by as much as the Limit is under 0 dB, so it peaks near full "
+             "scale (the wave between the samples still under -1 dB): the loudest video. OFF: it peaks at the Limit.", &s.renderBrickMakeup},
             {Row::Number, "    Shotcut input gain", "Shotcut's Input gain: the sound made louder or quieter on its way into the "
              "limiter, from -20 to +20 dB (Shotcut's default: 0 dB).", nullptr, &s.renderShotcutGain, -20, 20, 0.1f},
             {Row::Number, "    Shotcut limit", "Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's "
@@ -588,6 +633,10 @@ public:
             else if (r.label == "    Input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
             else if (r.label == "    Release") r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "    Look-ahead") r.fmt = [](float v) { return std::string(TextFormat("%.1f ms", v)); };
+            else if (r.label == "    Brickwall input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
+            else if (r.label == "    Brickwall limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
+            else if (r.label == "    Brickwall hold" || r.label == "    Brickwall release")
+                r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
             else if (r.label == "    Shotcut input gain") r.fmt = [](float v) { return std::string(TextFormat("%+.1f dB", v)); };
             else if (r.label == "    Shotcut limit") r.fmt = [](float v) { return std::string(TextFormat("%.1f dB", v)); };
             else if (r.label == "    Shotcut release") r.fmt = [](float v) { return std::string(TextFormat("%.2f s", v)); };
@@ -606,13 +655,14 @@ public:
                     textTarget_ = &s.ytWatermarkText;
                     textClean_ = ytWatermarkClean;
                     textBuf_ = s.ytWatermarkText;
-                    if (platform::kMobile && platform::askText(std::string(i18n::tr("YT watermark")), textBuf_)) askingText_ = true;
-                    else typingText_ = true;
+                    if (platform::textBoxes() && platform::askText(std::string(i18n::tr("YT watermark")), textBuf_)) {
+                        askingText_ = true;
+                    } else {
+                        typingText_ = true;
+                        textEdit_.set(textBuf_);
+                    }
                 };
-                r.value = [this, &s] {
-                    if (typingText_ && textTarget_ == &s.ytWatermarkText) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
-                    return s.ytWatermarkText.empty() ? std::string("-") : s.ytWatermarkText;
-                };
+                r.value = [&s] { return s.ytWatermarkText.empty() ? std::string("-") : s.ytWatermarkText; };  // typed in its window (#192)
             }
             if (r.label == "Calibrate offset...") r.action = [] { app().change(makeCalibration()); };
             if (r.label == "Adjust Delay and Combo...") r.action = [] { app().change(makeAdjustCombo()); };
@@ -651,13 +701,14 @@ public:
                     textTarget_ = &s.exportName;
                     textClean_ = exportNameClean;
                     textBuf_ = s.exportName;
-                    if (platform::kMobile && platform::askText(std::string(i18n::tr("Export name")), textBuf_)) askingText_ = true;
-                    else typingText_ = true;
+                    if (platform::textBoxes() && platform::askText(std::string(i18n::tr("Export name")), textBuf_)) {
+                        askingText_ = true;
+                    } else {
+                        typingText_ = true;
+                        textEdit_.set(textBuf_);
+                    }
                 };
-                r.value = [this, &s] {
-                    if (typingText_ && textTarget_ == &s.exportName) return textBuf_ + (std::fmod(app().now, 1.0) < 0.5 ? "_" : " ");
-                    return exportFileName();
-                };
+                r.value = [] { return exportFileName(); };  // typed in its window (#192)
             }
             if (r.label == "Storage type") {  // Android (#104)
                 static int chosen = -1;
@@ -698,6 +749,27 @@ public:
             std::vector<Row> kept;
             for (Row& r : rows_)
                 if (r.label != "AutoChart" && r.label != "  AutoChart training") kept.push_back(std::move(r));
+            rows_ = std::move(kept);
+        }
+        {
+            // What each system has (issues #193, #197, #198 and #199): the
+            // title bar's colour is Windows'; a phone has no pointer and
+            // types in its own box; macOS keeps its own text boxes and sleep.
+#if defined(_WIN32)
+            constexpr bool windows = true, mac = false;
+#elif defined(__APPLE__)
+            constexpr bool windows = false, mac = !platform::kIOS;
+#else
+            constexpr bool windows = false, mac = false;
+#endif
+            std::vector<Row> kept;
+            for (Row& r : rows_) {
+                if (r.label == "Title bar" && !windows) continue;
+                if (r.label == "Hide the cursor" && platform::kMobile) continue;
+                if (r.label == "System text box" && (platform::kMobile || mac)) continue;
+                if (r.label == "Keep the screen on" && (mac || platform::kIOS)) continue;
+                kept.push_back(std::move(r));
+            }
             rows_ = std::move(kept);
         }
         if (platform::kAndroid) {
@@ -784,10 +856,15 @@ public:
             return;
         }
         if (typingText_) {
-            for (char32_t c : in.typed())
-                if (c >= 32 && c != 127) textBuf_ += edui::utf8(c);
-            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(textBuf_);
-            if (textClean_ == ytWatermarkClean) textBuf_ = ytWatermarkClean(textBuf_);  // the name is cleaned once typed
+            // The cursor, the selection, the clipboard (issues #192 and #194):
+            // the watermark takes any letter, 80 bytes; the export name those
+            // a file name can have, 60 (cleaned once typed).
+            const bool yt = textClean_ == ytWatermarkClean;
+            textEdit_.keys(in, yt ? LineEdit::Accept{} : LineEdit::Accept{[](char32_t c) {
+                return c < 128 && (std::isalnum(int(c)) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')');
+            }}, yt ? 80 : 60);
+            textEdit_.mouseDrawn(in);
+            textBuf_ = textEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
                 typingText_ = false;
                 sfxPlay(Sfx::Cancel);
@@ -813,10 +890,12 @@ public:
             return;
         }
         if (searching_) {
-            std::string q = search_;
-            for (char32_t c : in.typed())
-                if (c >= 32 && c != 127 && q.size() < 40) q += edui::utf8(c);
-            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(q);
+            // The cursor, the selection and the clipboard (issue #194); words
+            // that find nothing are not taken (the list stays as it was).
+            const LineEdit before = searchEdit_;
+            searchEdit_.keys(in, {}, 40);
+            searchEdit_.mouseDrawn(in);
+            const std::string q = searchEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
                 searching_ = false;
                 setSearch("");
@@ -829,7 +908,10 @@ public:
                 if (q != search_) setSearch(q);
                 return;
             }
-            if (q != search_) setSearch(q);
+            if (q != search_) {
+                setSearch(q);
+                if (search_ != q) searchEdit_ = before;  // found nothing: as it was
+            }
             if (searching_) {
                 if (in.pressed(KEY_UP)) move(-1);  // the arrows still choose among the ones found
                 if (in.pressed(KEY_DOWN)) move(1);
@@ -839,8 +921,12 @@ public:
         if (!waiting_ && !typingText_ && !typingNumber_ && (in.pressed(KEY_F) || (in.mousePressed(MOUSE_BUTTON_LEFT) &&
                                                                                  CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox())))) {
             sfxPlay(Sfx::Scroll);
-            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), search_)) askingSearch_ = true;
-            else searching_ = true;
+            if (platform::textBoxes() && platform::askText(std::string(i18n::tr("Search")), search_)) {
+                askingSearch_ = true;
+            } else {
+                searching_ = true;
+                searchEdit_.set(search_);
+            }
             return;
         }
         // A frame rate typed (issue #104): 1 to 1000, empty or 0 for Unlimited where the row has it.
@@ -855,9 +941,8 @@ public:
             return;
         }
         if (typingNumber_) {
-            for (char32_t c : in.typed())
-                if (c >= '0' && c <= '9' && textBuf_.size() < 7) textBuf_ += char(c);
-            if (in.pressed(KEY_BACKSPACE) && !textBuf_.empty()) textBuf_.pop_back();
+            textEdit_.keys(in, [](char32_t c) { return c >= '0' && c <= '9'; }, 7);  // the cursor and the clipboard too (issue #194)
+            textBuf_ = textEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
                 typingNumber_ = false;
                 sfxPlay(Sfx::Cancel);
@@ -937,8 +1022,12 @@ public:
             case Row::Choice:
                 if (fpsRow(r) && in.accept()) {  // typed (issue #104)
                     textBuf_.clear();
-                    if (platform::kMobile && platform::askText(r.label, textBuf_)) askingNumber_ = true;
-                    else typingNumber_ = true;
+                    if (platform::textBoxes() && platform::askText(i18n::trText(r.label), textBuf_)) {
+                        askingNumber_ = true;
+                    } else {
+                        typingNumber_ = true;
+                        textEdit_.set("");
+                    }
                     sfxPlay(Sfx::Scroll);
                     break;
                 }
@@ -1059,15 +1148,26 @@ private:
         const pf::Palette p = pf::palette();
         gfx::beginCanvas();
         pf::background(now);
-        pf::surface(pf::Surface::Options, now);
+        // Issue #200: across the whole window - the title and the keys from
+        // its left edge, the volume and the rails at its edges, the panel and
+        // the band as wide as it.
+        const float left = gfx::visibleLeft(), right = gfx::visibleRight(), extra = std::max(0.0f, right - left - gfx::W);
+        pf::surface(pf::Surface::Options, now, pf::kAccent, left, right - gfx::W);
+        rlPushMatrix();
+        rlTranslatef(left, 0, 0);
         pf::title("OPTIONS");
         if (!a.touchMode) pf::hint("UP/DOWN select   LEFT/RIGHT change   ENTER toggle   F search   ESC save and back");
+        rlPopMatrix();
+        rlPushMatrix();
+        rlTranslatef(right - gfx::W, 0, 0);
         pf::volume();
+        rlPopMatrix();
         const Row& cur = rows_[size_t(sel_)];
-        const std::vector<std::string> help = pf::wrap(cur.help, 1.15f, gfx::W - 84);
+        const std::vector<std::string> help = pf::wrap(cur.help, 1.15f, right - left - 84);
         const float helpH = 14.0f * float(std::max<size_t>(1, help.size()) - 1);
         const float bottom = 664 - helpH;
-        pf::panel({150, 118, 980, bottom - 118});
+        const Rectangle panel{left + 150, 118, right - left - 300, bottom - 118};
+        pf::panel(panel);
         pf::rows(int(rows_.size()), [&](int i) {
             const Row& r = rows_[size_t(i)];
             pf::Row out;
@@ -1076,16 +1176,18 @@ private:
             if (out.header) return out;
             std::string v = r.kind == Row::Bool ? std::string((r.label == "Fullscreen" ? a.settings.fullscreen : *r.b) ? "ON" : "OFF")
                                                 : valueText(r);
-            if (r.kind == Row::Action) v = v.empty() ? ">" : std::string(i18n::trText(v)) + "  >";
-            else v = std::string(i18n::trText(v));
+            // A long value (a typed text: issue #192) cut where it would pass the panel.
+            if (r.kind == Row::Action) v = v.empty() ? ">" : pf::fit(i18n::trText(v), 1.15f, 560 + extra * 0.5f) + "  >";
+            else v = pf::fit(i18n::trText(v), 1.15f, 560 + extra * 0.5f);
             if (i == sel_ && r.kind != Row::Action && r.kind != Row::Header) v = "<  " + v + "  >";
             out.value = v;
             return out;
-        }, sel_, {150, 118, 980, bottom - 118}, 30, 1.15f, now);
-        DrawRectangleRec({0, 672 - helpH, gfx::W, 48 + helpH}, p.header);
+        }, sel_, panel, 30, 1.15f, now);
+        DrawRectangleRec({left, 672 - helpH, right - left, 48 + helpH}, p.header);
         i18n::Untranslated already;
-        for (size_t k = 0; k < help.size(); ++k) pf::text(help[k], 42, 689 - helpH + 14.0f * float(k), 1.15f, pf::kGood);
+        for (size_t k = 0; k < help.size(); ++k) pf::text(help[k], left + 42, 689 - helpH + 14.0f * float(k), 1.15f, pf::kGood);
         drawSearch();
+        drawTextWindow();
         gfx::endCanvas();
     }
 
@@ -1094,7 +1196,14 @@ private:
         switch (r.kind) {
             case Row::Number: return r.fmt(*r.f);
             case Row::Choice:
-                if (typingNumber_ && &rows_[size_t(sel_)] == &r) return textBuf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " ");
+                if (typingNumber_ && &rows_[size_t(sel_)] == &r) {  // the digits typed, the cursor among them, [the selection]
+                    const std::string& t = textEdit_.text;
+                    const std::string caret = std::fmod(a.now, 1.0) < 0.5 ? "|" : " ";
+                    if (!textEdit_.hasSelection())
+                        return t.substr(0, textEdit_.cursor()) + caret + t.substr(textEdit_.cursor());
+                    return t.substr(0, textEdit_.selStart()) + "[" + t.substr(textEdit_.selStart(), textEdit_.selEnd() - textEdit_.selStart()) + "]" +
+                           t.substr(textEdit_.selEnd());
+                }
                 if (!r.names.empty()) {
                     for (size_t k = 0; k < r.choices.size() && k < r.names.size(); ++k)
                         if (r.choices[k] == *r.i) return r.names[k];
@@ -1123,28 +1232,36 @@ private:
         else bg();
         const std::vector<int> h = headers();
         if (cat_ < 0) {
+            // Psych's 92 pixels apart in letters 68 tall - smaller and closer
+            // when there are more than fit, so that every one is on the
+            // screen (issue #200: the first and the last were cut off).
             const int n = int(h.size());
+            constexpr float kMargin = 14.0f;
+            const float step = std::min(92.0f, (gfx::H - 2.0f * kMargin) / (float(std::max(1, n - 1)) + 68.0f / 92.0f));
+            const float size = 68.0f * step / 92.0f;
             for (int i = 0; i < n; ++i) {
                 const std::string name = catName(rows_[size_t(h[size_t(i)])].label);
-                const float w = pm::boldWidth(name, 68), x = (gfx::W - w) * 0.5f;
-                const float y = (gfx::H - 68) * 0.5f + 92.0f * (float(i) - float(n) / 2.0f) + 45.0f;
-                pm::bold(name, x, y, 68);
+                const float w = pm::boldWidth(name, size), x = (gfx::W - w) * 0.5f;
+                const float y = (gfx::H - size) * 0.5f + step * (float(i) - float(n - 1) / 2.0f);
+                pm::bold(name, x, y, size);
                 if (i == catSel_) {
-                    pm::bold(">", x - 63, y, 68);
-                    pm::bold("<", x + w + 15, y, 68);
+                    pm::bold(">", x - 63.0f * size / 68.0f, y, size);
+                    pm::bold("<", x + w + 15.0f * size / 68.0f, y, size);
                 }
             }
             drawSearch();
             gfx::endCanvas();
             return;
         }
-        pm::bold(catName(rows_[size_t(cat_)].label), 75, 45, 68 * 0.6f, 0.4f);
+        // Issue #200: across the whole window, its left edge to its right.
+        const float left = gfx::visibleLeft(), right = gfx::visibleRight();
+        pm::bold(catName(rows_[size_t(cat_)].label), left + 75, 45, 68 * 0.6f, 0.4f);
         const int first = cat_ + 1, end = categoryEnd(cat_);
         for (int i = first; i < end; ++i) {
             const Row& r = rows_[size_t(i)];
             const float target = float(i) - rowAnim_;
             const bool isBool = r.kind == Row::Bool;
-            const float x = (isBool ? 220.0f : 140.0f) + 20.0f * target, y = 260.0f + 156.0f * target;
+            const float x = left + (isBool ? 220.0f : 140.0f) + 20.0f * target, y = 260.0f + 156.0f * target;
             if (y < -160 || y > gfx::H + 40) continue;
             const float alpha = i == sel_ ? 1.0f : 0.6f;
             std::string label = r.label;
@@ -1154,7 +1271,8 @@ private:
                 const bool v = r.label == "Fullscreen" ? a.settings.fullscreen : *r.b;
                 pm::checkbox({x - 130, y + 30}, v, a.now - changedAt_[size_t(i)], alpha);
             } else {
-                const std::string v = valueText(r);
+                // Cut where it would pass the screen's edge (a typed text, issue #192).
+                const std::string v = cutToWidth(valueText(r), right - 30 - (x + w + 60), [](const std::string& t) { return pm::plainWidth(t, 60); });
                 if (!v.empty()) pm::plain(v, x + w + 60, y, 60, alpha);
             }
         }
@@ -1170,7 +1288,7 @@ private:
                 if (q == std::string::npos) q = help.size();
                 const std::string word = help.substr(p, q - p);
                 const std::string tryLine = cur.empty() ? word : cur + " " + word;
-                if (!cur.empty() && pm::vcrWidth(tryLine, 32) > 1180) {
+                if (!cur.empty() && pm::vcrWidth(tryLine, 32) > right - left - 100) {
                     lines.push_back(cur);
                     cur = word;
                 } else {
@@ -1188,6 +1306,7 @@ private:
             for (size_t k = 0; k < lines.size(); ++k) pm::vcr(lines[k], gfx::W * 0.5f, ty + lh * float(k), 32, WHITE, 0, 2.4f);
         }
         drawSearch();
+        drawTextWindow();
         gfx::endCanvas();
     }
 
@@ -1337,29 +1456,103 @@ private:
         rowAnim_ = anim_ = float(sel_);
         changedAt_.assign(rows_.size(), -10.0);
     }
-    Rectangle searchBox() const { return pm::on() ? Rectangle{780, 8, 490, 40} : Rectangle{800, 63, 330, 26}; }
+    // At the window's right edge (issue #200: past the canvas' on a wider screen).
+    Rectangle searchBox() const {
+        const float r = gfx::visibleRight();
+        return pm::on() ? Rectangle{r - 500, 8, 490, 40} : Rectangle{r - 480, 63, 330, 26};
+    }
     // The search box: the words typed (a cursor while typing), or how to search.
+    // `t` cut, at its end, to `room` wide (an ellipsis where it was cut).
+    static std::string cutToWidth(std::string t, float room, const std::function<float(const std::string&)>& widthOf) {
+        if (t.empty() || widthOf(t) <= room) return t;
+        while (!t.empty() && widthOf(t + "...") > room) edui::popUtf8(t);
+        return t + "...";
+    }
+    // Issue #192: a text option typed (the YT watermark's, the export name):
+    // a window over the options with the whole text in it, line after line
+    // as long as it gets, the letters it can still take, and its keys - the
+    // row behind keeps the value it had until ENTER keeps the new one.
+    void drawTextWindow() const {
+        if (!typingText_) return;
+        const App& a = app();
+        const bool yt = textTarget_ == &a.settings.ytWatermarkText;
+        const std::string title(i18n::tr(yt ? "YT watermark" : "Export name"));
+        const std::string count = TextFormat("%d / %d", int(textBuf_.size()), yt ? 80 : 60);
+        const std::string keys(i18n::tr(a.touchMode ? "OK keeps it   BACK leaves it" : "ENTER keeps it   ESC leaves it   CTRL+V pastes"));
+        i18n::Untranslated asIs;
+        DrawRectangleRec({gfx::visibleLeft(), 0, gfx::visibleRight() - gfx::visibleLeft(), gfx::H}, fade(BLACK, 0.55f));
+        if (pm::on()) {
+            constexpr float size = 32, lh = 36;
+            const LineEdit::Width width = [](const std::string& t) { return pm::vcrWidth(t, size); };
+            const LineEdit::Lines lines = textEdit_.wrap(width, 980);
+            const float h = 120 + lh * float(lines.size());
+            const Rectangle b{(gfx::W - 1040) * 0.5f, (gfx::H - h) * 0.5f, 1040, h};
+            DrawRectangleRec(b, Color{255, 255, 255, 235});
+            DrawRectangleLinesEx(b, 3, Color{0, 120, 255, 255});
+            pm::vcr(title, b.x + 30, b.y + 16, size, BLACK, -1, 0);
+            pm::vcr(count, b.x + b.width - 30, b.y + 16, 24, fade(BLACK, 0.6f), 1, 0);
+            // The whole text, its cursor and selection (issue #194).
+            textEdit_.drawLines(lines, width, [](const std::string& t, float x, float y) { pm::vcr(t, x, y, size, BLACK, -1, 0); },
+                                b.x + 30, b.y + 62, size, lh, BLACK, Color{0, 120, 255, 90});
+            pm::vcr(keys, b.x + 30, b.y + b.height - 38, 20, fade(BLACK, 0.6f), -1, 0);
+            return;
+        }
+        const pf::Palette p = pf::palette();
+        constexpr float scale = 1.6f, lh = 26;
+        const LineEdit::Width width = [](const std::string& t) { return pf::width(t, scale); };
+        const LineEdit::Lines lines = textEdit_.wrap(width, 920);
+        const float h = 112 + lh * float(lines.size());
+        const Rectangle b{(gfx::W - 980) * 0.5f, (gfx::H - h) * 0.5f, 980, h};
+        DrawRectangleRec(b, p.panel);
+        DrawRectangleLinesEx(b, 1, p.accent);
+        DrawRectangleRec({b.x, b.y, b.width, 4}, p.accent);
+        pf::text(title, b.x + 30, b.y + 20, 1.6f, p.title);
+        pf::text(count, b.x + b.width - 30, b.y + 24, 1.15f, p.muted, gfx::Align::Right);
+        const Color ink = p.text;
+        textEdit_.drawLines(lines, width, [ink](const std::string& t, float x, float y) { pf::text(t, x, y, scale, ink); }, b.x + 30, b.y + 58,
+                            8.0f * scale, lh, ink, fade(p.accent, 0.45f));
+        pf::text(keys, b.x + 30, b.y + b.height - 30, 1.0f, p.muted);
+    }
     void drawSearch() const {
         const App& a = app();
         const Rectangle b = searchBox();
         const bool none = a.now - noMatchAt_ < 3.0;
         std::string t;
+        const std::string label(i18n::tr("Search"));
         {
-            const std::string label(i18n::tr("Search"));
             i18n::Untranslated typed;
-            t = label + ": " + search_ + (searching_ && std::fmod(a.now, 1.0) < 0.5 ? "_" : "");
+            t = label + ": " + search_;
             if (!searching_ && search_.empty()) t = label + " (F)";
         }
         i18n::Untranslated already;
+        // Typing: the words with their cursor and selection (issue #194).
+        const std::string head = label + ": ";
         if (pm::on()) {
             DrawRectangleRec(b, Color{255, 255, 255, 230});
             DrawRectangleLinesEx(b, 2, searching_ ? Color{0, 120, 255, 255} : BLACK);
-            pm::vcr(t, b.x + 10, b.y + 6, 24, BLACK, -1, 0);
+            if (searching_) {
+                pm::vcr(head, b.x + 10, b.y + 6, 24, BLACK, -1, 0);
+                const float hx = b.x + 10 + pm::vcrWidth(head, 24);
+                searchEdit_.drawWith([](const std::string& s) { return pm::vcrWidth(s, 24); },
+                                     [](const std::string& s, float x, float y) { pm::vcr(s, x, y, 24, BLACK, -1, 0); }, hx, b.y + 6, 24,
+                                     b.x + b.width - 10 - hx, BLACK, Color{0, 120, 255, 90});
+            } else {
+                pm::vcr(t, b.x + 10, b.y + 6, 24, BLACK, -1, 0);
+            }
         } else {
             const pf::Palette p = pf::palette();
             DrawRectangleRec(b, p.header);
             DrawRectangleLinesEx(b, 1, searching_ ? p.accent : fade(p.accent, 0.5f));
-            pf::text(pf::fit(t, 1.15f, b.width - 16), b.x + 8, b.y + 9, 1.15f, searching_ ? p.title : p.text);
+            if (searching_) {
+                pf::text(head, b.x + 8, b.y + 9, 1.15f, p.title);
+                const float hx = b.x + 8 + pf::width(head, 1.15f);
+                const Color ink = p.title;
+                searchEdit_.drawWith([](const std::string& s) { return pf::width(s, 1.15f); },
+                                     [ink](const std::string& s, float x, float y) { pf::text(s, x, y, 1.15f, ink); }, hx, b.y + 9, 8.0f * 1.15f,
+                                     b.x + b.width - 8 - hx, ink, fade(p.accent, 0.45f));
+            } else {
+                pf::text(pf::fit(t, 1.15f, b.width - 16), b.x + 8, b.y + 9, 1.15f, p.text);
+            }
         }
         if (none) {  // as JS Engine's: in the middle for 3 seconds
             const std::string msg(i18n::tr("No options found matching your query"));
@@ -1542,6 +1735,7 @@ private:
         a.saveSettings();
     }
     std::string textBuf_;
+    LineEdit textEdit_, searchEdit_;  // what is typed: its cursor and selection (issue #194)
 
 public:
     // Rebinding: the next key is the binding; typing: the keys are letters.
@@ -1857,6 +2051,7 @@ private:
 // colour, a note or all, and presets of the player's own (top right).
 class NoteColorsState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     // Touchscreens (issue #55): every action has a button on the screen; a
     // tap on a note picks it, a finger on a bar or the palette sets a colour.
     TouchLayout touchLayout() const override {
@@ -1892,15 +2087,16 @@ public:
             return;
         }
         if (typing_ != Typing::None) {
-            for (const char32_t c : in.typed()) {
-                if (typing_ == Typing::Hex) {
-                    if (c < 128 && std::isxdigit(int(c)) && buf_.size() < 6) buf_ += char(std::toupper(int(c)));
-                } else if (c >= 32 && c != 127 && c != '|') {
-                    buf_ += edui::utf8(c);
-                    while (buf_.size() > 40) edui::popUtf8(buf_);
-                }
+            // The cursor, the selection and the clipboard (issue #194): a hex
+            // code's six digits (in capitals), or a name of 40 bytes without '|'.
+            if (typing_ == Typing::Hex) {
+                lineEdit_.keys(in, [](char32_t c) { return c < 128 && std::isxdigit(int(c)); }, 6);
+                for (char& c : lineEdit_.text) c = char(std::toupper(static_cast<unsigned char>(c)));
+            } else {
+                lineEdit_.keys(in, [](char32_t c) { return c != '|'; }, 40);
             }
-            if (in.pressed(KEY_BACKSPACE)) edui::popUtf8(buf_);
+            lineEdit_.mouseDrawn(in);
+            buf_ = lineEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
                 typing_ = Typing::None;
                 sfxPlay(Sfx::Cancel);
@@ -2110,10 +2306,10 @@ public:
                 DrawRectangleRoundedLinesEx(box, 0.1f, 8, 2, kGold);
             }
             label(typing_ == Typing::Hex ? "Hex colour (RRGGBB):" : "Preset name:", box.x + 24, box.y + 18, 22, gold, Align::Left, 1.0f);
-            {
-                i18n::Untranslated typed;
-                label(buf_ + (std::fmod(a.now, 1.0) < 0.5 ? "_" : " "), box.x + 24, box.y + 56, 28, ivory, Align::Left, 1.0f);
-            }
+            // What is typed, its cursor and selection (issue #194).
+            lineEdit_.drawWith([](const std::string& t) { return textWidth(t, 28); },
+                               [this, ivory](const std::string& t, float x, float y) { label(t, x, y, 28, ivory, Align::Left, 1.0f); },
+                               box.x + 24, box.y + 56, 28, box.width - 48, ivory);
             label("ENTER keep   ESC cancel", box.x + box.width - 24, box.y + box.height - 30, 18, fade(ivory, 0.7f), Align::Right, 1.0f);
         }
 
@@ -2149,6 +2345,7 @@ private:
     Typing typing_ = Typing::None;
     bool asking_ = false;
     std::string buf_;
+    LineEdit lineEdit_;  // buf_ as typed: its cursor and selection (issue #194)
     std::string status_;
     bool statusOk_ = true;
     double statusAt_ = -10;
@@ -2332,7 +2529,8 @@ private:
     void startTyping(Typing what, const std::string& initial, const char* title) {
         typing_ = what;
         buf_ = initial;
-        if (platform::kMobile && platform::askText(std::string(i18n::tr(title)), initial)) asking_ = true;
+        lineEdit_.set(initial, true);  // all of it chosen: what is typed replaces it
+        if (platform::textBoxes() && platform::askText(std::string(i18n::tr(title)), initial)) asking_ = true;
         sfxPlay(Sfx::Scroll);
     }
     void startHex() {
@@ -3153,6 +3351,7 @@ std::unique_ptr<State> makeOptions() { return std::make_unique<OptionsState>(); 
 // ENTER keeps the changes.
 class AdjustComboState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     bool wantsMenuMusic() const override { return false; }
     TouchLayout touchLayout() const override {
         TouchLayout t;

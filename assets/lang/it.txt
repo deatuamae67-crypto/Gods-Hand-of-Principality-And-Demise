@@ -153,9 +153,15 @@ RENDER MODE VIDEOS	VIDEO DELLA MODALITÀ REGISTRAZIONE
 Video size	Dimensione del video
 For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand. Custom: the Custom width and height below.	Per RENDER MODE nel menu principale: la canzone si gioca da sola e viene registrata in un video in renders/, frame per frame, fluida anche se il dispositivo non tiene il passo. Su un computer serve ffmpeg (accanto al gioco o installato); su Android lo fa il codificatore del telefono e va in Movies/GodsHand. Personalizzato: la larghezza e l'altezza personalizzate qui sotto.
   Custom width	  Larghezza personalizzata
-Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT (SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: the game's 16:9 picture is fitted in whole, with black bars where the shapes differ. Over 4096, Auto encodes with x264 (the graphics cards' H.264 encoders stop there).	La larghezza della dimensione Personalizzato, in pixel, un numero pari da 16 a 7680: SINISTRA/DESTRA (MAIUSC: 20 pixel alla volta), o INVIO per scriverla. Qualsiasi forma - 1080x1920 in verticale, 1080x1080 quadrato: l'immagine 16:9 del gioco ci sta intera, con bande nere dove le forme differiscono. Oltre 4096, Auto codifica con x264 (i codificatori H.264 delle schede grafiche si fermano lì).
+Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT (SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: Custom picture says how the game's 16:9 picture fills it. Over 4096, Auto encodes with x264 (the graphics cards' H.264 encoders stop there).	La larghezza della dimensione Personalizzato, in pixel, un numero pari da 16 a 7680: SINISTRA/DESTRA (MAIUSC: 20 pixel alla volta), o INVIO per scriverla. Qualsiasi forma - 1080x1920 in verticale, 1080x1080 quadrato: Immagine personalizzata dice come l'immagine 16:9 del gioco la riempie. Oltre 4096, Auto codifica con x264 (i codificatori H.264 delle schede grafiche si fermano lì).
   Custom height	  Altezza personalizzata
 Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT (SHIFT: 20 pixels at a time), or ENTER to type it.	L'altezza della dimensione Personalizzato, in pixel, un numero pari da 16 a 7680: SINISTRA/DESTRA (MAIUSC: 20 pixel alla volta), o INVIO per scriverla.
+  Custom picture	  Immagine personalizzata
+How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of it, with black bars where the shapes differ.	Come l'immagine 16:9 del gioco riempie una dimensione Personalizzato di un'altra forma. Allunga: tutta, allungata alla forma del video - niente bande, niente tagliato. Riempi: copre tutto il video, con i bordi tagliati dove le forme differiscono. Bande sfocate: tutta, e il resto del video una copia sfocata e più scura di essa. Bande nere: tutta, con bande nere dove le forme differiscono.
+Stretch	Allunga
+Fill	Riempi
+Blurred bars	Bande sfocate
+Black bars	Bande nere
 Video frame rate	Frame al secondo del video
 Video encoder	Codificatore video
 Auto: the graphics card's own encoder when this computer has one that works (much faster), else x264. x264 and x265 use the processor; the NVIDIA, AMD and Intel ones the graphics card.	Auto: il codificatore della scheda grafica quando questo computer ne ha uno che funziona (molto più veloce), altrimenti x264. x264 e x265 usano il processore; quelli di NVIDIA, AMD e Intel la scheda grafica.
@@ -1347,10 +1353,79 @@ The FPS counter's size: its letters, lines, box and graph, from 50% to 300% of t
 FPS box	Riquadro degli FPS
 A box behind the FPS counter when it shows the frame rate alone (with more lines in it, it has one anyway).	Un riquadro dietro il contatore degli FPS quando mostra solo la frequenza dei fotogrammi (con più righe ne ha già uno).
     Limiter style	    Stile del limitatore
-Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, Limit and Release (the three Shotcut rows below), a look-ahead of 5 ms, the samples' peaks held under the Limit and the wave between them under -1 dB (the room the video's encoder needs), and the sound coming back as Shotcut's does: what is left of the lowering shrinks to about a third every Release, so the echo after a loud part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.	Shotcut: come il filtro Limiter dell'editor video Shotcut - il suo Input gain, Limit e Release (le tre righe Shotcut qui sotto), un anticipo di 5 ms, i picchi dei campioni contenuti sotto il Limit e l'onda tra di essi sotto -1 dB (il margine che serve all'encoder del video), e il suono che torna come in Shotcut: ciò che resta dell'abbassamento si riduce a circa un terzo a ogni Release, così l'eco dopo una parte forte resta contenuta con essa. Pulseforge: il limitatore del gioco, con le righe Tetto, Guadagno in ingresso, Rilascio, Anticipo e Picco reale.
+Brickwall (the default): a brickwall limiter - nothing goes past its Limit, the wave between the samples neither - with four types and its own rows (the Brickwall rows below). Shotcut: as the Limiter filter of the Shotcut video editor - its Input gain, Limit and Release (the three Shotcut rows), a look-ahead of 5 ms, the samples' peaks held under the Limit and the wave between them under -1 dB (the room the video's encoder needs), and the sound coming back as Shotcut's does: what is left of the lowering shrinks to about a third every Release, so the echo after a loud part is held down with it. Pulseforge: the game's own limiter, with the Ceiling, Input gain, Release, Look-ahead and True peak rows.	Brickwall (predefinito): un limitatore brickwall - niente supera il suo Limite, nemmeno l'onda tra i campioni - con quattro tipi e righe proprie (le righe Brickwall qui sotto). Shotcut: come il filtro Limiter dell'editor video Shotcut - il suo Input gain, Limit e Release (le tre righe Shotcut), un anticipo di 5 ms, i picchi dei campioni contenuti sotto il Limit e l'onda tra di essi sotto -1 dB (il margine che serve all'encoder del video), e il suono che torna come in Shotcut: ciò che resta dell'abbassamento si riduce a circa un terzo a ogni Release, così l'eco dopo una parte forte resta contenuta con essa. Pulseforge: il limitatore del gioco, con le righe Tetto, Guadagno in ingresso, Rilascio, Anticipo e Picco reale.
+    Brickwall type	    Tipo Brickwall
+How the Brickwall style keeps the sound under its Limit. Hard limit: the sound lowered just before each peak (5 ms ahead), kept down for the Hold, then back over the Release - the peaks held, the rest as it was. Soft limit: the same, starting gently 6 dB under the Limit and lowering more and more toward it. Soft clip: no lowering - each sample past half the Limit is bent smoothly toward it: louder, with some grit on the peaks. Hard clip: each sample past the Limit cut off at it: the loudest, and harsh. In all four the wave between the samples stays under -1 dB, the room the video's encoder needs.	Come lo stile Brickwall tiene il suono sotto il suo Limite. Hard limit: il suono abbassato appena prima di ogni picco (5 ms prima), tenuto basso per la Tenuta, poi di nuovo su lungo il Rilascio - i picchi contenuti, il resto com'era. Soft limit: lo stesso, iniziando dolcemente 6 dB sotto il Limite e abbassando sempre di più verso di esso. Soft clip: nessun abbassamento - ogni campione oltre metà del Limite viene piegato dolcemente verso di esso: più forte, con un po' di grana sui picchi. Hard clip: ogni campione oltre il Limite tagliato lì: il più forte, e aspro. In tutti e quattro l'onda tra i campioni resta sotto -1 dB, il margine che serve all'encoder del video.
+    Brickwall input gain	    Guadagno in ingresso Brickwall
+The sound made louder or quieter on its way into the Brickwall limiter, from -20 to +20 dB: louder pushes more of it against the Limit (a louder, flatter video). 0 dB: as it is mixed.	Il suono reso più forte o più piano all'ingresso del limitatore Brickwall, da -20 a +20 dB: più forte ne spinge di più contro il Limite (un video più forte e più piatto). 0 dB: come è mixato.
+    Brickwall limit	    Limite Brickwall
+The loudest the video's sound goes with the Brickwall style, from -20 to 0 dB: with Hard or Soft limit its true peak (the wave between the samples too), with Soft or Hard clip its samples. -1 dB, the default, leaves room for the video's encoder.	Il più forte che arriva il suono del video con lo stile Brickwall, da -20 a 0 dB: con Hard o Soft limit il suo picco reale (anche l'onda tra i campioni), con Soft o Hard clip i suoi campioni. -1 dB, il predefinito, lascia margine all'encoder del video.
+    Brickwall hold	    Tenuta Brickwall
+With Hard or Soft limit: how long the sound stays lowered after a peak before it comes back, from 0 to 50 ms (default 10 ms). Longer keeps low notes from crackling; shorter is louder.	Con Hard o Soft limit: quanto il suono resta abbassato dopo un picco prima di tornare, da 0 a 50 ms (predefinito 10 ms). Più lunga evita che le note basse crepitino; più corta è più forte.
+    Brickwall release	    Rilascio Brickwall
+With Hard or Soft limit: how fast the sound comes back after the Hold, from 1 to 1000 ms (default 50 ms). Short keeps the song loud between the hits; long is smoother but holds the sound after a loud part down with it.	Con Hard o Soft limit: quanto in fretta il suono torna dopo la Tenuta, da 1 a 1000 ms (predefinito 50 ms). Corto tiene la canzone forte tra i colpi; lungo è più morbido ma tiene basso il suono dopo una parte forte.
+    Brickwall make-up gain	    Guadagno di compensazione Brickwall
+ON: after limiting, the sound is raised by as much as the Limit is under 0 dB, so it peaks near full scale (the wave between the samples still under -1 dB): the loudest video. OFF: it peaks at the Limit.	ATTIVO: dopo la limitazione, il suono viene alzato di quanto il Limite è sotto 0 dB, così i suoi picchi sono vicini al fondo scala (l'onda tra i campioni sempre sotto -1 dB): il video più forte. DISATTIVO: i picchi restano al Limite.
     Shotcut input gain	    Guadagno in ingresso Shotcut
 Shotcut's Input gain: the sound made louder or quieter on its way into the limiter, from -20 to +20 dB (Shotcut's default: 0 dB).	L'Input gain di Shotcut: il suono reso più forte o più piano all'ingresso del limitatore, da -20 a +20 dB (predefinito di Shotcut: 0 dB).
     Shotcut limit	    Limite Shotcut
 Shotcut's Limit: the loudest the video's sound goes, from -20 to 0 dB (Shotcut's default: 0 dB, up to full scale). The wave between the samples stays under -1 dB as well, so the video's encoder has room and does not crackle.	Il Limit di Shotcut: il massimo a cui arriva il suono del video, da -20 a 0 dB (predefinito di Shotcut: 0 dB, fino al fondo scala). Anche l'onda tra i campioni resta sotto -1 dB, così l'encoder del video ha margine e non gracchia.
     Shotcut release	    Rilascio Shotcut
 Shotcut's Release: how long the sound takes to come back after the limiter lowered it, from 0.01 to 2 s (Shotcut's default: 0.51 s): every Release, what is left of the lowering shrinks to about a third, as in Shotcut. Short is louder but can pump; long holds a loud part's echo down with it.	Il Release di Shotcut: quanto tempo impiega il suono a tornare dopo che il limitatore l'ha abbassato, da 0,01 a 2 s (predefinito di Shotcut: 0,51 s): a ogni Release, ciò che resta dell'abbassamento si riduce a circa un terzo, come in Shotcut. Corto è più forte ma può pompare; lungo contiene l'eco di una parte forte con essa.
+Looking for songs: %s	Ricerca delle canzoni: %s
+Please wait...	Attendi...
+LOADING	CARICAMENTO
+%s: %s of %s (%d%%)	%s: %s di %s (%d%%)
+Measuring the speed...	Misurazione della velocità...
+%s/s, %s left	%s/s, mancano %s
+Pack %d of %d. All of them: %s of %s, %s left	Pacchetto %d di %d. Tutti: %s di %s, mancano %s
+Pack %d of %d. All of them: %s of %s	Pacchetto %d di %d. Tutti: %s di %s
+CANCEL THIS PACK	ANNULLA QUESTO PACCHETTO
+CANCEL ALL	ANNULLA TUTTO
+BACK again cancels every download.	INDIETRO di nuovo annulla tutti i download.
+ESC again cancels every download.	ESC di nuovo annulla tutti i download.
+LEFT/RIGHT choose   OK do it   BACK cancel all	SINISTRA/DESTRA scegli   OK esegui   INDIETRO annulla tutto
+LEFT/RIGHT choose   ENTER do it   ESC cancel all	SINISTRA/DESTRA scegli   INVIO esegui   ESC annulla tutto
+OK or BACK cancels the download	OK o INDIETRO annulla il download
+ENTER or ESC cancels the download	INVIO o ESC annulla il download
+Cancelling the downloads...	Annullamento dei download...
+Cancelling this pack...	Annullamento di questo pacchetto...
+cancelled	annullato
+ pack(s) installed.	 pacchetto/i installato/i.
+ pack(s) installed, 	 pacchetto/i installato/i, 
+ failed, 	 non riuscito, 
+ cancelled.	 annullato/i.
+Game Modifiers	Modificatori di gioco
+Changed in the song: this run keeps no score and no replay.	Cambiato durante la canzone: questa partita non salva né punteggio né replay.
+Changed in the song: this run keeps no replay.	Cambiato durante la canzone: questa partita non salva il replay.
+Changed: the song starts again when you leave	Cambiato: la canzone ricomincia quando esci
+Changed: the song goes on with it	Cambiato: la canzone continua con questo
+GHX experimental	GHX sperimentale
+Paged practice; no saved scores. The song's scripts run on the notes near the screen.	Pratica a pagine; nessun punteggio salvato. Gli script della canzone girano sulle note vicine allo schermo.
+Paged practice; no saved scores. Adapted scripts only.	Pratica a pagine; nessun punteggio salvato. Solo script adattati.
+ENTER keeps it   ESC leaves it   CTRL+V pastes	INVIO conferma   ESC esce   CTRL+V incolla
+OK keeps it   BACK leaves it	OK conferma   INDIETRO esce
+Title bar	Barra del titolo
+The window's title bar, as JS Engine's: Light mode or Dark mode (Windows 10 and 11).	La barra del titolo della finestra, come quella di JS Engine: modalità chiara o modalità scura (Windows 10 e 11).
+Light mode	Modalità chiara
+Dark mode	Modalità scura
+Hide the cursor	Nascondi il cursore
+The mouse pointer. During a song: hidden while a song is played (it comes back in the pause menu). Always: hidden everywhere but the editors, which need it.	Il puntatore del mouse. Durante una canzone: nascosto mentre si gioca una canzone (torna nel menu di pausa). Sempre: nascosto ovunque tranne negli editor, che ne hanno bisogno.
+Never	Mai
+During a song	Durante una canzone
+Keep the screen on	Tieni lo schermo acceso
+The screen kept from going to sleep: while the game is open (Always), only while a song is played, or never (the system's own time).	Lo schermo non va in standby: finché il gioco è aperto (Sempre), solo mentre si gioca una canzone, o mai (il tempo del sistema).
+System text box	Casella di testo di sistema
+Texts (searches, names, values) typed in a window of the system's - with its own keys, selection and paste - instead of the game's box. Windows; Linux with zenity or kdialog.	I testi (ricerche, nomi, valori) scritti in una finestra del sistema - con i suoi tasti, selezione e incolla - invece della casella del gioco. Windows; Linux con zenity o kdialog.
+After the frame rate: "No V-Sync" while VSync is off, "V-Sync" or "No V-Sync" always, or nothing.	Dopo gli FPS: "No V-Sync" finché il V-Sync è disattivo, "V-Sync" o "No V-Sync" sempre, o niente.
+When it is off	Quando è disattivo
+Spam charts. Full: every note as dense as the chart has it, whatever it costs - only a note less than a pixel of the screen from the one drawn is left out, as the two look the same, at any scroll speed. Adaptive: notes stacked a few pixels apart are drawn once while the frame rate is under 60. Every note is played either way.	Chart di spam. Completo: ogni nota fitta come la ha il chart, a qualunque costo - viene omessa solo una nota a meno di un pixel dello schermo da quella disegnata, perché le due sembrano uguali, a qualsiasi velocità di scorrimento. Adattivo: le note impilate a pochi pixel di distanza vengono disegnate una volta finché gli FPS sono sotto 60. Ogni nota viene giocata in ogni caso.
+  Visualizer decibels	  Decibel nel visualizzatore
+How loud the song is, in decibels of full scale, in the audio visualizer's corner: its peak (each sound's top), its RMS level (as a VU meter shows it), or both. Over 0 dB it is red.	Quanto è forte la canzone, in decibel di fondo scala, nell'angolo del visualizzatore audio: il suo picco (la cima di ogni suono), il suo livello RMS (come lo mostra un VU meter), o entrambi. Sopra 0 dB è rosso.
+Peak	Picco
+Peak and RMS	Picco e RMS
+Cancel	Annulla
+Value	Valore
+Text	Testo
+multiplied	moltiplicata
+constant	costante

@@ -842,6 +842,10 @@ bool PlayState::setupPsych() {
     sc.hudMarker->kind = scene::Kind::Marker;
     sc.hudMarker->tag = "hud";
     sc.order.push_back(sc.hudMarker);
+    sc.iconMarker = std::make_shared<scene::Sprite>();
+    sc.iconMarker->kind = scene::Kind::Marker;
+    sc.iconMarker->tag = "hud icons";
+    sc.order.push_back(sc.iconMarker);
     loadScripts(true);
     for (const psych::ChartEvent& e : chart_.events)
         scripts_->call("onEventPushed", {Value(e.name), Value(e.v1), Value(e.v2), Value(e.timeMs)});
@@ -1314,7 +1318,7 @@ void PlayState::findGfSections() {
 }
 
 void PlayState::handleBuiltinEvent(const psych::ChartEvent& e) {
-    if(pagedMode()&&!ghxEventAllowed(e.name)){debugNotice("GHX: unsupported dynamic event "+e.name,true,false);return;}
+    if(pagedMode()&&!(pagedLenient_?ghxLenientEventAllowed(e.name):ghxEventAllowed(e.name))){debugNotice("GHX: unsupported dynamic event "+e.name,true,false);return;}
     App& a = app();
     const std::string& n = e.name;
     if (n == "Add Camera Zoom") {
@@ -2077,10 +2081,16 @@ void PlayState::changeCharacter(int who, const std::string& name) {
 
 // ------------------------------------------------------------------- draw --
 
-void PlayState::drawHudLayer() {
+void PlayState::drawHudLayer(int part) {
     scene::Scene& sc = *scene_;
     const scene::Camera& cam = sc.camHud;
     if (!cam.visible || cam.alpha <= 0.002f) return;
+    // A see-through HUD camera is faded as one picture: all of it at the HUD
+    // marker, the scripts' sprites between the markers over it.
+    if (cam.alpha < 0.999f && !capturing_) {
+        if (part == 2) return;
+        part = 0;
+    }
     gfx::endCanvas();
     const Vector2 focus{gfx::W * 0.5f - (cam.shakeX + cam.x) / std::max(0.01f, cam.zoom),
                         gfx::H * 0.5f - (cam.shakeY + cam.y) / std::max(0.01f, cam.zoom)};
@@ -2102,10 +2112,12 @@ void PlayState::drawHudLayer() {
         DrawTextureRec(hudRt_.texture, {0, 0, float(w), -float(h)}, {0, 0}, gfx::fade(WHITE, cam.alpha));
     } else {
         gfx::beginCanvas(cam.zoom, focus, cam.angle);
-        drawHudCentered(true);
-        drawLanes();
-        fx_.draw(true);
-        drawHudCentered();
+        if (part != 2) {
+            drawHudCentered(true);
+            drawLanes();
+            fx_.draw(true);
+        }
+        drawHudCentered(false, part);
         gfx::endCanvas();
     }
     gfx::beginCanvas();
@@ -2113,11 +2125,11 @@ void PlayState::drawHudLayer() {
 
 // The health bar and score sit in the middle of the game's width (a script
 // may have narrowed it, Flixel's FlxG.width).
-void PlayState::drawHudCentered(bool underNotes) {
+void PlayState::drawHudCentered(bool underNotes, int part) {
     const float shift = (gameW_ - gfx::W) * 0.5f;
     auto body = [&] {
         if (underNotes) drawUnderNotes();
-        else drawHud();
+        else drawHud(part);
     };
     if (shift == 0) {
         body();
@@ -2168,8 +2180,12 @@ void PlayState::psychDraw() {
         drawCharacter(cs, feet, scale * 0.94f, now, c.isPlayer);
     };
     bool hudPass = false;
+    // The HUD marker: the notes and the health bar; the icon marker after it:
+    // the icons and the rest (issue #196), the scripts' sprites between them.
     auto marker = [&](const scene::Sprite& m) {
-        if (hudPass && &m == sc.hudMarker.get()) drawHudLayer();
+        if (!hudPass) return;
+        if (&m == sc.hudMarker.get()) drawHudLayer(sc.iconMarker ? 1 : 0);
+        else if (&m == sc.iconMarker.get()) drawHudLayer(2);
     };
     // The scripts' 3D views (issue #114) draw their pictures first, outside
     // the canvas, for their sprites (and their shaders) to show.
@@ -2256,6 +2272,9 @@ void PlayState::psychDraw() {
     // Characters and BG off, with its chroma screen).
     // Options > Characters and BG off (JS Engine's): black.
     renderer_.hideCharacters = bgHidden_ || bgVideo_;
+    // Showcase Mode with no health bar (issue #196): the scripts' extra
+    // health icons go with iconP1 and iconP2 (unless a script shows those again).
+    renderer_.hideHealthIcons = showcase_ != kShowcaseOff && showcaseHides("iconP2") && !hudShown("iconP1") && !hudShown("iconP2");
     const std::vector<scene::Cam> cams = sc.camList;  // a copy: drawing the HUD may run scripts
     for (const scene::Cam c : cams) {
         if (c != scene::Cam::Game) {
@@ -2923,7 +2942,7 @@ void PlayState::triggerEvent(const std::string& name, const std::string& v1, con
     e.name = name;
     e.v1 = v1;
     e.v2 = v2;
-    if(pagedMode()){debugNotice("GHX: dynamic script events are not supported",true,false);return;}
+    if(pagedMode()&&!pagedLenient_){debugNotice("GHX: dynamic script events are not supported",true,false);return;}
     handleBuiltinEvent(e);
     if (scripts_) scripts_->call("onEvent", {Value(name), Value(v1), Value(v2), Value(songMs_)});
 }

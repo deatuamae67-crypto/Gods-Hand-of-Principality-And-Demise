@@ -472,8 +472,7 @@ private:
         });
         if (ok) {
             // The new mod's folders, for the songs and this list.
-            screen(i18n::trText("Reloading the songs..."), -1);
-            a.library.scan(a.base, [&](const std::string& zip, double f) { screen(TextFormat(i18n::trf("Installing %s"), zip.c_str()), f); });
+            a.rescanLibrary();  // behind the loading screen
             psychUi().setSkinRoots(a.skinRoots());
         }
         sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);

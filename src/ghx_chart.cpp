@@ -460,7 +460,22 @@ bool writePhysicalGhx(const std::string& source,const std::string& path,Physical
 bool writeExplicitJsonGhx(const std::string& source,const std::string& path,std::string& err,GhxWriteStats* stats){
 #ifdef GH_ENABLE_GHX
     try{
-        publishOver(path,[&](const fs::path& to){exportExplicitGhx(ghxPath(source),to,{},activeProgress,stats);},stats);
+        publishOver(path,[&](const fs::path& to){
+            const uint64_t count=exportExplicitGhx(ghxPath(source),to,{},activeProgress,stats);
+            // Every record played by the game, or no file: one its reader
+            // turns away (a field it does not know) would be a chart that
+            // does not load once its JSON is deleted (issue #187).
+            GhxProgress* p=activeProgress;
+            if(p){p->phase=GhxExportPhase::verifying;p->written=0;p->total=count;}
+            try{
+                ghx::Reader reader(to);json::Document doc;uint64_t seen=0;
+                reader.visit_all([&](const ghx::NoteRecord& r){
+                    (void)ghx_detail::parseRecord(r.json,doc);
+                    if(!(++seen&4095)){progressCheck();if(p)p->written=seen;}
+                },count);
+            }catch(...){std::error_code ec;fs::remove(to,ec);throw;}
+            if(p)p->phase=GhxExportPhase::complete;
+        },stats);
         return true;
     }catch(const std::exception& e){err=e.what();return false;}
 #else

@@ -6,6 +6,8 @@
 // downloaded. On desktop most of these do nothing.
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -122,9 +124,20 @@ void rememberVolume(float v);   // master volume to restore after the background
 // Path shown to the player for a folder inside base (e.g. "Android/data/.../mods").
 std::string displayPath(const std::string& path);
 
+// A download's stop and how far it is, shared with the screen that shows it
+// (here and net::Http::get).
+struct Transfer {
+    std::atomic<bool> stop{false};   // set from any thread: the download ends soon after (it fails)
+    std::atomic<uint64_t> done{0};   // bytes in its file so far
+    std::atomic<uint64_t> total{0};  // its whole size, when known (0: not known)
+};
+
 // HTTPS download to a file. Android only (through java.net); desktop uses curl
 // (net.hpp). range: "first-last" or "-n" bytes ("" = the whole file).
-bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range = "");
+// resumeFrom: the bytes dest has already, asked for from there and added to
+// it (a server that sends the whole file again has it written anew).
+bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range = "",
+              Transfer* t = nullptr, uint64_t resumeFrom = 0);
 
 // A web page or download link in the system's browser. False when none
 // could open it.
@@ -136,11 +149,20 @@ bool pickModZips();               // false if the picker cannot be shown
 Import importStatus(int* count);  // count: zips copied (when Done)
 void resetImport();
 
-// A line of text from the player. Android: a box with the on-screen keyboard
-// (follow textStatus); elsewhere false, the keyboard types straight in.
+// A line of text from the player in a window of the system's (follow
+// textStatus): phones' box with the on-screen keyboard; on Windows and Linux
+// (zenity or kdialog) while Options > System text box is on (issue #193).
+// False when there is none: the game's own box takes the keys then.
 enum class TextAsk { Idle, Asking, Done, Cancelled };
 bool askText(const std::string& title, const std::string& initial);
 TextAsk textStatus(std::string* text);  // text: what was typed (when Done)
 void resetText();
+void setSystemTextBox(bool on);  // Options > System text box (the App, every frame)
+bool textBoxes();                // askText would show a window now
+// The window's title bar dark or light (issue #198: Windows 10 and 11).
+void darkTitleBar(bool dark);
+// The screen kept from sleeping while on (issue #199): Windows, Linux (X11)
+// and Android; called every frame.
+void keepAwake(bool on);
 
 }  // namespace gh::platform
