@@ -1122,7 +1122,6 @@ A text of your own - your channel's name - over songs and the videos Render Mode
   YT watermark text...	  Texto da marca d'água do YT...
 ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	ENTER para escrever o texto da marca d'água (até 80 letras), ENTER outra vez para o guardar, ESC para o deixar como estava.
   YT watermark place	  Lugar da marca d'água do YT
-Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Onde fica o texto: um canto, o meio do ecrã, ou o meio do seu topo ou fundo.
   YT watermark size	  Tamanho da marca d'água do YT
 How tall its letters are, in the 1280x720 screen.	A altura das letras, no ecrã de 1280x720.
   YT watermark opacity	  Opacidade da marca d'água do YT
@@ -1430,3 +1429,168 @@ Value	Valor
 Text	Texto
 multiplied	multiplicada
 constant	constante
+  God's Hand menu song	  Música do menu do God's Hand
+God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.	A música do menu do próprio God's Hand toca enquanto não houver nenhuma faixa do PulseForge (nenhuma encontrada, ou ainda não descarregada). DESLIGADO: os menus ficam em silêncio até as faixas do PulseForge chegarem.
+Download connections	Ligações por transferência
+How many connections a big download (mod packs, updates, PulseForge's tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.	Quantas ligações uma transferência grande (pacotes de mods, atualizações, faixas do PulseForge) usa ao mesmo tempo, cada uma a buscar a sua parte do ficheiro: mais aproveita mais da velocidade do Wi-Fi ou dos dados móveis. Uma ligação perdida é tentada de novo a partir de onde parou, durante até 3 minutos.
+%d tracks in %s.	%d faixas em %s.
+Downloading them: %d of %d.	A descarregá-las: %d de %d.
+Not downloaded:	Não descarregadas:
+Connection lost: trying again (%s)...	Ligação perdida: a tentar de novo (%s)...
+%s/s over %d connections, %s left	%s/s em %d ligações, faltam %s
+PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	Não é possível chegar ao repositório do PulseForge no GitHub (é privado ou já não existe). As faixas do menu podem ser postas à mão em pulseforge/assets/menu/, na pasta de dados.
+PulseForge menu music: fetching it from PulseForge's GitHub repository	Música do menu do PulseForge: a descarregá-la do repositório do PulseForge no GitHub
+MULTIPLAYER AND VOICE CHAT	MULTIJOGADOR E CHAT DE VOZ
+Your name	O teu nome
+The name the rooms show for you (ENTER to type it).	O nome que as salas mostram para ti (ENTER para o escrever).
+Voice chat	Chat de voz
+Off: no microphone, and the others' voices are not played. Push-to-talk: your voice goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than the sensitivity goes by itself. The microphone opens only in a room.	Desligado: sem microfone, e as vozes dos outros não tocam. Premir para falar: a tua voz vai para a sala enquanto seguras a tecla de falar (FALAR em telemóveis e tablets). Microfone aberto: tudo o que for mais alto do que a sensibilidade vai sozinho. O microfone só abre numa sala.
+Push-to-talk	Premir para falar
+Open mic	Microfone aberto
+  Talk key	  Tecla de falar
+The key held to talk with Push-to-talk. Pick one your notes do not use: it talks during songs too.	A tecla que seguras para falar com Premir para falar. Escolhe uma que as tuas notas não usem: também fala durante as músicas.
+Left Alt	Alt esquerdo
+Right Alt	Alt direito
+Right Ctrl	Ctrl direito
+  Mic sensitivity	  Sensibilidade do microfone
+Open mic: how quiet a voice can be and still go to the room (10: the quietest). Lower it if the room hears your keyboard, fan or music.	Microfone aberto: quão baixa uma voz pode ser e ainda assim ir para a sala (10: a mais baixa). Baixa-a se a sala ouvir o teu teclado, a ventoinha ou a música.
+  Voice volume	  Volume das vozes
+How loud the others' voices are (each player's own volume is set in the room).	O volume das vozes dos outros (o de cada jogador acerta-se na sala).
+Room scoreboard	Placar da sala
+While a room's song plays: everyone's score, accuracy and misses at its side, as they play.	Enquanto a música de uma sala toca: a pontuação, a precisão e as falhas de todos ao lado, enquanto jogam.
+MULTIPLAYER	MULTIJOGADOR
+ROOM'S SONG	MÚSICA DA SALA
+The song the room plays: ENTER picks it (at the Game Modifiers' speed)	A música que a sala toca: ENTER escolhe-a (à velocidade dos Modificadores de jogo)
+ENTER pick	ENTER escolher
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers (speed)   ESC back to the room	ENTER escolher   ESPAÇO ouvir   ESQUERDA/DIREITA dificuldade   F procurar   TAB modificadores (velocidade)   ESC voltar à sala
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers (speed)	ENTER escolher   ESPAÇO ouvir   ESQUERDA/DIREITA dificuldade   F procurar   ESC limpar a procura   TAB modificadores (velocidade)
+Back to the room	Voltar à sala
+The room's leader stopped the song.	O líder da sala parou a música.
+The room starts in %.1f s	A sala começa daqui a %.1f s
+OK or BACK: back to the room	OK ou VOLTAR: voltar à sala
+ENTER or ESC: back to the room	ENTER ou ESC: voltar à sala
+ back to the room	 voltar à sala
+ENTER back to the room	ENTER voltar à sala
+OK back to the room	OK voltar à sala
+%s joined.	%s entrou.
+%s joined and leads the room.	%s entrou e lidera a sala.
+%s starts.	%s começa.
+%s stopped the song.	%s parou a música.
+%s left.	%s saiu.
+%s leads the room now.	%s lidera a sala agora.
+%s picked %s (%s).	%s escolheu %s (%s).
+no such address: %s	esse endereço não existe: %s
+nobody answered at %s	ninguém respondeu em %s
+the room at %s refused the connection	a sala em %s recusou a ligação
+port %s is taken	a porta %s está ocupada
+Voice chat off (Options)	Chat de voz desligado (Opções)
+Voice chat: no microphone could be opened (or it is not allowed)	Chat de voz: não foi possível abrir nenhum microfone (ou não é permitido)
+Voice chat: opening the microphone...	Chat de voz: a abrir o microfone...
+Push-to-talk: hold %s	Premir para falar: segura %s
+TALK	FALAR
+TALKING	A FALAR
+the room could not be joined	não foi possível entrar na sala
+Room password	Palavra-passe da sala
+Room code or address	Código ou endereço da sala
+Type it   ENTER keep   ESC leave it	Escreve-o   ENTER guardar   ESC deixar
+UP/DOWN select   ENTER accept   ESC back	CIMA/BAIXO escolher   ENTER aceitar   ESC voltar
+Joining %s...	A entrar: %s...
+Not in a room:	Fora de uma sala:
+Everyone needs the song the room plays. Rooms on this network show up by themselves; across the internet the host's router has to let port 47630 (TCP) through.	Todos precisam da música que a sala toca. As salas desta rede aparecem sozinhas; pela internet, o router do anfitrião tem de deixar passar a porta 47630 (TCP).
+No network	Sem rede
+This device:	Este dispositivo:
+YOUR NAME	O TEU NOME
+HOST A ROOM	ABRIR UMA SALA
+others join you	os outros entram na tua
+  Room password	  Palavra-passe da sala
+none (anyone can join)	nenhuma (qualquer pessoa pode entrar)
+JOIN A ROOM	ENTRAR NUMA SALA
+type its code or address	escreve o código ou o endereço
+  Change the code or address	  Mudar o código ou o endereço
+ON THIS NETWORK:	NESTA REDE:
+%d player	%d jogador
+%d players	%d jogadores
+ROOM PASSWORD	PALAVRA-PASSE DA SALA
+CODE OR ADDRESS	CÓDIGO OU ENDEREÇO
+that code is not a room's: check its letters	esse código não é de uma sala: verifica as letras
+your room	a tua sala
+READY	PRONTO
+PICK SONG	ESCOLHER MÚSICA
+KICK	EXPULSAR
+MUTE	SILENCIAR
+you left the room	saíste da sala
+You do not have the room's song: its scores are shown here as they play.	Não tens a música da sala: as pontuações aparecem aqui enquanto jogam.
+you closed your room	fechaste a tua sala
+ROOM	SALA
+Type   ENTER send   ESC leave it	Escreve   ENTER enviar   ESC deixar
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   P escolher música   S começar   R pronto   M silenciar   ESQUERDA/DIREITA o seu volume   K expulsar   ESC fechar a sala
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   P escolher música   S começar   R pronto   M silenciar   ESQUERDA/DIREITA o seu volume   K expulsar   ESC sair
+C chat   R ready   M mute   LEFT/RIGHT their volume   ESC leave	C chat   R pronto   M silenciar   ESQUERDA/DIREITA o seu volume   ESC sair
+%d / %d players	%d / %d jogadores
+(you)	(tu)
+done	terminou
+out	fora
+LEADER	LÍDER
+has the song	tem a música
+no song	sem a música
+SONG	MÚSICA
+None yet: P picks one	Nenhuma ainda: P escolhe uma
+None yet: the room's leader picks it	Nenhuma ainda: o líder da sala escolhe-a
+You have it	Tens a música
+You do not have it: copy it into songs/ or mods/	Não a tens: copia-a para songs/ ou mods/
+Being played: the scores are on the left	A ser jogada: as pontuações estão à esquerda
+CODE	CÓDIGO
+CHAT writes to the room	CHAT escreve para a sala
+C writes to the room	C escreve para a sala
+You do not have that song: pick one you have.	Não tens essa música: escolhe uma que tenhas.
+%s misses	%s falhas
+this room runs another version of Pulseforge Rewrite	esta sala usa outra versão do Pulseforge Rewrite
+wrong password	palavra-passe errada
+the room is full	a sala está cheia
+the room's leader asked you to leave	o líder da sala pediu-te para saíres
+the room closed	a sala fechou
+the room turned you away	a sala recusou-te
+the room did not answer	a sala não respondeu
+the connection to the room was lost	a ligação à sala perdeu-se
+cannot open a socket	não é possível abrir um socket
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   S parar a música   M silenciar   ESQUERDA/DIREITA o seu volume   K expulsar   ESC fechar a sala
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   S parar a música   M silenciar   ESQUERDA/DIREITA o seu volume   K expulsar   ESC sair
+The room's song is being played: wait for its end, or STOP stops it.	A música da sala está a ser jogada: espera pelo fim, ou PARAR para-a.
+The room's song is being played: wait for its end, or S stops it.	A música da sala está a ser jogada: espera pelo fim, ou S para-a.
+Limit the song's sound	Limitar o som da música
+Each track	Cada faixa
+Whole sound	Som inteiro
+The song's own sound - the instrumental, the voices and the hit sounds - kept under the limit as it plays: what you hear, a screen recording and Render mode's videos alike. Each track: each of them through a limiter of its own, so a loud one does not pull the others down, then all of them together through one more, so they never go past the limit either. Whole sound: all of it together through one limiter. Its settings are Render mode's Limiter audio ones (style, type, gain, limit, hold, release; Disable loudness stays the videos'). It holds the sound back a few milliseconds, and the song follows it. Off: only the videos are limited.	O som da própria música - o instrumental, as vozes e os sons de acerto - mantido abaixo do limite enquanto toca: o que ouves, uma gravação de ecrã e os vídeos do Modo de gravação, todos por igual. Cada faixa: cada um passa pelo seu próprio limitador, para que um mais alto não baixe os outros, e depois todos juntos passam por mais um, para que também nunca passem do limite. Som inteiro: tudo junto passa por um só limitador. As definições são as do Limitador de áudio do Modo de gravação (estilo, tipo, ganho, limite, retenção, recuperação; Desativar loudness continua a ser só dos vídeos). Atrasa o som uns milissegundos, e a música acompanha-o. Desligado: só os vídeos são limitados.
+Play split charts together	Tocar os charts divididos juntos
+Every chart of the song played at once, on top of each other, as Threadripper's Run Split Charts: for a chart split into files (part 1, part 2...) to get past an engine's limit, each listed as a difficulty. The one you pick comes first (its speed and characters); all of them are put together once, as a .ghx kept in the game's cache, so the next time it starts at once. OFF: only the one picked.	Todos os charts da música tocados ao mesmo tempo, uns por cima dos outros, como o Run Split Charts do Threadripper: para um chart dividido em ficheiros (parte 1, parte 2...) para passar o limite de uma engine, cada um listado como uma dificuldade. O que escolhes vem primeiro (a sua velocidade e personagens); todos são juntados uma vez, num .ghx guardado na cache do jogo, para que da próxima vez comece logo. DESLIGADO: só o escolhido.
+Rating names	Nomes das avaliações
+The word on the score line for how the song is going, as Threadripper Lite's and Table Engine's rating quotes. Auto: Psych's (Sick!, Great...) with the Psych interface, the game's ranks (S+, S, A...) otherwise. Psych and Ranks: those everywhere. Letters, Words and Forge: the game's own lists. Then the mods' lists: their data/ratingQuotes/ folder, a line "Name, 0.9" for each name (shown below that accuracy, the last at 100%) and list.txt naming the lists - put your own in the game's data/ratingQuotes/ too. Scripts that write the rating go first.	A palavra na linha da pontuação para como a música está a correr, como as rating quotes do Threadripper Lite e da Table Engine. Auto: as da Psych (Sick!, Great...) com a interface da Psych, as classificações do jogo (S+, S, A...) nos outros casos. Psych e Classificações: essas em todo o lado. Letras, Palavras e Forge: as listas do próprio jogo. Depois as listas dos mods: a sua pasta data/ratingQuotes/, uma linha "Nome, 0.9" para cada nome (mostrado abaixo dessa precisão, o último a 100%) e um list.txt com os nomes das listas - põe as tuas também na pasta data/ratingQuotes/ do jogo. Os scripts que escrevem a avaliação vêm primeiro.
+Ranks	Classificações
+Letters	Letras
+Words	Palavras
+Loading tips	Dicas ao carregar
+Tips under the song's name while it loads, a new one every 3 seconds. The game's: about what Pulseforge Rewrite can do. The mod's too: with the song's mod's own, from its data/funnyTips.txt (a tip a line, as Threadripper Lite and Table Engine read it).	Dicas por baixo do nome da música enquanto carrega, uma nova a cada 3 segundos. As do jogo: sobre o que o Pulseforge Rewrite consegue fazer. Também as do mod: com as do próprio mod da música, do seu data/funnyTips.txt (uma dica por linha, como o Threadripper Lite e a Table Engine o leem).
+The game's	As do jogo
+The mod's too	Também as do mod
+Mod window titles	Títulos de janela dos mods
+During a mod's songs, the window named as the mod asks, from its data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's own window name (JS Engine's windowName) goes first. OFF: the game's own name.	Durante as músicas de um mod, a janela com o nome que o mod pede, do seu data/windowTitleBase.txt (como o Threadripper Lite e a Table Engine o leem), com o nome da música a seguir. O nome de janela do próprio chart (o windowName da JS Engine) vem primeiro. DESLIGADO: o nome do próprio jogo.
+Encoding speed	Velocidade da codificação
+How hard the encoder works on each frame. Faster: the video is made sooner, a bigger file or a little less sharp at the same bitrate. Smaller files: slower, sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder has no such choice.	Quanto o codificador trabalha em cada imagem. Mais rápido: o vídeo fica feito mais cedo, um ficheiro maior ou um pouco menos nítido com o mesmo bitrate. Ficheiros menores: mais lento, mais nítido para o seu tamanho (um vídeo sem perdas sai menor). Equilibrado: no meio, como antes. O codificador do Android não tem esta escolha.
+Faster	Mais rápido
+Balanced	Equilibrado
+Smaller files	Ficheiros menores
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom. Bouncing: across the screen and off its edges, a new colour at each bounce, as a DVD player's logo (the mm2oe3s showcase's floating text) - in step with the song, in Render mode's videos too.	Onde fica o texto: um canto, o meio do ecrã, ou o meio do seu topo ou fundo. A saltar: pelo ecrã fora e a bater nas bordas, uma cor nova a cada salto, como o logótipo de um leitor de DVD (o texto flutuante do showcase do mm2oe3s) - ao ritmo da música, também nos vídeos do Modo de gravação.
+Bouncing	A saltar
+CTRL+M opens the media player, in a menu or in a song.	CTRL+M abre o leitor de multimédia, num menu ou numa música.
+Press F in Options to search for any setting.	Carrega em F nas Opções para procurar qualquer definição.
+Game Modifiers can be changed from the pause menu.	Os Modificadores de jogo podem ser mudados no menu de pausa.
+A chart split into parts? Options: Play split charts together.	Um chart dividido em partes? Opções: Tocar os charts divididos juntos.
+Rating names: Psych's, ranks, letters or your own lists, in Options.	Nomes das avaliações: os da Psych, classificações, letras ou as tuas próprias listas, nas Opções.
+Too loud? Options: Limit the song's sound.	Demasiado alto? Opções: Limitar o som da música.
+Play with friends: Multiplayer is on the main menu, voice chat too.	Joga com amigos: o Multijogador está no menu principal, com chat de voz.
+Render Mode turns a song into a video, frame by frame.	O Modo de gravação transforma uma música num vídeo, imagem a imagem.
+Every chart can be saved as .ghx, every note listed.	Qualquer chart pode ser guardado como .ghx, com todas as notas listadas.
+Mods can stay zipped: the game reads inside them.	Os mods podem ficar em zip: o jogo lê lá dentro.
+With no PulseForge copy: PulseForge's menu tracks are fetched into the game's data folder, once (about 46 MB), from the mods list's PulseForge pack (else from PulseForge's GitHub page). OFF: they are not fetched.	Sem uma cópia da PulseForge: as faixas do menu da PulseForge são descarregadas para a pasta de dados do jogo, uma vez (cerca de 46 MB), do pacote da PulseForge da lista dos mods (senão da página da PulseForge no GitHub). DESLIGADO: não são descarregadas.
+Downloading them from the mods list's pack: %d%%.	A descarregá-las do pacote da lista dos mods: %d%%.
+Neither the mods list's PulseForge pack nor PulseForge's GitHub repository can be reached. Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	Não é possível chegar nem ao pacote da PulseForge da lista dos mods nem ao repositório da PulseForge no GitHub. As faixas do menu podem ser postas à mão na pasta pulseforge/assets/menu/ da pasta de dados.

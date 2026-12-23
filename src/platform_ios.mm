@@ -273,6 +273,8 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
                       why = error.code == NSURLErrorNotConnectedToInternet ? "no internet connection" : fromNS(error.localizedDescription);
                   } else if (code < 200 || code >= 300) {
                       why = "the server refused (HTTP " + std::to_string(long(code)) + ")";
+                  } else if (!range.empty() && code != 206 && t && t->keep.load()) {
+                      why = "no ranges";  // the whole file, not the part asked for (net::Http::getParallel)
                   } else if (location) {
                       // The file is gone once this returns: moved into place now.
                       std::error_code ec;
@@ -287,7 +289,24 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
                   dispatch_semaphore_signal(done);
               }];
     [task resume];
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    // CANCEL ends it at once (issue #208); meanwhile its bytes so far (the speed and the time left).
+    bool cancelled = false;
+    while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, int64_t(100 * NSEC_PER_MSEC))) != 0) {
+        if (t) {
+            const int64_t got = task.countOfBytesReceived;
+            if (got > 0) t->done = uint64_t(got);
+        }
+        if (!cancelled && t && t->stop.load()) {
+            cancelled = true;
+            [task cancel];  // its completion handler runs with NSURLErrorCancelled
+        }
+    }
+    if (cancelled) {
+        std::error_code ec;
+        fs::remove(dest, ec);
+        err = "cancelled";
+        return false;
+    }
     if (!ok) err = why.empty() ? std::string("download failed") : why;
     return ok;
 }

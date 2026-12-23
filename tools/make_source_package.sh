@@ -67,7 +67,7 @@ CMakeLists.txt uses these folders automatically, so nothing is downloaded.
 raylib's examples/, projects/, logo/ and parser/ folders, and zstd's tests/,
 programs/, contrib/, doc/, examples/, zlibWrapper/ and build/, all of 7-Zip but its C/ and DOC/ folders, and all of RapidJSON but its include/ folder and license, were left out.
 
-  ghx      11fc0bf    reading and writing .ghx charts    the engine owner's own GHX repository
+  ghx      4cf43c6    reading and writing .ghx charts    the engine owner's own GHX repository
                       (deatuamae67-crypto/ghx---gods-hand-extreme-chart): its
                       native reader and writer, with the changes and library stand-ins
                       listed in ghx/UPSTREAM.md. It is part of the game's

@@ -12,6 +12,7 @@
 #include <functional>
 #include <set>
 
+#include "rating_names.hpp"
 #include "app.hpp"
 #include "autochart.hpp"
 #include "editor_ui.hpp"
@@ -56,6 +57,10 @@ struct Row {
     std::function<std::string()> value;  // Action rows: shown before the arrow
     int lane = 0;
 };
+// Options > Download PulseForge music (its row also says how the tracks are: refreshFolderHelp).
+constexpr const char* kForgeHelp =
+    "With no PulseForge copy: PulseForge's menu tracks are fetched into the game's data folder, once (about 46 MB), from the "
+    "mods list's PulseForge pack (else from PulseForge's GitHub page). OFF: they are not fetched.";
 // The row Options was on, to come back to it from a screen it opened.
 std::string gLastOptionsRow;
 // A screen opened from Options (note skins, key bindings...): back in
@@ -98,6 +103,7 @@ public:
             if (s.language == i18n::languages()[k].code) langIndex_ = int(k + 1);
         findSplashSkins();
         findShowcaseFonts();
+        findRatingNames();
         rows_ = {
             {Row::Header, "GAMEPLAY", ""},
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
@@ -158,6 +164,11 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.poseLengthOpp, {0, 1, 2, 3, 4}, {"BPM-Based", "Full Animation", "Slow", "Medium", "Fast"}},
             {Row::Bool, "Pixel notes", "Pixel stages (Thorns, Senpai...) use Psych's pixel notes and receptors, as Psych.",
              &s.pixelNotes},
+            {Row::Bool, "Play split charts together", "Every chart of the song played at once, on top of each other, as "
+             "Threadripper's Run Split Charts: for a chart split into files (part 1, part 2...) to get past an engine's limit, "
+             "each listed as a difficulty. The one you pick comes first (its speed and characters); all of them are put "
+             "together once, as a .ghx kept in the game's cache, so the next time it starts at once. OFF: only the one picked.",
+             &s.splitCharts},
             {Row::Bool, "Note splashes", "Bursts of light on SICK! hits.", &s.noteSplashes},
             {Row::Choice, "  Splash style", "How the splashes look. Auto: Psych Engine's with the Psych interface (0.6.3's when "
              "the song's mod has only the old picture), Pulseforge Rewrite's bursts otherwise. Psych 0.6.3 and Psych 0.7.3+: those "
@@ -297,6 +308,20 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
+            {Row::Choice, "Rating names", "The word on the score line for how the song is going, as Threadripper Lite's and "
+             "Table Engine's rating quotes. Auto: Psych's (Sick!, Great...) with the Psych interface, the game's ranks (S+, S, "
+             "A...) otherwise. Psych and Ranks: those everywhere. Letters, Words and Forge: the game's own lists. Then the mods' "
+             "lists: their data/ratingQuotes/ folder, a line \"Name, 0.9\" for each name (shown below that accuracy, the last at "
+             "100%) and list.txt naming the lists - put your own in the game's data/ratingQuotes/ too. Scripts that write the "
+             "rating go first.",
+             nullptr, nullptr, 0, 0, 0, &ratingNameIdx_, indexChoices(ratingNameList_.size()), ratingNameList_},
+            {Row::Choice, "Loading tips", "Tips under the song's name while it loads, a new one every 3 seconds. The game's: about "
+             "what Pulseforge Rewrite can do. The mod's too: with the song's mod's own, from its data/funnyTips.txt (a tip a line, "
+             "as Threadripper Lite and Table Engine read it).",
+             nullptr, nullptr, 0, 0, 0, &s.loadingTips, {0, 1, 2}, {"Off", "The game's", "The mod's too"}},
+            {Row::Bool, "Mod window titles", "During a mod's songs, the window named as the mod asks, from its "
+             "data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's "
+             "own window name (JS Engine's windowName) goes first. OFF: the game's own name.", &s.modWindowTitle},
             {Row::Bool, "Three digit delimiter", "A comma every three digits of a number (1,839,929): note counts, combo numbers, the "
              "showcase, the chart editor, what scripts write. OFF: the digits alone (1839929).", &s.digitGroups},
             {Row::Bool, "  On the score", "With the delimiter: the score too. OFF: the score's digits alone.", &s.digitGroupsScore},
@@ -315,9 +340,10 @@ public:
             {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
              "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
              "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
-            {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
-             "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
-             &s.pulseForgeDownload},
+            {Row::Bool, "  Download PulseForge music", kForgeHelp, &s.pulseForgeDownload},
+            {Row::Bool, "  God's Hand menu song", "God's Hand's own menu song plays while no PulseForge track is here (none "
+             "found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.",
+             &s.godsHandMenuSong},
             {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
             {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
             {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
@@ -407,8 +433,10 @@ public:
             {Row::Action, "  YT watermark text...", "ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, "
              "ESC to leave it as it was."},
             {Row::Choice, "  YT watermark place", "Where the text goes: a corner, the middle of the screen, or the middle of its top or "
-             "bottom.", nullptr, nullptr, 0, 0, 0, &s.ytWatermarkPlace, {0, 1, 2, 3, 4, 5, 6},
-             {"Bottom right", "Top right", "Top left", "Bottom left", "Middle", "Top middle", "Bottom middle"}},
+             "bottom. Bouncing: across the screen and off its edges, a new colour at each bounce, as a DVD player's logo (the "
+             "mm2oe3s showcase's floating text) - in step with the song, in Render mode's videos too.", nullptr, nullptr, 0, 0, 0,
+             &s.ytWatermarkPlace, {0, 1, 2, 3, 4, 5, 6, 7},
+             {"Bottom right", "Top right", "Top left", "Bottom left", "Middle", "Top middle", "Bottom middle", "Bouncing"}},
             {Row::Number, "  YT watermark size", "How tall its letters are, in the 1280x720 screen.", nullptr, &s.ytWatermarkSize, 12,
              96, 2},
             {Row::Number, "  YT watermark opacity", "How much it shows: 10% (faint) to 100%.", nullptr, &s.ytWatermarkAlpha, 0.1f, 1.0f,
@@ -433,6 +461,10 @@ public:
              "It also looks for changes in the mod packs you installed: MOD PACKS shows them, to install or remove. Your "
              "settings, scores and mods stay. OFF: it never looks.",
              &s.autoUpdate},
+            {Row::Choice, "Download connections", "How many connections a big download (mod packs, updates, PulseForge's "
+             "tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's "
+             "speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.", nullptr, nullptr, 0,
+             0, 0, &s.downloadStreams, {1, 2, 4, 8, 16}, {"1", "2", "4", "8", "16"}},
             {Row::Bool, "Audio visualizer",
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
@@ -524,6 +556,10 @@ public:
              "YouTube take them, some players and editors do not). Android has no lossless encoder: its sharpest instead.",
              nullptr, nullptr, 0, 0, 0, &s.renderBitrate, {5, 10, 20, 40, 80, 100, 0},
              {"5 Mbps", "10 Mbps", "20 Mbps", "40 Mbps", "80 Mbps", "100 Mbps", "Lossless"}},
+            {Row::Choice, "Encoding speed", "How hard the encoder works on each frame. "
+             "Faster: the video is made sooner, a bigger file or a little less sharp at the same bitrate. Smaller files: slower, "
+             "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
+             "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
             {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
@@ -598,11 +634,36 @@ public:
              "Limiter: every hit plays to its end over the others, and notes on the same tick add up (louder), held under a "
              "limiter. Unlimited: the same with no limiter. One at a time: each hit cuts the last (a fast spam becomes a tone).",
              nullptr, nullptr, 0, 0, 0, &s.hitsoundMode, {0, 1, 2}, {"Limiter", "Unlimited", "One at a time"}},
+            {Row::Choice, "Limit the song's sound", "The song's own sound - the instrumental, the voices and the hit sounds - "
+             "kept under the limit as it plays: what you hear, a screen recording and Render mode's videos alike. Each track: "
+             "each of them through a limiter of its own, so a loud one does not pull the others down, then all of them "
+             "together through one more, so they never go past the limit either. Whole sound: all of it together through "
+             "one limiter. Its settings are Render mode's Limiter audio ones (style, type, gain, limit, hold, release; "
+             "Disable loudness stays the videos'). It holds the sound back a few milliseconds, and the song follows it. "
+             "Off: only the videos are limited.", nullptr, nullptr, 0, 0, 0, &s.songLimiter, {0, 2, 1},
+             {"Off", "Each track", "Whole sound"}},
             {Row::Bool, "Auto listen song", "Freeplay plays the song chosen by itself. OFF: it plays only when you press SPACE "
              "(LISTEN on phones and tablets). SPACE opens the listening: SPACE pause, LEFT/RIGHT go back or on, UP/DOWN its "
              "speed, R from the start at 1x, ESC stop.", &s.autoListen},
             {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
              "and the one listened to (SPACE).", &s.listenFromStart},
+            {Row::Header, "MULTIPLAYER AND VOICE CHAT", ""},
+            {Row::Action, "Your name", "The name the rooms show for you (ENTER to type it)."},
+            {Row::Choice, "Voice chat", "Off: no microphone, and the others' voices are not played. Push-to-talk: your voice "
+             "goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than "
+             "the sensitivity goes by itself. The microphone opens only in a room.", nullptr, nullptr, 0, 0, 0, &s.voiceMode,
+             {0, 1, 2}, {"Off", "Push-to-talk", "Open mic"}},
+            {Row::Choice, "  Talk key", "The key held to talk with Push-to-talk. Pick one your notes do not use: it talks "
+             "during songs too.", nullptr, nullptr, 0, 0, 0, &s.voiceKey, {0, 1, 2, 3, 4, 5},
+             {"V", "B", "T", "Left Alt", "Right Alt", "Right Ctrl"}},
+            {Row::Choice, "  Mic sensitivity", "Open mic: how quiet a voice can be and still go to the room (10: the quietest). "
+             "Lower it if the room hears your keyboard, fan or music.", nullptr, nullptr, 0, 0, 0, &s.voiceSensitivity,
+             {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}},
+            {Row::Choice, "  Voice volume", "How loud the others' voices are (each player's own volume is set in the room).",
+             nullptr, nullptr, 0, 0, 0, &s.voiceVolume, {0, 25, 50, 75, 100, 125, 150, 175, 200},
+             {"0%", "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%"}},
+            {Row::Bool, "Room scoreboard", "While a room's song plays: everyone's score, accuracy and misses at its side, as "
+             "they play.", &s.mpScoreboard},
             {Row::Header, "DEBUG", ""},
             {Row::Choice, "Lua errors", "Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode.",
              nullptr, nullptr, 0, 0, 0, &s.luaErrors, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
@@ -694,6 +755,21 @@ public:
             if (r.label == "Import settings...") {
                 r.value = [] { return std::string("saves/"); };
                 r.action = [] { app().change(makeSettingsPresets()); };
+            }
+            if (r.label == "Your name") {  // issue #206
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;
+                    textTarget_ = &s.mpName;
+                    textClean_ = mpNameClean;
+                    textBuf_ = s.mpName;
+                    if (platform::textBoxes() && platform::askText(std::string(i18n::tr("Your name")), textBuf_)) {
+                        askingText_ = true;
+                    } else {
+                        typingText_ = true;
+                        textEdit_.set(textBuf_);
+                    }
+                };
+                r.value = [&s] { return s.mpName.empty() ? std::string("Player") : s.mpName; };
             }
             if (r.label == "  Export name...") {
                 r.action = [this, &s] {
@@ -859,10 +935,10 @@ public:
             // The cursor, the selection, the clipboard (issues #192 and #194):
             // the watermark takes any letter, 80 bytes; the export name those
             // a file name can have, 60 (cleaned once typed).
-            const bool yt = textClean_ == ytWatermarkClean;
-            textEdit_.keys(in, yt ? LineEdit::Accept{} : LineEdit::Accept{[](char32_t c) {
+            const bool yt = textClean_ == ytWatermarkClean, name = textClean_ == mpNameClean;  // name: Your name (issue #206), 24
+            textEdit_.keys(in, yt || name ? LineEdit::Accept{} : LineEdit::Accept{[](char32_t c) {
                 return c < 128 && (std::isalnum(int(c)) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')');
-            }}, yt ? 80 : 60);
+            }}, yt ? 80 : name ? 24 : 60);
             textEdit_.mouseDrawn(in);
             textBuf_ = textEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
@@ -1070,6 +1146,9 @@ public:
             a.settings.language = langIndex_ <= 0 || size_t(langIndex_) > langs.size() ? "auto" : langs[size_t(langIndex_ - 1)].code;
             a.settings.splashSkin = splashSkinIdx_ <= 0 || size_t(splashSkinIdx_) >= splashSkins_.size() ? std::string()
                                                                                                         : splashSkins_[size_t(splashSkinIdx_)];
+            a.settings.ratingNames = ratingNameIdx_ <= 0 || size_t(ratingNameIdx_) >= ratingNameList_.size()
+                                         ? std::string()
+                                         : ratingNameList_[size_t(ratingNameIdx_)];
             if (showcaseFontIdx_ >= 0 && size_t(showcaseFontIdx_) < showcaseFonts_.size())
                 a.settings.showcaseFont = showcaseFonts_[size_t(showcaseFontIdx_)];
             if (fpsFontIdx_ >= 0 && size_t(fpsFontIdx_) < fpsFonts_.size()) a.settings.fpsFont = fpsFonts_[size_t(fpsFontIdx_)];
@@ -1342,7 +1421,19 @@ private:
     void refreshFolderHelp() {
         const App& a = app();
         for (Row& r : rows_)
-            if (r.label == "Psych Engine interface") {
+            if (r.label == "  Download PulseForge music") {
+                // Where PulseForge's tracks are, how far their download is, or what went wrong (issue #207).
+                std::string note;
+                if (!a.forgeTracks.empty())
+                    note = TextFormat(i18n::trf("%d tracks in %s."), int(a.forgeTracks.size()), platform::displayPath(a.forgeFolder).c_str());
+                else if (a.forgeFetch.busy() && a.forgeFetch.packPercent() >= 0)
+                    note = TextFormat(i18n::trf("Downloading them from the mods list's pack: %d%%."), a.forgeFetch.packPercent());
+                else if (a.forgeFetch.busy())
+                    note = TextFormat(i18n::trf("Downloading them: %d of %d."), a.forgeFetch.ready(), a.forgeFetch.total());
+                else if (!a.forgeFetch.error().empty())
+                    note = i18n::trText("Not downloaded:") + " " + i18n::trText(a.forgeFetch.error());
+                r.help = note.empty() ? std::string(kForgeHelp) : i18n::trText(kForgeHelp) + " " + note;
+            } else if (r.label == "Psych Engine interface") {
                 const std::string base = "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds.";
                 if (pickingFolder_) r.help = "Copying the interface files...";
                 else if (!a.psychFolderInUse.empty()) r.help = base + " From " + platform::displayPath(a.psychFolderInUse) + ".";
@@ -1475,9 +1566,9 @@ private:
     void drawTextWindow() const {
         if (!typingText_) return;
         const App& a = app();
-        const bool yt = textTarget_ == &a.settings.ytWatermarkText;
-        const std::string title(i18n::tr(yt ? "YT watermark" : "Export name"));
-        const std::string count = TextFormat("%d / %d", int(textBuf_.size()), yt ? 80 : 60);
+        const bool yt = textTarget_ == &a.settings.ytWatermarkText, name = textTarget_ == &a.settings.mpName;
+        const std::string title(i18n::tr(yt ? "YT watermark" : name ? "Your name" : "Export name"));
+        const std::string count = TextFormat("%d / %d", int(textBuf_.size()), yt ? 80 : name ? 24 : 60);
         const std::string keys(i18n::tr(a.touchMode ? "OK keeps it   BACK leaves it" : "ENTER keeps it   ESC leaves it   CTRL+V pastes"));
         i18n::Untranslated asIs;
         DrawRectangleRec({gfx::visibleLeft(), 0, gfx::visibleRight() - gfx::visibleLeft(), gfx::H}, fade(BLACK, 0.55f));
@@ -1574,6 +1665,24 @@ private:
     int sel_ = 1, slot_ = 0;
     // Options > Language: 0 Auto, then i18n::languages() in order.
     int langIndex_ = 0;
+    // Options > Rating names: Auto, Psych, Ranks, the game's own lists, then
+    // the mods' (data/ratingQuotes/); one chosen before and not found now is kept.
+    std::vector<std::string> ratingNameList_;
+    int ratingNameIdx_ = 0;
+    void findRatingNames() {
+        App& a = app();
+        ratingNameList_ = {"Auto", "Psych", "Ranks"};
+        for (const auto& b : builtinRatingLists()) ratingNameList_.push_back(b.first);
+        for (const RatingListFile& f : findRatingLists(a.ratingRoots())) ratingNameList_.push_back(f.name);
+        const std::string& cur = a.settings.ratingNames;
+        ratingNameIdx_ = 0;
+        for (size_t k = 1; k < ratingNameList_.size(); ++k)
+            if (equalsI(ratingNameList_[k], cur)) ratingNameIdx_ = int(k);
+        if (!cur.empty() && ratingNameIdx_ == 0) {
+            ratingNameList_.push_back(cur);
+            ratingNameIdx_ = int(ratingNameList_.size() - 1);
+        }
+    }
     // Psych 0.7.3's splash skins found (Options > Note splash skin): "Psych", then each one's name.
     std::vector<std::string> splashSkins_;
     int splashSkinIdx_ = 0;

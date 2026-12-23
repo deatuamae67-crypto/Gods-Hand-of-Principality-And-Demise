@@ -84,6 +84,11 @@ bool setStorageChoice(int type);
 int storageType();
 bool storageAccess();
 void askStorageAccess();  // opens the system's All files access page
+// Voice chat (issue #206): may the microphone be used (Android: the system
+// asks the player when `ask`; elsewhere yes); and MULTIPLAYER hearing the
+// rooms on the network (Android: Wi-Fi keeps broadcasts while on).
+bool micAllowed(bool ask);
+void lanListen(bool on);
 // Android: copies the fonts and other files packed in the APK into base.
 void prepareDataDir(const std::string& base);
 // Android: keep the screen on and mute the game while it is in the background.
@@ -130,6 +135,15 @@ struct Transfer {
     std::atomic<bool> stop{false};   // set from any thread: the download ends soon after (it fails)
     std::atomic<uint64_t> done{0};   // bytes in its file so far
     std::atomic<uint64_t> total{0};  // its whole size, when known (0: not known)
+    // A range download that fails keeps the bytes that came (all good ones,
+    // from the range's start), and a server that sends the whole file
+    // instead of the range fails it ("no ranges"): net::Http::getParallel's pieces.
+    std::atomic<bool> keep{false};
+    std::atomic<int> streams{0};  // connections downloading it at once (getParallel)
+    std::atomic<int> waiting{0};  // >0: the connection was lost; seconds spent trying it again
+    // With stop: what came is thrown away (the player's CANCEL, issue #208),
+    // so nothing is put together into the .part first.
+    std::atomic<bool> discard{false};
 };
 
 // HTTPS download to a file. Android only (through java.net); desktop uses curl

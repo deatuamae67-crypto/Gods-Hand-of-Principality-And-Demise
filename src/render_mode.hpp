@@ -69,6 +69,7 @@ struct LimiterSettings {
     float kneeDb = 0;
     int clip = 0;
     float clipDb = 0;
+    bool operator==(const LimiterSettings&) const = default;
     // The Brickwall style's types (Options > Render mode > Brickwall type).
     enum BrickType { HardLimit = 0, SoftLimit = 1, SoftClip = 2, HardClip = 3 };
     static constexpr float kBrickLookMs = 5.0f;   // its look-ahead: the gain is down before a peak comes
@@ -128,11 +129,16 @@ void fitRects(int w, int h, int cw, int ch, FrameFit fit, Rectangle& src, Rectan
 // The sizes of the copies BlurredBars makes small, half the size each time.
 std::vector<std::pair<int, int>> fitBlurSizes(int cw, int ch);
 
+enum RenderSpeed : int { kRenderFaster, kRenderBalanced, kRenderSmaller, kRenderSpeedCount };
+
 struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
     int encoder = 0;  // index into renderEncoders()
     int bitrateMbps = 20;  // 0: lossless
+    // How hard the encoder works (Options > Encoding speed): kRenderFaster,
+    // kRenderBalanced (as before) or kRenderSmaller (smaller files, slower).
+    int speed = 1;
     bool audio = true;
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
@@ -164,6 +170,7 @@ public:
     // the first latency() of all).
     void process(const float* in, unsigned frames, std::vector<float>& out);
     void flush(std::vector<float>& out);  // the last latency() frames
+    void reset();  // as just made: nothing in it, the gain back at 0 dB (nothing allocated)
     unsigned latency() const { return look_ + kAhead + (level_ ? kLoudWin - 1 : 0); }
     float ceiling() const { return ceiling_; }  // linear: 10^(dB / 20)
     float gain() const { return gain_; }   // the last frame's
@@ -197,7 +204,27 @@ private:
     std::vector<float> delay_;     // the last look_ + 1 frames in (stereo)
     std::vector<float> mins_;      // the last look_ window minima, averaged
     double minSum_ = 0;
-    std::deque<std::pair<uint64_t, float>> window_;  // the gains wanted, rising: their sliding minimum
+    // The gains wanted, rising: their sliding minimum - a ring as big as the
+    // window can get (look_ + hold_ + 2 entries), so nothing is allocated once
+    // the limiter is made (the game's own sound runs it on the audio thread,
+    // issue #209).
+    struct MinRing {
+        std::vector<std::pair<uint64_t, float>> v;
+        size_t mask = 0, head = 0, size = 0;
+        void make(size_t n) {
+            size_t c = 1;
+            while (c < n) c <<= 1;
+            v.assign(c, {});
+            mask = c - 1;
+            head = size = 0;
+        }
+        bool empty() const { return size == 0; }
+        std::pair<uint64_t, float>& front() { return v[head]; }
+        std::pair<uint64_t, float>& back() { return v[(head + size - 1) & mask]; }
+        void pop_front() { head = (head + 1) & mask; --size; }
+        void pop_back() { --size; }
+        void push_back(uint64_t n, float g) { v[(head + size) & mask] = {n, g}; ++size; }
+    } window_;
     // The loudness stage (Disable loudness).
     struct KWeighting {  // BS.1770's two filters, both channels
         double pre[5], rlb[5];

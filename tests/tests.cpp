@@ -58,6 +58,7 @@ void runPacerTests();
 void runEditorTests();
 void runMediaTests();
 void runGhxTests();
+void runMpTests();
 int runPsychCorpus(const char* dir);
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -2077,6 +2078,7 @@ int main(int argc, char** argv) {
     runEditorTests();
     runMediaTests();
     runGhxTests();
+    runMpTests();
     testComposer(audio, wav);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

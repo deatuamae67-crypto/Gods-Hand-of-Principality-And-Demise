@@ -12,11 +12,13 @@ Pulseforge Rewrite (called Pulseforge Rewrite of Principality and Demise up to 2
 | [Charts](Charts.md) | The chart formats the game reads, its own `.ghx`, the count charts (`.raid`, iutk), `.thr`, AutoChart, JSON merging and the converters |
 | [Editors](Editors.md) | The chart, character, stage, event and script editors, and the chart converter |
 | [Mods](Mods.md) | Where mods go, what a mod folder holds, mod packs (and their changes) and shared assets |
+| [Multiplayer](Multiplayer.md) | Rooms (host, join by code or address, the same network), the room's song for everyone at once, voice chat and `--mp-server` |
 
 ## In short
 
 - **Mods**: put Psych Engine mods (folders or `.zip`) in `mods/` next to the game; Freeplay lists every song it finds. See [Mods](Mods.md).
 - **Scripts**: Lua 5.4 with Psych Engine's API, plus HScript (`runHaxeCode`, `.hx` files). Scripts written for Psych 0.4 to 0.7.3, JS Engine and Kade modcharts run unchanged in most cases.
+- **Multiplayer**: main menu → MULTIPLAYER hosts a room or joins one (its code, its address, or on the same network); the leader's song starts for everyone at once, with everyone's scores at its side, a chat and voice chat. See [Multiplayer](Multiplayer.md).
 - **Editors**: main menu `7` opens the editors; `7` in Freeplay or during a song opens the chart editor. See [Editors](Editors.md).
 - **Huge charts**: charts of millions of notes load in seconds and can be turned into `.ghx` files many times smaller, every note still a record of its own (trillions too: Amfoternost's 3.56 trillion make an 11 GB `.ghx`); split charts merge back into one with no note limit; count charts (R-Slice's `.raid`, the iutk engine's `Chart.bin`) hold notes by the trillion, counted exactly. See [Charts](Charts.md).
 - **The PulseForge look**: when the menus are not Psych's, they are PulseForge's (indigo panels, rails, 8x8 letters), with PulseForge's menu music, from a PulseForge copy beside the game or fetched from PulseForge's GitHub page (Options → INTERFACE → Menu style, Download PulseForge music). See [Options](Options.md).

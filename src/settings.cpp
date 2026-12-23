@@ -158,6 +158,15 @@ bool Settings::loadFrom(std::istream& f) {
         else if (k == "holdsUnder") holdsUnder = b;
         else if (k == "pulseForgeFolder") pulseForgeFolder = v;
         else if (k == "pulseForgeDownload") pulseForgeDownload = b;
+        else if (k == "godsHandMenuSong") godsHandMenuSong = b;
+        else if (k == "downloadStreams") downloadStreams = clampv(int(d), 1, 16);
+        else if (k == "mpName") mpName = mpNameClean(v);
+        else if (k == "mpLastRoom") mpLastRoom = ytWatermarkClean(v);
+        else if (k == "voiceMode") voiceMode = clampv(int(d), 0, 2);
+        else if (k == "voiceKey") voiceKey = clampv(int(d), 0, kVoiceKeyCount - 1);
+        else if (k == "voiceSensitivity") voiceSensitivity = clampv(int(d), 1, 10);
+        else if (k == "voiceVolume") voiceVolume = clampv(int(d), 0, 200);
+        else if (k == "mpScoreboard") mpScoreboard = b;
         else if (k == "hitPopups") hitPopups = b;
         else if (k == "timeBar") timeBar = clampv(int(d), 0, kTimeBarTypeCount - 1);
         else if (k == "healthBarAlpha") healthBarAlpha = clampv(float(d), 0.0f, 1.0f);
@@ -375,7 +384,10 @@ void Settings::writeTo(std::ostream& f) const {
       << "\neditorMetroOffset=" << editorMetroOffset << "\nmuted=" << muted << "\nmodRate=" << modRate << "\nmodBotplay=" << modBotplay << "\nmodPractice=" << modPractice
       << "\nmodMirror=" << modMirror << "\nmodNoMultipliers=" << modNoMultipliers << "\nmodScrollType=" << modScrollType << "\nmodScrollValue=" << modScrollValue
       << "\nfreeplaySong=" << freeplaySong << "\nfreeplayDiff=" << freeplayDiff << "\npsychUi=" << psychUi << "\npsychMenus=" << psychMenus << "\npsychFolder=" << psychFolder
-      << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\nnotePreset=" << notePreset
+      << "\npulseForgeFolder=" << pulseForgeFolder << "\npulseForgeDownload=" << pulseForgeDownload << "\ngodsHandMenuSong=" << godsHandMenuSong
+      << "\ndownloadStreams=" << downloadStreams << "\nmpName=" << mpName << "\nmpLastRoom=" << mpLastRoom << "\nvoiceMode=" << voiceMode
+      << "\nvoiceKey=" << voiceKey << "\nvoiceSensitivity=" << voiceSensitivity << "\nvoiceVolume=" << voiceVolume
+      << "\nmpScoreboard=" << mpScoreboard << "\nnotePreset=" << notePreset
       << "\nnoteColorsOn=" << noteColorsOn << "\nrainbowTime=" << rainbowTime << "\nstrumLitStyle=" << strumLitStyle << "\nplayerStrums=" << playerStrums << "\nbotStrums=" << botStrums << "\nsustainAnim=" << sustainAnim << "\nholdsOpaque=" << holdsOpaque << "\nholdsUnder=" << holdsUnder << "\nsniffMenu=" << sniffMenu << "\nnoteTotals=" << noteTotals
       << "\nezSpam=" << ezSpam << "\niconBounce=" << iconBounce << "\nmodOpponentDrain=" << modOpponentDrain << "\nmodDrainLevel=" << modDrainLevel
       << "\nshowcase=" << showcase << "\nshowcaseGreen=" << showcaseGreen << "\nsplashStyle=" << splashStyle << "\nsplashSkin=" << splashSkin

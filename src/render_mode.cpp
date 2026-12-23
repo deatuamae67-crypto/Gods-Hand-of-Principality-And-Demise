@@ -142,6 +142,14 @@ int bestRenderEncoder(const std::string& ffmpeg) {
 
 std::vector<std::string> renderVideoArgs(const RenderOptions& o, const std::string& out) {
     const std::string br = std::to_string(std::max(1, o.bitrateMbps)) + "M";
+    // Options > Encoding speed: each encoder's own presets, Balanced the ones
+    // used before it was an option.
+    const int sp = std::clamp(o.speed, 0, int(kRenderSpeedCount) - 1);
+    auto pick = [sp](const char* faster, const char* balanced, const char* smaller) {
+        return std::string(sp == kRenderFaster ? faster : sp == kRenderSmaller ? smaller : balanced);
+    };
+    const std::string x264 = pick("ultrafast", "veryfast", "medium"), x265 = pick("ultrafast", "fast", "medium");
+    const std::string vpxDeadline = pick("realtime", "realtime", "good"), vpxCpu = pick("8", "8", "3");
     std::vector<std::string> a = {"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
                                   std::to_string(o.width) + "x" + std::to_string(o.height), "-r", std::to_string(o.fps), "-i", "-",
                                   "-vf", "vflip"};
@@ -152,30 +160,41 @@ std::vector<std::string> renderVideoArgs(const RenderOptions& o, const std::stri
         switch (o.encoder) {
             case 1:
             case 4:
-                a.insert(a.end(), {"-c:v", "libx265", "-preset", "fast", "-x265-params", "lossless=1:log-level=error", "-pix_fmt",
+                a.insert(a.end(), {"-c:v", "libx265", "-preset", x265, "-x265-params", "lossless=1:log-level=error", "-pix_fmt",
                                    "gbrp", "-tag:v", "hvc1"});
                 break;
             case 2:
-                a.insert(a.end(), {"-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
-                                   "-pix_fmt", "gbrp"});
+                a.insert(a.end(), {"-c:v", "libvpx-vp9", "-lossless", "1", "-deadline", vpxDeadline, "-cpu-used", vpxCpu, "-row-mt",
+                                   "1", "-pix_fmt", "gbrp"});
                 break;
-            default: a.insert(a.end(), {"-c:v", "libx264rgb", "-preset", "veryfast", "-qp", "0", "-pix_fmt", "bgr0"}); break;
+            default: a.insert(a.end(), {"-c:v", "libx264rgb", "-preset", x264, "-qp", "0", "-pix_fmt", "bgr0"}); break;
         }
         a.push_back(out);
         return a;
     }
     switch (o.encoder) {
-        case 1: a.insert(a.end(), {"-c:v", "libx265", "-preset", "fast", "-b:v", br, "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}); break;
+        case 1: a.insert(a.end(), {"-c:v", "libx265", "-preset", x265, "-b:v", br, "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}); break;
         case 2:
-            a.insert(a.end(), {"-c:v", "libvpx-vp9", "-b:v", br, "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+            a.insert(a.end(), {"-c:v", "libvpx-vp9", "-b:v", br, "-deadline", vpxDeadline, "-cpu-used", vpxCpu, "-row-mt", "1",
                                "-pix_fmt", "yuv420p"});
             break;
-        case 3: a.insert(a.end(), {"-c:v", "h264_nvenc", "-preset", "p4", "-b:v", br, "-pix_fmt", "yuv420p"}); break;
-        case 4: a.insert(a.end(), {"-c:v", "hevc_nvenc", "-preset", "p4", "-b:v", br, "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}); break;
-        case 5: a.insert(a.end(), {"-c:v", "h264_amf", "-b:v", br, "-pix_fmt", "yuv420p"}); break;
-        case 6: a.insert(a.end(), {"-c:v", "h264_qsv", "-b:v", br, "-pix_fmt", "nv12"}); break;
+        case 3: a.insert(a.end(), {"-c:v", "h264_nvenc", "-preset", pick("p1", "p4", "p7"), "-b:v", br, "-pix_fmt", "yuv420p"}); break;
+        case 4:
+            a.insert(a.end(), {"-c:v", "hevc_nvenc", "-preset", pick("p1", "p4", "p7"), "-b:v", br, "-pix_fmt", "yuv420p", "-tag:v",
+                               "hvc1"});
+            break;
+        case 5:
+            a.insert(a.end(), {"-c:v", "h264_amf"});
+            if (sp != kRenderBalanced) a.insert(a.end(), {"-quality", pick("speed", "balanced", "quality")});
+            a.insert(a.end(), {"-b:v", br, "-pix_fmt", "yuv420p"});
+            break;
+        case 6:
+            a.insert(a.end(), {"-c:v", "h264_qsv"});
+            if (sp != kRenderBalanced) a.insert(a.end(), {"-preset", pick("veryfast", "medium", "veryslow")});
+            a.insert(a.end(), {"-b:v", br, "-pix_fmt", "nv12"});
+            break;
         default:
-            a.insert(a.end(), {"-c:v", "libx264", "-preset", "veryfast", "-b:v", br, "-maxrate", br, "-bufsize",
+            a.insert(a.end(), {"-c:v", "libx264", "-preset", x264, "-b:v", br, "-maxrate", br, "-bufsize",
                                std::to_string(std::max(1, o.bitrateMbps) * 2) + "M", "-pix_fmt", "yuv420p"});
             break;
     }
@@ -582,6 +601,7 @@ AudioLimiter::AudioLimiter(const LimiterSettings& s)
       room_(s.truePeakRoomDb < 0 ? float(std::pow(10.0, std::clamp(double(s.truePeakRoomDb), -60.0, 0.0) / 20.0)) : 0.0f),
       shotcut_(s.shotcut), delay_(size_t(look_ + 1) * 2, 0.0f),
       mins_(look_, 1.0f), minSum_(look_), level_(s.disableLoudness) {
+    window_.make(size_t(look_) + hold_ + 2);
     if (!level_) return;
     // BS.1770: loudness = -0.691 + 10 log10(the K-weighted mean square, the
     // channels added); the limit as the sum of the squares over a window.
@@ -794,7 +814,7 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
 // moves smoothly. Rising, it comes back slowly (the release).
 void AudioLimiter::limit(float l, float r, float want, std::vector<float>& out) {
     while (!window_.empty() && window_.back().second >= want) window_.pop_back();
-    window_.emplace_back(n_, want);
+    window_.push_back(n_, want);
     while (window_.front().first + look_ + hold_ < n_) window_.pop_front();  // with a hold, a peak's gain kept that long after it
     const size_t m = size_t(n_ % look_);
     minSum_ += double(window_.front().second) - double(mins_[m]);
@@ -829,6 +849,26 @@ void AudioLimiter::process(const float* in, unsigned frames, std::vector<float>&
     out.clear();
     out.reserve(size_t(frames) * 2);
     for (unsigned i = 0; i < frames; ++i) step(in[2 * i], in[2 * i + 1], out);
+}
+
+void AudioLimiter::reset() {
+    std::memset(ring_, 0, sizeof ring_);
+    in_ = 0;
+    segBefore_ = 0;
+    gain_ = 1.0f;
+    n_ = 0;
+    std::fill(delay_.begin(), delay_.end(), 0.0f);
+    std::fill(mins_.begin(), mins_.end(), 1.0f);
+    minSum_ = double(look_);
+    window_.head = window_.size = 0;
+    if (!level_) return;
+    kw_ = KWeighting();
+    std::fill(levelDelay_.begin(), levelDelay_.end(), 0.0f);
+    std::fill(levelSq_.begin(), levelSq_.end(), 0.0);
+    levelSum_ = 0;
+    levelN_ = 0;
+    levelMin_.clear();
+    levelGain_ = 1.0f;
 }
 
 void AudioLimiter::flush(std::vector<float>& out) {

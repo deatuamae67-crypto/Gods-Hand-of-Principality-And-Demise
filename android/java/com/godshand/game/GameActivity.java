@@ -8,11 +8,13 @@ import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -126,6 +128,57 @@ public class GameActivity extends NativeActivity {
             }
         });
         return true;
+    }
+
+    /**
+     * Called from the game thread: may voice chat use the microphone (issue
+     * #206)? When not and `ask`, the system asks the player.
+     */
+    public boolean micAllowed(boolean ask) {
+        try {
+            if (Build.VERSION.SDK_INT < 23) return true;
+            if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) return true;
+            if (ask) runOnUiThread(new MicAsk(this));
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static final class MicAsk implements Runnable {
+        private final GameActivity a;
+        MicAsk(GameActivity a) { this.a = a; }
+        @Override
+        public void run() {
+            try {
+                a.requestPermissions(new String[] {"android.permission.RECORD_AUDIO"}, 8);
+            } catch (Exception e) {
+                // no question could be asked: voice chat stays without a microphone
+            }
+        }
+    }
+
+    private WifiManager.MulticastLock lanLock;
+
+    /**
+     * Called from the game thread: MULTIPLAYER hears the rooms on the same
+     * network (Wi-Fi drops broadcasts to save power unless a lock is held).
+     */
+    public synchronized void lanListen(boolean on) {
+        try {
+            if (on && lanLock == null) {
+                WifiManager w = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (w == null) return;
+                lanLock = w.createMulticastLock("pulseforge-rooms");
+                lanLock.setReferenceCounted(false);
+                lanLock.acquire();
+            } else if (!on && lanLock != null) {
+                lanLock.release();
+                lanLock = null;
+            }
+        } catch (Exception e) {
+            lanLock = null;
+        }
     }
 
     @Override

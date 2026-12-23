@@ -72,6 +72,8 @@ public:
                 n.songId = n.storyQueue.front();
                 n.storyQueue.erase(n.storyQueue.begin());
                 a.change(makePlay(n));
+            } else if (r_.req.mp) {
+                a.change(makeMultiplayer());  // a room's song: back to the room (issue #206)
             } else {
                 a.change(r_.req.story ? makeStory() : makeFreeplay());
             }
@@ -92,7 +94,7 @@ private:
         pf::surface(pf::Surface::Results, now);
         pf::title("RESULTS");
         const bool next = r_.req.story && !r_.req.storyQueue.empty();
-        std::string keys = std::string(a.touchMode ? "OK" : "ENTER") + (next ? " next song" : " continue");
+        std::string keys = std::string(a.touchMode ? "OK" : "ENTER") + (next ? " next song" : r_.req.mp ? " back to the room" : " continue");
         if (!r_.replayPath.empty() && !a.touchMode) keys += "   R watch replay";
         if (r_.replay) keys = "REPLAY   " + keys;
         pf::hint(keys);
@@ -149,6 +151,14 @@ private:
         };
         for (pf::Row& r : rows) r.value = pf::fit(r.value, 1.15f, 330);
         pf::rows(int(rows.size()), [&](int i) { return rows[size_t(i)]; }, -1, {440, 130, 670, 10 * 28.0f + 10}, 28, 1.15f, now);
+        if (r_.req.mp) {  // a room's song (issue #206): the room's ranking where the hits' timing goes
+            drawRoomScores(470, 440, 620, 1.2f);
+            const std::string bar = r_.title + "  //  " + std::string(i18n::trText(r_.diff));
+            i18n::Untranslated asIs;
+            pf::statusBar(pf::fit(bar, 1.45f, gfx::W - 84), pf::kGood);
+            gfx::endCanvas();
+            return;
+        }
         // Every hit: early above the line, late under it, in its rating's colour.
         const Rectangle g{470, 440, 620, 200};
         DrawRectangleRec(g, p.top);

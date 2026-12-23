@@ -542,8 +542,34 @@ void PlayState::updateStatGlobals() {
     h.setGlobal("hits", session_.judged().toDouble());
     h.setGlobal("combo", session_.combo.toDouble());
     h.setGlobal("rating", session_.accuracy());
-    h.setGlobal("ratingName", ratingNameOverride_.empty() ? session_.rank() : ratingNameOverride_);
+    h.setGlobal("ratingName", ratingName(false));
     h.setGlobal("ratingFC", ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_);
+}
+
+// The Threadripper engine's figures, as its scripts read them every frame
+// (HUD scripts made for it and for JS Engine and H-Slice, such as LostAm's
+// HaxePixel HUD, tell the engines apart by them): each side's notes so far
+// and in the last second, the most a second, and the chart's notes. Here
+// "passed" is the notes each side has played (hit or missed): with the
+// botplay, every note that has gone by.
+void PlayState::updateChartGlobals() {
+    ScriptHost& h = *scripts_;
+    const Count mine = session_.judged() + session_.misses;
+    h.setGlobal("chartNotesPassed", mine.toDouble());
+    h.setGlobal("oppChartNotesPassed", session_.opponentHits.toDouble());
+    h.setGlobal("chartNPS", nps_.toDouble());
+    h.setGlobal("oppChartNPS", npsOpp_.toDouble());
+    h.setGlobal("chartMaxNPS", maxNps_.toDouble());
+    h.setGlobal("oppChartMaxNPS", maxNpsOpp_.toDouble());
+    if (!chartGlobalsSet_) {  // what does not change during the song
+        chartGlobalsSet_ = true;
+        h.setGlobal("chartTotalNotes", session_.totalPlayerNotes.toDouble());
+        h.setGlobal("oppChartTotalNotes", session_.totalOpponentNotes.toDouble());
+        h.setGlobal("chartNoteCount", (session_.totalPlayerNotes + session_.totalOpponentNotes).toDouble());
+        h.setGlobal("chartNotesLoaded", double(chart_.notes.size()));
+        h.setGlobal("chartStreaming", pagedMode());
+        h.setGlobal("ffmpegMode", rendering_);
+    }
 }
 
 // Scripts that build extra keys themselves inside a 4-key engine (JS Engine
@@ -561,6 +587,7 @@ static bool extraKeysScript(const std::string& path) {
 }
 
 void PlayState::loadScripts(bool afterHud) {
+    chartGlobalsSet_ = false;  // new scripts get the chart's totals too
     if(pagedMode()&&!ghxScriptOptIn(chart_))return;
     scene::Scene& sc = *scene_;
     ScriptHost& h = *scripts_;
@@ -2675,8 +2702,16 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "songMisses") return num(session_.misses.toDouble());
     if (path == "songHits") return num(session_.judged().toDouble());
     if (path == "combo") return num(session_.combo.toDouble());
+    // The opponent's hits, as JS Engine (enemyHits, opponentHits) and H-Slice
+    // (opCombo: it never misses) keep them; the notes on screen as
+    // Threadripper's scripts read them.
+    if (path == "enemyHits" || path == "opponentHits" || path == "opCombo") return num(session_.opponentHits.toDouble());
+    if (path == "amountOfRenderedNotes") return num(rendered_.toDouble());
+    if (path == "maxRenderedNotes") return num(maxRendered_.toDouble());
+    if (path == "skippedCount") return num(skippedNow_.toDouble());
+    if (path == "maxSkipped") return num(maxSkipped_.toDouble());
     if (path == "ratingPercent") return num(session_.accuracy());
-    if (path == "ratingName") { out = ratingNameOverride_.empty() ? session_.rank() : ratingNameOverride_; return true; }
+    if (path == "ratingName") { out = ratingName(false); return true; }
     if (path == "ratingFC") { out = ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_; return true; }
     if (path == "songSpeed") return num(scrollSpeed());
     if (path == "playbackRate") return num(rate_);

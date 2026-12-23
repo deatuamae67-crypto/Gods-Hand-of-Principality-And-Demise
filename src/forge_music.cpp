@@ -11,6 +11,10 @@
 #include <system_error>
 
 #include "json.hpp"
+#include "miniz.h"
+#include "mod_sync.hpp"
+#include "sha256.hpp"
+#include "vfs.hpp"
 
 namespace gh {
 
@@ -64,6 +68,44 @@ std::vector<std::string> tracksIn(const fs::path& dir) {
     return {};
 }
 
+// The tracks of the mods list's PulseForge pack installed by MOD PACKS: a
+// folder of mods/ named pulseforge... menu... (its zip read in place, issue
+// #80, or unpacked), its tracks in it or in its assets/menu/ or menu/.
+std::vector<std::string> installedPackTracks(const std::string& gameDir, std::string& folder) {
+    if (gameDir.empty()) return {};
+    std::string mods = gameDir;
+    if (mods.back() != '/' && mods.back() != '\\') mods += '/';
+    mods += "mods/";
+    for (const vfs::Entry& e : vfs::list(mods)) {
+        const std::string n = lower(e.name);
+        if (!e.dir || n.find("pulseforge") == std::string::npos || n.find("menu") == std::string::npos) continue;
+        for (const char* sub : {"", "assets/menu/", "menu/"}) {
+            const std::string dir = mods + e.name + "/" + sub;
+            std::vector<std::string> v;
+            for (const vfs::Entry& f : vfs::list(dir))
+                if (!f.dir && f.size > 1024 && audioName(f.name)) v.push_back(dir + f.name);  // an LFS pointer is smaller
+            if (!v.empty()) {
+                folder = dir;
+                return v;  // vfs::list sorts them
+            }
+        }
+    }
+    return {};
+}
+
+size_t writeTo(void* opaque, mz_uint64, const void* buf, size_t n) {
+    static_cast<std::ofstream*>(opaque)->write(static_cast<const char*>(buf), std::streamsize(n));
+    return n;
+}
+
+FILE* openRead(const fs::path& p) {
+#if defined(_WIN32)
+    return _wfopen(p.wstring().c_str(), L"rb");
+#else
+    return std::fopen(p.c_str(), "rb");
+#endif
+}
+
 // Folders named PulseForge... (a release unpacked: "PulseForge-1.0.0-windows")
 // among `parent`'s.
 void forgeFoldersIn(const fs::path& parent, std::vector<fs::path>& out) {
@@ -95,8 +137,10 @@ std::vector<std::string> findPulseForgeTracks(const std::string& chosen, const s
         if (found) *found = textOf(w);
         return v;
     }
-    if (found) found->clear();
-    return {};
+    std::string folder;
+    std::vector<std::string> v = installedPackTracks(gameDir, folder);
+    if (found) *found = v.empty() ? std::string() : folder;
+    return v;
 }
 
 ForgeSource pulseForgeSource() {
@@ -109,7 +153,10 @@ ForgeSource pulseForgeSource() {
             {"Life Letters.mp3", "Sending All My Love To You.mp3", "acceptable-in-the-80s-instrumental-low-quality.mp3",
              "grants-opus.mp3", "overlook-bombby-dj-javi26.mp3", "roy-orbison-i-drove-all-night-video.mp3",
              "rustie-attak-feat-danny-brown.mp3", "watch-dogs-bad-blood-ghosts-fixer-escape.mp3", "watch-dogs-chicago-chase.mp3",
-             "watch-dogs-fixer-ambush-jury-rigged.mp3"}};
+             "watch-dogs-fixer-ambush-jury-rigged.mp3"},
+            // The mods list's pack of them (the game's own mods release).
+            std::string(modsync::kPacksUrl) + "GodsHand-mod-pulseforge-complete-menu-music.zip",
+            "https://api.github.com/repos/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/tags/mods"};
 }
 
 bool forgeSafeName(std::string_view name) {
@@ -167,6 +214,77 @@ bool parseLfsPointer(std::string_view text, std::string& sha256, uint64_t& size)
         }
     }
     return sha256.size() == 64 && haveSize;
+}
+
+uint64_t forgeReleaseAssetSize(std::string_view text, std::string_view name) {
+    json::Document doc;
+    if (name.empty() || !doc.parse(text) || doc.root().type != json::Type::Object) return 0;
+    const json::Value* assets = doc.get(doc.root(), "assets");
+    if (!assets || assets->type != json::Type::Array) return 0;
+    for (size_t i = 0; i < doc.size(*assets); ++i) {
+        const json::Value& a = doc.at(*assets, i);
+        if (a.type != json::Type::Object || doc.strOr(doc.get(a, "name"), "") != name) continue;
+        const double n = json::Document::num(doc.get(a, "size"), 0);
+        return n >= 1 && n < 9.0e15 ? uint64_t(n) : 0;
+    }
+    return 0;
+}
+
+bool forgeTracksFromZip(const std::string& zipPath, const std::string& destDir, std::vector<std::string>& names,
+                        const std::vector<std::string>& sha256, int& added, std::string& err, const std::atomic<bool>* stop) {
+    constexpr uint64_t kMaxTrack = uint64_t(64) << 20;
+    added = 0;
+    std::error_code ec;
+    const fs::path zp = pathOf(zipPath), dest = pathOf(destDir);
+    FILE* f = openRead(zp);
+    const uintmax_t zsize = fs::file_size(zp, ec);
+    mz_zip_archive zip{};
+    if (!f || ec || !mz_zip_reader_init_cfile(&zip, f, mz_uint64(zsize), 0)) {
+        if (f) std::fclose(f);
+        err = "the pack cannot be read";
+        return false;
+    }
+    fs::create_directories(dest, ec);
+    const mz_uint n = mz_zip_reader_get_num_files(&zip);
+    for (mz_uint i = 0; i < n && !(stop && stop->load()); ++i) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory || !st.m_is_supported) continue;
+        std::string name = st.m_filename;
+        std::replace(name.begin(), name.end(), '\\', '/');
+        const size_t slash = name.find_last_of('/');
+        if (slash != std::string::npos) name = name.substr(slash + 1);
+        if (!forgeSafeName(name) || st.m_uncomp_size <= 1024 || st.m_uncomp_size > kMaxTrack) continue;
+        auto at = std::find(names.begin(), names.end(), name);
+        if (at == names.end()) at = names.insert(names.end(), name);  // a track the list did not name
+        const size_t k = size_t(at - names.begin());
+        const fs::path out = dest / pathOf(name), got = dest / pathOf(name + ".got");
+        if (fs::is_regular_file(out, ec) && !lfsPointer(out)) continue;  // there already
+        std::ofstream o(got, std::ios::binary | std::ios::trunc);
+        const bool ok = o && mz_zip_reader_extract_to_callback(&zip, i, writeTo, &o, 0);  // its CRC-32 checked
+        o.close();
+        std::string hex;
+        if (!ok || !o || fs::file_size(got, ec) != st.m_uncomp_size || ec) {
+            const bool written = bool(o);
+            fs::remove(got, ec);
+            err = name + (written ? std::string(": damaged in the pack") : ": cannot be saved in " + destDir);
+            continue;
+        }
+        if (k < sha256.size() && !sha256[k].empty() && (!sha256File(textOf(got), hex) || hex != sha256[k])) {
+            fs::remove(got, ec);
+            err = name + ": the pack's file is not PulseForge's";
+            continue;
+        }
+        fs::rename(got, out, ec);
+        if (ec) {
+            fs::remove(got, ec);
+            err = name + ": cannot be saved in " + destDir;
+            continue;
+        }
+        ++added;
+    }
+    mz_zip_reader_end(&zip);
+    std::fclose(f);
+    return true;
 }
 
 std::string urlEscapeName(std::string_view name) {

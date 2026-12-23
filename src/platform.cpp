@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -500,6 +502,36 @@ int storageType() { return gStorageInUse; }
 bool storageAccess() { return callBool("hasAllFilesAccess"); }
 void askStorageAccess() { callBool("askAllFilesAccess"); }
 
+bool micAllowed(bool ask) {
+    Jni j;
+    if (!j.env) return false;
+    jclass cls = activityClass(j.env);
+    if (!cls) return false;
+    bool r = false;
+    if (jmethodID m = j.env->GetMethodID(cls, "micAllowed", "(Z)Z")) {
+        r = j.env->CallBooleanMethod(GetAndroidApp()->activity->clazz, m, jboolean(ask ? JNI_TRUE : JNI_FALSE)) == JNI_TRUE;
+        std::string err;
+        if (j.failed(err, "micAllowed")) r = false;
+    }
+    j.env->ExceptionClear();
+    j.env->DeleteLocalRef(cls);
+    return r;
+}
+
+void lanListen(bool on) {
+    Jni j;
+    if (!j.env) return;
+    jclass cls = activityClass(j.env);
+    if (!cls) return;
+    if (jmethodID m = j.env->GetMethodID(cls, "lanListen", "(Z)V")) {
+        j.env->CallVoidMethod(GetAndroidApp()->activity->clazz, m, jboolean(on ? JNI_TRUE : JNI_FALSE));
+        std::string err;
+        j.failed(err, "lanListen");
+    }
+    j.env->ExceptionClear();
+    j.env->DeleteLocalRef(cls);
+}
+
 std::string dataDir() {
     std::string s = appDir();
     gStorageInUse = 0;
@@ -652,6 +684,48 @@ std::string displayPath(const std::string& path) {
     return path;
 }
 
+// CANCEL during a download (issue #208): its connection cut at once from
+// another thread, instead of the stop waiting for the read going on to end
+// (up to its 15 s timeout when the network is gone). HttpURLConnection's
+// disconnect() may be called from any thread; the read then throws.
+struct Cutter {
+    std::thread th;
+    std::atomic<bool> over{false};
+    JavaVM* vm = nullptr;
+    jobject conn = nullptr;  // a global reference while watched
+    jmethodID disconnect = nullptr;
+    void watch(JNIEnv* env, jobject c, jclass cls, Transfer* t) {
+        if (!t || th.joinable()) return;
+        disconnect = env->GetMethodID(cls, "disconnect", "()V");
+        if (env->ExceptionCheck() || !disconnect || env->GetJavaVM(&vm) != JNI_OK || !vm) {
+            env->ExceptionClear();
+            return;
+        }
+        conn = env->NewGlobalRef(c);
+        if (!conn) return;
+        th = std::thread([this, t] {
+            while (!over.load()) {
+                if (t->stop.load()) {
+                    JNIEnv* e = nullptr;
+                    if (vm->AttachCurrentThread(&e, nullptr) == JNI_OK && e) {
+                        e->CallVoidMethod(conn, disconnect);
+                        e->ExceptionClear();
+                        vm->DetachCurrentThread();
+                    }
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        });
+    }
+    void finish(JNIEnv* env) {
+        over = true;
+        if (th.joinable()) th.join();
+        if (conn) env->DeleteGlobalRef(conn);
+        conn = nullptr;
+    }
+};
+
 bool download(const std::string& url, const std::string& dest, std::string& err, const std::string& range, Transfer* t,
               uint64_t resumeFrom) {
     if (t && t->stop.load()) {
@@ -666,6 +740,7 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
     FILE* f = nullptr;
     jobject conn = nullptr, in = nullptr;
     jclass connCls = nullptr, inCls = nullptr;
+    Cutter cutter;
     do {
         jclass urlCls = env->FindClass("java/net/URL");
         jmethodID ctor = urlCls ? env->GetMethodID(urlCls, "<init>", "(Ljava/lang/String;)V") : nullptr;
@@ -676,9 +751,11 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
         if (j.failed(err, "cannot connect") || !conn) break;
         connCls = env->FindClass("java/net/HttpURLConnection");
         if (!connCls || j.failed(err, "HttpURLConnection")) break;
-        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setConnectTimeout", "(I)V"), 20000);
-        // A stalled read gives up after 20 s (a cancel waits for a read to end).
-        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setReadTimeout", "(I)V"), 20000);
+        cutter.watch(env, conn, connCls, t);
+        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setConnectTimeout", "(I)V"), 15000);
+        // A stalled read (the Wi-Fi gone) gives up after 15 s, and a cancel
+        // waits for a read to end; the caller tries again (issue #205).
+        env->CallVoidMethod(conn, env->GetMethodID(connCls, "setReadTimeout", "(I)V"), 15000);
         env->CallVoidMethod(conn, env->GetMethodID(connCls, "setInstanceFollowRedirects", "(Z)V"), JNI_TRUE);
         env->CallVoidMethod(conn, env->GetMethodID(connCls, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V"),
                             env->NewStringUTF("User-Agent"), env->NewStringUTF("GodsHand"));
@@ -695,6 +772,10 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
         }
         if (code < 200 || code >= 300) {
             err = "HTTP " + std::to_string(code);
+            break;
+        }
+        if (!range.empty() && code != 206 && t && t->keep.load()) {  // the whole file, not the part asked for
+            err = "no ranges";
             break;
         }
         // Going on from resumeFrom only when the server sent that part (206).
@@ -734,6 +815,8 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
         }
         ok = readOk;
     } while (false);
+    cutter.finish(env);
+    if (!ok && t && t->stop.load()) err = "cancelled";  // whatever the cut connection threw
     if (f && std::fclose(f) != 0) ok = false;
     if (in && inCls) {
         env->CallVoidMethod(in, env->GetMethodID(inCls, "close", "()V"));
@@ -747,8 +830,10 @@ bool download(const std::string& url, const std::string& dest, std::string& err,
     if (!ok) {
         // What came stays when it goes on from there next time (resumeFrom);
         // a download of the whole file or of a range leaves nothing.
+        // A piece of getParallel's keeps what came (t->keep), unless it was the wrong part.
         std::error_code ec;
-        if (!resumeFrom || !range.empty()) fs::remove(dest, ec);
+        const bool keep = t && t->keep.load() && err != "no ranges";
+        if ((!resumeFrom || !range.empty()) && !keep) fs::remove(dest, ec);
         logInfo("download failed: " + url + " (" + err + ")");
     }
     return ok;
@@ -825,6 +910,8 @@ bool setStorageChoice(int) { return false; }
 int storageType() { return 0; }
 bool storageAccess() { return false; }
 void askStorageAccess() {}
+bool micAllowed(bool) { return true; }  // iOS asks by itself the first time (NSMicrophoneUsageDescription)
+void lanListen(bool) {}
 #endif
 
 }  // namespace gh::platform

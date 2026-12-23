@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 2.9.2 LANGUAGES C CXX)
+project(GodsHand VERSION 3.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -203,6 +203,7 @@ add_library(gh_core STATIC
   src/hscript.cpp
   src/hscript_bridge.cpp
   src/session.cpp
+  src/rating_names.cpp
   src/count.cpp
   src/count_charts.cpp
   src/json_merge.cpp
@@ -226,6 +227,9 @@ add_library(gh_core STATIC
   src/dialogue.cpp
   src/weeks.cpp
   src/mod_sync.cpp
+  src/mp_net.cpp
+  src/mp_room.cpp
+  src/voice_codec.cpp
   src/zst_file.cpp
   src/vfs.cpp
   src/mods_list.cpp
@@ -279,6 +283,9 @@ elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC AND GH_TARGET_CPU MATCHES "^(aar
   message(STATUS "Note renderer: ARM64 assembly")
 endif()
 target_link_libraries(gh_core PUBLIC Threads::Threads gh_lua gh_miniz gh_7z gh_zstd)
+if(WIN32)
+  target_link_libraries(gh_core PUBLIC ws2_32)  # multiplayer's sockets (issue #206)
+endif()
 if(GH_ENABLE_GHX)
   find_package(ZLIB REQUIRED)
   find_package(BZip2 REQUIRED)
@@ -410,7 +417,7 @@ endif()
 if(GH_BUILD_TESTS)
   add_executable(gh_tests tests/tests.cpp tests/psych_tests.cpp tests/scan_tests.cpp tests/update_tests.cpp tests/raster_tests.cpp
                  tests/pacer_tests.cpp tests/editor_tests.cpp tests/ghx_tests.cpp
-                 tests/media_tests.cpp tests/vfs_tests.cpp)
+                 tests/media_tests.cpp tests/vfs_tests.cpp tests/mp_tests.cpp)
   target_link_libraries(gh_tests PRIVATE gh_core)
   if(MSVC)
     target_compile_options(gh_tests PRIVATE /utf-8)
@@ -439,6 +446,8 @@ if(GH_BUILD_TESTS)
       testRaidCharts
       testGhnCharts
       testJsonMerge
+      testSplitCharts
+      testRatingNames
       testThrCharts
       testAutoChartFiles
       testAudioSeconds
@@ -592,6 +601,29 @@ if(GH_BUILD_GAME)
       gh_src "${gh_src}")
     file(WRITE ${gh_raudio} "${gh_src}")
     message(STATUS "Patched raylib's raudio.c: the audio device stops before it closes")
+  endif()
+  # Voice chat (issue #206): the microphone opened on raylib's own miniaudio
+  # context, so it is the same backend as the sound and no second audio
+  # library comes in: GhCaptureStart/GhCaptureStop (cmake/raudio_capture.c.in)
+  # added at the end of raudio.c, and the microphone closed first when the
+  # audio device closes. Applied once, in raylib's own source.
+  file(READ ${gh_raudio} gh_src)
+  if(NOT gh_src MATCHES "GhCaptureStart")
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/cmake/raudio_capture.c.in gh_capture)
+    set(gh_end "#endif      // SUPPORT_MODULE_RAUDIO")
+    set(gh_close "        // GhStopBeforeClose (God's Hand): on Android stopped first; the lock last\n")
+    set(gh_init "void InitAudioDevice(void)\n{")
+    string(FIND "${gh_src}" "${gh_end}" gh_at1)
+    string(FIND "${gh_src}" "${gh_close}" gh_at2)
+    string(FIND "${gh_src}" "${gh_init}" gh_at3)
+    if(gh_at1 EQUAL -1 OR gh_at2 EQUAL -1 OR gh_at3 EQUAL -1)
+      message(FATAL_ERROR "Could not patch ${gh_raudio} for the microphone (raylib 5.5 expected)")
+    endif()
+    string(REPLACE "${gh_end}" "${gh_capture}${gh_end}" gh_src "${gh_src}")
+    string(REPLACE "${gh_close}" "        GhCaptureStop();  // GhCaptureStart (Pulseforge Rewrite): the microphone closes first\n${gh_close}" gh_src "${gh_src}")
+    string(REPLACE "${gh_init}" "void GhCaptureStop(void);\n\n${gh_init}" gh_src "${gh_src}")
+    file(WRITE ${gh_raudio} "${gh_src}")
+    message(STATUS "Patched raylib's raudio.c: voice chat's microphone")
   endif()
   # Textures clamp at their edges instead of repeating (raylib's default):
   # drawn with smoothing, a picture's edge otherwise picks up the colours of
@@ -808,6 +840,8 @@ if(GH_BUILD_GAME)
     src/visualizer.cpp
     src/check_scripts.cpp
     src/performance.cpp
+    src/voice.cpp
+    src/state_multiplayer.cpp
   )
   if(ANDROID)
     # NativeActivity loads libgodshand.so; raylib's android_main() calls main().

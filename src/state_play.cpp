@@ -16,6 +16,7 @@
 #include "count_charts.hpp"
 #include "psych_menus.hpp"
 #include "i18n.hpp"
+#include "mp_room.hpp"
 #include "pulseforge_ui.hpp"
 #include "note_colors.hpp"
 #include "psych_ui.hpp"
@@ -179,6 +180,14 @@ void PlayState::enter() {
         error_ = "Song not found: " + req_.songId;
         return;
     }
+    // The song's mod's loading tips and window name (Threadripper Lite's
+    // data/funnyTips.txt and data/windowTitleBase.txt).
+    tipSeed_ = unsigned(std::fmod(nowSec() * 1000.0, 1e9));
+    if (!req_.preview) {
+        if (a.settings.loadingTips == 2) modTips_ = readTextLines(modDataFile(entry_->modRoot, "funnyTips.txt"), 1000, 240);
+        if (a.settings.modWindowTitle)
+            if (auto t = readTextLines(modDataFile(entry_->modRoot, "windowTitleBase.txt"), 1, 200); !t.empty()) modTitle_ = t[0];
+    }
     rate_ = req_.story || req_.preview ? 1.0 : a.mods.rate;
     bool mirror = !req_.story && a.mods.mirror && !a.mods.bothSides;  // JS Engine: Play Both Sides plays as BF
     if (!req_.replayPath.empty()) {
@@ -201,8 +210,13 @@ void PlayState::enter() {
     // Opt into paging only for ordinary Freeplay. Editor/replay/story/render keep their old path.
     const bool pagedGhx = !req_.preview && !req_.story && !req_.render && !a.wantsRender() &&
                           req_.replayPath.empty() && !autoChart && chartFile.empty() && !chart;
-    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart] {
-        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart.get());
+    // Play split charts together: the song's own charts only (not one given,
+    // an AutoChart or a replay, which keep the chart they had).
+    const std::string layerCache = a.settings.splitCharts && !autoChart && chartFile.empty() && !chart && req_.replayPath.empty()
+                                       ? a.userDir + "cache/split/"
+                                       : std::string();
+    job_ = std::async(std::launch::async, [copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart, layerCache] {
+        return app().library.prepare(copy, diff, mirror, extraKeys, autoChart, chartFile, pagedGhx, chart.get(), layerCache);
     });
     loadStart_ = a.now;
     loadStartReal_ = nowSec();
@@ -246,6 +260,7 @@ void PlayState::update(double dt) {
         if (!req_.preview && (a.input.accept() || a.input.back())) exitToMenu();
         return;
     }
+    if (req_.mp && mpTick()) return;
     for (auto it = debug_.begin(); it != debug_.end();)
         it = now - it->t > 8.0 ? debug_.erase(it) : it + 1;
     stage_.update(float(dt), now);
@@ -295,6 +310,16 @@ void PlayState::update(double dt) {
                            notices_.end());
             mixer().resume();
         }
+        return;
+    }
+    if (phase_ == Phase::Waiting && req_.mp) {
+        // A room's song (issue #206): the countdown when the room starts it,
+        // whatever the scripts wait for (everyone's at the same moment).
+        if (a.input.back()) {
+            exitToMenu();
+            return;
+        }
+        if (mp::steadyNow() >= req_.mpStartAt) beginCountdown();
         return;
     }
     if (phase_ == Phase::Waiting) {
@@ -364,7 +389,7 @@ void PlayState::update(double dt) {
     if(paged_){pagedScriptDirty_=true;pagedScriptRefs_.clear();}
 #endif
     adaptNoteGap();
-    if (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff) {  // notes per second of each side
+    if (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff || scripts_) {  // notes per second of each side
         npsWindow_.push_back({now, session_.judged(), session_.opponentHits});
         while (npsWindow_.size() > 1 && now - npsWindow_.front().t > 1.0) npsWindow_.pop_front();
         nps_ = session_.judged() - npsWindow_.front().player;
@@ -388,6 +413,7 @@ void PlayState::update(double dt) {
         if (maxRendered_ < rendered_) maxRendered_ = rendered_;
         if (maxSkipped_ < skippedNow_) maxSkipped_ = skippedNow_;
     }
+    if (scripts_) updateChartGlobals();
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
     const double beatF = chart_.beatAt(songMs_);
@@ -594,6 +620,7 @@ void PlayState::draw() {
     drawWatermark();
     drawYtWatermark();
     drawShameWatermark();
+    if (req_.mp) drawRoom();
     if (phase_ == Phase::Paused) drawPause();
     if (phase_ == Phase::Paused && modsPanel_.open()) modsPanel_.draw();  // issue #190
     if (phase_ == Phase::Dead) drawDead();
@@ -626,6 +653,7 @@ std::string PlayState::skipTimeText() const {
 }
 
 std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
+    if (req_.mp) return {"Resume", "Back to the room"};  // a room's song goes on for the others (issue #206)
     std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart"};
     if (canSkipTime()) v.push_back("Skip Time");  // H-Slice's, after Restart Song (issue #104)
     v.push_back("Options");
@@ -645,6 +673,14 @@ std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
 void PlayState::setup() {
     App& a = app();
     chart_ = std::move(prep_.chart);
+    layered_ = !prep_.layeredFile.empty();
+    // Options > Rating names: the list read once, as the song starts.
+    {
+        const std::string& want = a.settings.ratingNames;
+        ratingKind_ = equalsI(want, "Psych") ? 1 : equalsI(want, "Ranks") ? 2 : 0;
+        ratingList_ = RatingList();
+        if (!want.empty() && !ratingKind_ && loadRatingList(want, findRatingLists(a.ratingRoots()), ratingList_)) ratingKind_ = 3;
+    }
     // Note multipliers and compressed spam (issues #58 and #68): with WR mode
     // or Note multipliers OFF the chart plays as if it had neither -
     // Change Note Multiplier events do nothing (event()), and each note of a
@@ -1002,9 +1038,10 @@ void PlayState::restart() {
     finished_ = songStarted_ = countdownStarted_ = endRequested_ = false;
     scriptKeys_.clear();
     if (!req_.preview) a.input.clear();
-    // JS Engine: the song names the window (windowName), as long as it plays.
-    if (const std::string wn = edtools::extraText(chart_.songExtras, "windowName"); !wn.empty() && !req_.preview)
-        setWindowTitle(wn + " - " + (chart_.title.empty() && entry_ ? entry_->title : chart_.title) +
+    // JS Engine: the song names the window (windowName), as long as it plays;
+    // else its mod does (Threadripper Lite's data/windowTitleBase.txt).
+    if (std::string wn = edtools::extraText(chart_.songExtras, "windowName"); (!wn.empty() || !modTitle_.empty()) && !req_.preview)
+        setWindowTitle((wn.empty() ? modTitle_ : wn) + " - " + (chart_.title.empty() && entry_ ? entry_->title : chart_.title) +
                        (req_.story ? " (Story Mode)" : " (Freeplay)"));
     if (psych_ && scripts_ && scripts_->callStops("onStartCountdown")) {
         if (!req_.preview) mixer().stop();
@@ -1013,7 +1050,10 @@ void PlayState::restart() {
         return;
     }
     if (req_.preview) startPreview();
-    else beginCountdown();
+    else if (req_.mp) {  // a room's song: the countdown when the room's starts, for everyone at once (issue #206)
+        phase_ = Phase::Waiting;
+        waitStart_ = a.now;
+    } else beginCountdown();
 }
 
 // The chart editor's preview starts where the editor is, as Psych's playtest
@@ -1951,6 +1991,7 @@ void PlayState::die() {
     if (const std::string s = gameOverName("deathSoundName"); psych_ && s != "fnf_loss_sfx") playSound(s, 1.0, "", false);
     else sfxPlay(Sfx::Death);
     deadLoop_ = false;
+    if (req_.mp) mpSend(2);  // out of the room's song
     charOf(1).miss(1, a.now);
     charOf(1).dead = true;
     if (scene::Character* c = fileCharOf(1); c && c->hasAnim("singDOWNmiss")) c->playAnim("singDOWNmiss", true);
@@ -1965,6 +2006,11 @@ void PlayState::updateDead() {
         if (const std::string s = gameOverName("loopSoundName"); s != "gameOver") playSound(s, 1.0, "__gameover", true);
     }
     if (a.now - deadAt_ < 0.8) return;
+    if (req_.mp && (a.input.accept() || a.input.back())) {  // a room's song: back to the room (no retry alone)
+        soundCommand("__gameover", "stop", 0, 0, 0);
+        exitToMenu();
+        return;
+    }
     if (a.input.accept()) {
         soundCommand("__gameover", "stop", 0, 0, 0);
         if (const std::string s = gameOverName("endSoundName"); psych_ && s != "gameOverEnd") playSound(s, 1.0, "", false);
@@ -2055,12 +2101,55 @@ void PlayState::exitToMenu() {
     if (scripts_) scripts_->call("onDestroy");
     mixer().stop();
     mixer().clear();
+    if (req_.mp) {  // the room (issue #206): out of its song
+        if (!mpEnded_) mpSend(2);
+        a.change(makeMultiplayer());
+        return;
+    }
     a.change(req_.story ? makeStory() : makeFreeplay());
+}
+
+// A room's song (issue #206): the score to the room five times a second
+// while it is played; the room's leader stopping it ends it here too.
+bool PlayState::mpTick() {
+    App& a = app();
+    if (mp::client().takeAbort()) {
+        a.notify(std::string(i18n::tr("The room's leader stopped the song.")));
+        mpEnded_ = true;
+        exitToMenu();
+        return true;
+    }
+    if (!countdownStarted_ || finished_ || mpEnded_ || a.now - mpSentAt_ < 0.2) return false;
+    mpSentAt_ = a.now;
+    mpSend(0);
+    return false;
+}
+
+void PlayState::mpSend(int state) {
+    if (mpEnded_) return;
+    const double len = std::max(1.0, chart_.lengthMs);
+    const long long combo = session_.combo.satLL();
+    mp::client().score(session_.score.str(), session_.misses.str(), float(session_.accuracy() * 100.0),
+                       uint32_t(clampv(combo, 0LL, 4000000000LL)), float(clampv(songMs_ / len, 0.0, 1.0)), state);
+    if (state != 0) mpEnded_ = true;
+}
+
+void PlayState::drawRoom() {
+    App& a = app();
+    if (phase_ == Phase::Waiting) {
+        const double left = req_.mpStartAt - mp::steadyNow();
+        if (left > 0) {
+            DrawRectangleRounded({gfx::W * 0.5f - 260, gfx::H * 0.5f - 40, 520, 80}, 0.3f, 8, Color{8, 6, 18, 200});
+            gfx::text(gfx::FontId::Ui, TextFormat(i18n::trf("The room starts in %.1f s"), left), gfx::W * 0.5f, gfx::H * 0.5f - 18, 32, WHITE,
+                      gfx::Align::Center, 1.5f);
+        }
+    }
+    if (a.settings.mpScoreboard && !a.settings.hideHud) drawRoomScores(gfx::visibleLeft() + 8, 240, 330, 1.0f);
 }
 
 void PlayState::openChartEditor() {
     if(pagedMode()) {notices_.push_back({"GHX experimental","Editor unavailable during paged gameplay.",app().now,1});return;}
-    if (req_.preview) return;  // the editor's preview never leaves or stops
+    if (req_.preview || req_.mp) return;  // the editor's preview never leaves or stops; a room's song goes on
     App& a = app();
     stopRendering();
     if (scripts_) scripts_->call("onDestroy");
@@ -2134,11 +2223,13 @@ void PlayState::finish() {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         // Charts the modifiers changed keep their own bests (Play Both Sides, Jack Amount).
         r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : "") +
-                                                    (bothSides_ ? "#bothsides" : "") + (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
+                                                    (bothSides_ ? "#bothsides" : "") + (layered_ ? "#split" : "") +
+                                                    (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
                                                     (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : ""),
                                                 req_.diff), e);
     }
-    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty() && req_.startOnMs < 0 && !modsChangedLive_) {
+    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !layered_ && !record_.events.empty() && req_.startOnMs < 0 &&
+        !modsChangedLive_) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;
@@ -2192,6 +2283,7 @@ void PlayState::finish() {
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
                     r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),
                     session_.totalPlayerNotes.shown(80, 0).c_str(), psych_ ? " [psych scene]" : "");
+    if (req_.mp) mpSend(1);  // finished: the room's ranking has it
     a.change(makeResults(r));
 }
 
@@ -3815,11 +3907,22 @@ void PlayState::updateHudObjects(double dt) {
         if (scene::Sprite* bt = hudObject("botplayTxt")) bt->text.text = botEngineText_ = showcaseBotText();
 }
 
+std::string PlayState::ratingName(bool psychLine) const {
+    if (!ratingNameOverride_.empty()) return ratingNameOverride_;
+    const bool none = (session_.judged() + session_.misses).isZero();
+    switch (ratingKind_) {
+        case 1: return psychRatingName(session_.accuracy(), none ? 0 : 1);
+        case 2: return session_.rank();
+        case 3: return none ? std::string(psychLine ? "?" : "-") : ratingList_.at(session_.accuracy());
+        default: return psychLine ? psychRatingName(session_.accuracy(), none ? 0 : 1) : session_.rank();
+    }
+}
+
 std::string PlayState::psychScoreLine() const {
     // Psych 0.7.3's updateScore: "Score: 1200 | Misses: 0 | Rating: Sick! (98.5%) - SFC".
     const Count judged = session_.judged() + session_.misses;
     std::string line = "Score: " + fmtScore(session_.score) + " | Misses: " + fmtCount(session_.misses) + " | Rating: " +
-                       (ratingNameOverride_.empty() ? psychRatingName(session_.accuracy(), judged.isZero() ? 0 : 1) : ratingNameOverride_);
+                       ratingName(true);
     if (!judged.isZero()) {
         // CoolUtil.floorDecimal(percent, 2), written as Haxe writes a Float.
         std::string pct = TextFormat("%.2f", std::floor(session_.accuracy() * 10000.0) / 100.0);
@@ -4049,7 +4152,7 @@ void PlayState::drawHud(int part) {
     if (scoreShown) {
         std::string line = "Score " + fmtThousands(session_.score) + "   |   Misses " + fmtThousands(session_.misses) +
                            "   |   " + TextFormat("%.2f%%", session_.accuracy() * 100.0) + " (" +
-                           (ratingNameOverride_.empty() ? session_.rank() : ratingNameOverride_) + ")";
+                           ratingName(false) + ")";
         const std::string cl = ratingFcOverride_.empty() ? session_.clearLabel() : ratingFcOverride_;
         if (!cl.empty()) line += "   |   " + cl;
         // Not while an updateScore is pending or a script stopped the last one.
@@ -4762,6 +4865,29 @@ void PlayState::drawYtWatermark() {
     const Color c = fade(WHITE, clampv(s.ytWatermarkAlpha, 0.1f, 1.0f));
     i18n::Untranslated asIs;  // the player's words as they typed them
     const PsychUi& ui = psychUi();
+    if (place == kYtBouncing) {
+        // Across the screen and off its edges, a new colour at each bounce
+        // (the mm2oe3s showcase's floating text, as a DVD player's logo),
+        // worked out from the song's time: a video made in Render mode moves
+        // as the song plays, and a pause stops it.
+        const bool own = psych_ && ui.active() && ui.font();
+        const float w = own ? ui.textWidth(s.ytWatermarkText, size) : gfx::measure(FontId::Ui, s.ytWatermarkText, size).x;
+        const double rx = std::max(1.0, double(gfx::W - w - 2 * m)), ry = std::max(1.0, double(gfx::H - size * 1.15f - 2 * m));
+        const double t = std::max(0.0, songMs_ + 60000.0) / 1000.0;  // from before the countdown
+        const double px = t * 150.0 + rx * 0.37, py = t * 110.0 + ry * 0.61;  // starting away from the corners
+        auto tri = [](double p, double r) {
+            const double q = std::fmod(p, 2 * r);
+            return q <= r ? q : 2 * r - q;
+        };
+        static const Color kBounce[] = {{255, 255, 255, 255}, {90, 220, 255, 255}, {255, 100, 205, 255}, {255, 222, 70, 255},
+                                        {120, 255, 130, 255}, {255, 150, 70, 255},  {175, 130, 255, 255}, {255, 95, 95, 255}};
+        const long long bounces = (long long)(px / rx) + (long long)(py / ry);
+        const Color bc = fade(kBounce[size_t(bounces % 8)], c.a / 255.0f);
+        const float bx = float(m + tri(px, rx)), by = float(m + tri(py, ry));
+        if (own) ui.text(s.ytWatermarkText, bx, by, size, bc, -1, std::max(1.0f, size / 16.0f));
+        else gfx::text(FontId::Ui, s.ytWatermarkText, bx, by, size, bc, Align::Left, std::max(1.2f, size / 14.0f));
+        return;
+    }
     if (psych_ && ui.active() && ui.font()) {
         ui.text(s.ytWatermarkText, x, y, size, c, align, std::max(1.0f, size / 16.0f));
     } else {
@@ -4791,8 +4917,10 @@ void PlayState::drawDead() {
     const float al = saturate(t * 1.5f - 0.3f);
     gfx::glowText(FontId::Title, "GAME OVER", gfx::W / 2, 220, 72, fade(Color{255, 80, 90, 255}, al),
                   Color{255, 40, 60, 255});
-    gfx::text(FontId::Ui, a.touchMode ? "OK retry      BACK leave" : "ENTER retry      ESC leave", gfx::W / 2, 360, 34,
-              fade(kIvory, al), Align::Center, 2.0f);
+    const char* keys = req_.mp ? (a.touchMode ? "OK or BACK: back to the room" : "ENTER or ESC: back to the room")  // issue #206
+                       : a.touchMode ? "OK retry      BACK leave"
+                                     : "ENTER retry      ESC leave";
+    gfx::text(FontId::Ui, keys, gfx::W / 2, 360, 34, fade(kIvory, al), Align::Center, 2.0f);
 }
 
 void PlayState::drawDebugOverlay() {
@@ -4871,11 +4999,33 @@ void PlayState::drawLoading() {
         }
         const std::string title = entry_ ? entry_->title : "";
         gfx::text(FontId::Title, "Loading " + title + "...", gfx::W / 2, 420, 40, kGold, Align::Center, 2.0f);
+        // Options > Loading tips: the game's, and the song's mod's own (its
+        // data/funnyTips.txt, as Threadripper Lite's), a new one every 3 s
+        // from a different one each time.
         static const char* tips[] = {"Hold the note until its trail ends.", "Calibrate your audio offset in Options.",
                                      "Botplay and playback rate live under TAB in Freeplay.",
-                                     "Psych Engine mods go in the mods folder, scripts and all."};
-        const int ti = int((now - loadStart_) / 3.0) % 4;
-        gfx::text(FontId::Ui, tips[ti], gfx::W / 2, 480, 26, fade(kIvory, 0.8f), Align::Center);
+                                     "Psych Engine mods go in the mods folder, scripts and all.",
+                                     "CTRL+M opens the media player, in a menu or in a song.",
+                                     "Press F in Options to search for any setting.",
+                                     "Game Modifiers can be changed from the pause menu.",
+                                     "A chart split into parts? Options: Play split charts together.",
+                                     "Rating names: Psych's, ranks, letters or your own lists, in Options.",
+                                     "Too loud? Options: Limit the song's sound.",
+                                     "Play with friends: Multiplayer is on the main menu, voice chat too.",
+                                     "Render Mode turns a song into a video, frame by frame.",
+                                     "Every chart can be saved as .ghx, every note listed.",
+                                     "Mods can stay zipped: the game reads inside them."};
+        const size_t own = std::size(tips), count = a.settings.loadingTips ? own + modTips_.size() : 0;
+        if (count) {
+            const size_t ti = (size_t(tipSeed_) + size_t((now - loadStart_) / 3.0)) % count;
+            const bool fromMod = ti >= own;
+            const std::string tip = fromMod ? modTips_[ti - own] : std::string(i18n::tr(tips[ti]));
+            i18n::Untranslated asIs;  // translated already (a mod's as it wrote it)
+            const auto lines =
+                wrapHud(tip, gfx::W - 120.0f, [](const std::string& t) { return gfx::measure(FontId::Ui, t, 26).x; });
+            for (size_t i = 0; i < lines.size() && i < 3; ++i)
+                gfx::text(FontId::Ui, lines[i], gfx::W / 2, 480 + float(i) * 32, 26, fade(kIvory, 0.8f), Align::Center);
+        }
     }
     gfx::endCanvas();
 }

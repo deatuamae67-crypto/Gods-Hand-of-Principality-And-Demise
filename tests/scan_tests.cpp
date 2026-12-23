@@ -38,6 +38,7 @@
 #include "json_merge.hpp"
 #include "lzma_dec.hpp"
 #include "mods_list.hpp"
+#include "rating_names.hpp"
 #include "scene.hpp"
 #include "song_scan.hpp"
 #include "thr_chart.hpp"
@@ -3275,6 +3276,85 @@ void testPulseForgeStyle() {
                src.list.find("api.github.com/repos/deatuamae67-crypto/pulseforge-c--oss/contents/assets/menu") != std::string::npos);
         SCHECK(src.known.size() == 10 && std::all_of(src.known.begin(), src.known.end(), [](const std::string& n) { return forgeSafeName(n); }));
     }
+    // The mods list's PulseForge pack (3.0.0): its size from GitHub's listing
+    // of the release; its tracks taken out of the zip by their names, in any
+    // folder, checked against the zip's CRC-32 and the LFS pointer's SHA-256.
+    SCHECK(forgeReleaseAssetSize(R"({"tag_name":"mods","assets":[{"name":"a.zip","size":12},{"name":"GodsHand-mod-pulseforge-complete-menu-music.zip","size":46119403}]})",
+                                 "GodsHand-mod-pulseforge-complete-menu-music.zip") == 46119403);
+    SCHECK(forgeReleaseAssetSize(R"({"assets":[{"name":"a.zip","size":12}]})", "b.zip") == 0 &&
+           forgeReleaseAssetSize(R"({"message":"API rate limit exceeded"})", "a.zip") == 0 && forgeReleaseAssetSize("[1,2]", "a.zip") == 0);
+    {
+        const ForgeSource src = pulseForgeSource();
+        SCHECK(src.pack == "https://github.com/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/download/mods/"
+                           "GodsHand-mod-pulseforge-complete-menu-music.zip" &&
+               src.release.find("api.github.com/repos/deatuamae67-crypto/Gods-Hand-of-Principality-And-Demise/releases/tags/mods") !=
+                   std::string::npos);
+    }
+    const std::string trackA(3000, 'A'), trackB(5000, 'B'), trackC(2048, 'C');
+    const auto shaOf = [](const std::string& d) {
+        Sha256 h;
+        h.update(d.data(), d.size());
+        return h.finishHex();
+    };
+    const auto makeZip = [](const fs::path& zp, const std::vector<std::pair<std::string, std::string>>& files) {
+        mz_zip_archive z{};
+        const std::string p = str(zp);
+        bool ok = mz_zip_writer_init_file(&z, p.c_str(), 0);
+        bool first = true;
+        for (const auto& [name, data] : files) {  // the first stored (as the pack's are), the others packed
+            ok = ok && mz_zip_writer_add_mem(&z, name.c_str(), data.data(), data.size(), first ? MZ_NO_COMPRESSION : MZ_DEFAULT_LEVEL);
+            first = false;
+        }
+        ok = ok && mz_zip_writer_finalize_archive(&z);
+        mz_zip_writer_end(&z);
+        return ok;
+    };
+    {
+        const fs::path zp = base / "pack.zip", out = base / "unpacked";
+        SCHECK(makeZip(zp, {{"pulseforge-complete-menu-music/a.mp3", trackA}, {"pulseforge-complete-menu-music/b.ogg", trackB},
+                            {"pulseforge-complete-menu-music/readme.txt", trackC}, {"x/.hidden.mp3", trackC},
+                            {"pulseforge-complete-menu-music/tiny.mp3", "small"}, {"deeper/still/c.wav", trackC}}));
+        fs::create_directories(out);
+        put(out / "b.ogg", trackB);  // there already: left as it is
+        std::vector<std::string> names = {"a.mp3", "b.ogg", "missing.mp3"};
+        int added = 0;
+        std::string err;
+        SCHECK(forgeTracksFromZip(str(zp), str(out) + "/", names, {shaOf(trackA), "", ""}, added, err) && err.empty() && added == 2);
+        SCHECK(names == std::vector<std::string>({"a.mp3", "b.ogg", "missing.mp3", "c.wav"}));
+        std::string got;
+        SCHECK(readTextFile(str(out / "a.mp3"), got) && got == trackA && readTextFile(str(out / "c.wav"), got) && got == trackC);
+        SCHECK(!fs::exists(out / "readme.txt") && !fs::exists(out / ".hidden.mp3") && !fs::exists(out / "tiny.mp3") &&
+               !fs::exists(out / "a.mp3.got") && !fs::exists(out / "c.wav.got"));
+        // A track that is not PulseForge's (its SHA-256 another), or that its CRC-32 says is damaged, is left out.
+        fs::remove(out / "a.mp3");
+        names = {"a.mp3"};
+        SCHECK(forgeTracksFromZip(str(zp), str(out) + "/", names, {std::string(64, 'f')}, added, err) &&
+               err.find("a.mp3") != std::string::npos && !fs::exists(out / "a.mp3") && !fs::exists(out / "a.mp3.got"));
+        std::string bytes;
+        SCHECK(readTextFile(str(zp), bytes));
+        const size_t at = bytes.find(trackA.substr(0, 64));
+        SCHECK(at != std::string::npos);
+        bytes[at + 10] = 'Z';
+        put(zp, bytes);
+        names = {"a.mp3"};
+        err.clear();
+        SCHECK(forgeTracksFromZip(str(zp), str(out) + "/", names, {}, added, err) && !err.empty() && !fs::exists(out / "a.mp3") &&
+               !fs::exists(out / "a.mp3.got"));
+        put(base / "not.zip", "not a zip");
+        SCHECK(!forgeTracksFromZip(str(base / "not.zip"), str(out) + "/", names, {}, added, err) && !err.empty());
+    }
+    {
+        // Installed by MOD PACKS: found in the game's mods/ (read inside its zip too, through the vfs).
+        const fs::path pack = game / "mods" / "pulseforge-complete-menu-music";
+        fs::create_directories(pack);
+        put(pack / "e.mp3", trackB);
+        put(pack / "pointer.mp3", "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 5\n");
+        fs::create_directories(game / "mods" / "pulseforge-created");
+        put(game / "mods" / "pulseforge-created" / "f.mp3", trackB);  // another of PulseForge's packs: not its menu's
+        std::vector<std::string> v = findPulseForgeTracks("", str(game) + "/", "", &where);
+        SCHECK(v.size() == 1 && endsWith(v[0], "pulseforge-complete-menu-music/e.mp3") && endsWith(where, "pulseforge-complete-menu-music/"));
+        fs::remove_all(game / "mods");
+    }
 #ifdef GH_AUDIO_TESTS
     // The fetch itself, from files standing in for GitHub (curl reads file://
     // addresses): an LFS track checked against its pointer, a plain track, a
@@ -3327,6 +3407,45 @@ void testPulseForgeStyle() {
             f.start("", str(menu) + "/", {url + "missing.json", url + "raw/", url + "media/", {"plain.ogg"}});
             f.wait();
             SCHECK(!f.cancelled() && f.ready() == 1 && f.total() == 1);
+        }
+        // The mods list's pack (3.0.0): PulseForge's LFS files gone (only their
+        // pointers), so every track comes out of the pack, the listed ones
+        // checked against their pointers and the pack's others added; nothing
+        // of the download left behind.
+        {
+            const fs::path menu2 = data / "pulseforge2";
+            const std::string packName = "GodsHand-mod-pulseforge-complete-menu-music.zip";
+            put(srv / "raw2" / "Life Letters.mp3", pointer(lfsSha, lfsTrack.size()));
+            put(srv / "list2.json", R"([{"name":"Life Letters.mp3","type":"file"}])");
+            fs::create_directories(srv / "pack");
+            SCHECK(makeZip(srv / "pack" / packName, {{"pulseforge-complete-menu-music/Life Letters.mp3", lfsTrack},
+                                                     {"pulseforge-complete-menu-music/extra.ogg", plainTrack}}));
+            std::error_code ec;
+            put(srv / "release.json", R"({"assets":[{"name":")" + packName + R"(","size":)" +
+                                          std::to_string(fs::file_size(srv / "pack" / packName, ec)) + "}]}");
+            ForgeSource src{url + "list2.json", url + "raw2/", url + "nomedia/", {}};
+            src.pack = url + "pack/" + packName;
+            src.release = url + "release.json";
+            ForgeFetch f;
+            f.start("", str(menu2) + "/", src, 4);
+            f.wait();
+            SCHECK(f.ready() == 2 && f.total() == 2 && f.error().empty() && f.packPercent() == -1);
+            std::string got2;
+            SCHECK(readTextFile(str(menu2 / "Life Letters.mp3"), got2) && got2 == lfsTrack);
+            SCHECK(readTextFile(str(menu2 / "extra.ogg"), got2) && got2 == plainTrack);
+            size_t left = 0;
+            for (const auto& e : fs::directory_iterator(menu2)) left += e.path().filename() != "Life Letters.mp3" && e.path().filename() != "extra.ogg";
+            SCHECK(left == 0);
+            // Its Life Letters not PulseForge's (another SHA-256): left out, the rest kept.
+            const fs::path menu3 = data / "pulseforge3";
+            put(srv / "raw3" / "Life Letters.mp3", pointer(std::string(64, 'b'), lfsTrack.size()));
+            ForgeSource bad{url + "list2.json", url + "raw3/", url + "nomedia/", {}};
+            bad.pack = src.pack;
+            bad.release = url + "no-release.json";  // no size: one connection
+            ForgeFetch g;
+            g.start("", str(menu3) + "/", bad);
+            g.wait();
+            SCHECK(g.ready() == 1 && g.total() == 2 && !fs::exists(menu3 / "Life Letters.mp3") && fs::exists(menu3 / "extra.ogg"));
         }
     }
 #endif
@@ -3805,6 +3924,85 @@ void testLanguages() {
         if (bad) std::printf("    %s.txt: %zu translations lose or gain a %%\n", l.code, bad);
         SCHECK(bad == 0);
     }
+}
+
+// Options > Play split charts together: the charts put together once, in
+// the cache, every note of each where it was; the same file the next time,
+// a new one when a part changes, and only the six used last kept.
+void testSplitCharts() {
+    using namespace mergetest;
+    const fs::path base = fs::temp_directory_path() / "gh_split";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    put(base / "part1.json", chart("song", 4, {{"[0,0,0]", "[500,4,250]"}, {"[2000,2,0]"}}));
+    put(base / "part2.json", chart("song", 4, {{}, {}, {"[4000,0,0]", "[4500,5,0]"}, {"[6000,1,0]", "[6000,1,0]"}}));
+    const std::string cache = str(base / "cache");
+    std::string err;
+    uint64_t notes = 0;
+    bool made = false;
+    const std::vector<std::string> parts = {str(base / "part1.json"), str(base / "part2.json")};
+    const std::string out = layeredChartFile(parts, cache, err, &notes, &made);
+    SCHECK(!out.empty() && made && notes == 7 && fs::exists(fs::path(out)) && endsWithI(out, ".ghx"));
+    auto both = plays(parts[0]);
+    for (const auto& n : plays(parts[1])) both.push_back(n);
+    std::sort(both.begin(), both.end());
+    SCHECK(plays(out) == both);  // every note, where and whose it was
+    Chart c;
+    SCHECK(loadChartFile(out, "Normal", c, err));
+    uint64_t total = 0;
+    for (const Note& n : c.notes) total += c.countOf(n).sat64();
+    SCHECK(total == 7 && c.bpmAt(0) == 120);
+    // The next time: as it is.
+    SCHECK(layeredChartFile(parts, cache, err, nullptr, &made) == out && !made);
+    // A part changed: put together again.
+    put(base / "part2.json", chart("song", 4, {{}, {}, {"[4000,0,0]"}}));
+    const std::string again = layeredChartFile(parts, cache, err, &notes, &made);
+    SCHECK(!again.empty() && again != out && made && notes == 4);
+    // A part that is not there: nothing, and why.
+    err.clear();
+    SCHECK(layeredChartFile({parts[0], str(base / "gone.json")}, cache, err).empty() && !err.empty());
+    // Six kept.
+    for (int i = 0; i < 8; ++i) {
+        put(base / ("extra" + std::to_string(i) + ".json"), chart("song", 2, {{"[" + std::to_string(i * 100) + ",0,0]"}}));
+        SCHECK(!layeredChartFile({parts[0], str(base / ("extra" + std::to_string(i) + ".json"))}, cache, err).empty());
+    }
+    size_t kept = 0;
+    for (const auto& f : fs::directory_iterator(base / "cache")) kept += f.path().extension() == ".ghx";
+    SCHECK(kept == 6);
+    fs::remove_all(base);
+}
+
+// Options > Rating names: the lists read as Threadripper Lite writes them
+// ("Name, 0.9" lines, list.txt naming them), and the names they give.
+void testRatingNames() {
+    RatingList l;
+    SCHECK(parseRatingList("\xEF\xBB\xBF" "Awful, 0.3\r\nWell, that was close, 0.9\r\n\r\nnot a rating\r\nTop, 1\r\nAll of it, 1", l));
+    SCHECK(l.tiers.size() == 4 && l.tiers[0].first == "Awful" && l.tiers[1].first == "Well, that was close");
+    SCHECK(l.at(0.0) == "Awful" && l.at(0.29) == "Awful" && l.at(0.3) == "Well, that was close" && l.at(0.95) == "Top" &&
+           l.at(0.9999) == "Top" && l.at(1.0) == "All of it");
+    SCHECK(parseRatingList("Low, 50\nHigh, 100", l) && l.tiers[0].second == 0.5 && l.at(0.4) == "Low" && l.at(0.7) == "High");
+    SCHECK(!parseRatingList("no numbers here\n, 0.5\n", l));
+    SCHECK(RatingList().at(0.5) == "?");
+    for (const auto& b : builtinRatingLists()) {
+        SCHECK(!b.second.empty() && b.second.at(1.0) == b.second.tiers.back().first);
+        for (size_t i = 1; i + 1 < b.second.tiers.size(); ++i) SCHECK(b.second.tiers[i - 1].second <= b.second.tiers[i].second);
+    }
+    // Two mods' folders: names in their list.txt order, each once, any letter case.
+    const fs::path base = fs::temp_directory_path() / "gh_ratings";
+    fs::remove_all(base);
+    put(base / "modA" / "Data" / "RatingQuotes" / "list.txt", "Mine\r\nMissing\r\nwords\r\nOther\r\n");
+    put(base / "modA" / "Data" / "RatingQuotes" / "mine.TXT", "Bad, 0.5\r\nGood, 1\r\nPerfect, 1");
+    put(base / "modA" / "Data" / "RatingQuotes" / "Other.txt", "Only, 1");
+    put(base / "modB" / "data" / "ratingQuotes" / "list.txt", "mine\nThird");
+    put(base / "modB" / "data" / "ratingQuotes" / "Mine.txt", "B, 1");
+    put(base / "modB" / "data" / "ratingQuotes" / "Third.txt", "C, 0.5\nD, 1");
+    const auto found = findRatingLists({str(base / "modA") + "/", str(base / "modB"), str(base / "none")});
+    SCHECK(found.size() == 3 && found[0].name == "Mine" && found[1].name == "Other" && found[2].name == "Third");
+    RatingList got;
+    SCHECK(loadRatingList("MINE", found, got) && got.at(0.2) == "Bad" && got.at(0.7) == "Good" && got.at(1.0) == "Perfect");
+    SCHECK(loadRatingList("Words", found, got) && got.at(1.0) == "Flawless");  // the game's own first
+    SCHECK(!loadRatingList("Missing", found, got));
+    fs::remove_all(base);
 }
 
 void testThrCharts() {
@@ -4645,6 +4843,8 @@ const ScanCase scanCases[] = {
     {"testRaidCharts", &testRaidCharts},
     {"testGhnCharts", &testGhnCharts},
     {"testJsonMerge", &testJsonMerge},
+    {"testSplitCharts", &testSplitCharts},
+    {"testRatingNames", &testRatingNames},
     {"testThrCharts", &testThrCharts},
     {"testAutoChartFiles", &testAutoChartFiles},
     {"testAudioSeconds", &testAudioSeconds},

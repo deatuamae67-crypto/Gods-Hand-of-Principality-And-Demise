@@ -352,6 +352,37 @@ void testRenderMode(const std::string& dir) {
     }
     o.width = 1920;
     o.height = 1080;
+    // Encoding speed: each encoder's presets, Balanced as before.
+    {
+        auto after = [&](const std::string& flag) {
+            auto it = std::find(a.begin(), a.end(), flag);
+            return it != a.end() && it + 1 != a.end() ? *(it + 1) : std::string();
+        };
+        const char* x264[] = {"ultrafast", "veryfast", "medium"};
+        const char* nv[] = {"p1", "p4", "p7"};
+        for (int sp = 0; sp < 3; ++sp) {
+            o.speed = sp;
+            o.encoder = 0;
+            a = renderVideoArgs(o, "out.mp4");
+            ACHECK(after("-preset") == x264[sp]);
+            o.encoder = 3;
+            a = renderVideoArgs(o, "out.mp4");
+            ACHECK(after("-preset") == nv[sp]);
+            o.encoder = 2;
+            a = renderVideoArgs(o, "out.webm");
+            ACHECK(after("-deadline") == (sp == 2 ? "good" : "realtime") && after("-cpu-used") == (sp == 2 ? "3" : "8"));
+            o.encoder = 5;
+            a = renderVideoArgs(o, "out.mp4");
+            ACHECK((sp == 1) == !has("-quality"));
+            o.bitrateMbps = 0;
+            o.encoder = 0;
+            a = renderVideoArgs(o, "out.mp4");
+            ACHECK(has("libx264rgb") && after("-preset") == x264[sp]);
+            o.bitrateMbps = 20;
+        }
+        o.speed = kRenderBalanced;
+        o.encoder = 0;
+    }
     // 100 Mbps (issue #171): x264's top rate with a buffer twice that; a
     // phone's encoder offered it, then the lower choices.
     o.bitrateMbps = 100;
@@ -857,6 +888,93 @@ void testAudioLimiter() {
 // Issue #201: the visualizer's decibels - a sine at half of full scale has
 // its peak at -6.02 dB and its RMS level at -9.03 dB, read as the visualizer
 // reads the song (the mixer's scope, a frame's worth at a time).
+// Issue #209: the game's own sound through the limiter as it plays. Under it,
+// nothing changes (the look-ahead it holds back is made up: the sound comes
+// out on its own frames, and the song clock is what came out); past it, no
+// sample goes over the limit, with the tracks limited together or each on its
+// own; hit sounds go through it on their frames; a new setting mid-song keeps
+// the clock going.
+void testSongLimiter() {
+    const size_t frames = 44100;
+    auto track = [&](float hz, float amp, bool square) {
+        auto p = std::make_shared<Pcm>();
+        p->channels = 2;
+        p->data.resize(frames * 2);
+        for (size_t k = 0; k < frames; ++k) {
+            const double ph = std::sin(2 * 3.14159265358979 * hz * double(k) / 44100.0);
+            const float v = amp * float(square ? (ph >= 0 ? 1.0 : -1.0) : ph);
+            p->data[2 * k] = p->data[2 * k + 1] = int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f));
+        }
+        return p;
+    };
+    const LimiterSettings brick = LimiterSettings::forBrickwall(LimiterSettings{}, LimiterSettings::HardLimit, 0, -1.0f, 10, 50, false);
+    const float limit = std::pow(10.0f, -1.0f / 20.0f);
+    auto run = [&](int mode, std::shared_ptr<Pcm> a, std::shared_ptr<Pcm> b, double* clock, std::vector<std::pair<double, float>> hits = {}) {
+        Mixer m;
+        m.setOffline(true);
+        m.setSongLimiter(mode, brick);
+        m.setHitSound({0.5f, 0.25f});
+        m.setTracks(a, b, nullptr);
+        m.play(0);
+        for (const auto& h : hits) m.hitAt(h.first, 0, h.second);
+        std::vector<float> out(frames * 2);
+        for (size_t at = 0; at < frames; at += 735) m.mixOffline(out.data() + at * 2, unsigned(std::min<size_t>(735, frames - at)));
+        if (clock) *clock = m.time(0);
+        return out;
+    };
+    // Under the limit: the same sound, on the same frames, in every mode.
+    double c0 = 0, c1 = 0, c2 = 0;
+    const auto quietA = track(440, 0.3f, false), quietB = track(660, 0.25f, false);
+    const auto off = run(Mixer::kSongLimitOff, quietA, quietB, &c0);
+    const auto whole = run(Mixer::kSongLimitWhole, quietA, quietB, &c1);
+    const auto each = run(Mixer::kSongLimitTracks, quietA, quietB, &c2);
+    float d1 = 0, d2 = 0;
+    for (size_t i = 0; i < off.size(); ++i) {
+        d1 = std::max(d1, std::fabs(off[i] - whole[i]));
+        d2 = std::max(d2, std::fabs(off[i] - each[i]));
+    }
+    ACHECK(d1 < 1e-5f && d2 < 1e-5f);
+    ACHECK(std::fabs(c0 - 1.0) < 1e-9 && std::fabs(c1 - 1.0) < 1e-9 && std::fabs(c2 - 1.0) < 1e-9);
+    // Past it: two loud tracks (1.8 together, one of them a full-scale square).
+    const auto loudA = track(220, 1.0f, true), loudB = track(330, 0.8f, false);
+    for (int mode : {Mixer::kSongLimitWhole, Mixer::kSongLimitTracks}) {
+        const auto out = run(mode, loudA, loudB, nullptr);
+        float peak = 0;
+        for (float v : out) peak = std::max(peak, std::fabs(v));
+        // Hard limit holds the wave between the samples too: a square's
+        // overshoots there (about 9%) keep its samples that much under.
+        ACHECK(peak <= limit + 1e-4f && peak > limit * 0.88f);
+    }
+    float rawPeak = 0;
+    for (float v : run(Mixer::kSongLimitOff, loudA, loudB, nullptr)) rawPeak = std::max(rawPeak, std::fabs(v));
+    ACHECK(rawPeak > 0.95f);  // off: the live mix's own soft clip, past the limit
+    // A hit sound on its very frame, through the limiter (each track: its own).
+    const auto silent = track(440, 0.0f, false);
+    for (int mode : {Mixer::kSongLimitOff, Mixer::kSongLimitWhole, Mixer::kSongLimitTracks}) {
+        const auto out = run(mode, silent, nullptr, nullptr, {{0.25, 1.0f}});
+        const size_t at = size_t(0.25 * 44100);
+        ACHECK(std::fabs(out[2 * at] - 0.5f) < 1e-4f && std::fabs(out[2 * at + 2] - 0.25f) < 1e-4f);
+        ACHECK(std::fabs(out[2 * (at - 1)]) < 1e-6f);
+    }
+    // A new setting while the song plays: the clock goes on from where it was.
+    {
+        Mixer m;
+        m.setOffline(true);
+        m.setTracks(quietA, quietB, nullptr);
+        m.play(0);
+        std::vector<float> out(2 * 735);
+        for (int i = 0; i < 10; ++i) m.mixOffline(out.data(), 735);
+        ACHECK(std::fabs(m.time(0) - 7350.0 / 44100) < 1e-9);
+        m.setSongLimiter(Mixer::kSongLimitTracks, brick);
+        m.mixOffline(out.data(), 735);
+        ACHECK(m.songLimiterDelay() > 0.009 && m.songLimiterDelay() < 0.012);  // 2 x (5 ms + 6 frames)
+        ACHECK(std::fabs(m.time(0) - 8085.0 / 44100) < 1e-9);
+        m.setSongLimiter(Mixer::kSongLimitOff, brick);
+        m.mixOffline(out.data(), 735);
+        ACHECK(m.songLimiterDelay() == 0 && std::fabs(m.time(0) - 8820.0 / 44100) < 1e-9);
+    }
+}
+
 void testLevelMeter() {
     {
         LevelMeter m;
@@ -1077,6 +1195,7 @@ void runAudioTests() {
     testHitsounds();
     testHitBatch();
     testAudioLimiter();
+    testSongLimiter();
     testCues();
     testLevelMeter();
     testEditorPreviewSettings(d);

@@ -32,6 +32,12 @@ struct Prepared {
 #ifdef GH_ENABLE_GHX
     std::unique_ptr<GhxGameplaySource> paged;
 #endif
+    // Options > Play split charts together (Threadripper's Run Split Charts):
+    // the song's charts played at once, layered - the files, the one picked
+    // first ("" when the option is off or the song has one chart).
+    std::vector<std::string> layered;
+    std::string layeredFile;  // all of them put together (a .ghx in the cache), what is read
+    std::string layerError;   // why they could not be put together (the chart picked is played alone)
     // Snapshot the bytes actually parsed, before an editor can change them.
     std::string eventsPath, eventsHash;
     bool ambiguousEvents = false;
@@ -66,8 +72,13 @@ public:
     // forceAutoChart: a chart made from the song's audio even when it has charts.
     // chartFile: this chart instead of the song's own (the chart editor's
     // preview: its notes and events as they are, so events.json is not read).
+    // layerCache: Play split charts together - every chart of the song (each
+    // of its difficulties: the parts of a chart split in files) played at
+    // once, put together in this folder once (a .ghx, kept for the next
+    // time); "" plays the chart picked alone.
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
-                     const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr);
+                     const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr,
+                     const std::string& layerCache = std::string());
     // Instrumental only, for menus; decoded from `startFraction` of it first
     // (the part played first).
     PcmPtr preview(const SongEntry& e, double startFraction = 0.3);

@@ -464,6 +464,7 @@ private:
                 DrawRectangle(w / 4, h / 2 + 10, int(w / 2 * f), 10, Color{200, 160, 255, 255});
             }
             EndDrawing();
+            SwapScreenBuffer();  // raylib's custom frame control: EndDrawing() does not show it (issue #205)
             PollInputEvents();
         };
         std::string report;
