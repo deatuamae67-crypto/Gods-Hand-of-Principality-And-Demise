@@ -317,6 +317,38 @@ void testRenderMode(const std::string& dir) {
     o.height = 1920;
     a = renderVideoArgs(o, "out.mp4");
     ACHECK(has("1080x1920") && !has("1920x1080"));
+    // Its picture (issue #188): the game's 16:9 one, as fine as the video in
+    // both directions, put in it stretched, filling it (the middle of it
+    // shown), or in whole on its blurred copy; none for a 16:9 video or black
+    // bars (drawn straight into the video, as in 2.9.1).
+    {
+        int cw = -1, ch = -1;
+        fitCanvasSize(1920, 1080, FrameFit::Stretch, cw, ch);
+        ACHECK(cw == 0 && ch == 0);
+        fitCanvasSize(1080, 1920, FrameFit::BlackBars, cw, ch);
+        ACHECK(cw == 0 && ch == 0);
+        fitCanvasSize(1080, 1920, FrameFit::Stretch, cw, ch);
+        ACHECK(cw == 3413 && ch == 1920);
+        fitCanvasSize(1080, 1920, FrameFit::Fill, cw, ch);
+        ACHECK(cw == 3413 && ch == 1920);
+        Rectangle src, dst;
+        fitRects(1080, 1920, cw, ch, FrameFit::Fill, src, dst);
+        ACHECK(std::fabs(src.width - 1080) < 0.01f && std::fabs(src.height - 1920) < 0.01f && std::fabs(src.x - 1166.5f) < 0.01f &&
+               src.y == 0 && dst.x == 0 && dst.y == 0 && dst.width == 1080 && dst.height == 1920);
+        fitRects(1080, 1920, cw, ch, FrameFit::Stretch, src, dst);
+        ACHECK(src.x == 0 && src.y == 0 && src.width == 3413 && src.height == 1920 && dst.width == 1080 && dst.height == 1920);
+        fitCanvasSize(3440, 1440, FrameFit::Fill, cw, ch);  // ultrawide: the top and bottom cut
+        fitRects(3440, 1440, cw, ch, FrameFit::Fill, src, dst);
+        ACHECK(cw == 3440 && ch == 1935 && std::fabs(src.height - 1440) < 0.01f && std::fabs(src.y - 247.5f) < 0.01f && src.width == 3440);
+        fitCanvasSize(1080, 1920, FrameFit::BlurredBars, cw, ch);
+        fitRects(1080, 1920, cw, ch, FrameFit::BlurredBars, src, dst);
+        ACHECK(cw == 1080 && ch == 608 && dst.x == 0 && dst.y == 656 && dst.width == 1080 && dst.height == 608);
+        ACHECK((fitBlurSizes(1080, 608) == std::vector<std::pair<int, int>>{{540, 304}, {270, 152}, {135, 76}, {67, 38}}));
+        fitCanvasSize(1080, 7680, FrameFit::Stretch, cw, ch);  // no wider than a graphics card is asked for
+        ACHECK(cw == kFitMaxSide && ch == 4608);
+        fitCanvasSize(16, 16, FrameFit::BlurredBars, cw, ch);
+        ACHECK(cw == 16 && ch == 9 && (fitBlurSizes(cw, ch) == std::vector<std::pair<int, int>>{{8, 4}}));
+    }
     o.width = 1920;
     o.height = 1080;
     // 100 Mbps (issue #171): x264's top rate with a buffer twice that; a

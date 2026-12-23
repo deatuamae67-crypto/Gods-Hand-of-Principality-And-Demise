@@ -481,13 +481,18 @@ public:
              &s.renderSize, {0, 1, 2, 3, 4},
              {"1280x720", "1920x1080", "2560x1440", "3840x2160", "Custom"}},
             {Row::Choice, "  Custom width", "Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT "
-             "(SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: the game's "
-             "16:9 picture is fitted in whole, with black bars where the shapes differ. Over 4096, Auto encodes with x264 (the "
-             "graphics cards' H.264 encoders stop there).", nullptr, nullptr, 0, 0, 0, &s.renderWidth,
+             "(SHIFT: 20 pixels at a time), or ENTER to type it. Any shape - 1080x1920 upright, 1080x1080 square: Custom picture "
+             "says how the game's 16:9 picture fills it. Over 4096, Auto encodes with x264 (the graphics cards' H.264 encoders "
+             "stop there).", nullptr, nullptr, 0, 0, 0, &s.renderWidth,
              stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
             {Row::Choice, "  Custom height", "Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT "
              "(SHIFT: 20 pixels at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderHeight,
              stepChoices(16, Settings::kRenderSideMax, 2), {}, [](float v) { return std::to_string(int(v)) + " px"; }},
+            {Row::Choice, "  Custom picture", "How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of "
+             "it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where "
+             "the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of "
+             "it, with black bars where the shapes differ.", nullptr, nullptr, 0, 0, 0, &s.renderFit, {0, 1, 2, 3},
+             {"Stretch", "Fill", "Blurred bars", "Black bars"}},
             {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
              "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "

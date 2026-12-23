@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <string>
 
-inline std::string zstSeekableRaw(const std::string& data, size_t frame, bool table = true) {
+// sized: each frame's header says its size (false: it does not, as zstd's
+// own tool writes a frame from a pipe; no seek table then either).
+inline std::string zstSeekableRaw(const std::string& data, size_t frame, bool table = true, bool sized = true) {
     auto le32 = [](std::string& s, uint32_t v) {
         for (int i = 0; i < 4; ++i) s += char((v >> (8 * i)) & 0xFF);
     };
@@ -18,8 +20,13 @@ inline std::string zstSeekableRaw(const std::string& data, size_t frame, bool ta
         const size_t n = std::min(frame, data.size() - at);
         std::string f;
         le32(f, 0xFD2FB528u);  // a zstd frame
-        f += char(0xE0);       // its size in 8 bytes, one segment, no checksum, no dictionary
-        for (int i = 0; i < 8; ++i) f += char((uint64_t(n) >> (8 * i)) & 0xFF);
+        if (sized) {
+            f += char(0xE0);  // its size in 8 bytes, one segment, no checksum, no dictionary
+            for (int i = 0; i < 8; ++i) f += char((uint64_t(n) >> (8 * i)) & 0xFF);
+        } else {
+            f += char(0x00);  // no size, a window instead (of 1 MiB), no checksum, no dictionary
+            f += char(0x50);
+        }
         for (size_t b = 0; b < n;) {  // raw blocks, 128 KiB at most
             const size_t k = std::min<size_t>(128u << 10, n - b);
             const uint32_t head = (b + k >= n ? 1u : 0u) | uint32_t(k) << 3;
@@ -34,7 +41,7 @@ inline std::string zstSeekableRaw(const std::string& data, size_t frame, bool ta
         le32(entries, uint32_t(n));
         ++frames;
     }
-    if (!table) return out;
+    if (!table || !sized) return out;
     std::string foot;
     le32(foot, frames);
     foot += char(0);  // no checksums in the table

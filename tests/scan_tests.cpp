@@ -4483,11 +4483,150 @@ void testSniffScreen() {
     fs::remove_all(base);
 }
 
+// Issue #187: a .ghx (or .ghx.zst) kept without its JSON is a difficulty
+// wherever that JSON was one: beside V-Slice's chart (a difficulty of its
+// name played from the newer file, one of another name a difficulty more),
+// with V-Slice's metadata alone (the song's name from it), in songs/<song>/
+// (an extra difficulty), in a folder of loose charts (a song of its own) -
+// once when its JSON is still there. AutoChart's saved charts stay their
+// song's; a .ghx.zst whose frames do not say their size (zstd from a pipe)
+// is a chart too.
+void testGhxWithoutJson() {
+    const fs::path base = fs::temp_directory_path() / "gh_scan_187";
+    fs::remove_all(base);
+    const fs::path mod = base / "mods" / "p187";
+    auto scan = [&] {
+        SongScan s;
+        scanModsDir(str(base / "mods"), s);
+        return s;
+    };
+    auto song = [](const SongScan& s, const std::string& key) {
+        for (const SongEntry& e : s.songs)
+            if (e.songKey == key) return e;
+        return SongEntry();
+    };
+    auto fileOf = [](const SongEntry& e, const std::string& d) {
+        for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i)
+            if (e.diffs[i] == d) return str(fs::path(e.chartPaths[i]).filename());
+        return std::string();
+    };
+    auto notesOf = [](const SongEntry& e, const std::string& d) {
+        std::string meta, why;
+        if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
+        for (size_t i = 0; i < e.diffs.size() && i < e.chartPaths.size(); ++i)
+            if (e.diffs[i] == d) {
+                Chart c;
+                if (loadChartFile(e.chartPaths[i], d, c, why, meta, 0, true)) return (c.playerNotes + c.opponentNotes).sat64();
+                std::printf("    %s: %s\n", d.c_str(), why.c_str());
+            }
+        return uint64_t(0);
+    };
+    auto shown = [](const SongEntry& e) {
+        std::string l;
+        for (size_t i = 0; i < e.diffs.size(); ++i) l += " [" + e.diffs[i] + "] " + (i < e.chartPaths.size() ? e.chartPaths[i] : "");
+        return l;
+    };
+
+    // 1. V-Slice: its chart and metadata, and charts of one difficulty beside them.
+    const fs::path vs = mod / "data" / "vsong";
+    put(mod / "songs" / "vsong" / "Inst.ogg", "x");
+    put(vs / "vsong-metadata.json", R"({"songName": "V Song", "timeChanges": [{"t": 0, "bpm": 150}],
+      "playData": {"difficulties": ["easy", "normal", "hard"], "characters": {"player": "bf", "opponent": "pico"}}})");
+    put(vs / "vsong-chart.json", R"({"version": "2.0.0", "scrollSpeed": {"easy": 1.5, "normal": 2, "hard": 2.5}, "events": [],
+      "notes": {"easy": [{"t": 0, "d": 0}], "normal": [{"t": 0, "d": 0}, {"t": 400, "d": 5}],
+                "hard": [{"t": 0, "d": 0}, {"t": 400, "d": 7}, {"t": 800, "d": 2}]}})");
+    put(base / "hard.json", legacyChart("V Song", 12));
+    SCHECK(convertChartFile(str(base / "hard.json"), str(vs / "vsong-hard.ghx")) == 0);
+    SCHECK(convertChartFile(str(base / "hard.json"), str(vs / "vsong-erect.ghx")) == 0);
+    put(vs / "vsong-nightmare.json", legacyChart("V Song", 9));  // Psych's, as the chart editor saves one
+    const auto at = fs::last_write_time(vs / "vsong-chart.json");
+    fs::last_write_time(vs / "vsong-hard.ghx", at + std::chrono::seconds(30));
+    {
+        const SongEntry e = song(scan(), "vsong");
+        const bool listed = e.title == "V Song" && !e.metaPath.empty() && e.diffs.size() == 5 && fileOf(e, "Easy") == "vsong-chart.json" &&
+                            fileOf(e, "Normal") == "vsong-chart.json" && fileOf(e, "Hard") == "vsong-hard.ghx" &&
+                            fileOf(e, "Erect") == "vsong-erect.ghx" && fileOf(e, "Nightmare") == "vsong-nightmare.json";
+        SCHECK(listed);
+        if (!listed) std::printf("    V-Slice: %s%s\n", e.title.c_str(), shown(e).c_str());
+        // Each played as the game plays it (V-Slice's metadata given to all).
+        SCHECK(notesOf(e, "Easy") == 1 && notesOf(e, "Normal") == 2 && notesOf(e, "Hard") == 12 && notesOf(e, "Erect") == 12 &&
+               notesOf(e, "Nightmare") == 9);
+    }
+    fs::last_write_time(vs / "vsong-hard.ghx", at - std::chrono::seconds(30));  // the V-Slice chart the newer
+    SCHECK(fileOf(song(scan(), "vsong"), "Hard") == "vsong-chart.json");
+    fs::remove(vs / "vsong-chart.json");  // its chart deleted, the metadata kept
+    {
+        const SongEntry e = song(scan(), "vsong");
+        SCHECK(e.title == "V Song" && e.metaPath.empty() && fileOf(e, "Hard") == "vsong-hard.ghx" && notesOf(e, "Hard") == 12 &&
+               fileOf(e, "Nightmare") == "vsong-nightmare.json" && e.diffs.size() == 3);
+        if (e.diffs.size() != 3) std::printf("    V-Slice metadata alone: %s%s\n", e.title.c_str(), shown(e).c_str());
+    }
+
+    // 2. songs/<song>/: a chart there an extra difficulty, its JSON gone or not (once).
+    const fs::path xs = mod / "data" / "xsong", xa = mod / "songs" / "xsong";
+    put(xs / "xsong.json", legacyChart("Xsong", 8));
+    put(xa / "Inst.ogg", "x");
+    put(xa / "xsong-extra.json", legacyChart("Xsong", 10));
+    SCHECK(convertChartFile(str(xa / "xsong-extra.json"), str(xa / "xsong-extra.ghx")) == 0);
+    {
+        const SongEntry e = song(scan(), "xsong");
+        SCHECK(e.diffs.size() == 2 && e.diffs.back() == "Xsong Extra" && notesOf(e, "Xsong Extra") == 10);
+        if (e.diffs.size() != 2) std::printf("    songs/ and its JSON:%s\n", shown(e).c_str());
+    }
+    fs::remove(xa / "xsong-extra.json");
+    {
+        const SongEntry e = song(scan(), "xsong");
+        SCHECK(e.diffs.size() == 2 && fileOf(e, "Xsong Extra") == "xsong-extra.ghx" && notesOf(e, "Xsong Extra") == 10);
+    }
+#if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+    // Packed by zstd from a pipe (no frame says its size): "Xsong Extra", not "Xsong Extra.ghx".
+    {
+        std::ifstream in(xa / "xsong-extra.ghx", std::ios::binary);
+        const std::string ghx((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        put(xa / "xsong-extra.ghx.zst", zstSeekableRaw(ghx, 777, false, false));
+        fs::remove(xa / "xsong-extra.ghx");
+        const SongEntry e = song(scan(), "xsong");
+        SCHECK(e.diffs.size() == 2 && fileOf(e, "Xsong Extra") == "xsong-extra.ghx.zst" && notesOf(e, "Xsong Extra") == 10);
+        if (e.diffs.size() != 2) std::printf("    songs/ .ghx.zst:%s\n", shown(e).c_str());
+        // And as the song's only chart, its JSON deleted.
+        put(mod / "data" / "zsong" / "zsong.ghx.zst", zstSeekableRaw(ghx, 4096, false, false));
+        put(mod / "songs" / "zsong" / "Inst.ogg", "x");
+        const SongEntry z = song(scan(), "zsong");
+        SCHECK(z.diffs.size() == 1 && z.diffs[0] == "Normal" && !z.autoChart && notesOf(z, "Normal") == 10);
+    }
+#endif
+
+    // 3. A folder of loose charts (no data/ or songs/): a .ghx there a song of
+    // its own; AutoChart's saved chart beside it is not one of its difficulties.
+    const fs::path loose = base / "mods" / "loosepack" / "charts";
+    fs::create_directories(loose);
+    put(base / "loose.json", legacyChart("Loose Song", 8));
+    SCHECK(convertChartFile(str(base / "loose.json"), str(loose / "loose-song-hard.ghx")) == 0);
+    SCHECK(convertChartFile(str(base / "loose.json"), str(loose / "loose-song-autochart-hard.ghx")) == 0);
+    {
+        const SongScan s = scan();
+        const SongEntry* e = byTitle(s, "Loose Song");
+        SCHECK(e && e->diffs.size() == 1 && e->diffs[0] == "Hard" && fileOf(*e, "Hard") == "loose-song-hard.ghx" && notesOf(*e, "Hard") == 8);
+        if (e && e->diffs.size() != 1) std::printf("    loose:%s\n", shown(*e).c_str());
+        if (!e) std::printf("    loose: no song\n");
+    }
+    // Its JSON beside it again: offered once.
+    put(loose / "loose-song-hard.json", legacyChart("Loose Song", 8));
+    {
+        const SongScan s = scan();
+        const SongEntry* e = byTitle(s, "Loose Song");
+        SCHECK(e && e->diffs.size() == 1 && countTitle(s, "Loose Song") == 1);
+    }
+    fs::remove_all(base);
+}
+
 namespace {
 struct ScanCase { const char* name; void (*run)(); };
 const ScanCase scanCases[] = {
     {"testBinaryChartsInMods", &testBinaryChartsInMods},
     {"testChartNameOrder", &testChartNameOrder},
+    {"testGhxWithoutJson", &testGhxWithoutJson},
     {"testOldChartsPastGhx", &testOldChartsPastGhx},
     {"testListedWritersStop", &testListedWritersStop},
     {"testFlStudio", &testFlStudio},

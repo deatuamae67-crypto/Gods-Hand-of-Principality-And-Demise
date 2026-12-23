@@ -397,6 +397,16 @@ jobs:
 
           License: all rights reserved (see `LICENSE`). You may play the game and make mods for it; forking, copying, republishing, rebranding or reusing the code is not allowed. The only way to contribute is to open an issue in the official repository. The license covers every version, including those first published under the MIT License (up to 1.6.2) and 1.6.3: those licenses were withdrawn.
           EOF
+          # The table lists the packages this run publishes: a platform that
+          # was not built (macOS and iOS when the Apple jobs do not run) has
+          # no row.
+          python3 - notes.md "${files[@]}" <<'PY'
+          import os, re, sys
+          names = {os.path.basename(f) for f in sys.argv[2:]}
+          lines = open(sys.argv[1], encoding='utf-8').read().split('\n')
+          keep = [l for l in lines if not (m := re.match(r'\| `(GodsHand-[^`]+)` \|', l)) or m.group(1) in names]
+          open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(keep))
+          PY
           # A run for a release that already exists (one platform found no
           # runner the first time) completes it: its packages are added or
           # replaced, and the notes and the tag stay as they are.

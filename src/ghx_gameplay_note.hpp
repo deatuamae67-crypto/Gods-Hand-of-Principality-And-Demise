@@ -50,18 +50,22 @@ inline GameplayNote parseRecord(std::string_view raw, json::Document& doc) {
     for (std::size_t i = 0; i < 3; ++i)
         if (doc.at(n, i).type != json::Type::Number) throw std::runtime_error("GHX numeric field expected");
     const double t = doc.at(n, 0).num, d = doc.at(n, 1).num, l = doc.at(n, 2).num;
-    if (!std::isfinite(t) || !std::isfinite(d) || d < 0 || d >= kNoteDataValues || std::floor(d) != d ||
-        !std::isfinite(l) || l < 0 || l > std::numeric_limits<float>::max() || !std::isfinite(t + double(float(l))))
+    if (!std::isfinite(t) || !std::isfinite(d) || d < 0 || d >= kNoteDataValues || std::floor(d) != d)
         throw std::runtime_error("GHX note outside engine numeric range");
-    if (l != 0 && float(l) == 0) throw std::runtime_error("GHX sustain below gameplay float range");
+    // A sustain the game cannot hold is a tap: a negative one, which real
+    // charts have and the JSON reader plays so (issue #187), one too short
+    // for a float or past the longest.
+    const bool holds = l > 0 && l <= double(std::numeric_limits<float>::max()) && float(l) != 0 &&
+                       std::isfinite(t + double(float(l)));
     out.time = t;
-    out.length = l;
+    out.length = holds ? l : 0;
     out.lane = int(d);
     if (doc.size(n) == 4) {
         const auto& v = doc.at(n, 3);
         if (v.type == json::Type::String) out.type = doc.str(v);
         else if (v.type == json::Type::Bool) out.alt = v.b;
-        else if (v.type != json::Type::Null) throw std::runtime_error("unsupported GHX note type");
+        // (A number, Psych's old way to name a type, is none: as in the JSON.)
+        else if (v.type != json::Type::Null && v.type != json::Type::Number) throw std::runtime_error("unsupported GHX note type");
     }
     return out;
 }

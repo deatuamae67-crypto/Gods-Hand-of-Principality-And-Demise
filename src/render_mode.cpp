@@ -231,13 +231,13 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     // A picture bigger than the graphics card can draw into is made but left
     // incomplete (raylib keeps its id): refused here, not recorded black.
     if (!rt_.id || !rlFramebufferComplete(rt_.id)) {
-        if (rt_.id) UnloadRenderTexture(rt_);
-        rt_ = {};
+        releaseTargets();
         err = "could not make a " + std::to_string(opt_.width) + "x" + std::to_string(opt_.height) +
               " picture to record (the graphics card's largest is smaller: try a smaller video size)";
         return false;
     }
     SetTextureFilter(rt_.texture, TEXTURE_FILTER_BILINEAR);
+    makeCanvas();
     frames_ = 0;
     audioFrames_ = 0;
     failed_ = false;
@@ -248,8 +248,7 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
         android_ = std::make_unique<AndroidEncoder>();
         if (!android_->start(final_, opt_.width, opt_.height, opt_.fps, opt_.bitrateMbps, opt_.audio, err)) {
             android_.reset();
-            UnloadRenderTexture(rt_);
-            rt_ = {};
+            releaseTargets();
             removeFile(final_);
             return false;
         }
@@ -259,8 +258,7 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
         return true;
     }
     if (!proc_.start(ffmpeg, renderVideoArgs(opt_, videoTmp_), log_)) {
-        UnloadRenderTexture(rt_);
-        rt_ = {};
+        releaseTargets();
         err = "could not start ffmpeg";
         return false;
     }
@@ -285,6 +283,128 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     }
     active_ = true;
     return true;
+}
+
+// ------------------------------------------- a Custom size's shape (#188) --
+
+void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch) {
+    cw = ch = 0;
+    if (w <= 0 || h <= 0 || fit == FrameFit::BlackBars || int64_t(w) * 9 == int64_t(h) * 16) return;
+    const double sx = double(w) / 1280.0, sy = double(h) / 720.0;
+    const double s = std::min(fit == FrameFit::BlurredBars ? std::min(sx, sy) : std::max(sx, sy), double(kFitMaxSide) / 1280.0);
+    cw = std::max(16, int(std::lround(1280.0 * s)));
+    ch = std::max(9, int(std::lround(720.0 * s)));
+}
+
+void fitRects(int w, int h, int cw, int ch, FrameFit fit, Rectangle& src, Rectangle& dst) {
+    src = {0, 0, float(cw), float(ch)};
+    dst = {0, 0, float(w), float(h)};
+    if (w <= 0 || h <= 0 || cw <= 0 || ch <= 0) return;
+    if (fit == FrameFit::Fill) {
+        // The middle of the picture, in the video's shape.
+        const double shape = double(w) / h;
+        if (shape > double(cw) / ch) {
+            src.height = float(cw / shape);
+            src.y = (float(ch) - src.height) * 0.5f;
+        } else {
+            src.width = float(ch * shape);
+            src.x = (float(cw) - src.width) * 0.5f;
+        }
+    } else if (fit != FrameFit::Stretch) {
+        const float s = std::min(float(w) / float(cw), float(h) / float(ch));
+        dst = {(float(w) - float(cw) * s) * 0.5f, (float(h) - float(ch) * s) * 0.5f, float(cw) * s, float(ch) * s};
+    }
+}
+
+std::vector<std::pair<int, int>> fitBlurSizes(int cw, int ch) {
+    std::vector<std::pair<int, int>> out;
+    for (int bw = cw / 2, bh = ch / 2; bw >= 8 && bh >= 4; bw /= 2, bh /= 2) {
+        out.push_back({bw, bh});
+        if (bw <= 96) break;  // a few dozen pixels across: blurred enough
+    }
+    return out;
+}
+
+// A Custom size of another shape than 16:9 (issue #188): the game drawn into
+// a 16:9 picture of its own, put in the video as Custom picture says. One the
+// graphics card cannot make: drawn straight into the video (black bars).
+void VideoRenderer::makeCanvas() {
+    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, 3));
+    int cw = 0, ch = 0;
+    fitCanvasSize(opt_.width, opt_.height, fit, cw, ch);
+    if (!cw) return;
+    canvas_ = LoadRenderTexture(cw, ch);
+    if (!canvas_.id || !rlFramebufferComplete(canvas_.id)) {
+        if (canvas_.id) UnloadRenderTexture(canvas_);
+        canvas_ = {};
+        return;
+    }
+    SetTextureFilter(canvas_.texture, TEXTURE_FILTER_BILINEAR);
+    if (fit != FrameFit::BlurredBars) return;
+    for (const auto& [bw, bh] : fitBlurSizes(cw, ch)) {
+        RenderTexture2D b = LoadRenderTexture(bw, bh);
+        if (!b.id || !rlFramebufferComplete(b.id)) {
+            if (b.id) UnloadRenderTexture(b);
+            break;
+        }
+        SetTextureFilter(b.texture, TEXTURE_FILTER_BILINEAR);
+        blur_.push_back(b);
+    }
+}
+
+// Render textures are kept bottom row first: each one is drawn flipped.
+void VideoRenderer::compose() {
+    if (!canvas_.id || !rt_.id) return;
+    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, 3));
+    const Texture2D& t = canvas_.texture;
+    const int w = rt_.texture.width, h = rt_.texture.height;
+    Rectangle src, dst;
+    fitRects(w, h, t.width, t.height, fit, src, dst);
+    // Its alpha back to 1 everywhere (blending lowered it in places), its
+    // colours as they are: drawn over what is there as it is.
+    BeginTextureMode(canvas_);
+    rlSetBlendFactorsSeparate(RL_ZERO, RL_ONE, RL_ONE, RL_ZERO, RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+    DrawRectangle(0, 0, t.width, t.height, BLACK);
+    EndBlendMode();
+    EndTextureMode();
+    const RenderTexture2D* small = nullptr;
+    if (fit == FrameFit::BlurredBars) {
+        // The picture made small, half its size at a time (each pixel the
+        // average of four), then drawn big behind it: blurred.
+        const RenderTexture2D* at = &canvas_;
+        for (const RenderTexture2D& b : blur_) {
+            const Texture2D& a = at->texture;
+            BeginTextureMode(b);
+            DrawTexturePro(a, {0, 0, float(a.width), -float(a.height)}, {0, 0, float(b.texture.width), float(b.texture.height)}, {0, 0},
+                           0, WHITE);
+            EndTextureMode();
+            at = &b;
+        }
+        if (at != &canvas_) small = at;
+    }
+    BeginTextureMode(rt_);
+    ClearBackground(BLACK);
+    if (small) {
+        const Texture2D& a = small->texture;
+        const float s = std::max(float(w) / float(a.width), float(h) / float(a.height));
+        DrawTexturePro(a, {0, 0, float(a.width), -float(a.height)},
+                       {(float(w) - float(a.width) * s) * 0.5f, (float(h) - float(a.height) * s) * 0.5f, float(a.width) * s,
+                        float(a.height) * s},
+                       {0, 0}, 0, Color{105, 105, 105, 255});  // darker: the picture stands out
+    }
+    DrawTexturePro(t, {src.x, float(t.height) - src.y - src.height, src.width, -src.height}, dst, {0, 0}, 0, WHITE);
+    EndTextureMode();
+}
+
+void VideoRenderer::releaseTargets() {
+    for (RenderTexture2D& b : blur_)
+        if (b.id) UnloadRenderTexture(b);
+    blur_.clear();
+    if (canvas_.id) UnloadRenderTexture(canvas_);
+    canvas_ = {};
+    if (rt_.id) UnloadRenderTexture(rt_);
+    rt_ = {};
 }
 
 // ------------------------------------------------- the encoder's thread --
@@ -742,8 +862,7 @@ std::string VideoRenderer::finish(std::string& err) {
         const bool ok = !failed_ && android_->finish(err);
         android_.reset();
         if (rt_.id) {
-            UnloadRenderTexture(rt_);
-            rt_ = {};
+            releaseTargets();
         }
         if (!ok || frames_ == 0) {
             if (err.empty()) err = frames_ == 0 ? "nothing was recorded" : "the video encoder stopped";
@@ -764,8 +883,7 @@ std::string VideoRenderer::finish(std::string& err) {
     }
     const int rc = proc_.finish();  // ffmpeg encodes what is left and ends
     if (rt_.id) {
-        UnloadRenderTexture(rt_);
-        rt_ = {};
+        releaseTargets();
     }
     closeWav();
     if (rc != 0 || frames_ == 0) {

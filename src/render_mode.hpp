@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "process.hpp"
@@ -74,6 +75,24 @@ struct LimiterSettings {
     }
 };
 
+// A video in another shape than the game's 16:9 (a Custom size, issue #188):
+// the game is drawn into a 16:9 picture, then put in the video. Stretch: all
+// of it, stretched to the video's shape (no bars, nothing cut). Fill: it
+// covers the video, its edges cut where the shapes differ. BlurredBars: all
+// of it, the rest of the video a blurred, darker copy of it. BlackBars: all of
+// it, with black bars (2.9.1's: drawn straight into the video).
+enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3 };
+constexpr int kFitMaxSide = 8192;  // the widest picture a graphics card is asked for
+// The 16:9 picture's size for a w x h video, as fine as the video in both
+// directions (BlurredBars: as big as it is shown); 0 x 0 when there is none
+// (a 16:9 video, or BlackBars).
+void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch);
+// The part of a cw x ch picture the video shows (src: its pixels, counted
+// from the top) and where it goes in the w x h video (dst).
+void fitRects(int w, int h, int cw, int ch, FrameFit fit, Rectangle& src, Rectangle& dst);
+// The sizes of the copies BlurredBars makes small, half the size each time.
+std::vector<std::pair<int, int>> fitBlurSizes(int cw, int ch);
+
 struct RenderOptions {
     int width = 1280, height = 720;
     int fps = 60;
@@ -82,6 +101,7 @@ struct RenderOptions {
     bool audio = true;
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
+    int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
 };
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
@@ -191,6 +211,11 @@ public:
     long long frames() const { return frames_; }
     const RenderOptions& options() const { return opt_; }
     const RenderTexture2D& target() const { return rt_; }
+    // What the game draws a frame into: the video's frame, or for a video of
+    // another shape than 16:9 (issue #188) a 16:9 picture compose() puts in it
+    // (raylib's own framebuffer bound after it).
+    const RenderTexture2D& drawTarget() const { return canvas_.id ? canvas_ : rt_; }
+    void compose();
     // Audio frames (44.1 kHz) that go with video frame `frame`.
     unsigned audioFramesFor(long long frame) const;
     // The frame drawn into target() goes to ffmpeg; false once ffmpeg stopped.
@@ -211,6 +236,10 @@ private:
     std::string ffmpeg_, outBase_, videoTmp_, wavTmp_, final_, log_;
     PipeProcess proc_;
     RenderTexture2D rt_{};
+    RenderTexture2D canvas_{};             // the 16:9 picture (issue #188), when the video has another shape
+    std::vector<RenderTexture2D> blur_;    // its small copies (Blurred bars)
+    void makeCanvas();
+    void releaseTargets();
     long long frames_ = 0;
     FILE* wav_ = nullptr;
     uint64_t audioFrames_ = 0;

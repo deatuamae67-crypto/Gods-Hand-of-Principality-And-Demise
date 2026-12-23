@@ -188,6 +188,10 @@ struct Settings {
     int renderSize = 0;       // 0 1280x720, 1 1920x1080, 2 2560x1440, 3 3840x2160, 4 Custom (issue #185)
     int renderWidth = 1080;   // Custom's size: even, 16 to kRenderSideMax (1080x1920: upright)
     int renderHeight = 1920;
+    // Custom picture (issue #188), for a Custom size of another shape than
+    // 16:9: 0 stretched over all of it, 1 filling it (edges cut), 2 in whole on
+    // a blurred copy of itself, 3 in whole with black bars (2.9.1's).
+    int renderFit = 0;
     static constexpr int kRenderSideMax = 7680;
     int renderFps = 60;
     int renderEncoder = 7;    // renderEncoders(); 7: Auto (the graphics card's encoder when it works, else x264)
@@ -649,6 +653,7 @@ struct Settings {
         f("renderCountdown", renderCountdown);
         f("renderWidth", renderWidth, 16, kRenderSideMax);
         f("renderHeight", renderHeight, 16, kRenderSideMax);
+        f("renderFit", renderFit, 0, 3);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);

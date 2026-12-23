@@ -389,6 +389,44 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
     charts.swap(ordered);
 }
 
+// A chart in one of the game's formats besides Psych's JSON, as a song's
+// folder lists them: a .ghx (packed with Zstandard too), the game's formats
+// of before, another engine's count chart.
+bool otherChartFile(const fs::path& f) {
+    const std::string n = toLower(pathStr(f.filename())), p = pathStr(f);
+    if (hasGhxExtension(n)) return isGhxChart(p);
+    if (endsWithI(n, kBinaryChartExt)) return isBinaryChart(p);
+    if (legacyOwnName(n)) return isLegacyOwnChart(p);
+    if (countChartName(n)) return isCountChart(p);
+    return false;
+}
+
+bool looksLikeChart(const fs::path& f, ChartPeek& pk);
+
+// The charts in a folder of loose ones (or a song's songs/<song>/): its JSON
+// charts, as before, and the game's own formats - a .ghx (packed with
+// Zstandard too) and the formats of before - one a name when a chart is
+// there in two (issue #187: a .ghx kept, its JSON deleted, is still a
+// chart; one beside its JSON is offered once).
+std::vector<fs::path> chartsIn(const fs::path& dir) {
+    std::vector<fs::path> out;
+    bool own = false;
+    for (const fs::path& f : listDir(dir, false)) {
+        const std::string n = toLower(pathStr(f.filename()));
+        ChartPeek pk;
+        if (endsWithI(n, ".json")) {
+            if (looksLikeChart(f, pk)) out.push_back(f);
+        } else if (n.find("autochart-") != std::string::npos || endsWithI(n, kAutoChartExt)) {
+            continue;  // AutoChart's, saved beside its song's audio: that song's (addSavedAutoCharts)
+        } else if ((hasGhxExtension(n) || endsWithI(n, kBinaryChartExt) || legacyOwnName(n)) && otherChartFile(f)) {
+            out.push_back(f);
+            own = true;
+        }
+    }
+    if (own) keepOneChartAName(out);
+    return out;
+}
+
 // A chart: Psych JSON, a .ghx (which may be the only one there: a chart of a
 // billion notes kept without its JSON), one of the game's formats of before
 // or another engine's count chart.
@@ -664,6 +702,14 @@ std::vector<std::string> assetRootsOf(const fs::path& root) {
     return out;
 }
 
+// The song's name in V-Slice's metadata ("songName"), or "".
+std::string metadataSongName(const fs::path& meta) {
+    std::string text;
+    json::Document d;
+    if (!readTextFile(pathStr(meta), text) || !d.parse(text)) return "";
+    return std::string(d.strOr(d.get(d.root(), "songName"), ""));
+}
+
 void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, const std::string& audioDirS,
                     const std::string& source, const std::string& modRoot) {
     const fs::path dir = toPath(dirS);
@@ -702,33 +748,11 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     e.dataDir = dirS + "/";
     e.songKey = folder;
 
-    if (charts.empty()) {
-        // No chart at all: offer AutoChart when the folder has audio.
-        e.autoChart = true;
-        e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
-        e.diffs = {"Easy", "Normal", "Hard"};
-        e.chartPaths = {"", "", ""};
-    } else if (!vsliceChart.empty() && !meta.empty()) {
-        std::string metaText;
-        if (readTextFile(pathStr(meta), metaText)) {
-            json::Document d;
-            if (d.parse(metaText)) {
-                const json::Value& m = d.root();
-                std::string t(d.strOr(d.get(m, "songName"), ""));
-                if (!t.empty()) e.title = t;
-                if (const json::Value* pd = d.get(m, "playData"))
-                    if (const json::Value* df = d.get(*pd, "difficulties"); df && df->type == json::Type::Array)
-                        for (size_t i = 0; i < d.size(*df); ++i) {
-                            e.diffs.push_back(prettyName(d.str(d.at(*df, i))));
-                            e.chartPaths.push_back(pathStr(vsliceChart));
-                        }
-            }
-        }
-        if (e.diffs.empty()) { e.diffs = {"Normal"}; e.chartPaths = {pathStr(vsliceChart)}; }
-        e.metaPath = pathStr(meta);
-    } else {
+    // Each chart a difficulty, by its name: the song's own (<song>.json,
+    // chart.json) Normal, <song>-hard.ghx Hard...
+    auto labelled = [&](const std::vector<fs::path>& list) {
         std::vector<std::pair<std::string, std::string>> found;
-        for (const fs::path& c : charts) {
+        for (const fs::path& c : list) {
             std::string stem = chartStem(c);
             const std::string ls = toLower(stem);
             std::string diff;
@@ -753,7 +777,72 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
             const int oa = diffOrder(a.first), ob = diffOrder(b.first);
             return oa != ob ? oa < ob : a.first < b.first;
         });
-        for (auto& f : found) { e.diffs.push_back(f.first); e.chartPaths.push_back(f.second); }
+        return found;
+    };
+    if (charts.empty()) {
+        // No chart at all: offer AutoChart when the folder has audio.
+        e.autoChart = true;
+        e.subtitle = source + (kAutoChartOpen ? " - AutoChart" : " - no chart yet");
+        e.diffs = {"Easy", "Normal", "Hard"};
+        e.chartPaths = {"", "", ""};
+    } else if (!vsliceChart.empty() && !meta.empty()) {
+        std::string metaText;
+        if (readTextFile(pathStr(meta), metaText)) {
+            json::Document d;
+            if (d.parse(metaText)) {
+                const json::Value& m = d.root();
+                std::string t(d.strOr(d.get(m, "songName"), ""));
+                if (!t.empty()) e.title = t;
+                if (const json::Value* pd = d.get(m, "playData"))
+                    if (const json::Value* df = d.get(*pd, "difficulties"); df && df->type == json::Type::Array)
+                        for (size_t i = 0; i < d.size(*df); ++i) {
+                            e.diffs.push_back(prettyName(d.str(d.at(*df, i))));
+                            e.chartPaths.push_back(pathStr(vsliceChart));
+                        }
+            }
+        }
+        if (e.diffs.empty()) { e.diffs = {"Normal"}; e.chartPaths = {pathStr(vsliceChart)}; }
+        e.metaPath = pathStr(meta);
+        // The song's charts of one difficulty beside it (issue #187): the
+        // chart editor's <song>-hard.ghx (or .ghx.zst, .json...), one the
+        // converter made. A difficulty the V-Slice chart has too plays that
+        // file when it is the newer (or within 2 s of it: one chart a name);
+        // one of another name is a difficulty more. (V-Slice's own charts,
+        // <song>-chart-<variation>.json, are not these.)
+        std::vector<fs::path> own;
+        for (const fs::path& c : charts) {
+            const std::string n = toLower(pathStr(c.filename()));
+            if (c != vsliceChart && !(endsWithI(n, ".json") && n.find("-chart") != std::string::npos)) own.push_back(c);
+        }
+        fs::file_time_type vsAt{};
+        vfs::writeTime(pathStr(vsliceChart), vsAt);
+        const std::string vsPath = pathStr(vsliceChart);
+        for (auto& f : labelled(own)) {
+            fs::file_time_type at{};
+            const fs::path* file = nullptr;
+            for (const fs::path& c : own)
+                if (f.second == pathStr(c) || f.second.rfind(pathStr(c) + "#", 0) == 0) file = &c;
+            if (file) vfs::writeTime(pathStr(*file), at);
+            size_t same = e.diffs.size();
+            for (size_t i = 0; i < e.diffs.size(); ++i)
+                if (equalsI(e.diffs[i], f.first) && e.chartPaths[i] == vsPath) same = i;
+            if (same < e.diffs.size()) {
+                if (vsAt - at <= std::chrono::seconds(2)) e.chartPaths[same] = f.second;
+                continue;
+            }
+            const std::string name = f.first;
+            for (int k = 2; std::any_of(e.diffs.begin(), e.diffs.end(), [&](const std::string& d) { return equalsI(d, f.first); }); ++k)
+                f.first = name + " (" + std::to_string(k) + ")";
+            e.diffs.push_back(f.first);
+            e.chartPaths.push_back(f.second);
+        }
+    } else {
+        // (V-Slice's metadata beside them, its chart gone: its name for the song.)
+        if (!meta.empty()) {
+            std::string t = metadataSongName(meta);
+            if (!t.empty()) e.title = t;
+        }
+        for (auto& f : labelled(charts)) { e.diffs.push_back(f.first); e.chartPaths.push_back(f.second); }
     }
 
     if (!audioDirS.empty()) {
@@ -1069,13 +1158,13 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 const fs::path audio = audioFor(name);
                 const size_t n0 = songs.size();
                 scanSongFolder(songs, pathStr(s), pathStr(audio), source, pathStr(root) + "/");
-                // Charts kept in songs/<song>/ too: offered as extra difficulties.
+                // Charts kept in songs/<song>/ too: offered as extra difficulties,
+                // in any of the game's formats (a .ghx or .ghx.zst left alone
+                // there, its JSON gone: issue #187), one a name.
                 if (!audio.empty() && hasChartFile(audio) && songs.size() > n0 && songs.back().songKey == name) {
                     SongEntry& e = songs.back();
-                    for (const fs::path& f : listDir(audio, false)) {
-                        ChartPeek pk;
-                        if (!looksLikeChart(f, pk)) continue;
-                        std::string label = prettyName(pathStr(f.stem()));
+                    for (const fs::path& f : chartsIn(audio)) {
+                        std::string label = prettyName(chartStem(f));
                         for (const std::string& d : e.diffs)
                             if (equalsI(d, label)) label += " (songs)";
                         e.diffs.push_back(label);
@@ -1175,10 +1264,10 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                     g.charts.push_back({label, pathStr(f) + "#" + std::to_string(pat)});
                 }
             }
-            for (const fs::path& f : listDir(ld.dir, false)) {
+            for (const fs::path& f : chartsIn(ld.dir)) {
                 ChartPeek pk;
-                if (!looksLikeChart(f, pk)) continue;
-                std::string stem = pathStr(f.stem());
+                if (!looksLikeChart(f, pk)) pk = peekChart(pathStr(f));  // a .ghx (issue #187): its song's name in it
+                std::string stem = chartStem(f);
                 // PulseForge editor files: <name>.pfchart.json, <name>.autosave.pfchart.json
                 const char* editorFile = nullptr;
                 if (endsWithI(stem, ".pfchart")) {

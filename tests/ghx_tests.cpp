@@ -1030,16 +1030,20 @@ void testPacked(const fs::path& base) {
         const std::string* plain;
         const Chart* back;
         size_t frame;
-        bool table;
+        bool table, sized;
     };
-    const Case cases[] = {{"big-997.ghx.zst", &bigPlain, &bigBack, 997, true},
-                          {"big-1m.ghx.zst", &bigPlain, &bigBack, 1u << 20, true},
-                          {"big-plain.ghx.zst", &bigPlain, &bigBack, 4093, false},
-                          {"small-509.ghx.zst", &smallPlain, &smallBack, 509, true},
-                          {"small-plain.ghx.zst", &smallPlain, &smallBack, 100000, false}};
+    // (Frames that do not say their size, as zstd writes one from a pipe or
+    // with --no-content-size: listed and played all the same, issue #187.)
+    const Case cases[] = {{"big-997.ghx.zst", &bigPlain, &bigBack, 997, true, true},
+                          {"big-1m.ghx.zst", &bigPlain, &bigBack, 1u << 20, true, true},
+                          {"big-plain.ghx.zst", &bigPlain, &bigBack, 4093, false, true},
+                          {"big-unsized.ghx.zst", &bigPlain, &bigBack, 65521, false, false},
+                          {"small-509.ghx.zst", &smallPlain, &smallBack, 509, true, true},
+                          {"small-plain.ghx.zst", &smallPlain, &smallBack, 100000, false, true},
+                          {"small-unsized.ghx.zst", &smallPlain, &smallBack, 1u << 22, false, false}};
     for (const Case& c : cases) {
         const fs::path f = z / c.name;
-        put(f, zstSeekableRaw(*c.plain, c.frame, c.table));
+        put(f, zstSeekableRaw(*c.plain, c.frame, c.table, c.sized));
         // Any byte of it, read where it is.
         zst::File zf;
         bool reads = zf.open(str(f), err) && zf.size() == c.plain->size();
