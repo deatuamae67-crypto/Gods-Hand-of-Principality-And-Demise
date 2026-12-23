@@ -1120,7 +1120,6 @@ A text of your own - your channel's name - over songs and the videos Render Mode
   YT watermark text...	  Testo della filigrana YT...
 ENTER to type the watermark's text (up to 80 letters), ENTER again to keep it, ESC to leave it as it was.	INVIO per scrivere il testo della filigrana (fino a 80 lettere), di nuovo INVIO per tenerlo, ESC per lasciarlo com'era.
   YT watermark place	  Posizione della filigrana YT
-Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom.	Dove va il testo: un angolo, il centro dello schermo o il centro del suo bordo in alto o in basso.
   YT watermark size	  Dimensione della filigrana YT
 How tall its letters are, in the 1280x720 screen.	Quanto sono alte le sue lettere, nello schermo 1280x720.
   YT watermark opacity	  Opacità della filigrana YT
@@ -1429,7 +1428,6 @@ Value	Valore
 Text	Testo
 multiplied	moltiplicata
 constant	costante
-With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: they are not fetched.	Senza una copia di PulseForge: i brani del menu di PulseForge vengono scaricati dalla sua pagina GitHub nella cartella dei dati del gioco, una volta (circa 46 MB). DISATTIVO: non vengono scaricati.
   God's Hand menu song	  Brano del menu di God's Hand
 God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.	Il brano del menu di God's Hand suona finché non c'è nessun brano di PulseForge (nessuno trovato, o non ancora scaricato). DISATTIVO: i menu restano in silenzio finché non arrivano i brani di PulseForge.
 Download connections	Connessioni di download
@@ -1558,3 +1556,40 @@ C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC close
 C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   S ferma la canzone   M silenzia   SINISTRA/DESTRA il suo volume   K espelli   ESC esci
 The room's song is being played: wait for its end, or STOP stops it.	La canzone della stanza è in corso: aspetta la fine, oppure FERMA la interrompe.
 The room's song is being played: wait for its end, or S stops it.	La canzone della stanza è in corso: aspetta la fine, oppure S la ferma.
+Limit the song's sound	Limita il suono della canzone
+Each track	Ogni traccia
+Whole sound	Suono intero
+The song's own sound - the instrumental, the voices and the hit sounds - kept under the limit as it plays: what you hear, a screen recording and Render mode's videos alike. Each track: each of them through a limiter of its own, so a loud one does not pull the others down, then all of them together through one more, so they never go past the limit either. Whole sound: all of it together through one limiter. Its settings are Render mode's Limiter audio ones (style, type, gain, limit, hold, release; Disable loudness stays the videos'). It holds the sound back a few milliseconds, and the song follows it. Off: only the videos are limited.	Il suono della canzone stessa - lo strumentale, le voci e i suoni dei colpi - tenuto sotto il limite mentre suona: quello che senti, una registrazione dello schermo e i video della Modalità registrazione allo stesso modo. Ogni traccia: ognuno passa per un limitatore tutto suo, così uno forte non abbassa gli altri, poi tutti insieme passano per un altro ancora, così nemmeno loro superano mai il limite. Suono intero: tutto insieme passa per un solo limitatore. Le impostazioni sono quelle del Limitatore audio della Modalità registrazione (stile, tipo, guadagno, limite, tenuta, rilascio; Disattiva loudness resta dei video). Ritarda il suono di qualche millisecondo, e la canzone lo segue. Disattivo: vengono limitati solo i video.
+Play split charts together	Suona insieme i chart divisi
+Every chart of the song played at once, on top of each other, as Threadripper's Run Split Charts: for a chart split into files (part 1, part 2...) to get past an engine's limit, each listed as a difficulty. The one you pick comes first (its speed and characters); all of them are put together once, as a .ghx kept in the game's cache, so the next time it starts at once. OFF: only the one picked.	Tutti i chart della canzone suonati insieme, uno sopra l'altro, come il Run Split Charts di Threadripper: per un chart diviso in file (parte 1, parte 2...) per superare il limite di un engine, ognuno elencato come una difficoltà. Quello che scegli viene per primo (la sua velocità e i personaggi); tutti vengono uniti una volta, in un .ghx tenuto nella cache del gioco, così la prossima volta parte subito. DISATTIVO: solo quello scelto.
+Rating names	Nomi delle valutazioni
+The word on the score line for how the song is going, as Threadripper Lite's and Table Engine's rating quotes. Auto: Psych's (Sick!, Great...) with the Psych interface, the game's ranks (S+, S, A...) otherwise. Psych and Ranks: those everywhere. Letters, Words and Forge: the game's own lists. Then the mods' lists: their data/ratingQuotes/ folder, a line "Name, 0.9" for each name (shown below that accuracy, the last at 100%) and list.txt naming the lists - put your own in the game's data/ratingQuotes/ too. Scripts that write the rating go first.	La parola sulla riga del punteggio per come sta andando la canzone, come le rating quotes di Threadripper Lite e Table Engine. Auto: quelle di Psych (Sick!, Great...) con l'interfaccia di Psych, altrimenti i ranghi del gioco (S+, S, A...). Psych e Ranghi: quelli ovunque. Lettere, Parole e Forge: le liste del gioco stesso. Poi le liste dei mod: la loro cartella data/ratingQuotes/, una riga "Nome, 0.9" per ogni nome (mostrato sotto quella precisione, l'ultimo al 100%) e un list.txt che nomina le liste - metti anche le tue nella cartella data/ratingQuotes/ del gioco. Gli script che scrivono la valutazione vengono prima.
+Ranks	Ranghi
+Letters	Lettere
+Words	Parole
+Loading tips	Consigli al caricamento
+Tips under the song's name while it loads, a new one every 3 seconds. The game's: about what Pulseforge Rewrite can do. The mod's too: with the song's mod's own, from its data/funnyTips.txt (a tip a line, as Threadripper Lite and Table Engine read it).	Consigli sotto il nome della canzone mentre carica, uno nuovo ogni 3 secondi. Quelli del gioco: su cosa sa fare Pulseforge Rewrite. Anche quelli del mod: con quelli del mod stesso della canzone, dal suo data/funnyTips.txt (un consiglio per riga, come lo leggono Threadripper Lite e Table Engine).
+The game's	Quelli del gioco
+The mod's too	Anche quelli del mod
+Mod window titles	Titoli della finestra dei mod
+During a mod's songs, the window named as the mod asks, from its data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's own window name (JS Engine's windowName) goes first. OFF: the game's own name.	Durante le canzoni di un mod, la finestra col nome che chiede il mod, dal suo data/windowTitleBase.txt (come lo leggono Threadripper Lite e Table Engine), con il nome della canzone dopo. Il nome della finestra del chart stesso (il windowName di JS Engine) viene prima. DISATTIVO: il nome del gioco stesso.
+Encoding speed	Velocità di codifica
+How hard the encoder works on each frame. Faster: the video is made sooner, a bigger file or a little less sharp at the same bitrate. Smaller files: slower, sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder has no such choice.	Quanto lavora il codificatore su ogni fotogramma. Più veloce: il video è pronto prima, un file più grande o un po' meno nitido con lo stesso bitrate. File più piccoli: più lento, più nitido per la sua dimensione (un video senza perdita esce più piccolo). Bilanciato: a metà, come prima. Il codificatore di Android non ha questa scelta.
+Faster	Più veloce
+Balanced	Bilanciato
+Smaller files	File più piccoli
+Where the text goes: a corner, the middle of the screen, or the middle of its top or bottom. Bouncing: across the screen and off its edges, a new colour at each bounce, as a DVD player's logo (the mm2oe3s showcase's floating text) - in step with the song, in Render mode's videos too.	Dove va il testo: un angolo, il centro dello schermo o il centro del suo bordo in alto o in basso. Rimbalzante: attraverso lo schermo e contro i suoi bordi, un colore nuovo a ogni rimbalzo, come il logo di un lettore DVD (il testo fluttuante dello showcase di mm2oe3s) - a tempo con la canzone, anche nei video della Modalità registrazione.
+Bouncing	Rimbalzante
+CTRL+M opens the media player, in a menu or in a song.	CTRL+M apre il lettore multimediale, in un menu o in una canzone.
+Press F in Options to search for any setting.	Premi F nelle Opzioni per cercare qualsiasi impostazione.
+Game Modifiers can be changed from the pause menu.	I Modificatori di gioco si possono cambiare dal menu di pausa.
+A chart split into parts? Options: Play split charts together.	Un chart diviso in parti? Opzioni: Suona insieme i chart divisi.
+Rating names: Psych's, ranks, letters or your own lists, in Options.	Nomi delle valutazioni: quelli di Psych, ranghi, lettere o le tue liste, nelle Opzioni.
+Too loud? Options: Limit the song's sound.	Troppo forte? Opzioni: Limita il suono della canzone.
+Play with friends: Multiplayer is on the main menu, voice chat too.	Gioca con gli amici: il Multigiocatore è nel menu principale, con la chat vocale.
+Render Mode turns a song into a video, frame by frame.	La Modalità registrazione trasforma una canzone in un video, fotogramma per fotogramma.
+Every chart can be saved as .ghx, every note listed.	Ogni chart si può salvare come .ghx, con ogni nota elencata.
+Mods can stay zipped: the game reads inside them.	I mod possono restare zippati: il gioco legge al loro interno.
+With no PulseForge copy: PulseForge's menu tracks are fetched into the game's data folder, once (about 46 MB), from the mods list's PulseForge pack (else from PulseForge's GitHub page). OFF: they are not fetched.	Senza una copia di PulseForge: le tracce del menu di PulseForge vengono scaricate nella cartella dei dati del gioco, una volta (circa 46 MB), dal pacchetto PulseForge della lista dei mod (altrimenti dalla pagina GitHub di PulseForge). DISATTIVO: non vengono scaricate.
+Downloading them from the mods list's pack: %d%%.	Download dal pacchetto della lista dei mod: %d%%.
+Neither the mods list's PulseForge pack nor PulseForge's GitHub repository can be reached. Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	Né il pacchetto PulseForge della lista dei mod né il repository GitHub di PulseForge sono raggiungibili. Le tracce del menu si possono mettere a mano nella cartella pulseforge/assets/menu/ della cartella dei dati.

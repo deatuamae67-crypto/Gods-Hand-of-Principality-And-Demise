@@ -3,6 +3,7 @@
 
 #include "forge_fetch.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -23,6 +24,9 @@ struct ForgeFetch::Shared {
     std::atomic<bool> stop{false};
     std::atomic<int> ready{0};
     std::atomic<int> total{0};
+    std::atomic<bool> packNow{false};  // the mods list's pack being downloaded
+    net::Transfer xfer;                // its download: stopped with `stop`
+    int streams = 8;                   // its connections at once (Options > Download connections)
     void fail(const std::string& e) {
         std::lock_guard<std::mutex> lk(m);
         error = e;
@@ -75,6 +79,53 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
         return;
     }
     sh.total = int(names.size());
+    // Tracks missing: the mods list's PulseForge pack first, all of them in one
+    // download (the same files: checked against PulseForge's LFS pointers when
+    // its repository gives them), and PulseForge's repository for any the
+    // pack does not have.
+    bool missing = false;
+    for (const std::string& name : names)
+        if (!haveTrack(dest / pathOf(name))) missing = true;
+    bool packTried = false;
+    if (missing && !src.pack.empty()) {
+        packTried = true;
+        std::vector<std::string> sha(names.size());
+        for (size_t i = 0; i < names.size() && !sh.stop; ++i) {
+            if (haveTrack(dest / pathOf(names[i]))) continue;
+            std::string ptr, e;
+            uint64_t size = 0;
+            // Its first 1 KB: a pointer is smaller (and a track committed as it is, not an LFS file, is not fetched whole).
+            if (http.getText(src.raw + urlEscapeName(names[i]), textOf(dest / pathOf(names[i] + ".ptr")), ptr, e, "0-1023") &&
+                !parseLfsPointer(ptr, sha[i], size))
+                sha[i].clear();
+            if (!e.empty() && net::lastingError(e)) break;  // the repository refuses: the pack's CRC-32s alone
+        }
+        const std::string packName = src.pack.substr(src.pack.find_last_of('/') + 1);
+        uint64_t packSize = 0;
+        std::string rel, e;
+        if (!src.release.empty() && http.getText(src.release, textOf(dest / ".release.json"), rel, e))
+            packSize = forgeReleaseAssetSize(rel, packName);
+        const fs::path pack = dest / ".pack.zip";
+        std::string perr;
+        sh.packNow = true;
+        const bool got = !sh.stop && (packSize ? http.getParallel(src.pack, textOf(pack), packSize, perr, &sh.xfer, sh.streams, 60)
+                                               : http.getPatient(src.pack, textOf(pack), perr, &sh.xfer, 60));
+        sh.packNow = false;
+        if (sh.stop) return;  // what came stays for the next try
+        if (got) {
+            int added = 0;
+            std::vector<std::string> all = names;
+            if (forgeTracksFromZip(textOf(pack), textOf(dest), all, sha, added, perr, &sh.stop)) {
+                names = all;
+                sh.total = int(names.size());
+            }
+            fs::remove(pack, ec);
+            net::Http::removeParts(textOf(pack));
+            if (!perr.empty()) sh.fail(perr);
+        } else {
+            sh.fail("the mods list's PulseForge pack: " + perr);
+        }
+    }
     int refused = 0;  // tracks the server would not give (not found: the repository private or gone)
     for (const std::string& name : names) {
         if (sh.stop) return;
@@ -125,8 +176,12 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
     }
     // Not one track given (issue #207: the repository was made private): said plainly.
     if (sh.ready.load() == 0 && refused == int(names.size()))
-        sh.fail("PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand "
-                "in the data folder's pulseforge/assets/menu/.");
+        sh.fail(packTried ? "Neither the mods list's PulseForge pack nor PulseForge's GitHub repository can be reached. Its menu "
+                            "tracks can be put by hand in the data folder's pulseforge/assets/menu/."
+                          : "PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put "
+                            "by hand in the data folder's pulseforge/assets/menu/.");
+    else if (sh.ready.load() == int(names.size()))
+        sh.fail("");  // all of them in: what failed on the way (the repository's LFS files) does not matter
 }
 
 }  // namespace
@@ -135,17 +190,19 @@ ForgeFetch::~ForgeFetch() {
     if (!thread_.joinable()) return;
     if (sh_ && sh_->running.load()) {  // closing mid-download: the thread keeps what it shares and ends after its file
         sh_->stop = true;
+        sh_->xfer.stop = true;  // the pack's download too, what came kept for the next start
         thread_.detach();
     } else {
         thread_.join();
     }
 }
 
-void ForgeFetch::start(const std::string& gameDir, const std::string& destDir, const ForgeSource& src) {
+void ForgeFetch::start(const std::string& gameDir, const std::string& destDir, const ForgeSource& src, int streams) {
     if (sh_ && !(sh_->stop.load() && !sh_->running.load())) return;
     wait();
     sh_ = std::make_shared<Shared>();
     sh_->running = true;
+    sh_->streams = std::clamp(streams, 1, 16);
     std::shared_ptr<Shared> sh = sh_;
     thread_ = std::thread([sh, gameDir, destDir, src] {
         fetchAll(*sh, gameDir, pathOf(destDir), src);
@@ -154,7 +211,15 @@ void ForgeFetch::start(const std::string& gameDir, const std::string& destDir, c
 }
 
 void ForgeFetch::cancel() {
-    if (sh_) sh_->stop = true;
+    if (!sh_) return;
+    sh_->stop = true;
+    sh_->xfer.stop = true;
+}
+
+int ForgeFetch::packPercent() const {
+    if (!sh_ || !sh_->packNow.load()) return -1;
+    const uint64_t total = sh_->xfer.total.load(), done = sh_->xfer.done.load();
+    return total ? int(std::min<uint64_t>(100, done * 100 / total)) : 0;
 }
 
 bool ForgeFetch::cancelled() const { return sh_ && sh_->stop.load(); }

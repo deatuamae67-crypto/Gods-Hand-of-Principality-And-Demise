@@ -13,6 +13,7 @@
 #include "common.hpp"
 #include "platform.hpp"
 #include "raylib.h"
+#include "render_mode.hpp"
 #include "synth.hpp"
 
 namespace gh {
@@ -66,6 +67,182 @@ PcmPtr loadSongAudio(const std::string& path, double startFraction) {
 static Mixer* g_mixer = nullptr;
 static std::atomic<unsigned> g_seq{0};
 
+// The limiter on the game's own sound (issue #209): the setting asked for
+// (any thread) and, on the audio thread (or the render's, under mtx_), the
+// limiters at work with the buffers they fill - reserved once, so a buffer
+// (or the look-ahead filled after a start) allocates nothing.
+struct Mixer::SongLimiter {
+    std::mutex cfgM;  // guards wantMode and want
+    std::atomic<bool> dirty{false};
+    int wantMode = kSongLimitOff;
+    LimiterSettings want;
+    int mode = kSongLimitOff;
+    std::unique_ptr<AudioLimiter> whole, hits, track[kTrackCount];
+    std::vector<float> in, hitIn, trackIn[kTrackCount], sum;  // stereo, into the limiters
+    std::vector<float> out, hitOut, trackOut[kTrackCount];    // and out of them
+    SongLimiter() {
+        constexpr size_t kReserve = size_t(16384) * 2;
+        for (std::vector<float>* v : {&in, &hitIn, &sum, &out, &hitOut}) v->reserve(kReserve);
+        for (int t = 0; t < kTrackCount; ++t) {
+            trackIn[t].reserve(kReserve);
+            trackOut[t].reserve(kReserve);
+        }
+    }
+    void reset() {
+        for (AudioLimiter* l : {whole.get(), hits.get(), track[0].get(), track[1].get(), track[2].get()})
+            if (l) l->reset();
+    }
+};
+
+Mixer::Mixer() : lim_(std::make_unique<SongLimiter>()) {}
+Mixer::~Mixer() = default;
+
+void Mixer::setSongLimiter(int mode, const LimiterSettings& s) {
+    if (mode != kSongLimitWhole && mode != kSongLimitTracks) mode = kSongLimitOff;
+    LimiterSettings want = s;
+    want.disableLoudness = false;  // its 400 ms look-ahead would hold the game's sound back: the videos' alone
+    SongLimiter& L = *lim_;
+    std::lock_guard<std::mutex> lk(L.cfgM);
+    if (mode == L.wantMode && (mode == kSongLimitOff || want == L.want)) return;
+    L.wantMode = mode;
+    L.want = want;
+    L.dirty.store(true, std::memory_order_release);
+}
+
+// The song position heard: the input mixed so far less what the song
+// limiter still holds back (its look-ahead), across a loop's jump too.
+double Mixer::heardPos(double pos) const {
+    const unsigned lat = limLatency_.load(std::memory_order_relaxed);
+    if (lat == 0) return pos;
+    double h = pos - double(lat) * rate_.load();
+    if (loop_.load()) {
+        const double ls = loopStart_.load(), le = loopEnd_.load();
+        if (le > ls && h < ls && pos >= ls) h += le - ls;
+    }
+    return h;
+}
+
+// The song put at `frames`, what will be heard first: the input runs ahead
+// of it by the song limiter's look-ahead, filled before the next buffer.
+void Mixer::placeAt(double frames) {
+    pos_ = frames + double(limLatency_.load()) * rate_.load();
+    limPrime_.store(true);
+    placed_.fetch_add(1);  // after the two: a buffer being mixed meanwhile sees it and leaves them as they are
+}
+
+// A new song limiter setting taken up (under mtx_): the limiters made
+// afresh, and the input moved so that what is heard goes on where it was.
+void Mixer::applySongLimiter(double& pos) {
+    SongLimiter& L = *lim_;
+    if (!L.dirty.load(std::memory_order_acquire)) return;
+    std::unique_lock<std::mutex> lk(L.cfgM, std::try_to_lock);
+    if (!lk.owns_lock()) return;  // being set right now: the next buffer
+    L.dirty.store(false);
+    const int mode = L.wantMode;
+    const LimiterSettings s = L.want;
+    lk.unlock();
+    const double heard = heardPos(pos);
+    L.mode = mode;
+    L.whole.reset();
+    L.hits.reset();
+    for (auto& t : L.track) t.reset();
+    unsigned lat = 0;
+    if (mode != kSongLimitOff) {
+        LimiterSettings all = s;
+        if (mode == kSongLimitTracks) {
+            all.gainDb = 0;  // the tracks had the input gain (and make-up): the whole only kept under the limit
+            L.hits = std::make_unique<AudioLimiter>(s);
+            for (auto& t : L.track) t = std::make_unique<AudioLimiter>(s);
+            lat += L.hits->latency();
+        }
+        L.whole = std::make_unique<AudioLimiter>(all);
+        lat += L.whole->latency();
+    }
+    limLatency_.store(lat);
+    pos = heard + double(lat) * rate_.load();
+    limPrime_.store(lat > 0);
+}
+
+// `frames` frames of the song from pos through the song limiter, what comes
+// out (as many, once its look-ahead is full) into out when given; the
+// frames mixed (fewer: a streamed track held the song).
+unsigned Mixer::feedSong(float* out, unsigned frames, double& pos, bool wait) {
+    SongLimiter& L = *lim_;
+    const double rate = rate_.load();
+    const double pos0 = pos;
+    const bool split = L.mode == kSongLimitTracks;
+    L.in.assign(size_t(frames) * 2, 0.0f);
+    float* parts[kTrackCount] = {};
+    if (split)
+        for (int t = 0; t < kTrackCount; ++t) {
+            L.trackIn[t].assign(size_t(frames) * 2, 0.0f);
+            parts[t] = L.trackIn[t].data();
+        }
+    const unsigned n = mixTracksWait(L.in.data(), frames, pos, split ? parts : nullptr, wait);
+    if (n == 0) return 0;
+    if (split) {
+        L.hitIn.assign(size_t(n) * 2, 0.0f);
+        hitsOwnLimiter_ = true;
+        mixHits(L.hitIn.data(), n, pos0, rate);
+        hitsOwnLimiter_ = false;
+        mixCues(L.hitIn.data(), n, pos0, rate);
+        L.hits->process(L.hitIn.data(), n, L.hitOut);
+        L.sum = L.hitOut;
+        for (int t = 0; t < kTrackCount; ++t) {
+            if (!tracks_[t]) continue;  // no such track: nothing to add
+            L.track[t]->process(L.trackIn[t].data(), n, L.trackOut[t]);
+            const size_t m = std::min(L.sum.size(), L.trackOut[t].size());
+            for (size_t i = 0; i < m; ++i) L.sum[i] += L.trackOut[t][i];
+        }
+        L.whole->process(L.sum.data(), unsigned(L.sum.size() / 2), L.out);
+    } else {
+        mixHits(L.in.data(), n, pos0, rate);
+        mixCues(L.in.data(), n, pos0, rate);
+        L.whole->process(L.in.data(), n, L.out);
+    }
+    if (out) {
+        const size_t m = std::min(L.out.size(), size_t(n) * 2);
+        std::memcpy(out, L.out.data(), m * sizeof(float));
+        if (m < size_t(n) * 2) std::memset(out + m, 0, (size_t(n) * 2 - m) * sizeof(float));
+        uint64_t sw = scopeWrite_.load(std::memory_order_relaxed);
+        for (unsigned f = 0; f < n; ++f)
+            scopeBuf_[sw++ & (kScopeSize - 1)].store(0.5f * (out[2 * f] + out[2 * f + 1]), std::memory_order_relaxed);
+        scopeWrite_.store(sw, std::memory_order_release);
+    }
+    return n;
+}
+
+bool Mixer::mixSong(float* out, unsigned frames, double& pos, bool wait) {
+    applySongLimiter(pos);
+    SongLimiter& L = *lim_;
+    if (L.mode == kSongLimitOff) {
+        const double pos0 = pos;
+        const unsigned n = mixTracksWait(out, frames, pos, nullptr, wait);
+        if (n > 0) {
+            mixHits(out, n, pos0, rate_.load());
+            mixCues(out, n, pos0, rate_.load());
+        }
+        return n < frames;
+    }
+    if (limPrime_.load()) {
+        // After a start, a jump or a new setting: the look-ahead filled with
+        // the song from where it is heard (the limiters' first frames in give
+        // none out), so the next buffer out is the song from there.
+        const unsigned lat = limLatency_.load();
+        double p = heardPos(pos);
+        L.reset();
+        if (feedSong(nullptr, lat, p, wait) < lat) {
+            std::memset(out, 0, size_t(frames) * 2 * sizeof(float));
+            return true;  // a streamed track not decoded yet: again next buffer
+        }
+        pos = p;
+        limPrime_.store(false);
+    }
+    const unsigned n = feedSong(out, frames, pos, wait);
+    if (n < frames) std::memset(out + size_t(n) * 2, 0, size_t(frames - n) * 2 * sizeof(float));
+    return n < frames;
+}
+
 static void streamCallback(void* buffer, unsigned int frames) {
     if (g_mixer) g_mixer->audioCallback(static_cast<float*>(buffer), frames);
     else std::memset(buffer, 0, size_t(frames) * 2 * sizeof(float));
@@ -114,7 +291,7 @@ void Mixer::setOffline(bool on) {
     haveLast_ = false;
     if (!on && !audioOk_ && playing_) {  // the fallback clock goes on from the mixed position
         fbStart_ = nowSec();
-        fbStartPos_ = pos_.load() / kRate;
+        fbStartPos_ = heardPos(pos_.load()) / kRate;
     }
 }
 
@@ -133,7 +310,7 @@ void Mixer::setTracks(PcmPtr inst, PcmPtr vp, PcmPtr vo) {
     tracks_[kInst] = std::move(inst);
     tracks_[kVoicePlayer] = std::move(vp);
     tracks_[kVoiceOpponent] = std::move(vo);
-    pos_ = 0.0;
+    placeAt(0.0);
     loop_ = false;
     for (int i = 0; i < kTrackCount; ++i) { trackVol_[i] = 1.0f; curVol_[i] = 1.0f; }
     fadeGain_ = 1.0f;
@@ -146,7 +323,7 @@ void Mixer::setTracks(PcmPtr inst, PcmPtr vp, PcmPtr vo) {
 void Mixer::play(double fromSec) {
     clearHits();  // hitsounds belong to where the song was
     hintStreams(fromSec);
-    pos_ = fromSec * kRate;
+    placeAt(fromSec * kRate);
     fbStart_ = nowSec();
     fbStartPos_ = fromSec;
     paused_ = false;
@@ -174,14 +351,14 @@ void Mixer::stop() {
     clearHits();  // hitsounds belong to where the song was
     playing_ = false;
     paused_ = false;
-    pos_ = 0.0;
+    placeAt(0.0);
     fbStartPos_ = 0;
 }
 
 void Mixer::seek(double sec) {
     clearHits();  // hitsounds belong to where the song was
     hintStreams(sec);
-    pos_ = sec * kRate;
+    placeAt(sec * kRate);
     fbStart_ = nowSec();
     fbStartPos_ = sec;
     haveLast_ = false;
@@ -226,12 +403,12 @@ double Mixer::lengthSec() const {
 }
 
 double Mixer::rawTime() const {
-    if (offline_.load()) return pos_.load() / kRate;
+    if (offline_.load()) return heardPos(pos_.load()) / kRate;
     if (!audioOk_) {
         if (!playing_) return fbStartPos_;
         return fbStartPos_ + (nowSec() - fbStart_) * rate_.load();
     }
-    return pos_.load() / kRate;
+    return heardPos(pos_.load()) / kRate;
 }
 
 bool Mixer::ended() const {
@@ -254,14 +431,14 @@ double Mixer::estimate(double now) const {
         n = cbFrames_.load(std::memory_order_relaxed);
         if (g_seq.load(std::memory_order_acquire) == s0) break;
     }
-    const double end = pos / kRate;
+    const double end = heardPos(pos) / kRate;  // what has come out of the song limiter
     if (!playing_) return end;
     double est = end - double(n) * rate_.load() / kRate + (now - t) * rate_.load();
     return std::min(est, end);
 }
 
 double Mixer::time(double now) {
-    if (offline_.load()) return pos_.load() / kRate;  // the rendering mode: exactly what was mixed
+    if (offline_.load()) return heardPos(pos_.load()) / kRate;  // the rendering mode: exactly what was mixed
     if (stalled_.load() && haveLast_ && playing_) {  // waiting for a streamed track: the clock holds
         lastNow_ = now;
         return lastValue_;
@@ -313,15 +490,15 @@ void Mixer::audioCallback(float* out, unsigned frames) {
         if (!offline) publish(pos_.load());
         return;
     }
+    const unsigned placed = placed_.load();
     double pos = pos_.load();
-    const double pos0 = pos;
-    const bool stalled = mixTracks(out, frames, pos);
-    stalled_.store(stalled);
-    if (!stalled) {
-        mixHits(out, frames, pos0, rate_.load());
-        mixCues(out, frames, pos0, rate_.load());
+    stalled_.store(mixSong(out, frames, pos, false));
+    if (placed_.load() != placed) {  // played or moved meanwhile (play, seek): from there, next buffer
+        limPrime_.store(true);
+        publish(pos_.load());
+    } else {
+        publish(pos);
     }
-    publish(pos);
 }
 
 void Mixer::mixOffline(float* out, unsigned frames) {
@@ -331,16 +508,28 @@ void Mixer::mixOffline(float* out, unsigned frames) {
         return;
     }
     double pos = pos_.load();
+    // Every sample is wanted here: a streamed track's decoder is waited for
+    // rather than a gap left (it decodes far faster than a video renders).
+    mixSong(out, frames, pos, true);
+    pos_.store(pos);
+}
+
+unsigned Mixer::mixTracksWait(float* out, unsigned frames, double& pos, float* const* split, bool wait) {
     const double pos0 = pos;
-    // Every sample is wanted here: wait for a streamed track's decoder rather
-    // than leave a gap (it decodes far faster than a video renders).
-    for (int tries = 0; mixTracks(out, frames, pos); ++tries) {
-        if (tries >= 5000) break;  // ~5 s: something is wrong, leave the silence
+    float vol0[kTrackCount];
+    std::copy(curVol_, curVol_ + kTrackCount, vol0);
+    const float fade0 = fadeGain_;
+    for (int tries = 0;; ++tries) {
+        const unsigned n = mixTracks(out, frames, pos, split);
+        if (n == frames || !wait || tries >= 5000) return n;  // ~5 s: something is wrong, leave the silence
+        pos = pos0;  // the whole buffer again, from where it was
+        std::copy(vol0, vol0 + kTrackCount, curVol_);
+        fadeGain_ = fade0;
+        if (split)
+            for (int t = 0; t < kTrackCount; ++t)
+                if (split[t]) std::memset(split[t], 0, size_t(frames) * 2 * sizeof(float));
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    mixHits(out, frames, pos0, rate_.load());
-    mixCues(out, frames, pos0, rate_.load());
-    pos_.store(pos);
 }
 
 void Mixer::scope(float* out, size_t n, size_t behind) const {
@@ -493,7 +682,7 @@ void Mixer::mixHits(float* out, unsigned frames, double pos0, double rate) {
     }
     const int mode = hitMode_.load();
     if (mode != kHitCut) {
-        mixHitsPoly(out, frames, pos0, rate, *pcm, mode == kHitLimiter);
+        mixHitsPoly(out, frames, pos0, rate, *pcm, mode == kHitLimiter && !hitsOwnLimiter_);
         return;
     }
     poly_.clear();
@@ -582,14 +771,19 @@ void Mixer::mixHitsPoly(float* out, unsigned frames, double pos0, double rate, c
     }
 }
 
-bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
+unsigned Mixer::mixTracks(float* out, unsigned frames, double& posInOut, float* const* split) {
     double pos = posInOut;
     const double rate = rate_.load();
     const bool loop = loop_.load();
     const double ls = loopStart_.load(), le = loopEnd_.load();
     const float vol = volume_.load();
     const float fTarget = fadeTarget_.load(), fStep = fadeStep_.load();
-    const bool raw = rawTracks_.load() && offline_.load();  // the render's limiter takes the peaks (issue #157)
+    // The render's limiter takes the peaks (issue #157), or the song limiter
+    // (issue #209): the tracks summed as they are.
+    const bool raw = (rawTracks_.load() && offline_.load()) || lim_->mode != kSongLimitOff;
+    // The audio visualizer's samples: the tracks, or what comes out of the
+    // song limiter when it is on (mixSong) - what is heard, its dB count too.
+    const bool scopeTracks = lim_->mode == kSongLimitOff;
     float tv[kTrackCount];
     // A track's samples: all in `flat`, or in the blocks of a stream (the
     // two blocks used last are remembered for this callback).
@@ -643,6 +837,9 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
     for (; f < frames && !stalled; ++f) {
         float l = 0, r = 0;
         for (int t = 0; t < kTrackCount; ++t) curVol_[t] += (tv[t] - curVol_[t]) * 0.004f;
+        if (fadeGain_ < fTarget) fadeGain_ = std::min(fTarget, fadeGain_ + fStep);
+        else if (fadeGain_ > fTarget) fadeGain_ = std::max(fTarget, fadeGain_ - fStep);
+        const float gm = vol * fadeGain_;  // the music volume, with the fade
         if (pos >= 0) {
             const size_t i = size_t(pos);
             const float fr = float(pos - double(i));
@@ -669,25 +866,27 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
                     a = w.flat + i * size_t(w.ch);
                     b = w.flat + j * size_t(w.ch);
                 }
+                float tl, tr;
                 if (w.ch == 2) {
                     const float al = a[0] * ga, ar = a[1] * ga;
-                    l += al + (b[0] * gb - al) * fr;
-                    r += ar + (b[1] * gb - ar) * fr;
+                    tl = al + (b[0] * gb - al) * fr;
+                    tr = ar + (b[1] * gb - ar) * fr;
                 } else {
                     const float am = a[0] * ga;
-                    const float s = am + (b[0] * gb - am) * fr;
-                    l += s;
-                    r += s;
+                    tl = tr = am + (b[0] * gb - am) * fr;
+                }
+                l += tl;
+                r += tr;
+                if (split && split[t]) {  // each track on its own (the song limiter's Each track)
+                    split[t][2 * f] = tl * gm;
+                    split[t][2 * f + 1] = tr * gm;
                 }
             }
             if (stalled) break;
         }
-        scopeBuf_[sw++ & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
-        if (fadeGain_ < fTarget) fadeGain_ = std::min(fTarget, fadeGain_ + fStep);
-        else if (fadeGain_ > fTarget) fadeGain_ = std::max(fTarget, fadeGain_ - fStep);
-        const float g = vol * fadeGain_;
-        out[2 * f] = raw ? l * g : softClip(l * g);
-        out[2 * f + 1] = raw ? r * g : softClip(r * g);
+        if (scopeTracks) scopeBuf_[sw++ & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
+        out[2 * f] = raw ? l * gm : softClip(l * gm);
+        out[2 * f + 1] = raw ? r * gm : softClip(r * gm);
         pos += rate;
         if (loop && le > ls && pos >= le) pos -= (le - ls);
     }
@@ -700,7 +899,7 @@ bool Mixer::mixTracks(float* out, unsigned frames, double& posInOut) {
             if (w.s) w.s->playPos.store(at, std::memory_order_relaxed);
     }
     posInOut = pos;
-    return stalled;
+    return f;
 }
 
 // ------------------------------------------------------------------ sfx --

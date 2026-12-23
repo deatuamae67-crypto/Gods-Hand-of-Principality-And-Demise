@@ -27,7 +27,9 @@
 #include "ghx_chart.hpp"
 #include "json.hpp"
 #include "psych.hpp"
+#include "sha256.hpp"
 #include "thr_chart.hpp"
+#include "vfs.hpp"
 
 namespace gh {
 
@@ -781,6 +783,75 @@ int mergeChartFiles(const std::string& out, const std::vector<std::string>& part
                 res.sections, res.events, (unsigned long long)res.bytes, res.mode == MergeMode::Overlay ? "overlay" : "append",
                 res.seconds);
     return 0;
+}
+
+std::string layeredChartFile(const std::vector<std::string>& parts, const std::string& cacheDir, std::string& err, uint64_t* notes,
+                             bool* made) {
+    if (made) *made = false;
+    if (parts.empty()) {
+        err = "no charts";
+        return {};
+    }
+    auto P = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
+    std::string dir = cacheDir;
+    if (!dir.empty() && dir.back() != '/' && dir.back() != '\\') dir += '/';
+    Sha256 key;
+    for (const std::string& part : parts) {
+        uint64_t size = 0;
+        fs::file_time_type when{};
+        if (!vfs::fileSize(part, size)) {
+            err = "cannot read " + part;
+            return {};
+        }
+        vfs::writeTime(part, when);
+        const std::string id =
+            part + '|' + std::to_string(size) + '|' + std::to_string(int64_t(when.time_since_epoch().count())) + '\n';
+        key.update(id.data(), id.size());
+    }
+    std::error_code ec;
+    fs::create_directories(P(dir), ec);
+    const std::string stem = dir + key.finishHex().substr(0, 24);
+    const std::string out = stem + ".ghx";
+    if (fs::exists(P(out), ec)) {  // put together before: as it is (and kept the longest)
+        fs::last_write_time(P(out), fs::file_time_type::clock::now(), ec);
+        return out;
+    }
+    // A mod read inside its zip: its charts unpacked for the merge.
+    std::vector<std::string> files;
+    for (const std::string& part : parts) {
+        files.push_back(vfs::openable(part));
+        if (files.back().empty()) {
+            err = "cannot read " + part;
+            return {};
+        }
+    }
+    MergeResult res;
+    const std::string tmp = stem + ".writing.ghx";  // written by its extension: a .ghx
+    if (!mergeChartParts(files, tmp, MergeMode::Overlay, res, err)) {
+        fs::remove(P(tmp), ec);
+        return {};
+    }
+    fs::rename(P(tmp), P(out), ec);
+    if (ec) {
+        fs::remove(P(tmp), ec);
+        err = "cannot keep " + out;
+        return {};
+    }
+    // The ones used longest ago go: six kept (each can be big).
+    std::vector<std::pair<fs::file_time_type, fs::path>> kept;
+    const auto dayAgo = fs::file_time_type::clock::now() - std::chrono::hours(24);
+    for (const fs::directory_entry& f : fs::directory_iterator(P(dir), ec)) {
+        if (!f.is_regular_file(ec) || f.path().extension() != ".ghx") continue;
+        const auto when = fs::last_write_time(f.path(), ec);
+        const auto name = f.path().filename().u8string();
+        if (std::string(name.begin(), name.end()).find(".writing.") == std::string::npos) kept.emplace_back(when, f.path());
+        else if (when < dayAgo) fs::remove(f.path(), ec);  // left by a game that closed while writing it
+    }
+    std::sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = 6; i < kept.size(); ++i) fs::remove(kept[i].second, ec);
+    if (notes) *notes = res.notes;
+    if (made) *made = true;
+    return out;
 }
 
 }  // namespace gh

@@ -203,6 +203,7 @@ add_library(gh_core STATIC
   src/hscript.cpp
   src/hscript_bridge.cpp
   src/session.cpp
+  src/rating_names.cpp
   src/count.cpp
   src/count_charts.cpp
   src/json_merge.cpp
@@ -445,6 +446,8 @@ if(GH_BUILD_TESTS)
       testRaidCharts
       testGhnCharts
       testJsonMerge
+      testSplitCharts
+      testRatingNames
       testThrCharts
       testAutoChartFiles
       testAudioSeconds

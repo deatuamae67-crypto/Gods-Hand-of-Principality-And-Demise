@@ -14,7 +14,8 @@
 
 namespace gh {
 
-struct PcmStream;  // audio_decode.hpp
+struct PcmStream;        // audio_decode.hpp
+struct LimiterSettings;  // render_mode.hpp
 
 // 16-bit PCM at 44.1 kHz, mono or interleaved stereo: all of it in `data`,
 // or (a song file) decoded in the background into `stream` while it plays.
@@ -42,6 +43,8 @@ public:
     static constexpr int kRate = 44100;
     enum Track { kInst = 0, kVoicePlayer = 1, kVoiceOpponent = 2, kTrackCount = 3 };
 
+    Mixer();
+    ~Mixer();
     bool init(bool useDevice=true); // false selects the existing steady-clock fallback
     void shutdown();
     bool audioOk() const { return audioOk_; }
@@ -109,9 +112,25 @@ public:
     // could bring them down whole).
     void setRawTracks(bool on) { rawTracks_.store(on); }
 
+    // The limiter on the game's own sound (issue #209), as it is played - in
+    // game and in Render Mode videos alike. kSongLimitTracks: the instrumental,
+    // each voice track and the hit sounds (with the countdown's) each through
+    // a limiter of its own, then all of them together through one more, with
+    // no gain of its own, so the sum stays under the limit too.
+    // kSongLimitWhole: everything together through one. Its settings are the
+    // Render mode limiter's, without the loudness stage, whose 400 ms
+    // look-ahead would hold the game's sound back. The limiter holds the sound
+    // back by its look-ahead (a few ms): the song clock is what comes out of
+    // it, so the notes stay on the sound. Any thread; applied from the next
+    // buffer mixed.
+    enum SongLimit { kSongLimitOff = 0, kSongLimitWhole = 1, kSongLimitTracks = 2 };
+    void setSongLimiter(int mode, const LimiterSettings& s);
+    double songLimiterDelay() const { return double(limLatency_.load()) / kRate; }  // seconds held back (0: off)
+
     // The song as it was last mixed (the tracks in mono, before the music
-    // volume), for the audio visualizer: copies the `n` samples that end
-    // `behind` samples before the newest one. Any thread.
+    // volume; with the song limiter on, what comes out of it, as heard), for
+    // the audio visualizer: copies the `n` samples that end `behind` samples
+    // before the newest one. Any thread.
     static constexpr size_t kScopeSize = 16384;  // a power of two
     void scope(float* out, size_t n, size_t behind = 0) const;
     uint64_t scopeWritten() const { return scopeWrite_.load(std::memory_order_acquire); }
@@ -176,9 +195,27 @@ private:
     void mixCues(float* out, unsigned frames, double pos0, double rate);
     std::vector<float> hitBus_;    // this buffer's hits, before the limiter
     float limEnv_ = 0;             // the limiter's level
-    // Mixes `frames` frames from `pos` into out (pos moves on); true when a
-    // streamed track has not decoded that part yet (silence, pos kept).
-    bool mixTracks(float* out, unsigned frames, double& pos);
+    // Mixes `frames` frames from `pos` into out (pos moves on) - each track
+    // also into split[track] when given (stereo, at the music volume) - and
+    // gives how many it mixed: fewer when a streamed track has not decoded the
+    // rest yet (silence; pos moved on by those mixed).
+    unsigned mixTracks(float* out, unsigned frames, double& pos, float* const* split = nullptr);
+    // The same; `wait` (rendering): a streamed track's decoder waited for.
+    unsigned mixTracksWait(float* out, unsigned frames, double& pos, float* const* split, bool wait);
+    // The song (tracks, hits, cues) from pos into out, through the song
+    // limiter when one is on; true when a streamed track held it (audio
+    // thread or rendering, under mtx_).
+    bool mixSong(float* out, unsigned frames, double& pos, bool wait);
+    struct SongLimiter;  // audio.cpp: the setting asked for, the limiters and their buffers
+    std::unique_ptr<SongLimiter> lim_;
+    std::atomic<unsigned> limLatency_{0};  // output frames the song limiter holds back
+    std::atomic<bool> limPrime_{false};    // its look-ahead to fill before the next buffer
+    std::atomic<unsigned> placed_{0};      // how many times the song was put somewhere (placeAt)
+    bool hitsOwnLimiter_ = false;          // the hit sounds go through a song limiter of their own (audio thread)
+    void applySongLimiter(double& pos);    // a new setting taken up (under mtx_)
+    unsigned feedSong(float* out, unsigned frames, double& pos, bool wait);
+    double heardPos(double pos) const;     // the input position less what the song limiter holds back
+    void placeAt(double frames);           // the song put where it will be heard from
     std::atomic<double> loopStart_{0}, loopEnd_{0};
     std::unique_ptr<std::atomic<float>[]> scopeBuf_{new std::atomic<float>[kScopeSize]()};
     std::atomic<uint64_t> scopeWrite_{0};  // samples written so far

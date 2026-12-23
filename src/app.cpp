@@ -269,6 +269,17 @@ std::vector<std::string> App::skinRoots() const {
     return r;
 }
 
+std::vector<std::string> App::ratingRoots() const {
+    std::vector<std::string> r{userDir};
+    for (const std::string& m : library.allAssetRoots()) r.push_back(m);
+    if (!psychFolderInUse.empty()) {
+        std::string b = psychFolderInUse;
+        if (b.back() != '/' && b.back() != '\\') b += '/';
+        for (const char* sub : {"assets/shared/", "assets/", ""}) r.push_back(b + sub);
+    }
+    return r;
+}
+
 std::vector<std::string> App::characterRoots() const {
     std::vector<std::string> r;
     if (!psychFolderInUse.empty()) {
@@ -342,8 +353,8 @@ bool App::nextForgeTrack() {
 
 void App::chooseMenuMusic() {
     PsychUi& ui = psychUi();
-    // No copy has PulseForge's music: it comes from PulseForge's repository
-    // (issue #64), and plays from its first track in (run()).
+    // No copy has PulseForge's music: it comes from the mods list's PulseForge
+    // pack (or PulseForge's repository, issue #64), and plays from its first track in (run()).
     // Turned off (Options > Download PulseForge music): it stops after its file.
     if (!settings.pulseForgeDownload) forgeFetch.cancel();
     // 3.0.0 (issue #207): PulseForge's tracks are the menus' music in every
@@ -353,7 +364,7 @@ void App::chooseMenuMusic() {
         platform::log("PulseForge menu music: fetching it from PulseForge's GitHub repository");
         forgeFetchSeen_ = 0;
         forgeFetchDone_ = false;
-        forgeFetch.start(base, platform::userDir() + "pulseforge/assets/menu/");
+        forgeFetch.start(base, platform::userDir() + "pulseforge/assets/menu/", pulseForgeSource(), settings.downloadStreams);
     }
     // Menu music: PulseForge's tracks (over the Psych interface's freakyMenu
     // too in PulseForge's look), Psych's freakyMenu while that interface is
@@ -1044,6 +1055,7 @@ void App::frame() {
     input.setWheelNav(state_ && state_->wheelMoves());
     input.beginFrame(dt);
     mixer.setHitMode(settings.hitsoundMode);  // Options: Hit sound polyphony
+    mixer.setSongLimiter(settings.songLimiter, limiterSettings());  // Options: Limit the game's sound (issue #209)
     if (GetScreenWidth() != shownW_ || GetScreenHeight() != shownH_) {
         shownW_ = GetScreenWidth();
         shownH_ = GetScreenHeight();
@@ -1569,23 +1581,14 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.fps = settings.renderFps;
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;
+    o.speed = settings.renderSpeed;
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
-    LimiterSettings game;
-    game.ceilingDb = settings.renderLimitCeiling;
-    game.gainDb = settings.renderLimitGain;
-    game.releaseMs = settings.renderLimitRelease;
-    game.lookMs = settings.renderLimitLook;
-    game.truePeak = settings.renderLimitTruePeak;
-    game.disableLoudness = settings.renderLimitNoLoudness;
-    game.loudnessLufs = settings.renderLimitLufs;
-    // Limiter style (issue #176): Shotcut's, with its own three settings, or
-    // the game's; Brickwall (issue #189), with its type and its own settings.
-    o.limit = settings.renderLimitStyle == 2
-                  ? LimiterSettings::forBrickwall(game, settings.renderBrickType, settings.renderBrickGain, settings.renderBrickLimit,
-                                                  settings.renderBrickHold, settings.renderBrickRelease, settings.renderBrickMakeup)
-                  : LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
-                                              settings.renderShotcutRelease);
+    o.limit = limiterSettings();
+    // The game's own sound limited already (issue #209), with these very
+    // settings: the video's limiter adds no gain of its own (it would be the
+    // second time), only holds the peaks - and the loudness, if asked.
+    if (settings.songLimiter != Mixer::kSongLimitOff) o.limit.gainDb = 0;
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);
@@ -1607,6 +1610,24 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     lastSwap_ = 0;
     platform::log("rendering " + title + " " + diff + TextFormat(" at %dx%d, %d fps", o.width, o.height, o.fps));
     return true;
+}
+
+LimiterSettings App::limiterSettings() const {
+    LimiterSettings game;
+    game.ceilingDb = settings.renderLimitCeiling;
+    game.gainDb = settings.renderLimitGain;
+    game.releaseMs = settings.renderLimitRelease;
+    game.lookMs = settings.renderLimitLook;
+    game.truePeak = settings.renderLimitTruePeak;
+    game.disableLoudness = settings.renderLimitNoLoudness;
+    game.loudnessLufs = settings.renderLimitLufs;
+    // Limiter style (issue #176): Shotcut's, with its own three settings, or
+    // the game's; Brickwall (issue #189), with its type and its own settings.
+    return settings.renderLimitStyle == 2
+               ? LimiterSettings::forBrickwall(game, settings.renderBrickType, settings.renderBrickGain, settings.renderBrickLimit,
+                                               settings.renderBrickHold, settings.renderBrickRelease, settings.renderBrickMakeup)
+               : LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
+                                           settings.renderShotcutRelease);
 }
 
 void App::stopRender() {

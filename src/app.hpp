@@ -340,6 +340,9 @@ public:
     // Where characters are looked for (Options > Characters..., the game's
     // own songs): the Psych copy in use, then every installed mod in order.
     std::vector<std::string> characterRoots() const;
+    // Where Options > Rating names looks for lists (data/ratingQuotes/): the
+    // game's own user folder, every installed mod, then the Psych copy in use.
+    std::vector<std::string> ratingRoots() const;
     // During a song: the Psych interface takes what the song's own mod has
     // first (fonts, health bar, notes, ratings, sounds); {} goes back.
     void psychUiForSong(const std::vector<std::string>& modRoots);
@@ -351,6 +354,7 @@ public:
     bool renderCli = false;  // --render: the rendering mode for this run
     bool wantsRender() const;
     bool startRender(const std::string& title, const std::string& diff);  // false (and a notice) if it cannot
+    LimiterSettings limiterSettings() const;  // Options > Render mode > Limiter audio's (also the game's sound, issue #209)
     void stopRender();
     std::string renderLabel;  // where the song is ("1:23 / 3:05"), shown while recording
     double renderSongAt = 0, renderSongLen = 0;  // the same in seconds: how much is left to record

@@ -50,9 +50,12 @@ enum SongPercentPlace : int { kPercentOff, kPercentLeft, kPercentMiddle, kPercen
 // fall, or set times.
 enum PopupSpeed : int { kPopupBpm, kPopupFull, kPopupSlow, kPopupMedium, kPopupFast, kPopupSpeedCount };
 // Options > YT watermark place (issue #104): where the player's own text goes.
-enum YtPlace : int { kYtBottomRight, kYtTopRight, kYtTopLeft, kYtBottomLeft, kYtMiddle, kYtTopMiddle, kYtBottomMiddle, kYtPlaceCount };
+// Bouncing: across the screen and off its edges (the mm2oe3s showcase's floating text).
+enum YtPlace : int {
+    kYtBottomRight, kYtTopRight, kYtTopLeft, kYtBottomLeft, kYtMiddle, kYtTopMiddle, kYtBottomMiddle, kYtBouncing, kYtPlaceCount
+};
 inline constexpr const char* kYtPlaceNames[kYtPlaceCount] = {"Bottom right", "Top right", "Top left", "Bottom left",
-                                                             "Middle", "Top middle", "Bottom middle"};
+                                                             "Middle", "Top middle", "Bottom middle", "Bouncing"};
 // Options > Talk key (issue #206): push-to-talk's key, and its name.
 inline constexpr int kVoiceKeyCount = 6;
 inline constexpr int kVoiceKeys[kVoiceKeyCount] = {86 /*V*/, 66 /*B*/, 84 /*T*/, 342 /*left alt*/, 346 /*right alt*/, 345 /*right ctrl*/};
@@ -219,6 +222,7 @@ struct Settings {
     int renderFps = 60;
     int renderEncoder = 7;    // renderEncoders(); 7: Auto (the graphics card's encoder when it works, else x264)
     int renderBitrate = 20;   // Mbps; 0 lossless (issue #94)
+    int renderSpeed = 1;      // Options > Encoding speed: RenderSpeed (Faster, Balanced, Smaller files)
     bool renderAudio = true;
     bool extraKeys = true;     // OFF: every chart has 4 keys, like Psych and JS Engine
     int noteCounter = 1;       // HUD note counter: 0 off, 1 your side, 2 both sides
@@ -318,6 +322,11 @@ struct Settings {
     int renderBrickType = 0;
     float renderBrickGain = 0, renderBrickLimit = -1.0f, renderBrickHold = 10, renderBrickRelease = 50;
     bool renderBrickMakeup = false;
+    // The game's own sound limited as it plays (issue #209), with the limiter
+    // settings above (not Disable loudness): Mixer::SongLimit - 0 off (only
+    // the videos), 1 the whole sound, 2 each track (the instrumental, the
+    // voices, the hit sounds) and then the whole.
+    int songLimiter = 0;
     bool renderCountdown = true;
     // JS Engine's Characters and BG (#104, #107): off, songs draw no stage, no
     // characters and no background video - the notes and the HUD over black
@@ -405,6 +414,20 @@ struct Settings {
     bool autoChart = false;     // AUTOCHART on the main menu (issue #36: shown only when turned on)
     bool autoChartTrained = true;  // AutoChart charts with what it learned from the mods' charts (when it was trained)
     bool jsonMerging = false;   // JSON MERGING on the main menu (the same)
+    // Play split charts together (Threadripper's Run Split Charts): every
+    // chart of the song - each of its difficulties, the parts of a chart split
+    // in files - played at once, layered (Library::prepare).
+    bool splitCharts = false;
+    // Options > Rating names: the score line's word for how a song is going.
+    // "" Auto (Psych's with its interface, the game's ranks otherwise),
+    // "Psych", "Ranks", the game's own lists (rating_names.cpp) or a mod's
+    // data/ratingQuotes/ list by its name.
+    std::string ratingNames;
+    // Threadripper Lite's mod files: the loading screen's tips (0 off, 1 the
+    // game's, 2 the song's mod's data/funnyTips.txt too) and the window's
+    // name during a mod's songs (data/windowTitleBase.txt).
+    int loadingTips = 2;
+    bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
     bool visualizer = true;     // the audio visualizer in the top-right corner of songs
@@ -704,6 +727,12 @@ struct Settings {
         f("sortNotes", sortNotes, 0, 4);
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
+        f("songLimiter", songLimiter, 0, 2);
+        f("splitCharts", splitCharts);
+        f("renderSpeed", renderSpeed, 0, 2);
+        f("ratingNames", ratingNames);
+        f("loadingTips", loadingTips, 0, 2);
+        f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);
         f("renderLimitRelease", renderLimitRelease, 5.0f, 2000.0f);

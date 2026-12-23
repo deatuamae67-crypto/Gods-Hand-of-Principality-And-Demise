@@ -30,6 +30,7 @@
 #include "keys.hpp"
 #include "lua_host.hpp"
 #include "raylib.h"
+#include "rating_names.hpp"
 #include "replay.hpp"
 #include "scene.hpp"
 #include "scene_draw.hpp"
@@ -219,6 +220,9 @@ private:
     void bopIcons(int64_t beat);
     void updateIconBounce(double dt);
     std::string psychScoreLine() const;
+    // The score line's rating word (Options > Rating names; a script's
+    // ratingName first): psychLine, Psych's own score line's.
+    std::string ratingName(bool psychLine) const;
     void updateScoreText(bool miss);  // Psych's updateScore: preUpdateScore, the text, onUpdateScore
     void refreshScoreLine();          // the values changed by a script, without the callbacks
     scene::Sprite* hudObject(const char* name) const;  // nullptr outside Psych songs
@@ -244,6 +248,7 @@ private:
     void updateScriptSpans();
     void setScriptGlobals();
     void updateStatGlobals();
+    void updateChartGlobals();  // Threadripper's chartNotesPassed, chartNPS... every frame (HUD scripts made for it)
     void psychUpdate(double dt);
     void psychDraw();
     void psychNoteHit(const GameEvent& ev, bool opponent);
@@ -432,6 +437,9 @@ private:
     // Game Modifiers that change the chart (issue #104): Play Both Sides
     // (receptors in the middle, the opponent's hidden) and Jack Amount.
     bool bothSides_ = false;
+    // Play split charts together: the song's charts layered (Library::prepare) -
+    // its scores kept apart (#split), no replay (one replays the chart alone).
+    bool layered_ = false;
     int jacks_ = 0;
     int notesPerHit_ = 1;  // Notes per hit: each note that many real notes
     bool middle() const { return app().settings.middlescroll || bothSides_; }
@@ -531,6 +539,7 @@ private:
     // coming on screen, the ones hit this frame without being drawn, and the
     // most of each - every note of a stack, times the note multiplier.
     Count rendered_, skippedNow_, maxRendered_, maxSkipped_;
+    bool chartGlobalsSet_ = false;  // the chart's totals given to the scripts (updateChartGlobals)
     // Options: Showcase mode (issue #69) for this song - the preset
     // (kShowcase...) and its green screen.
     int showcase_ = 0;
@@ -822,6 +831,15 @@ private:
     double holdRefresh_[2][kMaxKeys] = {};
     RenderTexture2D hudRt_{};
     std::string ratingNameOverride_, ratingFcOverride_;
+    // Options > Rating names, as the song started: 0 Auto, 1 Psych's, 2 the
+    // game's ranks, 3 ratingList_ (the game's own list or a mod's).
+    int ratingKind_ = 0;
+    RatingList ratingList_;
+    // The song's mod's own (Threadripper Lite's data/ files): the loading
+    // screen's tips and the window's name; tipSeed_ picks where the tips start.
+    std::vector<std::string> modTips_;
+    std::string modTitle_;
+    unsigned tipSeed_ = 0;
     double speedTweenFrom_ = 1, speedTweenTo_ = 1, speedTweenT_ = 0, speedTweenDur_ = 0;
     std::string speedTweenEase_ = "linear";
     double mustHitSectionFlag_ = 1;

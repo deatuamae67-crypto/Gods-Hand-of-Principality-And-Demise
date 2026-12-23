@@ -16,6 +16,7 @@
 #include "ghx_psych_policy.hpp"
 #include "common.hpp"
 #include "json.hpp"
+#include "json_merge.hpp"
 #include "mod_install.hpp"
 #include "sha256.hpp"
 #include "vfs.hpp"
@@ -174,8 +175,36 @@ static std::string pagedGhxShortfall(const SongEntry& e, const std::string& base
 }
 #endif
 
+// Play split charts together: the song's charts (the one picked first, then
+// the others by name, each file once) put together (layeredChartFile). ""
+// when the song has one chart or they cannot be (err).
+static std::string layeredChart(const SongEntry& e, size_t picked, const std::string& cache, std::vector<std::string>& parts,
+                                std::string& err) {
+    parts.clear();
+    parts.push_back(e.chartPaths[picked]);
+    std::vector<std::string> rest;
+    for (size_t i = 0; i < e.chartPaths.size(); ++i)
+        if (i != picked && !e.chartPaths[i].empty() && std::find(parts.begin(), parts.end(), e.chartPaths[i]) == parts.end() &&
+            std::find(rest.begin(), rest.end(), e.chartPaths[i]) == rest.end())
+            rest.push_back(e.chartPaths[i]);
+    std::sort(rest.begin(), rest.end(), [](const std::string& a, const std::string& b) { return toLower(a) < toLower(b); });
+    parts.insert(parts.end(), rest.begin(), rest.end());
+    if (parts.size() < 2) {
+        parts.clear();
+        return {};
+    }
+    uint64_t notes = 0;
+    bool made = false;
+    const std::string out = layeredChartFile(parts, cache, err, &notes, &made);
+    if (out.empty()) parts.clear();
+    else if (made)
+        std::printf("[split charts] %zu charts of %s played together (%s notes)\n", parts.size(), e.title.c_str(),
+                    std::to_string(notes).c_str());
+    return out;
+}
+
 Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
-                          const std::string& chartFile, bool pagedGhx, const Chart* chart) {
+                          const std::string& chartFile, bool pagedGhx, const Chart* chart, const std::string& layerCache) {
     Prepared p;
     std::vector<psych::ChartEvent> fileEvents;  // events.json's (for a .ghx read whole after all, issue #191)
     // A chart given instead of the song's own (the chart editor's preview,
@@ -291,6 +320,13 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
             std::string err;
             p.chartPath = e.chartPaths[idx];
+            // What is read: the chart picked, or all of the song's together.
+            std::string from = p.chartPath;
+            if (!layerCache.empty()) {
+                p.layeredFile = layeredChart(e, idx, layerCache, p.layered, p.layerError);
+                if (!p.layeredFile.empty()) from = p.layeredFile;
+                else if (!p.layerError.empty()) std::printf("[split charts] %s: %s\n", e.title.c_str(), p.layerError.c_str());
+            }
             bool loaded = false;
 #ifdef GH_ENABLE_GHX
             // Paged, each record a note, up to what the paged reader admits.
@@ -299,10 +335,10 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             // read whole when the chart can be: run by run past ten million
             // records (ghx_listed.hpp).
             std::string pagedWhy;
-            if (pagedGhx && hasGhxExtension(p.chartPath) && !mirror &&
-                ghxDeclaredNotes(p.chartPath) <= ghxDesktopAdmission().maxNotes) {
+            if (pagedGhx && hasGhxExtension(from) && !mirror &&
+                ghxDeclaredNotes(from) <= ghxDesktopAdmission().maxNotes) {
                 try {
-                    p.paged=std::make_unique<GhxGameplaySource>(p.chartPath,diff,extraKeys,ghxDesktopAdmission());
+                    p.paged=std::make_unique<GhxGameplaySource>(from,diff,extraKeys,ghxDesktopAdmission());
                     if (!p.paged->chronological()) throw std::runtime_error("Paged GHX requires globally time-ordered records");
                     p.chart=p.paged->metadata();
                     ghxMinScrollMultiplier(p.chart);
@@ -310,7 +346,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
                 } catch(const std::exception& ex) {pagedWhy=ex.what();p.paged.reset();p.chart=Chart();}
             }
 #endif
-            if (!loaded && !loadChartFile(p.chartPath, diff, p.chart, err, meta, 0, extraKeys)) {
+            if (!loaded && !loadChartFile(from, diff, p.chart, err, meta, 0, extraKeys)) {
 #ifdef GH_ENABLE_GHX
                 if (!pagedWhy.empty()) err = pagedWhy + "; " + err;
 #endif
@@ -379,7 +415,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             std::string meta, werr;
             if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
             Chart whole;
-            if (loadChartFile(p.chartPath, diff, whole, werr, meta, 0, extraKeys)) {
+            if (loadChartFile(p.layeredFile.empty() ? p.chartPath : p.layeredFile, diff, whole, werr, meta, 0, extraKeys)) {
                 if (whole.title.empty()) whole.title = e.title;
                 whole.difficulty = diff;
                 whole.events.insert(whole.events.end(), fileEvents.begin(), fileEvents.end());

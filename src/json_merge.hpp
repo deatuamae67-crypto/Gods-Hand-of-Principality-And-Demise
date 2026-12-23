@@ -76,6 +76,16 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
 struct Chart;
 bool writeChartAsJson(const std::string& path, const Chart& chart, std::string& err);
 
+// Options > Play split charts together (Threadripper's Run Split Charts):
+// these charts, in this order (the first's speed, characters and events),
+// each over the whole song, put together as a .ghx in cacheDir named after
+// them (their paths, sizes and times), so the next time it is read as it is;
+// the folder keeps the six used last. Charts in a mod's zip are read there.
+// "" when it cannot be (err says why); made: put together now (notes: how
+// many it has), not found from before.
+std::string layeredChartFile(const std::vector<std::string>& parts, const std::string& cacheDir, std::string& err,
+                             uint64_t* notes = nullptr, bool* made = nullptr);
+
 // godshand --merge <out> <part> ... [--merge-mode auto|overlay|append]:
 // the parts in that order (as given), merged; prints what it did. 0 when it
 // worked.
