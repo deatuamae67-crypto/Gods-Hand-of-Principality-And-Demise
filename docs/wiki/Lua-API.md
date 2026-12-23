@@ -17,12 +17,12 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `getGraphicMidpointY(tag)` | The Y of its picture's centre. |
 | `getMidpointX(tag)` | The X of its centre. |
 | `getMidpointY(tag)` | The Y of its centre. |
-| `getObjectOrder(tag)` | Its place in the drawing order. |
+| `getObjectOrder(tag)` | Its place in the drawing order. The HUD's own names count as in Psych 0.6.3 (`timeBarBG` ... `notes`, `healthBarBG`, `healthBar`, `iconP1`, `iconP2`, `scoreTxt`, `botplayTxt`), so `setObjectOrder(tag, getObjectOrder('iconP2') - 1)` puts a sprite over the health bar and under the icons (2.9.2, issue #196). |
 | `getPixelColor(tag, x, y)` | Always 0: pictures are not read back from the graphics card. |
 | `getScreenPositionX(tag, camera)` | Where it is on screen (X). |
 | `getScreenPositionY(tag, camera)` | Where it is on screen (Y). |
 | `loadFrames(tag, image, spriteType)` | Another atlas for the sprite. |
-| `loadGraphic(tag, image, gridX, gridY)` | Another picture for the sprite (a grid cuts it into frames). |
+| `loadGraphic(tag, image, gridX, gridY)` | Another picture for the sprite (a grid cuts it into frames). As Flixel's: a width alone (`loadGraphic(tag, 'icons/icon-x', 150)`) cuts frames that wide and as high as the picture, and a size bigger than the picture keeps it whole (2.9.2, issue #196). |
 | `luaSpriteExists(tag)` | Whether a sprite with that tag exists. |
 | `makeAnimatedLuaSprite(tag, image, x, y, spriteType)` | A sprite with a Sparrow (.xml) or Packer (.txt) atlas, for animations. |
 | `makeGraphic(tag, width, height, color)` | Fills the sprite with one colour (`'FF0000'`, `'0xFFFF0000'`, a colour name). |
@@ -95,7 +95,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `setProperty(path, value)` | Changes it (numbers given as text, and true/false, are converted as in Psych). A sprite's `colorTransform.redMultiplier` ... `alphaOffset` too, as Flixel draws them. |
 | `setPropertyFromClass(class, field, value)` | Changes it. |
 | `setPropertyFromGroup(group, index, field, value)` | Changes it. A table sets several fields at once, as Psych 1.0 allows (`setPropertyFromGroup('unspawnNotes', i, 'noteSplashData', {texture = 'noteSplashes/noteSplashes-electric', r = 0xFF0000})`). A note's look and splash fields (`texture`, `rgbShader.*`, `colorSwap.*`: [Mods: note types' own note skins](Mods.md#note-types-own-note-skins); `noteSplashTexture`, `noteSplashData.*`...: [Mods: note splashes](Mods.md#note-splashes)) are kept for every note of its type on its side, as note type scripts set them. A receptor's `texture` (`playerStrums`, `opponentStrums`, `strumLineNotes`) is its picture. |
-| `setVar(name, value)` | A variable shared by every script (Lua and HScript). |
+| `setVar(name, value)` | A variable shared by every script (Lua and HScript). A sprite or character an HScript keeps with `setVar` or `game.variables.set` is found by that name by `getProperty`, `setProperty` and the other functions that take a tag (`setProperty('tristan.alpha', 1)`; 2.9.2, issue #195). |
 | `setX(object, x)` | Moves it (X). |
 | `setY(object, y)` | Moves it (Y). |
 

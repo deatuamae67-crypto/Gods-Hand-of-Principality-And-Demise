@@ -93,6 +93,7 @@ std::vector<float> peaksOf(const Pcm& p) {
 
 class AutoChartStudio : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     AutoChartStudio(std::string songId, int difficulty) : songId_(std::move(songId)), diff_(std::clamp(difficulty, 0, 3)) {}
     ~AutoChartStudio() override {
         train_.stop = true;

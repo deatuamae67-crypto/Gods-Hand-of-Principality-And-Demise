@@ -24,17 +24,26 @@ inline bool ghxEventAllowed(std::string_view n) {
            n=="Change Song Name" || n=="Credits Popup" || n=="Windows Notification" ||
            n=="Change Note Multiplier";
 }
+// Issue #191: the events a lenient paged chart plays besides the list - any
+// one that leaves the notes be (not the bot's energy, which plays lanes).
+inline bool ghxLenientEventAllowed(std::string_view n) {
+    return ghxEventAllowed(n) || (n!="Enable Bot Energy" && n!="Disable Bot Energy" && n!="Set Bot Energy Speeds");
+}
 inline double ghxEventNumber(const std::string& value,double fallback) {
     if(value.empty())return fallback;
     char* end=nullptr;double x=std::strtod(value.c_str(),&end);
     if(end==value.c_str() || *end || !std::isfinite(x))throw std::runtime_error("Paged GHX: invalid event numeric value");
     return x;
 }
-inline double ghxMinScrollMultiplier(const Chart& c) {
+// lenient (issue #191): events past the list are passed by, not refused (a
+// chart too big to read whole, its song's scripts and events played paged).
+inline double ghxMinScrollMultiplier(const Chart& c,bool lenient=false) {
     double minSpeed=1;
     for(const auto& e:c.events) {
-        if(!std::isfinite(e.timeMs)||!ghxEventAllowed(e.name))
+        if(!std::isfinite(e.timeMs)||!ghxEventAllowed(e.name)) {
+            if(lenient)continue;
             throw std::runtime_error("Paged GHX: unsupported event: "+e.name);
+        }
         if(e.name=="Change Note Multiplier") {
             if(ghxEventNumber(e.v1,1)!=1)
                 throw std::runtime_error("Paged GHX: note multipliers are forbidden");

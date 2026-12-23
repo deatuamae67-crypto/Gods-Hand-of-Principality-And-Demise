@@ -19,6 +19,7 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "input.hpp"
+#include "line_edit.hpp"
 #include "platform.hpp"
 #include "raylib.h"
 
@@ -110,6 +111,38 @@ struct Ui {
     float wheel = 0;
     const Input* in = nullptr;
     std::string focus;  // id of the text field being typed into
+    // The field typed into (issue #194): its cursor, selection and the
+    // clipboard's keys; editId: whose line it is (a new focus starts it).
+    LineEdit edit;
+    std::string editId;
+    LineEdit& editOf(const std::string& id, const std::string& start, bool selectAll) {
+        if (editId != id) {
+            editId = id;
+            edit.set(start, selectAll);
+        }
+        return edit;
+    }
+    // The focused field's line: its keys (only the letters `accept` takes),
+    // the mouse over it, and drawn - its selection, the cursor and the text,
+    // scrolled to keep the cursor in `f` (left: from f.x + 6). True when its
+    // text changed this frame.
+    bool editLine(const std::string& id, Rectangle f, std::string& s, bool selectAll, const LineEdit::Accept& accept = {}) {
+        LineEdit& e = editOf(id, s, selectAll);
+        const bool changed = in && e.keys(*in, accept);
+        const i18n::Untranslated asTyped;  // what the player typed, as typed
+        const auto width = [](const std::string& t) { return gfx::measure(FontId::Ui, t, 18).x; };
+        float tx = e.scrolledX(f.x + 6, f.width - 14, width);
+        e.mouse(mouse, click, IsMouseButtonDown(MOUSE_BUTTON_LEFT), f, tx, width);
+        tx = e.scrolledX(f.x + 6, f.width - 14, width);
+        const float ty = f.y + (f.height - 18) * 0.5f;
+        scissor({f.x + 4, f.y, f.width - 8, f.height});
+        e.drawMarks(tx, ty - 1, 20, width, Color{90, 160, 255, 110}, fieldInk());
+        gfx::text(FontId::Ui, e.text, tx, ty, 18, fieldInk());
+        unscissor();
+        s = e.text;
+        return changed;
+    }
+    static bool numberLetter(char32_t c) { return (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'; }
     bool used = false;  // the mouse did something in the panel this frame
     // An open drop-down list (drawn over everything by overlays()).
     std::string dropId, dropChanged;
@@ -306,12 +339,12 @@ struct Ui {
             changed = commitNumber(v) || changed;
             numId.clear();
         }
-        if (hover(mid) && click) {
+        if (hover(mid) && click && focus != id) {
             focus = numId = id;
-            numText.clear();
+            numText = TextFormat(fmt, v);  // all of it chosen: typing replaces it, the arrows edit it (issue #194)
             used = true;
-            // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kMobile && platform::askText(label.empty() ? std::string("Value") : label, TextFormat(fmt, v))) askId = id;
+            // Phones (and Options > System text box): the system's text box (issues #36 and #193).
+            if (platform::textBoxes() && platform::askText(i18n::trText(label.empty() ? "Value" : label), TextFormat(fmt, v))) askId = id;
         }
         if (askId == id) {
             std::string t;
@@ -327,11 +360,9 @@ struct Ui {
                 platform::resetText();
             }
         }
-        const bool typing = focus == id;
+        const bool typing = focus == id && askId != id;
+        if (focus != id && editId == id) editId.clear();
         if (typing && in) {
-            for (char32_t c : in->typed())
-                if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+') numText += char(c);
-            if (in->pressed(KEY_BACKSPACE) && !numText.empty()) numText.pop_back();
             if (in->pressed(KEY_ESCAPE)) {
                 focus.clear();
                 numId.clear();
@@ -348,8 +379,11 @@ struct Ui {
         }
         v = clampv(v, lo, hi);
         field(mid, typing, false);
-        const std::string shown = typing ? numText + (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "") : std::string(TextFormat(fmt, v));
-        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
+        if (typing && focus == id) {
+            editLine(id, mid, numText, true, numberLetter);
+        } else {
+            gfx::text(FontId::Ui, TextFormat(fmt, v), mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
+        }
         return changed;
     }
     // A count of any size (issue #36: the editor has no top): [-] value [+],
@@ -383,11 +417,11 @@ struct Ui {
             commit();
             numId.clear();
         }
-        if (hover(mid) && click) {
+        if (hover(mid) && click && focus != id) {
             focus = numId = id;
             numText.clear();
             used = true;
-            if (platform::kMobile && platform::askText(label.empty() ? std::string("Value") : label, v.str())) askId = id;
+            if (platform::textBoxes() && platform::askText(i18n::trText(label.empty() ? "Value" : label), v.str())) askId = id;
         }
         if (askId == id) {
             std::string t;
@@ -405,11 +439,9 @@ struct Ui {
                 platform::resetText();
             }
         }
-        const bool typing = focus == id;
+        const bool typing = focus == id && askId != id;
+        if (focus != id && editId == id) editId.clear();
         if (typing && in) {
-            for (char32_t c : in->typed())
-                if ((c >= '0' && c <= '9') || c == '^' || c == '+' || c == '-') numText += char(c);
-            if (in->pressed(KEY_BACKSPACE) && !numText.empty()) numText.pop_back();
             if (in->pressed(KEY_ESCAPE)) {
                 focus.clear();
                 numId.clear();
@@ -429,12 +461,13 @@ struct Ui {
             used = true;
         }
         field(mid, typing, false);
-        // Typed digits show their last few as they come; a count its first
-        // digits and its power of ten when it has more than fit.
-        const std::string shown = typing ? (numText.size() > 8 ? "..." + numText.substr(numText.size() - 8) : numText) +
-                                               (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "")
-                                         : v.shown(8, 0);
-        gfx::text(FontId::Ui, shown, mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
+        // Typed digits scroll to the cursor (issue #194); a count shows its
+        // first digits and its power of ten when it has more than fit.
+        if (typing && focus == id) {
+            editLine(id, mid, numText, false, [](char32_t c) { return (c >= '0' && c <= '9') || c == '^' || c == '+' || c == '-'; });
+        } else {
+            gfx::text(FontId::Ui, v.shown(8, 0), mid.x + mid.width * 0.5f, r.y + (r.height - 18) * 0.5f, 18, fieldInk(), Align::Center);
+        }
         return changed;
     }
     std::string numId, numText;  // the number box being typed into, and what was typed
@@ -462,11 +495,11 @@ struct Ui {
             numId.clear();
         }
         const bool h = hover(f);
-        if (h && click) {
+        if (h && click && focus != id) {
             focus = numId = id;
             numText = shown;
             used = true;
-            if (platform::kMobile && platform::askText(label, shown)) askId = id;
+            if (platform::textBoxes() && platform::askText(i18n::trText(label), shown)) askId = id;
         }
         if (askId == id) {
             std::string t;
@@ -482,11 +515,9 @@ struct Ui {
                 platform::resetText();
             }
         }
-        const bool on = focus == id;
+        const bool on = focus == id && askId != id;
+        if (focus != id && editId == id) editId.clear();
         if (on && in) {
-            for (char32_t c : in->typed())
-                if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E') numText += char(c);
-            if (in->pressed(KEY_BACKSPACE) && !numText.empty()) numText.pop_back();
             if (in->pressed(KEY_ESCAPE)) {
                 focus.clear();
                 numId.clear();
@@ -498,12 +529,15 @@ struct Ui {
             }
         }
         field(f, on, h);
-        scissor({f.x + 4, f.y, f.width - 8, f.height});
-        const std::string v = on ? numText + (std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "") : shown;
-        const i18n::Untranslated asTyped;  // digits
-        const float tw = gfx::measure(FontId::Ui, v, 18).x;
-        gfx::text(FontId::Ui, v, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
-        unscissor();
+        if (on && focus == id) {
+            editLine(id, f, numText, true, numberLetter);  // all of it chosen at first (issue #194)
+        } else {
+            scissor({f.x + 4, f.y, f.width - 8, f.height});
+            const i18n::Untranslated asTyped;  // digits
+            const float tw = gfx::measure(FontId::Ui, shown, 18).x;
+            gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
+            unscissor();
+        }
         return done;
     }
     bool text(const std::string& id, Rectangle r, const std::string& label, std::string& s, float labelW = 92) {
@@ -515,11 +549,13 @@ struct Ui {
         const Rectangle f{fx, r.y, r.x + r.width - fx, r.height};
         const bool h = hover(f);
         bool changed = false;
-        if (h && click) {
+        if (h && click && focus != id) {
             focus = id;
             used = true;
-            // Phones: the system's text box, with its keyboard (issue #36).
-            if (platform::kMobile && platform::askText(label.empty() ? std::string("Text") : label, s)) askId = id;
+            // Phones (and Options > System text box): the system's text box (issues #36 and #193).
+            if (platform::textBoxes() && platform::askText(i18n::trText(label.empty() ? "Text" : label), s)) askId = id;
+        } else if (h && click) {
+            used = true;  // a click in the field typed into: the cursor goes there (editLine)
         }
         if (askId == id) {
             std::string t;
@@ -534,26 +570,20 @@ struct Ui {
                 platform::resetText();
             }
         }
-        const bool on = focus == id;
+        const bool on = focus == id && askId != id;
+        if (focus != id && editId == id) editId.clear();
         field(f, on, h);
-        if (on && in) {
-            for (char32_t c : in->typed())
-                if (c >= 32 && c != 127) {
-                    s += utf8(c);
-                    changed = true;
-                }
-            if (in->pressed(KEY_BACKSPACE) && !s.empty()) {
-                popUtf8(s);
-                changed = true;
-            }
-            if (in->pressed(KEY_ENTER) || in->pressed(KEY_KP_ENTER) || in->pressed(KEY_TAB)) focus.clear();
+        if (on) {
+            // The cursor, the selection and the clipboard (issue #194).
+            changed = editLine(id, f, s, false) || changed;
+            if (in && (in->pressed(KEY_ENTER) || in->pressed(KEY_KP_ENTER) || in->pressed(KEY_TAB))) focus.clear();
+        } else {
+            scissor({f.x + 4, f.y, f.width - 8, f.height});
+            const i18n::Untranslated asTyped;  // what the player typed, as typed
+            const float tw = gfx::measure(FontId::Ui, s, 18).x;
+            gfx::text(FontId::Ui, s, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
+            unscissor();
         }
-        scissor({f.x + 4, f.y, f.width - 8, f.height});
-        const std::string shown = s + (on && std::fmod(GetTime(), 1.0) < 0.5 ? "|" : "");
-        const i18n::Untranslated asTyped;  // what the player typed, as typed
-        const float tw = gfx::measure(FontId::Ui, shown, 18).x;
-        gfx::text(FontId::Ui, shown, std::min(f.x + 6, f.x + f.width - 8 - tw), f.y + (f.height - 18) * 0.5f, 18, fieldInk());
-        unscissor();
         return changed;
     }
     // label  [option  v]   A click opens the list (wheel to scroll it); a click

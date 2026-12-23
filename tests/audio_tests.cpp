@@ -19,6 +19,7 @@
 
 #include "auto_res.hpp"
 #include "audio.hpp"
+#include "level_meter.hpp"
 #include "audio_decode.hpp"
 #include "process.hpp"
 #include "android_encoder.hpp"
@@ -788,11 +789,118 @@ void testAudioLimiter() {
                 "loudest %.4f, %.4f at a -6 dB limit; a reduction %.0f%% left 0.5 s on, %.0f%% 1 s on\n", g2, g2fast,
                 loudest(oe), loudest(oe6), l05 * 100, l1 * 100);
     std::printf("  Shotcut limiter: the hit's gain %.4f, %.2f%% of its reduction left 3 s on\n", g0, l3 * 100);
+
+    // Brickwall (issue #189): its four types, Input gain, Limit, Hold,
+    // Release and Make-up gain; the wave between the samples under -1 dB in all.
+    using BT = LimiterSettings::BrickType;
+    auto brick = [](int type, float gainDb, float limitDb, float holdMs, float releaseMs, bool makeup) {
+        return LimiterSettings::forBrickwall(LimiterSettings{}, type, gainDb, limitDb, holdMs, releaseMs, makeup);
+    };
+    const LimiterSettings bh = brick(BT::HardLimit, 0, -1, 10, 50, false), bs = brick(BT::SoftLimit, 0, -1, 10, 50, false),
+                          bsc = brick(BT::SoftClip, 0, -1, 10, 50, false), bhc = brick(BT::HardClip, 0, -6, 10, 50, false),
+                          bmk = brick(BT::HardLimit, 2, -6, 10, 50, true);
+    ACHECK(bh.truePeak && !bh.shotcut && bh.clip == 0 && bh.kneeDb == 0 && bh.lookMs == 5.0f && bh.holdMs == 10.0f &&
+           bh.releaseMs == 50.0f && bh.ceilingDb == -1.0f && bh.truePeakRoomDb == -1.0f && bh.gainDb == 0.0f);
+    ACHECK(bs.kneeDb == 6.0f && bs.clip == 0 && bs.truePeak && bsc.clip == 1 && !bsc.truePeak && bhc.clip == 2 &&
+           bhc.clipDb == -6.0f && bmk.ceilingDb == 0.0f && bmk.gainDb == 8.0f && bmk.truePeakRoomDb == -1.0f);
+    // Hard limit: the loud hit and its echoes, nothing past -1 dB (the true peak).
+    const float m1 = std::pow(10.0f, -1.0f / 20.0f);
+    const std::vector<float> obh = run(bh, echo);
+    ACHECK(obh.size() == echo.size() && AudioLimiter::truePeak(obh.data(), obh.size() / 2) <= m1 * 1.003f && loudest(obh) > 0.85f);
+    // The Hold keeps the hit's gain 10 ms after it, then the sound comes back
+    // over the 50 ms Release: back to its level 0.3 s on (Shotcut's is still
+    // a third down 0.5 s on), where without the Hold it starts back at once.
+    const std::vector<float> odb = run(bh, dc), odb0 = run(brick(BT::HardLimit, 0, -1, 0, 50, false), dc);
+    const float bg0 = odb[size_t(after - 1) * 2] / 2.0f;
+    auto brickGain = [&](const std::vector<float>& o, double sec) { return o[size_t(after + unsigned(sec * r)) * 2] / 0.1f; };
+    const float held = brickGain(odb, 0.008), unheld = brickGain(odb0, 0.008), backAt = brickGain(odb, 0.3);
+    ACHECK(bg0 > 0.38f && bg0 < 0.4467f && std::fabs(held - bg0) < 0.01f && unheld > held + 0.015f && backAt > 0.99f &&
+           brickGain(odb, 0.03) < brickGain(odb0, 0.03));
+    // Soft limit: a tone 3 dB down - under the Limit, over the knee's start
+    // 6 dB under it - is lowered a little (Hard limit leaves it as it is); a
+    // loud one stays under the Limit as with Hard limit.
+    const std::vector<float> t3 = sine(r, 0.708, 440, true), t9 = sine(r, 2.0, 440, true);
+    const std::vector<float> ot3h = run(bh, t3), ot3s = run(bs, t3), ot9s = run(bs, t9);
+    const float soft3 = loudest(ot3s) / loudest(t3);
+    ACHECK(std::fabs(loudest(ot3h) - loudest(t3)) < 1e-4f && soft3 < 0.99f && soft3 > 0.85f &&
+           AudioLimiter::truePeak(ot9s.data(), ot9s.size() / 2) <= m1 * 1.003f);
+    // Soft clip: no lowering - a quiet part of the wave comes out as it went
+    // in - only what is over half the Limit bent toward it; nothing past it.
+    const std::vector<float> ot9c = run(bsc, t9);
+    bool quietSame = true, under = true;
+    for (size_t i = size_t(r / 10) * 2; i < t9.size() - size_t(r / 10) * 2; ++i) {
+        if (std::fabs(t9[i]) < 0.2f) quietSame = quietSame && std::fabs(ot9c[i] - t9[i]) < 1e-5f;
+        under = under && std::fabs(ot9c[i]) <= m1 + 1e-5f;
+    }
+    ACHECK(quietSame && under && loudest(ot9c) > 0.85f && AudioLimiter::truePeak(ot9c.data(), ot9c.size() / 2) <= m1 * 1.003f);
+    // Hard clip at -6 dB: every sample past 0.501 cut off at it, the rest as it was.
+    const std::vector<float> ot9h = run(bhc, t9);
+    const float c6 = std::pow(10.0f, -6.0f / 20.0f);
+    bool clipped = ot9h.size() == t9.size();
+    for (size_t i = 0; clipped && i < t9.size(); ++i)
+        clipped = std::fabs(ot9h[i] - std::clamp(t9[i], -c6, c6)) < 1e-5f;
+    ACHECK(clipped);
+    // Make-up gain: +2 dB in at a -6 dB Limit, made up: a quiet tone (-20 dB)
+    // comes out 8 dB louder, the loud one at -1 dB (the encoder's room).
+    const std::vector<float> tq = sine(r, 0.1, 440, true), otq = run(bmk, tq), ot9m = run(bmk, t9);
+    const float g8 = std::pow(10.0f, 8.0f / 20.0f);
+    ACHECK(std::fabs(loudest(otq) - 0.1f * g8) < 2e-3f && AudioLimiter::truePeak(ot9m.data(), ot9m.size() / 2) <= m1 * 1.003f &&
+           loudest(ot9m) > 0.85f);
+    std::printf("  Brickwall: the hit's gain %.4f, %.4f 8 ms on with a 10 ms Hold (%.4f without), %.4f 0.3 s on; Soft limit: a "
+                "-3 dB tone at %.3f; Make-up: a -20 dB tone x%.3f\n",
+                bg0, held, unheld, backAt, soft3, loudest(otq) / 0.1f);
 }
 
 // Cues (issue #104: the countdown in render mode videos): each starts on its
 // very sample of the song and plays at its own speed whatever the rate; a
 // stop clears them.
+// Issue #201: the visualizer's decibels - a sine at half of full scale has
+// its peak at -6.02 dB and its RMS level at -9.03 dB, read as the visualizer
+// reads the song (the mixer's scope, a frame's worth at a time).
+void testLevelMeter() {
+    {
+        LevelMeter m;
+        std::vector<float> s(441);
+        for (int k = 0; k < 200; ++k) {  // 2 seconds of 10 ms
+            for (size_t i = 0; i < s.size(); ++i)
+                s[i] = 0.5f * float(std::sin(2 * 3.14159265358979 * 1000.0 * double(k * 441 + int(i)) / 44100.0));
+            m.feed(s.data(), s.size(), 0.01);
+        }
+        ACHECK(std::fabs(m.peakDb - (-6.0206f)) < 0.05f);
+        ACHECK(std::fabs(m.rmsDb() - (-9.0309f)) < 0.05f);
+        m.idle(1.0);  // a second of nothing: the peak 20 dB lower, the level far down
+        ACHECK(std::fabs(m.peakDb - (-26.0206f)) < 0.05f);
+        ACHECK(m.rmsDb() < -20.0f);
+        LevelMeter quiet;
+        quiet.idle(0.5);
+        ACHECK(quiet.peakDb == LevelMeter::kFloor && quiet.rmsDb() == LevelMeter::kFloor);
+        std::vector<float> hot(441, 1.4f);  // past full scale: above 0 dB
+        quiet.feed(hot.data(), hot.size(), 0.01);
+        ACHECK(quiet.peakDb > 2.9f && quiet.peakDb < 3.0f);
+    }
+    {
+        Mixer mx;
+        mx.setOffline(true);
+        auto pcm = std::make_shared<Pcm>();
+        pcm->channels = 2;
+        const size_t frames = 44100 * 3;
+        pcm->data.resize(frames * 2);
+        for (size_t k = 0; k < frames; ++k)
+            pcm->data[2 * k] = pcm->data[2 * k + 1] = int16_t(std::lround(16384.0 * std::sin(2 * 3.14159265358979 * 1000.0 * double(k) / 44100.0)));
+        mx.setTracks(pcm, nullptr, nullptr);
+        mx.play(0);
+        std::vector<float> out(512 * 2), seen(512);
+        LevelMeter m;
+        for (size_t at = 0; at + 512 <= frames; at += 512) {
+            mx.mixOffline(out.data(), 512);
+            mx.scope(seen.data(), seen.size(), 0);
+            m.feed(seen.data(), seen.size(), 512.0 / 44100.0);
+        }
+        ACHECK(std::fabs(m.peakDb - (-6.0206f)) < 0.1f);
+        ACHECK(std::fabs(m.rmsDb() - (-9.0309f)) < 0.1f);
+    }
+}
+
 void testCues() {
     auto run = [](double rate, double at, bool clear) {
         Mixer m;
@@ -970,6 +1078,7 @@ void runAudioTests() {
     testHitBatch();
     testAudioLimiter();
     testCues();
+    testLevelMeter();
     testEditorPreviewSettings(d);
     testAutoShaderRes();
     testSystemFigures();

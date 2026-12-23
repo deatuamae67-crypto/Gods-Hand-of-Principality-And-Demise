@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,10 @@ private:
 
 // Runs exe with args, waits, returns its exit code (-1 if it could not start).
 int runProcess(const std::string& exe, const std::vector<std::string>& args);
+// As runProcess, asking keepGoing() every 50 ms while the program runs: when
+// it says false, the program is stopped and -2 returned (a download the
+// player cancelled, or the game closing). Not on phones (-1).
+int runProcessWatched(const std::string& exe, const std::vector<std::string>& args, const std::function<bool()>& keepGoing);
 // Opens a file or folder with what the system uses for it (a text editor for
 // .lua, the file manager for folders), without waiting. False where there is
 // no such thing (Android).

@@ -3,6 +3,7 @@
 
 #include "process.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -80,6 +81,70 @@ int runProcess(const std::string& exe, const std::vector<std::string>& args) {
 #else
     return rc;
 #endif
+#endif
+}
+
+int runProcessWatched(const std::string& exe, const std::vector<std::string>& args, const std::function<bool()>& keepGoing) {
+#if defined(_WIN32)
+    std::wstring cmd = L"\"" + toPath(exe).wstring() + L"\"";
+    for (const std::string& a : args) cmd += L" \"" + toPath(a).wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
+    bool stopped = false;
+    while (WaitForSingleObject(pi.hProcess, 50) == WAIT_TIMEOUT) {
+        if (keepGoing && !keepGoing()) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+            stopped = true;
+            break;
+        }
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return stopped ? -2 : int(code);
+#elif defined(__ANDROID__) || defined(GH_IOS)
+    (void)exe;  // a phone runs no other programs here (its downloads go through its own system)
+    (void)args;
+    (void)keepGoing;
+    return -1;
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    std::vector<char*> argv;
+    argv.push_back(const_cast<char*>(exe.c_str()));
+    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = -1;
+    const int rc = posix_spawnp(&pid, exe.c_str(), &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0) return -1;
+    int status = 0;
+    for (;;) {
+        const pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+        if (w < 0) return -1;
+        if (keepGoing && !keepGoing()) {
+            kill(pid, SIGTERM);
+            for (int i = 0; i < 100 && waitpid(pid, &status, WNOHANG) == 0; ++i)  // a second to end by itself
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (waitpid(pid, &status, WNOHANG) == 0) {
+                kill(pid, SIGKILL);
+                waitpid(pid, &status, 0);
+            }
+            return -2;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
 }
 

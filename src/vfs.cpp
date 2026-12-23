@@ -202,6 +202,7 @@ std::mutex g_mu;  // the table and the cache dir
 std::shared_ptr<const Table> g_table = std::make_shared<Table>();
 std::string g_cacheDir;
 std::mutex g_extractMu;
+thread_local bool t_noUnpack = false;  // NoUnpack (vfs.hpp)
 
 std::shared_ptr<const Table> table() {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -547,6 +548,26 @@ bool inZip(const std::string& path) {
     return locate(path, l) && l.entry;
 }
 
+bool entryCrc(const std::string& path, uint64_t& size, uint32_t& crc) {
+    Loc l;
+    if (!locate(path, l) || !l.entry) return false;
+    size = l.entry->size;
+    crc = l.entry->crc;
+    return true;
+}
+
+NoUnpack::NoUnpack() : was_(t_noUnpack) { t_noUnpack = true; }
+NoUnpack::~NoUnpack() { t_noUnpack = was_; }
+
+uint64_t cacheMargin(const std::string& dir) {
+    std::error_code ec;
+    fs::path p = toPath(dir);
+    while (!p.empty() && !fs::exists(p, ec)) p = p.parent_path();  // the cache's folder may not be made yet
+    const fs::space_info sp = fs::space(p.empty() ? fs::path(".") : p, ec);
+    const uint64_t floor = uint64_t(512) << 20;
+    return ec || !sp.capacity ? floor : std::max<uint64_t>(floor, uint64_t(sp.capacity) / 20);
+}
+
 bool writeTime(const std::string& path, fs::file_time_type& t) {
     Loc l;
     if (!locate(path, l)) return false;
@@ -693,6 +714,19 @@ bool readEnds(const std::string& path, size_t headN, size_t tailN, std::string& 
         return true;
     }
     const uint64_t size = l.entry->size;
+    if (l.entry->method == 0 && l.entry->packed == size) {  // stored: its ends read where they are
+        File f(openRead(l.zipPath));
+        uint64_t at = 0;
+        if (!f.f || !dataAt(f.f, *l.entry, at)) return false;
+        head.resize(size_t(std::min<uint64_t>(size, headN)));
+        if (!head.empty() && !readAt(f.f, at, head.data(), head.size())) return false;
+        if (size > headN && tailN) {
+            const uint64_t n = std::min<uint64_t>(size - headN, tailN);
+            tail.resize(size_t(n));
+            if (!readAt(f.f, at + size - n, tail.data(), tail.size())) return false;
+        }
+        return true;
+    }
     if (size <= uint64_t(headN) + tailN + (1 << 20)) {  // small: all of it
         std::string all;
         if (!readEntry(l.zipPath, *l.entry, all, UINT64_MAX)) return false;
@@ -773,6 +807,15 @@ void setCacheDir(const std::string& dir, uint64_t budget) {
             kept.push_back(std::move(k));
         }
         std::sort(kept.begin(), kept.end(), [](const Kept& a, const Kept& b) { return a.at < b.at; });
+        // A disk short of room (a phone's storage filled by the mods): what
+        // the cache keeps leaves cacheMargin() free, whatever the budget.
+        const fs::space_info sp = fs::space(toPath(dir), ec);
+        const uint64_t margin = cacheMargin(dir);
+        if (!ec && sp.capacity && uint64_t(sp.available) < margin) {
+            const uint64_t shortBy = margin - uint64_t(sp.available);
+            budget = std::min(budget, total > shortBy ? total - shortBy : 0);
+        }
+        ec.clear();
         for (const Kept& k : kept) {
             if (total <= budget) break;
             std::error_code e2;
@@ -803,9 +846,13 @@ std::string localPath(const std::string& path, std::string* err) {
         fs::last_write_time(dst, fs::file_time_type::clock::now(), ec);  // used: kept the longest
         return pathStr(dst);
     }
+    if (t_noUnpack) {  // looking for songs (NoUnpack): never a whole entry written out
+        if (err) *err = name + ": not unpacked while looking for songs";
+        return "";
+    }
     fs::create_directories(dir, ec);
     const fs::space_info sp = fs::space(dir, ec);
-    if (!ec && sp.available < e.size + (uint64_t(64) << 20)) {
+    if (!ec && uint64_t(sp.available) < e.size + cacheMargin(cache)) {
         if (err) *err = name + ": no room to unpack it out of its zip";
         return "";
     }
@@ -934,7 +981,7 @@ bool Reader::open(const std::string& path) {
             size_ = mem_.size();
             return inMem_;
         }
-        file = localPath(path);
+        file = localPath(path);  // "" while looking for songs (NoUnpack), unless it is in the cache
         if (file.empty()) return false;
     }
     std::error_code ec;

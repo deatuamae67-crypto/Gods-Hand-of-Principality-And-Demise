@@ -654,6 +654,19 @@ void mountInstalled(const std::string& modsDir) {
     vfs::setMounts(std::move(ms));
 }
 
+void dropOldDownloads(const std::string& modsDir, int days) {
+    std::error_code ec;
+    const fs::path dl = toPath(withSlash(modsDir) + ".installed/dl");
+    if (!fs::is_directory(dl, ec)) return;
+    const auto oldest = fs::file_time_type::clock::now() - std::chrono::hours(24 * std::max(1, days));
+    for (fs::directory_iterator it(dl, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        const auto t = fs::last_write_time(it->path(), e2);
+        if (!e2 && t < oldest) fs::remove(it->path(), e2);
+    }
+}
+
 int convertToInPlace(const std::string& modsDir, std::string& report, const std::function<void(const std::string&, double)>& progress) {
     int n = 0;
     for (const std::string& folder : recordedFolders(modsDir)) {

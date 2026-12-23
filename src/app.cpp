@@ -18,6 +18,8 @@
 #include "psych_ui.hpp"
 #include "editor_ui.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -25,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <thread>
 #include <typeinfo>
@@ -734,19 +737,9 @@ int App::run(int argc, char** argv) {
         return ok ? 0 : 1;
     }
     appicon::applyToWindow();  // the window's and the Dock's icon, in the game's own look
-    library.scan(base, [](const std::string& zip, double f) {
-        // Unpacking a big mod pack takes a while: keep the window alive.
-        BeginDrawing();
-        ClearBackground(Color{12, 8, 20, 255});
-        const char* t1 = TextFormat(i18n::trf("Installing %s"), zip.c_str());
-        const int w = GetScreenWidth(), h = GetScreenHeight();
-        DrawText(t1, (w - MeasureText(t1, 24)) / 2, h / 2 - 30, 24, RAYWHITE);
-        DrawRectangle(w / 4, h / 2 + 10, w / 2, 10, Color{60, 50, 80, 255});
-        DrawRectangle(w / 4, h / 2 + 10, int(w / 2 * f), 10, Color{200, 160, 255, 255});
-        EndDrawing();
-        PollInputEvents();
-        SwapScreenBuffer();
-    });
+    // The songs and the mods (zips put in mods/ installed first), behind a
+    // loading screen: the window never black while they are looked through.
+    rescanLibrary();
 
     menuBpm_ = menuTheme().bpm;
     findForgeMusic();
@@ -899,6 +892,84 @@ int App::run(int argc, char** argv) {
     return 0;
 }
 
+namespace {
+// One frame of App::whileLoading's screen: the job's title, what it is at,
+// how far (a bar; one that sweeps when that is not known) and for how long.
+void drawLoadingFrame(const std::string& title, const LoadingReport& report, double started) {
+    LoadingReport::Step step;
+    std::string name;
+    double f = -1;
+    report.get(step, name, f);
+    std::string line;
+    if (step == LoadingReport::Step::Installing) line = TextFormat(i18n::trf("Installing %s"), name.c_str());
+    else if (step == LoadingReport::Step::Looking) line = TextFormat(i18n::trf("Looking for songs: %s"), prettyName(name).c_str());
+    else line = name.empty() ? std::string(i18n::tr("Please wait...")) : i18n::trText(name);
+    const double now = nowSec();
+    BeginDrawing();
+    ClearBackground(BLACK);
+    gfx::beginCanvas();
+    const pf::Palette pal = pf::palette();
+    pf::background(now);
+    pf::title(title);
+    {
+        i18n::Untranslated asIs;  // translated above; a mod's folder name stays as it is
+        pf::text(pf::fit(line, 1.45f, gfx::W - 160), gfx::W / 2, 330, 1.45f, pal.text, gfx::Align::Center);
+    }
+    const Rectangle bar{gfx::W / 4, 372, gfx::W / 2, 12};
+    DrawRectangleRec(bar, pal.header);
+    if (f >= 0) {
+        DrawRectangleRec({bar.x, bar.y, bar.width * float(std::clamp(f, 0.0, 1.0)), bar.height}, pal.accent);
+    } else {  // not known how far: a piece of the bar going across
+        const float w = bar.width / 5, x = float(std::fmod((now - started) * 0.6, 1.0)) * (bar.width + w) - w;
+        const float x0 = std::max(bar.x, bar.x + x), x1 = std::min(bar.x + bar.width, bar.x + x + w);
+        if (x1 > x0) DrawRectangleRec({x0, bar.y, x1 - x0, bar.height}, pal.accent);
+    }
+    DrawRectangleLinesEx(bar, 1, Color{pal.accent.r, pal.accent.g, pal.accent.b, 120});
+    pf::text(TextFormat("%d s", int(now - started)), gfx::W / 2, 400, 1.0f, pal.muted, gfx::Align::Center);
+    gfx::endCanvas();
+    gfx::drawLetterbox();
+    EndDrawing();
+}
+}  // namespace
+
+void App::whileLoading(const std::string& title, const std::function<void(LoadingReport&)>& work) {
+    LoadingReport report;
+    std::atomic<bool> done{false};
+    std::exception_ptr failed;
+    std::thread job([&] {
+        try {
+            work(report);
+        } catch (...) {
+            failed = std::current_exception();
+        }
+        done = true;
+    });
+    const double started = nowSec();
+    while (!done.load()) {
+        if (WindowShouldClose()) {
+            quit = true;  // the game ends once the job has
+            // Android: the system ends the app. It does not wait for the job
+            // (its main thread would, and the system then takes the app for
+            // one that hangs): what the job leaves half done is done again
+            // at the next start - a zip installs from mods/ until it is in
+            // place, records and settings are written whole or not at all.
+            if (platform::kAndroid) std::_Exit(0);
+        }
+        drawLoadingFrame(title, report, started);
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));  // a loading screen: some 60 frames a second at most
+    }
+    job.join();
+    if (failed) std::rethrow_exception(failed);
+}
+
+void App::rescanLibrary(const std::string& title) {
+    whileLoading(title, [this](LoadingReport& r) {
+        library.scan(
+            base, [&r](const std::string& zip, double f) { r.set(LoadingReport::Step::Installing, zip, f); },
+            [&r](const std::string& folder, double f) { r.set(LoadingReport::Step::Looking, folder, f); });
+    });
+}
+
 // How long a frame may take: the frame limit's, or the screen's refresh with V-sync.
 double App::frameBudget() const {
     if (settings.vsync || settings.fpsCap <= 0) {
@@ -906,6 +977,31 @@ double App::frameBudget() const {
         return 1.0 / double(hz >= 30 ? hz : 60);
     }
     return 1.0 / double(settings.fpsCap);
+}
+
+// Options that the system carries out (issues #193, #197, #198 and #199),
+// each frame as the screen and its setting are now.
+void App::systemOptions() {
+    platform::setSystemTextBox(settings.systemTextBox);
+    const bool song = state_ && state_->inSong();
+    // The pointer: hidden in a song, or everywhere but the editors.
+    if (!platform::kMobile) {
+        const int h = clampv(settings.hideCursor, 0, 2);
+        const bool hide = (h == 1 && song) || (h == 2 && !(state_ && state_->usesMouse()));
+        if (hide != cursorHidden_) {
+            cursorHidden_ = hide;
+            if (hide) HideCursor();
+            else ShowCursor();
+        }
+    }
+    // The screen awake (not while the window is put away).
+    const int k = clampv(settings.keepScreenOn, 0, 2);
+    platform::keepAwake(!IsWindowMinimized() && (k == 2 || (k == 1 && song)));
+    // The title bar, when it is changed (and at the start).
+    if (const int bar = clampv(settings.titleBar, 0, 1); bar != titleBarShown_) {
+        titleBarShown_ = bar;
+        platform::darkTitleBar(bar == 1);
+    }
 }
 
 void App::frame() {
@@ -926,6 +1022,7 @@ void App::frame() {
     if (touchMode) touch.setLayout(input, state_->touchLayout(), now);
     if (input.pressed(KEY_F11) || (input.pressed(KEY_ENTER) && (input.isDown(KEY_LEFT_ALT) || input.isDown(KEY_RIGHT_ALT))))
         toggleFullscreen();
+    systemOptions();
     volumeKeys();
     // The media player (issue #114): CTRL+M anywhere; its panel takes the
     // frame's presses while it is shown, and the menus' music waits, muted,
@@ -1078,7 +1175,8 @@ void App::frame() {
         }
     }
     gfx::beginCanvas();
-    if (fade_ > 0) DrawRectangleRec({-10, -10, gfx::W + 20, gfx::H + 20}, gfx::fade(BLACK, fade_));
+    if (fade_ > 0)
+        DrawRectangleRec({gfx::visibleLeft() - 10, -10, gfx::visibleRight() - gfx::visibleLeft() + 20, gfx::H + 20}, gfx::fade(BLACK, fade_));
     media.draw();
     drawVolumeTray();
     if (renderer.active()) drawRenderBadge();
@@ -1092,7 +1190,7 @@ void App::frame() {
         gfx::text(gfx::FontId::Ui, notice_, gfx::W * 0.5f, gfx::H - 40, 20, gfx::fade(WHITE, al), gfx::Align::Center, 1.0f);
     }
     gfx::endCanvas();
-    gfx::drawLetterbox();
+    gfx::drawLetterbox(!(state_ && state_->wide()));  // issue #200: a screen across the whole window
     drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
     if (touchMode) touch.draw();
     if (filterLive) gfx::endWindowTarget(colorblind::screenMatrix(settings.colorblind, settings.colorblindSimulate).data());
@@ -1256,8 +1354,13 @@ void App::refreshFpsPanel() {
         const int f = int(fps + 0.5f);
         int cap = s.fpsCap > 0 && !s.vsync ? s.fpsCap : GetMonitorRefreshRate(GetCurrentMonitor());
         if (cap <= 0) cap = 60;
-        // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)").
-        lines.push_back({TextFormat(s.wrMode ? "%d FPS (WR Mode)" : "%d FPS", f), f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
+        // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
+        // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)").
+        std::string tag = s.wrMode ? "WR Mode" : "";
+        if (const int vs = clampv(s.fpsVsync, 0, 2); vs == 2 || (vs == 1 && !s.vsync))
+            tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
+        lines.push_back({std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")"),
+                         f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
     }
     if (s.fpsMemory)
         lines.push_back({"Memory: " + (memNow_ ? sysinfo::formatBytes(memNow_) : std::string("?")) +
@@ -1428,9 +1531,13 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     game.truePeak = settings.renderLimitTruePeak;
     game.disableLoudness = settings.renderLimitNoLoudness;
     game.loudnessLufs = settings.renderLimitLufs;
-    // Limiter style (issue #176): Shotcut's, with its own three settings, or the game's.
-    o.limit = LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
-                                        settings.renderShotcutRelease);
+    // Limiter style (issue #176): Shotcut's, with its own three settings, or
+    // the game's; Brickwall (issue #189), with its type and its own settings.
+    o.limit = settings.renderLimitStyle == 2
+                  ? LimiterSettings::forBrickwall(game, settings.renderBrickType, settings.renderBrickGain, settings.renderBrickLimit,
+                                                  settings.renderBrickHold, settings.renderBrickRelease, settings.renderBrickMakeup)
+                  : LimiterSettings::forStyle(settings.renderLimitStyle, game, settings.renderShotcutGain, settings.renderShotcutLimit,
+                                              settings.renderShotcutRelease);
     // "Song (Hard) 2026-11-12 15-04-05", without characters file systems refuse.
     char stamp[32];
     const std::time_t tt = std::time(nullptr);

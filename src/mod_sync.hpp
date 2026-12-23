@@ -60,6 +60,10 @@ std::string keptZipPath(const std::string& modsDir, const std::string& zipName);
 // Every mod read inside its zips, mounted at its folder (vfs::setMounts),
 // and the cache of what is unpacked of them (mods/.installed/cache/).
 void mountInstalled(const std::string& modsDir);
+// MOD PACKS' downloads (mods/.installed/dl/) older than `days`: removed. What
+// a download cut short left is gone on from when the pack is downloaded
+// again within those days (2.9.2); after that it is only taking room.
+void dropOldDownloads(const std::string& modsDir, int days = 7);
 // The mods installed unpacked whose zips are kept: read inside them from now
 // on, and the unpacked files that are as their zip has them removed (the
 // player's own, and ones the player changed, stay and come first). What it

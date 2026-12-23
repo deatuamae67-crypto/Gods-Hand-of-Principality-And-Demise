@@ -35,12 +35,18 @@ struct Prepared {
     // Snapshot the bytes actually parsed, before an editor can change them.
     std::string eventsPath, eventsHash;
     bool ambiguousEvents = false;
+    // Issue #191: a .ghx played page by page although its song has scripts
+    // or events past the paged list (too big to read whole): its scripts
+    // run, and any event that leaves the notes be plays.
+    bool pagedLenient = false;
 };
 
 class Library {
 public:
-    // progress: shown while .zip mods unpack (they can take a while).
-    void scan(const std::string& baseDir, const std::function<void(const std::string&, double)>& progress = {});
+    // progress: shown while .zip mods unpack (they can take a while);
+    // looking: each mod folder as its songs are looked for, and how far (0..1).
+    void scan(const std::string& baseDir, const std::function<void(const std::string&, double)>& progress = {},
+              const std::function<void(const std::string&, double)>& looking = {});
     const std::vector<SongEntry>& songs() const { return songs_; }
     const SongEntry* find(const std::string& id) const;
     int customCount() const { return customCount_; }
@@ -87,6 +93,7 @@ private:
 
     std::vector<SongEntry> songs_;
     SongScan assets_;  // the asset folders of the scan (its songs moved to songs_)
+    std::string baseDir_;  // the game's folder, as scan() was given it (mods/ is in it)
     int customCount_ = 0;
     std::string report_, installReport_;
     std::mutex mtx_;

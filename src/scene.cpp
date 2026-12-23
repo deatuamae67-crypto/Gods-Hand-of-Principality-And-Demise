@@ -235,8 +235,11 @@ bool GraphicCache::loadPng(const std::string& key, std::string& path, int& w, in
     return psych::pngSize(std::string_view(head, size_t(f.gcount())), w, h);
 }
 
-GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh) {
-    const std::string ck = "img:" + key + ":" + std::to_string(gw) + "x" + std::to_string(gh);
+GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh, bool animated) {
+    gw = std::max(gw, 0);
+    gh = std::max(gh, 0);
+    animated = animated || gw > 0 || gh > 0;
+    const std::string ck = "img:" + key + ":" + std::to_string(gw) + "x" + std::to_string(gh) + (animated ? "a" : "");
     if (auto it = cache_.find(ck); it != cache_.end()) return it->second;
     auto g = std::make_shared<Graphic>();
     std::string path;
@@ -248,7 +251,20 @@ GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh) {
     }
     g->files.push_back(path);
     g->sizes.push_back({w, h});
-    if (gw > 0 && gh > 0 && gw <= w && gh <= h) {
+    g->healthIcon = key.size() > 6 && equalsI(std::string_view(key).substr(0, 6), "icons/");
+    // Flixel's sizes: no width -> the image's height (at most its width); no
+    // height -> the width. So loadGraphic(tag, 'icons/icon-x', 150) cuts a
+    // 300x150 icon in two 150x150 frames (issue #196: it was left whole, and
+    // the extra icons showed both faces). A size past the image: one frame.
+    if (animated) {
+        if (gw == 0) gw = std::min(h, w);
+        else if (gw > w) animated = false;
+    }
+    if (animated) {
+        if (gh == 0) gh = std::min(gw, h);
+        else if (gh > h) animated = false;
+    }
+    if (animated && gw > 0 && gh > 0) {
         for (int y = 0; y + gh <= h; y += gh)
             for (int x = 0; x + gw <= w; x += gw) {
                 psych::AtlasFrame f;
@@ -299,6 +315,7 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
             a.frames.push_back(f);
         }
         const uint16_t tex = uint16_t(g->files.size());
+        if (tex == 0) g->healthIcon = key.size() > 6 && equalsI(std::string_view(key).substr(0, 6), "icons/");  // animated icons
         g->files.push_back(png);
         g->sizes.push_back({w, h});
         for (psych::AtlasFrame& f : a.frames) {
@@ -993,6 +1010,12 @@ Sprite* Scene::find(std::string_view name) const {
     if (auto it = objects.find(name); it != objects.end()) return it->second.get();
     if (Character* c = character(name)) return c;
     if (auto it = hud.find(name); it != hud.end()) return it->second.get();
+    // A name a script kept a sprite under (setVar): one step, never a chain.
+    if (auto v = spriteVars.find(name); v != spriteVars.end() && v->second != name) {
+        if (auto it = objects.find(v->second); it != objects.end()) return it->second.get();
+        if (Character* c = character(v->second)) return c;
+        if (auto it = hud.find(v->second); it != hud.end()) return it->second.get();
+    }
     return nullptr;
 }
 
@@ -1140,10 +1163,18 @@ bool Scene::crossFade(const Character& c, uint8_t group, int limit, int mode, bo
 
 int Scene::memberCount() const { return memberIndex(order.size()); }
 
+int Scene::span(size_t pos) const {
+    if (pos >= order.size()) return 1;
+    const Sprite* s = order[pos].get();
+    if (s && s == hudMarker.get()) return int(std::size(kHudMembers));
+    if (s && s == iconMarker.get()) return int(std::size(kIconMembers));
+    return 1;
+}
+
 int Scene::memberIndex(size_t pos) const {
     int m = 0;
     for (size_t i = 0; i < pos && i < order.size(); ++i)
-        if (!inGfGroup(i)) ++m;
+        if (!inGfGroup(i)) m += span(i);
     return m;
 }
 
@@ -1155,7 +1186,15 @@ size_t Scene::insertPos(int member) const {
     for (; i < order.size(); ++i) {
         if (inGfGroup(i)) continue;
         if (m >= member) break;
-        ++m;
+        const int k = span(i);
+        if (k > 1 && member < m + k) {
+            // Among a marker's HUD members: before what it draws, or after it
+            // from healthBarBG on (the bar is drawn after the notes) and from
+            // scoreTxt on (after the icons).
+            const int j = member - m;
+            return order[i] == hudMarker ? (j >= 6 ? i + 1 : i) : (j >= 2 ? i + 1 : i);
+        }
+        m += k;
     }
     return i;
 }
@@ -1165,7 +1204,9 @@ SpritePtr Scene::member(int index) const {
     int m = 0;
     for (size_t i = 0; i < order.size(); ++i) {
         if (inGfGroup(i)) continue;
-        if (m++ == index) return order[i];
+        const int k = span(i);
+        if (index < m + k) return order[i];
+        m += k;
     }
     return nullptr;
 }
@@ -1181,9 +1222,19 @@ int Scene::indexOf(std::string_view name) const {
     const std::string l = toLower(name);
     if (l == "gfgroup") target = gfMarker.get();
     else target = find(name);
-    for (size_t i = 0; i < order.size(); ++i)
+    for (size_t i = 0; target && i < order.size(); ++i)
         if (order[i].get() == target) return memberIndex(inGfGroup(i) ? i - 1 : i);  // gf: gfGroup's index
-    return -1;
+    // Psych's HUD objects: their places among the markers' members (issue #196).
+    auto among = [&](const SpritePtr& marker, const auto& names) -> int {
+        for (size_t j = 0; marker && j < std::size(names); ++j) {
+            if (l != toLower(names[j])) continue;
+            for (size_t i = 0; i < order.size(); ++i)
+                if (order[i] == marker) return memberIndex(i) + int(j);
+        }
+        return -1;
+    };
+    if (const int at = among(hudMarker, kHudMembers); at >= 0) return at;
+    return among(iconMarker, kIconMembers);
 }
 
 void Scene::setOrder(std::string_view name, int pos) {

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -53,6 +54,14 @@ public:
     virtual void presence(discord::Activity& a) const {}
     // A menu (issue #104): the mouse wheel moves its selection as UP and DOWN.
     virtual bool wheelMoves() const { return false; }
+    // It draws across the whole window, past the canvas' sides on a screen
+    // wider than 16:9 (issue #200): no black bars there.
+    virtual bool wide() const { return false; }
+    // A song being played (issue #197: the cursor hidden then; #199: the
+    // screen kept on then).
+    virtual bool inSong() const { return false; }
+    // An editor: the mouse pointer stays (issue #197's "Always" leaves it).
+    virtual bool usesMouse() const { return false; }
 };
 
 // The Game Modifiers' ranges (issue #104): the arrows go from the least to
@@ -157,6 +166,31 @@ struct PackCheck {
     std::vector<modsync::PackStatus> packs;
     std::string message;  // why it could not look
     int changed() const;  // packs changed on the release, or gone from it
+};
+
+// What a long job (App::whileLoading) is at, for its loading screen: set
+// from the job's own thread, read by the window's.
+class LoadingReport {
+public:
+    enum class Step { Working, Installing, Looking };
+    void set(Step step, const std::string& name, double fraction) {
+        std::lock_guard<std::mutex> lk(m_);
+        step_ = step;
+        name_ = name;
+        fraction_ = fraction;
+    }
+    void get(Step& step, std::string& name, double& fraction) const {
+        std::lock_guard<std::mutex> lk(m_);
+        step = step_;
+        name = name_;
+        fraction = fraction_;
+    }
+
+private:
+    mutable std::mutex m_;
+    Step step_ = Step::Working;
+    std::string name_;
+    double fraction_ = -1;  // < 0: not known
 };
 
 class App {
@@ -322,6 +356,15 @@ public:
     update::Updater updater;
     std::shared_ptr<PackCheck> packCheck = std::make_shared<PackCheck>();
     void startPackCheck();  // state_modpacks.cpp; nothing if one is running
+    // Runs `work` on a thread of its own while the window shows a loading
+    // screen - what it is at, how far - and stays alive: drawn, its events
+    // taken (2.9.2: the start drew nothing while it looked through the mods,
+    // a black screen a phone's system takes for a game that hangs). Returns
+    // when it is done. The window closed meanwhile: the game quits after it
+    // (Android, the system ending the app: at once).
+    void whileLoading(const std::string& title, const std::function<void(LoadingReport&)>& work);
+    // The library looked at again (zips put in mods/ installed first) behind that screen.
+    void rescanLibrary(const std::string& title = "LOADING");
     // UPDATE on the main menu: the game starts again once it has closed (the
     // new start installs the staged files).
     bool restartAfterQuit = false;
@@ -339,6 +382,9 @@ public:
 
 private:
     void frame();
+    void systemOptions();    // the pointer, the screen awake, the title bar, the system's text box (issues #193, #197-#199)
+    bool cursorHidden_ = false;
+    int titleBarShown_ = -1;
     void volumeKeys();       // - and = change the master volume, 0 mutes (as in Flixel)
     void drawVolumeTray();
     double volumeShownAt_ = -10;

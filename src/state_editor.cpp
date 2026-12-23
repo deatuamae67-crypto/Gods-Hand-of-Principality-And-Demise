@@ -170,6 +170,7 @@ bool writeWav(const std::string& path, const Pcm& p) { return writeWavFile(path,
 
 class ChartEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void presence(discord::Activity& a) const override {
         a.details = "Charting";
         a.state = title_.empty() ? std::string() : title_ + (diff_.empty() ? "" : " [" + diff_ + "]");

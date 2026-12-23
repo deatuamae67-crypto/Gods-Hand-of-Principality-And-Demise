@@ -574,6 +574,10 @@ AudioLimiter::AudioLimiter(const LimiterSettings& s)
       release_(float(1.0 - std::exp(-1.0 / (std::clamp(double(s.releaseMs), 1.0, 60000.0) / 1000.0 * kRate)))),
       gainIn_(float(std::pow(10.0, std::clamp(double(s.gainDb), -60.0, s.disableLoudness ? 0.0 : 60.0) / 20.0))),
       look_(unsigned(std::clamp(std::lround(double(s.lookMs) * kRate / 1000.0), 1L, long(kRate / 10)))),
+      hold_(unsigned(std::clamp(std::lround(double(s.holdMs) * kRate / 1000.0), 0L, long(kRate)))),
+      kneeFrom_(s.kneeDb > 0 ? ceiling_ * float(std::pow(10.0, -std::clamp(double(s.kneeDb), 0.1, 40.0) / 20.0)) : 0.0f),
+      clip_(s.clip == 1 || s.clip == 2 ? s.clip : 0),
+      clipAt_(float(std::pow(10.0, std::clamp(double(s.clipDb), -60.0, 0.0) / 20.0))),
       truePeak_(s.truePeak),
       room_(s.truePeakRoomDb < 0 ? float(std::pow(10.0, std::clamp(double(s.truePeakRoomDb), -60.0, 0.0) / 20.0)) : 0.0f),
       shotcut_(s.shotcut), delay_(size_t(look_ + 1) * 2, 0.0f),
@@ -736,6 +740,20 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
     l *= gainIn_;
     r *= gainIn_;
     if (level_ && !level(l, r)) return;  // with Disable loudness: the frame kLoudWin - 1 back, at its gain
+    if (clip_) {  // Brickwall's clippers (issue #189): no sample past clipAt_
+        const float at = clipAt_, knee = at * 0.5f;
+        const auto shape = [&](float x) {
+            if (x != x) return 0.0f;
+            const float a = std::fabs(x);
+            if (clip_ == 2) return a <= at ? x : std::copysign(at, x);  // hard: cut off at it
+            if (a <= knee) return x;
+            // Soft: over half the level, bent toward it - as steep as the
+            // sound where the bend starts, flatter and flatter, never past it.
+            return std::copysign(knee + (at - knee) * std::tanh((a - knee) / (at - knee)), x);
+        };
+        l = shape(l);
+        r = shape(r);
+    }
     const uint64_t n = in_++;
     ring_[0][n & 15] = l;
     ring_[1][n & 15] = r;
@@ -758,6 +776,13 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
     // encoder's room (the Shotcut style) its true peak under that too.
     const float peak = truePeak_ ? wave : sample;
     float want = peak > ceiling_ ? ceiling_ / peak : 1.0f;
+    if (kneeFrom_ > 0 && peak > kneeFrom_) {
+        // A soft knee (Brickwall's Soft limit, issue #189): over its start the
+        // sound comes out ever nearer the ceiling, never past it - lowered a
+        // little at first, then more and more.
+        const float span = ceiling_ - kneeFrom_;
+        want = std::min(want, (ceiling_ - span * std::exp(-(peak - kneeFrom_) / span)) / peak);
+    }
     if (room_ > 0 && wave > room_) want = std::min(want, room_ / wave);
     limit(cl, cr, want, out);
 }
@@ -770,7 +795,7 @@ void AudioLimiter::step(float l, float r, std::vector<float>& out) {
 void AudioLimiter::limit(float l, float r, float want, std::vector<float>& out) {
     while (!window_.empty() && window_.back().second >= want) window_.pop_back();
     window_.emplace_back(n_, want);
-    while (window_.front().first + look_ < n_) window_.pop_front();
+    while (window_.front().first + look_ + hold_ < n_) window_.pop_front();  // with a hold, a peak's gain kept that long after it
     const size_t m = size_t(n_ % look_);
     minSum_ += double(window_.front().second) - double(mins_[m]);
     mins_[m] = window_.front().second;

@@ -48,7 +48,7 @@ A name that is not known (a class Pulseforge Rewrite does not have) is `null` in
 |---|---|
 | `game`, `PlayState.instance` | The song being played: `game.boyfriend`, `game.dad`, `game.gf`, `game.camGame`, `game.camHUD`, `game.camOther`, `game.iconP1`, `game.healthBar`, `game.scoreTxt`, `game.notes`, `game.unspawnNotes`, `game.strumLineNotes`, `game.playerStrums`, `game.opponentStrums`, `game.members`, `game.variables`, `game.add(obj)`, `game.insert(pos, obj)`, `game.remove(obj)`, `game.health`, `game.songScore`... (the same paths as `getProperty`) |
 | `add`, `insert`, `remove`, `addBehindGF`, `addBehindBF`, `addBehindDad` | Psych's helpers to put objects in the scene |
-| `setVar`, `getVar`, `removeVar` | Variables shared with every script (Lua too) |
+| `setVar`, `getVar`, `removeVar` | Variables shared with every script (Lua too). A sprite or `new Character(...)` kept with `setVar(name, obj)` or `game.variables.set(name, obj)` is found by that name by Lua's `getProperty`/`setProperty` too (2.9.2, issue #195: the multi-character stages of Peakve and Peakbi V) |
 | `getLuaObject(tag)` | A sprite or text made by Lua |
 | `debugPrint`, `trace` | Text on screen / in the log |
 | `FlxG` | `FlxG.width`, `FlxG.height`, `FlxG.camera`, `FlxG.cameras`, `FlxG.sound` (`FlxG.sound.play`, `FlxG.sound.music`), `FlxG.keys`, `FlxG.mouse`, `FlxG.random`, `FlxG.save`, `FlxG.fullscreen`, `FlxG.timeScale`... |

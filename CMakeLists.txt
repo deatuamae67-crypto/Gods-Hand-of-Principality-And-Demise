@@ -673,6 +673,25 @@ if(GH_BUILD_GAME)
       file(WRITE ${gh_rcore} "${gh_src}")
       message(STATUS "Patched raylib's rcore_android.c to follow window size changes")
     endif()
+    # Android (2.9.2): raylib's PollInputEvents waits for the next event while
+    # the game is in the background (ALooper_pollOnce(-1)), and kept waiting
+    # once the activity was being destroyed - the game's thread then never
+    # saw WindowShouldClose(), and Android's thread waited for it for ever
+    # (the game hung on closing, a black screen the next time). It returns at
+    # once now. Applied once, in raylib's own source.
+    file(READ ${gh_rcore} gh_src)
+    if(NOT gh_src MATCHES "GhNoWaitAfterDestroy")
+      set(gh_destroy "        if (platform.app->destroyRequested != 0)\n        {\n            CORE.Window.shouldClose = true;\n        }\n    }\n}")
+      string(FIND "${gh_src}" "${gh_destroy}" gh_at)
+      if(gh_at EQUAL -1)
+        message(FATAL_ERROR "Could not patch PollInputEvents() in ${gh_rcore} (raylib 5.5 expected)")
+      endif()
+      string(REPLACE "${gh_destroy}"
+        "        if (platform.app->destroyRequested != 0)\n        {\n            CORE.Window.shouldClose = true;\n            break;  // GhNoWaitAfterDestroy (God's Hand): no waiting for more events once closing\n        }\n    }\n}"
+        gh_src "${gh_src}")
+      file(WRITE ${gh_rcore} "${gh_src}")
+      message(STATUS "Patched raylib's rcore_android.c to stop waiting for events once the activity closes")
+    endif()
   endif()
 
   if(GH_IOS)
@@ -749,6 +768,9 @@ if(GH_BUILD_GAME)
     src/characters.cpp
     src/stage.cpp
     src/states_menu.cpp
+    src/modifiers_panel.cpp
+    src/line_edit.cpp
+    src/system_ui.cpp
     src/song_icons.cpp
     src/psych_menus.cpp
     src/pulseforge_ui.cpp

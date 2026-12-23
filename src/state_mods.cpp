@@ -444,18 +444,7 @@ private:
     }
     void rescan() {
         App& a = app();
-        auto screen = [](const std::string& line, double f) {
-            BeginDrawing();
-            ClearBackground(Color{12, 8, 20, 255});
-            const int w = GetScreenWidth(), h = GetScreenHeight();
-            DrawText(line.c_str(), (w - MeasureText(line.c_str(), 24)) / 2, h / 2 - 30, 24, RAYWHITE);
-            if (f >= 0) DrawRectangle(w / 4, h / 2 + 10, int(w / 2 * f), 10, Color{200, 160, 255, 255});
-            EndDrawing();
-            PollInputEvents();
-            SwapScreenBuffer();
-        };
-        screen(i18n::trText("Reloading the songs..."), -1);
-        a.library.scan(a.base, [&](const std::string& zip, double f) { screen(TextFormat(i18n::trf("Installing %s"), zip.c_str()), f); });
+        a.rescanLibrary();  // behind the loading screen: new zips installed, the songs looked for again
         // What Psych restarts for: the interface again (a mod may have brought
         // the Psych copy or the note skins); else only the note skins' folders.
         if (restartTouched_) a.applyPsychUi();

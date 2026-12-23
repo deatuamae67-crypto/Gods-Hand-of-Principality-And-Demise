@@ -1902,11 +1902,11 @@ ChartPeek peekChart(const std::string& pathIn) {
     // binary formats from their copy in the cache.
     const bool zipped = vfs::inZip(pathIn);
     std::string path = pathIn;
+    if (isCountChart(pathIn)) return pk;  // counts only: no song fields (told by its first bytes, in a zip too)
     if (zipped && !endsWithI(pathIn, ".json")) {
-        path = vfs::localPath(pathIn);
+        path = vfs::localPath(pathIn);  // "" while looking for songs (vfs::NoUnpack): its file name then names it
         if (path.empty()) return pk;
     }
-    if (isCountChart(path)) return pk;  // counts only: no song fields
     constexpr size_t kWin = 96 * 1024;
     std::string head, tail;
     if (isBinaryChart(path) || isBigitChart(path)) {  // its JSON part holds the song's fields
@@ -1917,8 +1917,22 @@ ChartPeek peekChart(const std::string& pathIn) {
             head.resize(kWin);
         }
     }
-    if (head.empty() && zipped && path == pathIn && !vfs::readEnds(path, kWin, kWin, head, tail)) return pk;
-    FILE* f = head.empty() ? std::fopen(path.c_str(), "rb") : nullptr;
+    // A mod's JSON read inside its zip: its first bytes, and its end only
+    // when they lack the song's fields (2.9.2) - a deflated entry is read
+    // through to its end for that, seconds for a chart of hundreds of MB.
+    bool headOnly = false;
+    if (head.empty() && zipped && path == pathIn) {
+        if (!vfs::readHead(path, head, kWin)) return pk;
+        headOnly = true;
+        const bool fields = !findStringField(head, "song").empty() && !findStringField(head, "player2").empty() &&
+                            !findStringField(head, "stage").empty();
+        const bool chart = head.find("\"notes\"") != std::string::npos || head.find("\"sectionNotes\"") != std::string::npos;
+        uint64_t size = 0;
+        if (!(fields && chart) && head.size() == kWin && vfs::fileSize(path, size) && size > kWin) {
+            if (!vfs::readEnds(path, kWin, kWin, head, tail)) return pk;
+        }
+    }
+    FILE* f = head.empty() && !headOnly ? std::fopen(path.c_str(), "rb") : nullptr;
     if (head.empty() && !f) return pk;
     if (f) {
         head.assign(kWin, '\0');

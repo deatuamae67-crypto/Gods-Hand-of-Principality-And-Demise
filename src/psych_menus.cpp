@@ -163,7 +163,10 @@ void background(Bg which, Color tint, float scrollY, float scale, float alpha) {
     Assets& a = assets();
     const Texture2D& t = which == kMenuBG ? a.menuBG : which == kDesat ? a.menuDesat : a.menuMagenta;
     if (t.id) {
-        // Psych: setGraphicSize(width * scale), centred on the screen.
+        // Psych: setGraphicSize(width * scale), centred on the screen - and
+        // as wide as the window, when it is wider (issue #200).
+        const float wide = gfx::visibleRight() - gfx::visibleLeft();
+        if (float(t.width) * scale < wide) scale = wide / float(t.width);
         const float w = float(t.width) * scale, h = float(t.height) * scale;
         DrawTexturePro(t, {0, 0, float(t.width), float(t.height)}, {(gfx::W - w) * 0.5f, (gfx::H - h) * 0.5f - scrollY, w, h},
                        {0, 0}, 0, gfx::fade(tint, alpha));
@@ -178,8 +181,9 @@ void background(Bg which, Color tint, float scrollY, float scale, float alpha) {
                      (unsigned char)(255 * alpha)};
     };
     const float y0 = -160 - scrollY, h = gfx::H + 320;  // room for the camera's scroll
-    gfx::gradientRect({-20, y0, gfx::W + 40, h * 0.62f}, mul(top), mul(gfx::mix(top, bottom, 0.25f)));
-    gfx::gradientRect({-20, y0 + h * 0.62f, gfx::W + 40, h * 0.38f}, mul(gfx::mix(top, bottom, 0.25f)), mul(bottom));
+    const float x0 = std::min(0.0f, gfx::visibleLeft()) - 20, xw = std::max(gfx::W, gfx::visibleRight()) + 20 - x0;
+    gfx::gradientRect({x0, y0, xw, h * 0.62f}, mul(top), mul(gfx::mix(top, bottom, 0.25f)));
+    gfx::gradientRect({x0, y0 + h * 0.62f, xw, h * 0.38f}, mul(gfx::mix(top, bottom, 0.25f)), mul(bottom));
     const Vector2 c{gfx::W * 0.5f, gfx::H * 0.62f - scrollY};
     const Color ray = gfx::fade(WHITE, 0.07f * alpha);
     for (int i = 0; i < 16; ++i) {

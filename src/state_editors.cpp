@@ -421,6 +421,7 @@ struct Status {
 
 class ChartConverterState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     bool keyReserved(int) const override { return searching_; }  // every key types the search
     void enter() override {
@@ -458,10 +459,10 @@ public:
             return;
         }
         if (searching_) {
-            std::string q = query_;
-            for (char32_t c : in.typed())
-                if (c >= 32 && c != 127 && q.size() < 40) q += utf8(c);
-            if (in.pressed(KEY_BACKSPACE)) popUtf8(q);
+            // The cursor, the selection and the clipboard (issue #194).
+            searchEdit_.keys(in, {}, 40);
+            searchEdit_.mouseDrawn(in);
+            const std::string q = searchEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
                 searching_ = false;
                 setQuery("");
@@ -481,8 +482,12 @@ public:
         if (in.pressed(KEY_S) ||
             (in.mousePressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(gfx::toCanvas(GetMousePosition()), searchBox()))) {
             sfxPlay(Sfx::Scroll);
-            if (platform::kMobile && platform::askText(std::string(i18n::tr("Search")), query_)) askingSearch_ = true;
-            else searching_ = true;
+            if (platform::textBoxes() && platform::askText(std::string(i18n::tr("Search")), query_)) {
+                askingSearch_ = true;
+            } else {
+                searching_ = true;
+                searchEdit_.set(query_);
+            }
             return;
         }
         if (in.back()) {
@@ -605,18 +610,25 @@ private:
     void drawSearch() const {
         const Rectangle b = searchBox();
         std::string t;
+        const std::string label(i18n::tr("Search"));
         {
-            const std::string label(i18n::tr("Search"));
             i18n::Untranslated typed;
-            t = label + ": " + query_ + (searching_ && std::fmod(app().now, 1.0) < 0.5 ? "_" : "");
+            t = label + ": " + query_;
             if (!searching_ && query_.empty()) t = label + " (S)";
         }
         i18n::Untranslated already;
         DrawRectangleRec(b, fade(BLACK, 0.55f));
         DrawRectangleLinesEx(b, searching_ ? 2.0f : 1.0f, searching_ ? kGold : fade(kIvory, 0.45f));
+        if (searching_) {  // the words with their cursor and selection (issue #194)
+            const std::string head = label + ": ";
+            const float hw = gfx::measure(FontId::Ui, head, 19).x;
+            gfx::text(FontId::Ui, head, b.x + 8, b.y + (b.height - 19) * 0.5f, 19, kGold);
+            searchEdit_.drawText(FontId::Ui, b.x + 8 + hw, b.y + (b.height - 19) * 0.5f, 19, b.width - 16 - hw, kGold);
+            return;
+        }
         float sz = 19;
         while (sz > 11 && gfx::measure(FontId::Ui, t, sz).x > b.width - 16) sz -= 1;
-        gfx::text(FontId::Ui, t, b.x + 8, b.y + (b.height - sz) * 0.5f, sz, searching_ ? kGold : kIvory);
+        gfx::text(FontId::Ui, t, b.x + 8, b.y + (b.height - sz) * 0.5f, sz, kIvory);
     }
     static std::string extOf(const std::string& p) {
         for (const char* e : kSources)
@@ -726,6 +738,7 @@ private:
     int sel_ = 0;
     std::string query_;  // the search (issue #104)
     bool searching_ = false, askingSearch_ = false;
+    LineEdit searchEdit_;  // while typing it: its cursor and selection (issue #194)
     std::mutex mtx_;
     std::thread worker_;
     std::atomic<bool> running_{false}, stop_{false};
@@ -739,6 +752,7 @@ private:
 
 class ScriptEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         listFiles();
@@ -769,22 +783,82 @@ public:
         }
         mouse(in);
         if (lines_.empty()) lines_.push_back("");
+        // Issue #194: a selection (SHIFT with the arrows, HOME, END, the
+        // pages; a drag of the mouse; CTRL+A all of it), CTRL+C / CTRL+X /
+        // CTRL+V the clipboard; what is typed replaces the selection.
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        if (ctrl && in.pressed(KEY_A)) {
+            ay_ = ax_ = 0;
+            cy_ = int(lines_.size()) - 1;
+            cx_ = int(lines_.back().size());
+        }
+        if (ctrl && (in.pressed(KEY_C) || in.pressed(KEY_X)) && hasSel()) {
+            SetClipboardText(selText().c_str());
+            if (in.pressed(KEY_X)) eraseSel();
+        }
+        if (ctrl && in.pressed(KEY_V))
+            if (const char* clip = GetClipboardText()) paste(clip);
         if (!ctrl)
             for (char32_t c : in.typed())
-                if (c >= 32 && c != 127) insert(utf8(c));
+                if (c >= 32 && c != 127) {
+                    if (hasSel()) eraseSel();
+                    insert(utf8(c));
+                }
         auto hit = [&](int key) { return repeat(in, key, dt); };
-        if (hit(KEY_ENTER) || hit(KEY_KP_ENTER)) newline();
-        if (hit(KEY_TAB)) insert("    ");
-        if (hit(KEY_BACKSPACE)) backspace();
-        if (hit(KEY_DELETE)) del();
-        if (hit(KEY_LEFT)) left();
-        if (hit(KEY_RIGHT)) right();
-        if (hit(KEY_UP)) moveLine(-1);
-        if (hit(KEY_DOWN)) moveLine(1);
-        if (hit(KEY_PAGE_UP) && !ctrl) moveLine(-kRows);
-        if (hit(KEY_PAGE_DOWN) && !ctrl) moveLine(kRows);
-        if (in.pressed(KEY_HOME)) cx_ = 0;
-        if (in.pressed(KEY_END)) cx_ = int(lines_[size_t(cy_)].size());
+        if (hit(KEY_ENTER) || hit(KEY_KP_ENTER)) {
+            if (hasSel()) eraseSel();
+            newline();
+        }
+        if (hit(KEY_TAB)) {
+            if (hasSel()) eraseSel();
+            insert("    ");
+        }
+        if (hit(KEY_BACKSPACE)) {
+            if (hasSel()) eraseSel();
+            else backspace();
+        }
+        if (hit(KEY_DELETE)) {
+            if (hasSel()) eraseSel();
+            else del();
+        }
+        // A move: SHIFT keeps where the selection started.
+        auto moved = [&] {
+            if (!shift) collapse();
+        };
+        if (hit(KEY_LEFT)) {
+            if (hasSel() && !shift) toSelEdge(false);
+            else left();
+            moved();
+        }
+        if (hit(KEY_RIGHT)) {
+            if (hasSel() && !shift) toSelEdge(true);
+            else right();
+            moved();
+        }
+        if (hit(KEY_UP)) {
+            moveLine(-1);
+            moved();
+        }
+        if (hit(KEY_DOWN)) {
+            moveLine(1);
+            moved();
+        }
+        if (hit(KEY_PAGE_UP) && !ctrl) {
+            moveLine(-kRows);
+            moved();
+        }
+        if (hit(KEY_PAGE_DOWN) && !ctrl) {
+            moveLine(kRows);
+            moved();
+        }
+        if (in.pressed(KEY_HOME)) {
+            cx_ = 0;
+            moved();
+        }
+        if (in.pressed(KEY_END)) {
+            cx_ = int(lines_[size_t(cy_)].size());
+            moved();
+        }
         if (cy_ < top_) top_ = cy_;
         if (cy_ >= top_ + kRows) top_ = cy_ - kRows + 1;
     }
@@ -811,6 +885,18 @@ public:
                 const int ln = top_ + k;
                 const float y = y0 + float(k) * kLineH;
                 if (ln == cy_) DrawRectangleRec({kListW, y - 1, gfx::W - kListW, kLineH}, Color{30, 22, 46, 255});
+                if (hasSel()) {  // the selection (issue #194)
+                    const auto [s, e] = selRange();
+                    if (ln >= s.first && ln <= e.first) {
+                        const std::string& l = lines_[size_t(ln)];
+                        const size_t c0 = ln == s.first ? size_t(std::min<int>(s.second, int(l.size()))) : 0;
+                        const size_t c1 = ln == e.first ? size_t(std::min<int>(e.second, int(l.size()))) : l.size();
+                        const float sx0 = x0 + gfx::measure(FontId::Ui, l.substr(0, c0), 16).x;
+                        float sx1 = x0 + gfx::measure(FontId::Ui, l.substr(0, c1), 16).x;
+                        if (ln != e.first) sx1 += 6;  // the line's end goes too
+                        DrawRectangleRec({sx0, y - 1, std::max(2.0f, sx1 - sx0), kLineH}, Color{70, 110, 200, 150});
+                    }
+                }
                 gfx::text(FontId::Ui, std::to_string(ln + 1), x0 - 10, y, 15, fade(kIvory, 0.35f), Align::Right);
                 drawLine(lines_[size_t(ln)], x0, y);
             }
@@ -876,6 +962,7 @@ private:
         }
         lines_.push_back(line);
         cy_ = cx_ = top_ = 0;
+        ay_ = ax_ = 0;
         undo_.clear();
         dirty_ = leaveArmed_ = false;
         backedUp_ = false;
@@ -943,6 +1030,11 @@ private:
         if (in.wheel() != 0 && m.x > kListW) {
             top_ = std::clamp(top_ - int(in.wheel() * 3), 0, std::max(0, int(lines_.size()) - 1));
         }
+        // A drag selects (issue #194): from where it was pressed to here.
+        if (dragging_) {
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) dragging_ = false;
+            else placeAt(m, std::clamp(top_ + int(std::floor((m.y - 40) / kLineH)), 0, int(lines_.size()) - 1));
+        }
         if (!in.mousePressed(MOUSE_BUTTON_LEFT)) return;
         if (m.x < kListW) {
             const int i = int((m.y - 40) / 17);
@@ -951,6 +1043,12 @@ private:
         }
         const int ln = top_ + int((m.y - 40) / kLineH);
         if (ln < 0 || ln >= int(lines_.size())) return;
+        placeAt(m, ln);
+        if (!(in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT))) collapse();  // SHIFT+click: selects to there
+        dragging_ = true;
+    }
+    // The cursor at line ln, where the mouse is along it.
+    void placeAt(Vector2 m, int ln) {
         cy_ = ln;
         const std::string& l = lines_[size_t(ln)];
         const float x0 = kListW + 56;
@@ -961,6 +1059,73 @@ private:
                 cx_ = int(k == 0 ? 0 : k - 1);
                 break;
             }
+        while (cx_ > 0 && cx_ < int(l.size()) && (static_cast<unsigned char>(l[size_t(cx_)]) & 0xC0) == 0x80) --cx_;  // a whole letter
+    }
+
+    // The selection (issue #194): from the anchor (ay_, ax_) to the cursor.
+    bool hasSel() const { return ay_ != cy_ || ax_ != cx_; }
+    void collapse() {
+        ay_ = cy_;
+        ax_ = cx_;
+    }
+    std::pair<std::pair<int, int>, std::pair<int, int>> selRange() const {
+        std::pair<int, int> a{ay_, ax_}, b{cy_, cx_};
+        if (b < a) std::swap(a, b);
+        return {a, b};
+    }
+    std::string selText() const {
+        const auto [s, e] = selRange();
+        std::string out;
+        for (int ln = s.first; ln <= e.first && ln < int(lines_.size()); ++ln) {
+            const std::string& l = lines_[size_t(ln)];
+            const size_t c0 = ln == s.first ? size_t(std::clamp(s.second, 0, int(l.size()))) : 0;
+            const size_t c1 = ln == e.first ? size_t(std::clamp(e.second, 0, int(l.size()))) : l.size();
+            out += l.substr(c0, c1 > c0 ? c1 - c0 : 0);
+            if (ln != e.first) out += '\n';
+        }
+        return out;
+    }
+    void eraseSel() {
+        if (!hasSel()) return;
+        remember();
+        const auto [s, e] = selRange();
+        std::string& first = lines_[size_t(s.first)];
+        const std::string& last = lines_[size_t(e.first)];
+        const size_t c0 = size_t(std::clamp(s.second, 0, int(first.size())));
+        const size_t c1 = size_t(std::clamp(e.second, 0, int(last.size())));
+        const std::string tail = last.substr(c1);
+        first = first.substr(0, c0) + tail;
+        lines_.erase(lines_.begin() + s.first + 1, lines_.begin() + e.first + 1);
+        cy_ = s.first;
+        cx_ = int(c0);
+        collapse();
+    }
+    void toSelEdge(bool end) {
+        const auto [s, e] = selRange();
+        cy_ = end ? e.first : s.first;
+        cx_ = end ? e.second : s.second;
+    }
+    // The clipboard's text at the cursor, its lines as lines (over the selection).
+    void paste(const std::string& clip) {
+        if (clip.empty()) return;
+        if (hasSel()) eraseSel();
+        remember();
+        clampCx();
+        std::vector<std::string> parts(1);
+        for (char c : clip) {
+            if (c == '\r') continue;
+            if (c == '\n') parts.emplace_back();
+            else parts.back() += c == '\t' ? std::string("    ") : std::string(1, c);
+        }
+        const std::string rest = line().substr(size_t(cx_));
+        line().erase(size_t(cx_));
+        line() += parts[0];
+        for (size_t k = 1; k < parts.size(); ++k) lines_.insert(lines_.begin() + cy_ + int(k), parts[k]);
+        cy_ += int(parts.size()) - 1;
+        cx_ = int(line().size());
+        line() += rest;
+        collapse();
+        dirty_ = true;
     }
 
     void remember() {
@@ -976,6 +1141,7 @@ private:
         cx_ = undo_.back().second.second;
         undo_.pop_back();
         dirty_ = true;
+        collapse();
     }
     std::string& line() { return lines_[size_t(cy_)]; }
     void clampCx() { cx_ = std::clamp(cx_, 0, int(line().size())); }
@@ -986,6 +1152,7 @@ private:
         line().insert(size_t(cx_), s);
         cx_ += int(s.size());
         dirty_ = true;
+        collapse();
     }
     void newline() {
         remember();
@@ -998,6 +1165,7 @@ private:
         lines_.insert(lines_.begin() + cy_ + 1, pad + rest);
         ++cy_;
         cx_ = int(pad.size());
+        collapse();
     }
     void backspace() {
         clampCx();
@@ -1014,6 +1182,7 @@ private:
             lines_.erase(lines_.begin() + cy_);
             --cy_;
         }
+        collapse();
     }
     void del() {
         clampCx();
@@ -1027,6 +1196,7 @@ private:
             line() += lines_[size_t(cy_ + 1)];
             lines_.erase(lines_.begin() + cy_ + 1);
         }
+        collapse();
     }
     void left() {
         clampCx();
@@ -1104,6 +1274,8 @@ private:
     int cur_ = -1;
     std::vector<std::string> lines_;
     int cy_ = 0, cx_ = 0, top_ = 0;
+    int ay_ = 0, ax_ = 0;     // where the selection starts (the cursor's place when there is none: issue #194)
+    bool dragging_ = false;  // the mouse selecting
     std::vector<std::pair<std::vector<std::string>, std::pair<int, int>>> undo_;
     std::map<int, double> held_;
     bool dirty_ = false, leaveArmed_ = false, backedUp_ = false;
@@ -1114,6 +1286,7 @@ private:
 
 class EditorMenuState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     bool wheelMoves() const override { return true; }  // the wheel moves the selection (issue #104)
     void update(double) override {
         App& a = app();
@@ -1242,6 +1415,7 @@ private:
 
 class CharacterEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useMod(sc_, mod_);
@@ -1732,6 +1906,7 @@ private:
 
 class StageEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         scene::Scene probe;
@@ -2406,6 +2581,7 @@ const EventTemplate kTemplates[] = {
 
 class EventEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useMod(sc_, mod_);
@@ -2713,6 +2889,7 @@ bool loadMenuCharacter(scene::Scene& sc, const std::string& name, int i, scene::
 // background colour over Freeplay's look.
 class WeekEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useModAndPsych(sc_, mod_);
@@ -3141,6 +3318,7 @@ std::vector<DialogueFileRef> dialogueFiles(const ModChoice& m) {
 // (W/S), box, speed, sound and text.
 class DialogueEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useModAndPsych(sc_, mod_);
@@ -3398,6 +3576,7 @@ private:
 // idle (blue) parts - shown in Psych's dialogue box.
 class DialoguePortraitEditorState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useModAndPsych(sc_, mod_);
@@ -3780,6 +3959,7 @@ private:
 // saved as Psych 0.7's .txt beside the picture (ENTER twice).
 class SplashDebugState : public State {
 public:
+    bool usesMouse() const override { return true; }  // Options > Hide the cursor leaves it here (issue #197)
     void enter() override {
         mod_ = currentMod();
         useModAndPsych(sc_, mod_);

@@ -85,6 +85,10 @@ public:
     // Characters and BG off (and the song's own background video): no
     // character on any camera, the scripts' own cameras too.
     bool hideCharacters = false;
+    // Showcase Mode with no health bar (issue #196): the health icons the
+    // scripts add (pictures from images/icons/) go with iconP1 and iconP2,
+    // on any camera but the game's.
+    bool hideHealthIcons = false;
 
 private:
     struct CompiledShader {

@@ -595,6 +595,7 @@ void PlayState::draw() {
     drawYtWatermark();
     drawShameWatermark();
     if (phase_ == Phase::Paused) drawPause();
+    if (phase_ == Phase::Paused && modsPanel_.open()) modsPanel_.draw();  // issue #190
     if (phase_ == Phase::Dead) drawDead();
     drawDebugLog();
     if (debugOverlay_) drawDebugOverlay();
@@ -628,6 +629,7 @@ std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
     std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart"};
     if (canSkipTime()) v.push_back("Skip Time");  // H-Slice's, after Restart Song (issue #104)
     v.push_back("Options");
+    if (modsInPause()) v.push_back("Game Modifiers");  // issue #190, as JS Engine's
     if (chartHasMultipliers_ && !app().settings.wrMode)
         v.push_back(app().mods.noMultipliers ? "Keep Note Multipliers" : "Remove Note Multipliers");
 #ifdef GH_ENABLE_GHX
@@ -761,13 +763,14 @@ void PlayState::setup() {
     // onCreatePost change on them (noAnimation, noteType, hitCausesMiss...
     // through unspawnNotes) stays when the song starts, as in Psych.
 #ifdef GH_ENABLE_GHX
+    pagedLenient_=prep_.pagedLenient;
     if(prep_.paged) {
         ghxCheckScriptIdentityRange(chart_,prep_.paged->count());
         ghxCheckGraphicalClock(chart_,chart_.lengthMs);
         cfg_.practice=true; // experimental; never submit a record
         cfg_.ezSpam=false;  // one press per note (except ordinary botplay)
         const double pxPerMs=0.45*scrollSpeed()/rate_;
-        const double reach=(gfx::H*1.5+noteSize())/(pxPerMs*ghxMinScrollMultiplier(chart_));
+        const double reach=(gfx::H*1.5+noteSize())/(pxPerMs*ghxMinScrollMultiplier(chart_,pagedLenient_));
         if(!std::isfinite(reach)||reach<=0||reach>30000)
             throw std::runtime_error("Paged GHX: unsupported scroll speed (viewport exceeds 30 seconds)");
         GhxPagingConfig paging;
@@ -776,7 +779,7 @@ void PlayState::setup() {
         paging.lookAheadMs=std::max(2000.0,reach+100);
         paging.retentionMs=std::max(500.0,reach*0.5+100);
         paged_=std::make_unique<GhxPagedSession>(std::move(prep_.paged),session_,cfg_,paging);
-        notices_.push_back({"GHX experimental","Paged practice; no saved scores. Adapted scripts only.",a.now,1});
+        notices_.push_back({"GHX experimental",pagedLenient_?"Paged practice; no saved scores. The song's scripts run on the notes near the screen.":"Paged practice; no saved scores. Adapted scripts only.",a.now,1});
     } else
 #endif
     session_.init(chart_, cfg_);
@@ -1807,6 +1810,59 @@ void PlayState::seekPagedPractice(double deltaMs) {
 }
 #endif
 
+// The pause menu's Game Modifiers (issue #190): a song of Freeplay played
+// (not story mode, the editor's preview, a replay or Render Mode).
+bool PlayState::modsInPause() const {
+    return !req_.story && !req_.preview && !replaying_ && !rendering_ && !app().wantsRender();
+}
+
+// The panel closed: what changes the chart, the side or the speed starts the
+// song again, from its start (JS Engine's restartSong), and so does the
+// scroll speed of a chart played page by page (it reads ahead as far as the
+// speed shows); the rest plays on at once - botplay, practice, the health's
+// gain, loss and drain, instakill, and the scroll speed (scrollSpeed() reads
+// it each frame).
+void PlayState::modifiersClosed() {
+    App& a = app();
+    const Modifiers& m = a.mods;
+    const Modifiers& b = modsBefore_;
+    const bool scroll = m.scrollType != b.scrollType || m.scrollValue != b.scrollValue || m.noSpeedChanges != b.noSpeedChanges;
+    if (m.rate != b.rate || m.mirror != b.mirror || m.noMultipliers != b.noMultipliers || m.bothSides != b.bothSides ||
+        m.jacks != b.jacks || m.notesPerHit != b.notesPerHit || (pagedMode() && scroll)) {
+        mixer().stop();
+        req_.startOnMs = -1;
+        a.change(makePlay(req_));
+        return;
+    }
+    const bool live = m.botplay != b.botplay || m.practice != b.practice || m.healthGain != b.healthGain || m.healthLoss != b.healthLoss ||
+                      m.instakill != b.instakill || m.opponentDrain != b.opponentDrain || m.drainLevel != b.drainLevel ||
+                      m.denpaBug != b.denpaBug;
+    if (!live) return;
+    cfg_.botplay = m.botplay;
+    if (!pagedMode()) cfg_.practice = m.practice;  // a paged chart plays as practice whatever it says
+    cfg_.healthGain = m.healthGain;
+    cfg_.healthLoss = m.healthLoss;
+    cfg_.instakill = m.instakill;
+    session_.setBotplay(cfg_.botplay);
+    session_.setPractice(cfg_.practice);
+    session_.setHealthGain(cfg_.healthGain);
+    session_.setHealthLoss(cfg_.healthLoss);
+    session_.setInstakill(cfg_.instakill);
+    updateDrain();  // the opponent's drain, its level and Denpa's bug, from a.mods
+    if (scripts_) {  // what Psych's scripts read (PlayState's own values)
+        scripts_->setGlobal("botPlay", cfg_.botplay);
+        scripts_->setGlobal("practice", cfg_.practice);
+        scripts_->setGlobal("healthGainMult", cfg_.healthGain);
+        scripts_->setGlobal("healthLossMult", cfg_.healthLoss);
+        scripts_->setGlobal("instakillOnMiss", cfg_.instakill);
+    }
+    if (cfg_.botplay || cfg_.practice) modsAssisted_ = true;
+    modsChangedLive_ = true;
+    notices_.push_back({"Game Modifiers",
+                        modsAssisted_ ? "Changed in the song: this run keeps no score and no replay." : "Changed in the song: this run keeps no replay.",
+                        a.now, 1});
+}
+
 void PlayState::updatePause() {
     App& a = app();
     const std::vector<std::string> items = pauseItems(false);
@@ -1817,6 +1873,11 @@ void PlayState::updatePause() {
         pauseMusicVol_ = std::min(0.5f, pauseMusicVol_ + 0.01f * float(a.dt));  // as slowly as Psych's
         SetMusicVolume(pauseMusic_, std::max(pauseMusicVol_, 0.05f));
         UpdateMusicStream(pauseMusic_);
+    }
+    if (modsPanel_.open()) {  // the Game Modifiers over the menu (issue #190)
+        modsPanel_.update();
+        if (!modsPanel_.open()) modifiersClosed();
+        return;
     }
     if (a.input.up()) { pauseSel_ = (pauseSel_ + n - 1) % n; sfxPlay(Sfx::Scroll); }
     if (a.input.down()) { pauseSel_ = (pauseSel_ + 1) % n; sfxPlay(Sfx::Scroll); }
@@ -1857,6 +1918,11 @@ void PlayState::updatePause() {
             a.change(makePlay(r));
         }
         else if (it == "Options") openOptions();
+        else if (it == "Game Modifiers") {
+            modsBefore_ = a.mods;
+            modsPanel_.setInSong(true, pagedMode());
+            modsPanel_.show();
+        }
 #ifdef GH_ENABLE_GHX
         else if (it == "GHX -10 seconds (reset score)") seekPagedPractice(-10000);
         else if (it == "GHX +10 seconds (reset score)") seekPagedPractice(10000);
@@ -2063,7 +2129,7 @@ void PlayState::finish() {
     // not the song's: no score and no replay under the song's difficulty.
     const bool ownChart = !req_.chartFile.empty() || req_.chart;
     const bool saveable = !pagedMode() && !cfg_.botplay && !cfg_.practice && !replaying_ && !ownChart && rate_ >= 1.0 &&
-                          req_.startOnMs < 0;  // a song started with Skip Time keeps no score
+                          req_.startOnMs < 0 && !modsAssisted_;  // a song started with Skip Time keeps no score
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         // Charts the modifiers changed keep their own bests (Play Both Sides, Jack Amount).
@@ -2072,7 +2138,7 @@ void PlayState::finish() {
                                                     (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : ""),
                                                 req_.diff), e);
     }
-    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty() && req_.startOnMs < 0) {
+    if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !record_.events.empty() && req_.startOnMs < 0 && !modsChangedLive_) {
         record_.songId = entry_->id;
         record_.diff = req_.diff;
         record_.title = r.title;
@@ -2154,7 +2220,12 @@ std::string PlayState::perfInfo() const {
 void PlayState::adaptNoteGap() {
     App& a = app();
     if (a.settings.noteDetail != 0) {
-        noteGap_ = 1.0f;
+        // Full (issue #202): the density as the chart has it, whatever it
+        // costs - a note is left out only when it is less than one of the
+        // screen's pixels from the one drawn (the two could not be told
+        // apart), at any scroll speed; on a big screen that is less than a
+        // pixel of the 1280x720 picture.
+        noteGap_ = 1.0f / std::max(0.25f, gfx::canvasScale());
         return;
     }
     drawnSum_ += drawnNotes_;
@@ -3825,7 +3896,7 @@ void turned(Vector2 c, float angle, float sx, float sy, F&& draw) {
 // PlayState does it (psychHudLayout); in Psych songs each piece is drawn where
 // its object is (scripts move, turn, scale and fade them). The game's own look
 // otherwise, moved as far as scripts moved the objects.
-void PlayState::drawHud() {
+void PlayState::drawHud(int part) {
     App& a = app();
     const Settings& s = a.settings;
     const double now = a.now;
@@ -3852,7 +3923,7 @@ void PlayState::drawHud() {
     const float barOpacity = psych_ ? 1.0f : s.healthBarAlpha;
     const scene::Sprite* barObj = hudObject("healthBar");
     float barAlpha = 1, bgAlpha = 1;
-    if (!hideOwn && hudShown("healthBar", &barAlpha)) {
+    if (part != 2 && !hideOwn && hudShown("healthBar", &barAlpha)) {
         if (!hudShown("healthBarBG", &bgAlpha)) bgAlpha = 0;  // Psych 0.6 scripts fade the picture on its own
         barAlpha *= barOpacity;
         if (barAlpha > 0.002f)
@@ -3870,6 +3941,7 @@ void PlayState::drawHud() {
                        DrawRectangleRec({bx, by, bw, bh * 0.35f}, Color{255, 255, 255, (unsigned char)(40 * barAlpha)});
                    });
     }
+    if (part == 1) return;  // the icons and the rest at the icon marker
     // Psych's healthBar.percent under 20 / over 80 (of the health's top).
     const bool playerLosing = session_.health < 0.2 * session_.maxHealth, oppLosing = session_.health > 0.8 * session_.maxHealth;
     // Psych: 150-pixel icons centred on the bar's top edge, beside the split,
@@ -4591,6 +4663,7 @@ void PlayState::updateVisualizer(double dt) {
     App& a = app();
     if (!a.settings.visualizer) return;
     vis_.setLook(a.settings.visualizerStyle, a.settings.visualizerScope);  // Options (issue #108), changed in the pause menu too
+    vis_.setMeter(a.settings.visualizerDb);                                // its decibels (issue #201)
     AudioVisualizer::State st;
     st.side[0] = playerLeft_ ? rightColor_ : leftColor_;
     st.side[1] = playerLeft_ ? leftColor_ : rightColor_;

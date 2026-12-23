@@ -149,24 +149,22 @@ bool hasChartKey(std::string_view s) {
 // first bytes tell for nearly every chart; one that starts with a long list
 // of events is looked at further in and at its end.
 bool chartContent(const fs::path& f) {
-    vfs::Reader r;  // a mod's file read inside its zip too
-    if (!r.open(pathStr(f))) return false;
-    std::string head(4096, '\0');
-    head.resize(r.readAt(0, head.data(), head.size()));
-    bool found = hasChartKey(head);
-    if (!found && head.size() == 4096) {
-        constexpr size_t kWin = 96 * 1024;
-        std::string more(kWin, '\0');
-        more.resize(r.readAt(4096, more.data(), more.size()));
-        found = hasChartKey(more);
-        const uint64_t size = r.size();
-        if (!found && size > 4096 + kWin) {
-            more.assign(kWin, '\0');
-            more.resize(r.readAt(size - kWin, more.data(), more.size()));
-            found = hasChartKey(more);
-        }
-    }
-    return found;
+    // A mod's file read inside its zip too, unpacked only as far as needed
+    // (2.9.2: a start unpacked each big chart of a pack into the cache to
+    // read these few bytes, gigabytes of them, the screen black meanwhile).
+    const std::string p = pathStr(f);
+    constexpr size_t kFirst = 4096, kWin = 96 * 1024;
+    std::string head;
+    vfs::readHead(p, head, kFirst);
+    if (hasChartKey(head)) return true;
+    if (head.size() < kFirst) return false;
+    vfs::readHead(p, head, kFirst + kWin);
+    if (hasChartKey(head)) return true;
+    uint64_t size = 0;
+    if (head.size() < kFirst + kWin || !vfs::fileSize(p, size) || size <= kFirst + kWin) return false;
+    // A long list of events first: its end (a zip's entry read through once, nothing written).
+    std::string none, tail;
+    return vfs::readEnds(p, 0, kWin, none, tail) && hasChartKey(tail);
 }
 
 // A count chart's name: God's Hand's .ghn, R-Slice's .raid, the iutk
@@ -578,6 +576,9 @@ bool looksLikeChart(const fs::path& f, ChartPeek& pk) {
 std::string fileSignature(const fs::path& f) {
     const std::string p = pathStr(f);
     uint64_t size = 0;
+    uint32_t crc = 0;
+    if (vfs::entryCrc(p, size, crc))  // in a zip: its size and CRC-32 as the zip lists them, nothing read
+        return std::to_string(size) + ":crc" + std::to_string(crc);
     uint64_t h = 1469598103934665603ull;
     vfs::Reader r;  // a mod's file read inside its zip too
     if (r.open(p)) {
@@ -1069,11 +1070,13 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         std::vector<LooseDir> loose;
     };
     std::vector<ModScan> mods;
-    for (const fs::path& mod : modDirs) {
+    for (size_t di = 0; di < modDirs.size(); ++di) {
+        const fs::path& mod = modDirs[di];
         ModScan m;
         m.dir = mod;
         m.folder = pathStr(mod.filename());
         if (m.folder.empty() || m.folder[0] == '.' || disabled.count(toLower(m.folder))) continue;
+        if (out.progress) out.progress(m.folder, 0.25 * double(di) / double(modDirs.size()));
         m.display = modDisplayName(mod);
         std::vector<std::pair<fs::path, int>> top;
         findRoots(mod, 0, top, m.loose);
@@ -1122,6 +1125,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
     };
     for (size_t mi = 0; mi < mods.size(); ++mi) {
         const ModScan& m = mods[mi];
+        if (out.progress) out.progress(m.folder, 0.25 + 0.75 * double(mi) / double(mods.size()));
         const std::string source = m.display;
         const size_t modStart = songs.size();
         // Telling identical chart files apart: by size, and only when two

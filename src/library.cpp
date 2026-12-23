@@ -2,7 +2,6 @@
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
 #include "library.hpp"
-#include "vfs.hpp"
 #include "mod_sync.hpp"
 
 #include <algorithm>
@@ -19,6 +18,7 @@
 #include "json.hpp"
 #include "mod_install.hpp"
 #include "sha256.hpp"
+#include "vfs.hpp"
 
 namespace gh {
 
@@ -39,7 +39,9 @@ static std::vector<fs::path> listDir(const fs::path& dir, bool wantDirs) {
     return out;
 }
 
-void Library::scan(const std::string& baseDir, const std::function<void(const std::string&, double)>& progress) {
+void Library::scan(const std::string& baseDir, const std::function<void(const std::string&, double)>& progress,
+                   const std::function<void(const std::string&, double)>& looking) {
+    baseDir_ = baseDir;
     songs_.clear();
     assets_ = SongScan();
     for (const SongDef& def : builtinSongs()) {
@@ -62,9 +64,18 @@ void Library::scan(const std::string& baseDir, const std::function<void(const st
     // before too (their unpacked copy freed) - mounted at their folders.
     modsync::convertToInPlace(pathStr(base / "mods"), installReport_, progress);
     modsync::mountInstalled(pathStr(base / "mods"));
+    modsync::dropOldDownloads(pathStr(base / "mods"));
 
-    scanSongsDir(pathStr(base / "songs"), assets_);
-    scanModsDir(pathStr(base / "mods"), assets_);
+    {
+        // Every chart looked at by its ends: none unpacked into the cache
+        // while looking (2.9.2, vfs::NoUnpack).
+        vfs::NoUnpack noUnpack;
+        if (looking) looking("songs", 0.0);
+        scanSongsDir(pathStr(base / "songs"), assets_);
+        assets_.progress = looking;
+        scanModsDir(pathStr(base / "mods"), assets_);
+        assets_.progress = nullptr;
+    }
     for (SongEntry& e : assets_.songs) songs_.push_back(std::move(e));
     assets_.songs.clear();
     std::sort(songs_.begin() + std::ptrdiff_t(firstCustom), songs_.end(),
@@ -115,9 +126,58 @@ static PcmPtr streamOrNull(const std::string& path, double startFraction = 0.0) 
     return loadSongAudio(path, startFraction);
 }
 
+#ifdef GH_ENABLE_GHX
+// Issue #191: what a .ghx played page by page leaves out - the song's scripts
+// (Lua and HScript: the shaders most mods set, their own events), and events
+// past the list ghxEventAllowed keeps (the engines' shader and flash events,
+// "Glitch Shader add" and the like) - the chart read whole plays, as its JSON
+// would. Why the song needs it read whole ("" when it does not): each script
+// the scene would load (PlayState::loadScripts), in the song's own mod or in
+// mods/ itself, and each event the paged reader refuses.
+static bool scriptName(const std::string& name) {
+    return endsWithI(name, ".lua") || endsWithI(name, ".hx") || endsWithI(name, ".hscript") || endsWithI(name, ".hxs");
+}
+static std::string pagedGhxShortfall(const SongEntry& e, const std::string& baseDir, const Chart& c) {
+    try {
+        ghxMinScrollMultiplier(c);  // the events it cannot play: why it refuses
+    } catch (const std::exception& ex) {
+        return ex.what();
+    }
+    // A chart that asks for its scripts paged (song.ghxPagedScripts: they
+    // were written for the paged reader) is played so, its scripts running.
+    if (ghxScriptOptIn(c)) return "";
+    for (const vfs::Entry& f : vfs::list(e.dataDir))
+        if (!f.dir && scriptName(f.name)) return "the song's script " + f.name;
+    std::vector<std::string> roots = e.assetRoots;
+    if (roots.empty() && !e.modRoot.empty()) roots.push_back(e.modRoot);
+    if (!baseDir.empty()) roots.push_back(baseDir + "mods/");
+    for (const std::string& r : roots)
+        for (const vfs::Entry& f : vfs::list(r + "scripts"))
+            if (!f.dir && scriptName(f.name)) return "the script scripts/" + f.name;
+    auto scriptOf = [&](const std::string& rel) {
+        for (const std::string& r : roots)
+            for (const char* ext : {".lua", ".hx", ".hscript", ".hxs"})
+                if (vfs::isFile(r + rel + ext)) return true;
+        return false;
+    };
+    std::vector<std::string> names;
+    if (!c.stage.empty()) names.push_back("stages/" + c.stage);
+    for (const std::string* who : {&c.player, &c.opponent, &c.gf})
+        if (!who->empty()) names.push_back("characters/" + *who);
+    for (size_t i = 1; i < c.noteTypes.size(); ++i) names.push_back("custom_notetypes/" + c.noteTypes[i]);
+    for (const psych::ChartEvent& ev : c.events) names.push_back("custom_events/" + ev.name);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    for (const std::string& n : names)
+        if (scriptOf(n)) return "the script " + n;
+    return "";
+}
+#endif
+
 Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
                           const std::string& chartFile, bool pagedGhx, const Chart* chart) {
     Prepared p;
+    std::vector<psych::ChartEvent> fileEvents;  // events.json's (for a .ghx read whole after all, issue #191)
     // A chart given instead of the song's own (the chart editor's preview,
     // AutoChart's and SNIFF's PLAY CHART): it is played over the song's
     // audio, whatever made the song's chart.
@@ -277,7 +337,9 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
                     if(!events.parse(evText)) {p.error="Paged GHX: malformed external events.json";p.paged.reset();return p;}
                 }
 #endif
+                const size_t had = p.chart.events.size();
                 psych::parseEvents(evText, p.chart.events);
+                fileEvents.insert(fileEvents.end(), p.chart.events.begin() + std::ptrdiff_t(had), p.chart.events.end());
                 std::stable_sort(p.chart.events.begin(), p.chart.events.end(),
                                  [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
             }
@@ -307,7 +369,37 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
     }
 #ifdef GH_ENABLE_GHX
     if (p.paged) {
-        try {ghxMinScrollMultiplier(p.chart);}
+        // Issue #191: scripts and events the paged reader leaves out - the
+        // chart read whole instead, everything played as from its JSON.
+        // When it cannot be (more different notes than a chart read whole
+        // holds), paged all the same: the song's scripts run (as for a chart
+        // that asks for them, ghxPagedScripts) and the events past its list
+        // are passed by with a note on screen, not refused.
+        if (const std::string why = pagedGhxShortfall(e, baseDir_, p.chart); !why.empty()) {
+            std::string meta, werr;
+            if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
+            Chart whole;
+            if (loadChartFile(p.chartPath, diff, whole, werr, meta, 0, extraKeys)) {
+                if (whole.title.empty()) whole.title = e.title;
+                whole.difficulty = diff;
+                whole.events.insert(whole.events.end(), fileEvents.begin(), fileEvents.end());
+                std::stable_sort(whole.events.begin(), whole.events.end(),
+                                 [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
+                std::printf("[ghx] %s read whole (%s)\n", p.chartPath.c_str(), why.c_str());
+                p.chart = std::move(whole);
+                p.paged.reset();
+            } else {
+                std::printf("[ghx] %s paged with its scripts (%s; read whole: %s)\n", p.chartPath.c_str(), why.c_str(), werr.c_str());
+                auto& extras = p.chart.songExtras;
+                const auto at = std::find_if(extras.begin(), extras.end(), [](const auto& kv) { return kv.first == "ghxPagedScripts"; });
+                if (at != extras.end()) at->second = "true";
+                else extras.emplace_back("ghxPagedScripts", "true");
+                p.pagedLenient = true;
+            }
+        }
+    }
+    if (p.paged) {
+        try {ghxMinScrollMultiplier(p.chart, p.pagedLenient);}
         catch(const std::exception& ex){p.error=ex.what();p.paged.reset();return p;}
         if (!p.paged->count()) {p.error="chart has no notes";return p;}
         if (!p.inst && !p.voiceP && !p.voiceO) {p.error="Paged GHX requires playable audio";return p;}

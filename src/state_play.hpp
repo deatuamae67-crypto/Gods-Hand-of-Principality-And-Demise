@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "note_renderer.hpp"
+#include "modifiers_panel.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_paged_session.hpp"
 #include "ghx_script_window.hpp"
@@ -77,10 +78,14 @@ public:
     }
     // Keys bound to a lane are notes, not volume keys.
     bool keyReserved(int key) const override {
+        if (phase_ == Phase::Paused && modsPanel_.typing()) return true;  // a modifier's value typed (issue #190)
         return key > 0 && key < int(keyLane_.size()) && keyLane_[size_t(key)] >= 0;
     }
     // The pause menu: the mouse wheel moves its selection (issue #104); not while playing.
     bool wheelMoves() const override { return phase_ == Phase::Paused; }
+    // The song going (its countdown too), not paused, over or loading:
+    // issue #197's pointer hidden and #199's screen kept on then.
+    bool inSong() const override { return phase_ == Phase::Playing || phase_ == Phase::Waiting; }
     void onResume() override;
     void enter() override;
     void update(double dt) override;
@@ -166,10 +171,12 @@ private:
     void drawLanes();
     void adaptNoteGap();  // Note detail "Adaptive": see noteGap_
     void drawDebugOverlay();  // F3: chart, clock, audio, notes, frame times (S2X's debug menu)
-    void drawHud();
+    // part 0: all of it; 1: the health bar alone; 2: the icons and what
+    // follows them (Psych songs draw the scripts' sprites between, issue #196).
+    void drawHud(int part = 0);
     void drawUnderNotes();  // rating popups and countdown (under the notes, as Psych's comboGroup)
-    void drawHudLayer();  // lanes, effects and HUD with the HUD camera
-    void drawHudCentered(bool underNotes = false);
+    void drawHudLayer(int part = 0);  // lanes, effects and HUD with the HUD camera (part: as drawHud's, 1 with the lanes)
+    void drawHudCentered(bool underNotes = false, int part = 0);
     void setGameWidth(float w);  // FlxG.width
     void drawPause();
     void drawPsychPause();  // the Psych Engine interface's pause menu
@@ -384,6 +391,19 @@ private:
     std::unique_ptr<GhxPagedSession> paged_;
     double pagedClock_=0;
     bool pagedScriptDirty_=true, pagedScriptWarned_=false;
+    // Issue #191: a paged chart too big to read whole whose song has scripts
+    // or other events (Prepared::pagedLenient): its scripts run, its events play.
+    bool pagedLenient_=false;
+    // The pause menu's Game Modifiers (issue #190, as JS Engine's): the
+    // panel, the modifiers as it opened, and what the run did with them - a
+    // change that plays for you (botplay, practice) keeps its score from
+    // being saved, any change made in the song its replay (it would not play
+    // back the same).
+    ModifiersPanel modsPanel_;
+    Modifiers modsBefore_;
+    bool modsAssisted_ = false, modsChangedLive_ = false;
+    bool modsInPause() const;
+    void modifiersClosed();
     bool pagedScriptQueryLogged_=false, pagedScriptNonemptyLogged_=false;
     std::vector<GhxScriptNoteRef> pagedScriptRefs_;
     void refreshPagedScriptWindow();
