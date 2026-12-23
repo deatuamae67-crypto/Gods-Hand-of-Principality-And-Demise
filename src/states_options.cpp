@@ -56,6 +56,10 @@ struct Row {
     std::function<std::string()> value;  // Action rows: shown before the arrow
     int lane = 0;
 };
+// Options > Download PulseForge music (its row also says how the tracks are: refreshFolderHelp).
+constexpr const char* kForgeHelp =
+    "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once "
+    "(about 46 MB). OFF: they are not fetched.";
 // The row Options was on, to come back to it from a screen it opened.
 std::string gLastOptionsRow;
 // A screen opened from Options (note skins, key bindings...): back in
@@ -315,9 +319,10 @@ public:
             {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
              "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
              "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
-            {Row::Bool, "  Download PulseForge music", "With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub "
-             "page into the game's data folder, once (about 46 MB). OFF: Pulseforge Rewrite's own music plays instead.",
-             &s.pulseForgeDownload},
+            {Row::Bool, "  Download PulseForge music", kForgeHelp, &s.pulseForgeDownload},
+            {Row::Bool, "  God's Hand menu song", "God's Hand's own menu song plays while no PulseForge track is here (none "
+             "found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.",
+             &s.godsHandMenuSong},
             {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
             {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
             {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
@@ -433,6 +438,10 @@ public:
              "It also looks for changes in the mod packs you installed: MOD PACKS shows them, to install or remove. Your "
              "settings, scores and mods stay. OFF: it never looks.",
              &s.autoUpdate},
+            {Row::Choice, "Download connections", "How many connections a big download (mod packs, updates, PulseForge's "
+             "tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's "
+             "speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.", nullptr, nullptr, 0,
+             0, 0, &s.downloadStreams, {1, 2, 4, 8, 16}, {"1", "2", "4", "8", "16"}},
             {Row::Bool, "Audio visualizer",
              "Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it "
              "is, how thick the notes are, your hits and misses, and your health.",
@@ -603,6 +612,23 @@ public:
              "speed, R from the start at 1x, ESC stop.", &s.autoListen},
             {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
              "and the one listened to (SPACE).", &s.listenFromStart},
+            {Row::Header, "MULTIPLAYER AND VOICE CHAT", ""},
+            {Row::Action, "Your name", "The name the rooms show for you (ENTER to type it)."},
+            {Row::Choice, "Voice chat", "Off: no microphone, and the others' voices are not played. Push-to-talk: your voice "
+             "goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than "
+             "the sensitivity goes by itself. The microphone opens only in a room.", nullptr, nullptr, 0, 0, 0, &s.voiceMode,
+             {0, 1, 2}, {"Off", "Push-to-talk", "Open mic"}},
+            {Row::Choice, "  Talk key", "The key held to talk with Push-to-talk. Pick one your notes do not use: it talks "
+             "during songs too.", nullptr, nullptr, 0, 0, 0, &s.voiceKey, {0, 1, 2, 3, 4, 5},
+             {"V", "B", "T", "Left Alt", "Right Alt", "Right Ctrl"}},
+            {Row::Choice, "  Mic sensitivity", "Open mic: how quiet a voice can be and still go to the room (10: the quietest). "
+             "Lower it if the room hears your keyboard, fan or music.", nullptr, nullptr, 0, 0, 0, &s.voiceSensitivity,
+             {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}},
+            {Row::Choice, "  Voice volume", "How loud the others' voices are (each player's own volume is set in the room).",
+             nullptr, nullptr, 0, 0, 0, &s.voiceVolume, {0, 25, 50, 75, 100, 125, 150, 175, 200},
+             {"0%", "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%"}},
+            {Row::Bool, "Room scoreboard", "While a room's song plays: everyone's score, accuracy and misses at its side, as "
+             "they play.", &s.mpScoreboard},
             {Row::Header, "DEBUG", ""},
             {Row::Choice, "Lua errors", "Errors of mod scripts on screen. Psych shows them only for scripts that set luaDebugMode.",
              nullptr, nullptr, 0, 0, 0, &s.luaErrors, {0, 1, 2}, {"Always", "luaDebugMode", "Off"}},
@@ -694,6 +720,21 @@ public:
             if (r.label == "Import settings...") {
                 r.value = [] { return std::string("saves/"); };
                 r.action = [] { app().change(makeSettingsPresets()); };
+            }
+            if (r.label == "Your name") {  // issue #206
+                r.action = [this, &s] {
+                    gOptionsSubScreen = false;
+                    textTarget_ = &s.mpName;
+                    textClean_ = mpNameClean;
+                    textBuf_ = s.mpName;
+                    if (platform::textBoxes() && platform::askText(std::string(i18n::tr("Your name")), textBuf_)) {
+                        askingText_ = true;
+                    } else {
+                        typingText_ = true;
+                        textEdit_.set(textBuf_);
+                    }
+                };
+                r.value = [&s] { return s.mpName.empty() ? std::string("Player") : s.mpName; };
             }
             if (r.label == "  Export name...") {
                 r.action = [this, &s] {
@@ -859,10 +900,10 @@ public:
             // The cursor, the selection, the clipboard (issues #192 and #194):
             // the watermark takes any letter, 80 bytes; the export name those
             // a file name can have, 60 (cleaned once typed).
-            const bool yt = textClean_ == ytWatermarkClean;
-            textEdit_.keys(in, yt ? LineEdit::Accept{} : LineEdit::Accept{[](char32_t c) {
+            const bool yt = textClean_ == ytWatermarkClean, name = textClean_ == mpNameClean;  // name: Your name (issue #206), 24
+            textEdit_.keys(in, yt || name ? LineEdit::Accept{} : LineEdit::Accept{[](char32_t c) {
                 return c < 128 && (std::isalnum(int(c)) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')');
-            }}, yt ? 80 : 60);
+            }}, yt ? 80 : name ? 24 : 60);
             textEdit_.mouseDrawn(in);
             textBuf_ = textEdit_.text;
             if (in.pressed(KEY_ESCAPE)) {
@@ -1342,7 +1383,17 @@ private:
     void refreshFolderHelp() {
         const App& a = app();
         for (Row& r : rows_)
-            if (r.label == "Psych Engine interface") {
+            if (r.label == "  Download PulseForge music") {
+                // Where PulseForge's tracks are, how far their download is, or what went wrong (issue #207).
+                std::string note;
+                if (!a.forgeTracks.empty())
+                    note = TextFormat(i18n::trf("%d tracks in %s."), int(a.forgeTracks.size()), platform::displayPath(a.forgeFolder).c_str());
+                else if (a.forgeFetch.busy())
+                    note = TextFormat(i18n::trf("Downloading them: %d of %d."), a.forgeFetch.ready(), a.forgeFetch.total());
+                else if (!a.forgeFetch.error().empty())
+                    note = i18n::trText("Not downloaded:") + " " + i18n::trText(a.forgeFetch.error());
+                r.help = note.empty() ? std::string(kForgeHelp) : i18n::trText(kForgeHelp) + " " + note;
+            } else if (r.label == "Psych Engine interface") {
                 const std::string base = "Psych's notes, ratings, health and time bars, fonts, pause menu and sounds.";
                 if (pickingFolder_) r.help = "Copying the interface files...";
                 else if (!a.psychFolderInUse.empty()) r.help = base + " From " + platform::displayPath(a.psychFolderInUse) + ".";
@@ -1475,9 +1526,9 @@ private:
     void drawTextWindow() const {
         if (!typingText_) return;
         const App& a = app();
-        const bool yt = textTarget_ == &a.settings.ytWatermarkText;
-        const std::string title(i18n::tr(yt ? "YT watermark" : "Export name"));
-        const std::string count = TextFormat("%d / %d", int(textBuf_.size()), yt ? 80 : 60);
+        const bool yt = textTarget_ == &a.settings.ytWatermarkText, name = textTarget_ == &a.settings.mpName;
+        const std::string title(i18n::tr(yt ? "YT watermark" : name ? "Your name" : "Export name"));
+        const std::string count = TextFormat("%d / %d", int(textBuf_.size()), yt ? 80 : name ? 24 : 60);
         const std::string keys(i18n::tr(a.touchMode ? "OK keeps it   BACK leaves it" : "ENTER keeps it   ESC leaves it   CTRL+V pastes"));
         i18n::Untranslated asIs;
         DrawRectangleRec({gfx::visibleLeft(), 0, gfx::visibleRight() - gfx::visibleLeft(), gfx::H}, fade(BLACK, 0.55f));

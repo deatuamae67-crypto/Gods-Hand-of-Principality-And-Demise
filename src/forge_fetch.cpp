@@ -75,6 +75,7 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
         return;
     }
     sh.total = int(names.size());
+    int refused = 0;  // tracks the server would not give (not found: the repository private or gone)
     for (const std::string& name : names) {
         if (sh.stop) return;
         const fs::path out = dest / pathOf(name);
@@ -86,7 +87,8 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
         // server gives, or (should the tracks stop being LFS files) the track.
         // Neither name ends in .mp3/.ogg/.wav, so nothing half-done is played.
         const fs::path raw = dest / pathOf(name + ".raw"), got = dest / pathOf(name + ".got");
-        if (!http.get(src.raw + urlEscapeName(name), textOf(raw), err)) {
+        if (!http.getPatient(src.raw + urlEscapeName(name), textOf(raw), err, nullptr, 60)) {
+            if (net::lastingError(err) && err != "cancelled") ++refused;
             sh.fail(name + ": " + err);
             continue;
         }
@@ -95,7 +97,8 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
         if (fs::file_size(raw, ec) <= 1024 && parseLfsPointer(readSmall(raw), sha, size)) {
             fs::remove(raw, ec);
             if (sh.stop) return;
-            if (!http.get(src.media + urlEscapeName(name), textOf(got), err)) {
+            // Through several connections at once (issue #205), tried again after a cut.
+            if (!http.getParallel(src.media + urlEscapeName(name), textOf(got), size, err, nullptr, 8, 60)) {
                 sh.fail(name + ": " + err);
                 continue;
             }
@@ -120,6 +123,10 @@ void fetchAll(ForgeFetch::Shared& sh, const std::string& gameDir, const fs::path
         }
         ++sh.ready;
     }
+    // Not one track given (issue #207: the repository was made private): said plainly.
+    if (sh.ready.load() == 0 && refused == int(names.size()))
+        sh.fail("PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand "
+                "in the data folder's pulseforge/assets/menu/.");
 }
 
 }  // namespace

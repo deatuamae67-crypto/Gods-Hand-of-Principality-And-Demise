@@ -75,6 +75,11 @@ struct Shared {
     // stays (keepParts), and goes on from there next time.
     std::atomic<int> cancel{0};
     std::atomic<bool> keepParts{false};
+    std::atomic<int> streams{8};  // Options > Download connections (issue #205)
+    // The job changed what is in mods/ (installed, undone, removed): the
+    // songs are looked for again. A download cancelled or failed changed
+    // nothing, and the screen goes on at once (issue #208).
+    std::atomic<bool> changed{false};
 
     void setStatus(const std::string& s) {
         std::lock_guard<std::mutex> lk(m);
@@ -82,7 +87,9 @@ struct Shared {
     }
     void stopDownload() {
         std::lock_guard<std::mutex> lk(m);
-        if (transfer) transfer->stop = true;
+        if (!transfer) return;
+        transfer->discard = !keepParts.load();  // the player's CANCEL: thrown away at once, not put together first
+        transfer->stop = true;
     }
 };
 
@@ -92,6 +99,7 @@ struct Progress {
     std::string file;
     uint64_t done = 0, total = 0, jobDone = 0, jobBytes = 0;
     int pack = 0, packs = 0;
+    int streams = 0, waiting = 0;  // connections at once; seconds trying again after the connection was lost
 };
 
 // "21 s", "4 min 05 s", "1 h 20 min": how long is left.
@@ -135,24 +143,29 @@ bool fetchZip(Shared& sh, const net::Http& http, const modsync::RemoteZip& z, co
     for (int pass = 0; pass < 2; ++pass) {
         // Pass 0 goes on from what an earlier download left (dest.part);
         // pass 1, once that turned out wrong, from the start.
-        const bool goneOn = pass == 0 && fileSizeOf(dest + ".part") > 0;
+        const bool goneOn = pass == 0 && net::Http::partBytes(dest) > 0;
         auto t = std::make_shared<net::Transfer>();
         t->total = z.size;
-        t->done = fileSizeOf(dest + ".part");
+        t->done = net::Http::partBytes(dest);
         {
             std::lock_guard<std::mutex> lk(sh.m);
             sh.transfer = t;
             sh.file = z.name;
         }
-        if (sh.cancel.load()) t->stop = true;  // cancelled just before it began
-        const bool got = http.get(z.url, dest, err, "", t.get(), true);
+        if (sh.cancel.load()) {  // cancelled just before it began
+            t->discard = !sh.keepParts.load();
+            t->stop = true;
+        }
+        // Through several connections at once, tried again when the
+        // connection is lost until 3 minutes pass with nothing (issue #205).
+        const bool got = http.getParallel(z.url, dest, z.size, err, t.get(), sh.streams.load(), 180);
         {
             std::lock_guard<std::mutex> lk(sh.m);
             sh.transfer.reset();
         }
         if (t->stop.load()) {
             err = "cancelled";
-            if (!sh.keepParts.load()) fs::remove(toPath(dest + ".part"), ec);  // the player's CANCEL: nothing kept
+            if (!sh.keepParts.load()) net::Http::removeParts(dest);  // the player's CANCEL: nothing kept
             return false;
         }
         if (!got) return false;  // what came stays (dest.part): the next try goes on from there
@@ -298,6 +311,7 @@ void installPacks(const std::shared_ptr<Shared>& sh, const net::Http& http, cons
         modsync::InstallResult res;
         if (good) {
             sh->setStatus("Installing " + prettyName(p.folder) + "...");
+            sh->changed = true;
             good = modsync::installZips(mods, paths, opt, res);
             err = res.message;
         }
@@ -367,11 +381,13 @@ std::string dateOf(long long t) {
 
 void undoPack(Shared& sh, const std::string& base, const std::string& folder) {
     std::string msg;
+    sh.changed = true;
     modsync::undoChanges(base + "mods/", folder, msg);
     sh.setStatus(msg);
 }
 void removePack(Shared& sh, const std::string& base, const std::string& folder) {
     std::string msg;
+    sh.changed = true;
     modsync::removeMod(base + "mods/", folder, msg);
     sh.setStatus(msg);
 }
@@ -417,8 +433,10 @@ public:
             sh_->done = false;
         }
         if (done) {
-            // The library finds the songs that came or went, behind the loading screen.
-            a.rescanLibrary("MOD PACKS");
+            // The library finds the songs that came or went, behind the
+            // loading screen - only when the job changed mods/ (a cancelled
+            // or failed download did not: issue #208).
+            if (sh_->changed.exchange(false)) a.rescanLibrary("MOD PACKS");
             a.startPackCheck();  // what is installed now
         }
         pullCheck();
@@ -730,6 +748,8 @@ private:
         p.file = sh_->file;
         p.done = sh_->transfer->done.load();
         p.total = sh_->transfer->total.load();
+        p.streams = sh_->transfer->streams.load();
+        p.waiting = sh_->transfer->waiting.load();
         p.jobDone = sh_->jobDone;
         p.jobBytes = sh_->jobBytes;
         p.pack = sh_->pack;
@@ -767,7 +787,12 @@ private:
         else
             v.push_back(TextFormat(i18n::trf("%s: %s"), p.file.c_str(), sizeText(double(p.done)).c_str()));
         const double sp = speed();
-        if (sp <= 0) v.push_back(std::string(i18n::tr("Measuring the speed...")));
+        if (p.waiting > 0)  // the Wi-Fi or mobile data gone: tried again until it is back
+            v.push_back(TextFormat(i18n::trf("Connection lost: trying again (%s)..."), timeLeft(double(p.waiting)).c_str()));
+        else if (sp <= 0) v.push_back(std::string(i18n::tr("Measuring the speed...")));
+        else if (p.streams > 1 && p.total > p.done)
+            v.push_back(TextFormat(i18n::trf("%s/s over %d connections, %s left"), sizeText(sp).c_str(), p.streams,
+                                   timeLeft(double(p.total - p.done) / sp).c_str()));
         else if (p.total > p.done)
             v.push_back(TextFormat(i18n::trf("%s/s, %s left"), sizeText(sp).c_str(), timeLeft(double(p.total - p.done) / sp).c_str()));
         else
@@ -1008,6 +1033,8 @@ private:
         }
         sh_->cancel = 0;
         sh_->keepParts = false;
+        sh_->changed = false;
+        sh_->streams = app().settings.downloadStreams;
         confirmCancel_ = false;
         cancelSel_ = 0;
         // The thread holds the job and what it shares, never the screen.

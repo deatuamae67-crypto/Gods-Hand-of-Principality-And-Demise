@@ -27,6 +27,7 @@ struct Updater::Shared {
     std::atomic<bool> running{false};
     std::string partFile;
     uint64_t expect = 0;
+    net::Transfer transfer;  // the download's bytes (several connections at once: issue #205)
     void set(Stage s, const std::string& msg, double progress = -1) {
         std::lock_guard<std::mutex> lk(m);
         st.stage = s;
@@ -68,11 +69,8 @@ Status Updater::status() const {
     if (!sh_) return Status{};
     std::lock_guard<std::mutex> lk(sh_->m);
     Status s = sh_->st;
-    if (s.stage == Stage::Downloading && sh_->expect > 0) {
-        std::error_code ec;
-        const auto got = fs::file_size(toPath(sh_->partFile), ec);
-        if (!ec) s.progress = std::min(1.0, double(got) / double(sh_->expect));
-    }
+    if (s.stage == Stage::Downloading && sh_->expect > 0)
+        s.progress = std::min(1.0, double(sh_->transfer.done.load()) / double(sh_->expect));
     return s;
 }
 
@@ -156,7 +154,8 @@ void runUpdate(Updater::Shared& sh, std::string base, std::string current, std::
             sh.expect = a->size;
         }
         sh.set(Stage::Downloading, "Downloading Pulseforge Rewrite " + rel.tag + "...", 0.0);
-        if (!http.get(a->url, dest, err)) {
+        // Several connections at once, tried again after a cut (issue #205).
+        if (!http.getParallel(a->url, dest, a->size, err, &sh.transfer, 8, 180)) {
             sh.set(Stage::Failed, "The download of " + rel.tag + " failed (" + err + ").");
             return;
         }

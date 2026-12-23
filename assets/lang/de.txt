@@ -1424,3 +1424,130 @@ Cancel	Abbrechen
 Value	Wert
 multiplied	multipliziert
 constant	konstant
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: they are not fetched.	Ohne PulseForge-Kopie: Die Menütracks von PulseForge werden einmalig von seiner GitHub-Seite in den Datenordner des Spiels geladen (etwa 46 MB). AUS: Sie werden nicht geladen.
+  God's Hand menu song	  Menüsong von God's Hand
+God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.	Der eigene Menüsong von God's Hand läuft, solange kein PulseForge-Track da ist (keiner gefunden oder noch nicht geladen). AUS: Die Menüs bleiben still, bis die Tracks von PulseForge da sind.
+Download connections	Download-Verbindungen
+How many connections a big download (mod packs, updates, PulseForge's tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.	Wie viele Verbindungen ein großer Download (Mod-Pakete, Updates, PulseForges Tracks) gleichzeitig nutzt, jede lädt ihren eigenen Teil der Datei: Mehr nutzt mehr von der Geschwindigkeit des WLANs oder der mobilen Daten. Eine abgebrochene Verbindung wird dort, wo sie aufhörte, erneut versucht, bis zu 3 Minuten lang.
+%d tracks in %s.	%d Tracks in %s.
+Downloading them: %d of %d.	Werden geladen: %d von %d.
+Not downloaded:	Nicht geladen:
+Connection lost: trying again (%s)...	Verbindung verloren: neuer Versuch (%s)...
+%s/s over %d connections, %s left	%s/s über %d Verbindungen, noch %s
+PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	PulseForges GitHub-Repository ist nicht erreichbar (es ist privat oder gelöscht). Seine Menütracks können von Hand in pulseforge/assets/menu/ im Datenordner abgelegt werden.
+PulseForge menu music: fetching it from PulseForge's GitHub repository	PulseForge-Menümusik: wird aus PulseForges GitHub-Repository geladen
+MULTIPLAYER AND VOICE CHAT	MEHRSPIELER UND SPRACHCHAT
+Your name	Dein Name
+The name the rooms show for you (ENTER to type it).	Der Name, den die Räume für dich zeigen (ENTER zum Eintippen).
+Voice chat	Sprachchat
+Off: no microphone, and the others' voices are not played. Push-to-talk: your voice goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than the sensitivity goes by itself. The microphone opens only in a room.	Aus: kein Mikrofon, und die Stimmen der anderen werden nicht abgespielt. Push-to-Talk: Deine Stimme geht in den Raum, solange du die Sprechtaste hältst (SPRECHEN auf Handys und Tablets). Offenes Mikro: Alles, was lauter als die Empfindlichkeit ist, geht von selbst. Das Mikrofon öffnet sich nur in einem Raum.
+Push-to-talk	Push-to-Talk
+Open mic	Offenes Mikro
+  Talk key	  Sprechtaste
+The key held to talk with Push-to-talk. Pick one your notes do not use: it talks during songs too.	Die Taste, die du für Push-to-Talk hältst. Wähle eine, die deine Noten nicht nutzen: Sie spricht auch während der Songs.
+Left Alt	Alt links
+Right Alt	Alt rechts
+Right Ctrl	Strg rechts
+  Mic sensitivity	  Mikrofonempfindlichkeit
+Open mic: how quiet a voice can be and still go to the room (10: the quietest). Lower it if the room hears your keyboard, fan or music.	Offenes Mikro: Wie leise eine Stimme sein darf und trotzdem in den Raum geht (10: die leiseste). Senke sie, wenn der Raum deine Tastatur, deinen Lüfter oder deine Musik hört.
+  Voice volume	  Stimmenlautstärke
+How loud the others' voices are (each player's own volume is set in the room).	Wie laut die Stimmen der anderen sind (die Lautstärke jedes Spielers wird im Raum eingestellt).
+Room scoreboard	Punktetafel des Raums
+While a room's song plays: everyone's score, accuracy and misses at its side, as they play.	Während der Song eines Raums läuft: Punkte, Genauigkeit und Fehler aller daneben, während sie spielen.
+MULTIPLAYER	MEHRSPIELER
+ROOM'S SONG	SONG DES RAUMS
+The song the room plays: ENTER picks it (at the Game Modifiers' speed)	Der Song, den der Raum spielt: ENTER wählt ihn (mit dem Tempo der Spielmodifikatoren)
+ENTER pick	ENTER wählen
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers (speed)   ESC back to the room	ENTER wählen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   TAB Modifikatoren (Tempo)   ESC zurück zum Raum
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers (speed)	ENTER wählen   LEERTASTE anhören   LINKS/RECHTS Schwierigkeit   F suchen   ESC Suche leeren   TAB Modifikatoren (Tempo)
+Back to the room	Zurück zum Raum
+The room's leader stopped the song.	Der Leiter des Raums hat den Song gestoppt.
+The room starts in %.1f s	Der Raum startet in %.1f s
+OK or BACK: back to the room	OK oder ZURÜCK: zurück zum Raum
+ENTER or ESC: back to the room	ENTER oder ESC: zurück zum Raum
+ back to the room	 zurück zum Raum
+ENTER back to the room	ENTER zurück zum Raum
+OK back to the room	OK zurück zum Raum
+%s joined.	%s ist beigetreten.
+%s joined and leads the room.	%s ist beigetreten und leitet den Raum.
+%s starts.	%s startet.
+%s stopped the song.	%s hat den Song gestoppt.
+%s left.	%s ist gegangen.
+%s leads the room now.	%s leitet den Raum jetzt.
+%s picked %s (%s).	%s hat %s gewählt (%s).
+no such address: %s	diese Adresse gibt es nicht: %s
+nobody answered at %s	niemand hat unter %s geantwortet
+the room at %s refused the connection	der Raum unter %s hat die Verbindung abgelehnt
+port %s is taken	Port %s ist belegt
+Voice chat off (Options)	Sprachchat aus (Optionen)
+Voice chat: no microphone could be opened (or it is not allowed)	Sprachchat: Kein Mikrofon konnte geöffnet werden (oder es ist nicht erlaubt)
+Voice chat: opening the microphone...	Sprachchat: Mikrofon wird geöffnet...
+Push-to-talk: hold %s	Push-to-Talk: halte %s
+TALK	SPRECHEN
+TALKING	DU SPRICHST
+the room could not be joined	dem Raum konnte nicht beigetreten werden
+Room password	Passwort des Raums
+Room code or address	Raumcode oder Adresse
+Type it   ENTER keep   ESC leave it	Eintippen   ENTER behalten   ESC lassen
+UP/DOWN select   ENTER accept   ESC back	HOCH/RUNTER wählen   ENTER annehmen   ESC zurück
+Joining %s...	Beitritt zu %s...
+Not in a room:	In keinem Raum:
+Everyone needs the song the room plays. Rooms on this network show up by themselves; across the internet the host's router has to let port 47630 (TCP) through.	Alle brauchen den Song, den der Raum spielt. Räume in diesem Netzwerk erscheinen von selbst; über das Internet muss der Router des Hosts Port 47630 (TCP) durchlassen.
+No network	Kein Netzwerk
+This device:	Dieses Gerät:
+YOUR NAME	DEIN NAME
+HOST A ROOM	RAUM ERÖFFNEN
+others join you	andere treten dir bei
+  Room password	  Passwort des Raums
+none (anyone can join)	keins (jeder kann beitreten)
+JOIN A ROOM	RAUM BEITRETEN
+type its code or address	Code oder Adresse eintippen
+  Change the code or address	  Code oder Adresse ändern
+ON THIS NETWORK:	IN DIESEM NETZWERK:
+%d player	%d Spieler
+%d players	%d Spieler
+ROOM PASSWORD	PASSWORT DES RAUMS
+CODE OR ADDRESS	CODE ODER ADRESSE
+that code is not a room's: check its letters	dieser Code gehört zu keinem Raum: Prüfe seine Buchstaben
+your room	deinem Raum
+READY	BEREIT
+PICK SONG	SONG WÄHLEN
+KICK	RAUSWERFEN
+MUTE	STUMMSCHALTEN
+you left the room	du hast den Raum verlassen
+You do not have the room's song: its scores are shown here as they play.	Du hast den Song des Raums nicht: Die Punkte werden hier gezeigt, während sie spielen.
+you closed your room	du hast deinen Raum geschlossen
+ROOM	RAUM
+Type   ENTER send   ESC leave it	Tippen   ENTER senden   ESC lassen
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C Chat   P Song wählen   S starten   R bereit   M stumm   LINKS/RECHTS Lautstärke   K rauswerfen   ESC Raum schließen
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C Chat   P Song wählen   S starten   R bereit   M stumm   LINKS/RECHTS Lautstärke   K rauswerfen   ESC verlassen
+C chat   R ready   M mute   LEFT/RIGHT their volume   ESC leave	C Chat   R bereit   M stumm   LINKS/RECHTS Lautstärke   ESC verlassen
+%d / %d players	%d / %d Spieler
+(you)	(du)
+done	fertig
+out	raus
+LEADER	LEITER
+has the song	hat den Song
+no song	ohne den Song
+None yet: P picks one	Noch keiner: P wählt einen
+None yet: the room's leader picks it	Noch keiner: Der Leiter des Raums wählt ihn
+You have it	Du hast ihn
+You do not have it: copy it into songs/ or mods/	Du hast ihn nicht: Kopiere ihn nach songs/ oder mods/
+Being played: the scores are on the left	Wird gespielt: Die Punkte stehen links
+CHAT writes to the room	CHAT schreibt in den Raum
+C writes to the room	C schreibt in den Raum
+You do not have that song: pick one you have.	Du hast diesen Song nicht: Wähle einen, den du hast.
+%s misses	%s Fehler
+this room runs another version of Pulseforge Rewrite	dieser Raum nutzt eine andere Version von Pulseforge Rewrite
+wrong password	falsches Passwort
+the room is full	der Raum ist voll
+the room's leader asked you to leave	der Leiter des Raums hat dich gebeten zu gehen
+the room closed	der Raum wurde geschlossen
+the room turned you away	der Raum hat dich abgewiesen
+the room did not answer	der Raum hat nicht geantwortet
+the connection to the room was lost	die Verbindung zum Raum ist abgebrochen
+cannot open a socket	kein Socket lässt sich öffnen
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C Chat   S Song stoppen   M stumm   LINKS/RECHTS Lautstärke   K rauswerfen   ESC Raum schließen
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C Chat   S Song stoppen   M stumm   LINKS/RECHTS Lautstärke   K rauswerfen   ESC verlassen
+The room's song is being played: wait for its end, or STOP stops it.	Der Song des Raums wird gespielt: Warte auf sein Ende, oder STOPP beendet ihn.
+The room's song is being played: wait for its end, or S stops it.	Der Song des Raums wird gespielt: Warte auf sein Ende, oder S beendet ihn.

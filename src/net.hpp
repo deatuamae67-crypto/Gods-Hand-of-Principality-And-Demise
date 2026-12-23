@@ -33,15 +33,39 @@ public:
     // downloader starts again. A server that ignores the ask sends it all again.
     bool get(const std::string& url, const std::string& dest, std::string& err, const std::string& range = "",
              Transfer* t = nullptr, bool resume = false) const;
+    // A big file of known size through `streams` connections at once (issue
+    // #205: the whole of the Wi-Fi or mobile data): its byte ranges, a few
+    // MB each, fetched side by side into dest + ".part" at their places, what
+    // each has written kept in dest + ".part.map", then renamed to dest once
+    // all are in. A connection cut (the Wi-Fi gone) is tried again from where
+    // its range stopped, every few seconds, until `patience` seconds pass with
+    // no byte coming; what came stays, and the next try goes on from there.
+    // Files under 4 MB, a server that takes no ranges and Windows' own
+    // downloader: one connection, which goes on after a cut the same way.
+    // t: progress (t->streams, t->waiting) and its stop.
+    bool getParallel(const std::string& url, const std::string& dest, uint64_t size, std::string& err, Transfer* t = nullptr,
+                     int streams = 8, double patience = 180) const;
+    // get(..., resume) tried again after a cut until `patience` seconds pass with no byte coming.
+    bool getPatient(const std::string& url, const std::string& dest, std::string& err, Transfer* t = nullptr,
+                    double patience = 180) const;
     // A small file into memory (through tmp, removed afterwards).
     bool getText(const std::string& url, const std::string& tmp, std::string& out, std::string& err,
                  const std::string& range = "") const;
+    // What a download of dest left so far (dest.part, its map and pieces):
+    // its bytes, and all of it gone.
+    static uint64_t partBytes(const std::string& dest);
+    static void removeParts(const std::string& dest);
     bool canRange() const;  // byte ranges can be asked for (not with Windows' own downloader)
     const std::string& curl() const { return curl_; }
 
 private:
+    // Bytes from-to of url into file (new); what came stays when it fails.
+    bool rangeTo(const std::string& url, const std::string& file, uint64_t from, uint64_t to, std::string& err, Transfer* t) const;
     std::string curl_;
 };
+
+// An error a try again cannot mend (the server refused, the disk is full, cancelled).
+bool lastingError(const std::string& err);
 
 // Bytes of a range like "100-199" or "-65536" (0 if it is not one).
 uint64_t rangeBytes(const std::string& range);

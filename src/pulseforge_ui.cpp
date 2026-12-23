@@ -209,10 +209,14 @@ int rows(int count, const RowFn& row, int chosen, Rectangle area, float rowH, fl
     if (count > fitRows) first = std::clamp(chosen - fitRows / 2, 0, count - fitRows);
     const float pulse = 0.5f + 0.5f * float(std::sin(now * 4.0));
     const float textH = 8.0f * scale;
+    // The rows asked for first: their texts come in the player's language
+    // (Options translates its names and values there), and are drawn as given.
+    std::vector<Row> shown;
+    for (int i = first; i < std::min(count, first + fitRows); ++i) shown.push_back(row(i));
     i18n::Untranslated asGiven;
     float y = area.y + 4 + (rowH - textH) * 0.5f;
     for (int i = first; i < std::min(count, first + fitRows); ++i, y += rowH) {
-        const Row r = row(i);
+        const Row& r = shown[size_t(i - first)];
         const bool on = i == chosen && !r.header;
         if (r.header) {  // a section: its name in the accent, a line under it
             text(fit("// " + r.text, scale, area.width - 100), area.x + 40, y, scale, gfx::fade(p.accent, std::max(fadeOthers, 0.6f)));

@@ -53,6 +53,10 @@ enum PopupSpeed : int { kPopupBpm, kPopupFull, kPopupSlow, kPopupMedium, kPopupF
 enum YtPlace : int { kYtBottomRight, kYtTopRight, kYtTopLeft, kYtBottomLeft, kYtMiddle, kYtTopMiddle, kYtBottomMiddle, kYtPlaceCount };
 inline constexpr const char* kYtPlaceNames[kYtPlaceCount] = {"Bottom right", "Top right", "Top left", "Bottom left",
                                                              "Middle", "Top middle", "Bottom middle"};
+// Options > Talk key (issue #206): push-to-talk's key, and its name.
+inline constexpr int kVoiceKeyCount = 6;
+inline constexpr int kVoiceKeys[kVoiceKeyCount] = {86 /*V*/, 66 /*B*/, 84 /*T*/, 342 /*left alt*/, 346 /*right alt*/, 345 /*right ctrl*/};
+inline constexpr const char* kVoiceKeyNames[kVoiceKeyCount] = {"V", "B", "T", "Left Alt", "Right Alt", "Right Ctrl"};
 // The YT watermark's text as kept: no line breaks or other control
 // characters (settings.cfg keeps one a line), at most 80 bytes, whole letters.
 inline std::string ytWatermarkClean(const std::string& in) {
@@ -70,6 +74,24 @@ inline std::string ytWatermarkClean(const std::string& in) {
             if (out.size() - (lead - 1) < need) out.resize(lead - 1);
         }
     }
+    return out;
+}
+// Options > Your name (issue #206): the name rooms show - no control
+// characters, 24 bytes at most, whole letters, no spaces at its ends.
+inline std::string mpNameClean(const std::string& in) {
+    std::string out = ytWatermarkClean(in);
+    if (out.size() > 24) {
+        out.resize(24);
+        size_t lead = out.size();
+        while (lead > 0 && (static_cast<unsigned char>(out[lead - 1]) & 0xC0) == 0x80) --lead;
+        if (lead > 0) {
+            const unsigned char b = static_cast<unsigned char>(out[lead - 1]);
+            const size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+            if (out.size() - (lead - 1) < need) out.resize(lead - 1);
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
     return out;
 }
 // Options > Export name (issue #154): a file name for saves/<name>.json -
@@ -361,6 +383,18 @@ struct Settings {
     // PulseForge's menu music fetched from its GitHub repository when no copy
     // has it (issue #64; about 46 MB, once, into the data folder's pulseforge/).
     bool pulseForgeDownload = true;
+    // God's Hand's own menu song while no PulseForge track is here (OFF: the
+    // menus are silent until PulseForge's tracks are in; issue #207).
+    bool godsHandMenuSong = false;
+    int downloadStreams = 8;  // connections a big download uses at once, 1-16 (issue #205)
+    // Multiplayer and voice chat (issue #206).
+    std::string mpName;         // the name the rooms show (empty: "Player")
+    std::string mpLastRoom;     // the code or address joined last
+    int voiceMode = 1;          // 0 off, 1 push-to-talk, 2 open mic
+    int voiceKey = 0;           // push-to-talk's key: kVoiceKeys
+    int voiceSensitivity = 6;   // open mic, 1-10 (10: the quietest voice is sent)
+    int voiceVolume = 100;      // the others' voices, 0-200 %
+    bool mpScoreboard = true;   // a room's song: everyone's scores beside it, live
     bool hitPopups = true;     // rating pictures and combo numbers on each hit
     int timeBar = 0;           // TimeBarType: 0 time left, 1 time elapsed, 2 song name, 3 off (as in Psych), 4-8 JS Engine's
     float healthBarAlpha = 1.0f;

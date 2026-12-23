@@ -155,6 +155,13 @@ private:
     void die();
     void exitToMenu();
     void finish();
+    // A room's song (issue #206): its scores to the room (0 playing, 1
+    // finished, 2 out), the room's stop, and the room's scores over it.
+    bool mpTick();  // true: the song was left
+    void mpSend(int state);
+    void drawRoom();
+    double mpSentAt_ = -10;
+    bool mpEnded_ = false;
     void popup(const std::string& text, Color c, const std::string& timing, bool perfect = false, bool opponent = false);
     Count popupCount() const;  // the combo, or both sides' notes (Options > Combo <-> Notes, #104)
     void splash(int side, int lane);

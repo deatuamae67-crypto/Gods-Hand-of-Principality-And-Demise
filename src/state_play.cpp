@@ -16,6 +16,7 @@
 #include "count_charts.hpp"
 #include "psych_menus.hpp"
 #include "i18n.hpp"
+#include "mp_room.hpp"
 #include "pulseforge_ui.hpp"
 #include "note_colors.hpp"
 #include "psych_ui.hpp"
@@ -246,6 +247,7 @@ void PlayState::update(double dt) {
         if (!req_.preview && (a.input.accept() || a.input.back())) exitToMenu();
         return;
     }
+    if (req_.mp && mpTick()) return;
     for (auto it = debug_.begin(); it != debug_.end();)
         it = now - it->t > 8.0 ? debug_.erase(it) : it + 1;
     stage_.update(float(dt), now);
@@ -295,6 +297,16 @@ void PlayState::update(double dt) {
                            notices_.end());
             mixer().resume();
         }
+        return;
+    }
+    if (phase_ == Phase::Waiting && req_.mp) {
+        // A room's song (issue #206): the countdown when the room starts it,
+        // whatever the scripts wait for (everyone's at the same moment).
+        if (a.input.back()) {
+            exitToMenu();
+            return;
+        }
+        if (mp::steadyNow() >= req_.mpStartAt) beginCountdown();
         return;
     }
     if (phase_ == Phase::Waiting) {
@@ -594,6 +606,7 @@ void PlayState::draw() {
     drawWatermark();
     drawYtWatermark();
     drawShameWatermark();
+    if (req_.mp) drawRoom();
     if (phase_ == Phase::Paused) drawPause();
     if (phase_ == Phase::Paused && modsPanel_.open()) modsPanel_.draw();  // issue #190
     if (phase_ == Phase::Dead) drawDead();
@@ -626,6 +639,7 @@ std::string PlayState::skipTimeText() const {
 }
 
 std::vector<std::string> PlayState::pauseItems(bool psychNames) const {
+    if (req_.mp) return {"Resume", "Back to the room"};  // a room's song goes on for the others (issue #206)
     std::vector<std::string> v = {"Resume", psychNames ? "Restart Song" : "Restart"};
     if (canSkipTime()) v.push_back("Skip Time");  // H-Slice's, after Restart Song (issue #104)
     v.push_back("Options");
@@ -1013,7 +1027,10 @@ void PlayState::restart() {
         return;
     }
     if (req_.preview) startPreview();
-    else beginCountdown();
+    else if (req_.mp) {  // a room's song: the countdown when the room's starts, for everyone at once (issue #206)
+        phase_ = Phase::Waiting;
+        waitStart_ = a.now;
+    } else beginCountdown();
 }
 
 // The chart editor's preview starts where the editor is, as Psych's playtest
@@ -1951,6 +1968,7 @@ void PlayState::die() {
     if (const std::string s = gameOverName("deathSoundName"); psych_ && s != "fnf_loss_sfx") playSound(s, 1.0, "", false);
     else sfxPlay(Sfx::Death);
     deadLoop_ = false;
+    if (req_.mp) mpSend(2);  // out of the room's song
     charOf(1).miss(1, a.now);
     charOf(1).dead = true;
     if (scene::Character* c = fileCharOf(1); c && c->hasAnim("singDOWNmiss")) c->playAnim("singDOWNmiss", true);
@@ -1965,6 +1983,11 @@ void PlayState::updateDead() {
         if (const std::string s = gameOverName("loopSoundName"); s != "gameOver") playSound(s, 1.0, "__gameover", true);
     }
     if (a.now - deadAt_ < 0.8) return;
+    if (req_.mp && (a.input.accept() || a.input.back())) {  // a room's song: back to the room (no retry alone)
+        soundCommand("__gameover", "stop", 0, 0, 0);
+        exitToMenu();
+        return;
+    }
     if (a.input.accept()) {
         soundCommand("__gameover", "stop", 0, 0, 0);
         if (const std::string s = gameOverName("endSoundName"); psych_ && s != "gameOverEnd") playSound(s, 1.0, "", false);
@@ -2055,12 +2078,55 @@ void PlayState::exitToMenu() {
     if (scripts_) scripts_->call("onDestroy");
     mixer().stop();
     mixer().clear();
+    if (req_.mp) {  // the room (issue #206): out of its song
+        if (!mpEnded_) mpSend(2);
+        a.change(makeMultiplayer());
+        return;
+    }
     a.change(req_.story ? makeStory() : makeFreeplay());
+}
+
+// A room's song (issue #206): the score to the room five times a second
+// while it is played; the room's leader stopping it ends it here too.
+bool PlayState::mpTick() {
+    App& a = app();
+    if (mp::client().takeAbort()) {
+        a.notify(std::string(i18n::tr("The room's leader stopped the song.")));
+        mpEnded_ = true;
+        exitToMenu();
+        return true;
+    }
+    if (!countdownStarted_ || finished_ || mpEnded_ || a.now - mpSentAt_ < 0.2) return false;
+    mpSentAt_ = a.now;
+    mpSend(0);
+    return false;
+}
+
+void PlayState::mpSend(int state) {
+    if (mpEnded_) return;
+    const double len = std::max(1.0, chart_.lengthMs);
+    const long long combo = session_.combo.satLL();
+    mp::client().score(session_.score.str(), session_.misses.str(), float(session_.accuracy() * 100.0),
+                       uint32_t(clampv(combo, 0LL, 4000000000LL)), float(clampv(songMs_ / len, 0.0, 1.0)), state);
+    if (state != 0) mpEnded_ = true;
+}
+
+void PlayState::drawRoom() {
+    App& a = app();
+    if (phase_ == Phase::Waiting) {
+        const double left = req_.mpStartAt - mp::steadyNow();
+        if (left > 0) {
+            DrawRectangleRounded({gfx::W * 0.5f - 260, gfx::H * 0.5f - 40, 520, 80}, 0.3f, 8, Color{8, 6, 18, 200});
+            gfx::text(gfx::FontId::Ui, TextFormat(i18n::trf("The room starts in %.1f s"), left), gfx::W * 0.5f, gfx::H * 0.5f - 18, 32, WHITE,
+                      gfx::Align::Center, 1.5f);
+        }
+    }
+    if (a.settings.mpScoreboard && !a.settings.hideHud) drawRoomScores(gfx::visibleLeft() + 8, 240, 330, 1.0f);
 }
 
 void PlayState::openChartEditor() {
     if(pagedMode()) {notices_.push_back({"GHX experimental","Editor unavailable during paged gameplay.",app().now,1});return;}
-    if (req_.preview) return;  // the editor's preview never leaves or stops
+    if (req_.preview || req_.mp) return;  // the editor's preview never leaves or stops; a room's song goes on
     App& a = app();
     stopRendering();
     if (scripts_) scripts_->call("onDestroy");
@@ -2192,6 +2258,7 @@ void PlayState::finish() {
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
                     r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),
                     session_.totalPlayerNotes.shown(80, 0).c_str(), psych_ ? " [psych scene]" : "");
+    if (req_.mp) mpSend(1);  // finished: the room's ranking has it
     a.change(makeResults(r));
 }
 
@@ -4791,8 +4858,10 @@ void PlayState::drawDead() {
     const float al = saturate(t * 1.5f - 0.3f);
     gfx::glowText(FontId::Title, "GAME OVER", gfx::W / 2, 220, 72, fade(Color{255, 80, 90, 255}, al),
                   Color{255, 40, 60, 255});
-    gfx::text(FontId::Ui, a.touchMode ? "OK retry      BACK leave" : "ENTER retry      ESC leave", gfx::W / 2, 360, 34,
-              fade(kIvory, al), Align::Center, 2.0f);
+    const char* keys = req_.mp ? (a.touchMode ? "OK or BACK: back to the room" : "ENTER or ESC: back to the room")  // issue #206
+                       : a.touchMode ? "OK retry      BACK leave"
+                                     : "ENTER retry      ESC leave";
+    gfx::text(FontId::Ui, keys, gfx::W / 2, 360, 34, fade(kIvory, al), Align::Center, 2.0f);
 }
 
 void PlayState::drawDebugOverlay() {

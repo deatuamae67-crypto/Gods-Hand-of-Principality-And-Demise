@@ -150,7 +150,8 @@ A tab of its own, as Psych's (issue #104; in Psych's look the category opens the
 | From a thousand | With Names or Scientific: note counts shortened from a thousand on (1.34 thousand, 7.45 billion), not only past a trillion. | on / off |
 | Psych Engine interface | Psych's notes, ratings, health and time bars, fonts, pause menu and sounds, from your own copy. | on / off |
 | Psych menus | With the Psych Engine interface: the title, main menu, Freeplay, Story Mode, Options and Credits laid out as Psych's too, with your copy's pictures (drawn by the game where it has none). OFF (the default from 2.8.0): Pulseforge Rewrite's own look, PulseForge's indigo panels, rails and 8x8 letters, with its menu music. | on / off |
-| Download PulseForge music | In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of a PulseForge copy (its `assets/menu` folder; a PulseForge folder beside the game is found by itself, and on phones the tracks copied to `pulseforge/` in the game's files). With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB): the list from GitHub (or PulseForge's ten tracks when GitHub's hourly limit is reached), each track checked against the size and SHA-256 PulseForge's repository gives for it, and the first one plays as soon as it is in. OFF: Pulseforge Rewrite's own music plays instead. | on / off (on) |
+| Download PulseForge music | In PulseForge's style the menus play PulseForge's menu tracks in a random order: those of a PulseForge copy (its `assets/menu` folder; a PulseForge folder beside the game is found by itself, and on phones the tracks copied to `pulseforge/` in the game's files). With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB): the list from GitHub (or PulseForge's ten tracks when GitHub's hourly limit is reached), each track checked against the size and SHA-256 PulseForge's repository gives for it, and the first one plays as soon as it is in. From 3.0.0 (issue #207) PulseForge's tracks are the menus' music in every look. OFF: they are not fetched. PulseForge's GitHub repository is private since December 2026: the game then says so, and the tracks can be put by hand in the data folder's `pulseforge/assets/menu/`. | on / off (on) |
+| God's Hand menu song | God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF (the default from 3.0.0): the menus stay silent until PulseForge's tracks are in. | on / off (off) |
 | Editor look | The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice draw them (grey buttons going white under the mouse and black while held, white fields with black text, black boxes, the tab chosen white), or Pulseforge Rewrite's own purple ones (issue #114). | Psych Engine / PulseForge |
 | Show rating pop-up | The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's (issue #104; before 2.9.0 "Hit popups", the combo's too). | on / off |
 | Show combo number pop-up | The combo's digits that pop up on each hit, as H-Slice+JS's (issue #104): on or off apart from the rating. | on / off |
@@ -184,6 +185,7 @@ A tab of its own, as Psych's (issue #104; in Psych's look the category opens the
 | SNIFF | SNIFF on the main menu: a song's FL Studio projects and MIDI files made into its chart as SNIFF makes them, on a screen laid out as FL Studio (see [Charts](Charts.md#sniff-on-the-main-menu)). OFF: it is not on the menu. | on (default) / off |
 | JSON merging | JSON MERGING on the main menu: a chart split into parts (as players do to get past JS Engine's 16-million-note limit) merged back into one, with no limit on its notes. OFF: it is not on the menu. | on / off |
 | Auto-update | At start, the game looks on GitHub for a newer version: it downloads it, checks it and installs it the next time the game starts (UPDATE on the main menu restarts it now; on Android, UPDATE opens the new version's download in the browser, to install from there). It also looks for changes in the mod packs you installed: MOD PACKS shows them, to install or remove. Your settings, scores and mods stay. OFF: it never looks. | on / off |
+| Download connections | How many connections a big download (mod packs, updates, PulseForge's tracks) uses at once, each fetching its own part of the file (issue #205): more takes more of the Wi-Fi or mobile data's speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes, and what came stays for the next try; MOD PACKS' CANCEL cuts the download at once and throws it away. | 1, 2, 4, 8, 16 (8) |
 | Audio visualizer | Bars in the top-right corner of songs that move with the music. Their colour follows the chart: whose turn it is, how thick the notes are, your hits and misses, and your health. A video's HUD, as the watermark (issue #148): drawn over the whole picture whatever the song's HUD camera does, and with the showcase green screen in every preset (AMZ, Notes Only and Notes and Time Only too, which leave it out without the green screen). | on / off |
 | Visualizer bars | The bars' look (issue #108): **Modern** (glassy, glowing, with a reflection), **HaxePixel** (64 thin flat bars with sharp edges on whole pixels, in a dark box like HaxePixel's showcase boxes, the peaks as lines over them) or **VLC Spectrometer** (32 bands of lit blocks on black, green at the foot to yellow and red at the top, each peak a block hanging over its band, on a white base line). Hits, misses and low health still tint them. | Modern / HaxePixel / VLC Spectrometer |
 | Visualizer scope | VLC's Scope under the bars (issue #108): the wave of what you hear now (its newest 23 ms), each pixel column from its lowest sample to its highest; the visualizer grows taller for it where there is room. | on / off (default) |
@@ -248,6 +250,19 @@ Your own songs and videos while you play, chart or look around: `CTRL+M` on any 
 - **YouTube and YouTube Music** links are refused: their music and videos play only in YouTube's own apps, whose terms forbid downloading them, so the game neither streams nor keeps them.
 
 Settings: `mediaVolume` (0-100), `mediaShuffle`, `mediaRepeat` (0 Off, 1 List, 2 Track), `mediaCorner`.
+
+## Multiplayer and voice chat
+
+| Option | What it does | Values |
+|---|---|---|
+| Your name | The name the rooms show for you (ENTER to type it). | up to 24 letters ("Player" when empty) |
+| Voice chat | Off: no microphone, and the others' voices are not played. Push-to-talk: your voice goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than the sensitivity goes by itself. The microphone opens only in a room. | Off, Push-to-talk, Open mic (Push-to-talk) |
+| Talk key | The key held to talk with Push-to-talk. Pick one your notes do not use: it talks during songs too. | V, B, T, Left Alt, Right Alt, Right Ctrl (V) |
+| Mic sensitivity | Open mic: how quiet a voice can be and still go to the room (10: the quietest). Lower it if the room hears your keyboard, fan or music. | 1 to 10 (6) |
+| Voice volume | How loud the others' voices are (each player's own volume is set in the room). | 0% to 200% (100%) |
+| Room scoreboard | While a room's song plays: everyone's score, accuracy and misses at its side, as they play. | on / off (on) |
+
+See [Multiplayer](Multiplayer.md) for the rooms themselves.
 
 ## Debug
 

@@ -1,0 +1,68 @@
+
+//----------------------------------------------------------------------------------
+// GhCaptureStart (Pulseforge Rewrite, issue #206): voice chat's microphone,
+// opened on raylib's own miniaudio context (the backend the sound uses).
+// Added to raudio.c by the game's CMakeLists.txt; samples go to `sink` on
+// the microphone's own thread, 16-bit mono at `sampleRate`.
+//----------------------------------------------------------------------------------
+static ma_device GhCaptureDevice;
+static int GhCaptureIsOpen = 0;
+static void (*GhCaptureSink)(const short *samples, unsigned int frames, void *user) = NULL;
+static void *GhCaptureUser = NULL;
+
+static void GhOnCapture(ma_device *device, void *output, const void *input, ma_uint32 frames)
+{
+    (void)device;
+    (void)output;
+    if ((GhCaptureSink != NULL) && (input != NULL)) GhCaptureSink((const short *)input, (unsigned int)frames, GhCaptureUser);
+}
+
+int GhCaptureStart(unsigned int sampleRate, unsigned int periodMs, void (*sink)(const short *, unsigned int, void *), void *user)
+{
+    if (GhCaptureIsOpen) return 1;
+    if (!AUDIO.System.isReady) return 0;
+
+    ma_device_config config = ma_device_config_init(ma_device_type_capture);
+    config.capture.pDeviceID = NULL;
+    config.capture.format = ma_format_s16;
+    config.capture.channels = 1;
+    config.sampleRate = sampleRate;
+    config.periodSizeInMilliseconds = periodMs;
+    config.dataCallback = GhOnCapture;
+    GhCaptureSink = sink;
+    GhCaptureUser = user;
+
+    if (ma_device_init(&AUDIO.System.context, &config, &GhCaptureDevice) != MA_SUCCESS)
+    {
+        TRACELOG(LOG_WARNING, "AUDIO: No microphone could be opened");
+        GhCaptureSink = NULL;
+        GhCaptureUser = NULL;
+        return 0;
+    }
+    if (ma_device_start(&GhCaptureDevice) != MA_SUCCESS)
+    {
+        ma_device_uninit(&GhCaptureDevice);
+        TRACELOG(LOG_WARNING, "AUDIO: The microphone did not start");
+        GhCaptureSink = NULL;
+        GhCaptureUser = NULL;
+        return 0;
+    }
+    GhCaptureIsOpen = 1;
+    TRACELOG(LOG_INFO, "AUDIO: Microphone open: %s", GhCaptureDevice.capture.name);
+    return 1;
+}
+
+void GhCaptureStop(void)
+{
+    if (!GhCaptureIsOpen) return;
+    ma_device_uninit(&GhCaptureDevice);   // waits for its thread
+    GhCaptureIsOpen = 0;
+    GhCaptureSink = NULL;
+    GhCaptureUser = NULL;
+}
+
+int GhCaptureIsRunning(void)
+{
+    return GhCaptureIsOpen;
+}
+

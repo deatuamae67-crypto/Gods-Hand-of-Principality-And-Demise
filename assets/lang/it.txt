@@ -1429,3 +1429,132 @@ Value	Valore
 Text	Testo
 multiplied	moltiplicata
 constant	costante
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: they are not fetched.	Senza una copia di PulseForge: i brani del menu di PulseForge vengono scaricati dalla sua pagina GitHub nella cartella dei dati del gioco, una volta (circa 46 MB). DISATTIVO: non vengono scaricati.
+  God's Hand menu song	  Brano del menu di God's Hand
+God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.	Il brano del menu di God's Hand suona finché non c'è nessun brano di PulseForge (nessuno trovato, o non ancora scaricato). DISATTIVO: i menu restano in silenzio finché non arrivano i brani di PulseForge.
+Download connections	Connessioni di download
+How many connections a big download (mod packs, updates, PulseForge's tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.	Quante connessioni usa insieme un download grande (pacchetti di mod, aggiornamenti, brani di PulseForge), ognuna scaricando la propria parte del file: di più sfrutta di più la velocità del Wi-Fi o dei dati mobili. Una connessione persa viene ritentata da dove si è fermata, per un massimo di 3 minuti.
+%d tracks in %s.	%d brani in %s.
+Downloading them: %d of %d.	Download in corso: %d di %d.
+Not downloaded:	Non scaricati:
+Connection lost: trying again (%s)...	Connessione persa: nuovo tentativo (%s)...
+%s/s over %d connections, %s left	%s/s su %d connessioni, mancano %s
+PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	Il repository GitHub di PulseForge non è raggiungibile (è privato o non esiste più). I suoi brani del menu si possono mettere a mano in pulseforge/assets/menu/, nella cartella dei dati.
+PulseForge menu music: fetching it from PulseForge's GitHub repository	Musica del menu di PulseForge: download dal repository GitHub di PulseForge
+MULTIPLAYER AND VOICE CHAT	MULTIGIOCATORE E CHAT VOCALE
+Your name	Il tuo nome
+The name the rooms show for you (ENTER to type it).	Il nome che le stanze mostrano per te (INVIO per scriverlo).
+Voice chat	Chat vocale
+Off: no microphone, and the others' voices are not played. Push-to-talk: your voice goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than the sensitivity goes by itself. The microphone opens only in a room.	Disattivo: niente microfono, e le voci degli altri non vengono riprodotte. Premi per parlare: la tua voce va alla stanza mentre tieni premuto il tasto per parlare (PARLA su telefoni e tablet). Microfono aperto: tutto ciò che è più forte della sensibilità parte da solo. Il microfono si apre solo in una stanza.
+Push-to-talk	Premi per parlare
+Open mic	Microfono aperto
+  Talk key	  Tasto per parlare
+The key held to talk with Push-to-talk. Pick one your notes do not use: it talks during songs too.	Il tasto da tenere premuto per parlare con Premi per parlare. Scegline uno che le tue note non usano: parla anche durante le canzoni.
+Left Alt	Alt sinistro
+Right Alt	Alt destro
+Right Ctrl	Ctrl destro
+  Mic sensitivity	  Sensibilità del microfono
+Open mic: how quiet a voice can be and still go to the room (10: the quietest). Lower it if the room hears your keyboard, fan or music.	Microfono aperto: quanto può essere bassa una voce e andare comunque alla stanza (10: la più bassa). Abbassala se la stanza sente la tua tastiera, la ventola o la musica.
+  Voice volume	  Volume delle voci
+How loud the others' voices are (each player's own volume is set in the room).	Quanto sono forti le voci degli altri (il volume di ogni giocatore si regola nella stanza).
+Room scoreboard	Classifica della stanza
+While a room's song plays: everyone's score, accuracy and misses at its side, as they play.	Mentre suona la canzone di una stanza: il punteggio, la precisione e gli errori di tutti accanto, mentre giocano.
+MULTIPLAYER	MULTIGIOCATORE
+ROOM'S SONG	CANZONE DELLA STANZA
+The song the room plays: ENTER picks it (at the Game Modifiers' speed)	La canzone che suona la stanza: INVIO la sceglie (alla velocità dei Modificatori di gioco)
+ENTER pick	INVIO scegli
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers (speed)   ESC back to the room	INVIO scegli   SPAZIO ascolta   SINISTRA/DESTRA difficoltà   F cerca   TAB modificatori (velocità)   ESC torna alla stanza
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers (speed)	INVIO scegli   SPAZIO ascolta   SINISTRA/DESTRA difficoltà   F cerca   ESC svuota la ricerca   TAB modificatori (velocità)
+Back to the room	Torna alla stanza
+The room's leader stopped the song.	Il capo della stanza ha fermato la canzone.
+The room starts in %.1f s	La stanza inizia tra %.1f s
+OK or BACK: back to the room	OK o INDIETRO: torna alla stanza
+ENTER or ESC: back to the room	INVIO o ESC: torna alla stanza
+ back to the room	 torna alla stanza
+ENTER back to the room	INVIO torna alla stanza
+OK back to the room	OK torna alla stanza
+%s joined.	%s è nella stanza.
+%s joined and leads the room.	%s è nella stanza e la guida.
+%s starts.	%s inizia.
+%s stopped the song.	%s ha fermato la canzone.
+%s left.	%s ha lasciato la stanza.
+%s leads the room now.	%s guida la stanza ora.
+%s picked %s (%s).	%s ha scelto %s (%s).
+no such address: %s	questo indirizzo non esiste: %s
+nobody answered at %s	nessuno ha risposto a %s
+the room at %s refused the connection	la stanza a %s ha rifiutato la connessione
+port %s is taken	la porta %s è occupata
+Voice chat off (Options)	Chat vocale disattivo (Opzioni)
+Voice chat: no microphone could be opened (or it is not allowed)	Chat vocale: non è stato possibile aprire nessun microfono (o non è consentito)
+Voice chat: opening the microphone...	Chat vocale: apertura del microfono...
+Push-to-talk: hold %s	Premi per parlare: tieni premuto %s
+TALK	PARLA
+TALKING	STAI PARLANDO
+the room could not be joined	non è stato possibile entrare nella stanza
+Room password	Password della stanza
+Room code or address	Codice o indirizzo della stanza
+Type it   ENTER keep   ESC leave it	Scrivilo   INVIO tieni   ESC lascia
+UP/DOWN select   ENTER accept   ESC back	SU/GIÙ scegli   INVIO accetta   ESC torna
+Joining %s...	Connessione in corso: %s...
+Not in a room:	Fuori da una stanza:
+Everyone needs the song the room plays. Rooms on this network show up by themselves; across the internet the host's router has to let port 47630 (TCP) through.	Tutti hanno bisogno della canzone che suona la stanza. Le stanze di questa rete compaiono da sole; via internet il router di chi ospita deve lasciar passare la porta 47630 (TCP).
+No network	Nessuna rete
+This device:	Questo dispositivo:
+YOUR NAME	IL TUO NOME
+HOST A ROOM	OSPITA UNA STANZA
+others join you	gli altri entrano nella tua
+  Room password	  Password della stanza
+none (anyone can join)	nessuna (chiunque può entrare)
+JOIN A ROOM	ENTRA IN UNA STANZA
+type its code or address	scrivi il codice o l'indirizzo
+  Change the code or address	  Cambia il codice o l'indirizzo
+ON THIS NETWORK:	SU QUESTA RETE:
+%d player	%d giocatore
+%d players	%d giocatori
+ROOM PASSWORD	PASSWORD DELLA STANZA
+CODE OR ADDRESS	CODICE O INDIRIZZO
+that code is not a room's: check its letters	quel codice non è di una stanza: controlla le lettere
+your room	la tua stanza
+READY	PRONTO
+PICK SONG	SCEGLI CANZONE
+KICK	ESPELLI
+MUTE	SILENZIA
+you left the room	hai lasciato la stanza
+You do not have the room's song: its scores are shown here as they play.	Non hai la canzone della stanza: i punteggi appaiono qui mentre giocano.
+you closed your room	hai chiuso la tua stanza
+ROOM	STANZA
+Type   ENTER send   ESC leave it	Scrivi   INVIO invia   ESC lascia
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   P scegli canzone   S avvia   R pronto   M silenzia   SINISTRA/DESTRA il suo volume   K espelli   ESC chiudi la stanza
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   P scegli canzone   S avvia   R pronto   M silenzia   SINISTRA/DESTRA il suo volume   K espelli   ESC esci
+C chat   R ready   M mute   LEFT/RIGHT their volume   ESC leave	C chat   R pronto   M silenzia   SINISTRA/DESTRA il suo volume   ESC esci
+%d / %d players	%d / %d giocatori
+(you)	(tu)
+done	finito
+out	fuori
+LEADER	CAPO
+has the song	ha la canzone
+no song	senza la canzone
+SONG	CANZONE
+None yet: P picks one	Nessuna per ora: P ne sceglie una
+None yet: the room's leader picks it	Nessuna per ora: il capo della stanza la sceglie
+You have it	Ce l'hai
+You do not have it: copy it into songs/ or mods/	Non ce l'hai: copiala in songs/ o mods/
+Being played: the scores are on the left	In corso: i punteggi sono a sinistra
+CODE	CODICE
+CHAT writes to the room	CHAT scrive alla stanza
+C writes to the room	C scrive alla stanza
+You do not have that song: pick one you have.	Non hai quella canzone: scegline una che hai.
+%s misses	%s errori
+this room runs another version of Pulseforge Rewrite	questa stanza usa un'altra versione di Pulseforge Rewrite
+wrong password	password sbagliata
+the room is full	la stanza è piena
+the room's leader asked you to leave	il capo della stanza ti ha chiesto di uscire
+the room closed	la stanza ha chiuso
+the room turned you away	la stanza ti ha respinto
+the room did not answer	la stanza non ha risposto
+the connection to the room was lost	la connessione alla stanza si è persa
+cannot open a socket	impossibile aprire un socket
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   S ferma la canzone   M silenzia   SINISTRA/DESTRA il suo volume   K espelli   ESC chiudi la stanza
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   S ferma la canzone   M silenzia   SINISTRA/DESTRA il suo volume   K espelli   ESC esci
+The room's song is being played: wait for its end, or STOP stops it.	La canzone della stanza è in corso: aspetta la fine, oppure FERMA la interrompe.
+The room's song is being played: wait for its end, or S stops it.	La canzone della stanza è in corso: aspetta la fine, oppure S la ferma.

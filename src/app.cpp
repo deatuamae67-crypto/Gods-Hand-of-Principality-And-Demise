@@ -44,6 +44,8 @@
 #include "pulseforge_ui.hpp"
 #include "forge_music.hpp"
 #include "process.hpp"
+#include "mp_room.hpp"
+#include "voice.hpp"
 #include "sysinfo.hpp"
 #include "raylib.h"
 
@@ -344,18 +346,28 @@ void App::chooseMenuMusic() {
     // (issue #64), and plays from its first track in (run()).
     // Turned off (Options > Download PulseForge music): it stops after its file.
     if (!settings.pulseForgeDownload) forgeFetch.cancel();
-    if (pf::on() && forgeTracks.empty() && settings.pulseForgeDownload && (!forgeFetch.started() || forgeFetch.cancelled()) &&
+    // 3.0.0 (issue #207): PulseForge's tracks are the menus' music in every
+    // look, fetched whenever none are here.
+    if (forgeTracks.empty() && settings.pulseForgeDownload && (!forgeFetch.started() || forgeFetch.cancelled()) &&
         !forgeFetch.busy() && !autoRun.enabled && !platform::userDir().empty()) {
         platform::log("PulseForge menu music: fetching it from PulseForge's GitHub repository");
         forgeFetchSeen_ = 0;
         forgeFetchDone_ = false;
         forgeFetch.start(base, platform::userDir() + "pulseforge/assets/menu/");
     }
-    // Menu music: PulseForge's tracks in its style (when a copy has them),
-    // Psych's freakyMenu while that interface is on, ours otherwise.
-    const bool wantForge = pf::on() && !forgeTracks.empty();
-    const bool wantPsych = !wantForge && ui.active() && !ui.menuMusic().empty();
-    if (wantForge == forgeMusic_ && wantPsych == psychMenuMusic_ && (menuPcm_ || menuJob_.valid())) return;
+    // Menu music: PulseForge's tracks (over the Psych interface's freakyMenu
+    // too in PulseForge's look), Psych's freakyMenu while that interface is
+    // on in another look, God's Hand's own song only when Options asks for it
+    // (God's Hand menu song) - else silence until PulseForge's tracks are in.
+    const bool psychHas = ui.active() && !ui.menuMusic().empty();
+    const bool wantForge = !forgeTracks.empty() && (pf::on() || !psychHas);
+    const bool wantPsych = !wantForge && psychHas;
+    const bool wantOwn = !wantForge && !wantPsych && settings.godsHandMenuSong;
+    const bool haveMusic = menuPcm_ || menuJob_.valid();
+    const bool ownNow = !forgeMusic_ && !psychMenuMusic_ && haveMusic;
+    if (wantForge == forgeMusic_ && wantPsych == psychMenuMusic_ && wantOwn == ownNow &&
+        (haveMusic || (!wantForge && !wantPsych && !wantOwn)))
+        return;
     stopMenuMusic();
     if (menuJob_.valid()) menuJob_.wait();
     menuJob_ = {};
@@ -378,6 +390,7 @@ void App::chooseMenuMusic() {
         }
     }
     menuBpm_ = menuTheme().bpm;
+    if (!settings.godsHandMenuSong) return;  // silent until PulseForge's tracks are in (issue #207)
     menuJob_ = std::async(std::launch::async, [this] { return library.menuMusic(&menuLoop_); });
 }
 
@@ -397,6 +410,10 @@ int App::run(int argc, char** argv) {
     for (std::string& s : argStore) argPtrs.push_back(s.data());
     argc = int(argPtrs.size());
     argv = argPtrs.data();
+    // godshand --mp-server [port]: a multiplayer room and nothing else - no
+    // window, no sound - until it is stopped (issue #206).
+    for (int i = 1; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--mp-server")) return mp::runDedicated(argc, argv);
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
@@ -405,6 +422,7 @@ int App::run(int argc, char** argv) {
             autoRun.song = next();
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--human")) autoRun.botplay = false;
+        else if (!std::strcmp(a, "--mp-botplay")) autoRun.mpBotplay = true;
         else if (!std::strcmp(a, "--automation-wall-clock")) autoRun.wallClock = true;
         else if (!std::strcmp(a, "--state")) { autoRun.enabled = true; autoRun.state = next(); }
         else if (!std::strcmp(a, "--shots")) autoRun.shots = parseList(next());
@@ -774,6 +792,7 @@ int App::run(int argc, char** argv) {
     else if (autoRun.state == "calibration") state_ = makeCalibration();
     else if (autoRun.state == "adjustcombo") state_ = makeAdjustCombo();
     else if (autoRun.state == "modpacks") state_ = makeModPacks();
+    else if (autoRun.state == "multiplayer") state_ = makeMultiplayer();
     else if (autoRun.state == "mods") state_ = makeMods();
     else if (autoRun.state == "editors") state_ = makeEditorMenu();
     else if (autoRun.state == "scripts") state_ = makeScriptEditor();
@@ -875,6 +894,10 @@ int App::run(int argc, char** argv) {
     // otherwise run on into the exit's teardown (a crash in CI).
     if (menuJob_.valid()) menuJob_.wait();
     media.shutdown();
+    // The room left (a room hosted here closes) and the microphone closed before the sound does (issue #206).
+    mp::client().leave();
+    mp::hostServer().stop();
+    voice::shutdown();
     mixer.shutdown();
     psychUi().unload();
     sfxShutdown();
@@ -929,6 +952,9 @@ void drawLoadingFrame(const std::string& title, const LoadingReport& report, dou
     gfx::endCanvas();
     gfx::drawLetterbox();
     EndDrawing();
+    // raylib is built with SUPPORT_CUSTOM_FRAME_CONTROL (CMakeLists.txt):
+    // EndDrawing() does not show the frame, so this does (issue #205).
+    SwapScreenBuffer();
 }
 }  // namespace
 
@@ -946,6 +972,12 @@ void App::whileLoading(const std::string& title, const std::function<void(Loadin
     });
     const double started = nowSec();
     while (!done.load()) {
+        // The system's events, as run() reads them each frame: with raylib's
+        // custom frame control nothing else reads them while this loop goes,
+        // and Android takes an app that leaves them unread for 5 s for one
+        // that hangs ("Pulseforge isn't responding", issue #205), Windows
+        // greys its window out.
+        PollInputEvents();
         if (WindowShouldClose()) {
             quit = true;  // the game ends once the job has
             // Android: the system ends the app. It does not wait for the job
@@ -959,6 +991,9 @@ void App::whileLoading(const std::string& title, const std::function<void(Loadin
         std::this_thread::sleep_for(std::chrono::milliseconds(15));  // a loading screen: some 60 frames a second at most
     }
     job.join();
+    // Keys and letters typed while it loaded do nothing on the next screen.
+    while (GetKeyPressed() != 0) {}
+    while (GetCharPressed() != 0) {}
     if (failed) std::rethrow_exception(failed);
 }
 
@@ -1028,6 +1063,19 @@ void App::frame() {
     // frame's presses while it is shown, and the menus' music waits, muted,
     // while it plays.
     if (media.update(input, dt)) input.swallow();
+    // Voice chat (issue #206): the microphone and the others' voices while in
+    // a room. The talk key talks unless the screen types with it (the chat)
+    // or plays a note with it.
+    {
+        voice::Want w;
+        w.inRoom = mp::client().inRoom();
+        w.mode = voice::Mode(clampv(settings.voiceMode, 0, 2));
+        const int key = kVoiceKeys[clampv(settings.voiceKey, 0, kVoiceKeyCount - 1)];
+        w.talkHeld = input.isDown(key) && !(state_ && state_->keyReserved(key));
+        w.gate = voice::gateFor(settings.voiceSensitivity);
+        w.volume = float(settings.voiceVolume) / 100.0f;
+        voice::update(w);
+    }
     if (const bool hush = menuMusic_ && media.playing(); hush != menuHushed_) {
         mixer.setTrackVolume(Mixer::kInst, hush ? 0.0f : 1.0f);
         menuHushed_ = hush;
@@ -1048,7 +1096,7 @@ void App::frame() {
         platform::log("PulseForge menu music: " + std::to_string(forgeFetch.ready()) + " of " + std::to_string(forgeFetch.total()) +
                       " tracks fetched" + (e.empty() ? std::string() : " (" + e + ")"));
     }
-    if (pf::on() && !forgeMusic_ && !forgeTracks.empty() && forgeFetchSeen_ > 0 && state_->wantsMenuMusic() && !fadeDir_)
+    if (!forgeMusic_ && !forgeTracks.empty() && forgeFetchSeen_ > 0 && state_->wantsMenuMusic() && !fadeDir_)
         chooseMenuMusic();
     if (forgeMusic_ && menuMusic_ && mixer.ended()) {  // PulseForge's playlist: on to another track
         stopMenuMusic();

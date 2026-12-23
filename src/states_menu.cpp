@@ -19,6 +19,7 @@
 #include "gfx.hpp"
 #include "i18n.hpp"
 #include "modifiers_panel.hpp"
+#include "mp_room.hpp"
 #include "platform.hpp"
 #include "psych.hpp"
 #include "psych_menus.hpp"
@@ -236,7 +237,7 @@ private:
 // and JSON MERGING are there only when they are turned on in Options (SNIFF
 // unless it is turned off). UPDATE appears when a newer version is downloaded
 // (Options: Auto-update), MOD PACKS when packs you installed changed on the release.
-enum class MainItem { Story, Freeplay, Mods, Render, AutoChart, Sniff, JsonMerge, ModPacks, Update, Options, Credits, Quit };
+enum class MainItem { Story, Freeplay, Multiplayer, Mods, Render, AutoChart, Sniff, JsonMerge, ModPacks, Update, Options, Credits, Quit };
 struct MainEntry {
     MainItem id;
     const char* label;
@@ -245,6 +246,7 @@ struct MainEntry {
 std::vector<MainEntry> mainItems() {
     const Settings& s = app().settings;
     std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"},
+                                {MainItem::Multiplayer, "MULTIPLAYER", ""},  // rooms and voice chat (issue #206)
                                 {MainItem::Mods, "MODS", "mods"}};  // Psych 1.0's Mods menu (issue #104)
     if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
     if (s.autoChart && kAutoChartOpen) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});  // closed for now (#114)
@@ -314,6 +316,7 @@ public:
                                                                      : App::SongListMode::Play;
                         a.change(makeFreeplay());
                         break;
+                    case MainItem::Multiplayer: a.change(makeMultiplayer()); break;
                     case MainItem::Mods: a.change(makeMods()); break;
                     case MainItem::JsonMerge: a.change(makeJsonMerge()); break;
                     case MainItem::ModPacks: a.change(makeModPacks()); break;
@@ -1049,7 +1052,34 @@ public:
                 if (list_[size_t(i)]->id == id) sel = i;
             sfxPlay(Sfx::Confirm);
         }
-        if (in.back()) { remember(); sfxPlay(Sfx::Cancel); a.change(makeMainMenu()); return; }
+        if (in.back()) {
+            remember();
+            sfxPlay(Sfx::Cancel);
+            if (mpMode()) {  // a room's leader picking: back to the room, nothing picked
+                a.songListMode = App::SongListMode::Play;
+                a.change(makeMultiplayer());
+            } else {
+                a.change(makeMainMenu());
+            }
+            return;
+        }
+        if (in.enter() && n > 0 && mpMode()) {  // the room's song: told to the room, back to it
+            const SongEntry* e = list_[size_t(sel)];
+            if (!diffsOf(e).empty()) {
+                remember();
+                sfxPlay(Sfx::Confirm);
+                mp::SongPick pick;
+                pick.songId = e->id;
+                pick.title = e->title;
+                pick.diff = diffsOf(e)[size_t(diffIndex())];
+                pick.rate = float(a.mods.rate);
+                mp::client().pick(pick);
+                a.songListMode = App::SongListMode::Play;
+                a.change(makeMultiplayer());
+                return;
+            }
+        }
+        if (mpMode() && (in.pressed(KEY_M) || in.pressed(KEY_SEVEN) || in.pressed(KEY_KP_7))) return;  // the room waits: no other screen
         if (in.pressed(KEY_M)) { remember(); sfxPlay(Sfx::Confirm); a.change(makeModPacks()); return; }
         if ((in.pressed(KEY_SEVEN) || in.pressed(KEY_KP_7)) && n > 0) {  // chart editor, as in Psych
             const SongEntry* e = list_[size_t(sel)];
@@ -1160,15 +1190,18 @@ public:
             gfx::text(FontId::Ui, count, 766, 32, 20, fade(kIvory, 0.7f), Align::Right, 1.0f);
         }
         if (a.songListMode != App::SongListMode::Play) {
-            const bool render = a.songListMode == App::SongListMode::Render, sniff = sniffMode();
+            const bool render = a.songListMode == App::SongListMode::Render, sniff = sniffMode(), room = mpMode();
             const float by = psych ? 76 : 18;  // under Psych's score box
             DrawRectangleRounded({830, by, 410, 46}, 0.4f, 8,
-                                 render ? Color{120, 20, 30, 230} : sniff ? Color{150, 100, 10, 230} : Color{20, 70, 120, 230});
-            gfx::text(FontId::Title, render ? "RENDER MODE" : sniff ? "SNIFF" : "AUTOCHART", 1035, by + 2, 26, WHITE, Align::Center, 2.0f);
+                                 render ? Color{120, 20, 30, 230} : sniff ? Color{150, 100, 10, 230} : room ? Color{150, 50, 130, 230}
+                                                                                                       : Color{20, 70, 120, 230});
+            gfx::text(FontId::Title, render ? "RENDER MODE" : sniff ? "SNIFF" : room ? "ROOM'S SONG" : "AUTOCHART", 1035, by + 2, 26, WHITE,
+                      Align::Center, 2.0f);
             if (!psych)
                 gfx::text(FontId::Ui,
                           render  ? "The song plays by itself and is saved as a video"
                           : sniff ? "Its chart from FL Studio projects and MIDI files, as SNIFF makes it"
+                          : room  ? "The song the room plays: ENTER picks it (at the Game Modifiers' speed)"
                                   : "A chart made from the song's own audio",
                           1035, 640, 18, fade(kIvory, 0.75f), Align::Center);
         }
@@ -1200,7 +1233,7 @@ private:
         pf::surface(pf::Surface::Freeplay, now, acc);
         const bool render = a.songListMode == App::SongListMode::Render;
         const bool autoc = a.songListMode == App::SongListMode::AutoChart;
-        pf::title(render ? "RENDER MODE" : autoc ? "AUTOCHART" : sniffMode() ? "SNIFF" : "FREEPLAY", acc);
+        pf::title(render ? "RENDER MODE" : autoc ? "AUTOCHART" : sniffMode() ? "SNIFF" : mpMode() ? "ROOM'S SONG" : "FREEPLAY", acc);
         pf::volume(acc);
         const int n = int(list_.size());
         const std::string diff = n > 0 && !diffsOf(list_[size_t(a.freeplaySel)]).empty()
@@ -1326,7 +1359,10 @@ private:
         const App& a = app();
         if (typing_) return "Type the song's name   ENTER keep   BACKSPACE erase   ESC clear";
         if (listening_) return "SPACE pause   LEFT/RIGHT go back or on   UP/DOWN speed   R reset   ENTER play   ESC stop";
-        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : "ENTER play";
+        const char* go = a.songListMode == App::SongListMode::Render ? "ENTER record" : sniffMode() ? "ENTER open" : mpMode() ? "ENTER pick" : "ENTER play";
+        if (mpMode())  // the room waits: no editor, no other screen (issue #206)
+            return query_.empty() ? "ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers (speed)   ESC back to the room"
+                                  : "ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers (speed)";
         return query_.empty()
                    ? std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers   7 chart editor   M mod packs   R rescan   ESC back"
                    : std::string(go) + "   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers   7 chart editor";
@@ -1499,6 +1535,7 @@ private:
     static bool autoMode() { return app().songListMode == App::SongListMode::AutoChart; }
     // SNIFF: every song, in its own difficulties (the one its chart is made as).
     static bool sniffMode() { return app().songListMode == App::SongListMode::Sniff; }
+    static bool mpMode() { return app().songListMode == App::SongListMode::MpPick; }
     static const std::vector<std::string>& diffsOf(const SongEntry* e) {
         static const std::vector<std::string> kAuto = {"Easy", "Normal", "Hard"};
         return autoMode() ? kAuto : e->diffs;

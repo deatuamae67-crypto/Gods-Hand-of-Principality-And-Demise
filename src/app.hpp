@@ -128,6 +128,11 @@ struct PlayRequest {
     // here (ms) with no countdown, its notes before it passed by unjudged, as
     // Psych's startOnTime; no score or replay is kept. -1: from the start.
     double startOnMs = -1;
+    // A room's song (issue #206): it starts at mpStartAt (mp::steadyNow()
+    // seconds), when it starts for everyone in the room; its score goes to
+    // the room as it is played, and it ends back in the room.
+    bool mp = false;
+    double mpStartAt = 0;
     std::vector<std::string> storyQueue;  // songs still to play after this one
     // The week's score is kept as "week:<this>": the game's own week is
     // "ascension", a mod's "<its folder>/<its file>" (Psych's weeks/<file>.json).
@@ -252,7 +257,8 @@ public:
     // it from week to week when the week has it).
     std::string storyWeekId, storyDiffName = "Normal";
     // What FREEPLAY, RENDER MODE or AUTOCHART on the main menu opened the song list for.
-    enum class SongListMode { Play, Render, AutoChart, Sniff } songListMode = SongListMode::Play;
+    // MpPick: a room's leader picks the room's song (issue #206).
+    enum class SongListMode { Play, Render, AutoChart, Sniff, MpPick } songListMode = SongListMode::Play;
 
     struct Automation {
         bool enabled = false;
@@ -266,6 +272,7 @@ public:
         bool editorSaveGhx = false;  // --editor-save-ghx selects the ordinary editor's GHX save target
         bool editorSave = false;  // --editor-save: the chart editor saves the chart (as its Song tab says) and quits
         bool mergeGo = false;  // --state json-merge --merge-go: merges the parts in merge/ once they are read
+        bool mpBotplay = false;  // --mp-botplay: a room's songs play themselves (tests and screenshots of rooms)
         std::string studioSong;  // --autochart-studio <song id>: the AutoChart screen for it
         std::string sniffSong;   // --sniff-studio <song id>: the SNIFF screen for it (--diff: its difficulty)
         bool studioSave = false;  // --studio-save: it saves the first chart it makes
@@ -486,6 +493,11 @@ std::unique_ptr<State> makePlay(const PlayRequest& req);
 std::unique_ptr<State> makeResults(const ResultData& r);
 std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::string& diff);
 std::unique_ptr<State> makeModPacks();
+std::unique_ptr<State> makeMultiplayer();  // Main menu: MULTIPLAYER (issue #206): the room it is in, or host / join
+std::unique_ptr<State> makeLobby();        // the room: its players, chat, song and voices
+// A room's song (issue #206): everyone's score, accuracy and misses, best
+// first, in a box from (x, y) `w` wide (`size`: the letters' scale).
+void drawRoomScores(float x, float y, float w, float size);
 std::unique_ptr<State> makeMods();  // Main menu: MODS, Psych 1.0's Mods menu (issue #104)
 std::unique_ptr<State> makeJsonMerge();  // Main menu: JSON MERGING (Options turns it on)
 // AUTOCHART: the song list, then this screen for the song picked (issue #36).

@@ -1409,3 +1409,131 @@ Value	Valeur
 Text	Texte
 multiplied	multipliée
 constant	constante
+With no PulseForge copy: PulseForge's menu tracks are fetched from its GitHub page into the game's data folder, once (about 46 MB). OFF: they are not fetched.	Sans copie de PulseForge : les morceaux du menu de PulseForge sont téléchargés depuis sa page GitHub dans le dossier de données du jeu, une fois (environ 46 Mo). DÉSACTIVÉ : ils ne sont pas téléchargés.
+  God's Hand menu song	  Musique du menu de God's Hand
+God's Hand's own menu song plays while no PulseForge track is here (none found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.	La musique de menu de God's Hand joue tant qu'aucun morceau de PulseForge n'est là (aucun trouvé, ou pas encore téléchargé). DÉSACTIVÉ : les menus restent silencieux jusqu'à l'arrivée des morceaux de PulseForge.
+Download connections	Connexions de téléchargement
+How many connections a big download (mod packs, updates, PulseForge's tracks) uses at once, each fetching its own part of the file: more takes more of the Wi-Fi or mobile data's speed. A connection that is lost is tried again from where it stopped, for up to 3 minutes.	Combien de connexions un gros téléchargement (packs de mods, mises à jour, morceaux de PulseForge) utilise à la fois, chacune récupérant sa propre partie du fichier : plus il y en a, plus la vitesse du Wi-Fi ou des données mobiles est exploitée. Une connexion perdue est retentée là où elle s'est arrêtée, pendant 3 minutes au plus.
+%d tracks in %s.	%d morceaux dans %s.
+Downloading them: %d of %d.	Téléchargement : %d sur %d.
+Not downloaded:	Non téléchargés :
+Connection lost: trying again (%s)...	Connexion perdue : nouvel essai (%s)...
+%s/s over %d connections, %s left	%s/s sur %d connexions, encore %s
+PulseForge's GitHub repository cannot be reached (it is private or gone). Its menu tracks can be put by hand in the data folder's pulseforge/assets/menu/.	Le dépôt GitHub de PulseForge est injoignable (il est privé ou a disparu). Ses morceaux de menu peuvent être mis à la main dans pulseforge/assets/menu/, dans le dossier de données.
+PulseForge menu music: fetching it from PulseForge's GitHub repository	Musique du menu de PulseForge : téléchargement depuis le dépôt GitHub de PulseForge
+MULTIPLAYER AND VOICE CHAT	MULTIJOUEUR ET CHAT VOCAL
+Your name	Ton nom
+The name the rooms show for you (ENTER to type it).	Le nom que les salons affichent pour toi (ENTRÉE pour le taper).
+Voice chat	Chat vocal
+Off: no microphone, and the others' voices are not played. Push-to-talk: your voice goes to the room while you hold the talk key (TALK on phones and tablets). Open mic: whatever is louder than the sensitivity goes by itself. The microphone opens only in a room.	Désactivé : pas de micro, et les voix des autres ne sont pas jouées. Appuyer pour parler : ta voix va au salon tant que tu tiens la touche de parole (PARLER sur téléphones et tablettes). Micro ouvert : tout ce qui est plus fort que la sensibilité part tout seul. Le micro ne s'ouvre que dans un salon.
+Push-to-talk	Appuyer pour parler
+Open mic	Micro ouvert
+  Talk key	  Touche de parole
+The key held to talk with Push-to-talk. Pick one your notes do not use: it talks during songs too.	La touche tenue pour parler avec Appuyer pour parler. Choisis-en une que tes notes n'utilisent pas : elle parle aussi pendant les chansons.
+Left Alt	Alt gauche
+Right Alt	Alt droit
+Right Ctrl	Ctrl droit
+  Mic sensitivity	  Sensibilité du micro
+Open mic: how quiet a voice can be and still go to the room (10: the quietest). Lower it if the room hears your keyboard, fan or music.	Micro ouvert : à quel point une voix peut être faible et partir quand même au salon (10 : la plus faible). Baisse-la si le salon entend ton clavier, ton ventilateur ou ta musique.
+  Voice volume	  Volume des voix
+How loud the others' voices are (each player's own volume is set in the room).	Le volume des voix des autres (celui de chaque joueur se règle dans le salon).
+Room scoreboard	Tableau des scores du salon
+While a room's song plays: everyone's score, accuracy and misses at its side, as they play.	Pendant la chanson d'un salon : le score, la précision et les ratés de chacun à côté, pendant qu'ils jouent.
+MULTIPLAYER	MULTIJOUEUR
+ROOM'S SONG	CHANSON DU SALON
+The song the room plays: ENTER picks it (at the Game Modifiers' speed)	La chanson que joue le salon : ENTRÉE la choisit (à la vitesse des Modificateurs de jeu)
+ENTER pick	ENTRÉE choisir
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   TAB modifiers (speed)   ESC back to the room	ENTRÉE choisir   ESPACE écouter   GAUCHE/DROITE difficulté   F chercher   TAB modificateurs (vitesse)   ÉCHAP revenir au salon
+ENTER pick   SPACE listen   LEFT/RIGHT difficulty   F search   ESC clear the search   TAB modifiers (speed)	ENTRÉE choisir   ESPACE écouter   GAUCHE/DROITE difficulté   F chercher   ÉCHAP vider la recherche   TAB modificateurs (vitesse)
+Back to the room	Revenir au salon
+The room's leader stopped the song.	Le chef du salon a arrêté la chanson.
+The room starts in %.1f s	Le salon commence dans %.1f s
+OK or BACK: back to the room	OK ou RETOUR : revenir au salon
+ENTER or ESC: back to the room	ENTRÉE ou ÉCHAP : revenir au salon
+ back to the room	 revenir au salon
+ENTER back to the room	ENTRÉE revenir au salon
+OK back to the room	OK revenir au salon
+%s joined.	%s a rejoint le salon.
+%s joined and leads the room.	%s a rejoint le salon et le mène.
+%s starts.	%s commence.
+%s stopped the song.	%s a arrêté la chanson.
+%s left.	%s a quitté le salon.
+%s leads the room now.	%s mène le salon maintenant.
+%s picked %s (%s).	%s a choisi %s (%s).
+no such address: %s	cette adresse n'existe pas : %s
+nobody answered at %s	personne n'a répondu à %s
+the room at %s refused the connection	le salon à %s a refusé la connexion
+port %s is taken	le port %s est pris
+Voice chat off (Options)	Chat vocal désactivé (Options)
+Voice chat: no microphone could be opened (or it is not allowed)	Chat vocal : aucun micro n'a pu être ouvert (ou il n'est pas autorisé)
+Voice chat: opening the microphone...	Chat vocal : ouverture du micro...
+Push-to-talk: hold %s	Appuyer pour parler : tiens %s
+TALK	PARLER
+TALKING	TU PARLES
+the room could not be joined	impossible de rejoindre le salon
+Room password	Mot de passe du salon
+Room code or address	Code ou adresse du salon
+Type it   ENTER keep   ESC leave it	Tape-le   ENTRÉE garder   ÉCHAP laisser
+UP/DOWN select   ENTER accept   ESC back	HAUT/BAS choisir   ENTRÉE accepter   ÉCHAP revenir
+Joining %s...	Connexion à %s...
+Not in a room:	Hors d'un salon :
+Everyone needs the song the room plays. Rooms on this network show up by themselves; across the internet the host's router has to let port 47630 (TCP) through.	Tout le monde a besoin de la chanson que joue le salon. Les salons de ce réseau apparaissent d'eux-mêmes ; par internet, le routeur de l'hôte doit laisser passer le port 47630 (TCP).
+No network	Pas de réseau
+This device:	Cet appareil :
+YOUR NAME	TON NOM
+HOST A ROOM	OUVRIR UN SALON
+others join you	les autres te rejoignent
+  Room password	  Mot de passe du salon
+none (anyone can join)	aucun (tout le monde peut entrer)
+JOIN A ROOM	REJOINDRE UN SALON
+type its code or address	tape son code ou son adresse
+  Change the code or address	  Changer le code ou l'adresse
+ON THIS NETWORK:	SUR CE RÉSEAU :
+%d player	%d joueur
+%d players	%d joueurs
+ROOM PASSWORD	MOT DE PASSE DU SALON
+CODE OR ADDRESS	CODE OU ADRESSE
+that code is not a room's: check its letters	ce code n'est pas celui d'un salon : vérifie ses lettres
+your room	ton salon
+READY	PRÊT
+PICK SONG	CHOISIR LA CHANSON
+KICK	EXCLURE
+MUTE	SILENCE
+you left the room	tu as quitté le salon
+You do not have the room's song: its scores are shown here as they play.	Tu n'as pas la chanson du salon : les scores s'affichent ici pendant qu'ils jouent.
+you closed your room	tu as fermé ton salon
+ROOM	SALON
+Type   ENTER send   ESC leave it	Tape   ENTRÉE envoyer   ÉCHAP laisser
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   P choisir la chanson   S lancer   R prêt   M silence   GAUCHE/DROITE son volume   K exclure   ÉCHAP fermer le salon
+C chat   P pick song   S start   R ready   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   P choisir la chanson   S lancer   R prêt   M silence   GAUCHE/DROITE son volume   K exclure   ÉCHAP quitter
+C chat   R ready   M mute   LEFT/RIGHT their volume   ESC leave	C chat   R prêt   M silence   GAUCHE/DROITE son volume   ÉCHAP quitter
+%d / %d players	%d / %d joueurs
+(you)	(toi)
+done	fini
+out	hors jeu
+LEADER	CHEF
+has the song	a la chanson
+no song	sans la chanson
+SONG	CHANSON
+None yet: P picks one	Aucune pour l'instant : P en choisit une
+None yet: the room's leader picks it	Aucune pour l'instant : le chef du salon la choisit
+You have it	Tu l'as
+You do not have it: copy it into songs/ or mods/	Tu ne l'as pas : copie-la dans songs/ ou mods/
+Being played: the scores are on the left	En cours : les scores sont à gauche
+CHAT writes to the room	CHAT écrit au salon
+C writes to the room	C écrit au salon
+You do not have that song: pick one you have.	Tu n'as pas cette chanson : choisis-en une que tu as.
+%s misses	%s ratés
+this room runs another version of Pulseforge Rewrite	ce salon utilise une autre version de Pulseforge Rewrite
+wrong password	mauvais mot de passe
+the room is full	le salon est plein
+the room's leader asked you to leave	le chef du salon t'a demandé de partir
+the room closed	le salon a fermé
+the room turned you away	le salon t'a refusé
+the room did not answer	le salon n'a pas répondu
+the connection to the room was lost	la connexion au salon a été perdue
+cannot open a socket	impossible d'ouvrir un socket
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC close the room	C chat   S arrêter la chanson   M silence   GAUCHE/DROITE son volume   K exclure   ÉCHAP fermer le salon
+C chat   S stop the song   M mute   LEFT/RIGHT their volume   K kick   ESC leave	C chat   S arrêter la chanson   M silence   GAUCHE/DROITE son volume   K exclure   ÉCHAP quitter
+The room's song is being played: wait for its end, or STOP stops it.	La chanson du salon est en cours : attends sa fin, ou ARRÊTER la termine.
+The room's song is being played: wait for its end, or S stops it.	La chanson du salon est en cours : attends sa fin, ou S l'arrête.
