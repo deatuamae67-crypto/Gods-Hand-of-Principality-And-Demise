@@ -1,17 +1,26 @@
 name: Delete a release
 
-# Takes a version's release (its page and its downloads) off GitHub, by hand:
-# Actions > Delete a release > Run workflow, with the version's tag. The git
-# tag stays, so the version can be built and published again from it. Only a
-# version's release (v1.2.3) is deleted: never the "mods" release the game
-# installs mod packs from, nor the latest release, which the game's updater
-# reads.
+# Takes an old version off GitHub, by hand: Actions > Delete a release > Run
+# workflow, with the version's tag. "release" deletes its release (its page
+# and its downloads); "git_tag" deletes its git tag. A release that is kept
+# when its tag is deleted becomes a hidden draft, downloads and all, and
+# publishing that draft again puts the tag back. Only a version (v1.2.3) is
+# touched: never the "mods" release the game installs mod packs from, nor the
+# latest release, which the game's updater reads.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release to delete, by its tag (e.g. v2.8.0). Its git tag is kept."
+        description: "The version, by its tag (e.g. v2.8.0)."
         required: true
+      release:
+        description: "Delete its release (page and downloads)."
+        type: boolean
+        default: true
+      git_tag:
+        description: "Delete its git tag. A release that is kept becomes a hidden draft."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -22,18 +31,43 @@ concurrency:
 
 jobs:
   delete:
-    name: Delete release ${{ inputs.tag }}
+    name: Delete ${{ inputs.tag }}
     runs-on: ubuntu-latest
     steps:
-      - name: Delete the release
+      - name: Delete the release, the git tag or both
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
+          RELEASE: ${{ inputs.release }}
+          GIT_TAG: ${{ inputs.git_tag }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Only a version's release (like v1.2.3) is deleted, not '$TAG'."; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Only a version (like v1.2.3) is deleted, not '$TAG'."; exit 1; }
+          [ "$RELEASE" = true ] || [ "$GIT_TAG" = true ] || { echo "Nothing to delete: choose release, git_tag or both."; exit 1; }
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
           [ "$TAG" != "$latest" ] || { echo "$TAG is the latest release, which the game's updater reads: not deleted."; exit 1; }
-          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.name + ": " + ([.assets[].name] | join(", "))'
-          gh release delete "$TAG" --yes
-          echo "Deleted the release $TAG; its git tag stays."
+          # Every release of the tag, drafts included: releases/tags/ finds
+          # only a published one, and a release whose tag went is a draft.
+          ids=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          if [ "$RELEASE" = true ]; then
+            [ -n "$ids" ] || echo "$TAG has no release to delete."
+            for id in $ids; do
+              gh api "repos/$GH_REPO/releases/$id" --jq '(.name // .tag_name) + (if .draft then " (draft)" else "" end) + ": " + ([.assets[].name] | join(", "))'
+              gh api -X DELETE "repos/$GH_REPO/releases/$id"
+              echo "Deleted the release $TAG."
+            done
+          fi
+          if [ "$GIT_TAG" = true ]; then
+            if sha=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+              gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$TAG"
+              echo "Deleted the git tag $TAG, which pointed at $sha."
+              echo "Deleted the git tag \`$TAG\`, which pointed at \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$TAG has no git tag to delete."
+            fi
+            if [ "$RELEASE" != true ]; then
+              for id in $ids; do
+                gh api "repos/$GH_REPO/releases/$id" --jq '"The release " + (.name // .tag_name) + " stays, as " + (if .draft then "a draft" else "published" end) + ", with " + (.assets | length | tostring) + " downloads."'
+              done
+            fi
+          fi
