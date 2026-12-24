@@ -70,4 +70,7 @@ local "charts made in sniff"
 # and 2.44 TB, each packed as a .ghx.zst (31 MB, 54 MB and 273 MB) that the
 # game plays as it is (2.9.1), too big for a build runner's disk: packed as
 # the game writes them (stream_pack.py, by its make.txt) and kept as they are.
+# And Fast boot's (issue #211): 262 GB as a .ghx.zst of 130 MB, made by the
+# game from the song's FL Studio project, which is not in this repository
+# (the .ghx.zst is, in Git LFS).
 preserve "charts made in sniff - every note"

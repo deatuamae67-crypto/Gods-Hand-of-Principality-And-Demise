@@ -303,6 +303,10 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
         std::string xml = files_.find("images/" + key + ".xml");
         bool ok = false;
         if (!xml.empty() && readFile(xml, text)) ok = a.parseSparrow(text);
+        if (!ok) {  // Psych 0.7's order: the XML, TexturePacker's JSON, the packer's text
+            const std::string js = files_.find("images/" + key + ".json");
+            if (!js.empty() && readFile(js, text)) ok = a.parseTexturePacker(text);
+        }
         if (!ok) {
             const std::string txt = files_.find("images/" + key + ".txt");
             if (!txt.empty() && readFile(txt, text)) ok = a.parsePacker(text);

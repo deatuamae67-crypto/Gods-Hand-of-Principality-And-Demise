@@ -41,7 +41,9 @@ std::string sniffText(const char (&s)[N]) {
 
 void runMediaTests() {
     CHECK(mediaKindOf("a/b/Song.MP3") == MediaKind::Audio && mediaKindOf("x.ogg") == MediaKind::Audio && mediaKindOf("t.wav") == MediaKind::Audio);
-    CHECK(mediaKindOf("x.flac") == MediaKind::AudioConvert && mediaKindOf("x.M4A") == MediaKind::AudioConvert);
+    // FLAC plays as it is from 3.0.1 (raylib's dr_flac); M4A and Opus are still converted with ffmpeg.
+    CHECK(mediaKindOf("x.flac") == MediaKind::Audio && mediaKindOf("x.FLAC") == MediaKind::Audio);
+    CHECK(mediaKindOf("x.M4A") == MediaKind::AudioConvert && mediaKindOf("x.opus") == MediaKind::AudioConvert);
     CHECK(mediaKindOf("v.mpg") == MediaKind::Video && mediaKindOf("v.MPEG") == MediaKind::Video);
     CHECK(mediaKindOf("v.mp4") == MediaKind::VideoConvert && mediaKindOf("v.webm") == MediaKind::VideoConvert);
     CHECK(mediaKindOf("notes.txt") == MediaKind::None && mediaKindOf(".mp3") == MediaKind::None && mediaKindOf("mp3") == MediaKind::None &&

@@ -71,7 +71,7 @@ struct PcmStream {
     bool ready(size_t from, size_t to) const;
 };
 
-// Opens an Ogg Vorbis, MP3 or WAV file and returns at once: the length is
+// Opens an Ogg Vorbis, MP3, WAV or FLAC file and returns at once: the length is
 // known, the samples arrive in the background, starting at `startFraction`
 // of the track (where playing starts). Null when the file is not one of
 // those formats (use loadAudioFile then). Tracks over `wholeBytes` keep a
@@ -80,7 +80,7 @@ std::shared_ptr<Pcm> openAudioStream(const std::string& path, double startFracti
                                      size_t wholeBytes = PcmStream::kWholeBytes);
 
 // The whole file decoded by the same decoders (16-bit, 44.1 kHz). False with
-// an empty `err` when the format is not Ogg Vorbis, MP3 or WAV; false with
+// an empty `err` when the format is not Ogg Vorbis, MP3, WAV or FLAC; false with
 // `err` set when decoding fails or the track is over `maxBytes`.
 bool decodeAudioFile(const std::string& path, Pcm& out, std::string& err, size_t maxBytes);
 

@@ -2361,7 +2361,7 @@ void PlayState::playSound(const std::string& file, double volume, const std::str
     if (!psych_ || file.empty() || req_.preview) return;
     const bool music = tag == "__music";
     std::string path;
-    for (const char* ext : {".ogg", ".mp3", ".wav"}) {
+    for (const char* ext : {".ogg", ".mp3", ".wav", ".flac"}) {
         path = scene_->files.find(std::string(music ? "music/" : "sounds/") + file + ext);
         if (path.empty()) path = scene_->files.find(file + ext);
         if (path.empty() && endsWithI(file, ext)) path = scene_->files.find(file);

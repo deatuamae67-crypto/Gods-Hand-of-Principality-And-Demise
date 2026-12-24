@@ -126,6 +126,32 @@ void testAtlas() {
     psych::Atlas p;
     PCHECK(p.parsePacker("idle_0 = 0 0 32 32\nidle_1 = 32 0 32 32\n"));
     PCHECK(p.frames.size() == 2 && pnear(p.frames[1].x, 32));
+    // TexturePacker's JSON (3.0.1): the hash form, a trimmed frame and a rotated one.
+    psych::Atlas tp;
+    PCHECK(tp.parseTexturePacker(R"J({"frames": {
+        "spin0001": {"frame": {"x": 2, "y": 4, "w": 10, "h": 20}, "rotated": false, "trimmed": true,
+                     "spriteSourceSize": {"x": 3, "y": 5, "w": 10, "h": 20}, "sourceSize": {"w": 16, "h": 30}},
+        "spin0000": {"frame": {"x": 20, "y": 0, "w": 12, "h": 6}, "rotated": true, "trimmed": false,
+                     "spriteSourceSize": {"x": 0, "y": 0, "w": 12, "h": 6}, "sourceSize": {"w": 12, "h": 6}},
+        "spin0000": {"frame": {"x": 99, "y": 99, "w": 1, "h": 1}}},
+        "meta": {"image": "spin.png", "size": {"w": 64, "h": 64}}})J"));
+    PCHECK(tp.frames.size() == 2 && tp.imagePath == "spin.png");  // a name twice: the first kept
+    PCHECK(pnear(tp.frames[0].x, 2) && pnear(tp.frames[0].y, 4) && pnear(tp.frames[0].w, 10) && pnear(tp.frames[0].h, 20));
+    PCHECK(pnear(tp.frames[0].fx, -3) && pnear(tp.frames[0].fy, -5) && pnear(tp.frames[0].fw, 16) && pnear(tp.frames[0].fh, 30));
+    // Rotated: kept turned in the texture, its sides swapped there; shown 12 x 6.
+    PCHECK(tp.frames[1].rotated && pnear(tp.frames[1].w, 6) && pnear(tp.frames[1].h, 12));
+    PCHECK(pnear(tp.frames[1].fw, 12) && pnear(tp.frames[1].fh, 6));
+    const auto spin = tp.byPrefix("spin");
+    PCHECK(spin.size() == 2 && spin[0] == 1 && spin[1] == 0);
+    // The array form, each frame with its "filename"; no sourceSize: the frame itself.
+    psych::Atlas ta;
+    PCHECK(ta.parseTexturePacker(R"J({"frames": [
+        {"filename": "note0000", "frame": {"x": 0, "y": 0, "w": 8, "h": 8}},
+        {"filename": "note0001", "frame": {"x": 8, "y": 0, "w": 8, "h": 9}, "rotated": false}]})J"));
+    PCHECK(ta.frames.size() == 2 && ta.frames[1].name == "note0001" && pnear(ta.frames[1].fh, 9) && pnear(ta.frames[1].fx, 0));
+    std::string terr;
+    PCHECK(!ta.parseTexturePacker(R"J({"animations": {}})J", &terr) && !terr.empty());  // no "frames"
+    PCHECK(!ta.parseTexturePacker("not json", &terr));
     const unsigned char png[24] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R',
                                    0, 0, 0x01, 0x2C, 0, 0, 0, 0x96};
     int w = 0, h = 0;

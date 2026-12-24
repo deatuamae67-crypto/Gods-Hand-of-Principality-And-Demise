@@ -30,6 +30,10 @@ struct Atlas {
 
     bool parseSparrow(std::string_view xml, std::string* err = nullptr);
     bool parsePacker(std::string_view txt);  // "name = x y w h" lines
+    // TexturePacker's JSON (its "hash" and "array" forms), as Flixel's
+    // fromTexturePackerJson reads it and Psych 0.7 looks for it after the XML
+    // (3.0.1, as R-Slice imports such atlases).
+    bool parseTexturePacker(std::string_view json, std::string* err = nullptr);
     // Flixel addByPrefix: frames whose name starts with prefix, ordered by the
     // number that follows the prefix.
     std::vector<int> byPrefix(std::string_view prefix) const;

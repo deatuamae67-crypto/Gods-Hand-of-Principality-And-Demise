@@ -20,6 +20,7 @@
 #include "stb_vorbis.c"
 #include "dr_mp3.h"
 #include "dr_wav.h"
+#include "dr_flac.h"
 
 namespace gh {
 
@@ -196,6 +197,29 @@ struct WavSource final : Source {
     bool seek(uint64_t f) override { return drwav_seek_to_pcm_frame(&w, f) != 0; }
 };
 
+// FLAC (3.0.1, as R-Slice plays a song's Inst and Voices in it), native or in
+// an Ogg stream: raylib's dr_flac, compiled into raudio.c for the game.
+struct FlacSource final : Source {
+    drflac* fl = nullptr;
+    In in;
+    ~FlacSource() override {
+        if (fl) drflac_close(fl);
+    }
+    static size_t onRead(void* u, void* out, size_t n) { return readFile(u, out, n); }
+    static drflac_bool32 onSeek(void* u, int offset, drflac_seek_origin o) {
+        return seekFile(u, offset, o == drflac_seek_origin_current) ? 1 : 0;
+    }
+    bool open(const std::string& path) {
+        if (!in.open(path) || !(fl = drflac_open(onRead, onSeek, &in, nullptr))) return false;
+        rate = fl->sampleRate;
+        channels = fl->channels;
+        frames = fl->totalPCMFrameCount;  // 0 when the stream does not say: refused
+        return rate > 0 && channels > 0 && frames > 0;
+    }
+    size_t read(float* out, size_t n) override { return size_t(drflac_read_pcm_frames_f32(fl, n, out)); }
+    bool seek(uint64_t f) override { return drflac_seek_to_pcm_frame(fl, f) != 0; }
+};
+
 template <class T> std::unique_ptr<Source> tryOpen(const std::string& path) {
     auto s = std::make_unique<T>();
     if (!s->open(path)) return nullptr;
@@ -210,7 +234,7 @@ bool endsWithNoCase(const std::string& s, const char* ext) {
     return true;
 }
 
-// By the file's first bytes (mods name files anything): Ogg Vorbis, WAV, MP3.
+// By the file's first bytes (mods name files anything): Ogg Vorbis, WAV, MP3, FLAC.
 std::unique_ptr<Source> openSource(const std::string& path) {
     unsigned char h[12] = {};
     std::string head;  // a mod's file read inside its zip too
@@ -218,7 +242,11 @@ std::unique_ptr<Source> openSource(const std::string& path) {
     const size_t n = head.size();
     std::memcpy(h, head.data(), n);
     if (n < 4) return nullptr;
-    if (!std::memcmp(h, "OggS", 4)) return tryOpen<OggSource>(path);  // Opus fails here: raylib cannot either
+    if (!std::memcmp(h, "OggS", 4)) {  // Vorbis, or FLAC in Ogg (Opus fails here: raylib cannot either)
+        if (auto s = tryOpen<OggSource>(path)) return s;
+        return tryOpen<FlacSource>(path);
+    }
+    if (!std::memcmp(h, "fLaC", 4)) return tryOpen<FlacSource>(path);
     if (!std::memcmp(h, "RIFF", 4) || !std::memcmp(h, "RIFX", 4) || !std::memcmp(h, "RF64", 4) || !std::memcmp(h, "riff", 4))
         return tryOpen<WavSource>(path);
     if (!std::memcmp(h, "ID3", 3) || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0) || endsWithNoCase(path, ".mp3"))

@@ -26,3 +26,14 @@ zip GodsHand-mod-charts-made-in-sniff-every-note-the-system-failure-trap.zip
 stream "charts made in sniff/data/the-system-failure-trap/the-system-failure-trap-GHC.ghc" data/the-system-failure-trap/the-system-failure-trap-GHX.ghx.zst
 copy "charts made in sniff - every note/README.txt" README.txt
 copy "charts made in sniff/songs/the-system-failure-trap" songs/the-system-failure-trap
+
+# Fast boot (issue #211): its .ghx of 262 GB packed in 130 MB. Its source,
+# the song's FL Studio project (15.25 GiB, by the song's author), is not in
+# this repository: the game wrote the .ghx.zst from it as it writes the
+# other three (every note FL Studio plays a record, packed as it came, never
+# whole on the disk), and it is kept here in Git LFS, stored in the zip as it
+# is. The song's audio is its author's: not in the zip.
+#   godshand --convert "<the project>.flp#playlist" fast-boot-GHX.ghx.zst --title "Fast boot"
+zip GodsHand-mod-charts-made-in-sniff-every-note-fast-boot.zip
+copy "charts made in sniff - every note/data/fast-boot/fast-boot-GHX.ghx.zst" data/fast-boot/fast-boot-GHX.ghx.zst
+copy "charts made in sniff - every note/README.txt" README.txt

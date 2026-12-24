@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -68,6 +69,51 @@ bool writeTestWav(const std::string& path, unsigned rate, unsigned ch, size_t fr
     return std::fclose(f) == 0;
 }
 
+// A FLAC file of the stereo pattern (3.0.1): 16-bit at 44.1 kHz, blocks of
+// 4096 frames (the last one shorter), each channel a VERBATIM subframe, with
+// the CRC-8 of each frame header and the CRC-16 of each frame dr_flac checks.
+bool writeTestFlac(const std::string& path, size_t frames) {
+    std::vector<uint8_t> o = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};  // the last metadata block: STREAMINFO
+    auto put = [&](uint64_t v, int bytes) {
+        for (int i = bytes - 1; i >= 0; --i) o.push_back(uint8_t(v >> (8 * i)));
+    };
+    const size_t block = 4096;
+    put(block, 2); put(block, 2); put(0, 3); put(0, 3);
+    // 20 bits of rate, 3 of channels - 1, 5 of bits - 1, 36 of samples: 64 bits.
+    put((uint64_t(44100) << 44) | (uint64_t(1) << 41) | (uint64_t(15) << 36) | uint64_t(frames), 8);
+    for (int i = 0; i < 16; ++i) o.push_back(0);  // no MD5
+    for (size_t first = 0, n = 0; first < frames; first += block, ++n) {
+        if (n >= 128) return false;  // the frame number as one byte of UTF-8
+        const size_t len = std::min(block, frames - first);
+        const size_t start = o.size();
+        o.push_back(0xFF); o.push_back(0xF8);  // sync, fixed block size
+        o.push_back(0x79);                     // the size (16 bits at the end), 44.1 kHz
+        o.push_back(0x18);                     // left and right, 16 bits a sample
+        o.push_back(uint8_t(n));
+        put(len - 1, 2);
+        uint8_t c8 = 0;
+        for (size_t i = start; i < o.size(); ++i) {
+            c8 ^= o[i];
+            for (int b = 0; b < 8; ++b) c8 = uint8_t(c8 & 0x80 ? (c8 << 1) ^ 0x07 : c8 << 1);
+        }
+        o.push_back(c8);
+        for (int ch = 0; ch < 2; ++ch) {
+            o.push_back(0x02);  // VERBATIM, no wasted bits
+            for (size_t k = first; k < first + len; ++k) put(uint16_t(ch ? sampleR(k) : sampleL(k)), 2);
+        }
+        uint16_t c16 = 0;
+        for (size_t i = start; i < o.size(); ++i) {
+            c16 ^= uint16_t(o[i] << 8);
+            for (int b = 0; b < 8; ++b) c16 = uint16_t(c16 & 0x8000 ? (c16 << 1) ^ 0x8005 : c16 << 1);
+        }
+        put(c16, 2);
+    }
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(o.data(), 1, o.size(), f) == o.size();
+    return std::fclose(f) == 0 && ok;
+}
+
 // Waits until block b of the stream is decoded (or 5 s pass).
 bool waitBlock(const PcmStream& s, size_t b) {
     for (int i = 0; i < 1000; ++i) {
@@ -118,6 +164,52 @@ void testStreamExact(const std::string& dir) {
     Pcm again;
     ACHECK(decodeAudioFile(back, again, err, size_t(1) << 30));
     ACHECK(again.data == whole.data);
+}
+
+void testFlac(const std::string& dir) {
+    // FLAC (3.0.1, as R-Slice): every frame the file's, streamed and whole,
+    // found by its first bytes whatever its name.
+    const std::string path = dir + "/song.flac";
+    const size_t frames = 10000;
+    ACHECK(writeTestFlac(path, frames));
+    auto pcm = openAudioStream(path, 0.25);
+    ACHECK(pcm && pcm->stream);
+    if (!pcm || !pcm->stream) return;
+    ACHECK(pcm->frames() == frames && pcm->channels == 2);
+    const PcmStream& s = *pcm->stream;
+    ACHECK(waitFinished(s));
+    bool same = true;
+    for (size_t k = 0; k < frames && same; ++k) {
+        const int16_t* p = s.get(k / PcmStream::kBlockFrames);
+        const size_t o = k % PcmStream::kBlockFrames;
+        same = p && p[o * 2] == sampleL(k) && p[o * 2 + 1] == sampleR(k);
+    }
+    ACHECK(same);
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    ACHECK(whole.frames() == frames && whole.data.size() == frames * 2 && whole.data[2 * 4097] == sampleL(4097) &&
+           whole.data[2 * 9999 + 1] == sampleR(9999));
+    const std::string named = dir + "/Inst.ogg";  // a FLAC under another name: read by its bytes
+    std::error_code ec;
+    fs::copy_file(path, named, fs::copy_options::overwrite_existing, ec);
+    Pcm again;
+    ACHECK(!ec && decodeAudioFile(named, again, err, size_t(1) << 30) && again.data == whole.data);
+    // One byte of a frame changed: its CRC-16 no longer matches, and the frame is not played as it is.
+    std::string bytes;
+    {
+        std::ifstream in(path, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    ACHECK(bytes.size() > 200);
+    if (bytes.size() > 200) {
+        bytes[120] = char(bytes[120] ^ 0x55);
+        const std::string bad = dir + "/bad.flac";
+        std::ofstream(bad, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+        Pcm broken;
+        const bool read = decodeAudioFile(bad, broken, err, size_t(1) << 30);
+        ACHECK(!read || broken.data != whole.data);
+    }
 }
 
 void testResample(const std::string& dir) {
@@ -1186,6 +1278,7 @@ void runAudioTests() {
     const std::string d = dir.string();
     startAudioDecoders();
     testStreamExact(d);
+    testFlac(d);
     testResample(d);
     testOverFullScale(d);
     testWindow(d);

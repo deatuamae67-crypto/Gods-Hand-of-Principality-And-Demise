@@ -1,5 +1,8 @@
 # The media of the mod packs kept in this repository (modpacks/<folder>/) live in
 # Git LFS: a clone or a CI checkout does not download them; the Mod packs
-# workflow pulls them when it packs the folder.
+# workflow pulls them when it packs the folder. So do the packed charts
+# (.ghx.zst) made outside the workflow, such as Fast boot's, whose FL Studio
+# project (15 GiB) is not in the repository (issue #211).
 modpacks/**/*.mpg filter=lfs diff=lfs merge=lfs -text
 modpacks/**/*.ogg filter=lfs diff=lfs merge=lfs -text
+modpacks/**/*.zst filter=lfs diff=lfs merge=lfs -text

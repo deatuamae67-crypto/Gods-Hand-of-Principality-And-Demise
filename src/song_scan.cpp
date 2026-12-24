@@ -59,7 +59,7 @@ std::vector<fs::path> listDir(const fs::path& dir, bool wantDirs) {
 
 bool isAudioExt(const std::string& lowerName) {
     return endsWithI(lowerName, ".ogg") || endsWithI(lowerName, ".mp3") || endsWithI(lowerName, ".wav") ||
-           endsWithI(lowerName, ".qoa");
+           endsWithI(lowerName, ".qoa") || endsWithI(lowerName, ".flac");
 }
 
 uint32_t colorFor(const std::string& s) {

@@ -94,7 +94,7 @@ KREMK, also asked for in issue #36, could not be found anywhere; a sample file w
 
 ## ADR Engine charts
 
-Andre's ADR Engine (a Psych Engine fork) keeps its charts in formats of its own; the game reads them all with code of its own (3.0.1, issue #127), told apart by their first bytes:
+Andre's ADR Engine (a Psych Engine fork) keeps its charts in formats of its own; the game reads them all with code of its own (3.0.1), told apart by their first bytes:
 
 | Format | What it is |
 |---|---|
@@ -146,6 +146,8 @@ SNIFF reads one pattern of a project charted for it (its keys C3–D#3 and C4–
 |---|---|---|---|
 | Overflow Redemption but spam is extremely amplified | 13.7 GB (zipped), FL Studio 26.1.4, 522 BPM | **170,924,744,927,807** | `unzip -p ... \| godshand --convert "-#playlist" ... --offset 14751` |
 | The System Failure Trap but spam is extremely amplified | 467.2 GiB (156 MB as `.xz`), FL Studio 26.1.4, the song at 346 BPM | **5,083,738,807,776,480** | `xz -dc ... \| godshand --convert "-#playlist" ... --bpm 346 --offset 11088` |
+
+- **Fast boot** (issue #211; FL Studio 26.1.4.5589, its vocals project of 15.25 GiB, 327 BPM, PPQ 960 with 16 steps a beat): 38 patterns with notes, 659,555,864 note records, 5,907,310 clips — **463,205,366,907,408 notes** (231,602,686,399,602 the player's, 231,602,680,507,806 the opponent's), every one FL Studio plays (`godshand --count-flp` counts the same). Made into a `.ghx.zst` at once (`godshand --convert "<the project>.flp#playlist" fast-boot-GHX.ghx.zst --title "Fast boot"`: 21 minutes on 4 cores, the project read in 23 s), a `.ghx` of 262 GB packed in 130 MB, never whole on the disk: in the "charts made in sniff - every note" mod pack, without the song's audio (its author's). The project's own sheet says 463,205,402,936,926: it takes 1,540 clips of each G4 pattern where the playlist has 1,520, and 33,556,062 notes for the patterns that play 39,469,584.
 
 - **Making one**: `godshand --convert "song.flp#playlist" <out.ghx|.json|.ghc|.ghb|.ghn|.thr|.bin>`; the chart loader reads `song.flp#playlist` too. Every note of a project is a note listed (each one a clip plays), so its charts are no compressed spam. Past a billion notes a `.ghx` lists every one as [revision 3](#past-a-billion-notes) — gigabytes: Overflow Redemption's would take about 89 GB, The System Failure Trap's about 2.5 TB (`godshand --convert <song>-GHC.ghc <song>-GHX.ghx` makes them where the disk holds that; with less room nothing is written, and it says so) —; the other formats list as many as they hold (a `.ghc`, `.ghb` or `.ghn` 4,294,967,295, a `.thr` 2^53, iutk's `.bin` 2,147,483,647), and none keeps them counted any more (2.9.0).
 

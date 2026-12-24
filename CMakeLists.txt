@@ -561,6 +561,9 @@ if(GH_BUILD_GAME)
   # The main loop polls input ~1000 times per second and only renders at the
   # frame limit, so raylib must not swap/poll/sleep inside EndDrawing().
   target_compile_definitions(raylib PRIVATE SUPPORT_CUSTOM_FRAME_CONTROL=1)
+  # FLAC (3.0.1, as R-Slice): raudio.c compiles dr_flac, which the game's own
+  # decoder (src/audio_decode.cpp) uses for songs, and raylib for the rest.
+  target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_FLAC=1)
   # Options > Audio latency: raylib opens the audio device with miniaudio's
   # default buffer (10 ms x 3). Two variables added to raudio.c let the game
   # pick the size before InitAudioDevice(). Applied once, in raylib's source.

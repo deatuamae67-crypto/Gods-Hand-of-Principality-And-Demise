@@ -2827,7 +2827,7 @@ public:
         auto it = loaded_.find(name);
         if (it == loaded_.end()) {
             Sound snd{};
-            for (const char* ext : {".ogg", ".mp3", ".wav"}) {
+            for (const char* ext : {".ogg", ".mp3", ".wav", ".flac"}) {
                 const std::string p = f.find("sounds/" + name + ext);
                 std::string data;
                 if (p.empty() || !scene::readFile(p, data)) continue;

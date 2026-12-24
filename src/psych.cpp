@@ -328,6 +328,66 @@ bool Atlas::parsePacker(std::string_view txt) {
     return !frames.empty();
 }
 
+bool Atlas::parseTexturePacker(std::string_view json, std::string* err) {
+    frames.clear();
+    Document d;
+    if (!d.parse(json, err)) return false;
+    const Value& root = d.root();
+    const Value* list = root.type == Type::Object ? d.get(root, "frames") : nullptr;
+    if (!list || (list->type != Type::Object && list->type != Type::Array)) {
+        if (err) *err = "not a TexturePacker atlas (no \"frames\")";
+        return false;
+    }
+    if (const Value* meta = d.get(root, "meta"); meta && meta->type == Type::Object)
+        imagePath = std::string(d.strOr(d.get(*meta, "image"), ""));
+    std::unordered_set<std::string> seen;  // as with Sparrow: the first frame of a name
+    auto add = [&](std::string name, const Value& fd) {
+        if (fd.type != Type::Object) return;
+        const Value* fr = d.get(fd, "frame");
+        if (!fr || fr->type != Type::Object) return;
+        AtlasFrame f;
+        f.name = std::move(name);
+        const float w = float(Document::num(d.get(*fr, "w"), 0)), h = float(Document::num(d.get(*fr, "h"), 0));
+        f.x = float(Document::num(d.get(*fr, "x"), 0));
+        f.y = float(Document::num(d.get(*fr, "y"), 0));
+        // "frame" is the picture as it is shown; a rotated one is kept in the
+        // texture turned a quarter clockwise, its sides swapped there (Flixel
+        // turns it back by -90 degrees, as a rotated Sparrow frame).
+        f.rotated = Document::boolean(d.get(fd, "rotated"), false);
+        f.w = f.rotated ? h : w;
+        f.h = f.rotated ? w : h;
+        // spriteSourceSize: where the trimmed picture sits in its whole one
+        // (the offset Sparrow gives as frameX/frameY, negated); sourceSize:
+        // the whole picture.
+        const Value* ss = d.get(fd, "spriteSourceSize");
+        const Value* src = d.get(fd, "sourceSize");
+        if (ss && ss->type == Type::Object) {
+            f.fx = -float(Document::num(d.get(*ss, "x"), 0));
+            f.fy = -float(Document::num(d.get(*ss, "y"), 0));
+        }
+        f.fw = src && src->type == Type::Object ? float(Document::num(d.get(*src, "w"), w)) : w;
+        f.fh = src && src->type == Type::Object ? float(Document::num(d.get(*src, "h"), h)) : h;
+        if (f.fw <= 0) f.fw = w;
+        if (f.fh <= 0) f.fh = h;
+        if (f.w <= 0 || f.h <= 0) return;
+        if (!f.name.empty() && !seen.insert(f.name).second) return;
+        frames.push_back(std::move(f));
+    };
+    if (list->type == Type::Object) {  // "hash": the frame's name, then its data
+        for (size_t i = 0; i < d.size(*list); ++i) add(std::string(d.keyAt(*list, i)), d.valAt(*list, i));
+    } else {  // "array": each with its "filename"
+        for (size_t i = 0; i < d.size(*list); ++i) {
+            const Value& fd = d.at(*list, i);
+            if (fd.type == Type::Object) add(strOf(d, d.get(fd, "filename")), fd);
+        }
+    }
+    if (frames.empty()) {
+        if (err) *err = "atlas has no frames";
+        return false;
+    }
+    return true;
+}
+
 std::vector<int> Atlas::byPrefix(std::string_view prefix) const { return framesByPrefix(frames, prefix); }
 
 std::vector<int> Atlas::byIndices(std::string_view prefix, const std::vector<int>& indices) const {

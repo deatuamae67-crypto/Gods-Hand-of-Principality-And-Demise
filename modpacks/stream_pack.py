@@ -14,7 +14,11 @@ preserve). The pack's make.txt lists them, one step a line:
                             packed by stream_zip.py --zst instead, in zstd's
                             seekable format, the game reading it where it is
                             (2.9.1), and stored in the zip as it is
-  copy "<from>" <to>        a file or folder of modpacks/ (the song, the README)
+  copy "<from>" <to>        a file or folder of modpacks/ (the song, the README,
+                            or a chart the game packed as <chart>.ghx.zst
+                            outside the workflow, from a source that is not
+                            in the repository: kept in Git LFS, stored in
+                            the zip as it is, checked as a stream's is)
 
 <to> is the path in the pack. A zip is checked against the pack's README.txt
 (its chart's size in bytes - a .zst's, what it unpacks to, on the line of
@@ -136,6 +140,13 @@ def build(folder, name, steps, work):
             if want and want != (size, 'bytes'):
                 raise SystemExit('%s: %d bytes, the README says %d' % (ghx, size, want[0]))
             continue
+        if to.endswith('.ghx.zst') and os.path.isfile(src_path):
+            # A packed chart made outside the workflow: what it unpacks to is
+            # the README's size of its .ghx, as for a stream.
+            want = stated(readme, to[:-4])
+            size = stream_zip.zst_size(src_path)
+            if want and want != (size, 'bytes'):
+                raise SystemExit('%s: %d bytes, the README says %d' % (to[:-4], size, want[0]))
         pairs = []
         if os.path.isdir(src_path):
             for dp, dn, fn in os.walk(src_path):

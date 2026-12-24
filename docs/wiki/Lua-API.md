@@ -24,7 +24,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `loadFrames(tag, image, spriteType)` | Another atlas for the sprite. |
 | `loadGraphic(tag, image, gridX, gridY)` | Another picture for the sprite (a grid cuts it into frames). As Flixel's: a width alone (`loadGraphic(tag, 'icons/icon-x', 150)`) cuts frames that wide and as high as the picture, and a size bigger than the picture keeps it whole (2.9.2, issue #196). |
 | `luaSpriteExists(tag)` | Whether a sprite with that tag exists. |
-| `makeAnimatedLuaSprite(tag, image, x, y, spriteType)` | A sprite with a Sparrow (.xml) or Packer (.txt) atlas, for animations. |
+| `makeAnimatedLuaSprite(tag, image, x, y, spriteType)` | A sprite with a Sparrow (.xml), TexturePacker (.json, 3.0.1) or Packer (.txt) atlas, for animations. |
 | `makeGraphic(tag, width, height, color)` | Fills the sprite with one colour (`'FF0000'`, `'0xFFFF0000'`, a colour name). |
 | `makeLuaSprite(tag, image, x, y)` | A sprite from `images/<image>.png` (no image: an empty one for makeGraphic). |
 | `makeSprite(tag, image, x, y)` | Old name of makeLuaSprite. |

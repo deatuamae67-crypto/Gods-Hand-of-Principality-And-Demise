@@ -4020,7 +4020,7 @@ void testRatingNames() {
     fs::remove_all(base);
 }
 
-// ADR Engine's charts (issue #127), from files of the test's own making:
+// ADR Engine's charts (3.0.1), from files of the test's own making:
 // the Rust Editor's FNFEBIN 1 to 5 (and packed, .bin.zst), .adrcbin,
 // .adrcx and .adrc read; .adr and .adrcbinf written and read back, every
 // note a record.
