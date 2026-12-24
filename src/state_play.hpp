@@ -120,6 +120,7 @@ public:
     bool noteSet(std::string_view group, int index, std::string_view field, const scene::Value& v) override;
     void changeCharacter(int who, const std::string& name) override;
     void healthBarColors(uint32_t left, uint32_t right) override;
+    void reloadHealthBarColors() override;
     void timeBarColors(uint32_t left, uint32_t right) override;
     bool startVideo(const std::string& name, bool canSkip) override;
     bool startDialogue(const std::string& file, const std::string& music) override;
@@ -617,6 +618,7 @@ private:
         float al;
     };
     std::vector<SortedHead> sortedHeads_;
+    std::vector<SortedHead> frontHeads_;  // Options > Holds in front of spam: the lane's hold heads, drawn last
     double drawnSum_ = 0, candidateSum_ = 0, gapTime_ = 0;
     int gapFrames_ = 0;
     double gapTooMuch_[6] = {};  // notes on screen with which gap 2^k was too slow

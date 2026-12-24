@@ -211,6 +211,10 @@ public:
     float angVel = 0, angAcc = 0, angDrag = 0, maxAngular = 10000;
     bool moves = true;
     void updateMotion(double dt);
+    // FlxBackdrop (issue #212): the picture repeated across the camera's
+    // view on these axes (1 X, 2 Y, 3 both), `spacing` pixels between copies.
+    uint8_t repeatAxes = 0;
+    float spacingX = 0, spacingY = 0;
     const Anim* curAnim() const { return cur >= 0 && cur < int(anims.size()) ? &anims[size_t(cur)] : nullptr; }
     std::string curAnimName() const { const Anim* a = curAnim(); return a ? a->name : ""; }
     bool hasAnim(std::string_view n) const;
@@ -220,6 +224,21 @@ public:
     virtual bool set(std::string_view field, const Value& v);
 };
 using SpritePtr = std::shared_ptr<Sprite>;
+
+// One argument of `new FlxBackdrop(...)` after its picture, as either script
+// language hands it over.
+struct CtorArg {
+    enum Kind { None, Num, Bool, Str } kind = None;
+    double num = 0;
+    bool flag = false;
+    std::string str;
+};
+// FlxBackdrop's settings from its constructor: flixel-addons 3's
+// (graphic, repeatAxes = XY, spacingX = 0, spacingY = 0), or 2's
+// (graphic, scrollX = 1, scrollY = 1, repeatX = true, repeatY = true, spaceX = 0, spaceY = 0).
+void initBackdrop(Sprite& s, const std::vector<CtorArg>& after);
+// FlxAxes as a script gives it (X 0x01, Y 0x10, XY 0x11, or "x", "y", "xy") as repeatAxes' bits.
+uint8_t axesBits(const CtorArg& a);
 
 class Character : public Sprite {
 public:

@@ -1,0 +1,40 @@
+
+        // GhGl30Fallback (Pulseforge Rewrite, issue #213): a driver without
+        // OpenGL 3.3 (Intel HD Graphics 2000 and 3000 give 3.1) gets the
+        // newest of 3.2, 3.1 and 3.0 it has (rlgl.h's GhGlslForContext and
+        // GhGreyAsRgba make up the difference), then the same again with no
+        // multisampling; OpenGL 2.1's builds 2.1 with none. A window that
+        // cannot be made returns here, before the monitor is looked up
+        // through it (which crashed), for the game to say so.
+        if (platform.handle == NULL)
+        {
+            static const int ghTry[4][2] = { { 3, 3 }, { 3, 2 }, { 3, 1 }, { 3, 0 } };
+            const int ghGl33 = (rlGetVersion() == RL_OPENGL_33);
+            for (int ghPass = 0; (ghPass < 2) && (platform.handle == NULL); ghPass++)
+            {
+                if (ghPass == 1) glfwWindowHint(GLFW_SAMPLES, 0);
+                const int ghFirst = (ghPass == 0)? 1 : 0;
+                const int ghEnd = ghGl33? 4 : 1;
+                for (int ghI = ghFirst; (ghI < ghEnd) && (platform.handle == NULL); ghI++)
+                {
+                    if (ghGl33)
+                    {
+                        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, ghTry[ghI][0]);
+                        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, ghTry[ghI][1]);
+                        glfwWindowHint(GLFW_OPENGL_PROFILE, (ghTry[ghI][1] >= 2)? GLFW_OPENGL_CORE_PROFILE : GLFW_OPENGL_ANY_PROFILE);
+                    }
+                    platform.handle = glfwCreateWindow(creationWidth, creationHeight, (CORE.Window.title != 0)? CORE.Window.title : " ", NULL, NULL);
+                    if (platform.handle != NULL)
+                    {
+                        if (ghGl33) TRACELOG(LOG_WARNING, "GLFW: OpenGL %i.%i in place of 3.3%s", ghTry[ghI][0], ghTry[ghI][1], (ghPass == 1)? ", no multisampling" : "");
+                        else TRACELOG(LOG_WARNING, "GLFW: no multisampling");
+                    }
+                }
+            }
+        }
+        if (platform.handle == NULL)
+        {
+            glfwTerminate();
+            TRACELOG(LOG_WARNING, "GLFW: Failed to initialize Window");
+            return -1;
+        }

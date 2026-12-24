@@ -155,6 +155,8 @@ void testCharacterAndStage() {
         "shake_screen": true, "shake_intensity": 0.02, "shake_duration": 0.25})", d, err));
     PCHECK(d.healthDrain && d.shakeScreen && pnear(d.drainAmount, 0.05) && pnear(d.drainFloor, 0.3) && pnear(d.shakeIntensity, 0.02) &&
            pnear(d.shakeDuration, 0.25));
+    // Issue #212: no healthbar_colors is Psych's red (Char-Based notes take it), not grey.
+    PCHECK(d.barColor == 0xFF0000);
 
     const char* vslice = R"({"version": "1.0.0", "name": "Pico", "renderType": "sparrow", "assetPath": "characters/Pico_Basic",
       "scale": 1, "healthIcon": {"id": "pico"}, "offsets": [0, -400], "cameraOffsets": [0, 0], "singTime": 8,
@@ -285,7 +287,30 @@ void testSceneModel() {
     PCHECK(s.finished && s.animFrame == 3);
     PCHECK(!s.play("missing"));
 
+    // FlxBackdrop (issue #212): flixel-addons 3's and 2's constructors, FlxAxes, spacing.
+    {
+        auto arg = [](double n) { scene::CtorArg a; a.kind = scene::CtorArg::Num; a.num = n; return a; };
+        auto flag = [](bool b) { scene::CtorArg a; a.kind = scene::CtorArg::Bool; a.flag = b; return a; };
+        auto text = [](const char* t) { scene::CtorArg a; a.kind = scene::CtorArg::Str; a.str = t; return a; };
+        scene::Sprite b;
+        scene::initBackdrop(b, {});
+        PCHECK(b.repeatAxes == 3 && b.spacingX == 0 && b.scrollX == 1);
+        scene::initBackdrop(b, {arg(16), arg(4), arg(6)});  // (graphic, FlxAxes.Y, 4, 6)
+        PCHECK(b.repeatAxes == 2 && pnear(b.spacingX, 4) && pnear(b.spacingY, 6));
+        scene::initBackdrop(b, {text("x")});
+        PCHECK(b.repeatAxes == 1);
+        scene::Sprite o;
+        scene::initBackdrop(o, {arg(0.5), arg(0.25), flag(true), flag(false), arg(10)});  // the old form
+        PCHECK(o.repeatAxes == 1 && pnear(o.scrollX, 0.5) && pnear(o.scrollY, 0.25) && pnear(o.spacingX, 10) && o.spacingY == 0);
+        scene::Value v;
+        PCHECK(o.set("repeatAxes", scene::Value(17.0)) && o.repeatAxes == 3 && o.get("repeatAxes", v) && scene::toNum(v) == 17);
+        PCHECK(o.set("spacing.y", scene::Value(3.0)) && pnear(o.spacingY, 3));
+    }
+
     scene::Character c;
+    // Issue #212: a script's healthColorArray, one channel at a time.
+    PCHECK(c.set("healthColorArray[0]", scene::Value(255.0)) && c.set("healthColorArray[1]", scene::Value(0.0)) &&
+           c.set("healthColorArray[2]", scene::Value(300.0)) && c.barColor == 0xFF00FF);
     c.setGraphic(fakeAtlas(4, 100, 100));
     for (const char* n : {"danceLeft", "danceRight", "singLEFT"}) {
         scene::Anim an;

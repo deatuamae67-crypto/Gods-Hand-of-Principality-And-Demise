@@ -683,6 +683,68 @@ if(GH_BUILD_GAME)
     file(WRITE ${gh_rlgl} "${gh_src}")
     message(STATUS "Patched raylib's rlgl.h: the draw batch's buffers are orphaned before each upload")
   endif()
+  # Older drivers (issue #213): raylib's OpenGL 3.3 code on the 3.0 to 3.2
+  # contexts they give (Intel HD Graphics 2000 and 3000: 3.1), asked for
+  # when 3.3 is not there - GLSL 330 compiled as the context's GLSL, grey
+  # pictures as RGBA without swizzles (cmake/rlgl_gl30_*.c.in) - and a
+  # window that cannot be made said, not a crash (rcore_glfw_fallback.c.in).
+  # Nothing changes where OpenGL 3.3 is. Applied once, in raylib's own source.
+  file(READ ${gh_rlgl} gh_src)
+  if(NOT gh_src MATCHES "GhGl30Fallback")
+    file(READ ${CMAKE_SOURCE_DIR}/cmake/rlgl_gl30_fallback.c.in gh_fn)
+    file(READ ${CMAKE_SOURCE_DIR}/cmake/rlgl_gl30_load.c.in gh_on_load)
+    file(READ ${CMAKE_SOURCE_DIR}/cmake/rlgl_gl30_update.c.in gh_on_update)
+    file(READ ${CMAKE_SOURCE_DIR}/cmake/rlgl_gl30_source.c.in gh_on_source)
+    set(gh_load "unsigned int rlLoadTexture(const void *data, int width, int height, int format, int mipmapCount)\n{\n    unsigned int id = 0;\n")
+    set(gh_update "void rlUpdateTexture(unsigned int id, int offsetX, int offsetY, int width, int height, int format, const void *data)\n{\n")
+    set(gh_source "    glShaderSource(shader, 1, &shaderCode, NULL);\n")
+    foreach(gh_anchor IN ITEMS "${gh_load}" "${gh_update}" "${gh_source}")
+      string(FIND "${gh_src}" "${gh_anchor}" gh_at)
+      if(gh_at EQUAL -1)
+        message(FATAL_ERROR "Could not patch ${gh_rlgl} for OpenGL 3.0 to 3.2 (raylib 5.5 expected)")
+      endif()
+    endforeach()
+    string(REPLACE "${gh_load}" "${gh_fn}${gh_load}${gh_on_load}" gh_src "${gh_src}")
+    string(REPLACE "${gh_update}" "${gh_update}${gh_on_update}" gh_src "${gh_src}")
+    string(REPLACE "${gh_source}" "${gh_on_source}" gh_src "${gh_src}")
+    string(REGEX MATCHALL "// GhGl30Fallback" gh_found "${gh_src}")
+    list(LENGTH gh_found gh_count)
+    if(NOT gh_count EQUAL 4)  # the helpers, rlLoadTexture, rlUpdateTexture, rlCompileShader
+      message(FATAL_ERROR "Could not patch ${gh_rlgl}: ${gh_count} of 4 places for OpenGL 3.0 to 3.2 (raylib 5.5 expected)")
+    endif()
+    file(WRITE ${gh_rlgl} "${gh_src}")
+    message(STATUS "Patched raylib's rlgl.h: OpenGL 3.0 to 3.2 contexts")
+  endif()
+  set(gh_glfw ${raylib_SOURCE_DIR}/src/platforms/rcore_desktop_glfw.c)
+  if(EXISTS ${gh_glfw})
+    file(READ ${gh_glfw} gh_src)
+    if(NOT gh_src MATCHES "GhGl30Fallback")
+      file(READ ${CMAKE_SOURCE_DIR}/cmake/rcore_glfw_fallback.c.in gh_fn)
+      set(gh_create "        platform.handle = glfwCreateWindow(creationWidth, creationHeight, (CORE.Window.title != 0)? CORE.Window.title : \" \", NULL, NULL);\n")
+      string(FIND "${gh_src}" "${gh_create}" gh_at)
+      if(gh_at EQUAL -1)
+        message(FATAL_ERROR "Could not patch ${gh_glfw} (raylib 5.5 expected)")
+      endif()
+      string(REPLACE "${gh_create}" "${gh_create}${gh_fn}" gh_src "${gh_src}")
+      file(WRITE ${gh_glfw} "${gh_src}")
+      message(STATUS "Patched raylib's rcore_desktop_glfw.c: OpenGL 3.0 to 3.2 contexts, no crash without a window")
+    endif()
+  endif()
+  # raylib 5.5's InitWindow goes on to OpenGL when the platform could not
+  # start (no window, no context), and crashes there: it stops instead, and
+  # IsWindowReady() says so.
+  set(gh_rcore ${raylib_SOURCE_DIR}/src/rcore.c)
+  file(READ ${gh_rcore} gh_src)
+  if(NOT gh_src MATCHES "GhGl30Fallback")
+    set(gh_init "    InitPlatform();\n")
+    string(FIND "${gh_src}" "${gh_init}" gh_at)
+    if(gh_at EQUAL -1)
+      message(FATAL_ERROR "Could not patch ${gh_rcore} (raylib 5.5 expected)")
+    endif()
+    string(REPLACE "${gh_init}" "    if (InitPlatform() != 0)  // GhGl30Fallback (Pulseforge Rewrite, issue #213)\n    {\n        TRACELOG(LOG_WARNING, \"SYSTEM: Failed to initialize Platform\");\n        return;\n    }\n" gh_src "${gh_src}")
+    file(WRITE ${gh_rcore} "${gh_src}")
+    message(STATUS "Patched raylib's rcore.c: no OpenGL calls without a window")
+  endif()
   if(ANDROID)
     # Android: make raylib follow the window when it changes size (see
     # cmake/raylib_android_resize.c). Applied once, in raylib's own source.
@@ -804,6 +866,7 @@ if(GH_BUILD_GAME)
     src/modifiers_panel.cpp
     src/line_edit.cpp
     src/system_ui.cpp
+    src/startup_guard.cpp
     src/song_icons.cpp
     src/psych_menus.cpp
     src/pulseforge_ui.cpp

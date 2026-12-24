@@ -137,6 +137,8 @@ private:
     void prepareTextLayers(scene::Scene& sc, scene::Sprite& s, bool& flushed);
 
     void drawSprite(const scene::Sprite& s, const scene::Camera& c);
+    // One copy of the sprite, moved by (addX, addY) world pixels (a FlxBackdrop's tiles).
+    void drawSpriteAt(const scene::Sprite& s, const scene::Camera& c, float addX, float addY);
     Texture2D* store(const std::string& file, Image img);  // uploads img (and frees it)
     void drawText(scene::Sprite& s, const scene::Camera& c);
     Font* font(const std::string& file);

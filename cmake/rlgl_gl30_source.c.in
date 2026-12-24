@@ -1,0 +1,10 @@
+#if defined(GRAPHICS_API_OPENGL_33)
+    {
+        char *ghCode = GhGlslForContext(shaderCode);  // GhGl30Fallback
+        const char *ghSource = (ghCode != NULL)? ghCode : shaderCode;
+        glShaderSource(shader, 1, &ghSource, NULL);
+        RL_FREE(ghCode);
+    }
+#else
+    glShaderSource(shader, 1, &shaderCode, NULL);
+#endif

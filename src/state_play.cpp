@@ -2821,7 +2821,11 @@ void PlayState::drawLanes() {
                     const bool adaptive = s.noteDetail == 0;
                     // Options > Show holds behind notes (#104): the trails over
                     // the heads (drawn after them), as H-Slice+JS's can show.
-                    const bool trailsLast = s.holdsOverNotes && !holdsUnder && pass == 1;
+                    // Options > Holds in front of spam (issue #214): the holds'
+                    // heads too, after the trails - a hold over every other
+                    // note of its lane.
+                    const bool holdsFront = s.holdsFront && pass == 1;
+                    const bool trailsLast = (s.holdsOverNotes || s.holdsFront) && !holdsUnder && pass == 1;
                     // With Note detail "Adaptive", holds of one look that
                     // overlap in a lane are drawn as one trail, from the first
                     // one's start to the furthest end (issue #146: a spam
@@ -2965,7 +2969,8 @@ void PlayState::drawLanes() {
                         if (al <= 0.002f) continue;
                         batch.submitted(n);
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
-                        if (sortMode == 0) drawHead(n, nv, p, al);
+                        if (holdsFront && n.len > 0) frontHeads_.push_back({&n, nv, p, al});
+                        else if (sortMode == 0) drawHead(n, nv, p, al);
                         else sortedHeads_.push_back({&n, nv, p, al});
                     }
                     if (!sortedHeads_.empty()) {  // Options > Sort notes: collected farthest first
@@ -2982,6 +2987,11 @@ void PlayState::drawLanes() {
                         sortedHeads_.clear();
                     }
                     if (trailsLast) drawTrails();
+                    if (!frontHeads_.empty()) {  // farthest first, as the other heads
+                        if (reversedNow) std::reverse(frontHeads_.begin(), frontHeads_.end());
+                        for (const SortedHead& h : frontHeads_) drawHead(*h.n, h.nv, h.p, h.al);
+                        frontHeads_.clear();
+                    }
                     shLeave();
                     cur = LaneSh::Off;
                 }

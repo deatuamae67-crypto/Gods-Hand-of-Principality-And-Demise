@@ -6,6 +6,7 @@
 #include "flixel_default.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -535,6 +536,9 @@ void Sprite::setColorTransform(const float mul[4], const float off[4]) {
 
 bool Sprite::get(std::string_view f, Value& out) const {
     auto num = [&](double v) { out = v; return true; };
+    if (f == "repeatAxes") return num(double((repeatAxes & 1 ? 0x01 : 0) | (repeatAxes & 2 ? 0x10 : 0)));
+    if (f == "spacing.x") return num(spacingX);
+    if (f == "spacing.y") return num(spacingY);
     if (f.size() > 15 && f.substr(0, 15) == "colorTransform.") {
         const std::string_view k = f.substr(15);
         for (int c = 0; c < 4; ++c) {
@@ -597,8 +601,55 @@ bool Sprite::get(std::string_view f, Value& out) const {
     return false;
 }
 
+uint8_t axesBits(const CtorArg& a) {
+    if (a.kind == CtorArg::Str) {
+        std::string l = a.str;
+        for (char& c : l) c = char(std::tolower((unsigned char)c));
+        if (l == "none") return 0;
+        return uint8_t((l.find('x') != std::string::npos ? 1 : 0) | (l.find('y') != std::string::npos ? 2 : 0));
+    }
+    if (a.kind == CtorArg::Num) {
+        const int n = int(a.num);
+        return uint8_t((n & 0x01 ? 1 : 0) | (n & 0x10 ? 2 : 0));
+    }
+    if (a.kind == CtorArg::Bool) return a.flag ? 3 : 0;
+    return 3;  // left out: XY
+}
+
+void initBackdrop(Sprite& s, const std::vector<CtorArg>& a) {
+    auto at = [&](size_t i) { return i < a.size() ? a[i] : CtorArg{}; };
+    auto num = [&](size_t i, double d) { return at(i).kind == CtorArg::Num ? at(i).num : d; };
+    auto flag = [&](size_t i) { return at(i).kind == CtorArg::None ? true : at(i).kind == CtorArg::Bool ? at(i).flag : at(i).num != 0; };
+    // The old form: booleans for its repeats, more than four arguments, or a
+    // scroll factor that is no FlxAxes value.
+    const CtorArg first = at(0);
+    const bool axesValue = first.kind != CtorArg::Num || first.num == 0 || first.num == 1 || first.num == 16 || first.num == 17;
+    const bool old = a.size() > 4 || at(2).kind == CtorArg::Bool || at(3).kind == CtorArg::Bool || !axesValue;
+    if (old) {
+        s.scrollX = float(num(0, 1));
+        s.scrollY = float(num(1, 1));
+        s.repeatAxes = uint8_t((flag(2) ? 1 : 0) | (flag(3) ? 2 : 0));
+        s.spacingX = float(num(4, 0));
+        s.spacingY = float(num(5, 0));
+    } else {
+        s.repeatAxes = axesBits(first);
+        s.spacingX = float(num(1, 0));
+        s.spacingY = float(num(2, 0));
+    }
+}
+
 bool Sprite::set(std::string_view f, const Value& v) {
     const double d = toNum(v, 0);
+    if (f == "repeatAxes") {
+        CtorArg a;
+        if (const auto* str = std::get_if<std::string>(&v)) a.kind = CtorArg::Str, a.str = *str;
+        else if (const bool* b = std::get_if<bool>(&v)) a.kind = CtorArg::Bool, a.flag = *b;
+        else a.kind = CtorArg::Num, a.num = d;
+        repeatAxes = axesBits(a);
+        return true;
+    }
+    if (f == "spacing.x") { spacingX = float(d); return true; }
+    if (f == "spacing.y") { spacingY = float(d); return true; }
     if (f.size() > 15 && f.substr(0, 15) == "colorTransform.") {
         const std::string_view k = f.substr(15);
         for (int c = 0; c < 4; ++c) {
@@ -833,6 +884,13 @@ bool Character::set(std::string_view f, const Value& v) {
     if (f == "healthIcon") { icon = toStr(v); return true; }
     if (f == "cameraPosition[0]") { camX = float(toNum(v)); return true; }
     if (f == "cameraPosition[1]") { camY = float(toNum(v)); return true; }
+    // Issue #212: what Char-Based notes and reloadHealthBarColors() read.
+    for (int k = 0; k < 3; ++k)
+        if (f == std::string("healthColorArray[") + char('0' + k) + "]") {
+            const int sh = 16 - 8 * k;
+            barColor = (barColor & ~(0xFFu << sh)) | (uint32_t(clampv(int(toNum(v)), 0, 255)) << sh);
+            return true;
+        }
     return Sprite::set(f, v);
 }
 

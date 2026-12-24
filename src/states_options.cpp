@@ -220,6 +220,11 @@ public:
              "FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.",
              nullptr, nullptr, 0, 0, 0, &s.fpsCap, fpsChoices(true)},
             {Row::Bool, "Show FPS", "The frame rate at the top left.", &s.showFps},
+            {Row::Choice, "FPS look", "How the FPS counter looks: the game's own, or as Psych Engine's (\"FPS: 60\", red under "
+             "half the frame limit), H-Slice's (\"FPS: 60 - No VSync\" on a dark box, red to yellow to white as the frame rate "
+             "climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory "
+             "and system lines in their words too.", nullptr, nullptr, 0, 0, 0, &s.fpsLook, {0, 1, 2, 3},
+             {kFpsLookNames[0], kFpsLookNames[1], kFpsLookNames[2], kFpsLookNames[3]}},
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
              "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
@@ -517,6 +522,9 @@ public:
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
              "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
+            {Row::Bool, "Holds in front of spam", "Held notes - their heads and their trails - drawn over every other note of "
+             "their lane, so a hold is never hidden under spam notes (as H-Slice's showcases). OFF: each in its place.",
+             &s.holdsFront},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
              "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
             {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "

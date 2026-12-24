@@ -457,7 +457,9 @@ bool parseCharacter(std::string_view text, CharacterDef& out, std::string& err) 
     out.flipX = Document::boolean(d.get(r, "flip_x"), false);
     out.antialiasing = !Document::boolean(d.get(r, "no_antialiasing"), false);
     out.icon = strOf(d, d.get(r, "healthicon"), "face");
-    out.barColor = rgbFromArray(d, d.get(r, "healthbar_colors"), 0xA1A1A1);
+    // None given: red, Psych's own (Character.healthColorArray = [255, 0, 0]),
+    // which Char-Based notes then take (issue #212).
+    out.barColor = rgbFromArray(d, d.get(r, "healthbar_colors"), 0xFF0000);
     out.singDuration = Document::num(d.get(r, "sing_duration"), 4.0);
     readPsychAnims(d, d.get(r, "animations"), out.anims);
     // JS Engine: a missing (or not a number) value keeps the default.

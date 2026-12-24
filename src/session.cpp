@@ -98,9 +98,12 @@ void Session::addHealth(double v) {
     // Over Health (issues #104 and #140): yours past the top to the end of
     // the frame (settleOver); under 0 - where only the opponent's drain takes
     // it (drainHealth) - a gain climbs back from where it is, and a loss ends
-    // the run as at 0.
+    // the run as at 0. In practice (and botplay), where a loss ends nothing,
+    // your losses go past the bottom as the opponent's drain does (issue
+    // #214), back to 0 at the end of the frame.
     const double top = cfg_.overBf ? std::max(maxHealth, health + v) : maxHealth;
-    const double bottom = std::min(0.0, health);
+    const double bottom = cfg_.overOpp && v < 0 && (cfg_.practice || cfg_.botplay) ? -std::numeric_limits<double>::infinity()
+                                                                                  : std::min(0.0, health);
     health = std::clamp(health + v, bottom, std::max(bottom, top));
     if (v < 0 && health <= 0.0 && !cfg_.practice && !cfg_.botplay) dead = true;
 }
