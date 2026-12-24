@@ -454,6 +454,7 @@ struct Settings {
     int visualizerStyle = 0;
     bool visualizerScope = false;
     bool visualizerTime = true;
+    int visualizerTimeDecimals = 0;  // Visualizer time precision: 0 to 3 decimals of the seconds (issue #217)
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
@@ -718,6 +719,7 @@ struct Settings {
         f("visualizerStyle", visualizerStyle, 0, 2);
         f("visualizerScope", visualizerScope);
         f("visualizerTime", visualizerTime);
+        f("visualizerTimeDecimals", visualizerTimeDecimals, 0, 3);
         f("timeDecimals", timeDecimals, 0, 3);
         f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
         f("songPercentDecimals", songPercentDecimals, 0, 3);

@@ -4948,10 +4948,7 @@ void PlayState::drawVisualizer() const {
     // The time into the song and its length (#104), as the time bar counts
     // them (the song's own time) - or not (Options: Visualizer time).
     std::string time;
-    if (s.visualizerTime) {
-        const double lengthS = std::max(0.0, shownLengthMs() / 1000.0);
-        time = fmtTime(std::floor(std::clamp(songMs_ / 1000.0, 0.0, lengthS))) + " / " + fmtTime(std::floor(lengthS));
-    }
+    if (s.visualizerTime) time = visualizerTimeText(songMs_ / 1000.0, shownLengthMs() / 1000.0, s.visualizerTimeDecimals);
     vis_.draw(visualizerArea(), alpha, time);
 }
 

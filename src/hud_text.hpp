@@ -66,6 +66,14 @@ inline std::string timeBarText(int type, const std::string& name, double elapsed
     }
 }
 
+// The audio visualizer's time (Options > Visualizer time): "1:07 / 3:40",
+// the seconds with Visualizer time precision's decimals (issue #217:
+// "1:07.25 / 3:40.00"), cut as the time bar cuts them.
+inline std::string visualizerTimeText(double elapsed, double length, int decimals) {
+    length = std::max(0.0, length);
+    return fmtTimeDec(std::clamp(elapsed, 0.0, length), decimals) + " / " + fmtTimeDec(length, decimals);
+}
+
 // The song percentage (Options > Song percentage): how far the song is, cut
 // to `decimals` (0 to 3) places as the time is - "42%", "42.57%".
 inline std::string songPercentText(double frac, int decimals) {
