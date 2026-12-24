@@ -135,7 +135,8 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pu
 // #98) - last, so the numbers saved before it stay the same presets.
 // Issue #109 added Notes Only, Notes and Time Only, MegaOllz's Version (and
 // its White Text), H-Slice+JS Version (and Colored) and JS (V1) Colored -
-// after the others, so settings.cfg's numbers keep their presets.
+// after the others, so settings.cfg's numbers keep their presets. Then the
+// box HUDs' (kBoxHud...): HUD.lua's and ADR Engine's Andre's HUD.
 enum Showcase : int {
     kShowcaseOff,
     kShowcaseAmz,
@@ -150,8 +151,14 @@ enum Showcase : int {
     kShowcaseHSlice,
     kShowcaseHSliceColored,
     kShowcaseJsV1Colored,
+    kShowcaseHudLua,
+    kShowcaseAndre,
     kShowcaseCount
 };
+// Options > Box HUD: the HUD.lua script's row of boxes (LostAm's HaxePixel
+// HUD in the health bar's colours) or ADR Engine's Andre's HUD, drawn by the
+// game (PlayState::drawBoxHud); the Showcase presets of the same names too.
+enum BoxHud : int { kBoxHudOff, kBoxHudLua, kBoxHudAndre, kBoxHudCount };
 // Options > Over health (issue #104): which side's health may pass the bar's end.
 enum OverHealth : int { kOverHealthOff, kOverHealthBf, kOverHealthOpp, kOverHealthBoth };
 inline constexpr const char* kOverHealthNames[4] = {"Off", "BF Only", "Opponent Only", "Both"};
@@ -167,7 +174,9 @@ inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "MegaOllz's Version (White Text)",
                                                                "H-Slice+JS Version",
                                                                "H-Slice+JS Version Colored",
-                                                               "JS (V1) Colored"};
+                                                               "JS (V1) Colored",
+                                                               "HUD.lua",
+                                                               "Andre's HUD"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -237,6 +246,9 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // Options > Box HUD (kBoxHud...): while you play (a Showcase preset has
+    // its own look; HUD.lua and Andre's HUD are presets too).
+    int boxHud = kBoxHudOff;
     // HaxePixel's boxes (#104): each as wide as its count, growing and
     // shrinking smoothly (0) or at once (1).
     int showcaseBoxes = 0;
@@ -666,6 +678,7 @@ struct Settings {
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("boxHud", boxHud, 0, kBoxHudCount - 1);
         f("showcaseFont", showcaseFont);
         f("fpsFont", fpsFont);
         f("fpsSize", fpsSize, 50, 300);

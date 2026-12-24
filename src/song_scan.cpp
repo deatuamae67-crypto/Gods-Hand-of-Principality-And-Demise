@@ -4,6 +4,7 @@
 #include "song_scan.hpp"
 #include "vfs.hpp"
 #include "thr_chart.hpp"
+#include "adr_chart.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -168,10 +169,12 @@ bool chartContent(const fs::path& f) {
 }
 
 // A count chart's name: God's Hand's .ghn, R-Slice's .raid, the iutk
-// engine's .bin (FNC1) - each read for what it holds.
+// engine's .bin (FNC1), threadripper's .thr, ADR Engine's .adr, .tbl,
+// .adrc, .adrcbin, .adrcx, .adrcbinf and FNFEBIN .bin and .bin.zst - each
+// read for what it holds.
 bool countChartName(const std::string& lowerName) {
     return endsWithI(lowerName, kCountChartExt) || endsWithI(lowerName, kAutoChartExt) || endsWithI(lowerName, ".raid") ||
-           endsWithI(lowerName, ".bin") || endsWithI(lowerName, ".thr");
+           endsWithI(lowerName, ".bin") || thrBundleName(lowerName) || adrChartName(lowerName);
 }
 
 // God's Hand's old own charts (issue #114): turned into .ghx beside them
@@ -299,7 +302,9 @@ bool ghxListsPastBillion(const fs::path& ghx) {
 // difficulties) is always read.
 }  // namespace
 int chartFormatRank(const std::string& name) {
-    static constexpr const char* kOrder[] = {".ghn", ".ghac", ".ghc", ".ghb", ".ghx", ".ghxs", ".json", ".thr", ".bin", ".raid"};
+    static constexpr const char* kOrder[] = {".ghn",  ".ghac",     ".ghc",     ".ghb",    ".ghx",   ".ghxs",
+                                             ".json", ".thr",      ".adr",     ".tbl",    ".adrcbinf", ".adrcbin",
+                                             ".adrcx", ".adrc",    ".bin.zst", ".bin",    ".raid"};
     static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
     if (zst::isPackedChart(name)) return kGhxRank;  // a .ghx packed with Zstandard, read where it is
     for (size_t i = 0; i < std::size(kOrder); ++i)
@@ -309,10 +314,10 @@ int chartFormatRank(const std::string& name) {
 namespace {
 
 // A chart's name without its format: x for x.ghx, x.json and x.ghx.zst (a
-// .ghx packed with Zstandard).
+// .ghx packed with Zstandard), x.bin.zst (ADR Engine's FNFEBIN packed).
 std::string chartStem(const fs::path& c) {
     fs::path n = c.filename();
-    if (zst::isPackedChart(pathStr(n))) n = n.stem();
+    if (zst::isPackedChart(pathStr(n)) || endsWithI(pathStr(n), ".bin.zst")) n = n.stem();
     return pathStr(n.stem());
 }
 
@@ -328,15 +333,16 @@ void keepOneChartAName(std::vector<fs::path>& charts) {
     std::vector<fs::path> kept;
     for (const fs::path& c : charts) {
         const std::string n = toLower(pathStr(c.filename()));
-        if (endsWithI(n, kThrExt) && thrPartNames(pathStr(c)).size() > 1) {
-            kept.push_back(c);  // a bundle: its charts are difficulties of their own
+        if (thrBundleName(n) && thrPartNames(pathStr(c)).size() > 1) {
+            kept.push_back(c);  // a bundle (.thr, ADR's .adr and .tbl): its charts are difficulties of their own
             continue;
         }
         Found f;
         f.file = c;
         f.stem = toLower(chartStem(c));
         f.rank = chartFormatRank(n);
-        f.lossy = endsWithI(n, ".bin") || endsWithI(n, ".raid");
+        // iutk's .bin (four lanes a side, no holds); ADR Engine's FNFEBIN .bin keeps them
+        f.lossy = (endsWithI(n, ".bin") && adrChartKind(pathStr(c)) != AdrChartKind::FnfBin) || endsWithI(n, ".raid");
         vfs::writeTime(pathStr(c), f.at);  // a zip's entry: the time the zip gives it
         named.push_back(std::move(f));
     }
@@ -764,8 +770,8 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
             for (auto& f : found)
                 if (equalsI(f.first, diff)) diff += " (2)";
             found.push_back({diff, pathStr(c)});
-            // A threadripper bundle: each of its charts a difficulty (x.thr#2...).
-            if (endsWithI(pathStr(c.filename()), kThrExt))
+            // A threadripper bundle (or ADR's .adr, .tbl): each of its charts a difficulty (x.thr#2...).
+            if (thrBundleName(pathStr(c.filename())))
                 if (const std::vector<std::string> parts = thrPartNames(pathStr(c)); parts.size() > 1)
                     for (size_t k = 1; k < parts.size(); ++k) {
                         std::string d2 = parts[k].empty() ? diff + " " + std::to_string(k + 1) : prettyName(parts[k]);

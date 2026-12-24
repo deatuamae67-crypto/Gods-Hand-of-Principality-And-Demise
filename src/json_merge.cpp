@@ -19,6 +19,7 @@
 #include <thread>
 #include <tuple>
 
+#include "adr_chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
@@ -320,14 +321,15 @@ void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const Strea
 // What the merged chart is written as, by its extension.
 // Every one of them lists every note (2.9.0: no file the game writes keeps
 // notes counting for more).
-enum class OutKind { Json, Ghx, Ghc, Ghb, Ghn, Thr, Fnc1, None };
+enum class OutKind { Json, Ghx, Ghc, Ghb, Ghn, Thr, AdrcBinF, Fnc1, None };
 OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, ".json")) return OutKind::Json;
     if (endsWithI(path, kGhxExt) || zst::isPackedChart(path)) return OutKind::Ghx;  // (x.ghx.zst: packed, 2.9.1)
     if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;  // the game's old formats again (issues #120 and #122)
     if (endsWithI(path, kBigitChartExt)) return OutKind::Ghb;
     if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;
-    if (endsWithI(path, kThrExt)) return OutKind::Thr;
+    if (endsWithI(path, kThrExt) || endsWithI(path, kAdrExt)) return OutKind::Thr;  // ADR Engine's .adr: a .thr of its own marks
+    if (endsWithI(path, kAdrcBinFExt)) return OutKind::AdrcBinF;
     if (endsWithI(path, ".bin")) return OutKind::Fnc1;
     return OutKind::None;
 }
@@ -433,7 +435,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     };
     const OutKind kind = outKindOf(out);
     if (kind == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
         return false;
     }
     // A part with compressed spam (notes worth more than one) is merged as
@@ -673,7 +675,10 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
             ok = parseChartStreamed(skeleton, merged, "Normal", c, err, true);
             if (ok) {
                 StreamedNotes().notes.swap(merged.notes);
-                ok = kind == OutKind::Thr ? writeThrChart(out, c, err) : kind == OutKind::Ghn ? writeGhn(out, c, err) : writeFnc1(out, c, err);
+                ok = kind == OutKind::Thr        ? writeThrChart(out, c, err)
+                     : kind == OutKind::AdrcBinF ? writeAdrcBinF(out, c, err)
+                     : kind == OutKind::Ghn      ? writeGhn(out, c, err)
+                                                 : writeFnc1(out, c, err);
             }
         }
         if (!ok) {
@@ -699,7 +704,7 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         return false;
     }
     if (outKindOf(out) == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
         return false;
     }
     auto cancelled = [&] {
@@ -768,7 +773,7 @@ bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err)
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.adr|.adrcbinf|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);

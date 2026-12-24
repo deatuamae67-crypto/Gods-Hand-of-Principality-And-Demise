@@ -15,6 +15,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | The engine's old formats | God's Hand's `.ghc`, `.ghb`, `.ghn` and AutoChart's `.ghac`: played as they are, and written again when asked, every note listed ([below](#the-old-formats-ghc-ghb-ghn-ghac)) |
 | Count charts | R-Slice's `.raid` and the iutk engine's `Chart.bin` (FNC1) (below) |
 | Threadripper engine | `.thr`, as the strand engine reads it (below) |
+| ADR Engine | the Rust Editor's FNFEBIN `.bin` (1 to 5) and `.bin.zst`, `.adrc`, `.adrcbin`, `.adrcx`, `.adrcbinf` and `.adr` ([below](#adr-engine-charts)) |
 | AutoChart | a `.ghx` marked as AutoChart's, saved by the AUTOCHART screen, with a shame watermark (below) |
 | Audio only | a folder with a song and no chart: AutoChart makes one for every track of 30 s or more |
 
@@ -90,6 +91,21 @@ Song folders list `.thr` charts, and `--convert` reads them into any other forma
 Which of the two section layouts a file uses: threadripper's header (version 1 and the record's size) or any of Psych's fields say threadripper's; failing both, sections that start at the running note count say threadripper's too — unless each also ends where its own BPM and beats say (God's Hand's earlier layout), as in a chart of one note a millisecond.
 
 KREMK, also asked for in issue #36, could not be found anywhere; a sample file would let the game read it.
+
+## ADR Engine charts
+
+Andre's ADR Engine (a Psych Engine fork) keeps its charts in formats of its own; the game reads them all with code of its own (3.0.1, issue #127), told apart by their first bytes:
+
+| Format | What it is |
+|---|---|
+| FNFEBIN 1 to 5 (`.bin`; `.bin.zst` packed with Zstandard) | The Rust Editor's binary chart, big-endian: the song's fields, then its sections (length in steps, `mustHitSection`, notes as a time, a lane and a hold: lanes 0 to keys - 1 the opponent's, the rest the player's, whatever the section says) and, from FNFEBIN 4, **compact patterns** - a number of notes on a lane spread over a section's rows - read as all of the notes they hold (ADR Engine plays at most 100,000 a lane and 50 million in all; the game has no such top) |
+| `.adrc` | A zip of `Stuff.json` (the song), `Sections.json` and `Notes.json` (the notes and patterns, the lanes as FNFEBIN's) |
+| `.adrcbin` | `ADRCBIN1`, a JSON header, then an FNFEBIN 5, packed with Zstandard or as it is |
+| `.adrcx` | `ADRCX001` and a table of chunks (META, SECT, NOTE), each packed with Zstandard; NOTE is an FNFEBIN 5 |
+| `.adrcbinf` | The ADRC Chart Bin Format: a Psych chart's JSON without its notes, then every note a record of its own (its time and lane as differences from the note before, its hold), arithmetic-coded, then a CRC-32 of it all |
+| `.adr` (`.tbl`) | ADR Engine's packed chart: threadripper's `.thr` layout ([above](#threadripper-charts-thr)) with ADR's own marks |
+
+They are listed in song folders as any chart (`<song>-<difficulty>.adrcbinf`, `<song>.adrcx` as Normal...), opened in the chart editor and read by the Chart Converter, JSON merging and `--convert`. **The game writes `.adrcbinf` and `.adr`** - the chart editor's Save as, the Chart Converter, JSON merging, SNIFF's Save as, `--convert`, `--merge` and `--max-notes` - every note a record of its own (a stack as that many records, never a pattern), up to 2^53 - 1 notes (ADR Engine counts them in 64-bit floating point); times and holds are kept to the ninth decimal place of a millisecond (fewer past 37 minutes).
 
 ## Count charts (.raid, iutk)
 

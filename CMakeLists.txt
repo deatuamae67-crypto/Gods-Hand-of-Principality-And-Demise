@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 3.0.0 LANGUAGES C CXX)
+project(GodsHand VERSION 3.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -208,6 +208,7 @@ add_library(gh_core STATIC
   src/count_charts.cpp
   src/json_merge.cpp
   src/thr_chart.cpp
+  src/adr_chart.cpp
   src/ghx_chart.cpp
   src/ghx_listed.cpp
   src/ghx_pages.cpp

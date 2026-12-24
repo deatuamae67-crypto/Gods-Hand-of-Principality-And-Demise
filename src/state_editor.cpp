@@ -49,6 +49,7 @@
 #include "song_scan.hpp"
 #include "state_play.hpp"
 #include "thr_chart.hpp"
+#include "adr_chart.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_editor.hpp"
 #include "ghx_pages.hpp"
@@ -89,7 +90,8 @@ enum SaveFormat {
     kSaveJson = 0, kSaveGhx = 1, kSaveBoth = 2, kSaveJsonCompressed = 3, kSaveGhc = 4,
     kSaveGhb = 5, kSaveGhn = 6, kSaveThr = 7, kSaveBin = 8,
     kSaveGhxZst = 9,  // the .ghx packed with Zstandard as it is written (2.9.1), played as it is
-    kSaveGhac = 10
+    kSaveAdr = 10, kSaveAdrcBinF = 11,  // ADR Engine's .adr (its .thr) and ADRC Chart Bin Format (3.0.1)
+    kSaveGhac = 12
 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
 // memory: more than this many notes are saved as .ghx, which lists any number.
@@ -735,6 +737,8 @@ private:
             else if (endsWithI(cp, kBigitChartExt)) saveFormat_ = listed <= Count(kMaxJsonNotes) ? kSaveJson : kSaveGhb;
             else if (endsWithI(cp, kCountChartExt)) saveFormat_ = kSaveGhn;
             else if (endsWithI(cp, kThrExt)) saveFormat_ = kSaveThr;
+            else if (endsWithI(cp, kAdrExt) || endsWithI(cp, ".tbl")) saveFormat_ = kSaveAdr;
+            else if (adrChartKind(cp) != AdrChartKind::None) saveFormat_ = kSaveAdrcBinF;  // ADR's others: its .adrcbinf beside them
             else if (endsWithI(cp, ".bin")) saveFormat_ = kSaveBin;
             else if (endsWithI(cp, ".raid")) saveFormat_ = kSaveGhx;
         }
@@ -1837,9 +1841,10 @@ private:
                endsWithI(path, kAutoChartExt);
     }
     // Other engines' charts the game reads (threadripper's .thr, iutk's .bin,
-    // R-Slice's .raid), one a file: saved beside themselves, by the same name.
+    // R-Slice's .raid, ADR Engine's), one a file: saved beside themselves, by the same name.
     static bool countChartName(const std::string& path) {
-        return path.find('#') == std::string::npos && (endsWithI(path, kThrExt) || endsWithI(path, ".bin") || endsWithI(path, ".raid"));
+        return path.find('#') == std::string::npos && (thrBundleName(path) || endsWithI(path, ".bin") || endsWithI(path, ".raid") ||
+                                                       adrChartName(path));
     }
 
     static bool psychJsonFile(const std::string& path) {
@@ -2059,7 +2064,8 @@ private:
 
     // The extension a format of before writes (2.9.0: any of them, every
     // note listed in it): the game's .ghc, .ghb, .ghn and .ghac,
-    // threadripper's .thr, iutk's .bin; "" for JSON and .ghx.
+    // threadripper's .thr, iutk's .bin, ADR Engine's .adr and .adrcbinf;
+    // "" for JSON and .ghx.
     static std::string oldExtOf(int fmt) {
         switch (fmt) {
             case kSaveGhc: return kBinaryChartExt;
@@ -2067,6 +2073,8 @@ private:
             case kSaveGhn: return kCountChartExt;
             case kSaveGhac: return kAutoChartExt;
             case kSaveThr: return kThrExt;
+            case kSaveAdr: return kAdrExt;
+            case kSaveAdrcBinF: return kAdrcBinFExt;
             case kSaveBin: return ".bin";
             default: return {};
         }
@@ -2119,8 +2127,8 @@ private:
         if (endsWithI(n, kBinaryChartExt)) return isBinaryChart(n);
         if (endsWithI(n, kBigitChartExt)) return isBigitChart(n);
         if (endsWithI(n, ".json")) return true;
-        if (endsWithI(n, kThrExt) && thrPartNames(n).size() > 1) return false;  // a song's difficulties, each a chart of its own
-        return rank < kRankCount && isCountChart(n);  // .ghn, .ghac, .thr, iutk's .bin, R-Slice's .raid
+        if (thrBundleName(n) && thrPartNames(n).size() > 1) return false;  // a song's difficulties, each a chart of its own
+        return rank < kRankCount && isCountChart(n);  // .ghn, .ghac, .thr, iutk's .bin, R-Slice's .raid, ADR Engine's
     }
 
     // A .ghx's events as the game plays them with it: the chart's own (or
@@ -2425,7 +2433,8 @@ private:
             if (e == kBinaryChartExt) return writeOwnGhc(j.oldPath, *skeleton, *sn, j.err, &j.st);
             if (e == kBigitChartExt) return writeBigitChart(j.oldPath, *skeleton, *sn, j.err);
             if (e == kCountChartExt || e == kAutoChartExt) return writeGhn(j.oldPath, *chart, j.err);
-            if (e == kThrExt) return writeThrChart(j.oldPath, *chart, j.err);
+            if (e == kThrExt || e == kAdrExt) return writeThrChart(j.oldPath, *chart, j.err);  // .adr: with ADR's marks
+            if (e == kAdrcBinFExt) return writeAdrcBinF(j.oldPath, *chart, j.err);
             return writeFnc1(j.oldPath, *chart, j.err);
         };
         if (job.listed <= Count(ghxListedPast())) {
@@ -3367,7 +3376,8 @@ private:
                     // each listing every note: no note counting for more.
                     // (And the .ghx packed with Zstandard, 2.9.1.)
                     ui_.choice(row(), "Save as",
-                               {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin", ".ghx.zst"},
+                               {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin", ".ghx.zst",
+                                "ADR .adr", "ADR .adrcbinf"},
                                saveFormat_);
                 }
                 y += 6;
@@ -4327,7 +4337,8 @@ private:
             case F_New: newChart(); break;
             case F_Open:
                 if (confirmDiscard("Open chart"))
-                    startPick(kPickChart, "A chart (Psych, JS Engine, V-Slice, .ghx...)", "*.json;*.ghx;*.bin;*.thr;*.raid");
+                    startPick(kPickChart, "A chart (Psych, JS Engine, V-Slice, .ghx...)",
+                              "*.json;*.ghx;*.zst;*.bin;*.thr;*.raid;*.adr;*.tbl;*.adrc;*.adrcbin;*.adrcx;*.adrcbinf");
                 break;
             case F_Auto: listAutosaves(); break;
             case F_Events: startPick(kPickEvents, "Events (events.json or a chart)", "*.json"); break;

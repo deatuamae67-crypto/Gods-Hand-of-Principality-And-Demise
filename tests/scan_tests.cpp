@@ -19,6 +19,7 @@
 #include <tuple>
 #include <vector>
 
+#include "adr_chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
@@ -3538,7 +3539,21 @@ void testPulseForgeStyle() {
         SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseJsV2White);
         // Issue #109's seven after them, in its order; MegaOllz's rendered
         // notes line and JS (V2)'s shrinking middle (#104) on by default.
-        SCHECK(kShowcaseNotesOnly == 6 && kShowcaseJsV1Colored == 12 && kShowcaseCount == 13);
+        SCHECK(kShowcaseNotesOnly == 6 && kShowcaseJsV1Colored == 12 && kShowcaseCount == 15);
+        // The box HUDs' presets after them (HUD.lua's, ADR Engine's Andre's
+        // HUD), and Options > Box HUD (off by default), saved and read back.
+        SCHECK(kShowcaseHudLua == 13 && kShowcaseAndre == 14 && std::string(kShowcaseNames[kShowcaseHudLua]) == "HUD.lua" &&
+               std::string(kShowcaseNames[kShowcaseAndre]) == "Andre's HUD");
+        SCHECK(Settings().boxHud == kBoxHudOff && kBoxHudLua == 1 && kBoxHudAndre == 2);
+        {
+            Settings b;
+            b.boxHud = kBoxHudAndre;
+            Settings c;
+            SCHECK(b.save(str(base / "boxhud.cfg")) && c.load(str(base / "boxhud.cfg")) && c.boxHud == kBoxHudAndre);
+            std::ofstream(str(base / "boxhud2.cfg")) << "boxHud=7\n";  // past the last: clamped
+            Settings d;
+            SCHECK(d.load(str(base / "boxhud2.cfg")) && d.boxHud == kBoxHudCount - 1);
+        }
         SCHECK(std::string(kShowcaseNames[kShowcaseNotesOnly]) == "Notes Only" &&
                std::string(kShowcaseNames[kShowcaseNotesTime]) == "Notes and Time Only" &&
                std::string(kShowcaseNames[kShowcaseMegaOllz]) == "MegaOllz's Version" &&
@@ -4002,6 +4017,372 @@ void testRatingNames() {
     SCHECK(loadRatingList("MINE", found, got) && got.at(0.2) == "Bad" && got.at(0.7) == "Good" && got.at(1.0) == "Perfect");
     SCHECK(loadRatingList("Words", found, got) && got.at(1.0) == "Flawless");  // the game's own first
     SCHECK(!loadRatingList("Missing", found, got));
+    fs::remove_all(base);
+}
+
+// ADR Engine's charts (issue #127), from files of the test's own making:
+// the Rust Editor's FNFEBIN 1 to 5 (and packed, .bin.zst), .adrcbin,
+// .adrcx and .adrc read; .adr and .adrcbinf written and read back, every
+// note a record.
+namespace adrw {
+struct Be {
+    std::string s;
+    void u8(int v) { s += char(v & 0xFF); }
+    void i32(int64_t v) {
+        for (int i = 3; i >= 0; --i) s += char((uint64_t(v) >> (8 * i)) & 0xFF);
+    }
+    void i64(int64_t v) {
+        for (int i = 7; i >= 0; --i) s += char((uint64_t(v) >> (8 * i)) & 0xFF);
+    }
+    void f64(double d) {
+        uint64_t v;
+        std::memcpy(&v, &d, 8);
+        i64(int64_t(v));
+    }
+    void str(const std::string& t) {
+        i32(int64_t(t.size()));
+        s += t;
+    }
+};
+void le(std::string& s, uint64_t v, int bytes) {
+    for (int i = 0; i < bytes; ++i) s += char((v >> (8 * i)) & 0xFF);
+}
+struct FNote {
+    double t;
+    int lane;
+    double hold;
+};
+struct FSec {
+    int steps;
+    bool must;
+    std::vector<FNote> notes;
+};
+struct FPat {
+    long long section;
+    double startMs, rowStepMs;
+    long long rows;
+    std::string density;
+    double strength;
+    std::string perLane;
+    int laneFrom, laneTo;
+};
+std::string fnfebin(int v, double bpm, double speed, int lanes, const std::vector<FSec>& secs, const std::vector<FPat>& pats = {}) {
+    Be b;
+    b.str(std::string("FNFEBIN") + char('0' + v));
+    b.str("Adr Song");
+    b.f64(bpm);
+    b.u8(1);
+    b.str("bf");
+    b.str("dad");
+    if (v != 1) b.str("gf");
+    b.f64(speed);
+    if (v >= 3) b.i32(lanes);
+    if (v == 5) {
+        b.str("stage");
+        b.str("");
+        b.f64(1);
+        b.f64(1);
+        b.u8(0);
+        for (int i = 0; i < 6; ++i) b.f64(0);
+    }
+    if (v >= 4) b.i64((long long)secs.size());
+    for (const FSec& sec : secs) {
+        b.i32(sec.steps);
+        b.u8(sec.must);
+        b.i64((long long)sec.notes.size());
+        for (const FNote& n : sec.notes) {
+            b.f64(n.t);
+            b.i32(n.lane);
+            b.f64(n.hold);
+        }
+    }
+    if (v >= 4) {
+        b.i64((long long)pats.size());
+        for (const FPat& p : pats) {
+            b.i64(p.section);
+            b.f64(p.startMs);
+            b.f64(p.rowStepMs);
+            b.i64(p.rows);
+            b.str(p.density);
+            b.f64(p.strength);
+            b.str(p.perLane);
+            b.i32(p.laneFrom);
+            b.i32(p.laneTo);
+        }
+    }
+    return b.s;
+}
+const Note* noteAt(const Chart& c, double t, int side) {
+    for (const Note& n : c.notes)
+        if (std::fabs(n.time - t) < 1e-6 && n.side == side) return &n;
+    return nullptr;
+}
+std::string zipped(const fs::path& zipPath, const std::string& name) {
+    mz_zip_archive z;
+    std::memset(&z, 0, sizeof z);
+    std::string out;
+    if (!mz_zip_reader_init_file(&z, str(zipPath).c_str(), 0)) return out;
+    size_t n = 0;
+    if (void* p = mz_zip_reader_extract_file_to_heap(&z, name.c_str(), &n, 0)) {
+        out.assign(static_cast<const char*>(p), n);
+        mz_free(p);
+    }
+    mz_zip_reader_end(&z);
+    return out;
+}
+}  // namespace adrw
+
+void testAdrCharts() {
+    using namespace adrw;
+    const fs::path base = fs::temp_directory_path() / "gh_adr";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string err;
+    // Lanes as ADR has them: 0 to 3 the opponent's, 4 to 7 the player's; a
+    // lane past them is left out, as ADR leaves it.
+    const std::vector<FSec> secs = {{16, true, {{0, 0, 0}, {250, 5, 500}, {500, 9, 0}}}, {16, false, {{2100, 3, 0}}}};
+    auto threeNotes = [&](const Chart& c) {
+        const Note* a = noteAt(c, 0, 0);
+        const Note* b = noteAt(c, 250, 1);
+        const Note* d = noteAt(c, 2100, 0);
+        return c.notes.size() == 3 && a && a->lane == 0 && b && b->lane == 1 && std::fabs(b->length - 500) < 1e-3 && d && d->lane == 3 &&
+               c.playerNotes == Count(1) && c.opponentNotes == Count(2) && !c.compressedSpam;
+    };
+    for (int v = 1; v <= 5; ++v) {
+        const fs::path p = base / ("v" + std::to_string(v) + ".bin");
+        put(p, fnfebin(v, 120, 2.5, 8, secs));
+        SCHECK(adrChartKind(str(p)) == AdrChartKind::FnfBin && countChartKind(str(p)) == CountChartKind::Adr && isCountChart(str(p)));
+        Chart c;
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && c.title == "Adr Song" && c.keys == 4 && std::fabs(c.speed - 2.5) < 1e-9);
+        SCHECK(threeNotes(c) && std::fabs(c.bpmAt(0) - 120) < 1e-9);
+        SCHECK(c.sections.size() == 2 && c.sections[0].mustHit && !c.sections[1].mustHit && std::fabs(c.sections[1].timeMs - 2000) < 1e-6);
+        SCHECK(v == 1 || c.gf == "gf");
+        SCHECK(v != 5 || c.stage == "stage");
+    }
+    {
+        // Packed with Zstandard, read as it is; another .bin.zst is not ADR's.
+        const fs::path p = base / "packed.bin.zst";
+        put(p, zstSeekableRaw(fnfebin(5, 120, 2.5, 8, secs), 64, false));
+        SCHECK(adrChartKind(str(p)) == AdrChartKind::FnfBin && isCountChart(str(p)));
+        Chart c;
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && threeNotes(c));
+        // The converter reads it as a chart (only a .bin is unpacked from it).
+        SCHECK(convertChartFile(str(p), str(base / "fromzst.json")) == 0 && loadChartFile(str(base / "fromzst.json"), "Normal", c, err) &&
+               c.notes.size() == 3);
+        const fs::path q = base / "other.bin.zst";
+        put(q, zstSeekableRaw(std::string(64, 'x'), 64, false));
+        SCHECK(adrChartKind(str(q)) == AdrChartKind::None && !isCountChart(str(q)));
+        // Cut short: an error, not a chart of fewer notes.
+        const std::string whole = zstSeekableRaw(fnfebin(5, 120, 2.5, 8, secs), 1 << 20, false);
+        put(q, whole.substr(0, whole.size() - 9));
+        SCHECK(!loadChartFile(str(q), "Normal", c, err));
+    }
+    {
+        // FNFEBIN4's compact patterns: each lane's notes over the rows, the
+        // last row its fraction; up to 64 batches a row, each one a note
+        // counting for its share (ADR's own spam: read, never written so).
+        const std::vector<FSec> one = {{16, false, {}}};
+        const fs::path p = base / "pat.bin";
+        put(p, fnfebin(4, 120, 1, 8, one, {{0, 100, 50, 2, "3", 1.5, "5", 4, 5}}));
+        Chart c;
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && c.playerNotes == Count(10) && c.opponentNotes == Count(0) && !c.compressedSpam);
+        SCHECK(noteAt(c, 100, 1) && noteAt(c, 112.5, 1) && noteAt(c, 137.5, 1) && noteAt(c, 150, 1) && !noteAt(c, 162.5, 1));
+        put(p, fnfebin(4, 120, 1, 8, one, {{0, 0, 10, 1, "1000", 1, "1000", 6, 6}}));
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && c.playerNotes == Count(1000) && c.compressedSpam);  // (stacked within 1 ms)
+        // What its density and rows cannot hold, a section it does not have, bytes past its end: refused.
+        put(p, fnfebin(4, 120, 1, 8, one, {{0, 100, 50, 2, "3", 1.5, "7", 4, 5}}));
+        SCHECK(!loadChartFile(str(p), "Normal", c, err));
+        put(p, fnfebin(4, 120, 1, 8, one, {{3, 100, 50, 2, "3", 1.5, "5", 4, 5}}));
+        SCHECK(!loadChartFile(str(p), "Normal", c, err));
+        put(p, fnfebin(4, 120, 1, 8, one) + "x");
+        SCHECK(!loadChartFile(str(p), "Normal", c, err));
+    }
+    {
+        // .adrcbin: a header, its JSON (whose BPM and speed go over the
+        // FNFEBIN's 100 and 1) and the FNFEBIN, as it is or packed.
+        for (int packed = 0; packed < 2; ++packed) {
+            const std::string fnf = fnfebin(5, 100, 1, 8, secs);
+            const std::string payload = packed ? zstSeekableRaw(fnf, 100, false) : fnf;
+            const std::string meta = std::string("{\"compression\":\"") + (packed ? "zstd" : "none") +
+                                     "\",\"song\":\"Container\",\"bpm\":150,\"speed\":3,\"player1\":\"pico\"}";
+            std::string f = "ADRCBIN1";
+            le(f, 1, 8);
+            le(f, meta.size(), 4);
+            le(f, payload.size(), 4);
+            le(f, 0, 8);
+            f += meta + payload;
+            const fs::path p = base / "song.adrcbin";
+            put(p, f);
+            SCHECK(adrChartKind(str(p)) == AdrChartKind::AdrcBin);
+            Chart c;
+            SCHECK(loadChartFile(str(p), "Normal", c, err) && threeNotes(c) && c.title == "Adr Song" && std::fabs(c.speed - 3) < 1e-9 &&
+                   c.player == "pico" && std::fabs(c.bpmAt(0) - 150) < 1e-9 && c.sections.size() == 2 &&
+                   std::fabs(c.sections[1].timeMs - 1600) < 1e-6);
+            put(p, f.substr(0, 40));
+            SCHECK(!loadChartFile(str(p), "Normal", c, err));
+        }
+    }
+    {
+        // .adrcx: its chunks (META, SECT, NOTE) each packed with Zstandard.
+        const std::string metaJ = R"({"song":"X","bpm":100,"stage":"void","player2":"mom"})";
+        const std::string sectJ = R"({"sections":[{"lengthInSteps":8,"mustHitSection":true},{"lengthInSteps":16}]})";
+        const std::string notes = fnfebin(5, 100, 1, 8, secs);
+        const std::string cm = zstSeekableRaw(metaJ, 1 << 16, false), cs = zstSeekableRaw(sectJ, 1 << 16, false),
+                          cn = zstSeekableRaw(notes, 1 << 16, false);
+        std::string f = "ADRCX001";
+        le(f, 1, 4);
+        le(f, 20, 4);
+        le(f, 3, 4);
+        const uint64_t at = 20 + 3 * 40;
+        auto entry = [&](const char* name, uint64_t off, const std::string& comp, const std::string& raw) {
+            f.append(name, 4);
+            le(f, 0, 4);
+            le(f, off, 8);
+            le(f, comp.size(), 8);
+            le(f, raw.size(), 8);
+            le(f, 0, 8);
+        };
+        entry("META", at, cm, metaJ);
+        entry("SECT", at + cm.size(), cs, sectJ);
+        entry("NOTE", at + cm.size() + cs.size(), cn, notes);
+        f += cm + cs + cn;
+        const fs::path p = base / "song.adrcx";
+        put(p, f);
+        SCHECK(adrChartKind(str(p)) == AdrChartKind::AdrcX);
+        Chart c;
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && threeNotes(c) && c.stage == "void" && c.opponent == "mom" &&
+               c.sections.size() == 2 && c.sections[0].mustHit && std::fabs(c.sections[1].timeMs - 1200) < 1e-6);
+    }
+    {
+        // .adrc: a zip of Stuff.json, Notes.json (here in a folder of it,
+        // found by its name) and Sections.json; a note given as an array or
+        // an object, one with no time at its section's start, a Hurt Note
+        // kept (a mine), a pattern.
+        const fs::path p = base / "song.adrc";
+        const std::string stuff = R"({"song":{"song":"Adrc Song","bpm":150,"speed":2,"player1":"bf","player2":"dad","keyCount":4}})";
+        const std::string notesJ =
+            R"({"notes":[[0,0,0],{"time":300,"lane":6,"sustain":200},[500,2,0,"Hurt Note"],{"section":1,"lane":1},[700,99,0]],)"
+            R"("patterns":[{"section":0,"startMs":0,"rowStepMs":10,"rows":1,"density":"4","strengthRows":1,"noteCountPerLane":"4",)"
+            R"("laneFrom":7,"laneTo":7}]})";
+        const std::string sectJ = R"({"sections":[{"lengthInSteps":16,"mustHitSection":true},{"lengthInSteps":8}]})";
+        mz_zip_archive z;
+        std::memset(&z, 0, sizeof z);
+        SCHECK(mz_zip_writer_init_file(&z, str(p).c_str(), 0) &&
+               mz_zip_writer_add_mem(&z, "Stuff.json", stuff.data(), stuff.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z, "chart/Notes.json", notesJ.data(), notesJ.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_add_mem(&z, "Sections.json", sectJ.data(), sectJ.size(), MZ_DEFAULT_LEVEL) &&
+               mz_zip_writer_finalize_archive(&z));
+        mz_zip_writer_end(&z);
+        SCHECK(adrChartKind(str(p)) == AdrChartKind::Adrc && countChartKind(str(p)) == CountChartKind::Adr);
+        Chart c;
+        SCHECK(loadChartFile(str(p), "Normal", c, err) && c.title == "Adrc Song" && std::fabs(c.speed - 2) < 1e-9 && c.keys == 4);
+        SCHECK(c.playerNotes == Count(5) && c.opponentNotes == Count(3) && c.notes.size() == 8 && !c.compressedSpam);
+        const Note* hold = noteAt(c, 300, 1);
+        const Note* hurt = noteAt(c, 500, 0);
+        const Note* late = noteAt(c, 1600, 0);
+        SCHECK(hold && hold->lane == 2 && std::fabs(hold->length - 200) < 1e-3 && hurt && hurt->kind == kMine && late && late->lane == 1);
+        SCHECK(noteAt(c, 7.5, 1) && noteAt(c, 7.5, 1)->lane == 3 && c.sections.size() == 2 && std::fabs(c.sections[1].timeMs - 1600) < 1e-6);
+        // A zip that is not one (any .adrc but ADR's) is no chart.
+        put(base / "plain.adrc", "PK\x03\x04 not a zip");
+        SCHECK(!loadChartFile(str(base / "plain.adrc"), "Normal", c, err));
+    }
+    // Written: a chart with holds, a Hurt Note, a stack of three and an event.
+    Chart c;
+    c.title = "Adr Out";
+    c.keys = 4;
+    c.speed = 1.8;
+    c.events = {{250, "Hey!", "BF", "0.6"}};
+    auto add = [&](double t, int lane, int side, float len, const std::string& type, uint32_t count) {
+        Note n;
+        n.time = t;
+        n.lane = uint16_t(lane);
+        n.side = uint8_t(side);
+        n.length = len;
+        if (!type.empty()) applyNoteType(type, n, c);
+        c.notes.push_back(n);
+        c.setCount(c.notes.back(), Count(count));
+    };
+    add(0, 0, 1, 0, "", 1);
+    add(125.5, 3, 0, 250.25f, "", 1);
+    add(400, 2, 1, 0, "Hurt Note", 1);
+    add(900, 1, 1, 0, "", 3);
+    c.tempo = {{0, 150, 0}};
+    c.finalize(150);
+    {
+        // .adrcbinf: every note a record (the stack of three, three of them),
+        // its decimals kept, its CRC-32 checked.
+        const fs::path p = base / "out.adrcbinf";
+        SCHECK(writeAdrcBinF(str(p), c, err) && !fs::exists(str(p) + ".part"));
+        SCHECK(adrChartKind(str(p)) == AdrChartKind::AdrcBinF && countChartKind(str(p)) == CountChartKind::Adr);
+        std::string bytes;
+        SCHECK(readTextFile(str(p), bytes) && bytes.size() > 24 && bytes.compare(0, 8, "ADRCBINF") == 0);
+        uint64_t records = 0;
+        for (int i = 16; i < 24; ++i) records = records << 8 | uint8_t(bytes[size_t(i)]);
+        SCHECK(records == 6);
+        Chart r;
+        SCHECK(loadChartFile(str(p), "Normal", r, err) && r.title == "Adr Out" && std::fabs(r.speed - 1.8) < 1e-9);
+        SCHECK(r.playerNotes == Count(5) && r.opponentNotes == Count(1) && r.events.size() == 1 && !r.compressedSpam);
+        const Note* h = noteAt(r, 125.5, 0);
+        const Note* m = noteAt(r, 400, 1);
+        SCHECK(h && h->lane == 3 && std::fabs(h->length - 250.25) < 1e-3 && m && m->kind == kMine && noteAt(r, 900, 1));
+        std::string broken = bytes;
+        broken[broken.size() / 2] = char(broken[broken.size() / 2] ^ 0x20);
+        put(base / "broken.adrcbinf", broken);
+        SCHECK(!loadChartFile(str(base / "broken.adrcbinf"), "Normal", r, err));
+        put(base / "short.adrcbinf", bytes.substr(0, bytes.size() - 3));
+        SCHECK(!loadChartFile(str(base / "short.adrcbinf"), "Normal", r, err));
+        // AutoChart's charts stay AutoChart's.
+        Chart a = c;
+        a.autoCharted = true;
+        SCHECK(!writeAdrcBinF(str(base / "auto.adrcbinf"), a, err));
+    }
+    {
+        // .adr: threadripper's files with ADR's own marks ("ADRN"...) and
+        // its metadata under "adr"; read back as the .thr would be.
+        const fs::path p = base / "out.adr";
+        SCHECK(writeThrChart(str(p), c, err) && isThrChart(str(p)) && countChartKind(str(p)) == CountChartKind::Thr);
+        SCHECK(zipped(p, "notes/notes-00000.bin").compare(0, 4, "ADRN") == 0);
+        const fs::path t = base / "out.thr";
+        SCHECK(writeThrChart(str(t), c, err) && zipped(t, "notes/notes-00000.bin").compare(0, 4, "TBLN") == 0);
+        Chart r;
+        SCHECK(loadChartFile(str(p), "Normal", r, err) && r.title == "Adr Out" && r.playerNotes == Count(5) && r.opponentNotes == Count(1) &&
+               r.events.size() == 1);
+    }
+    {
+        // The converter and max-notes charts write them too; JSON merging as well.
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "v5.bin"), str(base / "conv.adrcbinf"), err, &ci) && convertChart(str(base / "v5.bin"), str(base / "conv.adr"), err, &ci));
+        Chart r;
+        SCHECK(loadChartFile(str(base / "conv.adrcbinf"), "Normal", r, err) && threeNotes(r));
+        SCHECK(loadChartFile(str(base / "conv.adr"), "Normal", r, err) && threeNotes(r));
+        MergeResult mr;
+        SCHECK(mergeChartParts({str(base / "v5.bin"), str(base / "song.adrc")}, str(base / "merged.adrcbinf"), MergeMode::Overlay, mr, err));
+        SCHECK(loadChartFile(str(base / "merged.adrcbinf"), "Normal", r, err) && r.playerNotes == Count(6) && r.opponentNotes == Count(5));
+    }
+    // Their place among a chart's formats, and in a mod's song list (a .bin.zst named as its song).
+    SCHECK(chartFormatRank("a.thr") < chartFormatRank("a.adr") && chartFormatRank("a.adr") < chartFormatRank("a.tbl") &&
+           chartFormatRank("a.tbl") < chartFormatRank("a.adrcbinf") && chartFormatRank("a.adrcbinf") < chartFormatRank("a.adrcbin") &&
+           chartFormatRank("a.adrcbin") < chartFormatRank("a.adrcx") && chartFormatRank("a.adrcx") < chartFormatRank("a.adrc") &&
+           chartFormatRank("a.adrc") < chartFormatRank("a.bin.zst") && chartFormatRank("a.bin.zst") < chartFormatRank("a.bin") &&
+           chartFormatRank("a.bin") < chartFormatRank("a.raid") && chartFormatRank("a.raid") == kRankCount - 1 &&
+           chartFormatRank("a.txt") == kRankCount);
+    const fs::path mod = base / "mods" / "adrpack";
+    put(mod / "songs" / "packed" / "Inst.ogg", "x");
+    put(mod / "songs" / "boxed" / "Inst.ogg", "x");
+    put(mod / "data" / "packed" / "packed.bin.zst", zstSeekableRaw(fnfebin(5, 120, 2.5, 8, secs), 4096, false));
+    fs::create_directories(mod / "data" / "boxed");
+    fs::copy_file(base / "song.adrcx", mod / "data" / "boxed" / "boxed.adrcx");
+    fs::copy_file(base / "out.adrcbinf", mod / "data" / "boxed" / "boxed-hard.adrcbinf");
+    SongScan sc;
+    scanModsDir(str(base / "mods"), sc);
+    const SongEntry* packed = nullptr;
+    const SongEntry* boxed = nullptr;
+    for (const SongEntry& e : sc.songs) {
+        if (e.songKey == "packed") packed = &e;
+        if (e.songKey == "boxed") boxed = &e;
+    }
+    SCHECK(packed && packed->diffs.size() == 1 && packed->diffs[0] == "Normal" && endsWithI(packed->chartPaths[0], "packed.bin.zst"));
+    SCHECK(boxed && boxed->diffs.size() == 2);
     fs::remove_all(base);
 }
 
@@ -4846,6 +5227,7 @@ const ScanCase scanCases[] = {
     {"testSplitCharts", &testSplitCharts},
     {"testRatingNames", &testRatingNames},
     {"testThrCharts", &testThrCharts},
+    {"testAdrCharts", &testAdrCharts},
     {"testAutoChartFiles", &testAutoChartFiles},
     {"testAudioSeconds", &testAudioSeconds},
     {"testModLayouts", &testModLayouts},

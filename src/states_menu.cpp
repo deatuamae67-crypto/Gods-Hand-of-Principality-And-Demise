@@ -1689,6 +1689,8 @@ private:
         {"TofpFL", "R-Slice (RAID Engine) and its .raid charts, and Universal FNF Sprite Studio", 0x4CD7E0},
         {"IAmCyklus", "iutk engine and its stacked-note charts", 0xE0C04C},
         {"buatedz", "strand: big charts on little memory; threadripper: notes in flat arrays, .thr charts, split charts", 0x8CE04C},
+        {"ADR Engine", "Its charts (.adr, the Rust Editor's FNFEBIN, .adrc, .adrcbin, .adrcx and .adrcbinf) and Andre's HUD", 0xC86CFF},
+        {"LostAm", "HUD.lua: its HaxePixel HUD of boxes in the health bar's colours, and the opponent's hits for scripts", 0xFF7A7A},
         {"twiddlefinger4734", "FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its "
                               "playlist, as it does", 0xE0A04C},
         {"NAEL2XD", "fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts", 0xE04C8C},

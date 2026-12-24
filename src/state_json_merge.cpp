@@ -81,10 +81,13 @@ void hints(const char* s) {
 bool isSep(char c) { return c == '-' || c == '_' || c == ' ' || c == '.'; }
 
 // The formats a part can be in (issue #77), for the file manager and merge/.
-// (The game's old .ghc, .ghb and .ghn are read as well.)
-constexpr const char* kPartPattern = "*.json;*.ghx;*.thr;*.bin;*.raid;*.ghc;*.ghb;*.ghn";
+// (The game's old .ghc, .ghb and .ghn are read as well; a .ghx packed with
+// Zstandard; ADR Engine's .adr, .tbl, .adrc, .adrcbin, .adrcx, .adrcbinf and
+// FNFEBIN .bin and .bin.zst, 3.0.1.)
+constexpr const char* kPartPattern = "*.json;*.ghx;*.zst;*.thr;*.bin;*.raid;*.ghc;*.ghb;*.ghn;*.adr;*.tbl;*.adrc;*.adrcbin;*.adrcx;*.adrcbinf";
 bool partFile(const std::string& p) {
-    for (const char* e : {".json", ".ghx", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
+    for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc", ".adrcbin",
+                          ".adrcx", ".adrcbinf", ".bin.zst"})
         if (endsWithI(p, e)) return true;
     return false;
 }
@@ -101,6 +104,8 @@ constexpr OutFormat kOutFormats[] = {
     {".ghx", "The game's own chart: no JSON made, every note listed, any number of them."},
     {".ghx.zst", "The game's own chart packed with Zstandard as it is written: played as it is, never unpacked."},
     {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+    {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53."},
+    {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53."},
     {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes."},
     {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
     {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
@@ -131,7 +136,8 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
     const fs::path dir = first.parent_path();
     auto taken = [&](const std::string& name) {
         std::error_code ec;
-        for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn"})
+        for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc",
+                              ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst"})
             if (fs::exists(dir / pathOf(name + e), ec)) return true;
         return false;
     };
