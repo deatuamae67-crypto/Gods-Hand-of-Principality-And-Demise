@@ -489,6 +489,9 @@ public:
              &s.visualizerScope},
             {Row::Bool, "  Visualizer time", "The song's time and its length (\"1:07 / 3:40\") in the audio visualizer's corner.",
              &s.visualizerTime},
+            {Row::Choice, "  Visualizer time precision", "Decimals of the seconds in the audio visualizer's time, as Time text "
+             "precision gives the time bar's.", nullptr, nullptr, 0, 0, 0, &s.visualizerTimeDecimals, {0, 1, 2, 3},
+             {"1:07", "1:07.2", "1:07.25", "1:07.250"}},
             {Row::Choice, "  Visualizer decibels", "How loud the song is, in decibels of full scale, in the audio visualizer's corner: "
              "its peak (each sound's top), its RMS level (as a VU meter shows it), or both. Over 0 dB it is red.", nullptr, nullptr,
              0, 0, 0, &s.visualizerDb, {0, 1, 2, 3}, {"Off", "Peak", "RMS", "Peak and RMS"}},

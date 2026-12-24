@@ -1602,7 +1602,8 @@ static void testSession() {
 
 // Freeplay's Game Modifiers of issue #104: Play Both Sides, Jack Amount,
 // Notes per hit, Health Gain/Loss and Instakill on Miss.
-// The time bar's texts of issue #104 (JS Engine's types, decimals) and the song percentage.
+// The time bar's texts of issue #104 (JS Engine's types, decimals), the song percentage and
+// the audio visualizer's time (#217).
 static void testTimeTexts() {
     CHECK(fmtTimeDec(67.29, 0) == "1:07" && fmtTimeDec(67.29, 1) == "1:07.2" && fmtTimeDec(67.3, 1) == "1:07.3");
     CHECK(fmtTimeDec(67.3, 2) == "1:07.30" && fmtTimeDec(5.005, 3) == "0:05.005" && fmtTimeDec(-3, 2) == "0:00.00");
@@ -1616,6 +1617,10 @@ static void testTimeTexts() {
     CHECK(timeBarText(kTimeLeftNoBar, "Song", 70, 67.9, 0) == "0:00" && timeBarText(kTimeElapsedNoBar, "Song", 12.4, 67.9, 0) == "0:12");
     CHECK(songPercentText(0.42571, 0) == "42%" && songPercentText(0.42571, 2) == "42.57%" && songPercentText(0.42571, 3) == "42.571%");
     CHECK(songPercentText(1.5, 1) == "100.0%" && songPercentText(-1, 0) == "0%" && songPercentText(0.425, 1) == "42.5%");
+    // Issue #217: the audio visualizer's time with Visualizer time precision's decimals.
+    CHECK(visualizerTimeText(67.29, 220.0, 0) == "1:07 / 3:40" && visualizerTimeText(67.29, 220.0, 2) == "1:07.29 / 3:40.00");
+    CHECK(visualizerTimeText(-2, 220.5, 1) == "0:00.0 / 3:40.5" && visualizerTimeText(300, 220.5, 3) == "3:40.500 / 3:40.500");
+    CHECK(visualizerTimeText(5, -1, 1) == "0:00.0 / 0:00.0");
 }
 
 static void testGameModifiers() {
