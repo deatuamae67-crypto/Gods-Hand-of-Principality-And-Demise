@@ -250,6 +250,9 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
         c->icon = "";
         const Color cc = isPlayer ? charColor(CharId::Herald) : gfx::rgb(entry_->color);
         c->barColor = (uint32_t(cc.r) << 16) | (uint32_t(cc.g) << 8) | cc.b;
+        // Its JSON was read, only its picture is missing: the health bar and
+        // Char-Based notes keep the JSON's colour (issue #212).
+        if (ok) c->barColor = def.barColor;
         c->recalcDance(true);
     }
     placeCharacter(*c, slot);
@@ -2358,7 +2361,7 @@ void PlayState::playSound(const std::string& file, double volume, const std::str
     if (!psych_ || file.empty() || req_.preview) return;
     const bool music = tag == "__music";
     std::string path;
-    for (const char* ext : {".ogg", ".mp3", ".wav"}) {
+    for (const char* ext : {".ogg", ".mp3", ".wav", ".flac"}) {
         path = scene_->files.find(std::string(music ? "music/" : "sounds/") + file + ext);
         if (path.empty()) path = scene_->files.find(file + ext);
         if (path.empty() && endsWithI(file, ext)) path = scene_->files.find(file);
@@ -3275,6 +3278,18 @@ void PlayState::healthBarColors(uint32_t left, uint32_t right) {
     barColor_[1] = right & 0xFFFFFF;
     leftColor_ = Color{(unsigned char)(left >> 16), (unsigned char)(left >> 8), (unsigned char)left, 255};
     rightColor_ = Color{(unsigned char)(right >> 16), (unsigned char)(right >> 8), (unsigned char)right, 255};
+}
+
+// Psych's reloadHealthBarColors(): the bar in Dad's and Boyfriend's
+// healthColorArray again, a script's colours dropped (issue #212: scripts
+// that set a character's healthColorArray, then call it).
+void PlayState::reloadHealthBarColors() {
+    if (!scene_) return;
+    customBarColors_ = false;
+    if (scene_->dad) barColor_[0] = scene_->dad->barColor & 0xFFFFFF;
+    if (scene_->bf) barColor_[1] = scene_->bf->barColor & 0xFFFFFF;
+    leftColor_ = Color{(unsigned char)(barColor_[0] >> 16), (unsigned char)(barColor_[0] >> 8), (unsigned char)barColor_[0], 255};
+    rightColor_ = Color{(unsigned char)(barColor_[1] >> 16), (unsigned char)(barColor_[1] >> 8), (unsigned char)barColor_[1], 255};
 }
 
 void PlayState::timeBarColors(uint32_t left, uint32_t right) {

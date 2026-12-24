@@ -55,6 +55,7 @@
 #include "raylib.h"
 #include "sniff.hpp"
 #include "thr_chart.hpp"
+#include "adr_chart.hpp"
 
 namespace gh {
 
@@ -76,10 +77,11 @@ const Color kSoundColor{150, 150, 175, 255};
 // (2.9.0): its .ghc, .ghb and .ghn, threadripper's .thr, iutk's .bin - each
 // listing every note, as a note of its own (no note counting for more) - and
 // the .ghx packed with Zstandard as it is written, .ghx.zst (2.9.1), played
-// as it is.
-constexpr int kSaveFormats = 8;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin"};
-const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt, ".bin"};
+// as it is; ADR Engine's .adr and .adrcbinf (3.0.1), every note a record.
+constexpr int kSaveFormats = 10;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".adr", ".adrcbinf"};
+const char* kSaveExts[kSaveFormats] = {".json",       kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt,
+                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt};
 
 // The chart as SAVE's format `format`.
 bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
@@ -91,7 +93,9 @@ bool writeSniffAs(int format, const std::string& path, const Chart& c, std::stri
         case 3: return writeChartAsOwnGhc(path, c, err, &st);
         case 4: return writeChartAsGhb(path, c, err);
         case 5: return writeGhn(path, c, err);
-        case 6: return writeThrChart(path, c, err);
+        case 6:
+        case 8: return writeThrChart(path, c, err);  // (x.adr: with ADR Engine's marks)
+        case 9: return writeAdrcBinF(path, c, err);
         default: return writeFnc1(path, c, err);
     }
 }
@@ -1062,13 +1066,15 @@ private:
         // The same chart saved before in another format would be read
         // instead (the game plays one chart a name): it steps aside as .bak.
         // A .thr of several charts (a song's difficulties) stays.
-        for (const char* o :
-             {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin", ".raid"}) {
+        for (const char* o : {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin",
+                              ".raid", kAdrExt, ".tbl", kAdrcBinFExt, ".adrcbin", ".adrcx", ".adrc", ".bin.zst"}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;
             const fs::path f = pathOf(stem + o);
             if (!fs::exists(f, ec)) continue;
-            if (std::string_view(o) == kThrExt && thrPartNames(stem + o).size() > 1) continue;
-            if ((std::string_view(o) == ".bin" || std::string_view(o) == ".raid") && !isCountChart(stem + o)) continue;
+            if (thrBundleName(o) && thrPartNames(stem + o).size() > 1) continue;
+            if ((std::string_view(o) == ".bin" || std::string_view(o) == ".raid" || adrChartName(o) || thrBundleName(o)) &&
+                std::string_view(o) != kThrExt && !isCountChart(stem + o))
+                continue;
             stepAside(f);
         }
         // Every format lists every note, past a billion too (issue #124).

@@ -524,7 +524,7 @@ public:
         const Target& t = kTargets[target()];
         gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
-        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn and .ghb: the newest of the chart's files.", 60, 100, 15,
+        gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn, .ghb and ADR Engine's: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
         drawSearch();
         std::lock_guard<std::mutex> lk(mtx_);
@@ -586,12 +586,15 @@ private:
         {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
         {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
         {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+        {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53."},
+        {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53."},
         {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647."},
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).
-    // (A .ghx packed with Zstandard, x.ghx.zst, as well: 2.9.1.)
-    static constexpr const char* kSources[] = {".ghx", ".ghx.zst", ".json", ".ghc", ".ghn", ".ghb", ".thr", ".bin", ".raid"};
+    // (A .ghx packed with Zstandard, x.ghx.zst, as well: 2.9.1. ADR Engine's: 3.0.1.)
+    static constexpr const char* kSources[] = {".ghx",      ".ghx.zst", ".json",  ".ghc",  ".ghn",     ".ghb", ".thr", ".adr", ".tbl",
+                                               ".adrcbinf", ".adrcbin", ".adrcx", ".adrc", ".bin.zst", ".bin", ".raid"};
     static int& target() {  // the format chosen, kept while the game runs
         static int t = 0;
         return t;
@@ -2824,7 +2827,7 @@ public:
         auto it = loaded_.find(name);
         if (it == loaded_.end()) {
             Sound snd{};
-            for (const char* ext : {".ogg", ".mp3", ".wav"}) {
+            for (const char* ext : {".ogg", ".mp3", ".wav", ".flac"}) {
                 const std::string p = f.find("sounds/" + name + ext);
                 std::string data;
                 if (p.empty() || !scene::readFile(p, data)) continue;

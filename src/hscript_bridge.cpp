@@ -642,6 +642,7 @@ Value hostGet(Interp& ip, const Host& h, const std::string& f) {
             return sceneProp(ip, "class:FlxG." + f);
         }
         if (c == "FlxEase") return Value(f);
+        if (c == "FlxAxes") return Value(f == "X" ? 1.0 : f == "Y" ? 16.0 : f == "XY" ? 17.0 : 0.0);  // Flixel's values
         if (c == "FlxColor") {
             static const std::pair<const char*, uint32_t> colors[] = {
                 {"TRANSPARENT", 0x00000000}, {"WHITE", 0xFFFFFFFF}, {"GRAY", 0xFF808080}, {"BLACK", 0xFF000000},
@@ -758,6 +759,12 @@ void hostSet(Interp& ip, const Host& h, const std::string& f, const Value& v) {
         if (!s) return;
         if (f == "shader") {
             s->shader = v.t == T::Host && v.host ? v.host->shader : nullptr;
+            return;
+        }
+        // dad.healthColorArray = [255, 0, 0] (issue #212), cameraPosition = [x, y]: each item.
+        if ((f == "healthColorArray" || f == "cameraPosition") && v.t == T::Array && v.arr) {
+            for (size_t i = 0; i < v.arr->size() && i < 3; ++i)
+                setSceneProp(ip, h.path + "." + f + "[" + std::to_string(i) + "]", (*v.arr)[i]);
             return;
         }
         if (f == "frames") {
@@ -980,6 +987,7 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             return Value();
         }
         if (m == "startCountdown") { ip.game.startCountdown(); return Value(true); }
+        if (m == "reloadHealthBarColors") { ip.game.reloadHealthBarColors(); return Value(); }  // issue #212
         if (m == "doTwist") { ip.game.doTwist(); return Value(); }  // JS Engine (HSB SYSTEM's fadeEvents.lua)
         if (m == "endSong") { ip.game.endSong(); return Value(true); }
         if (m == "moveCamera") { sc.focusOn(arg(a, 0).truthy() ? 1 : 0); return Value(); }
@@ -1681,6 +1689,25 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
 
 Value construct(Interp& ip, const std::string& cls, std::vector<Value>& a) {
     scene::Scene& sc = ip.sc;
+    if (cls == "FlxBackdrop" || (cls.size() > 12 && cls.compare(cls.size() - 12, 12, ".FlxBackdrop") == 0)) {
+        // new FlxBackdrop(graphic, repeatAxes, spacingX, spacingY), or
+        // flixel-addons 2's (graphic, scrollX, scrollY, repeatX, repeatY, spaceX, spaceY) (issue #212).
+        auto s = std::make_shared<scene::Sprite>();
+        s->tag = newTag(ip, "__hxspr");
+        if (arg(a, 0).t == T::Str)
+            if (auto g = sc.gfx.image(arg(a, 0).s)) s->setGraphic(g);
+        std::vector<scene::CtorArg> rest;
+        for (size_t i = 1; i < a.size(); ++i) {
+            scene::CtorArg c;
+            if (a[i].t == T::Bool) c.kind = scene::CtorArg::Bool, c.flag = a[i].truthy();
+            else if (a[i].t == T::Num) c.kind = scene::CtorArg::Num, c.num = a[i].num();
+            else if (a[i].t == T::Str) c.kind = scene::CtorArg::Str, c.str = a[i].s;
+            rest.push_back(std::move(c));
+        }
+        scene::initBackdrop(*s, rest);
+        sc.objects[s->tag] = s;
+        return hv("sprite", s->tag);
+    }
     if (cls == "FlxSprite" || cls == "FlxSkewedSprite" || cls == "ModchartSprite" || cls == "FlxBackdrop") {
         auto s = std::make_shared<scene::Sprite>();
         s->tag = newTag(ip, "__hxspr");

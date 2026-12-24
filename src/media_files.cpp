@@ -42,9 +42,9 @@ int hexDigit(char c) {
 MediaKind mediaKindOf(std::string_view name) {
     const std::string e = lowerExt(name);
     if (e.empty()) return MediaKind::None;
-    for (const char* x : {".ogg", ".mp3", ".wav", ".qoa", ".xm", ".mod"})
+    for (const char* x : {".ogg", ".mp3", ".wav", ".flac", ".qoa", ".xm", ".mod"})
         if (e == x) return MediaKind::Audio;
-    for (const char* x : {".flac", ".m4a", ".aac", ".opus", ".wma", ".aiff", ".aif"})
+    for (const char* x : {".m4a", ".aac", ".opus", ".wma", ".aiff", ".aif"})
         if (e == x) return MediaKind::AudioConvert;
     for (const char* x : {".mpg", ".mpeg"})
         if (e == x) return MediaKind::Video;

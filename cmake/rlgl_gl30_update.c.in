@@ -1,0 +1,11 @@
+#if defined(GRAPHICS_API_OPENGL_33)
+    {
+        unsigned char *ghRgba = GhGreyAsRgba(data, width, height, format);  // GhGl30Fallback
+        if (ghRgba != NULL)
+        {
+            rlUpdateTexture(id, offsetX, offsetY, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, ghRgba);
+            RL_FREE(ghRgba);
+            return;
+        }
+    }
+#endif

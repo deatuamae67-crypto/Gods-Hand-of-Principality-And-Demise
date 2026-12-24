@@ -120,6 +120,7 @@ public:
     bool noteSet(std::string_view group, int index, std::string_view field, const scene::Value& v) override;
     void changeCharacter(int who, const std::string& name) override;
     void healthBarColors(uint32_t left, uint32_t right) override;
+    void reloadHealthBarColors() override;
     void timeBarColors(uint32_t left, uint32_t right) override;
     bool startVideo(const std::string& name, bool canSkip) override;
     bool startDialogue(const std::string& file, const std::string& music) override;
@@ -555,6 +556,16 @@ private:
     static std::string totalMultiplierText(const std::string& left, const std::string& right, const char* sep);
     float boxW_[5] = {};                         // HaxePixel's boxes: each one's width now (growing or shrinking to its count's)
     double boxAt_ = -1;                          // when they were last drawn (their smooth steps)
+    // The box HUDs (Options > Box HUD, or their Showcase presets): kBoxHud...
+    // for this song, drawn over the whole picture (drawBoxHud).
+    int boxHud_ = kBoxHudOff;
+    bool boxGfSection_ = false;  // the section now is GF's: the opponent's boxes in her colours (HUD.lua's, Andre's HUD's)
+    float scoreTopNow_ = -1;     // where the score line goes this frame (drawHud): Andre's HUD's box while you play
+    void drawBoxHud();
+    // The five boxes along the top: HUD.lua's always, Andre's HUD's in
+    // botplay (Showcase Mode too); while you play, Andre's is one box where
+    // the score line goes.
+    bool boxRowOnTop() const { return boxHud_ == kBoxHudLua || (boxHud_ == kBoxHudAndre && cfg_.botplay); }
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
     // Issue #109's presets: the notes alone (AMZ, Notes Only, Notes and Time
     // Only: no visualizer, watermark or toasts), JS (V1) and its Colored,
@@ -607,6 +618,7 @@ private:
         float al;
     };
     std::vector<SortedHead> sortedHeads_;
+    std::vector<SortedHead> frontHeads_;  // Options > Holds in front of spam: the lane's hold heads, drawn last
     double drawnSum_ = 0, candidateSum_ = 0, gapTime_ = 0;
     int gapFrames_ = 0;
     double gapTooMuch_[6] = {};  // notes on screen with which gap 2^k was too slow

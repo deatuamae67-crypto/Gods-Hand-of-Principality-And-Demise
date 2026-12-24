@@ -1,0 +1,12 @@
+#if defined(GRAPHICS_API_OPENGL_33)
+    if (mipmapCount <= 1)
+    {
+        unsigned char *ghRgba = GhGreyAsRgba(data, width, height, format);  // GhGl30Fallback
+        if (ghRgba != NULL)
+        {
+            id = rlLoadTexture(ghRgba, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+            RL_FREE(ghRgba);
+            return id;
+        }
+    }
+#endif

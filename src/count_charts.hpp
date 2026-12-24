@@ -19,6 +19,9 @@
 //
 //   The threadripper engine's .thr (thr_chart.hpp), as strand reads it.
 //
+//   ADR Engine's (adr_chart.hpp): the Rust Editor's FNFEBIN .bin and
+//   .bin.zst, .adrc, .adrcbin, .adrcx and .adrcbinf.
+//
 // They play as the game's own charts: each cell is one note that counts as
 // all of its notes (Chart::countOf), so a chart of trillions of notes is a
 // chart of as many notes as it has cells.
@@ -61,7 +64,7 @@
 namespace gh {
 
 // What kind of count chart the file is, from its first bytes (none: 0).
-enum class CountChartKind { None = 0, Fnc1, Raid, Ghn, Thr };
+enum class CountChartKind { None = 0, Fnc1, Raid, Ghn, Thr, Adr };
 constexpr const char* kCountChartExt = ".ghn";
 // AutoChart's charts (issue #36): a .ghn marked as made by AutoChart, with
 // its own magic ("GHAC"), so nothing but God's Hand reads it - and God's

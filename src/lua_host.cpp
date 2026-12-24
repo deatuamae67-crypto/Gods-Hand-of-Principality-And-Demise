@@ -320,6 +320,15 @@ int l_setProperty(lua_State* L) {
         storeVar(L, path, 2);
         return retBool(L, true);
     }
+    // A character's healthColorArray as a whole: setProperty('dad.healthColorArray', {255, 0, 0}) (issue #212).
+    if (lua_istable(L, 2) && path.size() > 17 && path.compare(path.size() - 17, 17, ".healthColorArray") == 0) {
+        for (lua_Integer k = 1; k <= 3; ++k) {
+            lua_geti(L, 2, k);
+            if (lua_isnumber(L, -1)) setAny(L, path + "[" + std::to_string(k - 1) + "]", Value(double(lua_tonumber(L, -1))));
+            lua_pop(L, 1);
+        }
+        return retBool(L, true);
+    }
     setAny(L, path, toValue(L, 2));
     return retBool(L, true);
 }
@@ -861,7 +870,22 @@ int l_createInstance(lua_State* L) {
         const bool player = cls == "Boyfriend" || (args.size() > 3 && scene::toBool(args[3]));
         return retBool(L, G(L).makeExtraCharacter(tag, argStr(2, "bf"), player, float(argNum(0)), float(argNum(1))));
     }
-    if (cls == "FlxSprite" || cls == "ModchartSprite" || cls == "FlxSkewedSprite" || cls == "FlxBackdrop") {
+    if (cls == "FlxBackdrop") {  // (graphic, repeatAxes, spacingX, spacingY), or flixel-addons 2's (issue #212)
+        SpritePtr sp = newSprite(L, tag);
+        if (!args.empty() && std::holds_alternative<std::string>(args[0]))
+            if (auto g = SC(L).gfx.image(argStr(0))) sp->setGraphic(g);
+        std::vector<scene::CtorArg> rest;
+        for (size_t i = 1; i < args.size(); ++i) {
+            scene::CtorArg c;
+            if (const bool* b = std::get_if<bool>(&args[i])) c.kind = scene::CtorArg::Bool, c.flag = *b;
+            else if (const double* d = std::get_if<double>(&args[i])) c.kind = scene::CtorArg::Num, c.num = *d;
+            else if (const std::string* t = std::get_if<std::string>(&args[i])) c.kind = scene::CtorArg::Str, c.str = *t;
+            rest.push_back(std::move(c));
+        }
+        scene::initBackdrop(*sp, rest);
+        return retBool(L, true);
+    }
+    if (cls == "FlxSprite" || cls == "ModchartSprite" || cls == "FlxSkewedSprite") {
         SpritePtr sp = newSprite(L, tag);
         sp->x = float(argNum(0));
         sp->y = float(argNum(1));

@@ -35,6 +35,10 @@ namespace {
 constexpr uint32_t kMagicNotes = 0x4E4C4254u;     // "TBLN"
 constexpr uint32_t kMagicSections = 0x534C4254u;  // "TBLS"
 constexpr uint32_t kMagicLengths = 0x4C4C4254u;   // "TBLL": holds a float cannot keep
+// ADR Engine's .adr keeps the same files with "ADR" for "TBL" ("ADRN",
+// "ADRS", "ADRL"): both are read wherever either is.
+constexpr uint32_t adrMagic(uint32_t tbl) { return (tbl & 0xFF000000u) | 0x00524441u; }
+bool isMagic(uint32_t v, uint32_t tbl) { return v == tbl || v == adrMagic(tbl); }
 constexpr size_t kHeader = 32, kNoteRec = 16, kSecRec = 40, kFilterBlock = 65536;
 constexpr uint32_t kFiltered = 1, kSecMustHit = 1;
 // A section's flags in threadripper's own files: Psych's section fields, each
@@ -292,11 +296,15 @@ private:
 
 }  // namespace
 
+bool thrBundleName(const std::string& name) {
+    return endsWithI(name, kThrExt) || endsWithI(name, kAdrExt) || endsWithI(name, ".tbl");
+}
+
 bool thrChartPath(const std::string& path, std::string& file, int& part) {
     file = path;
     part = 0;
     const size_t hash = path.rfind('#');
-    if (hash != std::string::npos && hash > 0 && endsWithI(path.substr(0, hash), kThrExt)) {
+    if (hash != std::string::npos && hash > 0 && thrBundleName(path.substr(0, hash))) {
         const std::string num = path.substr(hash + 1);
         if (!num.empty() && num.size() < 6 && std::all_of(num.begin(), num.end(), [](char c) { return c >= '0' && c <= '9'; })) {
             file = path.substr(0, hash);
@@ -304,7 +312,7 @@ bool thrChartPath(const std::string& path, std::string& file, int& part) {
             return true;
         }
     }
-    return endsWithI(path, kThrExt);
+    return thrBundleName(path);
 }
 
 bool isThrChart(const std::string& path) {
@@ -326,7 +334,8 @@ std::vector<std::string> thrPartNames(const std::string& path) {
         std::string err;
         json::Document d;
         if (!zip.read(int(i), bytes, err) || !d.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))) break;
-        const json::Value* tbl = d.get(d.root(), "tbl");
+        const json::Value* tbl = d.get(d.root(), "adr");  // ADR Engine's, else threadripper's
+        if (!tbl) tbl = d.get(d.root(), "tbl");
         if (const json::Value* parts = tbl ? d.get(*tbl, "parts") : nullptr)
             for (size_t k = 0; k < d.size(*parts); ++k) names.emplace_back(d.strOr(d.get(d.at(*parts, k), "name"), ""));
         break;
@@ -364,7 +373,8 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
         return false;
     }
     const json::Value& root = d.root();
-    const json::Value* tbl = d.get(root, "tbl");
+    const json::Value* tbl = d.get(root, "adr");  // ADR Engine's .adr, else threadripper's "tbl"
+    if (!tbl) tbl = d.get(root, "tbl");
     const json::Value* parts = tbl ? d.get(*tbl, "parts") : nullptr;
     if (!parts || d.size(*parts) == 0) {
         err = ".thr: it lists no charts";
@@ -465,7 +475,7 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
         err = ".thr: its sections: " + err;
         return false;
     }
-    if (sec.size() < kHeader || rd32(sec.data()) != kMagicSections) {
+    if (sec.size() < kHeader || !isMagic(rd32(sec.data()), kMagicSections)) {
         err = ".thr: damaged sections";
         return false;
     }
@@ -516,19 +526,94 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
         numbered = numbered || (chained && !timed && secCount > 1);
     }
     if (numbered) {
+        // ADR Engine's .adr (and threadripper's newer files) can give fields
+        // every section has ("sectionDefaults") and a section's own
+        // ("sectionExtras": {"k": {...}}, "~missing" listing the fields it
+        // lacks), over what its flags say - read as ADR reads them. Fields
+        // other than Psych's six stay with the section, for the editor.
+        const json::Value* defaults = d.get(part, "sectionDefaults");
+        const json::Value* extrasBy = d.get(part, "sectionExtras");
+        if (defaults && defaults->type != json::Type::Object) defaults = nullptr;
+        std::vector<const json::Value*> ownFields;
+        if (extrasBy && extrasBy->type == json::Type::Object)
+            for (size_t k = 0; k < d.size(*extrasBy); ++k) {
+                const std::string key(d.keyAt(*extrasBy, k));
+                char* end = nullptr;
+                const unsigned long long at = std::strtoull(key.c_str(), &end, 10);
+                if (key.empty() || *end || at >= secCount || d.valAt(*extrasBy, k).type != json::Type::Object) continue;
+                if (ownFields.empty()) ownFields.assign(secCount, nullptr);
+                ownFields[size_t(at)] = &d.valAt(*extrasBy, k);
+            }
+        struct Fields {
+            bool must = false, gf = false, alt = false, change = false, hasBeats = false, hasBpm = false;
+            double beats = 4, bpm = 0;
+            std::vector<std::pair<std::string, std::string>> other;  // key, JSON text
+        };
+        auto apply = [&](const json::Value& o, Fields& f) {
+            auto drop = [&](std::string_view key) {
+                f.other.erase(std::remove_if(f.other.begin(), f.other.end(), [&](const auto& kv) { return kv.first == key; }),
+                              f.other.end());
+            };
+            for (size_t k = 0; k < d.size(o); ++k) {
+                const std::string_view key = d.keyAt(o, k);
+                const json::Value& v = d.valAt(o, k);
+                if (key == "~missing") {
+                    for (size_t m = 0; m < d.size(v); ++m) {
+                        const std::string_view g = d.str(d.at(v, m));
+                        if (g == "mustHitSection") f.must = false;
+                        else if (g == "gfSection") f.gf = false;
+                        else if (g == "altAnim") f.alt = false;
+                        else if (g == "changeBPM") f.change = false;
+                        else if (g == "sectionBeats") f.hasBeats = false;
+                        else if (g == "bpm") f.hasBpm = false;
+                        else drop(g);
+                    }
+                } else if (key == "mustHitSection") f.must = json::Document::boolean(&v, false);
+                else if (key == "gfSection") f.gf = json::Document::boolean(&v, false);
+                else if (key == "altAnim") f.alt = json::Document::boolean(&v, false);
+                else if (key == "changeBPM") f.change = json::Document::boolean(&v, false);
+                else if (key == "sectionBeats") {
+                    f.hasBeats = v.type == json::Type::Number;
+                    f.beats = f.hasBeats ? v.num : 4;
+                } else if (key == "bpm") {
+                    f.hasBpm = v.type == json::Type::Number;
+                    f.bpm = f.hasBpm ? v.num : 0;
+                } else if (key != "sectionNotes") {
+                    drop(key);
+                    std::string text;
+                    d.dump(v, text);
+                    f.other.emplace_back(std::string(key), std::move(text));
+                }
+            }
+        };
         double cur = bpm, at = 0;
         for (size_t i = 0; i < secCount; ++i) {
             const uint8_t* p = sec.data() + kHeader + i * kSecRec;
             const uint32_t fl = rd32(p + 12);
-            const double sb = rdf64(p + 16), nb = rdf64(p + 24);
-            if ((fl & kSecHasChange) && (fl & kSecChangeBpm) && (fl & kSecHasBpm) && std::isfinite(nb) && nb > 0 && nb != cur) {
-                cur = nb;
-                out.tempo.push_back({at, nb, 0});
+            Fields f;
+            f.must = (fl & kSecMustHit) != 0;
+            f.gf = (fl & kSecHasGf) && (fl & kSecGf);
+            f.alt = (fl & kSecHasAlt) && (fl & kSecAlt);
+            f.change = (fl & kSecHasChange) && (fl & kSecChangeBpm);
+            f.hasBeats = (fl & kSecHasBeats) != 0;
+            f.beats = rdf64(p + 16);
+            f.hasBpm = (fl & kSecHasBpm) != 0;
+            f.bpm = rdf64(p + 24);
+            if (defaults) apply(*defaults, f);
+            if (!ownFields.empty() && ownFields[i]) apply(*ownFields[i], f);
+            if (f.change && f.hasBpm && std::isfinite(f.bpm) && f.bpm > 0 && f.bpm != cur) {
+                cur = f.bpm;
+                out.tempo.push_back({at, f.bpm, 0});
             }
-            const double beats = (fl & kSecHasBeats) && std::isfinite(sb) && sb > 0 ? sb : 4.0;
-            const bool must = (fl & kSecMustHit) != 0;
-            out.sections.push_back({at, must, (fl & kSecHasGf) && (fl & kSecGf), (fl & kSecHasAlt) && (fl & kSecAlt), beats, cur, {}});
-            if (out.focus.empty() || out.focus.back().side != uint8_t(must)) out.focus.push_back({at, uint8_t(must ? 1 : 0)});
+            const double beats = f.hasBeats && std::isfinite(f.beats) && f.beats > 0 ? f.beats : 4.0;
+            std::string other;
+            for (const auto& [k, v] : f.other) {
+                if (!other.empty()) other += ',';
+                json::Document::dumpString(k, other);
+                other += ':' + v;
+            }
+            out.sections.push_back({at, f.must, f.gf, f.alt, beats, cur, std::move(other)});
+            if (out.focus.empty() || out.focus.back().side != uint8_t(f.must)) out.focus.push_back({at, uint8_t(f.must ? 1 : 0)});
             at += beats * 60000.0 / cur;  // as God's Hand reads a Psych chart's sections
         }
     } else {
@@ -574,8 +659,9 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
            << R"(,"gfSection":)" << (info.gf ? "true" : "false")
            << R"(,"altAnim":)" << (info.alt ? "true" : "false")
            << R"(,"sectionBeats":)" << info.beats << R"(,"bpm":)" << info.bpm
-           << R"(,"changeBPM":)" << (info.bpm != (i ? out.sections[i-1].bpm : bpm) ? "true" : "false")
-           << R"(,"sectionNotes":[)";
+           << R"(,"changeBPM":)" << (info.bpm != (i ? out.sections[i-1].bpm : bpm) ? "true" : "false");
+        if (!info.extras.empty()) os << ',' << info.extras;  // an .adr section's other fields
+        os << R"(,"sectionNotes":[)";
     };
     // Holds a float cannot keep exactly, by note number (lengths.bin).
     std::vector<std::pair<double, double>> exact;
@@ -585,7 +671,7 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
         std::vector<uint8_t> lb;
         std::string lerr;
         const int li = zip.find("notes/" + prefix + "lengths.bin");
-        if (li >= 0 && zip.read(li, lb, lerr) && lb.size() >= kHeader && rd32(lb.data()) == kMagicLengths) {
+        if (li >= 0 && zip.read(li, lb, lerr) && lb.size() >= kHeader && isMagic(rd32(lb.data()), kMagicLengths)) {
             if (sink && (rdf64(lb.data()+8) != exactCount || (lb.size()-kHeader)%16 ||
                          double((lb.size()-kHeader)/16) != exactCount || (rd32(lb.data()+24) & kFiltered)))
                 return reject("invalid exact length table");
@@ -624,7 +710,7 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
             err = std::string(".thr: ") + name + ": " + err;
             return false;
         }
-        if (raw.size() < kHeader || rd32(raw.data()) != kMagicNotes) {
+        if (raw.size() < kHeader || !isMagic(rd32(raw.data()), kMagicNotes)) {
             err = std::string(".thr: damaged ") + name;
             return false;
         }
@@ -650,7 +736,8 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
                 const uint8_t* p = sec.data() + kHeader + section * kSecRec;
                 secLeft = secNotes(section);
                 if (sink) emitSection(section);
-                must = (rd32(p + 12) & kSecMustHit) != 0;
+                // The section's side as its fields came out (an .adr's defaults and extras too).
+                must = numbered && section < out.sections.size() ? out.sections[section].mustHit : (rd32(p + 12) & kSecMustHit) != 0;
             }
             if (sink && !secLeft) return reject("unassigned physical note");
             if (secLeft) --secLeft;
@@ -724,7 +811,10 @@ static bool readThr(const std::string& chartPath, Chart& out, std::string& err, 
                     nv.items[1].kind != HxValue::Number || !(nv.items[1].num >= 0))
                     continue;
                 const double k = pair.items[0].kind == HxValue::Number ? pair.items[0].num : -1;
-                const bool secMust = k >= 0 && k < double(secCount) && (rd32(sec.data() + kHeader + size_t(k) * kSecRec + 12) & kSecMustHit);
+                const bool secMust = k >= 0 && k < double(secCount) &&
+                                     (numbered && size_t(k) < out.sections.size()
+                                          ? out.sections[size_t(k)].mustHit
+                                          : (rd32(sec.data() + kHeader + size_t(k) * kSecRec + 12) & kSecMustHit) != 0);
                 const int data = int(std::min(nv.items[1].num, 1e9));
                 const bool firstHalf = data % (keys * 2) < keys;
                 Note n;
@@ -809,6 +899,9 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
     }
     const int keys = std::max(1, c.keys);
     const double bpm = c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
+    // ADR Engine's .adr: the same files, with its own magics ("ADRN"...) and
+    // its metadata under "adr" (ADR reads threadripper's too).
+    const bool adr = endsWithI(path, kAdrExt);
     auto esc = [](const std::string& v) {  // a JSON string
         std::string o = "\"";
         for (char ch : v) {
@@ -978,7 +1071,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
             // size, the records, the first one's number, flags (1 filtered,
             // 2 in time order) - stored, then the records as deflated.
             uint8_t head[kHeader] = {};
-            wr32(head, kMagicNotes);
+            wr32(head, adr ? adrMagic(kMagicNotes) : kMagicNotes);
             wr16(head + 4, 1);
             wr16(head + 6, uint16_t(kNoteRec));
             wrf64(head + 8, double(fl.count));
@@ -1039,7 +1132,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         // sectionBeats, bpm - each with the bit saying it is there), the
         // beats at +16 and the BPM at +24.
         std::vector<uint8_t> s(kHeader + secs.size() * kSecRec, 0);
-        wr32(s.data(), kMagicSections);
+        wr32(s.data(), adr ? adrMagic(kMagicSections) : kMagicSections);
         wr16(s.data() + 4, 1);
         wr16(s.data() + 6, uint16_t(kSecRec));
         wrf64(s.data() + 8, double(secs.size()));
@@ -1080,7 +1173,7 @@ bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
         char times[96];
         std::snprintf(times, sizeof times, ",\"firstTime\":%.17g,\"lastTime\":%.17g", c.notes.empty() ? 0.0 : c.notes.front().time,
                       c.notes.empty() ? 0.0 : c.notes.back().time);
-        meta += events + "},\"tbl\":{\"format\":1,\"minReader\":1,\"madeBy\":\"Pulseforge Rewrite\",\"compression\":\"Normal\"," +
+        meta += events + "},\"" + std::string(adr ? "adr" : "tbl") + "\":{\"format\":1,\"minReader\":1,\"madeBy\":\"Pulseforge Rewrite\",\"compression\":\"Normal\"," +
                 "\"method\":\"Deflate\",\"filter\":true,\"parts\":[{\"name\":\"normal\",\"prefix\":\"\",\"keyCount\":" +
                 std::to_string(keys) + ",\"maxLane\":" + std::to_string(2 * keys - 1) + ",\"types\":" + types +
                 ",\"notesPerFile\":" + std::to_string(perFile) + ",\"noteFiles\":" + std::to_string(files) +

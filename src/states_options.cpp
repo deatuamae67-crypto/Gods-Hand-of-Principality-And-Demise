@@ -220,6 +220,11 @@ public:
              "FPS, or Unlimited: LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.",
              nullptr, nullptr, 0, 0, 0, &s.fpsCap, fpsChoices(true)},
             {Row::Bool, "Show FPS", "The frame rate at the top left.", &s.showFps},
+            {Row::Choice, "FPS look", "How the FPS counter looks: the game's own, or as Psych Engine's (\"FPS: 60\", red under "
+             "half the frame limit), H-Slice's (\"FPS: 60 - No VSync\" on a dark box, red to yellow to white as the frame rate "
+             "climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory "
+             "and system lines in their words too.", nullptr, nullptr, 0, 0, 0, &s.fpsLook, {0, 1, 2, 3},
+             {kFpsLookNames[0], kFpsLookNames[1], kFpsLookNames[2], kFpsLookNames[3]}},
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
              "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
@@ -391,6 +396,12 @@ public:
              "the song's scripts made): that side's part of the bar striped in each one's colour. OFF: the side's own.",
              &s.multiColorBar},
             {Row::Bool, "Hide HUD", "Hides the health bar, the icons, the score line and the ratings, as Psych's Hide HUD.", &s.hideHud},
+            {Row::Choice, "Box HUD", "In place of the score line, the boxes of the HUD.lua script (LostAm's HaxePixel HUD in the "
+             "health bar's colours) or of ADR Engine's Andre's HUD, drawn by the game: five along the top - the opponent's notes "
+             "per second / its most, its combo, both combos, your combo, your notes per second / your most - the opponent's in its "
+             "health bar colour, yours in blue (in upscroll they take the time bar's place). Andre's HUD shows them in botplay; "
+             "while you play, one box near the bottom with your score, misses and accuracy. Showcase Mode has both as presets.",
+             nullptr, nullptr, 0, 0, 0, &s.boxHud, {0, 1, 2}, {"Off", "HUD.lua", "Andre's HUD"}},
             {Row::Choice, "Showcase mode", "The song plays by itself, for videos, as JS Engine's Showcase Mode: AMZ shows the "
              "notes and the health bar; JS (V1) both sides' hits and notes per second where BOTPLAY goes, never fading (Colored: "
              "each side's in its health bar colour); JS (V2) each side's hits and notes per second under its receptors, in its "
@@ -399,12 +410,13 @@ public:
              "its notes per second); Notes Only the notes alone, Notes and Time Only the time bar too; MegaOllz's Version all "
              "notes over the receptors and each side's in its top corner, in italics and its colour (White Text: in white); "
              "H-Slice+JS Version the time bar, each side's and all notes per second over the health bar and \"Notes: opponent's "
-             "+ yours = all | HP\" under it (Colored: each side's in its colour). HaxePixel's and MegaOllz's go over the whole "
-             "picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
-             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 6, 7, 8, 9, 10, 11},
-             {"Off", "AMZ", "JS (V1)", "JS (V1) Colored", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version", "Notes Only",
-              "Notes and Time Only", "MegaOllz's Version", "MegaOllz's Version (White Text)", "H-Slice+JS Version",
-              "H-Slice+JS Version Colored"}},
+             "+ yours = all | HP\" under it (Colored: each side's in its colour); HUD.lua and Andre's HUD the health bar and "
+             "those HUDs' five boxes along the top (as Box HUD draws them). HaxePixel's, MegaOllz's and the box HUDs go over the "
+             "whole picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
+             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 13, 14, 6, 7, 8, 9, 10, 11},
+             {"Off", "AMZ", "JS (V1)", "JS (V1) Colored", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version", "HUD.lua",
+              "Andre's HUD", "Notes Only", "Notes and Time Only", "MegaOllz's Version", "MegaOllz's Version (White Text)",
+              "H-Slice+JS Version", "H-Slice+JS Version Colored"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
              "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
@@ -510,6 +522,9 @@ public:
             {Row::Bool, "Full opacity holds", "Held notes' trails drawn whole instead of Psych's 60%.", &s.holdsOpaque},
             {Row::Bool, "Show holds behind notes", "Held notes' trails drawn over the notes of their lane: the notes go "
              "behind the holds. OFF: the notes over the trails, as Psych.", &s.holdsOverNotes},
+            {Row::Bool, "Holds in front of spam", "Held notes - their heads and their trails - drawn over every other note of "
+             "their lane, so a hold is never hidden under spam notes (as H-Slice's showcases). OFF: each in its place.",
+             &s.holdsFront},
             {Row::Bool, "Holds under receptors", "Held notes' trails go under the receptors, which are drawn over them (hold "
              "overlap) instead of Psych's trails over the receptors.", &s.holdsUnder},
             {Row::Bool, "  Enable note colors", "JS Engine's Enable Note Colors. OFF: notes keep the note skin's own colours - "

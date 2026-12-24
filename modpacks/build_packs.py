@@ -30,7 +30,7 @@ the steps take changes."""
 import os, re, shlex, shutil, subprocess, sys, zipfile, zlib
 
 LIMIT = int(os.environ.get('GH_PACK_LIMIT', 1_900_000_000))  # GitHub allows 2 GiB per release file
-STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.webm', '.mp4', '.mpg', '.mpeg', '.zip', '.7z', '.flp', '.wav', '.ttf', '.otf'}
+STORED = {'.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.flac', '.opus', '.webm', '.mp4', '.mpg', '.mpeg', '.zip', '.7z', '.flp', '.wav', '.ttf', '.otf'}
 TAG = 'mods'
 STATE = 'mod-packs-state.txt'  # folder -> what it was built from (the source folder's git tree, or the Drive files)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -262,10 +262,19 @@ def main():
     # What each pack is built from now: the source folder's git tree (no file
     # content is needed for it), its Drive files, or this repository's folder's tree.
     repo = os.path.join(work, 'src')
-    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1')
-    if any(f not in drive and f not in local for f in scheduled) and not os.path.isdir(repo):
-        run('git', 'clone', '--filter=blob:none', '--no-checkout', 'https://github.com/%s.git' % source, repo, env=env)
-        run('git', 'sparse-checkout', 'init', '--no-cone', cwd=repo, env=env)
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1', GIT_TERMINAL_PROMPT='0')
+    reachable = os.path.isdir(repo)
+    if any(f not in drive and f not in local for f in scheduled) and not reachable:
+        # The source repository can be private: the workflow's token reads this
+        # repository only. Then the packs made from it stay as the release has
+        # them, and the others (Drive, this repository's folders) are made.
+        reachable = run('git', 'clone', '--filter=blob:none', '--no-checkout', 'https://github.com/%s.git' % source, repo,
+                        env=env, check=False) == 0
+        if reachable:
+            run('git', 'sparse-checkout', 'init', '--no-cone', cwd=repo, env=env)
+        else:
+            shutil.rmtree(repo, ignore_errors=True)
+            print('::warning::%s cannot be read (private, or gone): the packs made from it stay as they are' % source, flush=True)
     current = {}
     for f in scheduled:
         if f in drive:
@@ -275,9 +284,11 @@ def main():
             trees = [(run('git', 'rev-parse', '--verify', '--quiet', 'HEAD:modpacks/' + p, capture=True, check=False, cwd=HERE) or '').strip()
                      for p in [f] + [step[1] for step in read_recipe(f)]]
             current[f] = 'local:' + ' '.join(trees) if all(trees) else ''
-        else:
+        elif reachable:
             tree = (run('git', 'rev-parse', '%s:mods/%s' % (commit, f), capture=True, check=False, cwd=repo) or '').strip()
             current[f] = 'git:' + tree if tree else ''
+        else:
+            current[f] = ''  # not known: a published pack is kept
 
     def published(f):
         return f in manifest and all(n in have for n in manifest[f])
@@ -286,8 +297,12 @@ def main():
         if published(f) and f not in state and current[f]:
             state[f] = current[f]  # built before the state was kept: as it is now
     todo = [f for f in scheduled if not published(f) or (current[f] and state.get(f) != current[f])]
+    unreadable = [f for f in todo if f not in drive and f not in local and not reachable]
+    todo = [f for f in todo if f not in unreadable]
     gone = [f for f in manifest if f not in folders]
     print('packs to build:', todo or 'none', flush=True)
+    if unreadable:
+        print('::warning::packs not made, their source cannot be read:', ' '.join(unreadable), flush=True)
     print('packs to take off the release:', gone or 'none', flush=True)
 
     def write_manifest():

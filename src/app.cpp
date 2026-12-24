@@ -23,6 +23,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,8 +47,10 @@
 #include "process.hpp"
 #include "mp_room.hpp"
 #include "voice.hpp"
+#include "startup_guard.hpp"
 #include "sysinfo.hpp"
 #include "raylib.h"
+#include "rlgl.h"
 
 // The audio buffer raylib opens the device with (CMakeLists.txt adds them
 // to raylib's raudio.c; 0: miniaudio's default).
@@ -64,6 +67,41 @@ constexpr int kAutoCtrl = 1 << 20;
 
 static App* g_app = nullptr;
 App& app() { return *g_app; }
+
+namespace {
+
+// raylib's warnings while the window opens (GLFW's errors among them),
+// printed as raylib prints them and kept to say why there is no window
+// (issue #213).
+std::string g_windowLog;
+void windowLog(int level, const char* text, va_list args) {
+    char line[1024];
+    std::vsnprintf(line, sizeof line, text, args);
+    std::printf("%s: %s\n", level >= LOG_ERROR ? "ERROR" : level >= LOG_WARNING ? "WARNING" : "INFO", line);
+    // Each line once: every OpenGL version tried says the same.
+    const std::string l = std::string(line) + "\n";
+    if (level >= LOG_WARNING && g_windowLog.size() < 2048 && g_windowLog.find(l) == std::string::npos) g_windowLog += l;
+}
+
+// The window could not be made: what the driver gave, and what to do.
+std::string noWindowMessage() {
+    const bool gl21 = rlGetVersion() == RL_OPENGL_21;
+    std::string m = TextFormat(i18n::trf("Pulseforge Rewrite could not open its window: the graphics card's driver gave it no OpenGL %s or newer."),
+                               gl21 ? "2.1" : "3.0");
+    m += "\n\n";
+#if defined(_WIN32)
+    m += "- " + std::string(i18n::tr("Install or update the graphics card's driver (Windows Update, or the card maker's site). Without one, "
+                                     "Windows shows the card as \"Microsoft Basic Display Adapter\" and gives games no OpenGL.")) + "\n";
+    if (!gl21)
+        m += "- " + std::string(i18n::tr("Cards with only OpenGL 2.1 (Intel GMA and other older cards): GodsHand-windows-vista-x86.zip asks only for OpenGL 2.1.")) + "\n";
+#else
+    m += "- " + std::string(i18n::tr("Install or update the graphics driver (on Linux, Mesa gives OpenGL 3.0 and newer).")) + "\n";
+#endif
+    if (!g_windowLog.empty()) m += "\n" + std::string(i18n::tr("What the driver said:")) + "\n" + g_windowLog;
+    return m;
+}
+
+}  // namespace
 
 int App::start(int argc, char** argv) {
     delete g_app;
@@ -656,6 +694,9 @@ int App::run(int argc, char** argv) {
             userDir = u;
         }
     }
+    // A stop the game did not expect: <user folder>crash.txt and a window
+    // saying so, not a silent close (issue #213).
+    startup::installCrashReport(userDir, std::string("Pulseforge Rewrite ") + GH_DISPLAY_VERSION);
     {
         // The engine's intro was removed (issue #36): its video, left by an
         // older version in the game's folder (or copied out of the APK), goes.
@@ -723,8 +764,22 @@ int App::run(int argc, char** argv) {
     SetTraceLogLevel(LOG_WARNING);
     device::beforeWindow();  // a laptop's fast graphics card, before the OpenGL context exists
     // Android: the whole screen, whatever its size.
+    SetTraceLogCallback(windowLog);
     InitWindow(platform::kMobile ? 0 : std::max(320, winW_), platform::kMobile ? 0 : std::max(180, winH_),
                kWindowTitle);
+    SetTraceLogCallback(nullptr);
+    if (!IsWindowReady()) {
+        // No OpenGL context (issue #213: a driver that gave the game none):
+        // said in a window of the system's, not a crash on the first picture.
+        applyLanguage();
+        startup::fatalMessage("Pulseforge Rewrite", noWindowMessage());
+        return 1;
+    }
+    {
+        const sysinfo::Hardware& hw = sysinfo::hardware();
+        startup::setDetails("System: " + hw.os + "\nProcessor: " + hw.cpu + " (" + std::to_string(hw.threads) +
+                            " threads)\nGraphics: " + hw.gpu + ", OpenGL " + hw.gl);
+    }
     platform::afterWindowInit();
     useGameFileReads();  // raylib's files (pictures, fonts, shaders, models, sounds): a mod's zips too
     platform::setVsync(settings.vsync);  // explicit both ways: some drivers default to on
@@ -1360,7 +1415,7 @@ void App::drawFpsPanel() {
     // into its picture (the letters as sharp as at 100%).
     const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
-                      int(rec) << 5 | int(s.fpsBox) << 6;
+                      int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1404,28 +1459,50 @@ void App::drawFpsPanel() {
 void App::refreshFpsPanel() {
     const Settings& s = settings;
     std::vector<std::pair<std::string, Color>> lines;
-    const Color dim{205, 205, 215, 255};
+    // FPS look (issue #214): the game's own counter, or Psych Engine's,
+    // H-Slice's or JS Engine's - their words and colours; theirs are one
+    // text in one colour, the frame rate's.
+    const int look = clampv(s.fpsLook, 0, 3);
+    const bool own = look == kFpsLookOwn;
+    const int f = int(fps + 0.5f);
+    const bool uncapped = s.fpsCap <= 0 && !s.vsync;
+    int cap = s.fpsCap > 0 && !s.vsync ? s.fpsCap : GetMonitorRefreshRate(GetCurrentMonitor());
+    if (cap <= 0) cap = 60;
+    Color fpsCol = WHITE;
+    if (look == kFpsLookOwn) fpsCol = f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE;  // red at half the frame limit or under
+    else if (look == kFpsLookPsych) fpsCol = f < cap * 0.5 ? Color{255, 0, 0, 255} : WHITE;
+    else if (look == kFpsLookHSlice) {
+        // Red at 1 FPS, yellow at half the frame limit, white at it.
+        auto part = [](double x, double lo, double hi) { return hi > lo ? std::clamp((x - lo) / (hi - lo), 0.0, 1.0) : 1.0; };
+        fpsCol = {255, (unsigned char)(part(f, 1, cap / 2) * 255.0 + 0.5), (unsigned char)(part(f, cap / 2, cap) * 255.0 + 0.5), 255};
+    } else if (!uncapped) {  // JS Engine's steps (none without a frame limit)
+        fpsCol = f <= cap / 4 ? Color{255, 0, 0, 255} : f <= cap / 3 ? Color{255, 128, 0, 255} : f <= cap / 2 ? Color{255, 255, 0, 255} : WHITE;
+    }
+    const Color dim = own ? Color{205, 205, 215, 255} : s.showFps ? fpsCol : WHITE;
     if (renderer.active()) {  // recording: the video's resolution and frame rate
         const RenderOptions& o = renderer.options();
         lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
     }
     if (s.showFps) {
-        // Red at half the frame limit or under, as Psych's counter.
-        const int f = int(fps + 0.5f);
-        int cap = s.fpsCap > 0 && !s.vsync ? s.fpsCap : GetMonitorRefreshRate(GetCurrentMonitor());
-        if (cap <= 0) cap = 60;
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
-        // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)").
+        // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
+        // H-Slice's look says it its own way).
         std::string tag = s.wrMode ? "WR Mode" : "";
-        if (const int vs = clampv(s.fpsVsync, 0, 2); vs == 2 || (vs == 1 && !s.vsync))
+        if (const int vs = clampv(s.fpsVsync, 0, 2); look != kFpsLookHSlice && (vs == 2 || (vs == 1 && !s.vsync)))
             tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
-        lines.push_back({std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")"),
-                         f <= cap / 2 ? Color{255, 90, 90, 255} : WHITE});
+        std::string l;
+        if (own) l = std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
+        else if (look == kFpsLookHSlice) l = TextFormat("FPS: %d - %s%s", f, s.vsync ? "VSync" : "No VSync", s.wrMode ? " - WR Mode" : "");
+        else l = std::string(TextFormat("FPS: %d", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
+        lines.push_back({l, fpsCol});
     }
-    if (s.fpsMemory)
-        lines.push_back({"Memory: " + (memNow_ ? sysinfo::formatBytes(memNow_) : std::string("?")) +
-                             (memPeak_ ? "  (peak " + sysinfo::formatBytes(memPeak_) + ")" : std::string()),
-                         dim});
+    if (s.fpsMemory) {
+        const std::string now = memNow_ ? sysinfo::formatBytes(memNow_) : std::string("?");
+        const std::string peak = memPeak_ ? sysinfo::formatBytes(memPeak_) : std::string();
+        if (own) lines.push_back({"Memory: " + now + (peak.empty() ? std::string() : "  (peak " + peak + ")"), dim});
+        else if (look == kFpsLookPsych) lines.push_back({"Memory: " + now, dim});
+        else lines.push_back({std::string(look == kFpsLookHSlice ? "RAM: " : "Memory: ") + now + (peak.empty() ? std::string() : " / " + peak), dim});
+    }
     if (s.fpsFrameTimes)
         lines.push_back({TextFormat("Frame %.2f ms  update %.2f  draw %.2f  worst %.1f", dt * 1000.0, updateMs, drawMs, worstFrameMs), dim});
     const sysinfo::Hardware& hw = sysinfo::hardware();
@@ -1448,7 +1525,8 @@ void App::refreshFpsPanel() {
         lines.push_back({hw.cpu, dim});
         if (!hw.gpu.empty()) lines.push_back({hw.gpu, dim});
         if (!hw.gl.empty()) lines.push_back({"OpenGL " + hw.gl, dim});
-        if (!hw.os.empty()) lines.push_back({hw.os, dim});
+        if (!hw.os.empty()) lines.push_back({(own ? "" : "OS: ") + hw.os, dim});
+        if (look == kFpsLookJs) lines.push_back({"Version: " GH_DISPLAY_VERSION, dim});
         if (!device::status().empty()) lines.push_back({"Game mode: " + device::status(), dim});
     }
     // The panel fits what it shows (issue #36): no line is cut short; one
@@ -1457,7 +1535,10 @@ void App::refreshFpsPanel() {
     // At FPS size (issue #178) the panel is drawn bigger or smaller: the
     // widest it can be is the screen's width at that size.
     const float sizeScale = float(clampv(s.fpsSize, 50, 300)) / 100.0f;
-    const float size = 14, lineH = 16, firstSize = 18, firstH = 21, maxW = (float(gfx::W) - 24) / sizeScale;
+    // FPS look (issue #214): Psych's and JS Engine's lines all 14 pixels
+    // high, H-Slice's 16; the game's own has its frame rate bigger.
+    const float size = look == kFpsLookHSlice ? 16.0f : 14.0f, lineH = look == kFpsLookHSlice ? 19.0f : 16.0f;
+    const float firstSize = own ? 18.0f : size, firstH = own ? 21.0f : lineH, maxW = (float(gfx::W) - 24) / sizeScale;
     const bool fpsFirst = s.showFps;
     // Options > FPS font (issue #104): the game's letters, Psych's VCR, the
     // title ones, the pixel ones, or a .ttf/.otf.
@@ -1465,7 +1546,7 @@ void App::refreshFpsPanel() {
     gfx::FontId fid = gfx::FontId::Ui;
     if (s.fpsFont == "title") fid = gfx::FontId::Title;
     else if (s.fpsFont == "pixel") fid = gfx::FontId::Pixel;
-    else if (s.fpsFont == "vcr") ff = psychUi().font();
+    else if (s.fpsFont == "vcr" || (s.fpsFont.empty() && look == kFpsLookJs)) ff = psychUi().font();  // JS Engine's: VCR
     else if (!s.fpsFont.empty())
         ff = gfx::fileFont(std::filesystem::path(std::u8string(s.fpsFont.begin(), s.fpsFont.end())).is_absolute() ? s.fpsFont
                                                                                                                  : base + s.fpsFont);
@@ -1506,8 +1587,10 @@ void App::refreshFpsPanel() {
     }
     const float graphW = 200, graphH = s.fpsFrameTimes ? 36.0f : 0.0f;
     if (graphH > 0) w = std::max(w, graphW);
-    // FPS box (issue #179): the box behind the frame rate alone too.
-    const bool panel = lines.size() > 1 || graphH > 0 || s.fpsBox;
+    // FPS box (issue #179): the box behind the frame rate alone too. FPS
+    // look (issue #214): H-Slice's has its box always, Psych's and JS
+    // Engine's none but with FPS box (or the graph).
+    const bool panel = look == kFpsLookHSlice || graphH > 0 || s.fpsBox || (own && lines.size() > 1);
     // It grows at once and shrinks only by more than a few pixels, so that
     // numbers whose width changes do not make it twitch.
     const float wantW = w + 12, wantH = textH + graphH + 6;
@@ -1530,8 +1613,13 @@ void App::refreshFpsPanel() {
     float y = 3;
     for (size_t i = 0; i < lines.size(); ++i) {
         const float sz = big[i] ? firstSize : size;
-        if (ff) DrawTextEx(*ff, lines[i].first.c_str(), {6, y + 1}, sz, 1.0f, lines[i].second);
-        else gfx::text(fid, lines[i].first, 6, y + (fid == gfx::FontId::Pixel ? sz * 0.15f : 0.0f), sz * fontScale, lines[i].second, gfx::Align::Left, 1.5f);
+        auto put = [&](float dx, float dy, Color col) {
+            if (ff) DrawTextEx(*ff, lines[i].first.c_str(), {6 + dx, y + 1 + dy}, sz, 1.0f, col);
+            else gfx::text(fid, lines[i].first, 6 + dx, y + dy + (fid == gfx::FontId::Pixel ? sz * 0.15f : 0.0f), sz * fontScale, col, gfx::Align::Left, 1.5f);
+        };
+        if (look == kFpsLookJs)  // JS Engine's outline: the text in black a pixel away on each side
+            for (const Vector2 d : {Vector2{-1, 0}, Vector2{1, 0}, Vector2{0, -1}, Vector2{0, 1}}) put(d.x, d.y, BLACK);
+        put(0, 0, lines[i].second);
         y += big[i] ? firstH : lineH;
     }
     if (graphH > 0) {

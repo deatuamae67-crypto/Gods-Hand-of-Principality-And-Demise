@@ -135,7 +135,8 @@ inline constexpr const char* kSplashStyleNames[kSplashStyleCount] = {"Auto", "Pu
 // #98) - last, so the numbers saved before it stay the same presets.
 // Issue #109 added Notes Only, Notes and Time Only, MegaOllz's Version (and
 // its White Text), H-Slice+JS Version (and Colored) and JS (V1) Colored -
-// after the others, so settings.cfg's numbers keep their presets.
+// after the others, so settings.cfg's numbers keep their presets. Then the
+// box HUDs' (kBoxHud...): HUD.lua's and ADR Engine's Andre's HUD.
 enum Showcase : int {
     kShowcaseOff,
     kShowcaseAmz,
@@ -150,11 +151,19 @@ enum Showcase : int {
     kShowcaseHSlice,
     kShowcaseHSliceColored,
     kShowcaseJsV1Colored,
+    kShowcaseHudLua,
+    kShowcaseAndre,
     kShowcaseCount
 };
+// Options > Box HUD: the HUD.lua script's row of boxes (LostAm's HaxePixel
+// HUD in the health bar's colours) or ADR Engine's Andre's HUD, drawn by the
+// game (PlayState::drawBoxHud); the Showcase presets of the same names too.
+enum BoxHud : int { kBoxHudOff, kBoxHudLua, kBoxHudAndre, kBoxHudCount };
 // Options > Over health (issue #104): which side's health may pass the bar's end.
 enum OverHealth : int { kOverHealthOff, kOverHealthBf, kOverHealthOpp, kOverHealthBoth };
 inline constexpr const char* kOverHealthNames[4] = {"Off", "BF Only", "Opponent Only", "Both"};
+enum FpsLook : int { kFpsLookOwn, kFpsLookPsych, kFpsLookHSlice, kFpsLookJs };
+inline constexpr const char* kFpsLookNames[4] = {"Pulseforge", "Psych", "H-Slice", "JS Engine"};
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "AMZ",
                                                                "JS (V1)",
@@ -167,7 +176,9 @@ inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "MegaOllz's Version (White Text)",
                                                                "H-Slice+JS Version",
                                                                "H-Slice+JS Version Colored",
-                                                               "JS (V1) Colored"};
+                                                               "JS (V1) Colored",
+                                                               "HUD.lua",
+                                                               "Andre's HUD"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -237,6 +248,9 @@ struct Settings {
     // stage and the characters, with the hit counts on the left.
     int showcase = kShowcaseOff;
     bool showcaseGreen = false;
+    // Options > Box HUD (kBoxHud...): while you play (a Showcase preset has
+    // its own look; HUD.lua and Andre's HUD are presets too).
+    int boxHud = kBoxHudOff;
     // HaxePixel's boxes (#104): each as wide as its count, growing and
     // shrinking smoothly (0) or at once (1).
     int showcaseBoxes = 0;
@@ -257,6 +271,10 @@ struct Settings {
     // The FPS counter says how frames are paced (issue #203): 0 not, 1 "No
     // V-Sync" when V-Sync is off, 2 "V-Sync" or "No V-Sync".
     int fpsVsync = 1;
+    // The FPS counter's look (issue #214, kFpsLookNames): the game's own, or
+    // as Psych Engine's, H-Slice's or JS Engine's counters show it - their
+    // words, letters, colours and box.
+    int fpsLook = 0;
     // The audio visualizer's decibels (issue #201): 0 none, 1 the peak, 2 the
     // RMS level (as a VU meter), 3 both - of the song as it is mixed, dBFS.
     int visualizerDb = 1;
@@ -620,6 +638,10 @@ struct Settings {
     bool iconStrengthOwn = true;
     bool tauntOnGo = false;
     bool holdsOverNotes = false;
+    // Options > Holds in front of spam (issue #214): held notes - their
+    // heads and their trails - drawn after the other notes of their lane, so
+    // a hold is never hidden under spam notes (as H-Slice's showcases).
+    bool holdsFront = false;
     // Multi-color health bar (issue #104): a side where more characters sing
     // (Girlfriend's notes, characters scripts made) has its part of the bar
     // striped in each one's health bar colour.
@@ -666,11 +688,13 @@ struct Settings {
         f("colorblindSimulate", colorblindSimulate);
         f("comboStackMethod", comboStackMethod, 0, 1);
         f("showcaseBoxes", showcaseBoxes, 0, 1);
+        f("boxHud", boxHud, 0, kBoxHudCount - 1);
         f("showcaseFont", showcaseFont);
         f("fpsFont", fpsFont);
         f("fpsSize", fpsSize, 50, 300);
         f("fpsBox", fpsBox);
         f("fpsVsync", fpsVsync, 0, 2);
+        f("fpsLook", fpsLook, 0, 3);
         f("visualizerDb", visualizerDb, 0, 3);
         f("systemTextBox", systemTextBox);
         f("hideCursor", hideCursor, 0, 2);
@@ -722,6 +746,7 @@ struct Settings {
         f("iconStrengthOwn", iconStrengthOwn);
         f("tauntOnGo", tauntOnGo);
         f("holdsOverNotes", holdsOverNotes);
+        f("holdsFront", holdsFront);
         f("autoListen", autoListen);
         f("listenFromStart", listenFromStart);
         f("sortNotes", sortNotes, 0, 4);

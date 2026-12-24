@@ -1762,6 +1762,33 @@ static void testGameModifiers() {
         z.setHealth(0);  // Psych's doDeathCheck: a script's 0 ends the run
         CHECK(z.dead);
     }
+    {  // Practice (issue #214): with the opponent's Over Health, your misses go under 0 as its drain does, back to 0 after the frame
+        Chart c = simpleChart();
+        SessionConfig o;
+        o.overOpp = true;
+        o.practice = true;
+        Session s;
+        s.init(c, o);
+        s.health = 0.02;
+        s.update(1300);  // the note at 1000 missed
+        CHECK(s.health < 0.0 && !s.dead);
+        const double under = s.health;
+        CHECK(s.settleOver() == under && s.health == 0.0 && !s.dead);
+        SessionConfig p;  // practice without Over Health: the bottom stays 0
+        p.practice = true;
+        Session q;
+        q.init(c, p);
+        q.health = 0.02;
+        q.update(1300);
+        CHECK(q.health == 0.0 && !q.dead);
+        SessionConfig r;  // Over Health but not practice: a miss at the bottom still ends the run
+        r.overOpp = true;
+        Session t;
+        t.init(c, r);
+        t.health = 0.02;
+        t.update(1300);
+        CHECK(t.health == 0.0 && t.dead);
+    }
     {  // A hit's health counts its note multiplier, as the opponent's drain does
         Chart c = simpleChart();
         Session s;

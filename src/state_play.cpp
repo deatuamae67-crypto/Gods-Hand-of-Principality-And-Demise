@@ -616,6 +616,9 @@ void PlayState::draw() {
     // visualizer, which steps aside for them.
     if (showcase_ == kShowcaseHaxePixel && !cutscene_) drawShowcaseBoxes();
     if (showcaseMega() && !cutscene_) drawShowcaseMega();  // MegaOllz's Version too (issue #109)
+    // The box HUDs too (HUD.lua's script draws them on camOther); while you
+    // play, Hide HUD hides them with the rest.
+    if (boxHud_ != kBoxHudOff && !cutscene_ && (showcase_ != kShowcaseOff || !app().settings.hideHud)) drawBoxHud();
     drawVisualizer();
     drawWatermark();
     drawYtWatermark();
@@ -753,6 +756,12 @@ void PlayState::setup() {
     // (a replay keeps its own presses); the chart editor's preview shows it
     // too, as the song will look (issue #114).
     showcase_ = a.settings.showcase;
+    // The box HUDs: Options > Box HUD while you play; in Showcase Mode only
+    // their own presets (each preset has its own look).
+    boxHud_ = showcase_ == kShowcaseHudLua  ? kBoxHudLua
+              : showcase_ == kShowcaseAndre ? kBoxHudAndre
+              : showcase_ != kShowcaseOff   ? kBoxHudOff
+                                            : std::clamp(a.settings.boxHud, 0, kBoxHudCount - 1);
     greenScreen_ = showcase_ != kShowcaseOff && a.settings.showcaseGreen;
     bgHidden_ = greenScreen_ || !a.settings.charsAndBg;
     if (showcase_ != kShowcaseOff) cfg_.botplay = true;
@@ -1704,6 +1713,7 @@ void PlayState::onSection(int64_t s) {
     // Psych sectionHit: the camera goes to the section's singer unless a
     // script or "Camera Follow Pos" holds it.
     if (psych_ && info && !scene_->camForced) moveCameraSection(s);
+    boxGfSection_ = info && info->gf;  // the box HUDs' opponent colours: GF's in her sections
     if (!scripts_) return;
     syncScriptBpm();
     scripts_->setGlobal("curSection", double(s));
@@ -2811,7 +2821,11 @@ void PlayState::drawLanes() {
                     const bool adaptive = s.noteDetail == 0;
                     // Options > Show holds behind notes (#104): the trails over
                     // the heads (drawn after them), as H-Slice+JS's can show.
-                    const bool trailsLast = s.holdsOverNotes && !holdsUnder && pass == 1;
+                    // Options > Holds in front of spam (issue #214): the holds'
+                    // heads too, after the trails - a hold over every other
+                    // note of its lane.
+                    const bool holdsFront = s.holdsFront && pass == 1;
+                    const bool trailsLast = (s.holdsOverNotes || s.holdsFront) && !holdsUnder && pass == 1;
                     // With Note detail "Adaptive", holds of one look that
                     // overlap in a lane are drawn as one trail, from the first
                     // one's start to the furthest end (issue #146: a spam
@@ -2955,7 +2969,8 @@ void PlayState::drawLanes() {
                         if (al <= 0.002f) continue;
                         batch.submitted(n);
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
-                        if (sortMode == 0) drawHead(n, nv, p, al);
+                        if (holdsFront && n.len > 0) frontHeads_.push_back({&n, nv, p, al});
+                        else if (sortMode == 0) drawHead(n, nv, p, al);
                         else sortedHeads_.push_back({&n, nv, p, al});
                     }
                     if (!sortedHeads_.empty()) {  // Options > Sort notes: collected farthest first
@@ -2972,6 +2987,11 @@ void PlayState::drawLanes() {
                         sortedHeads_.clear();
                     }
                     if (trailsLast) drawTrails();
+                    if (!frontHeads_.empty()) {  // farthest first, as the other heads
+                        if (reversedNow) std::reverse(frontHeads_.begin(), frontHeads_.end());
+                        for (const SortedHead& h : frontHeads_) drawHead(*h.n, h.nv, h.p, h.al);
+                        frontHeads_.clear();
+                    }
                     shLeave();
                     cur = LaneSh::Off;
                 }
@@ -3128,6 +3148,14 @@ bool PlayState::showcaseHides(const char* n) const {
     // notes alone, Notes and Time Only the time bar too; MegaOllz's Version
     // its counts only, as HaxePixel's; H-Slice+JS the time bar and the health
     // bar, with its own lines in the score line's place.
+    // The box HUDs: the score line (HUD.lua hides scoreTxt; Andre's HUD has
+    // its own box for the score while you play), and the time bar where their
+    // boxes take its place along the top (upscroll); in Showcase Mode BOTPLAY too.
+    if (boxHud_ != kBoxHudOff) {
+        if (any({"scoreTxt"}) || (showcase_ != kShowcaseOff && any({"botplayTxt"}))) return true;
+        if (boxRowOnTop() && !app().settings.downscroll && any({"timeBar", "timeBarBG", "timeTxt"})) return true;
+        return false;
+    }
     switch (showcase_) {
         case kShowcaseAmz: return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "comboGroup"});
         case kShowcaseNotesOnly:
@@ -3495,6 +3523,119 @@ void PlayState::drawShowcaseBoxes() {
             DrawRectangleRounded({x, nmY, w, nmH}, 0.2f, 4, kBox);
             drawText(nmText[i], x + (w - nw[i] * k) * 0.5f, nmY + (nmH - text) * 0.5f, text);
         }
+    }
+}
+
+// The box HUDs (Options > Box HUD, and the Showcase presets of the same
+// names), drawn by the game as their scripts lay them out: HUD.lua's
+// (LostAm's HaxePixel HUD in the health bar's colours) and ADR Engine's
+// Andre's HUD. Five boxes 35 high and 8 apart, 10 from the top, each as wide
+// as its count and 28 more, the middle one held in the middle of the screen:
+// the left side's notes per second / its most, its combo, both together, the
+// right side's combo, its notes per second / its most. The opponent's are
+// dark in its health bar colour (GF's in her sections) with edges in it,
+// yours dark blue with light blue edges, the middle one black with white
+// ones; each has a line under its count and marks at its corners. Psych's
+// VCR 16 letters (HUD.lua's with a black edge). Andre's HUD while you play:
+// the middle box alone, where the score line goes, with your score, misses
+// and accuracy. Too wide for the screen, or reaching the FPS counter, the
+// row gets smaller around its middle (as HaxePixel's boxes).
+void PlayState::drawBoxHud() {
+    const bool five = boxRowOnTop();
+    const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the side on the left (the opponent's, unless mirrored)
+    // Each side's combo: the opponent's hits (it never misses) and yours
+    // since your last miss; in the middle both together (HUD.lua) or every
+    // note hit so far (Andre's HUD).
+    const Count combo[2] = {session_.opponentHits, session_.combo};
+    const Count* nps[2] = {&npsOpp_, &nps_};
+    const Count* most[2] = {&maxNpsOpp_, &maxNps_};
+    std::string text[5];
+    if (five) {
+        text[0] = fmtThousands(*nps[L]) + " / " + fmtThousands(*most[L]);
+        text[1] = fmtThousands(combo[L]);
+        text[2] = fmtThousands(boxHud_ == kBoxHudLua ? combo[0] + combo[1] : session_.opponentHits + session_.judged());
+        text[3] = fmtThousands(combo[R]);
+        text[4] = fmtThousands(*nps[R]) + " / " + fmtThousands(*most[R]);
+    } else {
+        text[2] = i18n::trText("[Score: " + fmtThousands(session_.score) + "] [Misses: " + fmtThousands(session_.misses) +
+                               "] [Accuracy: " + std::to_string(int(std::floor(session_.accuracy() * 100.0 + 0.5))) + "%]");
+    }
+    // The opponent's colours: its part of the health bar, or GF's in her
+    // sections (as the scripts read gf.healthColorArray).
+    Color oppEdge = sideColour(0);
+    if (boxGfSection_ && psych_ && scene_ && scene_->gf) {
+        const uint32_t c = scene_->gf->barColor;
+        oppEdge = Color{(unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c, 255};
+    }
+    struct Look {
+        Color fill, edge;
+        float alpha;
+    };
+    const Look oppLook{{(unsigned char)(oppEdge.r * 0.35f), (unsigned char)(oppEdge.g * 0.35f), (unsigned char)(oppEdge.b * 0.35f), 255},
+                       oppEdge, 0.75f};
+    const Look mineLook{{0x1A, 0x4D, 0x66, 255}, {0x33, 0xCC, 0xFF, 255}, 0.75f};
+    const Look midLook{BLACK, WHITE, 0.6f};
+    const Look& left = L == 0 ? oppLook : mineLook;
+    const Look& right = R == 0 ? oppLook : mineLook;
+    const Look* look[5] = {&left, &left, &midLook, &right, &right};
+    // Psych's VCR from your copy (the scripts' vcr.ttf), the game's letters without it.
+    const PsychUi& ui = psychUi();
+    const Font* vcr = ui.font();
+    const float px = vcr ? ui.lineHeight(16) : 18.0f;
+    auto width = [&](const std::string& t, float k) {
+        return vcr ? MeasureTextEx(*vcr, t.c_str(), px * k, 0).x : gfx::measure(FontId::Ui, t, px * k).x;
+    };
+    constexpr float kH = 35, kGap = 8, kPad = 28, kTop = 10, kMargin = 10;
+    float w[5] = {};
+    for (int i = 0; i < 5; ++i)
+        if (five || i == 2) w[i] = width(text[i], 1.0f) + kPad;
+    float top = kTop;
+    if (!five) top = std::clamp((scoreTopNow_ >= 0 ? scoreTopNow_ : gfx::H * 0.89f + 40.0f) - 6.0f, 4.0f, gfx::H - 4.0f - kH);
+    // The middle box in the middle; the room on its wider side, up to the
+    // screen's edge or the FPS counter (on the window, in this picture's units).
+    const float cx = gfx::W * 0.5f;
+    const float leftSpan = w[2] * 0.5f + (five ? kGap + w[1] + kGap + w[0] : 0.0f);
+    const float rightSpan = w[2] * 0.5f + (five ? kGap + w[3] + kGap + w[4] : 0.0f);
+    float lo = kMargin;
+    if (const Rectangle fr = app().fpsPanelRect(); fr.width > 0 && fr.height > 0) {
+        const Vector2 o = gfx::canvasOrigin();
+        const float kk = 1.0f / std::max(0.01f, gfx::canvasScale());
+        if ((fr.y - o.y) * kk < top + kH && (fr.y + fr.height - o.y) * kk > top) lo = std::max(lo, (fr.x + fr.width - o.x) * kk + kGap);
+    }
+    const float k = std::max(0.25f, std::min({1.0f, (cx - lo) / std::max(1.0f, leftSpan), (gfx::W - kMargin - cx) / std::max(1.0f, rightSpan)}));
+    float xs[5];
+    xs[2] = cx - w[2] * k * 0.5f;
+    xs[1] = xs[2] - (kGap + w[1]) * k;
+    xs[0] = xs[1] - (kGap + w[0]) * k;
+    xs[3] = xs[2] + (w[2] + kGap) * k;
+    xs[4] = xs[3] + (w[3] + kGap) * k;
+    const float h = kH * k, t2 = 2.0f * k, b8 = 8.0f * k, size = px * k;
+    for (int i = 0; i < 5; ++i) {
+        if (!(five || i == 2)) continue;
+        const float x = xs[i], bw = w[i] * k;
+        const Look& lk = *look[i];
+        DrawRectangleRec({x, top, bw, h}, fade(lk.fill, lk.alpha));
+        // The line under the count: 12 in from the sides, 8 over the bottom.
+        DrawRectangleRec({x + 12 * k, top + h - 8 * k, std::max(k, bw - 24 * k), t2}, lk.edge);
+        // The corner marks, 8 long and 2 thick.
+        for (const Rectangle r : {Rectangle{x, top, b8, t2}, Rectangle{x, top, t2, b8}, Rectangle{x + bw - b8, top, b8, t2},
+                                  Rectangle{x + bw - t2, top, t2, b8}, Rectangle{x, top + h - t2, b8, t2}, Rectangle{x, top + h - b8, t2, b8},
+                                  Rectangle{x + bw - b8, top + h - t2, b8, t2}, Rectangle{x + bw - t2, top + h - b8, t2, b8}})
+            DrawRectangleRec(r, lk.edge);
+        // The count in the middle, where FlxText puts it (5 down, and its 2-pixel gutter).
+        const float tx = x + (bw - width(text[i], k)) * 0.5f, ty = top + 7.0f * k;
+        const bool edge = boxHud_ == kBoxHudLua;  // setTextBorder(2, black)
+        if (!vcr) {
+            gfx::text(FontId::Ui, text[i], tx, ty, size, WHITE, Align::Left, edge ? 2.0f * k : 0.0f, BLACK);
+            continue;
+        }
+        if (edge) {
+            const float d = 2.0f * k;
+            for (const Vector2 o : {Vector2{-d, -d}, Vector2{0, -d}, Vector2{d, -d}, Vector2{d, 0}, Vector2{d, d}, Vector2{0, d}, Vector2{-d, d},
+                                    Vector2{-d, 0}})
+                DrawTextEx(*vcr, text[i].c_str(), {tx + o.x, ty + o.y}, size, 0, BLACK);
+        }
+        DrawTextEx(*vcr, text[i].c_str(), {tx, ty}, size, 0, WHITE);
     }
 }
 
@@ -4108,6 +4249,7 @@ void PlayState::drawHud(int part) {
     const scene::Sprite* so = hudObject("scoreTxt");
     const Vector2 scoreMoved = hudMoved("scoreTxt");
     const float scoreTop = home.y + (psychBar && !ui.barOnTop() ? 36.0f : 40.0f) + scoreMoved.y;
+    scoreTopNow_ = scoreTop;  // Andre's HUD's box while you play goes there
     const float scoreX = gfx::W * 0.5f + scoreMoved.x;
     float scoreExtraY = 0;  // the score line's lines past its first
     float liftY = 0;        // how far the score and the counter go up so their last line stays on screen
@@ -4726,7 +4868,7 @@ void PlayState::drawPsychPause() {
 Rectangle PlayState::visualizerArea() const {
     const float w = 280, x = gfx::W - 14 - w;
     const float want = app().settings.visualizerScope ? 76.0f : 56.0f;  // VLC's Scope under the bars (issue #108): taller
-    if (showcase_ == kShowcaseHaxePixel) {
+    if (showcase_ == kShowcaseHaxePixel || boxRowOnTop()) {  // the box HUDs' row along the top too
         const float bottom = gfx::H - 8;
         float top = bottom - want;
         if (scene_)

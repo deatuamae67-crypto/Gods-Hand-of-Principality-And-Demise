@@ -15,6 +15,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | The engine's old formats | God's Hand's `.ghc`, `.ghb`, `.ghn` and AutoChart's `.ghac`: played as they are, and written again when asked, every note listed ([below](#the-old-formats-ghc-ghb-ghn-ghac)) |
 | Count charts | R-Slice's `.raid` and the iutk engine's `Chart.bin` (FNC1) (below) |
 | Threadripper engine | `.thr`, as the strand engine reads it (below) |
+| ADR Engine | the Rust Editor's FNFEBIN `.bin` (1 to 5) and `.bin.zst`, `.adrc`, `.adrcbin`, `.adrcx`, `.adrcbinf` and `.adr` ([below](#adr-engine-charts)) |
 | AutoChart | a `.ghx` marked as AutoChart's, saved by the AUTOCHART screen, with a shame watermark (below) |
 | Audio only | a folder with a song and no chart: AutoChart makes one for every track of 30 s or more |
 
@@ -91,6 +92,21 @@ Which of the two section layouts a file uses: threadripper's header (version 1 a
 
 KREMK, also asked for in issue #36, could not be found anywhere; a sample file would let the game read it.
 
+## ADR Engine charts
+
+Andre's ADR Engine (a Psych Engine fork) keeps its charts in formats of its own; the game reads them all with code of its own (3.0.1), told apart by their first bytes:
+
+| Format | What it is |
+|---|---|
+| FNFEBIN 1 to 5 (`.bin`; `.bin.zst` packed with Zstandard) | The Rust Editor's binary chart, big-endian: the song's fields, then its sections (length in steps, `mustHitSection`, notes as a time, a lane and a hold: lanes 0 to keys - 1 the opponent's, the rest the player's, whatever the section says) and, from FNFEBIN 4, **compact patterns** - a number of notes on a lane spread over a section's rows - read as all of the notes they hold (ADR Engine plays at most 100,000 a lane and 50 million in all; the game has no such top) |
+| `.adrc` | A zip of `Stuff.json` (the song), `Sections.json` and `Notes.json` (the notes and patterns, the lanes as FNFEBIN's) |
+| `.adrcbin` | `ADRCBIN1`, a JSON header, then an FNFEBIN 5, packed with Zstandard or as it is |
+| `.adrcx` | `ADRCX001` and a table of chunks (META, SECT, NOTE), each packed with Zstandard; NOTE is an FNFEBIN 5 |
+| `.adrcbinf` | The ADRC Chart Bin Format: a Psych chart's JSON without its notes, then every note a record of its own (its time and lane as differences from the note before, its hold), arithmetic-coded, then a CRC-32 of it all |
+| `.adr` (`.tbl`) | ADR Engine's packed chart: threadripper's `.thr` layout ([above](#threadripper-charts-thr)) with ADR's own marks |
+
+They are listed in song folders as any chart (`<song>-<difficulty>.adrcbinf`, `<song>.adrcx` as Normal...), opened in the chart editor and read by the Chart Converter, JSON merging and `--convert`. **The game writes `.adrcbinf` and `.adr`** - the chart editor's Save as, the Chart Converter, JSON merging, SNIFF's Save as, `--convert`, `--merge` and `--max-notes` - every note a record of its own (a stack as that many records, never a pattern), up to 2^53 - 1 notes (ADR Engine counts them in 64-bit floating point); times and holds are kept to the ninth decimal place of a millisecond (fewer past 37 minutes).
+
 ## Count charts (.raid, iutk)
 
 Some engines store a chart as **cells**: a time, a lane and how many notes are stacked there. The game plays these as its own charts: each cell is one note that counts as all of its notes (one press hits the stack, and score, combo, misses and every total count each note). Counts are exact at any size and have **no top**, in songs and in the editor alike: a number takes as many 64-bit words as it needs, as far as the memory goes (2^65,536 − 1, a number of 19,729 digits, takes 8 KB; 2^10,000,000 − 1 takes 1.2 MB); a note holds up to 4,294,967,295 itself, more go to a table of the chart, each different count kept once. A song folder with either of these files lists it as a difficulty.
@@ -130,6 +146,8 @@ SNIFF reads one pattern of a project charted for it (its keys C3–D#3 and C4–
 |---|---|---|---|
 | Overflow Redemption but spam is extremely amplified | 13.7 GB (zipped), FL Studio 26.1.4, 522 BPM | **170,924,744,927,807** | `unzip -p ... \| godshand --convert "-#playlist" ... --offset 14751` |
 | The System Failure Trap but spam is extremely amplified | 467.2 GiB (156 MB as `.xz`), FL Studio 26.1.4, the song at 346 BPM | **5,083,738,807,776,480** | `xz -dc ... \| godshand --convert "-#playlist" ... --bpm 346 --offset 11088` |
+
+- **Fast boot** (issue #211; FL Studio 26.1.4.5589, its vocals project of 15.25 GiB, 327 BPM, PPQ 960 with 16 steps a beat): 38 patterns with notes, 659,555,864 note records, 5,907,310 clips — **463,205,366,907,408 notes** (231,602,686,399,602 the player's, 231,602,680,507,806 the opponent's), every one FL Studio plays (`godshand --count-flp` counts the same). Made into a `.ghx.zst` at once (`godshand --convert "<the project>.flp#playlist" fast-boot-GHX.ghx.zst --title "Fast boot"`: 21 minutes on 4 cores, the project read in 23 s), a `.ghx` of 262 GB packed in 130 MB, never whole on the disk: in the "charts made in sniff - every note" mod pack, without the song's audio (its author's). The project's own sheet says 463,205,402,936,926: it takes 1,540 clips of each G4 pattern where the playlist has 1,520, and 33,556,062 notes for the patterns that play 39,469,584.
 
 - **Making one**: `godshand --convert "song.flp#playlist" <out.ghx|.json|.ghc|.ghb|.ghn|.thr|.bin>`; the chart loader reads `song.flp#playlist` too. Every note of a project is a note listed (each one a clip plays), so its charts are no compressed spam. Past a billion notes a `.ghx` lists every one as [revision 3](#past-a-billion-notes) — gigabytes: Overflow Redemption's would take about 89 GB, The System Failure Trap's about 2.5 TB (`godshand --convert <song>-GHC.ghc <song>-GHX.ghx` makes them where the disk holds that; with less room nothing is written, and it says so) —; the other formats list as many as they hold (a `.ghc`, `.ghb` or `.ghn` 4,294,967,295, a `.thr` 2^53, iutk's `.bin` 2,147,483,647), and none keeps them counted any more (2.9.0).
 

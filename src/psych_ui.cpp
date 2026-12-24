@@ -498,7 +498,7 @@ int PsychUi::load(const std::string& folder, std::string& report, const std::vec
         }
     }
     auto sound = [&](Sfx id, const std::string& name) {
-        const std::string p = findAny(f, {"sounds/" + name + ".ogg", "sounds/" + name + ".mp3", "sounds/" + name + ".wav"}, ownRoots_);
+        const std::string p = findAny(f, {"sounds/" + name + ".ogg", "sounds/" + name + ".mp3", "sounds/" + name + ".wav", "sounds/" + name + ".flac"}, ownRoots_);
         if (!p.empty()) {
             sounds_.push_back({int(id), p});
             ++found;

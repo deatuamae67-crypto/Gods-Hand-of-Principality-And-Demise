@@ -48,7 +48,7 @@ bool audioName(std::string_view name) {
     const size_t dot = name.rfind('.');
     if (dot == std::string_view::npos) return false;
     const std::string ext = lower(std::string(name.substr(dot)));
-    return ext == ".mp3" || ext == ".ogg" || ext == ".wav";
+    return ext == ".mp3" || ext == ".ogg" || ext == ".wav" || ext == ".flac";
 }
 
 std::vector<std::string> tracksIn(const fs::path& dir) {

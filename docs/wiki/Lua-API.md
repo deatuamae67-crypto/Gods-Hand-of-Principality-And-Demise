@@ -12,7 +12,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 |---|---|
 | `addInstance(tag, inFront)` | Puts an object made by createInstance in the game. |
 | `addLuaSprite(tag, inFront)` | Puts the sprite in the game: behind the characters, or in front of everything. |
-| `createInstance(tag, className, args)` | Psych 0.7.3: an object as `new className(args)` would make it: `Character` (x, y, name, isPlayer), `FlxSprite`, `FlxText`. |
+| `createInstance(tag, className, args)` | Psych 0.7.3: an object as `new className(args)` would make it: `Character` (x, y, name, isPlayer), `FlxSprite`, `FlxText`, `FlxBackdrop` (graphic, repeatAxes, spacingX, spacingY: its picture repeated across the view, 3.0.1). |
 | `getGraphicMidpointX(tag)` | The X of its picture's centre. |
 | `getGraphicMidpointY(tag)` | The Y of its picture's centre. |
 | `getMidpointX(tag)` | The X of its centre. |
@@ -24,7 +24,7 @@ See also: [Callbacks](Callbacks.md), [HScript](HScript.md), [Shaders](Shaders.md
 | `loadFrames(tag, image, spriteType)` | Another atlas for the sprite. |
 | `loadGraphic(tag, image, gridX, gridY)` | Another picture for the sprite (a grid cuts it into frames). As Flixel's: a width alone (`loadGraphic(tag, 'icons/icon-x', 150)`) cuts frames that wide and as high as the picture, and a size bigger than the picture keeps it whole (2.9.2, issue #196). |
 | `luaSpriteExists(tag)` | Whether a sprite with that tag exists. |
-| `makeAnimatedLuaSprite(tag, image, x, y, spriteType)` | A sprite with a Sparrow (.xml) or Packer (.txt) atlas, for animations. |
+| `makeAnimatedLuaSprite(tag, image, x, y, spriteType)` | A sprite with a Sparrow (.xml), TexturePacker (.json, 3.0.1) or Packer (.txt) atlas, for animations. |
 | `makeGraphic(tag, width, height, color)` | Fills the sprite with one colour (`'FF0000'`, `'0xFFFF0000'`, a colour name). |
 | `makeLuaSprite(tag, image, x, y)` | A sprite from `images/<image>.png` (no image: an empty one for makeGraphic). |
 | `makeSprite(tag, image, x, y)` | Old name of makeLuaSprite. |
@@ -265,7 +265,7 @@ Tweens and timers are kept by tag, as in Psych 0.4 to 0.7.3 and JS Engine: a new
 | `setCharacterX(type, x)` | Moves a character. |
 | `setCharacterY(type, y)` | Moves a character. |
 | `setHealth(value)` | Sets it. |
-| `setHealthBarColors(left, right)` | The health bar's colours. |
+| `setHealthBarColors(left, right)` | The health bar's colours. `setProperty('dad.healthColorArray', {255, 0, 0})` sets a character's own (one item too: `'dad.healthColorArray[0]'`), and `callMethod('reloadHealthBarColors')` puts the bar back to Dad's and Boyfriend's (3.0.1, issue #212). Char-Based notes take the bar's colours. |
 | `setHits(value)` | Sets them. |
 | `setMisses(value)` | Sets them. |
 | `setRatingFC(text)` | The FC text shown. |

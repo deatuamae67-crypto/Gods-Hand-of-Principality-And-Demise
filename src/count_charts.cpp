@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "adr_chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "thr_chart.hpp"
@@ -1576,9 +1577,10 @@ bool writeGhn(const std::string& path, const Chart& chart, std::string& err, Ghn
 CountChartKind countChartKind(const std::string& path) {
     if (isThrChart(path)) return CountChartKind::Thr;
     std::string head;  // a mod's file read inside its zip too
-    if (!vfs::readHead(path, head, 5)) return CountChartKind::None;
+    if (!vfs::readHead(path, head, 16)) return CountChartKind::None;
+    if (adrChartKindOf(path, head) != AdrChartKind::None) return CountChartKind::Adr;  // ADR Engine's
     unsigned char m[5] = {};
-    const size_t n = head.size();
+    const size_t n = std::min<size_t>(head.size(), 5);
     std::memcpy(m, head.data(), n);
     if (n == 5 && std::memcmp(m, "FNC1", 4) == 0 && m[4] >= 2 && m[4] <= 4) return CountChartKind::Fnc1;
     if (n >= 4 && std::memcmp(m, "RAID", 4) == 0) return CountChartKind::Raid;
@@ -1597,6 +1599,7 @@ bool loadCountChart(const std::string& path, Chart& out, std::string& err) {
         case CountChartKind::Raid: return loadRaid(path, out, err);
         case CountChartKind::Ghn: return loadGhn(path, out, err);
         case CountChartKind::Thr: return loadThrChart(path, out, err);
+        case CountChartKind::Adr: return loadAdrChart(path, out, err);
         default: err = path + " is not a chart this game counts"; return false;
     }
 }
@@ -1940,7 +1943,8 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     bool ok;
     std::string saved = out;
     // Every note listed in any of them (2.9.0): .ghx any number the disk
-    // holds, .thr 2^53, .ghc, .ghb and .ghn 4,294,967,295, iutk .bin 2^31 - 1.
+    // holds, .thr, ADR Engine's .adr and .adrcbinf 2^53, .ghc, .ghb and .ghn
+    // 4,294,967,295, iutk .bin 2^31 - 1.
     if (endsWithI(out, kGhxExt) || zst::isPackedChart(out)) {  // (x.ghx.zst: packed as it is written, 2.9.1)
         ok = writeChartAsOwn(out, c, saved, err);
     } else if (endsWithI(out, kBinaryChartExt) || endsWithI(out, kBigitChartExt)) {
@@ -1950,14 +1954,16 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
              (endsWithI(out, kBinaryChartExt) ? writeBinaryChart(out, j, sn, 3, err) : writeBigitChart(out, j, sn, err));
     } else if (endsWithI(out, kCountChartExt)) {
         ok = writeGhn(out, c, err);
-    } else if (endsWithI(out, kThrExt)) {
+    } else if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt)) {
         ok = writeThrChart(out, c, err);
+    } else if (endsWithI(out, kAdrcBinFExt)) {
+        ok = writeAdrcBinF(out, c, err);
     } else if (endsWithI(out, ".bin")) {
         ok = writeFnc1(out, c, err);
     } else if (endsWithI(out, ".json")) {
         ok = writeChartAsJson(out, c, err);
     } else {
-        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr or .bin";
+        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
         ok = false;
     }
     if (!ok) {
@@ -2162,9 +2168,13 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
         return false;
     }
-    if (endsWithI(out, kThrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
-        if (!writeThrChart(out, c, err)) return false;
-        return done(c.playerNotes + c.opponentNotes, "(threadripper .thr)");
+    if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
+        if (!writeThrChart(out, c, err)) return false;  // ADR Engine's .adr: the same, with its own marks
+        return done(c.playerNotes + c.opponentNotes, endsWithI(out, kAdrExt) ? "(ADR Engine .adr)" : "(threadripper .thr)");
+    }
+    if (endsWithI(out, kAdrcBinFExt)) {  // ADR Engine's ADRC Chart Bin Format: every note a record
+        if (!writeAdrcBinF(out, c, err)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(ADR Engine .adrcbinf, every note a record)");
     }
     if (endsWithI(out, ".bin")) {
         if (!writeFnc1(out, c, err)) return false;
@@ -2174,7 +2184,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr or .bin";
+    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
     return false;
 }
 
@@ -2233,7 +2243,10 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     // A .zst to what it holds (x.ghx.zst to a .ghx): unpacked, byte for
     // byte. A .ghx packed so to any other format: read where it is, every
     // note, nothing unpacked to the disk (zst_file.hpp).
-    if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx"))) return unpackChartFile(in, out);
+    // ADR Engine's FNFEBIN packed (x.bin.zst) is a chart: read as one, unpacked only into its .bin.
+    const bool adrPacked = endsWithI(in, ".bin.zst") && adrChartKind(in) == AdrChartKind::FnfBin;
+    if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx")) && !(adrPacked && !endsWithI(out, ".bin")))
+        return unpackChartFile(in, out);
     if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
         // A .ghx into x.ghx.zst (2.9.1): packed byte for byte, as it is.
         namespace fs = std::filesystem;

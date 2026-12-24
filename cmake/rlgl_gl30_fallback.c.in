@@ -1,0 +1,74 @@
+#if defined(GRAPHICS_API_OPENGL_33)
+// GhGl30Fallback (Pulseforge Rewrite, issue #213): raylib's OpenGL 3.3 code
+// on the OpenGL 3.0 to 3.2 contexts older drivers give (Intel HD Graphics
+// 2000 and 3000: 3.1; rcore_desktop_glfw.c asks for them when 3.3 is not
+// there). GLSL 330 shaders are compiled as the context's own GLSL (150, 140
+// or 130), and grey pictures go up as RGBA where the driver has no texture
+// swizzles (OpenGL 3.3's, or an extension). Nothing changes on 3.3 and on.
+static int GhGlContextVersion(void)
+{
+    static int version = 0;
+    if (version == 0)
+    {
+        GLint major = 0, minor = 0;
+        glGetIntegerv(GL_MAJOR_VERSION, &major);
+        glGetIntegerv(GL_MINOR_VERSION, &minor);
+        version = (major >= 3)? major*10 + minor : 33;
+    }
+    return version;
+}
+static bool GhGlHasSwizzle(void)
+{
+    static int has = -1;
+    if (has < 0)
+    {
+        has = (GhGlContextVersion() >= 33)? 1 : 0;
+        GLint count = 0;
+        if (has == 0) glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+        for (GLint i = 0; (i < count) && (has == 0); i++)
+        {
+            const char *ext = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+            if ((ext != NULL) && ((strcmp(ext, "GL_ARB_texture_swizzle") == 0) || (strcmp(ext, "GL_EXT_texture_swizzle") == 0))) has = 1;
+        }
+    }
+    return has == 1;
+}
+// A copy of a shader's code in the context's GLSL (NULL: it is fine as it is)
+static char *GhGlslForContext(const char *code)
+{
+    const int version = GhGlContextVersion();
+    if ((version >= 33) || (code == NULL)) return NULL;
+    const char *at = strstr(code, "#version 330");
+    if (at == NULL) return NULL;
+    const size_t length = strlen(code);
+    char *copy = (char *)RL_MALLOC(length + 1);
+    if (copy == NULL) return NULL;
+    memcpy(copy, code, length + 1);
+    char *number = copy + (at - code) + 9;
+    memcpy(number, (version >= 32)? "150" : (version >= 31)? "140" : "130", 3);
+    if ((version < 32) && (strncmp(number + 3, " core", 5) == 0)) memset(number + 3, ' ', 5);
+    return copy;
+}
+// A grey picture (or grey with alpha) as RGBA, for a context without
+// swizzles (NULL: none needed)
+static unsigned char *GhGreyAsRgba(const void *data, int width, int height, int format)
+{
+    if ((data == NULL) || (width <= 0) || (height <= 0)) return NULL;
+    if ((format != RL_PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) && (format != RL_PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA)) return NULL;
+    if (GhGlHasSwizzle()) return NULL;
+    const unsigned char *src = (const unsigned char *)data;
+    const size_t pixels = (size_t)width*(size_t)height;
+    unsigned char *rgba = (unsigned char *)RL_MALLOC(pixels*4);
+    if (rgba == NULL) return NULL;
+    const int withAlpha = (format == RL_PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA);
+    for (size_t i = 0; i < pixels; i++)
+    {
+        const unsigned char grey = withAlpha? src[2*i] : src[i];
+        rgba[4*i] = grey;
+        rgba[4*i + 1] = grey;
+        rgba[4*i + 2] = grey;
+        rgba[4*i + 3] = withAlpha? src[2*i + 1] : 255;
+    }
+    return rgba;
+}
+#endif

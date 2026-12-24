@@ -17,7 +17,7 @@
 //
 // Parts can be in any format the game reads (issue #77): Psych's JSON, the
 // game's .ghx (and its old .ghc, .ghb and .ghn), the threadripper engine's
-// .thr, the iutk engine's .bin, R-Slice's .raid... - mixed as they come. The
+// .thr, the iutk engine's .bin, R-Slice's .raid, ADR Engine's... - mixed as they come. The
 // merged chart is written as its name's extension says: .json (written as it
 // is made, in the memory of one part), or .ghx, .thr or .bin (made in memory,
 // with no JSON in between: a fraction of the time and the size).

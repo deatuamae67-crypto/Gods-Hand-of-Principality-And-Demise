@@ -42,9 +42,17 @@
 namespace gh {
 
 constexpr const char* kThrExt = ".thr";
+// ADR Engine's packed chart (.adr): the same layout, its files' magics
+// "ADRN", "ADRS", "ADRL" for "TBLN"..., its metadata under "adr" (with
+// "sectionDefaults" and "sectionExtras" for the sections' other fields).
+// Read with the .thr and Table Engine's .tbl, and written as threadripper's
+// .thr is (every note a record).
+constexpr const char* kAdrExt = ".adr";
 
-bool isThrChart(const std::string& path);  // a zip archive named .thr (or x.thr#2: a bundle's second chart)
-// "x.thr#2": the second chart of a bundle (part 1); a plain x.thr is part 0.
+// A name a .thr-layout bundle has: .thr, .adr or .tbl (any case).
+bool thrBundleName(const std::string& name);
+bool isThrChart(const std::string& path);  // a zip archive named so (or x.thr#2: a bundle's second chart)
+// "x.thr#2" (x.adr#2...): the second chart of a bundle (part 1); a plain x.thr is part 0.
 bool thrChartPath(const std::string& path, std::string& file, int& part);
 bool loadThrChart(const std::string& path, Chart& out, std::string& err);
 // The names of the charts a .thr holds (a bundle holds several; "" when

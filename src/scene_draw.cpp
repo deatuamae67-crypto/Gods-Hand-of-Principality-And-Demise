@@ -524,6 +524,56 @@ Vector2 SceneRenderer::toScreen(const Camera& c, float x, float y, float sfx, fl
 }
 
 void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
+    if (!s.repeatAxes) {
+        drawSpriteAt(s, cam, 0, 0);
+        return;
+    }
+    // FlxBackdrop (issue #212): copies of the picture over the camera's whole
+    // view on its repeat axes, (frame + spacing) * scale apart, as
+    // flixel-addons draws one.
+    if (!s.graphic || s.graphic->frames.empty() || s.scaleX == 0 || s.scaleY == 0 || cam.zoom == 0) return;
+    const float stepX = (s.frameW + s.spacingX) * std::fabs(s.scaleX), stepY = (s.frameH + s.spacingY) * std::fabs(s.scaleY);
+    // Where the sprite itself would go, before the camera (as drawSpriteAt places it)...
+    const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
+    const float px = s.x - cam.scrollX * s.scrollX - s.offsetX + s.originX;
+    const float py = s.y - cam.scrollY * s.scrollY - s.offsetY + s.originY;
+    float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f;
+    for (int k = 0; k < 4; ++k) {
+        const float ux = ((k == 1 || k == 2 ? s.frameW : 0.0f) - s.originX) * s.scaleX;
+        const float uy = ((k >= 2 ? s.frameH : 0.0f) - s.originY) * s.scaleY;
+        const float wx = px + ux * cs - uy * sn, wy = py + ux * sn + uy * cs;
+        bx0 = std::min(bx0, wx), bx1 = std::max(bx1, wx), by0 = std::min(by0, wy), by1 = std::max(by1, wy);
+    }
+    // ...and the camera's view in the same space: the screen's corners taken
+    // back through the camera's zoom, angle, shake and position.
+    const float cx = scene::kW * 0.5f, cy = scene::kH * 0.5f;
+    const float car = -cam.angle * float(kPi) / 180.0f, cc = std::cos(car), csn = std::sin(car);
+    float vx0 = 1e30f, vx1 = -1e30f, vy0 = 1e30f, vy1 = -1e30f;
+    for (int k = 0; k < 4; ++k) {
+        const float dx = (k == 1 || k == 2 ? float(scene::kW) : 0.0f) - cx - cam.shakeX - cam.x;
+        const float dy = (k >= 2 ? float(scene::kH) : 0.0f) - cy - cam.shakeY - cam.y;
+        const float wx = cx + (dx * cc - dy * csn) / cam.zoom, wy = cy + (dx * csn + dy * cc) / cam.zoom;
+        vx0 = std::min(vx0, wx), vx1 = std::max(vx1, wx), vy0 = std::min(vy0, wy), vy1 = std::max(vy1, wy);
+    }
+    double i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+    if ((s.repeatAxes & 1) && stepX > 0.5f) {
+        i0 = std::ceil((double(vx0) - bx1) / stepX);
+        i1 = std::floor((double(vx1) - bx0) / stepX);
+    }
+    if ((s.repeatAxes & 2) && stepY > 0.5f) {
+        j0 = std::ceil((double(vy0) - by1) / stepY);
+        j1 = std::floor((double(vy1) - by0) / stepY);
+    }
+    if (i1 < i0 || j1 < j0) return;  // no copy in view
+    // At most 4096 copies (a picture a few pixels wide on a far zoomed-out camera).
+    const double cols = std::min(i1 - i0 + 1, 4096.0);
+    i1 = i0 + cols - 1;
+    j1 = j0 + std::min(j1 - j0 + 1, std::floor(4096.0 / cols)) - 1;
+    for (double j = j0; j <= j1; ++j)
+        for (double i = i0; i <= i1; ++i) drawSpriteAt(s, cam, float(i * stepX), float(j * stepY));
+}
+
+void SceneRenderer::drawSpriteAt(const Sprite& s, const Camera& cam, float addX, float addY) {
     if (!s.graphic || s.graphic->frames.empty()) return;
     const float alpha = s.alpha * cam.alpha;
     if (alpha <= 0.002f || s.scaleX == 0 || s.scaleY == 0) return;
@@ -573,8 +623,8 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
 
     // Sprite transform (Flixel drawComplex), then the camera.
     const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
-    const float px = s.x - cam.scrollX * s.scrollX - s.offsetX + s.originX;
-    const float py = s.y - cam.scrollY * s.scrollY - s.offsetY + s.originY;
+    const float px = s.x + addX - cam.scrollX * s.scrollX - s.offsetX + s.originX;
+    const float py = s.y + addY - cam.scrollY * s.scrollY - s.offsetY + s.originY;
     Vector2 pts[4];
     for (int i = 0; i < 4; ++i) {
         const float ux = (lx[i] - s.originX) * s.scaleX, uy = (ly[i] - s.originY) * s.scaleY;

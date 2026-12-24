@@ -92,6 +92,7 @@ public:
     virtual void insertToCustomSubstate(const std::string& tag) {}
     virtual bool loadSong(const std::string& name, int difficulty) { return false; }
     virtual void healthBarColors(uint32_t left, uint32_t right) {}
+    virtual void reloadHealthBarColors() {}  // Psych's: the bar back to the characters' healthColorArray
     virtual void timeBarColors(uint32_t left, uint32_t right) {}
     virtual bool shadersEnabled() { return true; }  // the "Shaders" option
     virtual std::string modsDir() { return ""; }    // saveFile/deleteFile stay inside it ("" = not allowed)
