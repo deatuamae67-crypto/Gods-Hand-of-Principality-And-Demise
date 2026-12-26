@@ -1649,3 +1649,5 @@ Bottom	Em baixo
 Top	Em cima
 Buttons opacity	Opacidade dos botões
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Ecrãs táteis: com que força o PAUSE, as setas, o OK, o BACK e os outros botões são desenhados.
+A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Um ficheiro MIDI com o PPQ escolhido (96 a 15630): cada nota uma nota MIDI, as teclas do SNIFF, as suas mudanças de tempo.
+PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ: %d   (ESQUERDA/DIREITA; SHIFT um a um, CTRL cem a cem: 96 a 15630)

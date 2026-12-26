@@ -39,6 +39,7 @@
 #include "audio.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
@@ -78,10 +79,11 @@ const Color kSoundColor{150, 150, 175, 255};
 // listing every note, as a note of its own (no note counting for more) - and
 // the .ghx packed with Zstandard as it is written, .ghx.zst (2.9.1), played
 // as it is; ADR Engine's .adr and .adrcbinf (3.0.1), every note a record.
-constexpr int kSaveFormats = 10;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".adr", ".adrcbinf"};
+// And a MIDI file (issue #233): every note a MIDI note, SNIFF's keys, at the PPQ chosen.
+constexpr int kSaveFormats = 11;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".adr", ".adrcbinf", ".mid"};
 const char* kSaveExts[kSaveFormats] = {".json",       kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt,
-                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt};
+                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt,   ".mid"};
 
 // The chart as SAVE's format `format`.
 bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
@@ -96,6 +98,7 @@ bool writeSniffAs(int format, const std::string& path, const Chart& c, std::stri
         case 6:
         case 8: return writeThrChart(path, c, err);  // (x.adr: with ADR Engine's marks)
         case 9: return writeAdrcBinF(path, c, err);
+        case 10: return writeChartMidi(path, c, midiPpq(), err);
         default: return writeFnc1(path, c, err);
     }
 }
@@ -620,8 +623,8 @@ private:
     // The tempo: as set, else the first file's (SNIFF's BPM), else 120.
     std::vector<TempoPoint> tempoShown() const {
         if (!tempo_.empty()) return tempo_;
-        for (const SniffSource& s : sources_)
-            if (s.bpm() > 0) return {{0, s.bpm(), 0}};
+        for (const SniffSource& s : sources_)  // a MIDI file's tempo map too (issue #233)
+            if (std::vector<TempoPoint> m = s.tempoMap(); !m.empty()) return m;
         return {{0, 120, 0}};
     }
     Chart grid() const {
@@ -635,10 +638,7 @@ private:
     void takeTempo() {
         if (!tempo_.empty()) return;
         for (const SniffSource& s : sources_)
-            if (s.bpm() > 0) {
-                tempo_ = {{0, s.bpm(), 0}};
-                return;
-            }
+            if (!(tempo_ = s.tempoMap()).empty()) return;
     }
 
     // ----------------------------------------------------------- loading --
@@ -1065,7 +1065,9 @@ private:
         const std::string path = stem + kSaveExts[format_];
         // The same chart saved before in another format would be read
         // instead (the game plays one chart a name): it steps aside as .bak.
-        // A .thr of several charts (a song's difficulties) stays.
+        // A .thr of several charts (a song's difficulties) stays; a MIDI
+        // file is no chart the game plays: the charts stay beside it.
+        if (!isMidiName(path))
         for (const char* o : {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin",
                               ".raid", kAdrExt, ".tbl", kAdrcBinFExt, ".adrcbin", ".adrcx", ".adrc", ".bin.zst"}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;

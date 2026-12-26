@@ -68,6 +68,9 @@ struct SniffSource {
     int ppqn() const { return project ? project->ppqn : 96; }
     double bpm() const { return project ? project->bpm : 0.0; }
     double lengthBeats() const;  // to the end of its last note, in whole bars
+    // Its tempo: a MIDI file's tempo map (every change, issue #233), else its
+    // BPM from 0; empty when it has none.
+    std::vector<TempoPoint> tempoMap() const;
 };
 
 // A file bigger than this is not kept in memory: it is converted as it is read.

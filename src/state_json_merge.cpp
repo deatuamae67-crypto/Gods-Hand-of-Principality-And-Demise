@@ -110,6 +110,7 @@ constexpr OutFormat kOutFormats[] = {
     {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
     {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
     {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
+    {".mid", "A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes."},
 };
 int& outFormat() {  // the one chosen, kept while the game runs
     static int f = 0;
@@ -137,7 +138,7 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
     auto taken = [&](const std::string& name) {
         std::error_code ec;
         for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc",
-                              ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst"})
+                              ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst", ".mid"})
             if (fs::exists(dir / pathOf(name + e), ec)) return true;
         return false;
     };

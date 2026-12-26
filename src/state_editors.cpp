@@ -34,6 +34,7 @@
 #include "basegame.hpp"
 #include "char_files.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "common.hpp"
 #include "count_charts.hpp"
@@ -505,6 +506,15 @@ public:
             sfxPlay(Sfx::Scroll);
             rows();
         }
+        // A MIDI file's PPQ (issue #233): LEFT/RIGHT the usual ones, with
+        // SHIFT one by one, with CTRL a hundred at a time (96 to 15630).
+        if (midiTarget() && (in.arrowLeft() || in.arrowRight())) {
+            const int by = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT)       ? 1
+                           : in.isDown(KEY_LEFT_CONTROL) || in.isDown(KEY_RIGHT_CONTROL) ? 100
+                                                                                          : 0;
+            setMidiPpq(midiPpqStep(midiPpq(), in.arrowRight() ? 1 : -1, by));
+            sfxPlay(Sfx::Scroll);
+        }
         const int n = int(rows_.size());
         if (n == 0) return;
         if (in.up()) sel_ = (sel_ + n - 1) % n;
@@ -526,6 +536,9 @@ public:
         gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
         gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn, .ghb and ADR Engine's: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
+        if (midiTarget())
+            gfx::text(FontId::Ui, TextFormat(i18n::trf("PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)"), midiPpq()), gfx::W - 60, 100, 15,
+                      kGold, Align::Right);
         drawSearch();
         std::lock_guard<std::mutex> lk(mtx_);
         if (rows_.empty())
@@ -561,10 +574,15 @@ public:
             return t;
         }
         t.keys = {{"CONVERT ALL", KEY_A}, {"FORMAT", KEY_F}, {"SEARCH", KEY_S}};
+        if (midiTarget()) {  // the MIDI file's PPQ (issue #233)
+            t.keys.push_back({"PPQ -", KEY_LEFT});
+            t.keys.push_back({"PPQ +", KEY_RIGHT});
+        }
         return t;
     }
 
 private:
+    static bool midiTarget() { return isMidiName(kTargets[target()].ext); }
     struct Row {
         std::string song, diff, from, to, note;  // from: the file read; to: the file written
         uint64_t fromBytes = 0, toBytes = 0;
@@ -589,6 +607,7 @@ private:
         {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53."},
         {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53."},
         {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647."},
+        {".mid", "A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes."},
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).

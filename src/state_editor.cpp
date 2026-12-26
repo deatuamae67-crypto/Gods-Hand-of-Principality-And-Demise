@@ -31,6 +31,7 @@
 #include "audio_decode.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "chart_tools.hpp"
 #include "count_charts.hpp"
@@ -190,6 +191,10 @@ public:
             saveProgress_->cancel = true;
             saver_.join();
         }
+        if (midiExport_.valid()) {  // a MIDI export too (issue #233)
+            midiProgress_->cancel = true;
+            midiExport_.wait();
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             ghxProgress_->cancel = true;
@@ -245,7 +250,7 @@ public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
-        bool busy = saver_.joinable();  // a long save: it can be stopped
+        bool busy = saver_.joinable() || midiExport_.valid();  // a long save (or MIDI export): it can be stopped
 #ifdef GH_ENABLE_GHX
         busy = busy || ghxExport_.valid();
 #endif
@@ -258,6 +263,15 @@ public:
     void update(double dt) override {
         App& a = app();
         Input& in = a.input;
+        if (midiExport_.valid()) {  // a MIDI file being written (issue #233): ESC stops it
+            if (midiExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                if (in.back()) midiProgress_->cancel = true;
+                return;
+            }
+            flash(midiExport_.get());
+            midiProgress_.reset();
+            return;
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             if (ghxExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
@@ -535,6 +549,12 @@ public:
         const Color bg = loaded_ ? theme().bg : Color{14, 10, 22, 255};
         ClearBackground(bg);
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, bg);
+        if (midiExport_.valid()) {
+            gfx::text(FontId::Ui, ghxProgressText(*midiProgress_), gfx::W / 2, gfx::H / 2 - 24, 28, WHITE, Align::Center);
+            gfx::text(FontId::Ui, "Exporting the MIDI file    ESC to cancel", gfx::W / 2, gfx::H / 2 + 24, 22, WHITE, Align::Center);
+            gfx::endCanvas();
+            return;
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             gfx::text(FontId::Ui, ghxProgressText(*ghxProgress_), gfx::W / 2, gfx::H / 2 - 24, 28, WHITE, Align::Center);
@@ -1681,6 +1701,8 @@ private:
                     m.type = typeId(noteTypes_[size_t(typeIdx_)]);
                     userSel_ = true;
                     dirty_ = true;
+                } else if (ezMode_ && ezPattern_ && ezErase_) {
+                    ezErasePattern(size_t(hit));
                 } else {
                     snapshotRange(n.t, n.t);
                     notes_.erase(notes_.begin() + hit);
@@ -2248,6 +2270,40 @@ private:
         std::string saved, err;
         GhxWriteStats st;
     };
+
+    // The chart as a MIDI file beside it (issue #233), at the PPQ chosen:
+    // every note a MIDI note of its own (a stack as many), SNIFF's keys and
+    // section marks, the tempo changes. The chart's own files stay as they
+    // are; written on a thread (billions of notes take a while: ESC stops it).
+    std::shared_ptr<GhxProgress> midiProgress_;
+    std::future<std::string> midiExport_;
+    void exportMidi() {
+        if (midiExport_.valid() || saver_.joinable()) return;
+        auto chart = std::make_shared<Chart>();
+        std::string err;
+        if (notes_.empty()) {
+            flash("MIDI export: the chart has no notes");
+            return;
+        }
+        if (!chartForCount(*chart, err, false)) {
+            flash("MIDI export: " + err);
+            return;
+        }
+        const fs::path from = toPath(savePath());
+        const std::string dest = pathStr(from.parent_path() / toPath(pathStr(from.stem()) + ".mid"));
+        const int ppq = midiPpq();
+        midiProgress_ = std::make_shared<GhxProgress>();
+        midiExport_ = std::async(std::launch::async, [chart, dest, ppq, p = midiProgress_] {
+            setGhxProgress(p.get());
+            std::string why;
+            MidiWriteStats st;
+            const bool ok = writeChartMidi(dest, *chart, ppq, why, &st);
+            setGhxProgress(nullptr);
+            if (!ok) return why == kGhxStopped ? std::string("MIDI export stopped: nothing was written") : "MIDI export: " + why;
+            return "Exported " + Count(st.notes).grouped() + " notes as " + pathStr(toPath(dest).filename()) + " (" + std::to_string(ppq) +
+                   " PPQ, SNIFF reads it back)";
+        });
+    }
 
 #ifdef GH_ENABLE_GHX
     std::shared_ptr<GhxProgress> ghxProgress_;
@@ -3452,6 +3508,11 @@ private:
 #ifdef GH_ENABLE_GHX
                 if (ui_.button(row(), "Export GHX copy (unit notes only)")) exportGhxCopy();
 #endif
+                {  // a MIDI file of the chart, at the PPQ chosen (issue #233)
+                    double ppq = midiPpq();
+                    if (ui_.stepper(row(), "MIDI PPQ", ppq, 24, kMidiPpqMin, kMidiPpqMax, "%.0f")) setMidiPpq(int(std::lround(ppq)));
+                    if (ui_.button(row(), "Export MIDI (.mid)")) exportMidi();
+                }
                 if (ui_.button(half(0), "Reload audio")) reloadAudio();
                 if (ui_.button(half(1), reloadArmed_ ? "Reload: unsaved, again" : "Reload chart")) reloadChart();
                 y += 30 + gap;
@@ -3910,6 +3971,53 @@ private:
                 note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", fmtCount(Count::fromDouble(placed)).c_str(), ezMult_)
                              : "Placing a note places Spam Count x Spam Multiplier notes when on.");
                 y += 4;
+                heading("Patterns (as in ADR Engine)");
+                ui_.check(row(), "Spam along a pattern", ezPattern_);
+                if (ezPattern_) {
+                    const auto& presets = edtools::patternPresets();
+                    static std::vector<std::string> names;
+                    if (names.empty())
+                        for (const auto& pr : presets) names.push_back(pr.name);
+                    if (ui_.choice(row(), "Pattern", names, ezPreset_, 128) && presets[size_t(ezPreset_)].steps[0]) {
+                        edtools::setPattern(ezPat_, presets[size_t(ezPreset_)].steps);
+                        ezPatLen_ = ezPat_.length;
+                    }
+                    if (ui_.stepper(row(), "Steps", ezPatLen_, 1, 1, 16, "%.0f")) {
+                        ezPat_.length = int(ezPatLen_);
+                        syncPatternPreset();
+                    }
+                    // The steps, eight a row: a click turns one to the next arrow.
+                    static const char* const kStep[] = {"L", "D", "U", "R"};
+                    for (int line = 0; line < 2 && line * 8 < ezPat_.length; ++line) {
+                        const Rectangle r = row();
+                        const float bw = (r.width - 7 * 4) / 8;
+                        for (int i = 0; i < 8 && line * 8 + i < ezPat_.length; ++i) {
+                            uint8_t& st = ezPat_.steps[line * 8 + i];
+                            if (ui_.button({r.x + float(i) * (bw + 4), r.y, bw, r.height}, kStep[st & 3])) {
+                                st = uint8_t((st + 1) & 3);
+                                syncPatternPreset();
+                            }
+                        }
+                    }
+                    if (ui_.button(half(0), "Reverse")) {
+                        edtools::reversePattern(ezPat_);
+                        syncPatternPreset();
+                    }
+                    if (ui_.button(half(1), "Mirror")) {
+                        edtools::mirrorPattern(ezPat_);
+                        syncPatternPreset();
+                    }
+                    y += 30 + gap;
+                    note(TextFormat(i18n::trf("From the lane clicked: %s"), edtools::patternText(ezPat_).c_str()));
+                    ui_.stepper(row(), "End gap %", ezEndGap_, 1, 0, 50, "%.0f");
+                    ezPat_.endGapPct = ezEndGap_;
+                    note(ezEndGap_ > 0 ? TextFormat(i18n::trf("Each gap shorter: the last one %.0f percent of the first."), ezEndGap_)
+                                       : "0: the notes evenly apart.");
+                    ui_.check(row(), "A click on a note erases the pattern", ezErase_);
+                    if (ezErase_) ui_.stepper(row(), "Cycles", ezCycles_, 1, 1, 64, "%.0f");
+                    note("Spam Scroll Amount is not used along a pattern.");
+                    y += 4;
+                }
                 {
                     static const std::vector<std::string> ranges = {"This section", "Sections of the range", "The whole chart"};
                     ui_.choice(row(), "Tools act on", ranges, spamRange_, 128);
@@ -6770,13 +6878,49 @@ private:
                          notes_.size() - before >= kMaxAdded ? " (5,000,000 at most a click)" : ""));
     }
 
+    // The preset shown: the one with the pattern's steps, else Custom.
+    void syncPatternPreset() {
+        const auto& presets = edtools::patternPresets();
+        const std::string mine = edtools::patternLetters(ezPat_);
+        ezPreset_ = int(presets.size()) - 1;
+        for (size_t i = 0; i + 1 < presets.size(); ++i)
+            if (mine == presets[i].steps) ezPreset_ = int(i);
+    }
+    // A click on the note at `hit` with "A click on a note erases the
+    // pattern": it and the notes after it along the pattern go.
+    void ezErasePattern(size_t hit) {
+        const double total = std::max(0.0, std::floor(ezCount_ * ezMult_) - 1);
+        const double gap = sectionStepMs(sectionAt(notes_[hit].t)) / std::max(ezMult_, 1e-9);
+        ezPat_.endGapPct = ezEndGap_;
+        const std::vector<size_t> doomed = edtools::patternNotes(notes_, hit, total, gap, ezPat_, keys_, int(ezCycles_));
+        if (doomed.empty()) return;
+        snapshotRange(notes_[doomed.front()].t, notes_[doomed.back()].t);
+        Count count;
+        for (size_t i : doomed) count += stackOf(notes_[i]);
+        edtools::eraseNotes(notes_, doomed);
+        dirty_ = statsDirty_ = true;
+        flash(TextFormat(i18n::trf("Erased %s notes along the pattern"), fmtCount(count).c_str()));
+    }
+
     // EZ Spam Mode: a note placed at (t, col) brings Spam Count x Spam
     // Multiplier - 1 more, each 1/Multiplier step later and Scroll Amount
-    // lanes over (wrapping round both sides' lanes).
+    // lanes over (wrapping round both sides' lanes) - or, along a pattern,
+    // on its lanes from the lane clicked.
     void ezPlaceSpam(const EdNote& first) {
         const double total = std::floor(ezCount_ * ezMult_) - 1;  // the notes after the first
         if (!(total >= 1) || ezMult_ <= 0) return;
         const double gap = sectionStepMs(sectionAt(first.t)) / ezMult_;
+        if (ezPattern_) {
+            constexpr size_t kMaxAdded = 5000000;
+            ezPat_.endGapPct = ezEndGap_;
+            bool cut = false;
+            edtools::patternSpam(notes_, first, total, gap, ezPat_, keys_, kMaxAdded,
+                                 [](EdNote& n, double c, void* self) { static_cast<ChartEditorState*>(self)->setStack(n, Count::fromDouble(c)); },
+                                 this, &cut);
+            dirty_ = statsDirty_ = true;
+            if (cut) flash("EZ Spam: stopped at 5,000,000 notes of the editor (stacks of notes) for one click");
+            return;
+        }
         const int cols = keys_ * 2;
         const long long shift = (long long)std::fmod(std::floor(ezScroll_), double(cols));
         // Note k (1..total) is gap * k after the first and k * shift lanes over:
@@ -6966,6 +7110,13 @@ private:
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;
     double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1, ezPerHit_ = 2;
+    // Patterns (as in ADR Engine, issue #233): EZ Spam's notes on a pattern's
+    // lanes, the gaps evenly apart or shrinking; a click on a note erasing
+    // the notes along it.
+    bool ezPattern_ = false, ezErase_ = false;
+    int ezPreset_ = 0;
+    double ezPatLen_ = 4, ezEndGap_ = 0, ezCycles_ = 1;
+    edtools::SpamPattern ezPat_;
     long selEvent_ = -1;
     double cur_ = 0, lastT_ = 0, speed_ = 1, flashAt_ = -10, escAt_ = -10;
     double playRate_ = 1, instVol_ = 1, voiceVol_ = 1, copyBack_ = 1;

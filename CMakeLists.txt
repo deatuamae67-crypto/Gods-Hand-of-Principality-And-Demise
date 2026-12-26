@@ -209,6 +209,7 @@ add_library(gh_core STATIC
   src/json_merge.cpp
   src/thr_chart.cpp
   src/adr_chart.cpp
+  src/chart_midi.cpp
   src/ghx_chart.cpp
   src/ghx_listed.cpp
   src/ghx_pages.cpp

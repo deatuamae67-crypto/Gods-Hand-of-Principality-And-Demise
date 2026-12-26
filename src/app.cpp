@@ -34,6 +34,7 @@
 #include <typeinfo>
 
 #include "audio_decode.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "colorblind.hpp"
 #include "autochart.hpp"
@@ -551,6 +552,7 @@ int App::run(int argc, char** argv) {
         } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
         else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
         else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
+        else if (!std::strcmp(a, "--ppq")) setMidiPpq(std::atoi(next()));  // a .mid's ticks a quarter note, 96 to 15630 (issue #233)
         else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
             maxNotes.fromMs = std::atof(next());
@@ -613,7 +615,7 @@ int App::run(int argc, char** argv) {
         for (const std::string& line : flpCountReport(r, name, countPatterns)) std::printf("%s\n", line.c_str());
         return 0;
     }
-    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
+    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>] [--ppq <96..15630>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",

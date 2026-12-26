@@ -20,6 +20,7 @@
 #include "adr_chart.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "thr_chart.hpp"
 #include "zst_file.hpp"
 #include "chart_stream.hpp"
@@ -2184,7 +2185,14 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeChartAsJson(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(Psych JSON)");
     }
-    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
+    if (isMidiName(out)) {  // a MIDI file, every note a MIDI note of its own, at the PPQ chosen (issue #233)
+        MidiWriteStats ms;
+        const int ppq = midiPpq();
+        if (!writeChartMidi(out, c, ppq, err, &ms)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(MIDI, " + std::to_string(ppq) + " PPQ, " + std::to_string(ms.tracks) +
+                                                         " tracks" + (ms.sniffKeys ? ", SNIFF's keys" : "") + ")");
+    }
+    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .mid";
     return false;
 }
 

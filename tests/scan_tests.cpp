@@ -23,6 +23,7 @@
 #include "bigit_chart.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "count_charts.hpp"
 #include "miniz.h"
@@ -5062,6 +5063,117 @@ void testSniffScreen() {
     fs::remove_all(base);
 }
 
+// Issue #233: a chart as a MIDI file at the PPQ chosen (96 to 15630),
+// every note a MIDI note of its own - a stack as many notes - with its tempo
+// map and SNIFF's section marks, read back through SNIFF as it was: each
+// note on its lane and side, holds their length (one under another on its
+// key too), the tempo changes, each section's camera and alt.
+void testChartMidi() {
+    const fs::path base = fs::temp_directory_path() / "gh_midi_233";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string err;
+    Chart c;
+    c.title = "Midi Test";
+    c.keys = 4;
+    c.tempo = {{0, 150, 0}, {3200, 200, 0}};  // 8 beats at 150 BPM, then 200
+    auto at = [](double beat) { return beat <= 8 ? beat * 400.0 : 3200.0 + (beat - 8) * 300.0; };
+    c.sections = {{at(0), true, false, false, 4, 150, {}},
+                  {at(4), false, false, true, 4, 150, {}},
+                  {at(8), true, false, false, 4, 200, {}},
+                  {at(12), false, false, false, 4, 200, {}}};
+    auto add = [&](int side, int lane, double beat, double holdBeats, uint32_t count = 1) {
+        Note n;
+        n.side = uint8_t(side);
+        n.lane = uint16_t(lane);
+        n.time = at(beat);
+        n.length = holdBeats > 0 ? float(at(beat + holdBeats) - at(beat)) : 0.0f;
+        if (count > 1) n.setCount32(count);
+        c.notes.push_back(n);
+    };
+    add(1, 0, 0, 0);
+    add(1, 1, 1, 1);
+    add(0, 2, 4.5, 0);
+    add(0, 3, 6, 4);           // a hold over the tempo change
+    add(1, 3, 10, 0, 3);       // a stack of three
+    add(1, 2, 12, 3);          // a hold...
+    add(1, 2, 13, 0.5);        // ...a shorter one under it on its key
+    add(1, 2, 14, 0);          // ...and a tap
+    add(0, 0, 15.25, 0);
+    c.finalize(150);
+    SCHECK(c.playerNotes == Count(8) && c.opponentNotes == Count(3));
+    for (const int ppq : {96, 960, 15630}) {
+        const std::string mid = str(base / ("chart" + std::to_string(ppq) + ".mid"));
+        MidiWriteStats st;
+        SCHECK(writeChartMidi(mid, c, ppq, err, &st) && st.notes == 11 && st.sniffKeys && st.tracks == 4);
+        std::string bytes;
+        SCHECK(readTextFile(mid, bytes) && bytes.size() > 14 && bytes.compare(0, 4, "MThd") == 0 &&
+               (uint8_t(bytes[12]) << 8 | uint8_t(bytes[13])) == ppq && uint8_t(bytes[11]) == 4 && uint8_t(bytes[9]) == 1);
+        FlpProject proj;
+        SCHECK(readMidi(bytes, proj, err) && proj.ppqn == ppq && proj.tempoChanges.size() == 2 &&
+               std::fabs(proj.bpm - 150) < 0.01 && std::fabs(proj.tempoChanges[1].second - 200) < 0.01 &&
+               proj.tempoChanges[1].first == uint64_t(8 * ppq));
+        SniffSource s;
+        SCHECK(sniffLoad(mid, s, err) && s.midi);
+        bool keys = !s.channels.empty();
+        for (const SniffChannel& ch : s.channels) keys = keys && ch.role == SniffRole::Keys;
+        SCHECK(keys);
+        const std::vector<TempoPoint> tm = s.tempoMap();
+        SCHECK(tm.size() == 2 && std::fabs(tm[1].timeMs - 3200) < 0.01 && std::fabs(tm[1].bpm - 200) < 0.01);
+        Chart back;
+        SniffInfo info;
+        SCHECK(sniffToChart({s}, {}, back, err, &info));
+        const double tick = 60000.0 / 150.0 / ppq;  // a tick at the slower tempo
+        bool same = back.notes.size() == c.notes.size();
+        for (size_t i = 0; same && i < c.notes.size(); ++i) {
+            const Note& a = c.notes[i];
+            const Note& b = back.notes[i];
+            same = a.side == b.side && a.lane == b.lane && std::fabs(a.time - b.time) <= tick && back.countOf(b) == c.countOf(a) &&
+                   std::fabs(double(a.length) - double(b.length)) <= 2 * tick + 0.01;
+        }
+        SCHECK(same);
+        bool sections = back.sectionCount() >= 4;
+        for (uint64_t i = 0; sections && i < 4; ++i) {
+            const SectionInfo x = c.sectionInfo(i), y = back.sectionInfo(i);
+            sections = x.mustHit == y.mustHit && x.alt == y.alt && std::fabs(x.timeMs - y.timeMs) <= tick;
+        }
+        SCHECK(sections);
+    }
+    // The PPQ kept to 96 .. 15630; the converter writes .mid at the one chosen.
+    {
+        const std::string low = str(base / "low.mid"), high = str(base / "high.mid");
+        std::string a, b;
+        SCHECK(writeChartMidi(low, c, 10, err) && writeChartMidi(high, c, 1 << 20, err) && readTextFile(low, a) && readTextFile(high, b) &&
+               (uint8_t(a[12]) << 8 | uint8_t(a[13])) == kMidiPpqMin && (uint8_t(b[12]) << 8 | uint8_t(b[13])) == kMidiPpqMax);
+        SCHECK(writeChartAsJson(str(base / "chart.json"), c, err));
+        setMidiPpq(480);
+        SCHECK(midiPpq() == 480);
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "chart.json"), str(base / "chart.mid"), err, &ci) && ci.notes == Count(11) &&
+               readTextFile(str(base / "chart.mid"), a) && (uint8_t(a[12]) << 8 | uint8_t(a[13])) == 480);
+        setMidiPpq(0);
+        SCHECK(midiPpq() == kMidiPpqMin);
+        setMidiPpq(kMidiPpqDefault);
+        SCHECK(isMidiName("a.MID") && isMidiName("b.midi") && !isMidiName("c.mid.json") && !isMidiName("mid"));
+        SCHECK(!fs::exists(base / "chart.mid.part"));
+    }
+    // More than four lanes: a track a side, lane L at C4 + L, every note.
+    {
+        Chart w = c;
+        w.keys = 9;
+        w.notes.back().lane = 8;
+        w.finalize(150);
+        MidiWriteStats st;
+        SCHECK(writeChartMidi(str(base / "nine.mid"), w, 960, err, &st) && st.notes == 11 && !st.sniffKeys && st.tracks == 3);
+        FlpProject p;
+        std::string bytes;
+        SCHECK(readTextFile(str(base / "nine.mid"), bytes) && readMidi(bytes, p, err) && p.patterns.size() == 1 &&
+               p.patterns[0].notes.size() == 11 &&
+               std::any_of(p.patterns[0].notes.begin(), p.patterns[0].notes.end(), [](const FlpNote& n) { return n.pitch == 68; }));
+    }
+    fs::remove_all(base);
+}
+
 // Issue #187: a .ghx (or .ghx.zst) kept without its JSON is a difficulty
 // wherever that JSON was one: beside V-Slice's chart (a difficulty of its
 // name played from the newer file, one of another name a difficulty more),
@@ -5210,6 +5322,7 @@ const ScanCase scanCases[] = {
     {"testListedWritersStop", &testListedWritersStop},
     {"testFlStudio", &testFlStudio},
     {"testSniffScreen", &testSniffScreen},
+    {"testChartMidi", &testChartMidi},
     {"testFlpSong", &testFlpSong},
     {"testFlpWholeSong", &testFlpWholeSong},
     {"testFlpCount", &testFlpCount},

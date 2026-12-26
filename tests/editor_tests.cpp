@@ -157,6 +157,90 @@ void testSpamTools() {
     CHECK(tunedSpam(n, 0, 0, 440, 0, 5) == 0 && tunedSpam(n, 0, 10, 0, 0, 5) == 0);
 }
 
+// Patterns (as in ADR Engine, issue #233).
+void testPatterns() {
+    SpamPattern p;
+    CHECK(setPattern(p, "LDUR") && p.length == 4 && patternText(p) == "L D U R" && patternLetters(p) == "LDUR");
+    CHECK(!setPattern(p, "xyz") && p.length == 4);  // nothing fits: it stays
+    CHECK(setPattern(p, "l d u r u d") && p.length == 6 && patternLetters(p) == "LDURUD");
+    CHECK(setPattern(p, "LDURLDURLDURLDURLDUR") && p.length == 16);  // 16 steps at most
+    reversePattern(p);
+    CHECK(patternLetters(p) == "RUDLRUDLRUDLRUDL");
+    setPattern(p, "LDUR");
+    mirrorPattern(p);
+    CHECK(patternLetters(p) == "RUDL");
+    CHECK(patternPresets().size() >= 2 && std::string(patternPresets().back().steps).empty());
+    for (const PatternPreset& pr : patternPresets())
+        if (pr.steps[0]) {
+            SpamPattern q;
+            CHECK(setPattern(q, pr.steps) && patternLetters(q) == pr.steps);
+        }
+    // Turned to the lane clicked, on its side: 4 keys, lanes 0-3 the
+    // opponent's, 4-7 the player's.
+    setPattern(p, "LDUR");
+    CHECK(patternLane(p, 0, 4, 0) == 0 && patternLane(p, 0, 4, 1) == 1 && patternLane(p, 0, 4, 3) == 3 && patternLane(p, 0, 4, 4) == 0);
+    CHECK(patternLane(p, 6, 4, 0) == 6 && patternLane(p, 6, 4, 1) == 7 && patternLane(p, 6, 4, 2) == 4 && patternLane(p, 6, 4, 3) == 5);
+    // Even gaps: note k gap * k after the first.
+    CHECK(std::fabs(patternTime(p, 8, 10, 3) - 30) < 1e-9);
+    // The ramp: the spam ends where it would, the last gap endGap % of the first.
+    p.endGapPct = 25;
+    const double g0 = patternTime(p, 8, 10, 1), gl = patternTime(p, 8, 10, 8) - patternTime(p, 8, 10, 7);
+    CHECK(std::fabs(patternTime(p, 8, 10, 8) - 80) < 1e-9 && std::fabs(gl / g0 - 0.25) < 1e-9 && g0 > 10);
+    for (int k = 1; k < 8; ++k) CHECK(patternTime(p, 8, 10, k + 1) - patternTime(p, 8, 10, k) < patternTime(p, 8, 10, k) - patternTime(p, 8, 10, k - 1));
+    // Placing: 7 notes after the first, 10 ms apart, on the pattern's lanes.
+    p.endGapPct = 0;
+    Notes n = {note(1000, 4)};
+    const EdNote first = n[0];
+    CHECK(patternSpam(n, first, 7, 10, p, 4, 1000, nullptr, nullptr) == 7 && n.size() == 8 && sorted(n));
+    CHECK(has(n, 1010, 5) && has(n, 1020, 6) && has(n, 1030, 7) && has(n, 1040, 4) && has(n, 1070, 7));
+    // A millisecond of a lane's notes is one stack (a gap of 0.1 ms: 40 a lane
+    // a millisecond... every 4th note on a lane, 0.4 ms apart, so 3 a stack).
+    n = {note(0, 0)};
+    double made = patternSpam(n, n[0], 400, 0.1, p, 4, 100000, nullptr, nullptr);
+    double sum = 0;
+    for (size_t i = 1; i < n.size(); ++i) sum += n[i].stack;
+    CHECK(made == 400 && sum == 400 && n.size() < 401 && sorted(n));
+    // The ramp places as many notes, ending where even gaps end.
+    p.endGapPct = 10;
+    n = {note(0, 0)};
+    made = patternSpam(n, n[0], 100, 5, p, 4, 100000, nullptr, nullptr);
+    sum = 0;
+    double lastT = 0;
+    for (size_t i = 1; i < n.size(); ++i) {
+        sum += n[i].stack;
+        lastT = std::max(lastT, n[i].t);
+    }
+    CHECK(made == 100 && sum == 100 && lastT <= 500 + 1e-6 && lastT > 499 && sorted(n));
+    // At most maxAdd notes of the editor.
+    p.endGapPct = 0;
+    n = {note(0, 0)};
+    bool cut = false;
+    patternSpam(n, n[0], 1000, 10, p, 4, 5, nullptr, nullptr, &cut);
+    CHECK(cut && n.size() == 6);
+    // Erasing along it: the note clicked and those after it on the pattern,
+    // for the cycles asked; other notes stay.
+    n = {note(1000, 4), note(1015, 6)};
+    patternSpam(n, n[0], 7, 10, p, 4, 1000, nullptr, nullptr);
+    CHECK(n.size() == 9);
+    std::vector<size_t> doomed = patternNotes(n, 0, 7, 10, p, 4, 1);
+    CHECK(doomed.size() == 4);
+    eraseNotes(n, doomed);
+    CHECK(n.size() == 5 && has(n, 1015, 6) && has(n, 1040, 4) && has(n, 1070, 7) && !has(n, 1010, 5) && sorted(n));
+    doomed = patternNotes(n, 1, 7, 10, p, 4, 64);  // from 1040 on: the rest of the pattern
+    CHECK(doomed.size() == 4 && doomed.front() == 1);
+    eraseNotes(n, doomed);
+    CHECK(n.size() == 1 && has(n, 1015, 6));
+    // The ramp's notes are found where it put them.
+    p.endGapPct = 30;
+    n = {note(0, 1)};
+    patternSpam(n, n[0], 15, 8, p, 4, 1000, nullptr, nullptr);
+    CHECK(n.size() == 16);
+    doomed = patternNotes(n, 0, 15, 8, p, 4, 4);
+    CHECK(doomed.size() == 16);
+    eraseNotes(n, doomed);
+    CHECK(n.empty());
+}
+
 void testRepeat() {
     Grid g = grid4();
     std::vector<EdSection> secs(4);
@@ -642,6 +726,7 @@ void runEditorTests() {
     testFlipAndJacks();
     testRandom();
     testSpamTools();
+    testPatterns();
     testRepeat();
     testEcho();
     testEventFields();

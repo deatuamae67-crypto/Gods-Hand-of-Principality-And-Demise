@@ -136,6 +136,28 @@ double SniffSource::lengthBeats() const {
     return std::ceil(end / 4.0 - 1e-9) * 4.0;
 }
 
+std::vector<TempoPoint> SniffSource::tempoMap() const {
+    std::vector<TempoPoint> out;
+    if (!project || project->tempoChanges.size() < 2) {
+        if (bpm() > 0) out.push_back({0, bpm(), 0});
+        return out;
+    }
+    // The first tempo from the start (as SNIFF takes it), each next one at its tick.
+    const double tpb = std::max(1.0, ticksPerBeat());
+    for (const auto& [tick, b] : project->tempoChanges) {
+        if (!(b > 0) || !std::isfinite(b)) continue;
+        const double beat = out.empty() ? 0.0 : double(tick) / tpb;
+        if (!out.empty() && beat - out.back().beat < 1e-9) {  // two at one tick: the later one
+            out.back().bpm = b;
+            continue;
+        }
+        if (!out.empty() && out.back().bpm == b) continue;
+        const double ms = out.empty() ? 0.0 : out.back().timeMs + (beat - out.back().beat) * 60000.0 / out.back().bpm;
+        out.push_back({ms, b, beat});
+    }
+    return out;
+}
+
 std::vector<int> sniffPatterns(const SniffSource& s) {
     std::vector<int> out = {kFlpWholeSong};
     if (!s.project || s.midi) return out;
@@ -300,14 +322,10 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     SniffInfo inf;
     // The song's tempo (SNIFF asks for it): as given, else the first file's.
     std::vector<TempoPoint> tempo = opt.tempo;
-    if (tempo.empty()) {
-        double bpm = 0;
+    if (tempo.empty()) {  // the first file's: a MIDI file's every tempo change (issue #233), else its BPM
         for (const SniffSource& s : sources)
-            if (s.bpm() > 0) {
-                bpm = s.bpm();
-                break;
-            }
-        tempo.push_back({0, bpm > 0 ? bpm : 120.0, 0});
+            if (!(tempo = s.tempoMap()).empty()) break;
+        if (tempo.empty()) tempo.push_back({0, 120.0, 0});
     }
     std::stable_sort(tempo.begin(), tempo.end(), [](const TempoPoint& a, const TempoPoint& b) { return a.timeMs < b.timeMs; });
     tempo.front().timeMs = 0;

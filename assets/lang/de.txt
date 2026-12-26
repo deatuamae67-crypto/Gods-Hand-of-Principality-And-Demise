@@ -1641,3 +1641,5 @@ Bottom	Unten
 Top	Oben
 Buttons opacity	Tasten-Deckkraft
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Touchscreens: wie stark PAUSE, die Pfeile, OK, BACK und die anderen Tasten gezeichnet werden.
+A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Eine MIDI-Datei mit dem gewählten PPQ (96 bis 15630): jede Note eine MIDI-Note, die Tasten von SNIFF, seine Tempowechsel.
+PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ: %d   (LINKS/RECHTS; SHIFT einzeln, CTRL in Hunderten: 96 bis 15630)
