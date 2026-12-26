@@ -1611,3 +1611,19 @@ FPS look	Aspetto degli FPS
 How the FPS counter looks: the game's own, or as Psych Engine's ("FPS: 60", red under half the frame limit), H-Slice's ("FPS: 60 - No VSync" on a dark box, red to yellow to white as the frame rate climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory and system lines in their words too.	L'aspetto del contatore di FPS: quello del gioco, o come quello di Psych Engine ("FPS: 60", rosso sotto metà del limite di frame), di H-Slice ("FPS: 60 - No VSync" su un riquadro scuro, dal rosso al giallo al bianco man mano che gli FPS salgono) o di JS Engine (lettere VCR con contorno, rosso, arancione e giallo man mano che gli FPS scendono). Anche le righe della memoria e del sistema con le loro parole.
   Visualizer time precision	  Precisione del tempo nel visualizzatore
 Decimals of the seconds in the audio visualizer's time, as Time text precision gives the time bar's.	Decimali dei secondi nel tempo del visualizzatore audio, come la Precisione del tempo li dà a quello della barra del tempo.
+GHX notes check	Controllo delle note GHX
+A .ghx listing trillions of notes (every note) is checked note by note as it loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.	Un .ghx che elenca migliaia di miliardi di note (every note) viene controllato nota per nota al caricamento: lo SHA-256 di ogni copia, minuti per i più grandi. Prima volta: una volta, poi il file è riconosciuto dai suoi stessi byte (se cambia in qualsiasi modo, viene controllato di nuovo). Ogni volta: a ogni caricamento. Mai: solo gli altri suoi controlli.
+First time	Prima volta
+Every time	Ogni volta
+Pop-ups over notes	Pop-up sopra le note
+The rating and combo pop-ups in front of the notes and their splashes, as H-Slice draws them. OFF: under the notes, as Psych, JS Engine and H-Slice+JS do.	I pop-up della valutazione e della combo davanti alle note e ai loro splash, come li disegna H-Slice. SPENTO: sotto le note, come fanno Psych, JS Engine e H-Slice+JS.
+  After the last note	  Dopo l'ultima nota
+The beat bops go on to the song's end, as in Psych. OFF: they stop once every note has been played.	I bop del battito continuano fino alla fine della canzone, come in Psych. SPENTO: si fermano quando tutte le note sono state suonate.
+Tap along to a metronome to measure your offset (Adjust Delay and Combo sets it by hand).	Tocca a tempo con un metronomo per misurare il tuo scarto (Regola ritardo e combo lo imposta a mano).
+  Adjust Delay	  Regola ritardo
+The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the game records it.	Il suono del video spostato dallo scarto audio di Regola ritardo e combo: a +200 ms si sente 200 ms dopo l'immagine, a -100 ms 100 ms prima. SPENTO: in sincronia con l'immagine, come la registra il gioco.
+Pause when the app returns	Pausa al ritorno dell'app
+Android: back from the background (another app, the notifications) while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by frame, while the game was away.	Android: tornando dallo sfondo (un'altra app, le notifiche) durante una registrazione, si apre il menu di pausa, come prima. SPENTO: la registrazione continua da sola - ha aspettato, fotogramma per fotogramma, mentre il gioco era via.
+Checking the chart's notes (the first time only): %d%%	Controllo delle note del chart (solo la prima volta): %d%%
+Reading the chart: %d%%	Lettura del chart: %d%%
+With multipliers 	Con moltiplicatori 

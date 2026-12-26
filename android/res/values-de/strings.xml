@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Wo soll das Spiel seine Ordner ablegen?</string>
+    <string name="storage_message">Telefonspeicher: der Ordner .PulseforgeRewrite, in dem jeder Dateimanager die Mods, Songs und Spielstände erreicht. Android fragt nach Zugriff auf die Dateien des Telefons.\n\nApp-Ordner: Android/data, der eigene Ordner der App (keine Berechtigung; manche Dateimanager können ihn nicht öffnen).\n\nOptionen &gt; Speicherort ändert das später.</string>
+    <string name="storage_phone">Telefonspeicher</string>
+    <string name="storage_app">App-Ordner</string>
+    <string name="storage_app_chosen">Das Spiel legt seine Ordner im eigenen Ordner der App ab (Optionen &gt; Speicherort ändert das).</string>
+</resources>

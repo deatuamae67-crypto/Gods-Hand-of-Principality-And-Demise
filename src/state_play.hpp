@@ -184,6 +184,9 @@ private:
     // follows them (Psych songs draw the scripts' sprites between, issue #196).
     void drawHud(int part = 0);
     void drawUnderNotes();  // rating popups and countdown (under the notes, as Psych's comboGroup)
+    void drawOverNotes();   // the popups with Pop-ups over notes (H-Slice's order, issue #230)
+    void drawPopups();
+    bool beatBops() const;  // Camera zoom on beat, and After the last note (issue #224)
     void drawHudLayer(int part = 0);  // lanes, effects and HUD with the HUD camera (part: as drawHud's, 1 with the lanes)
     void drawHudCentered(bool underNotes = false, int part = 0);
     void setGameWidth(float w);  // FlxG.width
@@ -470,6 +473,9 @@ private:
     std::vector<bool> gfSection_;  // sections whose notes GF mostly sings (the camera goes to her)
     void findGfSections();
     float camZoom_ = 1, hudZoom_ = 1, beatPulse_ = 0, minePulse_ = 0, healthShown_ = 1;
+    // The frame's health before Over Health brings it back inside the bar
+    // (issue #240: the health's texts past 100% and 0% for that frame).
+    double frameHealth_ = 1.0;
     // Over Health (issue #140): how far past the bar's ends the icons go at
     // most, in bars (H-Slice's have no end; this keeps them in a float's reach).
     static constexpr float kOverShown = 1000.0f;

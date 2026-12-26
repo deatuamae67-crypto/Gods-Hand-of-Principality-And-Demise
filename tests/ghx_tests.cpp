@@ -8,6 +8,7 @@
 // a billion too (issue #124); damaged files turned away; old formats to .ghx.
 
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -28,6 +29,7 @@
 #include "ghx_chart.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_editor.hpp"
+#include "ghx_listed.hpp"
 #endif
 #include "ghx/reader.hpp"
 #include "ghx/temporal.hpp"
@@ -1067,6 +1069,44 @@ void testPacked(const fs::path& base) {
         const bool loaded = loadChartFile(str(f), "Normal", got, err);
         if (!loaded) std::printf("    %s: %s\n", c.name, err.c_str());
         CHECK(loaded && same(*c.back, got, c.name));
+    }
+    // Options > GHX notes check (issue #228). First time: a file read before
+    // is read again without its notes' hashes, each block found from its
+    // own header (across two frames too) instead of the index - the same
+    // chart, every note; Never: the same from the start.
+    {
+        const std::string cacheWas = chartCacheDir();
+        const fs::path dir = base / "checked-cache";
+        fs::remove_all(dir);
+        setChartCacheDir(str(dir));
+        for (int mode : {0, 0, 2, 1}) {
+            setGhxCheckMode(mode);
+            for (const Case& c : cases) {
+                Chart got;
+                const bool loaded = loadChartFile(str(z / c.name), "Normal", got, err);
+                if (!loaded) std::printf("    %s (notes check %d): %s\n", c.name, mode, err.c_str());
+                CHECK(loaded && same(*c.back, got, c.name));
+            }
+        }
+        // The big chart's four packings, known by their bytes (the small one is read record by record).
+        const std::string list = slurp(dir / "ghx-checked.txt");
+        CHECK(std::count(list.begin(), list.end(), '\n') == 4 && list.rfind("sha256 ", 0) == 0);
+        // A block's size in its header past the notes' end: refused, unchecked too.
+        setGhxCheckMode(2);
+        std::string bad = bigPlain;
+        const size_t blk = bad.find("BLK1");
+        CHECK(blk != std::string::npos);
+        if (blk != std::string::npos) {
+            const uint32_t huge = 0x7FFFFFF0u;
+            std::memcpy(bad.data() + blk + 16, &huge, 4);
+            put(z / "bad-size.ghx.zst", zstSeekableRaw(bad, 4093, true, true));
+            Chart got;
+            CHECK(!loadChartFile(str(z / "bad-size.ghx.zst"), "Normal", got, err) && !err.empty());
+            fs::remove(z / "bad-size.ghx.zst");
+        }
+        setGhxCheckMode(0);
+        setChartCacheDir(cacheWas);
+        fs::remove_all(dir);
     }
     // Nothing unpacked beside them.
     size_t files = 0;

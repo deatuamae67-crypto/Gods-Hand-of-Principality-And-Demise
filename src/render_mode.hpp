@@ -143,6 +143,27 @@ struct RenderOptions {
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
     int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
+    // Options > Render: Adjust Delay (issue #231): the video's sound this
+    // many milliseconds later than its picture (sooner when negative).
+    double audioDelayMs = 0;
+};
+
+// Options > Render: Adjust Delay (issue #231): the video's sound moved by
+// the audio offset, as many frames of it out in all as came in, so it ends
+// with the picture. Later: silence first, the last moment held back is left
+// out; sooner: the first moment left out, silence for it at the end.
+class AudioDelayLine {
+public:
+    void reset(long long frames);  // > 0 later, < 0 sooner, 0 as it is
+    // Stereo frames in; what is ready out (none while the start is left out).
+    void push(const float* stereo, unsigned frames, std::vector<float>& out);
+    // At the end: the silence for what was left out (and what is held back dropped).
+    void finish(std::vector<float>& out);
+    bool active() const { return delay_ > 0 || skipTotal_ > 0; }
+
+private:
+    std::vector<float> held_;
+    uint64_t delay_ = 0, skipTotal_ = 0, skipLeft_ = 0;
 };
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
@@ -312,6 +333,9 @@ private:
     std::vector<int16_t> pcm_;
     std::unique_ptr<AudioLimiter> limiter_;
     std::vector<float> limited_;
+    AudioDelayLine delay_;          // Adjust Delay (issue #231)
+    std::vector<float> delayed_;
+    void emitAudio(const float* stereo, unsigned frames);
     void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
 

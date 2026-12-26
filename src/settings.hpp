@@ -196,6 +196,9 @@ struct Settings {
     bool noteSplashes = true;
     bool flashing = true;
     bool camZoom = true;
+    // After the last note (issue #224): the beat's bops on to the song's end
+    // (as Psych), or none once every note has been played.
+    bool camBopAfterNotes = true;
     bool showFps = true;  // on from 2.4.0 (issue #36): the plain counter, no extras
     // More in the FPS counter (JS Engine's RAM and debug info, and more):
     bool fpsMemory = false;      // the game's memory and its peak
@@ -317,6 +320,12 @@ struct Settings {
     // limiter (off: what goes past it is cut off), and the countdown's sounds
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
+    // Render: Adjust Delay (issue #231): the video's sound moved by the audio
+    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner).
+    bool renderAdjustDelay = false;
+    // Android (issue #223): back from the background mid-recording, the
+    // pause menu (as before) - off, the recording goes on by itself.
+    bool renderPauseOnResume = false;
     // The limiter's own settings (issue #166): its ceiling (dB under full
     // scale), the gain the sound gets on its way in (dB: what gets louder than
     // the ceiling is held down to it), how fast the sound comes back after a
@@ -445,6 +454,10 @@ struct Settings {
     // game's, 2 the song's mod's data/funnyTips.txt too) and the window's
     // name during a mod's songs (data/windowTitleBase.txt).
     int loadingTips = 2;
+    // GHX notes check (issue #228): the SHA-256 of each copy of each note of
+    // a chart listing trillions of them (minutes to work out). 0 the first
+    // time a file is read (then known by its own bytes), 1 every time, 2 never.
+    int ghxCheck = 0;
     bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
@@ -622,6 +635,9 @@ struct Settings {
     // splash on held notes while they are held and when they end (each side
     // its own), and how many splashes a receptor shows at once (0: no limit).
     bool splashesOverNotes = true;
+    // The rating and combo pop-ups over the notes, as H-Slice draws them;
+    // off, under them as Psych and JS Engine do (issue #230).
+    bool popupsOverNotes = false;
     bool opponentSplashes = false;
     bool holdSplashes = true;
     bool opponentHoldSplashes = false;
@@ -733,6 +749,8 @@ struct Settings {
         f("comboNotes", comboNotes);
         f("popupSpeed", popupSpeed, 0, kPopupSpeedCount - 1);
         f("splashesOverNotes", splashesOverNotes);
+        f("popupsOverNotes", popupsOverNotes);
+        f("camBopAfterNotes", camBopAfterNotes);
         f("opponentSplashes", opponentSplashes);
         f("holdSplashes", holdSplashes);
         f("opponentHoldSplashes", opponentHoldSplashes);
@@ -754,11 +772,14 @@ struct Settings {
         f("sortNotes", sortNotes, 0, 4);
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
+        f("renderAdjustDelay", renderAdjustDelay);
+        f("renderPauseOnResume", renderPauseOnResume);
         f("songLimiter", songLimiter, 0, 2);
         f("splitCharts", splitCharts);
         f("renderSpeed", renderSpeed, 0, 2);
         f("ratingNames", ratingNames);
         f("loadingTips", loadingTips, 0, 2);
+        f("ghxCheck", ghxCheck, 0, 2);
         f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);

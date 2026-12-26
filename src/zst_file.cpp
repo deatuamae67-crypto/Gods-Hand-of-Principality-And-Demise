@@ -115,7 +115,13 @@ constexpr uint64_t kStep = 64ull << 20;               // progress, every so many
 constexpr uint64_t kMaxFrame = 1ull << 30;            // the seekable format's own limit (1 GiB unpacked)
 constexpr uint64_t kMaxFrames = 1ull << 24;           // 16M frames: an exabyte of 64 MiB ones
 constexpr uint64_t kPlainMax = 256ull << 20;          // a .zst without seek table, read whole to find its frames
-constexpr size_t kAhead = 2;                          // frames unpacked ahead of one read in order
+// The threads that unpack frames ahead of a reader in order: one per core
+// besides the reader's, two at most (more were slower: memory, not the
+// cores, holds them back), each a frame ahead.
+unsigned aheadThreads() {
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    return std::clamp(hw > 1 ? hw - 1 : 1u, 1u, 2u);
+}
 
 // Where each frame starts, packed and unpacked: frames + 1 entries, the last
 // the ends.
@@ -289,9 +295,42 @@ ZSTD_DCtx* threadDecoder() {
     return h.d;
 }
 
+// The unpacked frames' memory, given again to the next frames of the same
+// file (issue #228): each frame of 64 MiB was a new mapping of the system's
+// otherwise, its pages faulted in one by one - for a chart of 85 GB
+// unpacked, 20 of its 46 seconds.
+struct Buffers {
+    std::mutex lock;
+    std::vector<std::pair<std::unique_ptr<char[]>, size_t>> free;  // (memory, its size)
+    static constexpr size_t kKept = 2;  // one freed as the next is unpacked
+    std::unique_ptr<char[]> take(size_t n, size_t& cap) {
+        std::lock_guard<std::mutex> l(lock);
+        for (size_t i = 0; i < free.size(); ++i)
+            if (free[i].second >= n && free[i].second - n <= n / 4) {
+                std::unique_ptr<char[]> p = std::move(free[i].first);
+                cap = free[i].second;
+                free.erase(free.begin() + std::ptrdiff_t(i));
+                return p;
+            }
+        cap = n;
+        return std::unique_ptr<char[]>(new char[n]);
+    }
+    void give(std::unique_ptr<char[]> p, size_t cap) {
+        std::lock_guard<std::mutex> l(lock);
+        if (free.size() < kKept) free.emplace_back(std::move(p), cap);
+    }
+};
+
 struct Frame {
     std::unique_ptr<char[]> data;
-    size_t size = 0;
+    size_t size = 0, cap = 0;
+    std::weak_ptr<Buffers> home;  // its file's, while it is open
+    Frame() = default;
+    Frame(const Frame&) = delete;
+    Frame& operator=(const Frame&) = delete;
+    ~Frame() {
+        if (auto b = home.lock(); b && data) b->give(std::move(data), cap);
+    }
 };
 using FramePtr = std::shared_ptr<const Frame>;
 
@@ -309,6 +348,7 @@ struct Shared : std::enable_shared_from_this<Shared> {
     std::unordered_map<size_t, std::shared_future<FramePtr>> cache;  // under lock
     std::list<size_t> recent;                                        // most recent first
     std::unordered_map<size_t, std::list<size_t>::iterator> where;
+    std::shared_ptr<Buffers> buffers = std::make_shared<Buffers>();  // the frames' memory, while it is open
 
     size_t frames() const { return table.rawAt.size() - 1; }
     size_t frameOf(uint64_t at) const {
@@ -335,19 +375,25 @@ struct Shared : std::enable_shared_from_this<Shared> {
     FramePtr decode(size_t k) {
         const uint64_t packedBytes = table.packedAt[k + 1] - table.packedAt[k];
         const uint64_t rawBytes = table.rawAt[k + 1] - table.rawAt[k];
-        std::unique_ptr<char[]> packed(new char[size_t(packedBytes) + 1]);
+        thread_local std::vector<char> packed;  // each thread's, kept for its next frame
+        packed.resize(size_t(packedBytes) + 1);
         {
             std::lock_guard<std::mutex> l(fileLock);
             if (!seekTo(file.get(), int64_t(base + table.packedAt[k]), SEEK_SET) ||
-                std::fread(packed.get(), 1, size_t(packedBytes), file.get()) != packedBytes)
+                std::fread(packed.data(), 1, size_t(packedBytes), file.get()) != packedBytes)
                 throw std::runtime_error("cannot read frame " + std::to_string(k + 1) + " of it");
         }
+        if (packed.capacity() > (size_t(256) << 20) && packedBytes < (uint64_t(64) << 20)) {
+            std::vector<char> smaller(packed.begin(), packed.begin() + std::ptrdiff_t(packedBytes + 1));
+            packed.swap(smaller);  // not a frame of a gigabyte's memory kept by a thread for ever
+        }
         auto fr = std::make_shared<Frame>();
-        fr->data.reset(new char[size_t(rawBytes) + 1]);
+        fr->data = buffers->take(size_t(rawBytes) + 1, fr->cap);
+        fr->home = buffers;
         fr->size = size_t(rawBytes);
         ZSTD_DCtx* d = threadDecoder();
         if (!d) throw std::runtime_error("out of memory");
-        const size_t got = ZSTD_decompressDCtx(d, fr->data.get(), fr->size, packed.get(), size_t(packedBytes));
+        const size_t got = ZSTD_decompressDCtx(d, fr->data.get(), fr->size, packed.data(), size_t(packedBytes));
         if (ZSTD_isError(got))
             throw std::runtime_error("frame " + std::to_string(k + 1) + " of it is damaged (" + ZSTD_getErrorName(got) + ")");
         if (got != rawBytes)
@@ -387,7 +433,7 @@ struct Shared : std::enable_shared_from_this<Shared> {
     void ahead(size_t k);
 };
 
-// The threads that unpack frames ahead of a reader (two at most), for the
+// The threads that unpack frames ahead of a reader (aheadThreads), for the
 // life of the game.
 class Ahead {
 public:
@@ -400,8 +446,7 @@ public:
             std::lock_guard<std::mutex> l(m_);
             if (stop_ || q_.size() >= 8) return;
             if (threads_.empty()) {
-                const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-                const unsigned n = std::clamp(hw > 1 ? hw - 1 : 1u, 1u, 2u);
+                const unsigned n = aheadThreads();
                 for (unsigned i = 0; i < n; ++i) threads_.emplace_back([this] { run(); });
             }
             q_.push_back({std::move(s), k});
@@ -673,9 +718,10 @@ bool File::view(uint64_t at, const char*& data, size_t& len, std::string& err) {
             return false;
         }
         p_->curK = k;
-        // From one frame to the next: the next ones unpacked meanwhile.
+        // From one frame to the next: the next ones unpacked meanwhile - as
+        // many as there are threads for them and frames kept beside this one.
         if (was != SIZE_MAX && k == was + 1)
-            for (size_t a = 1; a <= kAhead; ++a) s.ahead(k + a);
+            for (size_t a = 1, n = std::min<size_t>(aheadThreads(), s.keep - 1); a <= n; ++a) s.ahead(k + a);
     }
     const uint64_t off = at - t.rawAt[k];
     data = p_->cur->data.get() + off;
@@ -834,6 +880,19 @@ bool ChartBytes::read(void* dst, size_t n) {
         err_ = "cut short";
         return false;
     }
+    pos_ += n;
+    return true;
+}
+
+bool ChartBytes::peek(size_t n, const char*& data) {
+    if (!packed_) return false;
+    size_t len = 0;
+    std::string why;
+    return z_.view(pos_, data, len, why) && len >= n;
+}
+
+bool ChartBytes::next(size_t n, const char*& data) {
+    if (!peek(n, data)) return false;
     pos_ += n;
     return true;
 }

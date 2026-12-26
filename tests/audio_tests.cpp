@@ -1270,6 +1270,51 @@ void testSystemFigures() {
     ACHECK(sysinfo::processMemory() > 0);
 }
 
+// Options > Render: Adjust Delay (issue #231): the sound moved by whole
+// frames, as many out in all as came in (it ends with the picture).
+void testAudioDelayLine() {
+    auto ramp = [](unsigned from, unsigned n) {
+        std::vector<float> v;
+        for (unsigned i = 0; i < n; ++i) {
+            v.push_back(float(from + i));
+            v.push_back(-float(from + i));
+        }
+        return v;
+    };
+    std::vector<float> out, all;
+    auto run = [&](long long shift, unsigned chunk, unsigned total) {
+        AudioDelayLine d;
+        d.reset(shift);
+        all.clear();
+        for (unsigned at = 0; at < total; at += chunk) {
+            const std::vector<float> in = ramp(at, std::min(chunk, total - at));
+            d.push(in.data(), unsigned(in.size() / 2), out);
+            all.insert(all.end(), out.begin(), out.end());
+        }
+        d.finish(out);
+        all.insert(all.end(), out.begin(), out.end());
+    };
+    // Later by 100 frames: 100 of silence, then the sound from its start; the last 100 left out.
+    run(100, 735, 4410);
+    ACHECK(all.size() == 4410u * 2);
+    ACHECK(all[0] == 0.0f && all[199] == 0.0f && all[200] == 0.0f && all[201] == 0.0f && all[202] == 1.0f && all[203] == -1.0f);
+    ACHECK(all[2 * 4409] == float(4409 - 100));
+    // Sooner by 300 frames, in chunks smaller than it: the first 300 left out, silence for them at the end.
+    run(-300, 128, 4410);
+    ACHECK(all.size() == 4410u * 2);
+    ACHECK(all[0] == 300.0f && all[1] == -300.0f && all[2 * (4409 - 300)] == 4409.0f && all[2 * (4410 - 300)] == 0.0f &&
+           all[2 * 4409] == 0.0f);
+    // As it is: nothing moved.
+    run(0, 500, 1000);
+    ACHECK(all.size() == 2000u && all[2 * 999] == 999.0f);
+    // A delay longer than the song: all silence, as long as the song.
+    run(5000, 600, 1200);
+    ACHECK(all.size() == 2400u && std::all_of(all.begin(), all.end(), [](float x) { return x == 0.0f; }));
+    // Sooner by more than the song: silence too.
+    run(-5000, 600, 1200);
+    ACHECK(all.size() == 2400u && std::all_of(all.begin(), all.end(), [](float x) { return x == 0.0f; }));
+}
+
 void runAudioTests() {
     const fs::path dir = fs::temp_directory_path() / "gh_audio_tests";
     std::error_code ec;
@@ -1285,6 +1330,7 @@ void runAudioTests() {
     testLoopHold(d);
     testNotAudio(d);
     testRenderMode(d);
+    testAudioDelayLine();
     testHitsounds();
     testHitBatch();
     testAudioLimiter();

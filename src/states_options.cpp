@@ -130,9 +130,9 @@ public:
             {Row::Number, "Safe frames", "How many frames (of 1/60 s) early or late a note can still be hit (Psych's Safe Frames).",
              nullptr, &s.safeFrames, 2, 10, 0.1f},
             {Row::Number, "Scroll speed", "0 = use each chart's own speed.", nullptr, &s.scrollSpeed, 0, 6, 0.1f},
-            {Row::Number, "Audio offset", "Positive if you hear the music late. Hold SHIFT for steps of 10 ms.", nullptr,
-             &s.offsetMs, -300, 300, 1},
-            {Row::Action, "Calibrate offset...", "Tap along to a metronome to measure your offset."},
+            // The audio offset itself is set in Adjust Delay and Combo (issue #232: one place for it).
+            {Row::Action, "Calibrate offset...", "Tap along to a metronome to measure your offset (Adjust Delay and Combo "
+             "sets it by hand)."},
             {Row::Choice, "Audio latency", "The sound card's buffer: smaller is heard sooner (hit sounds, the song). Raise it "
              "if the sound crackles. Applied the next time the game starts.", nullptr, nullptr, 0, 0, 0, &s.audioLatency,
              {0, 1, 2, 3}, {"Lowest (6 ms)", "Low (15 ms)", "Normal (30 ms)", "Safe (60 ms)"}},
@@ -255,6 +255,8 @@ public:
             {Row::Bool, "  Simulate it", "With a Colorblind filter: the screen as a player with that colour blindness sees "
              "it, instead of corrected - to check a mod's colours.", &s.colorblindSimulate},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
+            {Row::Bool, "  After the last note", "The beat bops go on to the song's end, as in Psych. OFF: they stop once every "
+             "note has been played.", &s.camBopAfterNotes},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
              "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
              &s.doubleGhost},
@@ -324,6 +326,10 @@ public:
              "what Pulseforge Rewrite can do. The mod's too: with the song's mod's own, from its data/funnyTips.txt (a tip a line, "
              "as Threadripper Lite and Table Engine read it).",
              nullptr, nullptr, 0, 0, 0, &s.loadingTips, {0, 1, 2}, {"Off", "The game's", "The mod's too"}},
+            {Row::Choice, "GHX notes check", "A .ghx listing trillions of notes (every note) is checked note by note as it "
+             "loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own "
+             "bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxCheck, {0, 1, 2}, {"First time", "Every time", "Never"}},
             {Row::Bool, "Mod window titles", "During a mod's songs, the window named as the mod asks, from its "
              "data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's "
              "own window name (JS Engine's windowName) goes first. OFF: the game's own name.", &s.modWindowTitle},
@@ -351,6 +357,8 @@ public:
              &s.godsHandMenuSong},
             {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
             {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
+            {Row::Bool, "Pop-ups over notes", "The rating and combo pop-ups in front of the notes and their splashes, as H-Slice "
+             "draws them. OFF: under the notes, as Psych, JS Engine and H-Slice+JS do.", &s.popupsOverNotes},
             {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
              "(\"Sick!!\" over \"21\") in place of the pictures, the newest alone.", &s.simplePopups},
             {Row::Choice, "  Pop-up speed", "How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, "
@@ -579,6 +587,12 @@ public:
              "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
              "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
+            {Row::Bool, "  Adjust Delay", "The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms "
+             "it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the "
+             "game records it.", &s.renderAdjustDelay},
+            {Row::Bool, "Pause when the app returns", "Android: back from the background (another app, the notifications) "
+             "while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by "
+             "frame, while the game was away.", &s.renderPauseOnResume},
             {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
@@ -703,7 +717,7 @@ public:
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
-            else if (r.label == "Audio offset" || r.label == "Rating offset")
+            else if (r.label == "Rating offset")
                 r.fmt = [](float v) { return std::string(TextFormat("%+d ms", int(std::lround(v)))); };
             else if (r.label.find("hit window") != std::string::npos || r.label == "  Perfect window")
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };

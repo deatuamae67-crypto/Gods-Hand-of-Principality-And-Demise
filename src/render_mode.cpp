@@ -262,6 +262,7 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     failed_ = false;
     limiter_.reset();
     if (opt_.audio && opt_.limiter) limiter_ = std::make_unique<AudioLimiter>(opt_.limit);
+    delay_.reset(opt_.audio ? std::llround(std::clamp(opt_.audioDelayMs, -10000.0, 10000.0) * 44.1) : 0);
     if (platform::kAndroid) {
         // Straight into the finished .mp4, sound included.
         android_ = std::make_unique<AndroidEncoder>();
@@ -881,10 +882,50 @@ void VideoRenderer::addAudio(const float* stereo, unsigned frames) {
     if (limiter_) {
         limiter_->process(stereo, frames, limited_);
         if (limited_.empty()) return;
-        writeAudio(limited_.data(), unsigned(limited_.size() / 2));
+        emitAudio(limited_.data(), unsigned(limited_.size() / 2));
         return;
     }
-    writeAudio(stereo, frames);
+    emitAudio(stereo, frames);
+}
+
+void AudioDelayLine::reset(long long frames) {
+    delay_ = frames > 0 ? uint64_t(frames) : 0;
+    skipTotal_ = skipLeft_ = frames < 0 ? uint64_t(-frames) : 0;
+    held_.assign(size_t(delay_) * 2, 0.0f);  // later: silence first
+}
+
+void AudioDelayLine::push(const float* stereo, unsigned frames, std::vector<float>& out) {
+    out.clear();
+    if (skipLeft_ > 0) {
+        const unsigned skip = unsigned(std::min<uint64_t>(skipLeft_, frames));
+        skipLeft_ -= skip;
+        stereo += size_t(skip) * 2;
+        frames -= skip;
+    }
+    if (frames == 0) return;
+    if (delay_ == 0) {
+        out.assign(stereo, stereo + size_t(frames) * 2);
+        return;
+    }
+    held_.insert(held_.end(), stereo, stereo + size_t(frames) * 2);
+    const size_t ready = held_.size() / 2 - size_t(delay_);
+    out.assign(held_.begin(), held_.begin() + std::ptrdiff_t(ready * 2));
+    held_.erase(held_.begin(), held_.begin() + std::ptrdiff_t(ready * 2));
+}
+
+void AudioDelayLine::finish(std::vector<float>& out) {
+    out.assign(size_t(skipTotal_ - skipLeft_) * 2, 0.0f);
+    held_.assign(size_t(delay_) * 2, 0.0f);
+    skipLeft_ = skipTotal_;
+}
+
+void VideoRenderer::emitAudio(const float* stereo, unsigned frames) {
+    if (!delay_.active()) {
+        writeAudio(stereo, frames);
+        return;
+    }
+    delay_.push(stereo, frames, delayed_);
+    if (!delayed_.empty()) writeAudio(delayed_.data(), unsigned(delayed_.size() / 2));
 }
 
 void VideoRenderer::writeAudio(const float* stereo, unsigned frames) {
@@ -916,8 +957,13 @@ std::string VideoRenderer::finish(std::string& err) {
     if (!active_) return "";
     if (limiter_ && (wav_ || (android_ && opt_.audio))) {  // the limiter's last frames (its look-ahead)
         limiter_->flush(limited_);
-        if (!limited_.empty()) writeAudio(limited_.data(), unsigned(limited_.size() / 2));
+        if (!limited_.empty()) emitAudio(limited_.data(), unsigned(limited_.size() / 2));
     }
+    if (delay_.active() && (wav_ || (android_ && opt_.audio))) {  // Adjust Delay, sooner: silence for what was left out
+        delay_.finish(delayed_);
+        if (!delayed_.empty()) writeAudio(delayed_.data(), unsigned(delayed_.size() / 2));
+    }
+    delay_.reset(0);
     limiter_.reset();
     active_ = false;
     while (usePbo_ && pboPending_ > 0) collectPbo();  // the last frames, still in pixel buffers

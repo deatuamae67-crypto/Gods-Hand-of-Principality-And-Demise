@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Onde deve o jogo guardar as suas pastas?</string>
+    <string name="storage_message">Armazenamento do telemóvel: a pasta .PulseforgeRewrite, onde qualquer gestor de ficheiros chega aos mods, músicas e gravações. O Android pede acesso aos ficheiros do telemóvel.\n\nPasta da app: Android/data, a da própria app (sem permissão; alguns gestores de ficheiros não a abrem).\n\nOpções &gt; Tipo de armazenamento muda isto mais tarde.</string>
+    <string name="storage_phone">Armazenamento do telemóvel</string>
+    <string name="storage_app">Pasta da app</string>
+    <string name="storage_app_chosen">O jogo guarda as suas pastas na pasta da própria app (Opções &gt; Tipo de armazenamento muda isto).</string>
+</resources>

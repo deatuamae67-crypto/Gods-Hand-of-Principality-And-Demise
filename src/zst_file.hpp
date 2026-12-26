@@ -143,6 +143,15 @@ public:
     bool seek(uint64_t at);
     // All n bytes, or false (err() says why: cut short, damaged).
     bool read(void* dst, size_t n);
+    // The next n bytes where they are, not copied (issue #228: a chart's
+    // blocks compared as they are unpacked): true with data on them, valid
+    // until the next call, and the position past them; false when they are
+    // not in one piece there (a plain file's, or across two frames), nothing
+    // moved - read() them then.
+    bool next(size_t n, const char*& data);
+    // The same, the position left where it is.
+    bool peek(size_t n, const char*& data);
+    bool packed() const { return packed_; }  // a .ghx.zst, read frame by frame
     const std::string& err() const { return err_; }
 
 private:

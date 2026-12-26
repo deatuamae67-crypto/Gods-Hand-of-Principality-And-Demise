@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Dove deve tenere le sue cartelle il gioco?</string>
+    <string name="storage_message">Memoria del telefono: la cartella .PulseforgeRewrite, dove qualsiasi gestore di file raggiunge mod, canzoni e salvataggi. Android chiede l\'accesso ai file del telefono.\n\nCartella dell\'app: Android/data, quella dell\'app (nessun permesso; alcuni gestori di file non riescono ad aprirla).\n\nOpzioni &gt; Tipo di archiviazione lo cambia più tardi.</string>
+    <string name="storage_phone">Memoria del telefono</string>
+    <string name="storage_app">Cartella dell\'app</string>
+    <string name="storage_app_chosen">Il gioco tiene le sue cartelle nella cartella dell\'app (Opzioni &gt; Tipo di archiviazione lo cambia).</string>
+</resources>

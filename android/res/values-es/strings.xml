@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">¿Dónde debe guardar el juego sus carpetas?</string>
+    <string name="storage_message">Almacenamiento del teléfono: la carpeta .PulseforgeRewrite, donde cualquier gestor de archivos llega a los mods, canciones y partidas. Android pide acceso a los archivos del teléfono.\n\nCarpeta de la app: Android/data, la de la propia app (sin permiso; algunos gestores de archivos no pueden abrirla).\n\nOpciones &gt; Tipo de almacenamiento lo cambia más tarde.</string>
+    <string name="storage_phone">Almacenamiento del teléfono</string>
+    <string name="storage_app">Carpeta de la app</string>
+    <string name="storage_app_chosen">El juego guarda sus carpetas en la carpeta de la propia app (Opciones &gt; Tipo de almacenamiento lo cambia).</string>
+</resources>

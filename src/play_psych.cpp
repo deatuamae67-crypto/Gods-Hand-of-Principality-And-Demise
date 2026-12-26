@@ -580,11 +580,7 @@ void PlayState::updateChartGlobals() {
 // The game plays the chart's keys itself, so they would draw a second set.
 static bool extraKeysScript(const std::string& path) {
     std::string head;
-    if (FILE* f = std::fopen(path.c_str(), "rb")) {
-        head.resize(16384);
-        head.resize(std::fread(head.data(), 1, head.size(), f));
-        std::fclose(f);
-    }
+    vfs::readHead(path, head, 16384);  // a mod's zip too
     return head.find("Extra Keys Script") != std::string::npos ||
            (head.find("maniaData") != std::string::npos && head.find("swagWidth") != std::string::npos);
 }
@@ -1144,7 +1140,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
         const uint32_t tint = up(ch.barColor, 16) | up(ch.barColor, 8) | up(ch.barColor, 0);
         scene_->doubleGhost(ch, side == 1 ? singAnim(side, ev.lane, 0) : anim, tint);
         scene::Scene& sc = *scene_;
-        if (s.doubleGhostZoom && s.camZoom && sc.camZooming && sc.camGame.zoom < 1.35f) {
+        if (s.doubleGhostZoom && beatBops() && sc.camZooming && sc.camGame.zoom < 1.35f) {
             sc.camGame.zoom += 0.0075f;
             sc.camHud.zoom += 0.015f;
         }
@@ -1253,7 +1249,7 @@ void PlayState::psychBeat(int64_t b) {
         if (((b % every) + every) % every == 0 && an.rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
     if (b >= 0 && sc.camBopInterval > 0 && std::fmod(double(b), sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
-        a.settings.camZoom) {
+        beatBops()) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
     }
@@ -2158,8 +2154,12 @@ void PlayState::drawHudLayer(int part) {
 void PlayState::drawHudCentered(bool underNotes, int part) {
     const float shift = (gameW_ - gfx::W) * 0.5f;
     auto body = [&] {
-        if (underNotes) drawUnderNotes();
-        else drawHud(part);
+        if (underNotes) {
+            drawUnderNotes();
+        } else {
+            if (part != 2) drawOverNotes();  // over the notes, under the health bar (issue #230)
+            drawHud(part);
+        }
     };
     if (shift == 0) {
         body();
@@ -2698,8 +2698,14 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "health") return num(session_.health);
     // The health bar's fill, 0 to 100 (Psych's Bar / Flixel's FlxBar.percent):
     // icon scripts swap to the losing face under 20.
-    if (path == "healthBar.percent" || path == "healthBar.value")
-        return num(path == "healthBar.percent" ? std::clamp(session_.health / session_.maxHealth * 100.0, 0.0, 100.0) : session_.health);
+    if (path == "healthBar.percent" || path == "healthBar.value") {
+        if (path == "healthBar.value") return num(session_.health);
+        // Over Health (issue #240): a health percentage script's text past
+        // 100% (yours) or 0% (the opponent's drain) for the frame it is there.
+        const double pc = session_.health / std::max(1e-9, session_.maxHealth) * 100.0;
+        const double inf = std::numeric_limits<double>::infinity();
+        return num(std::clamp(pc, cfg_.overOpp ? -inf : 0.0, cfg_.overBf ? inf : 100.0));
+    }
     if (path == "maxHealth") return num(session_.maxHealth);
     if (path == "songScore") return num(session_.score.toDouble());
     if (path == "songMisses") return num(session_.misses.toDouble());

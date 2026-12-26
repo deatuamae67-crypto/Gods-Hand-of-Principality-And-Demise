@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -35,6 +36,7 @@
 #include "json.hpp"
 #include "miniz.h"
 #include "sha256.hpp"
+#include "vfs.hpp"
 #include "zst_file.hpp"
 
 namespace gh {
@@ -65,7 +67,125 @@ constexpr uint32_t kNoArray = UINT32_MAX;
 
 
 using RunSink = std::function<void(uint32_t section, std::string_view note, const Count& copies)>;
-void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink);
+void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink, bool hash);
+
+// Issue #228: what reading a chart that lists trillions of notes costs is the
+// SHA-256 of every copy of every record, each block checked as GHX checks it
+// - minutes at each start of AMFOTERNOST. A file whose bytes are those of one
+// read before and found right decodes to the same records, the same hashes:
+// Options > GHX notes check, First time (the default), checks them once and
+// then knows the file by its own bytes - their SHA-256, or a mod's zip
+// entry's CRC-32 and size - any change to it, and it is checked again. Every
+// time: as before. Never: every other check, not the notes' hashes.
+std::atomic<int> gCheckMode{0};
+std::mutex gCheckedMtx;
+bool gCheckedLoaded = false;
+std::string gCheckedFrom;
+std::unordered_set<std::string> gChecked;
+std::vector<std::string> gCheckedOrder;
+constexpr size_t kCheckedKept = 4000;  // files remembered (the oldest forgotten first)
+
+std::string checkedListFile() {
+    const std::string d = chartCacheDir();
+    return d.empty() ? std::string() : d + "ghx-checked.txt";
+}
+// The files checked before, from the cache (under gCheckedMtx).
+void loadChecked() {
+    const std::string p = checkedListFile();
+    if (gCheckedLoaded && p == gCheckedFrom) return;
+    gCheckedLoaded = true;
+    gCheckedFrom = p;
+    gChecked.clear();
+    gCheckedOrder.clear();
+    if (p.empty()) return;
+    FILE* f = openFile(p, "rb");
+    if (!f) return;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        std::string k(line);
+        while (!k.empty() && (k.back() == '\n' || k.back() == '\r')) k.pop_back();
+        if (!k.empty() && gChecked.insert(k).second) gCheckedOrder.push_back(k);
+    }
+    std::fclose(f);
+}
+bool wasChecked(const std::string& key) {
+    std::lock_guard<std::mutex> lk(gCheckedMtx);
+    loadChecked();
+    return gChecked.count(key) != 0;
+}
+void markChecked(const std::string& key) {
+    std::lock_guard<std::mutex> lk(gCheckedMtx);
+    loadChecked();
+    if (!gChecked.insert(key).second) return;
+    gCheckedOrder.push_back(key);
+    bool rewrite = false;
+    while (gCheckedOrder.size() > kCheckedKept) {
+        gChecked.erase(gCheckedOrder.front());
+        gCheckedOrder.erase(gCheckedOrder.begin());
+        rewrite = true;
+    }
+    const std::string p = checkedListFile();
+    if (p.empty()) return;
+    std::error_code ec;
+    fs::create_directories(u8path(p).parent_path(), ec);
+    if (FILE* f = openFile(p, rewrite ? "wb" : "ab")) {
+        if (rewrite)
+            for (const std::string& k : gCheckedOrder) std::fprintf(f, "%s\n", k.c_str());
+        else
+            std::fprintf(f, "%s\n", key.c_str());
+        std::fclose(f);
+    }
+}
+bool seekFile(FILE* f, uint64_t at) {
+#if defined(_WIN32)
+    return _fseeki64(f, (long long)at, SEEK_SET) == 0;
+#else
+    return fseeko(f, off_t(at), SEEK_SET) == 0;
+#endif
+}
+// What tells the file's bytes from any other's: their SHA-256 (a file on the
+// disk, or one a mod's zip keeps stored), or the zip entry's CRC-32 and size
+// (deflated in its zip). "" when it cannot be read.
+std::string fileKey(const std::string& path) {
+    vfs::Slice sl;
+    if (vfs::slice(path, sl) && !sl.file.empty()) {
+        FILE* f = openFile(sl.file, "rb");
+        if (!f) return {};
+        Sha256 h;
+        std::vector<char> buf(1u << 20);
+        uint64_t left = sl.size;
+        bool ok = seekFile(f, sl.offset);
+        while (ok && left) {
+            const size_t n = std::fread(buf.data(), 1, size_t(std::min<uint64_t>(left, buf.size())), f);
+            if (!n) ok = false;
+            h.update(buf.data(), n);
+            left -= n;
+        }
+        std::fclose(f);
+        return ok ? "sha256 " + h.finishHex() + " " + std::to_string(sl.size) : std::string();
+    }
+    uint64_t size = 0;
+    uint32_t crc = 0;
+    if (vfs::entryCrc(path, size, crc)) {
+        char c[16];
+        std::snprintf(c, sizeof c, "%08x", unsigned(crc));
+        return std::string("crc32 ") + c + " " + std::to_string(size) + " " + path;
+    }
+    return {};
+}
+
+// The loading screen's line (ghxListedProgress): blocks read of how many,
+// and whether their notes' hashes are checked.
+std::atomic<uint64_t> gProgressDone{0}, gProgressTotal{0};
+std::atomic<int> gProgressState{0};  // 0 none, 1 read, 2 read and checked
+struct ProgressScope {
+    explicit ProgressScope(uint64_t total, bool hash) {
+        gProgressDone.store(0, std::memory_order_relaxed);
+        gProgressTotal.store(total, std::memory_order_relaxed);
+        gProgressState.store(hash ? 2 : 1, std::memory_order_release);
+    }
+    ~ProgressScope() { gProgressState.store(0, std::memory_order_release); }
+};
 
 // ------------------------------------------------------------ reading ----
 
@@ -106,6 +226,10 @@ private:
 bool readListedGhx(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, bool* autoChart,
                    uint64_t maxRuns) {
     try {
+        // The notes' hashes: every time, never, or the first time (issue #228).
+        const int mode = gCheckMode.load(std::memory_order_relaxed);
+        const std::string key = mode == 0 ? fileKey(path) : std::string();
+        const bool hash = mode == 1 || (mode == 0 && (key.empty() || !wasChecked(key)));
         ghx::Reader r(u8path(path));
         // Which sections hold a sectionNotes array (the JSON reader's arrays, in order).
         const uint64_t sections = r.sections();
@@ -139,7 +263,7 @@ bool readListedGhx(const std::string& path, std::string& skeleton, StreamedNotes
             // (one that could stand for more notes) passed over.
             (void)ghx_detail::parseRecord(note, noteDoc);
             if (!b.addElements(note, copies, kept[cur])) throw std::runtime_error("a note that is not JSON");
-        });
+        }, hash);
         while (begun < arrays) {
             b.beginArray();
             ++begun;
@@ -203,6 +327,7 @@ bool readListedGhx(const std::string& path, std::string& skeleton, StreamedNotes
         }
         skeleton += '}';
         if (w.arrays() != arrays) throw std::runtime_error("its sections do not match its notes");
+        if (mode == 0 && hash && !key.empty()) markChecked(key);  // read whole and right: known from now on
         return true;
     } catch (const std::exception& e) {
         err = std::string("not a readable .ghx chart: ") + e.what();
@@ -953,7 +1078,7 @@ private:
 class ListedReader {
 public:
     using Sink = std::function<void(uint32_t section, std::string_view note, const Count& copies)>;
-    ListedReader(ghx::Reader& r, const std::string& path) : r_(r), path_(path) {}
+    ListedReader(ghx::Reader& r, const std::string& path, bool hash) : r_(r), path_(path), hash_(hash) {}
     void read(const Sink& sink) {
         r_.validate_sections();
         // What it says it has, every digit (past 2^64 - 1 too, 2.9.1).
@@ -969,11 +1094,33 @@ public:
         uint64_t pos = 8;
         if (!f.seek(pos)) throw std::runtime_error(f.err());
         std::string frame, prev;
+        ProgressScope progress(blocks, hash_);
+        // A .ghx.zst checked before (issue #228): each block's end from its
+        // own header, one after another to the end of the notes, as GHX
+        // writes them - the index's pages (a gigabyte unpacked for the
+        // biggest charts) not unpacked again to say where they are.
+        const bool byHeader = !hash_ && own && f.packed();
         for (uint64_t i = 0; i < blocks; ++i) {
-            const uint64_t start = r_.block_offset(size_t(i));
-            const uint64_t stop = i + 1 < blocks ? r_.block_offset(size_t(i + 1)) : end;
-            if (start != pos || stop <= start || stop - start > ghx::max_block + 52)
-                throw std::runtime_error("blocks that do not follow one another");
+            gProgressDone.store(i, std::memory_order_relaxed);
+            uint64_t start = pos, stop = 0;
+            if (byHeader) {
+                const char* h = nullptr;
+                char copy[52];
+                if (!f.peek(52, h)) {  // across two frames
+                    if (!f.read(copy, sizeof copy) || !f.seek(pos)) throw std::runtime_error(f.err());
+                    h = copy;
+                }
+                if (std::memcmp(h, "BLK1", 4) != 0) throw std::runtime_error("invalid block header");
+                const uint32_t stored = le32(h + 16);
+                stop = start + 52 + stored;
+                if (stored > ghx::max_block || stop > end || (i + 1 == blocks && stop != end))
+                    throw std::runtime_error("blocks that do not follow one another");
+            } else {
+                start = r_.block_offset(size_t(i));
+                stop = i + 1 < blocks ? r_.block_offset(size_t(i + 1)) : end;
+                if (start != pos || stop <= start || stop - start > ghx::max_block + 52)
+                    throw std::runtime_error("blocks that do not follow one another");
+            }
             if (!own) {
                 flush(sink);
                 std::vector<Run> runs;
@@ -984,12 +1131,24 @@ public:
                 for (const Run& run : runs) give(sink, run.section, run.note, run.copies);
                 continue;
             }
-            frame.resize(size_t(stop - start));
-            if (!f.read(frame.data(), frame.size())) throw std::runtime_error(f.err());
-            pos = stop;
-            if (i && frame == prev) {  // the block before, again
-                ++items_.back().times;
-                continue;
+            // Compared where it was unpacked (a .ghx.zst): copied only when it is new.
+            const size_t len = size_t(stop - start);
+            const char* in = nullptr;
+            if (f.next(len, in)) {
+                pos = stop;
+                if (i && len == prev.size() && std::memcmp(in, prev.data(), len) == 0) {  // the block before, again
+                    ++items_.back().times;
+                    continue;
+                }
+                frame.assign(in, len);
+            } else {
+                frame.resize(len);
+                if (!f.read(frame.data(), frame.size())) throw std::runtime_error(f.err());
+                pos = stop;
+                if (i && frame == prev) {  // the block before, again
+                    ++items_.back().times;
+                    continue;
+                }
             }
             // A codec 35 block after one of the same record but fewer copies
             // (a long run's lead, then its full blocks): hashed in one pass.
@@ -1055,7 +1214,8 @@ private:
     static void check(bool ok, const char* what) {
         if (!ok) throw std::runtime_error(what);
     }
-    static void frameRuns(const std::string& f, std::vector<Run>& runs, Chain& chain) {
+    // hash false: a file checked before (issue #228), its records' hashes known right.
+    static void frameRuns(const std::string& f, std::vector<Run>& runs, Chain& chain, bool hash) {
         check(f.size() > 52 && f.compare(0, 4, "BLK1") == 0 && f[5] == 0 && f[6] == 0 && f[7] == 0, "invalid block header");
         const unsigned codec = uint8_t(f[4]);
         const uint32_t rows = le32(f.data() + 8), raw = le32(f.data() + 12), stored = le32(f.data() + 16);
@@ -1063,11 +1223,13 @@ private:
                   rows <= raw / 8,
               "invalid block sizes");
         const std::string_view sha(f.data() + 20, 32), payload(f.data() + 52, stored);
-        if (codec == 35) return dictionaryRuns(payload, rows, raw, sha, runs, chain);
+        if (codec == 35) return dictionaryRuns(payload, rows, raw, sha, runs, chain, hash);
         const std::string data = ghx::decode_block(codec, payload, raw);
-        Sha256 h;
-        h.update(data.data(), data.size());
-        check(std::memcmp(h.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        if (hash) {
+            Sha256 h;
+            h.update(data.data(), data.size());
+            check(std::memcmp(h.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        }
         size_t at = 0;
         uint32_t found = 0;
         std::string_view last;
@@ -1086,7 +1248,7 @@ private:
     }
     // Codec 35 (ghx's record_dictionary, the same checks), its rows as runs.
     static void dictionaryRuns(std::string_view data, uint32_t rows, uint32_t expected, std::string_view sha,
-                               std::vector<Run>& runs, Chain& chain) {
+                               std::vector<Run>& runs, Chain& chain, bool hash) {
         check(data.size() > 6, "invalid record dictionary header");
         const unsigned mode = uint8_t(data[0]), codec = uint8_t(data[1]);
         const uint32_t n = le32(data.data() + 2);
@@ -1166,6 +1328,10 @@ private:
                 ghx::validate_note_json(note);
                 checked[id] = 1;
             }
+            if (!hash) {  // checked before: the run as it is
+                addRun(runs, le32(sec.data()), note, copies);
+                continue;
+            }
             rec.assign(sec);
             put32(rec, uint32_t(note.size()));
             rec.append(note);
@@ -1184,7 +1350,7 @@ private:
             }
             addRun(runs, le32(sec.data()), note, copies);
         }
-        if (!one) check(std::memcmp(own.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        if (!one && hash) check(std::memcmp(own.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
     }
 
     // The batch's frames checked on every core, then their runs given in order.
@@ -1196,7 +1362,7 @@ private:
                 Job& job = jobs_[j];
                 try {
                     Chain chain;
-                    for (size_t k = 0; k < job.frames.size(); ++k) frameRuns(job.frames[k], job.runs[k], chain);
+                    for (size_t k = 0; k < job.frames.size(); ++k) frameRuns(job.frames[k], job.runs[k], chain, hash_);
                 } catch (const std::exception& e) {
                     job.err = e.what();
                 }
@@ -1249,6 +1415,7 @@ private:
 
     ghx::Reader& r_;
     std::string path_;
+    bool hash_ = true;
     std::vector<Job> jobs_;
     std::vector<Item> items_;
     std::vector<Run> last_;
@@ -1260,7 +1427,9 @@ private:
     Count copies_;
 };
 
-void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink) { ListedReader(r, path).read(sink); }
+void readListed(ghx::Reader& r, const std::string& path, const RunSink& sink, bool hash) {
+    ListedReader(r, path, hash).read(sink);
+}
 
 // One record: [time, noteData, sustain, "type" | true]. A stacked note can
 // be both: its first note's `true` and a later one's type (reading keeps
@@ -1789,6 +1958,17 @@ bool planListedGhx(const std::string& path, const StreamedNotes& sn, const Count
 }
 
 std::string ghxSizeText(double bytes) { return sizeText(bytes); }
+
+void setGhxCheckMode(int mode) { gCheckMode.store(std::clamp(mode, 0, 2), std::memory_order_relaxed); }
+
+bool ghxListedProgress(double& fraction, bool& checking) {
+    const int st = gProgressState.load(std::memory_order_acquire);
+    if (!st) return false;
+    const uint64_t total = gProgressTotal.load(std::memory_order_relaxed), done = gProgressDone.load(std::memory_order_relaxed);
+    fraction = total ? std::clamp(double(done) / double(total), 0.0, 1.0) : 0.0;
+    checking = st == 2;
+    return true;
+}
 
 }  // namespace gh
 

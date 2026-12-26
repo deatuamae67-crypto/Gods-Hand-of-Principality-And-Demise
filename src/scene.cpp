@@ -230,10 +230,11 @@ bool GraphicCache::loadPng(const std::string& key, std::string& path, int& w, in
     path = files_.find("images/" + key + ".png");
     if (path.empty()) path = files_.find(key + ".png");
     if (path.empty()) return false;
-    std::ifstream f(toPath(path), std::ios::binary);
-    char head[32] = {};
-    f.read(head, sizeof head);
-    return psych::pngSize(std::string_view(head, size_t(f.gcount())), w, h);
+    // Its size from its first bytes, on the disk or in a mod's zip (issue
+    // #222: a mod installed from its zip is read there since 2.9.1, and a
+    // file stream found none of its pictures - no characters, no stages).
+    std::string head;
+    return vfs::readHead(path, head, 32) && psych::pngSize(head, w, h);
 }
 
 GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh, bool animated) {

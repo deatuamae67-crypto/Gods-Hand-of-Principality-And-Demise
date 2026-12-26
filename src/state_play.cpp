@@ -14,6 +14,7 @@
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
+#include "ghx_listed.hpp"
 #include "psych_menus.hpp"
 #include "i18n.hpp"
 #include "mp_room.hpp"
@@ -206,6 +207,7 @@ void PlayState::enter() {
     const bool extraKeys = app().settings.extraKeys;
     const bool autoChart = req_.autoChart;
     useAutoChartModel(a.userDir + "autochart-model.txt", a.settings.autoChartTrained);
+    setGhxCheckMode(a.settings.ghxCheck);  // Options > GHX notes check (issue #228)
     if (req_.preview) mirror = false;
     // Opt into paging only for ordinary Freeplay. Editor/replay/story/render keep their old path.
     const bool pagedGhx = !req_.preview && !req_.story && !req_.render && !a.wantsRender() &&
@@ -509,6 +511,7 @@ void PlayState::update(double dt) {
     }
     const float lowest = cfg_.overOpp ? -kOverShown * barTop : 0.0f, highest = cfg_.overBf ? kOverShown * barTop : barTop;
     const double frameHealth = session_.settleOver();
+    frameHealth_ = frameHealth;
     const float healthNow = std::clamp(float(std::clamp(frameHealth, double(lowest), double(highest))) - drainShown_, lowest, highest);
     healthShown_ = a.settings.smoothHealth ? approach(healthShown_, healthNow, 10.0f, float(dt)) : healthNow;
     if (speedTweenDur_ > 0) {
@@ -595,6 +598,7 @@ void PlayState::draw() {
         drawUnderNotes();
         drawLanes();
         fx_.draw(true);
+        drawOverNotes();
         drawHud();
         gfx::endCanvas();
         gfx::beginCanvas();
@@ -633,6 +637,14 @@ void PlayState::draw() {
 }
 
 // ------------------------------------------------------------------- setup --
+
+// Options > Camera zoom on beat, and After the last note (issue #224): the
+// beat's bops, on to the song's end (as Psych) or until every note has been
+// played. Zoom events from charts and scripts are not bops: they always work.
+bool PlayState::beatBops() const {
+    const Settings& s = app().settings;
+    return s.camZoom && (s.camBopAfterNotes || !session_.allResolved());
+}
 
 bool PlayState::noMultipliers() const {
     if(pagedMode())return true;
@@ -1384,6 +1396,14 @@ TouchLayout PlayState::touchLayout() const {
 
 // Back from the background: wait in the pause menu instead of throwing notes at the player.
 void PlayState::onResume() {
+    // Recording (issue #223): the video is made frame by frame on its own
+    // clock, so it waited while the app was away and goes on where it was -
+    // unless Options > Render: Pause when the app returns asks for the pause
+    // menu, as before.
+    if (rendering_ && !app().settings.renderPauseOnResume) {
+        platform::log("recording: on after the background");
+        return;
+    }
     if (phase_ == Phase::Playing && !cutscene_) pause();
 }
 
@@ -1672,7 +1692,7 @@ void PlayState::onBeat(int64_t b) {
         return;
     }
     if (b >= 1) bopIcons(b);
-    if (b >= 0 && b % 4 == 0 && a.settings.camZoom && zoomingOn_) {
+    if (b >= 0 && b % 4 == 0 && beatBops() && zoomingOn_) {
         camZoom_ += 0.015f;
         hudZoom_ += 0.03f;
     }
@@ -4370,7 +4390,9 @@ void PlayState::drawHud(int part) {
             if (o == m) line.push_back({fmtThousands(m), WHITE});
             else line.insert(line.end(), {{fmtThousands(o), hsOpp}, {"/", WHITE}, {fmtThousands(m), hsMine}});
         }
-        line.push_back({TextFormat(" | HP: %.3f %%", session_.health / std::max(1e-9, double(session_.maxHealth)) * 100.0), WHITE});
+        // With Over Health, the frame's health past 100% or 0% (issue #240).
+        const double hpNow = cfg_.overBf || cfg_.overOpp ? frameHealth_ : session_.health;
+        line.push_back({TextFormat(" | HP: %.3f %%", hpNow / std::max(1e-9, double(session_.maxHealth)) * 100.0), WHITE});
         // As wide as the screen allows: smaller letters for counts too wide.
         float size = psychText ? 20.0f : 22.0f;
         const float w = piecesWidth(line, size, FontId::Ui, size);
@@ -4615,8 +4637,41 @@ float PlayState::timeBounceScale(double now) const {
 }
 
 // Rating popups and the countdown: under the notes, as Psych adds its
-// comboGroup and countdown sprites before the notes.
+// comboGroup and countdown sprites before the notes (and JS Engine its
+// popUpGroup). Options > Pop-ups over notes: the pop-ups after the notes
+// instead, as H-Slice adds them (issue #230, both ways).
 void PlayState::drawUnderNotes() {
+    App& a = app();
+    const PsychUi& ui = psychUi();
+    if (!a.settings.popupsOverNotes) drawPopups();
+    // countdown (to the music's start, or the chart's: countdownToMs())
+    if (songMs_ - countdownToMs() < 0 && phase_ == Phase::Playing) {
+        const double bf = chart_.beatAt(songMs_ - countdownToMs());
+        const int b = int(std::floor(bf));
+        const float frac = float(bf - b);
+        static const char* words[4] = {"3", "2", "1", "GO!"};
+        if (b >= -4 && b <= -1) {
+            const float sc = 1.0f + 0.35f * std::pow(1.0f - frac, 3.0f);
+            if (ui.active()) {
+                // Psych: nothing on "three", then ready, set, go in the middle of
+                // the screen, each fading out over a beat (cubeInOut).
+                const float e = frac <= 0.5f ? 4.0f * frac * frac * frac : 1.0f - 4.0f * std::pow(1.0f - frac, 3.0f);
+                if (b > -4) ui.countdown(b + 3, {gfx::W / 2, gfx::H / 2}, 1.0f - e);
+            } else {
+                gfx::glowText(FontId::Title, words[b + 4], gfx::W / 2, 300 - 40 * sc, 96 * sc,
+                              fade(kGold, 1.0f - frac), Color{255, 170, 60, 255});
+            }
+        }
+    }
+}
+
+// Over the notes and their splashes, under the health bar and the score:
+// H-Slice's order (Options > Pop-ups over notes, issue #230).
+void PlayState::drawOverNotes() {
+    if (app().settings.popupsOverNotes) drawPopups();
+}
+
+void PlayState::drawPopups() {
     App& a = app();
     const Settings& s = a.settings;
     const double now = a.now;
@@ -4750,25 +4805,6 @@ void PlayState::drawUnderNotes() {
                         gfx::text(FontId::Ui, lines[i], cx, cy + (size + 2) * float(i), size, fade(WHITE, al), Align::Center, 2.0f);
                 }
                 if (!p.timing.empty()) gfx::text(FontId::Ui, p.timing, px, y - 26, 22, fade(kIvory, al * 0.9f), Align::Center, 1.5f);
-            }
-        }
-    }
-    // countdown (to the music's start, or the chart's: countdownToMs())
-    if (songMs_ - countdownToMs() < 0 && phase_ == Phase::Playing) {
-        const double bf = chart_.beatAt(songMs_ - countdownToMs());
-        const int b = int(std::floor(bf));
-        const float frac = float(bf - b);
-        static const char* words[4] = {"3", "2", "1", "GO!"};
-        if (b >= -4 && b <= -1) {
-            const float sc = 1.0f + 0.35f * std::pow(1.0f - frac, 3.0f);
-            if (ui.active()) {
-                // Psych: nothing on "three", then ready, set, go in the middle of
-                // the screen, each fading out over a beat (cubeInOut).
-                const float e = frac <= 0.5f ? 4.0f * frac * frac * frac : 1.0f - 4.0f * std::pow(1.0f - frac, 3.0f);
-                if (b > -4) ui.countdown(b + 3, {gfx::W / 2, gfx::H / 2}, 1.0f - e);
-            } else {
-                gfx::glowText(FontId::Title, words[b + 4], gfx::W / 2, 300 - 40 * sc, 96 * sc,
-                              fade(kGold, 1.0f - frac), Color{255, 170, 60, 255});
             }
         }
     }
@@ -5138,6 +5174,15 @@ void PlayState::drawLoading() {
         }
         const std::string title = entry_ ? entry_->title : "";
         gfx::text(FontId::Title, "Loading " + title + "...", gfx::W / 2, 420, 40, kGold, Align::Center, 2.0f);
+        // A chart listing trillions of notes, read run by run (issue #228):
+        // how far, and whether its notes are being checked (the first time).
+        double part = 0;
+        bool checking = false;
+        if (ghxListedProgress(part, checking)) {
+            const char* what = checking ? i18n::trf("Checking the chart's notes (the first time only): %d%%")
+                                        : i18n::trf("Reading the chart: %d%%");
+            gfx::text(FontId::Ui, TextFormat(what, int(part * 100.0)), gfx::W / 2, 372, 26, fade(kIvory, 0.85f), Align::Center);
+        }
         // Options > Loading tips: the game's, and the song's mod's own (its
         // data/funnyTips.txt, as Threadripper Lite's), a new one every 3 s
         // from a different one each time.

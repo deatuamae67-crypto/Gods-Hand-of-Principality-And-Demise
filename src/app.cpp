@@ -40,6 +40,7 @@
 #include "gfx.hpp"
 #include "hud_text.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_listed.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -733,6 +734,7 @@ int App::run(int argc, char** argv) {
     }
     // Big charts read once load from here afterwards (chart_stream.hpp).
     setChartCacheDir(userDir + "cache/charts/");
+    setGhxCheckMode(settings.ghxCheck);  // issue #228 (again at each song's start: Options may change it)
     if (trainCli) {
         // godshand --train-autochart [--base dir]: AutoChart learns from every
         // charted song of the mods, without the window; the game uses the
@@ -1486,13 +1488,16 @@ void App::refreshFpsPanel() {
     if (s.showFps) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
         // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
-        // H-Slice's look says it its own way).
+        // H-Slice's look says it its own way, as FPS: V-Sync asks, issue
+        // #234: "FPS: 240 - No VSync").
+        const int vs = clampv(s.fpsVsync, 0, 2);
+        const bool sayVsync = vs == 2 || (vs == 1 && !s.vsync);
         std::string tag = s.wrMode ? "WR Mode" : "";
-        if (const int vs = clampv(s.fpsVsync, 0, 2); look != kFpsLookHSlice && (vs == 2 || (vs == 1 && !s.vsync)))
-            tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
+        if (look != kFpsLookHSlice && sayVsync) tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
         std::string l;
         if (own) l = std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
-        else if (look == kFpsLookHSlice) l = TextFormat("FPS: %d - %s%s", f, s.vsync ? "VSync" : "No VSync", s.wrMode ? " - WR Mode" : "");
+        else if (look == kFpsLookHSlice)
+            l = std::string(TextFormat("FPS: %d", f)) + (sayVsync ? (s.vsync ? " - VSync" : " - No VSync") : "") + (s.wrMode ? " - WR Mode" : "");
         else l = std::string(TextFormat("FPS: %d", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
         lines.push_back({l, fpsCol});
     }
@@ -1672,6 +1677,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.speed = settings.renderSpeed;
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
+    o.audioDelayMs = settings.renderAdjustDelay ? double(settings.offsetMs) : 0.0;  // issue #231
     o.limit = limiterSettings();
     // The game's own sound limited already (issue #209), with these very
     // settings: the video's limiter adds no gain of its own (it would be the

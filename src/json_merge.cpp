@@ -74,11 +74,10 @@ struct Loaded {
 
 // The first character past a byte-order mark and spaces: a JSON chart's is '{'.
 bool looksLikeJson(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    unsigned char b[256];
-    const size_t n = std::fread(b, 1, sizeof b, f);
-    std::fclose(f);
+    std::string head;
+    if (!vfs::readHead(path, head, 256)) return false;  // a mod's zip too
+    const auto* b = reinterpret_cast<const unsigned char*>(head.data());
+    const size_t n = head.size();
     size_t i = n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? 3 : 0;
     while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n')) ++i;
     return i < n && b[i] == '{';

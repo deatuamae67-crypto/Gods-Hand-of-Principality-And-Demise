@@ -914,17 +914,74 @@ private:
     // of millions of notes is not walked every frame).
     struct Stats {
         Count total;
+        // Issue #225: the notes as the game counts them with the chart's
+        // Change Note Multiplier events (compressed spam's stacks in each
+        // note's count already); hasMult when it has any.
+        Count withMult;
+        bool hasMult = false;
         int selected = 0;
         size_t firstSel = size_t(-1);  // index of the first selected note
         double maxLen = 0;
     };
+    // The Change Note Multiplier events as they are (issue #225): an event
+    // edited, added or removed counts the notes again.
+    uint64_t multEventsKey() const {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](const void* p, size_t n) {
+            for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const unsigned char*>(p)[i]) * 1099511628211ull;
+        };
+        for (const psych::ChartEvent& e : events_) {
+            if (!equalsI(e.name, "Change Note Multiplier")) continue;
+            mix(&e.timeMs, sizeof e.timeMs);
+            mix(e.v1.data(), e.v1.size());
+            mix("|", 1);
+            mix(e.v2.data(), e.v2.size());
+            mix(";", 1);
+        }
+        return h;
+    }
     const Stats& stats() {
+        const uint64_t evKey = multEventsKey();
+        if (evKey != statsMultKey_) statsDirty_ = true;
+        statsMultKey_ = evKey;
         if (notes_.size() != statsSize_ || statsDirty_) {
             Stats st;
             for (std::vector<std::pair<double, double>>& r : holdRuns_) r.clear();
+            // Each side's multipliers from their events' times on, as the game
+            // applies them (value 2: 1 the opponent's, 2 yours, empty both).
+            std::vector<std::pair<double, uint64_t>> mults[2];
+            for (const psych::ChartEvent& e : events_) {
+                if (!equalsI(e.name, "Change Note Multiplier")) continue;
+                const std::string v1 = trim(e.v1), v2 = trim(e.v2);
+                char* end = nullptr;
+                double x = std::strtod(v1.c_str(), &end);
+                if (v1.empty() || end == v1.c_str() || !std::isfinite(x)) x = 1;
+                const uint64_t m = uint64_t(std::llround(std::clamp(x, 1.0, 1e15)));
+                if (v2.empty() || v2 == "1") mults[0].push_back({e.timeMs, m});
+                if (v2.empty() || v2 == "2") mults[1].push_back({e.timeMs, m});
+            }
+            for (auto& v : mults)
+                std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            st.hasMult = !mults[0].empty() || !mults[1].empty();
+            Count seg[2];
+            uint64_t curM[2] = {1, 1};
+            size_t at[2] = {0, 0};
+            auto flush = [&](int sd) {
+                if (seg[sd] == Count()) return;
+                st.withMult += curM[sd] == 1 ? seg[sd] : seg[sd].times(curM[sd]);
+                seg[sd] = Count();
+            };
             for (size_t i = 0; i < notes_.size(); ++i) {
                 const EdNote& n = notes_[i];
                 addStackTo(n, st.total);
+                if (st.hasMult) {
+                    const int sd = n.col >= keys_ ? 1 : 0;
+                    while (at[sd] < mults[sd].size() && mults[sd][at[sd]].first <= n.t) {
+                        flush(sd);
+                        curM[sd] = mults[sd][at[sd]++].second;
+                    }
+                    addStackTo(n, seg[sd]);
+                }
                 if (n.sel && st.selected++ == 0) st.firstSel = i;
                 st.maxLen = std::max(st.maxLen, n.len);
                 if (n.len > 0 && n.col < 2 * kMaxKeys) {  // notes_ go by time: each column's runs too
@@ -934,6 +991,8 @@ private:
                     else r.push_back({n.t, n.t + n.len});
                 }
             }
+            flush(0);
+            flush(1);
             stats_ = st;
             statsSize_ = notes_.size();
             statsDirty_ = false;
@@ -3216,6 +3275,12 @@ private:
                 if (!drawn) line("Notes " + shortCount(st.total));
                 line(evs);
             }
+        }
+        // With the Note Multiplier events (issue #225), as the game counts the notes.
+        if (st.hasMult) {
+            const std::string nm = "With multipliers " + fmtCount(st.withMult);
+            if (gfx::measure(FontId::Ui, nm, 18).x <= 220) line(nm, gfx::rgb(0xFFD27A));
+            else line("With multipliers " + shortCount(st.withMult), gfx::rgb(0xFFD27A), 15);
         }
         if (st.selected) line("Selected " + fmtInt(st.selected), gfx::rgb(0x9AE6FF));
         y += 4;
@@ -6956,6 +7021,7 @@ private:
     std::vector<std::string> typeNames_{""};  // EdNote::type -> name
     std::vector<char> typeHurt_{0};           // ... a mine (Hurt Note)
     Stats stats_;
+    uint64_t statsMultKey_ = 0;
     size_t statsSize_ = size_t(-1);
     bool statsDirty_ = true;
     bool exactPlace_ = false;  // Charting tab: notes only selected in their own cell
