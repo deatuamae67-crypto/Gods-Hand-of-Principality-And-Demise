@@ -21,6 +21,9 @@
 // Media Foundation's source reader (Windows 7 and later): its functions are
 // looked up at run time, so Windows editions without the media features
 // (N and KN) still start, and its GUIDs are defined here (no import library).
+#ifndef NOMINMAX
+#define NOMINMAX  // std::min and std::max, not windows.h's min and max macros (MSVC)
+#endif
 #include <windows.h>
 #include <initguid.h>  // (after windows.h: only the media headers' GUIDs are defined here)
 #include <mfapi.h>
@@ -530,7 +533,10 @@ bool seekReader(IMFSourceReader* r, double seconds) {
     PropVariantInit(&v);
     v.vt = VT_I8;
     v.hVal.QuadPart = LONGLONG(std::max(0.0, seconds) * 1e7);
-    const HRESULT hr = r->SetCurrentPosition(GUID_NULL, v);
+    // The time format: GUID_NULL (100-nanosecond units), as a GUID of zeros
+    // of its own - nothing to take from uuid.lib.
+    static const GUID kHundredNs{};
+    const HRESULT hr = r->SetCurrentPosition(kHundredNs, v);
     PropVariantClear(&v);
     return SUCCEEDED(hr);
 }
