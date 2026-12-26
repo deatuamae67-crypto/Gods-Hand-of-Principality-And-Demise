@@ -117,11 +117,16 @@ struct LimiterSettings {
 // covers the video, its edges cut where the shapes differ. BlurredBars: all
 // of it, the rest of the video a blurred, darker copy of it. BlackBars: all of
 // it, with black bars (2.9.1's: drawn straight into the video).
-enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3 };
+// Fit (issue #216): the game drawn straight into the video in the video's
+// own shape - all of the 16:9 canvas in its middle, as big as it fits, and
+// the world seen past its edges where Black bars has bars: nothing
+// stretched, nothing of the HUD cut.
+enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3, Fit = 4 };
+constexpr int kFrameFitLast = 4;
 constexpr int kFitMaxSide = 8192;  // the widest picture a graphics card is asked for
 // The 16:9 picture's size for a w x h video, as fine as the video in both
 // directions (BlurredBars: as big as it is shown); 0 x 0 when there is none
-// (a 16:9 video, or BlackBars).
+// (a 16:9 video, BlackBars or Fit: drawn straight into the video).
 void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch);
 // The part of a cw x ch picture the video shows (src: its pixels, counted
 // from the top) and where it goes in the w x h video (dst).
@@ -302,6 +307,11 @@ public:
     // another shape than 16:9 (issue #188) a 16:9 picture compose() puts in it
     // (raylib's own framebuffer bound after it).
     const RenderTexture2D& drawTarget() const { return canvas_.id ? canvas_ : rt_; }
+    // Custom picture Fit (issue #216): the frames drawn in the video's own
+    // shape, the world past the canvas' edges instead of bars.
+    bool inOwnShape() const {
+        return active_ && opt_.fit == int(FrameFit::Fit) && int64_t(rt_.texture.width) * 9 != int64_t(rt_.texture.height) * 16;
+    }
     void compose();
     // Audio frames (44.1 kHz) that go with video frame `frame`.
     unsigned audioFramesFor(long long frame) const;

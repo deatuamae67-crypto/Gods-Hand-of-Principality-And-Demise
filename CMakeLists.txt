@@ -859,6 +859,7 @@ if(GH_BUILD_GAME)
     src/app_icon.cpp
     src/audio.cpp
     src/audio_decode.cpp
+    src/system_media.cpp
     src/input.cpp
     src/settings.cpp
     src/library.cpp
@@ -1044,7 +1045,7 @@ endif()
 
 # Streamed song audio is tested with raylib's decoders when raylib is built.
 if(GH_BUILD_TESTS AND TARGET raylib)
-  target_sources(gh_tests PRIVATE tests/audio_tests.cpp src/audio.cpp src/audio_decode.cpp src/platform.cpp src/folder_picker.cpp
+  target_sources(gh_tests PRIVATE tests/audio_tests.cpp src/audio.cpp src/audio_decode.cpp src/system_media.cpp src/platform.cpp src/folder_picker.cpp
                  src/render_mode.cpp src/process.cpp src/net.cpp src/updater_job.cpp src/forge_fetch.cpp src/sysinfo.cpp src/settings.cpp
                  src/autochart_train.cpp)
   target_link_libraries(gh_tests PRIVATE raylib)

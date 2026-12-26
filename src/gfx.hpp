@@ -77,6 +77,29 @@ void drawLetterbox(bool sides = true);
 // screen wider than 16:9 (issue #200); 0 and W while drawing into a picture.
 float visibleLeft();
 float visibleRight();
+// And its y at the top and bottom edges (0 and H unless a picture is drawn
+// in its own shape: setPictureShape).
+float visibleTop();
+float visibleBottom();
+// The whole of what is shown, in canvas units: {0, 0, W, H} on a 16:9
+// picture, more past its edges on a picture drawn in its own shape - what a
+// screen's background, a flash or a dimming covers.
+Rectangle visibleRect();
+// Render Mode's Custom picture Fit (issue #216): the frames drawn in the
+// video's own shape - the canvas whole in its middle, the world seen past
+// its edges instead of bars - so the visible* edges are the picture's own
+// while it is on (off: 0 and W, H in any picture, as before).
+void setPictureShape(bool own);
+bool pictureShape();
+// What of the canvas a w x h picture shows with the canvas as big as it fits
+// in its middle: past 0..W across on a wider picture, past 0..H on a taller
+// one ({0, 0, W, H} on a 16:9 one).
+inline Rectangle shownCanvas(float w, float h) {
+    if (!(w > 0) || !(h > 0)) return {0, 0, W, H};
+    const float s = w / W < h / H ? w / W : h / H;
+    const float ox = (w - W * s) * 0.5f, oy = (h - H * s) * 0.5f;
+    return {-ox / s, -oy / s, w / s, h / s};
+}
 // The part of the canvas shown in the window: x from 0 to viewWidth(), like
 // Flixel's FlxG.width (a script can narrow it to 960 for a 4:3 picture).
 void setViewWidth(float w);

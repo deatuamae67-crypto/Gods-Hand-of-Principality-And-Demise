@@ -185,6 +185,22 @@ inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
 enum CrossFadeMode : int { kCrossFadeMasses, kCrossFadeStatic, kCrossFadeEccentric, kCrossFadeOff, kCrossFadeModeCount };
 inline constexpr const char* kCrossFadeNames[kCrossFadeModeCount] = {"Mid-Fight Masses", "Static", "Eccentric", "Off"};
 
+
+// Show Info's choices (issue #220), in Options' order.
+enum ShowInfo : int {
+    kShowInfoNone = 0,
+    kShowInfoSplashes,   // Note Splash Counter
+    kShowInfoSpawn,      // Note Spawn Time
+    kShowInfoVideo,      // Video Info
+    kShowInfoNotes,      // Note Info
+    kShowInfoStrums,     // Strums Info
+    kShowInfoSong,       // Song Info
+    kShowInfoSync,       // Music Sync Info
+    kShowInfoDebug,      // Debug Info (pages)
+    kShowInfoEvery,      // Every Info: all of them
+    kShowInfoCount
+};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -474,6 +490,19 @@ struct Settings {
     // the note counter (now/most), 2 a line of their own over the health bar
     // (JS Engine's), 3 there with the notes skipped (H-Slice's Rendered/Skipped).
     int renderedNotes = 1;
+    // Show Info (H-Slice's, issue #220): a line of what the game is doing,
+    // over the health bar (past the rendered notes' line): kShowInfo...
+    int showInfo = 0;
+    // Touchscreens' hitboxes (issue #221), as JS Engine Mobile's and the
+    // mobile ports' options: how they look (kHitbox...), how strongly, their
+    // colours (0 the arrows', 1 Note colors', 2 white), a strip that holds
+    // SPACE for mods that dodge with it (0 none, 1 at the bottom, 2 at the
+    // top), and the buttons' (PAUSE, the arrows, OK...) strength.
+    int hitboxStyle = 0;
+    int hitboxAlpha = 100;  // percent
+    int hitboxColors = 0;
+    int hitboxSpace = 0;
+    int touchButtonsAlpha = 100;  // percent
     // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
     // as if it had no note multipliers or compressed spam - Change Note
     // Multiplier events do nothing, and a note of the file worth more than
@@ -736,6 +765,12 @@ struct Settings {
         f("visualizerScope", visualizerScope);
         f("visualizerTime", visualizerTime);
         f("visualizerTimeDecimals", visualizerTimeDecimals, 0, 3);
+        f("showInfo", showInfo, 0, 9);
+        f("hitboxStyle", hitboxStyle, 0, 3);
+        f("hitboxAlpha", hitboxAlpha, 0, 100);
+        f("hitboxColors", hitboxColors, 0, 2);
+        f("hitboxSpace", hitboxSpace, 0, 2);
+        f("touchButtonsAlpha", touchButtonsAlpha, 10, 100);
         f("timeDecimals", timeDecimals, 0, 3);
         f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
         f("songPercentDecimals", songPercentDecimals, 0, 3);
@@ -801,7 +836,7 @@ struct Settings {
         f("renderCountdown", renderCountdown);
         f("renderWidth", renderWidth, 16, kRenderSideMax);
         f("renderHeight", renderHeight, 16, kRenderSideMax);
-        f("renderFit", renderFit, 0, 3);
+        f("renderFit", renderFit, 0, 4);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);

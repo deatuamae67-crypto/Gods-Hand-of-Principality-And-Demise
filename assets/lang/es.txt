@@ -156,7 +156,6 @@ Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT 
   Custom height	  Alto personalizado
 Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT (SHIFT: 20 pixels at a time), or ENTER to type it.	El alto del tamaño Personalizado, en píxeles, un número par de 16 a 7680: IZQUIERDA/DERECHA (MAYÚS: de 20 en 20 píxeles), o ENTER para escribirlo.
   Custom picture	  Imagen personalizada
-How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of it, with black bars where the shapes differ.	Cómo la imagen 16:9 del juego llena un tamaño Personalizado de otra forma. Estirar: toda, estirada a la forma del vídeo - sin barras, nada recortado. Rellenar: cubre todo el vídeo, con los bordes recortados donde las formas difieren. Barras difuminadas: toda, y el resto del vídeo una copia difuminada y más oscura de ella. Barras negras: toda, con barras negras donde las formas difieren.
 Stretch	Estirar
 Fill	Rellenar
 Blurred bars	Barras difuminadas
@@ -1629,3 +1628,25 @@ Android: back from the background (another app, the notifications) while recordi
 Checking the chart's notes (the first time only): %d%%	Comprobando las notas del chart (solo la primera vez): %d%%
 Reading the chart: %d%%	Leyendo el chart: %d%%
 With multipliers 	Con multiplicadores 
+How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of it, with black bars where the shapes differ. Fit: the game in the video's own shape - all of the HUD, nothing stretched or cut, and more of the stage where the bars would be.	Cómo la imagen 16:9 del juego llena un tamaño Personalizado de otra forma. Estirar: toda, estirada a la forma del vídeo - sin barras, nada recortado. Rellenar: cubre todo el vídeo, con los bordes recortados donde las formas difieren. Barras difuminadas: toda, y el resto del vídeo una copia difuminada y más oscura de ella. Barras negras: toda, con barras negras donde las formas difieren. Ajustar: el juego en la propia forma del vídeo - todo el HUD, nada estirado ni recortado, y más del escenario donde estarían las barras.
+Fit	Ajustar
+Show Info	Mostrar información
+What the game is doing, in a line over the health bar (over the rendered notes' line when it is there), as H-Slice shows it - mainly to find what goes wrong. Note Splash Counter: the splashes on each receptor. Note Spawn Time: how long before its hit a note comes on screen. Video Info: the frame's time and the frames so far. Note Info: the notes drawn and the receptors' places. Strums Info: each receptor (0 still, 1 pressed, 2 hit). Song Info: BPM, section, beat and step. Music Sync Info: how far the song's clock is from the sound. Debug Info: pages of the game's insides (PAGE UP/PAGE DOWN, or UP/DOWN while the bot plays). Every Info: all of them.	Lo que hace el juego, en una línea sobre la barra de vida (sobre la línea de las notas renderizadas cuando está), como lo muestra H-Slice - sobre todo para encontrar lo que falla. Note Splash Counter: los splashes en cada receptor. Note Spawn Time: cuánto antes de su golpe aparece una nota en pantalla. Video Info: el tiempo del fotograma y los fotogramas hasta ahora. Note Info: las notas dibujadas y los lugares de los receptores. Strums Info: cada receptor (0 quieto, 1 pulsado, 2 golpeado). Song Info: BPM, sección, pulso y paso. Music Sync Info: cuánto se aleja el reloj de la canción del sonido. Debug Info: páginas del interior del juego (RE PÁG/AV PÁG, o ARRIBA/ABAJO mientras juega el bot). Every Info: todas ellas.
+MOBILE CONTROLS	CONTROLES TÁCTILES
+Hitbox style	Estilo de las hitboxes
+Touchscreens: the lanes you tap in a song, each a column of the screen. Gradient: a glow rises in the lane you hold. No gradient: the lane lit all over. Outline: each lane a frame, lit while held. Hidden: nothing drawn (the lanes still work).	Pantallas táctiles: los carriles que tocas en una canción, cada uno una columna de la pantalla. Gradient: un brillo sube en el carril que mantienes. No gradient: el carril encendido entero. Outline: cada carril un marco, encendido mientras lo mantienes. Hidden: nada dibujado (los carriles siguen funcionando).
+Gradient	Degradado
+No gradient	Sin degradado
+Hidden	Ocultas
+  Hitbox opacity	  Opacidad de las hitboxes
+How strongly the hitboxes are drawn, from none at all to fully.	Con qué fuerza se dibujan las hitboxes, de nada a del todo.
+  Hitbox colors	  Colores de las hitboxes
+The hitboxes' colours: the arrows' own, the ones Note colors gives each direction, or white.	Los colores de las hitboxes: los de las flechas, los que Colores de las notas da a cada dirección, o blanco.
+Arrows	Flechas
+White	Blanco
+  Space hitbox	  Hitbox de SPACE
+A strip across the screen that holds SPACE, for mods that dodge or attack with it: at the bottom or the top of the screen, the lanes above or under it. Off: the lanes take the whole screen.	Una franja a lo ancho de la pantalla que mantiene SPACE, para mods que esquivan o atacan con él: abajo o arriba de la pantalla, con los carriles encima o debajo. Desactivado: los carriles ocupan toda la pantalla.
+Bottom	Abajo
+Top	Arriba
+Buttons opacity	Opacidad de los botones
+Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Pantallas táctiles: con qué fuerza se dibujan PAUSE, las flechas, OK, BACK y los demás botones.

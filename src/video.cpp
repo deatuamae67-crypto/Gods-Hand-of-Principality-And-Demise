@@ -5,6 +5,7 @@
 #include "vfs.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -15,7 +16,9 @@
 #include <vector>
 
 #include "common.hpp"
+#include "media_files.hpp"
 #include "process.hpp"
+#include "system_media.hpp"
 
 
 #define PL_MPEG_IMPLEMENTATION
@@ -83,6 +86,17 @@ VideoPlayer::~VideoPlayer() { close(); }
 
 bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
     close();
+    // Issue #219: what is not MPEG-1 goes to the system's decoders.
+    {
+        std::string head;
+        const bool named = endsWithI(path, ".mpg") || endsWithI(path, ".mpeg");
+        bool mpeg = false;
+        if (vfs::readHead(path, head, 4) && head.size() >= 4) {
+            const auto* b = reinterpret_cast<const unsigned char*>(head.data());
+            mpeg = b[0] == 0 && b[1] == 0 && b[2] == 1 && (b[3] == 0xBA || b[3] == 0xB3);
+        }
+        if (!mpeg && !named) return openSystem(path, loop, withAudio);
+    }
     vfs::Slice sl;
     if (vfs::inZip(path) && vfs::slice(path, sl) && sl.size <= uint64_t(SIZE_MAX)) {
         // Stored in a mod's zip: read where it lies.
@@ -119,7 +133,7 @@ bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
     }
     if (!plm_probe(plm_, 5000 * 1024) || plm_get_num_video_streams(plm_) < 1) {
         close();
-        return false;
+        return openSystem(path, loop, withAudio);  // another format behind an .mpg name
     }
     w_ = plm_get_width(plm_);
     h_ = plm_get_height(plm_);
@@ -153,6 +167,12 @@ bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
 }
 
 void VideoPlayer::close() {
+    sys_.reset();
+    sysAudio_.reset();
+    sysNext_.clear();
+    sysNextT_ = -1;
+    sysClock_ = sysShownT_ = 0;
+    sysEnded_ = false;
     if (audio_ && IsAudioStreamValid(stream_)) {
         StopAudioStream(stream_);
         UnloadAudioStream(stream_);
@@ -177,7 +197,98 @@ void VideoPlayer::onAudio(const float* interleaved, unsigned frames) {
     pending_.insert(pending_.end(), interleaved, interleaved + size_t(frames) * 2);
 }
 
+bool VideoPlayer::openSystem(const std::string& path, bool loop, bool withAudio) {
+    sys_ = sysmedia::openVideo(path);
+    if (!sys_) return false;
+    double t0 = 0;
+    if (!sys_->next(rgba_, t0) || sys_->width <= 0 || sys_->height <= 0) {
+        sys_.reset();
+        return false;
+    }
+    w_ = sys_->width;
+    h_ = sys_->height;
+    sysLoop_ = loop;
+    sysShownT_ = t0;
+    Image img{rgba_.data(), w_, h_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    tex_ = LoadTextureFromImage(img);
+    SetTextureFilter(tex_, TEXTURE_FILTER_BILINEAR);
+    primed_ = true;
+    if (withAudio && IsAudioDeviceReady()) {
+        sysAudio_ = sysmedia::openAudio(path);
+        if (sysAudio_ && sysAudio_->rate > 0 && sysAudio_->channels > 0) {
+            SetAudioStreamBufferSizeDefault(kAudioBuffer);
+            stream_ = LoadAudioStream(sysAudio_->rate, 32, 2);
+            SetAudioStreamBufferSizeDefault(0);
+            SetAudioStreamVolume(stream_, volume_);
+            PlayAudioStream(stream_);
+            audio_ = true;
+        } else {
+            sysAudio_.reset();
+        }
+    }
+    return true;
+}
+
+void VideoPlayer::sysAdvance(double t, int maxFrames) {
+    for (int k = 0; k < maxFrames; ++k) {
+        if (sysNextT_ < 0) {
+            if (sysEnded_) return;
+            if (!sys_->next(sysNext_, sysNextT_)) {
+                sysNextT_ = -1;
+                sysEnded_ = true;
+                return;
+            }
+            sysNextW_ = sys_->width;
+            sysNextH_ = sys_->height;
+        }
+        if (sysNextT_ > t) return;
+        rgba_.swap(sysNext_);
+        sysShownT_ = sysNextT_;
+        sysNextT_ = -1;
+        if (sysNextW_ != w_ || sysNextH_ != h_) {  // the picture changed size
+            w_ = sysNextW_;
+            h_ = sysNextH_;
+            if (tex_.id && IsWindowReady()) UnloadTexture(tex_);
+            Image img{rgba_.data(), w_, h_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            tex_ = LoadTextureFromImage(img);
+            SetTextureFilter(tex_, TEXTURE_FILTER_BILINEAR);
+            frameDirty_ = false;
+        } else {
+            frameDirty_ = true;
+        }
+    }
+}
+
+void VideoPlayer::sysShow() {
+    if (frameDirty_ && tex_.id && rgba_.size() >= size_t(w_) * size_t(h_) * 4) UpdateTexture(tex_, rgba_.data());
+    frameDirty_ = false;
+}
+
+void VideoPlayer::sysSound() {
+    if (!audio_ || !sysAudio_) return;
+    const unsigned ch = sysAudio_->channels;
+    std::vector<float> in, chunk;
+    while (IsAudioStreamProcessed(stream_)) {
+        in.assign(size_t(kAudioBuffer) * ch, 0.0f);
+        chunk.assign(size_t(kAudioBuffer) * 2, 0.0f);
+        const size_t got = sysAudio_->read(in.data(), kAudioBuffer);
+        for (size_t i = 0; i < got; ++i) {
+            chunk[2 * i] = in[i * ch];
+            chunk[2 * i + 1] = in[i * ch + (ch > 1 ? 1 : 0)];
+        }
+        UpdateAudioStream(stream_, chunk.data(), kAudioBuffer);
+    }
+}
+
 void VideoPlayer::update(double dt) {
+    if (sys_) {
+        sysClock_ += std::min(dt, 0.1);
+        sysAdvance(sysClock_, 8);
+        if (sysEnded_ && sysNextT_ < 0 && sysLoop_) seek(0);
+        sysShow();
+        sysSound();
+        return;
+    }
     if (!plm_) return;
     // Long frames (loading hitches) would decode a burst of frames: cap them.
     plm_decode(plm_, std::min(dt, 0.1));
@@ -198,6 +309,15 @@ void VideoPlayer::update(double dt) {
 }
 
 void VideoPlayer::syncTo(double t) {
+    if (sys_) {
+        const double end = sys_->duration;
+        t = std::max(0.0, end > 0 ? std::min(t, end) : t);
+        if (t < sysShownT_ - 0.05 || t > sysShownT_ + 2.0) seek(t);
+        else sysAdvance(t, 8);
+        sysClock_ = t;
+        sysShow();
+        return;
+    }
     if (!plm_) return;
     const double end = plm_get_duration(plm_);
     t = std::max(0.0, end > 0 ? std::min(t, end) : t);
@@ -211,9 +331,28 @@ void VideoPlayer::syncTo(double t) {
     }
 }
 
-bool VideoPlayer::ended() const { return !plm_ || plm_has_ended(plm_); }
-double VideoPlayer::time() const { return plm_ ? plm_get_time(plm_) : 0.0; }
+bool VideoPlayer::ended() const {
+    if (sys_) return sysEnded_ && sysNextT_ < 0 && !sysLoop_;
+    return !plm_ || plm_has_ended(plm_);
+}
+double VideoPlayer::time() const {
+    if (sys_) return sysClock_;
+    return plm_ ? plm_get_time(plm_) : 0.0;
+}
 void VideoPlayer::seek(double t) {
+    if (sys_) {
+        const double end = sys_->duration;
+        t = std::max(0.0, end > 0 ? std::min(t, end) : t);
+        sys_->seek(t);
+        sysNextT_ = -1;
+        sysEnded_ = false;
+        sysClock_ = t;
+        sysShownT_ = t;
+        sysAdvance(t, 900);  // from the key frame before it up to it
+        sysShow();
+        if (sysAudio_) sysAudio_->seek(uint64_t(t * double(sysAudio_->rate)));
+        return;
+    }
     if (!plm_) return;
     const double end = plm_get_duration(plm_);
     plm_seek(plm_, std::max(0.0, end > 0 ? std::min(t, end) : t), 1);
@@ -228,7 +367,10 @@ void VideoPlayer::pause(bool on) {
     if (on) PauseAudioStream(stream_);
     else ResumeAudioStream(stream_);
 }
-double VideoPlayer::duration() const { return plm_ ? plm_get_duration(plm_) : 0.0; }
+double VideoPlayer::duration() const {
+    if (sys_) return sys_->duration;
+    return plm_ ? plm_get_duration(plm_) : 0.0;
+}
 
 void VideoPlayer::setVolume(float v) {
     volume_ = v;
@@ -265,6 +407,16 @@ std::string findBackgroundVideo(const std::vector<std::string>& places) {
         for (const vfs::Entry& f : vfs::list(pathStr(dir))) {  // a mod's zips too
             const std::string n = toLower(f.name);
             if ((n == "background.mpg" || n == "background.mpeg") && !f.dir) return pathStr(dir / toPath(f.name));
+        }
+    }
+    // Issue #219: Background.mp4, .webm, .mov... (the system's decoders, or ffmpeg's copy)
+    for (const std::string& place : places) {
+        if (place.empty()) continue;
+        fs::path dir = toPath(place);
+        if (!vfs::isDir(place)) dir = dir.parent_path();
+        for (const vfs::Entry& f : vfs::list(pathStr(dir))) {
+            const std::string n = toLower(f.name);
+            if (!f.dir && n.rfind("background.", 0) == 0 && mediaKindOf(n) == MediaKind::VideoConvert) return pathStr(dir / toPath(f.name));
         }
     }
     return {};
@@ -347,18 +499,25 @@ const std::vector<std::string>& mpegOptions() {
 VideoSource findVideo(const scene::Files& files, const std::string& nameIn, const std::string& baseDir) {
     VideoSource out;
     std::string name = nameIn;
-    for (const char* ext : {".mp4", ".webm", ".mpg", ".mpeg", ".mov", ".avi", ".mkv"})
-        if (endsWithI(name, ext)) name.resize(name.size() - std::string_view(ext).size());
+    static const char* const kOthers[] = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".wmv", ".flv", ".3gp", ".ogv", ".ts"};
+    if (isVideo(mediaKindOf(name))) name.resize(name.size() - (name.size() - name.rfind('.')));
     for (const char* ext : {".mpg", ".mpeg"})
         if (std::string f = files.find("videos/" + name + ext); !f.empty()) {
             out.playable = f;
             return out;
         }
     std::string src;
-    for (const char* ext : {".mp4", ".webm", ".mov", ".avi", ".mkv"})
+    for (const char* ext : kOthers)
         if (src.empty()) src = files.find("videos/" + name + ext);
+    if (src.empty() && isVideo(mediaKindOf(nameIn))) src = files.find("videos/" + nameIn);  // any other kind, by its full name
     if (src.empty()) {
         out.error = "video not found: " + nameIn;
+        return out;
+    }
+    // Issue #219: the system's decoders play it as it is (Android, Windows);
+    // else ffmpeg's MPEG-1 copy.
+    if (sysmedia::available() && sysmedia::openVideo(src)) {
+        out.playable = src;
         return out;
     }
     return ffmpegCopy(src, nameIn, baseDir, "videos", ".mpg", mpegOptions(), "video");
@@ -376,6 +535,18 @@ VideoSource playableMedia(const std::string& path, bool video, const std::string
     }
     static const std::vector<std::string> ogg = {"-vn", "-c:a", "libvorbis", "-q:a", "6", "-ar", "44100", "-f", "ogg"};
     return ffmpegCopy(path, shown, baseDir, "media", ".ogg", ogg, "song");
+}
+
+std::string convertedSongAudio(const std::string& path, const std::string& baseDir) {
+    static const std::vector<std::string> flac = {"-vn", "-c:a", "flac", "-compression_level", "0", "-f", "flac"};
+    const std::string shown = pathStr(toPath(path).filename());
+    for (int i = 0; i < 12000; ++i) {  // ten minutes at most
+        const VideoSource s = ffmpegCopy(path, shown, baseDir, "audio", ".flac", flac, "song");
+        if (!s.playable.empty()) return s.playable;
+        if (!s.converting) return {};
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return {};
 }
 
 }  // namespace gh

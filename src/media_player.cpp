@@ -19,6 +19,7 @@
 #include "net.hpp"
 #include "platform.hpp"
 #include "process.hpp"
+#include "system_media.hpp"
 
 namespace gh {
 
@@ -150,6 +151,15 @@ void MediaPlayer::play(int index) {
     const std::string& path = files_[size_t(index)];
     curName_ = fileName(path);
     const MediaKind k = mediaKindOf(path);
+    // Issue #219: the system's decoders play a video as it is (Android, Windows).
+    if (k == MediaKind::VideoConvert && sysmedia::available() && video_.open(path, false, true)) {
+        videoOn_ = true;
+        failures_ = 0;
+        paused_ = false;
+        applyVolume();
+        toastAt_ = app().now;
+        return;
+    }
     if (k == MediaKind::AudioConvert || k == MediaKind::VideoConvert) {
         converting_ = path;  // update() asks for ffmpeg's copy until it is there
         convertingVideo_ = isVideo(k);

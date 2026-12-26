@@ -315,6 +315,15 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
+            {Row::Choice, "Show Info", "What the game is doing, in a line over the health bar (over the rendered notes' line "
+             "when it is there), as H-Slice shows it - mainly to find what goes wrong. Note Splash Counter: the splashes on "
+             "each receptor. Note Spawn Time: how long before its hit a note comes on screen. Video Info: the frame's time "
+             "and the frames so far. Note Info: the notes drawn and the receptors' places. Strums Info: each receptor "
+             "(0 still, 1 pressed, 2 hit). Song Info: BPM, section, beat and step. Music Sync Info: how far the song's clock "
+             "is from the sound. Debug Info: pages of the game's insides (PAGE UP/PAGE DOWN, or UP/DOWN while the bot "
+             "plays). Every Info: all of them.", nullptr, nullptr, 0, 0, 0, &s.showInfo, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
+             {"None", "Note Splash Counter", "Note Spawn Time", "Video Info", "Note Info", "Strums Info", "Song Info",
+              "Music Sync Info", "Debug Info", "Every Info"}},
             {Row::Choice, "Rating names", "The word on the score line for how the song is going, as Threadripper Lite's and "
              "Table Engine's rating quotes. Auto: Psych's (Sick!, Great...) with the Psych interface, the game's ranks (S+, S, "
              "A...) otherwise. Psych and Ranks: those everywhere. Letters, Words and Forge: the game's own lists. Then the mods' "
@@ -569,8 +578,9 @@ public:
             {Row::Choice, "  Custom picture", "How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of "
              "it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where "
              "the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of "
-             "it, with black bars where the shapes differ.", nullptr, nullptr, 0, 0, 0, &s.renderFit, {0, 1, 2, 3},
-             {"Stretch", "Fill", "Blurred bars", "Black bars"}},
+             "it, with black bars where the shapes differ. Fit: the game in the video's own shape - all of the HUD, nothing "
+             "stretched or cut, and more of the stage where the bars would be.", nullptr, nullptr, 0, 0, 0, &s.renderFit,
+             {0, 1, 2, 3, 4}, {"Stretch", "Fill", "Blurred bars", "Black bars", "Fit"}},
             {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
              "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
@@ -679,6 +689,20 @@ public:
              "speed, R from the start at 1x, ESC stop.", &s.autoListen},
             {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
              "and the one listened to (SPACE).", &s.listenFromStart},
+            {Row::Header, "MOBILE CONTROLS", ""},
+            {Row::Choice, "Hitbox style", "Touchscreens: the lanes you tap in a song, each a column of the screen. Gradient: "
+             "a glow rises in the lane you hold. No gradient: the lane lit all over. Outline: each lane a frame, lit while "
+             "held. Hidden: nothing drawn (the lanes still work).", nullptr, nullptr, 0, 0, 0, &s.hitboxStyle, {0, 1, 2, 3},
+             {"Gradient", "No gradient", "Outline", "Hidden"}},
+            {Row::Choice, "  Hitbox opacity", "How strongly the hitboxes are drawn, from none at all to fully.", nullptr,
+             nullptr, 0, 0, 0, &s.hitboxAlpha, stepChoices(0, 100, 5), percentNames(0, 100, 5)},
+            {Row::Choice, "  Hitbox colors", "The hitboxes' colours: the arrows' own, the ones Note colors gives each "
+             "direction, or white.", nullptr, nullptr, 0, 0, 0, &s.hitboxColors, {0, 1, 2}, {"Arrows", "Note colors", "White"}},
+            {Row::Choice, "  Space hitbox", "A strip across the screen that holds SPACE, for mods that dodge or attack with "
+             "it: at the bottom or the top of the screen, the lanes above or under it. Off: the lanes take the whole screen.",
+             nullptr, nullptr, 0, 0, 0, &s.hitboxSpace, {0, 1, 2}, {"Off", "Bottom", "Top"}},
+            {Row::Choice, "Buttons opacity", "Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are "
+             "drawn.", nullptr, nullptr, 0, 0, 0, &s.touchButtonsAlpha, stepChoices(10, 100, 5), percentNames(10, 100, 5)},
             {Row::Header, "MULTIPLAYER AND VOICE CHAT", ""},
             {Row::Action, "Your name", "The name the rooms show for you (ENTER to type it)."},
             {Row::Choice, "Voice chat", "Off: no microphone, and the others' voices are not played. Push-to-talk: your voice "

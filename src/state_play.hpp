@@ -180,6 +180,17 @@ private:
     void drawLanes();
     void adaptNoteGap();  // Note detail "Adaptive": see noteGap_
     void drawDebugOverlay();  // F3: chart, clock, audio, notes, frame times (S2X's debug menu)
+    // Options > Show Info (H-Slice's, issue #220): the chosen info's lines
+    // (kShowInfo...; Every Info: all of them, Debug Info's every page), and
+    // the block of them, centred, its bottom at `bottom` (its top at `top`
+    // in downscroll).
+    std::vector<std::string> showInfoLines(int mode) const;
+    void drawShowInfo(float top, float bottom);
+    static constexpr int kInfoPages = 5;
+    int infoPage_ = 0;            // Debug Info's page
+    uint64_t infoFrames_ = 0;     // frames drawn in this song (Video Info)
+    double infoFrameStart_ = 0;   // when this frame's update began (real time)
+    double infoFrameGap_ = 0;     // and how long after the last one's (seconds)
     // part 0: all of it; 1: the health bar alone; 2: the icons and what
     // follows them (Psych songs draw the scripts' sprites between, issue #196).
     void drawHud(int part = 0);
@@ -806,6 +817,12 @@ private:
     // chart): it plays in time with the song in place of the stage and the
     // characters (issue #36's "charts made in sniff").
     std::unique_ptr<VideoPlayer> bgVideo_;
+    // Issue #219: a background in a format that neither pl_mpeg nor the
+    // system plays, while ffmpeg makes its MPEG-1 copy (polled in update).
+    std::string bgVideoConverting_;
+    double bgVideoPoll_ = 0;
+    bool openBackgroundFile(const std::string& path);
+    void pollBackgroundVideo();
     void openBackgroundVideo();
     void drawBackgroundVideo();
     std::map<std::string, VideoSlot> videoSprites_;

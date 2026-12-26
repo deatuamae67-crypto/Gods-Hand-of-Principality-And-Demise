@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "json.hpp"
+#include "media_files.hpp"
 #include "miniz.h"
 #include "mod_sync.hpp"
 #include "sha256.hpp"
@@ -44,12 +45,7 @@ bool lfsPointer(const fs::path& p) {
     return in.gcount() >= 7 && std::memcmp(head, "version", 7) == 0;
 }
 
-bool audioName(std::string_view name) {
-    const size_t dot = name.rfind('.');
-    if (dot == std::string_view::npos) return false;
-    const std::string ext = lower(std::string(name.substr(dot)));
-    return ext == ".mp3" || ext == ".ogg" || ext == ".wav" || ext == ".flac";
-}
+bool audioName(std::string_view name) { return isSongAudioName(name); }  // every sound format (issue #219)
 
 std::vector<std::string> tracksIn(const fs::path& dir) {
     std::error_code ec;

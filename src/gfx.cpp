@@ -451,8 +451,27 @@ Vector2 canvasOrigin() {
     return {(sw - shownWidth() * s) * 0.5f, (sh - H * s) * 0.5f};
 }
 
-float visibleLeft() { return g_targetW > 0 ? 0.0f : -canvasOrigin().x / canvasScale(); }
-float visibleRight() { return g_targetW > 0 ? W : (float(GetScreenWidth()) - canvasOrigin().x) / canvasScale(); }
+static bool g_pictureShape = false;
+void setPictureShape(bool own) { g_pictureShape = own; }
+bool pictureShape() { return g_pictureShape; }
+
+// A picture drawn in its own shape: what of the canvas it shows.
+static Rectangle shownHere() { return shownCanvas(float(g_targetW), float(g_targetH)); }
+
+float visibleLeft() {
+    if (g_targetW > 0) return g_pictureShape ? shownHere().x : 0.0f;
+    return -canvasOrigin().x / canvasScale();
+}
+float visibleRight() {
+    if (g_targetW > 0) return g_pictureShape ? shownHere().x + shownHere().width : W;
+    return (float(GetScreenWidth()) - canvasOrigin().x) / canvasScale();
+}
+float visibleTop() { return g_targetW > 0 && g_pictureShape ? shownHere().y : 0.0f; }
+float visibleBottom() { return g_targetW > 0 && g_pictureShape ? shownHere().y + shownHere().height : H; }
+Rectangle visibleRect() {
+    const float l = std::min(0.0f, visibleLeft()), t = std::min(0.0f, visibleTop());
+    return {l, t, std::max(W, visibleRight()) - l, std::max(H, visibleBottom()) - t};
+}
 
 Vector2 toCanvas(Vector2 p) {
     const Vector2 o = canvasOrigin();

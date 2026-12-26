@@ -22,6 +22,8 @@
 #include "audio.hpp"
 #include "level_meter.hpp"
 #include "audio_decode.hpp"
+#include "media_files.hpp"
+#include "gfx.hpp"
 #include "process.hpp"
 #include "android_encoder.hpp"
 #include "render_mode.hpp"
@@ -441,6 +443,22 @@ void testRenderMode(const std::string& dir) {
         ACHECK(cw == kFitMaxSide && ch == 4608);
         fitCanvasSize(16, 16, FrameFit::BlurredBars, cw, ch);
         ACHECK(cw == 16 && ch == 9 && (fitBlurSizes(cw, ch) == std::vector<std::pair<int, int>>{{8, 4}}));
+        // Fit (issue #216): drawn straight into the video in its own shape -
+        // no picture of its own; the whole canvas in its middle, as big as it
+        // fits, and the world past its edges where the bars were.
+        fitCanvasSize(2048, 1080, FrameFit::Fit, cw, ch);
+        ACHECK(cw == 0 && ch == 0);
+        fitCanvasSize(1080, 1920, FrameFit::Fit, cw, ch);
+        ACHECK(cw == 0 && ch == 0);
+        auto near = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
+        Rectangle v = gfx::shownCanvas(2048, 1080);  // 1.5 times the canvas: 42.7 of its pixels more on each side
+        ACHECK(near(v.x, -42.67f) && near(v.y, 0) && near(v.width, 1365.33f) && near(v.height, 720));
+        v = gfx::shownCanvas(1080, 1920);  // upright: the canvas across it, the world above and below
+        ACHECK(near(v.x, 0) && near(v.y, -777.78f) && near(v.width, 1280) && near(v.height, 2275.56f));
+        v = gfx::shownCanvas(1920, 1080);  // 16:9: just the canvas
+        ACHECK(near(v.x, 0) && near(v.y, 0) && near(v.width, 1280) && near(v.height, 720));
+        v = gfx::shownCanvas(0, 0);
+        ACHECK(v.x == 0 && v.y == 0 && v.width == 1280 && v.height == 720);
     }
     o.width = 1920;
     o.height = 1080;
@@ -1315,6 +1333,135 @@ void testAudioDelayLine() {
     ACHECK(all.size() == 2400u && std::all_of(all.begin(), all.end(), [](float x) { return x == 0.0f; }));
 }
 
+// Issue #219: AIFF (big-endian, the rate as an 80-bit float), read by dr_wav.
+bool writeTestAiff(const std::string& path, size_t frames) {
+    std::vector<uint8_t> o;
+    auto put = [&](uint64_t v, int bytes) {
+        for (int i = bytes - 1; i >= 0; --i) o.push_back(uint8_t(v >> (8 * i)));
+    };
+    auto tag = [&](const char* t) { o.insert(o.end(), t, t + 4); };
+    const uint64_t data = uint64_t(frames) * 4;
+    tag("FORM"); put(4 + 26 + 16 + data, 4); tag("AIFF");
+    tag("COMM"); put(18, 4); put(2, 2); put(frames, 4); put(16, 2);
+    for (uint8_t b : {0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0}) o.push_back(b);  // 44100
+    tag("SSND"); put(8 + data, 4); put(0, 4); put(0, 4);
+    for (size_t k = 0; k < frames; ++k) {
+        put(uint16_t(sampleL(k)), 2);
+        put(uint16_t(sampleR(k)), 2);
+    }
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(o.data(), 1, o.size(), f) == o.size();
+    return std::fclose(f) == 0 && ok;
+}
+
+void testAiff(const std::string& dir) {
+    const std::string path = dir + "/song.aiff";
+    const size_t frames = 30000;
+    ACHECK(writeTestAiff(path, frames));
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    ACHECK(whole.frames() == frames && whole.channels == 2);
+    bool same = whole.data.size() == frames * 2;
+    for (size_t k = 0; same && k < frames; ++k) same = whole.data[2 * k] == sampleL(k) && whole.data[2 * k + 1] == sampleR(k);
+    ACHECK(same);
+    auto pcm = openAudioStream(path, 0.5);  // streamed from the middle too
+    ACHECK(pcm && pcm->stream && pcm->frames() == frames);
+    if (pcm && pcm->stream) ACHECK(waitFinished(*pcm->stream));
+}
+
+// Issue #219: QOA streamed frame by frame (5120 samples each), a seek
+// straight to its frame: the same samples as raylib's whole decode.
+void testQoa(const std::string& dir) {
+    const std::string path = dir + "/song.qoa";
+    const unsigned frames = 30000;
+    std::vector<int16_t> d(size_t(frames) * 2);
+    for (unsigned k = 0; k < frames; ++k) {
+        d[2 * k] = int16_t(9000.0 * std::sin(double(k) * 0.0627));
+        d[2 * k + 1] = int16_t(7000.0 * std::sin(double(k) * 0.0311 + 1.0));
+    }
+    Wave w{};
+    w.frameCount = frames;
+    w.sampleRate = 44100;
+    w.sampleSize = 16;
+    w.channels = 2;
+    w.data = d.data();
+    ACHECK(ExportWave(w, path.c_str()));
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    ACHECK(whole.frames() == frames && whole.channels == 2 && whole.data.size() == size_t(frames) * 2);
+    double diff = 0;  // lossy, but close
+    for (size_t i = 0; i < whole.data.size() && i < d.size(); ++i) diff += std::abs(double(whole.data[i]) - double(d[i]));
+    ACHECK(diff / double(d.size()) < 300.0);
+    Wave back = LoadWave(path.c_str());  // raylib's own decode: the same samples
+    ACHECK(back.frameCount == frames && back.sampleSize == 16 && back.channels == 2);
+    if (back.data && back.frameCount == frames && back.sampleSize == 16) {
+        const auto* r = static_cast<const int16_t*>(back.data);
+        bool same = true;
+        for (size_t i = 0; same && i < whole.data.size(); ++i) same = whole.data[i] == r[i];
+        ACHECK(same);
+    }
+    UnloadWave(back);
+    auto pcm = openAudioStream(path, 0.6);  // from a frame in the middle, then the start
+    ACHECK(pcm && pcm->stream && pcm->frames() == frames);
+    if (pcm && pcm->stream) {
+        ACHECK(waitFinished(*pcm->stream));
+        bool same = true;
+        for (size_t b = 0; same && b < pcm->stream->blocks; ++b) {
+            const int16_t* p = pcm->stream->get(b);
+            if (!p) {
+                same = false;
+                break;
+            }
+            const int sh = PcmStream::shiftOf(p);
+            for (size_t f = 0; same && f < pcm->stream->framesIn(b); ++f) {
+                const size_t at = (b * PcmStream::kBlockFrames + f) * 2;
+                same = int(p[f * 2]) << sh == whole.data[at] && int(p[f * 2 + 1]) << sh == whole.data[at + 1];
+            }
+        }
+        ACHECK(same);
+    }
+}
+
+// Issue #219: a file no decoder reads goes to the converter (ffmpeg's, set
+// by the game on computers) when its name is a sound's; the copy is read.
+void testConverterHook(const std::string& dir) {
+    const std::string odd = dir + "/Inst.m4a", copy = dir + "/Inst-copy.wav", notSound = dir + "/notes.txt";
+    {
+        FILE* f = std::fopen(odd.c_str(), "wb");
+        ACHECK(f);
+        if (f) {
+            static const char kHead[] = "\0\0\0 ftypM4A not really";
+            std::fwrite(kHead, 1, sizeof kHead - 1, f);
+            std::fclose(f);
+        }
+        f = std::fopen(notSound.c_str(), "wb");
+        ACHECK(f);
+        if (f) {
+            std::fwrite("hello", 1, 5, f);
+            std::fclose(f);
+        }
+    }
+    ACHECK(writeTestWav(copy, 44100, 2, 5000, true));
+    std::vector<std::string> asked;
+    setAudioConverter([&](const std::string& p) {
+        asked.push_back(p);
+        return p == odd ? copy : std::string();
+    });
+    Pcm got;
+    std::string err;
+    ACHECK(decodeAudioFile(odd, got, err, size_t(1) << 30));
+    ACHECK(got.frames() == 5000 && got.data.size() == 10000 && got.data[2 * 99] == sampleL(99));
+    ACHECK(!decodeAudioFile(notSound, got, err, size_t(1) << 30));
+    ACHECK(asked.size() == 1 && asked[0] == odd);  // not asked for a file that is not a sound's
+    setAudioConverter(nullptr);
+    ACHECK(!decodeAudioFile(odd, got, err, size_t(1) << 30));
+    ACHECK(isSongAudioName("Voices.opus") && isSongAudioName("inst.M4A") && isSongAudioName("a.aiff") &&
+           !isSongAudioName("chart.json") && !isSongAudioName("bg.mp4"));
+}
+
 void runAudioTests() {
     const fs::path dir = fs::temp_directory_path() / "gh_audio_tests";
     std::error_code ec;
@@ -1324,6 +1471,9 @@ void runAudioTests() {
     startAudioDecoders();
     testStreamExact(d);
     testFlac(d);
+    testAiff(d);
+    testQoa(d);
+    testConverterHook(d);
     testResample(d);
     testOverFullScale(d);
     testWindow(d);

@@ -309,7 +309,7 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
 
 void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch) {
     cw = ch = 0;
-    if (w <= 0 || h <= 0 || fit == FrameFit::BlackBars || int64_t(w) * 9 == int64_t(h) * 16) return;
+    if (w <= 0 || h <= 0 || fit == FrameFit::BlackBars || fit == FrameFit::Fit || int64_t(w) * 9 == int64_t(h) * 16) return;
     const double sx = double(w) / 1280.0, sy = double(h) / 720.0;
     const double s = std::min(fit == FrameFit::BlurredBars ? std::min(sx, sy) : std::max(sx, sy), double(kFitMaxSide) / 1280.0);
     cw = std::max(16, int(std::lround(1280.0 * s)));
@@ -349,7 +349,7 @@ std::vector<std::pair<int, int>> fitBlurSizes(int cw, int ch) {
 // a 16:9 picture of its own, put in the video as Custom picture says. One the
 // graphics card cannot make: drawn straight into the video (black bars).
 void VideoRenderer::makeCanvas() {
-    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, 3));
+    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, kFrameFitLast));
     int cw = 0, ch = 0;
     fitCanvasSize(opt_.width, opt_.height, fit, cw, ch);
     if (!cw) return;
@@ -375,7 +375,7 @@ void VideoRenderer::makeCanvas() {
 // Render textures are kept bottom row first: each one is drawn flipped.
 void VideoRenderer::compose() {
     if (!canvas_.id || !rt_.id) return;
-    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, 3));
+    const FrameFit fit = FrameFit(std::clamp(opt_.fit, 0, kFrameFitLast));
     const Texture2D& t = canvas_.texture;
     const int w = rt_.texture.width, h = rt_.texture.height;
     Rectangle src, dst;

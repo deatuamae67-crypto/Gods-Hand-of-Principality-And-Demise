@@ -2001,7 +2001,7 @@ void PlayState::drawNotices() {
         if (n.kind != 2) continue;  // popup window, centred, until OK
         const float w = std::clamp(gfx::measure(FontId::Ui, n.text, 26).x + 80, 420.0f, gameW_ - 80);
         const float x = (gameW_ - w) * 0.5f, y = 250;
-        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{0, 0, 0, 90});
+        DrawRectangleRec(gfx::visibleRect(), Color{0, 0, 0, 90});
         DrawRectangleRounded({x, y, w, 220}, 0.08f, 8, Color{24, 16, 40, 245});
         DrawRectangleRoundedLinesEx({x, y, w, 220}, 0.08f, 8, 2, fade(kGold, 0.8f));
         gfx::text(FontId::Title, n.title, x + w * 0.5f, y + 18, 32, kGold, Align::Center, 2.0f);
@@ -2261,7 +2261,11 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         const float s = gfx::canvasScale();
         const Vector2 origin = gfx::canvasOrigin();
-        const int fw = std::max(1, int(gfx::W * s)), fh = std::max(1, int(gfx::H * s));
+        // Render Mode's Fit (issue #216): the camera's picture is the whole
+        // frame, the world past the canvas' edges too (the canvas in its middle).
+        const bool own = gfx::pictureShape();
+        const int fw = std::max(1, own ? gfx::targetWidth() : int(gfx::W * s)), fh = std::max(1, own ? gfx::targetHeight() : int(gfx::H * s));
+        const Rectangle back = own ? Rectangle{0, 0, float(fw), float(fh)} : Rectangle{origin.x, origin.y, float(fw), float(fh)};
         // Options > Shader resolution (issue #149): the camera and its shaders
         // at the game's 1280x720 at most (Half: 640x360), drawn back over the
         // whole screen - a big phone screen's shaders cost a fraction. A video
@@ -2290,7 +2294,7 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         gfx::setRenderTargetSize(0, 0);
         gfx::endTexture();
-        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(fw), float(fh)});
+        renderer_.drawFiltered(sc, cam.filters, camRt_, back);
         gfx::beginCanvas();
     };
     // The cameras in FlxG.cameras' order, bottom first: Psych's three and
@@ -2312,10 +2316,10 @@ void PlayState::psychDraw() {
             if (c == scene::Cam::Hud && dialogue_) dialogue_->draw(renderer_);  // Psych puts it on camHUD
             continue;
         }
-        if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
+        if (bgHidden_) DrawRectangleRec(gfx::visibleRect(), greenScreen_ ? kShowcaseGreen : BLACK);
         else if (bgVideo_) drawBackgroundVideo();
         else pass(c, sc.camGame, false);
-        if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
+        if (minePulse_ > 0) DrawRectangleRec(gfx::visibleRect(), gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
     }
     renderer_.hideCharacters = false;
     gfx::endCanvas();

@@ -15,15 +15,24 @@
 
 namespace gh {
 
+// Issue #219: a song's tracks (Inst, Voices) play in every kind below: the
+// game's own decoders read Ogg Vorbis, FLAC, WAV, AIFF, MP3, QOA, XM and MOD;
+// the system's (Android, Windows) AAC, M4A, Opus, WMA and the rest; ffmpeg,
+// when the computer has it, anything else.
 enum class MediaKind {
     None,
-    Audio,         // played as it is: .ogg, .mp3, .wav, .qoa, .xm, .mod
-    AudioConvert,  // converted once with ffmpeg: .flac, .m4a, .aac, .opus, .wma, .aiff
+    Audio,         // the media player plays it as it is: .ogg, .mp3, .wav, .flac, .qoa, .xm, .mod
+    AudioConvert,  // the media player converts it once with ffmpeg: .m4a, .aac, .opus, .wma, .aiff...
     Video,         // played as it is: MPEG-1 (.mpg, .mpeg)
-    VideoConvert,  // converted once with ffmpeg: .mp4, .webm, .mov, .mkv, .avi, .m4v
+    VideoConvert,  // the system's decoders, else converted once with ffmpeg: .mp4, .webm, .mov, .mkv, .avi...
 };
 MediaKind mediaKindOf(std::string_view name);
 inline bool isVideo(MediaKind k) { return k == MediaKind::Video || k == MediaKind::VideoConvert; }
+// A song's track by its name: any sound file of the kinds above.
+inline bool isSongAudioName(std::string_view name) {
+    const MediaKind k = mediaKindOf(name);
+    return k == MediaKind::Audio || k == MediaKind::AudioConvert;
+}
 
 // What the first bytes of a file say it is, as an extension (".ogg",
 // ".mp4"...); "" when they say nothing known.
