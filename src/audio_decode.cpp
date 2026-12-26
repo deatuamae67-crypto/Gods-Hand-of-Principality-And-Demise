@@ -27,8 +27,10 @@
 #include "dr_flac.h"
 // QOA and the trackers (XM, MOD), compiled into raudio.c (issue #219).
 // jar_xm.h defines functions in its header part (and is C only), so only
-// the few it exports that are used here are declared.
-#include "jar_mod.h"
+// the few it exports that are used here are declared; jar_mod.h is read
+// by audio_tracker.c alone (C++20 compilers take a line of it for a module
+// declaration).
+#include "audio_tracker.h"
 #include "qoa.h"
 extern "C" {
 typedef struct jar_xm_context_s jar_xm_context_t;
@@ -338,20 +340,18 @@ struct XmSource final : Source {
 };
 
 struct ModSource final : Source {
-    std::unique_ptr<jar_mod_context_t> ctx = std::make_unique<jar_mod_context_t>();
-    bool loaded = false;
+    gh_mod_song* song = nullptr;
     uint64_t pos = 0;
     std::vector<short> tmp;
-    ~ModSource() override {
-        if (loaded) jar_mod_unload(ctx.get());
-    }
+    ~ModSource() override { gh_mod_close(song); }
     bool open(const std::string& path) {
         const std::string local = vfs::openable(path);  // jar_mod reads files by name
-        if (local.empty() || !jar_mod_init(ctx.get())) return false;
-        loaded = jar_mod_load_file(ctx.get(), local.c_str()) != 0;
-        if (!loaded) return false;
-        frames = jar_mod_max_samples(ctx.get());
-        rate = 48000;  // jar_mod's own
+        if (local.empty()) return false;
+        unsigned long long n = 0;
+        song = gh_mod_open(local.c_str(), &n);
+        if (!song) return false;
+        frames = n;
+        rate = gh_mod_rate;
         channels = 2;
         return frames > 0;
     }
@@ -361,7 +361,7 @@ struct ModSource final : Source {
         while (done < n) {
             const size_t k = std::min<size_t>(n - done, 4096);
             tmp.resize(k * 2);
-            jar_mod_fillbuffer(ctx.get(), tmp.data(), k, nullptr);
+            gh_mod_fill(song, tmp.data(), static_cast<unsigned long>(k));
             for (size_t i = 0; i < k * 2; ++i) out[done * 2 + i] = float(tmp[i]) * (1.0f / 32768.0f);
             done += k;
         }
@@ -370,13 +370,13 @@ struct ModSource final : Source {
     }
     bool seek(uint64_t f) override {
         if (f < pos) {
-            jar_mod_seek_start(ctx.get());
+            gh_mod_rewind(song);
             pos = 0;
         }
         while (pos < f) {
             const size_t k = size_t(std::min<uint64_t>(4096, f - pos));
             tmp.resize(k * 2);
-            jar_mod_fillbuffer(ctx.get(), tmp.data(), k, nullptr);
+            gh_mod_fill(song, tmp.data(), static_cast<unsigned long>(k));
             pos += k;
         }
         return true;

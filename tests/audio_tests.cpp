@@ -21,6 +21,7 @@
 #include "auto_res.hpp"
 #include "audio.hpp"
 #include "level_meter.hpp"
+#include "audio_tracker.h"
 #include "audio_decode.hpp"
 #include "media_files.hpp"
 #include "gfx.hpp"
@@ -1371,6 +1372,65 @@ void testAiff(const std::string& dir) {
     if (pcm && pcm->stream) ACHECK(waitFinished(*pcm->stream));
 }
 
+// Issue #219: a ProTracker MOD, played by raylib's jar_mod through
+// audio_tracker.c (jar_mod.h is C alone: MSVC reads a line of it as a C++20
+// module declaration). One pattern of 64 rows, a looped saw wave from row 0:
+// rows of 6 ticks x 960 samples at 48 kHz (125 BPM), about 7.6 s.
+bool writeTestMod(const std::string& path) {
+    std::vector<uint8_t> o(1084, 0);
+    const char* title = "gh test";
+    std::memcpy(o.data(), title, std::strlen(title));
+    const size_t s1 = 20;                // sample 1's header
+    const uint16_t words = 500;          // 1000 bytes
+    o[s1 + 22] = uint8_t(words >> 8);
+    o[s1 + 23] = uint8_t(words);
+    o[s1 + 25] = 64;                     // volume
+    o[s1 + 28] = uint8_t(words >> 8);    // looped whole
+    o[s1 + 29] = uint8_t(words);
+    for (int i = 1; i < 31; ++i) o[20 + size_t(i) * 30 + 29] = 1;  // the others: no loop
+    o[950] = 1;    // one position
+    o[951] = 127;
+    o[952] = 0;    // pattern 0
+    std::memcpy(o.data() + 1080, "M.K.", 4);
+    std::vector<uint8_t> pattern(1024, 0);
+    const uint16_t period = 428;         // C-2
+    pattern[0] = uint8_t((1 & 0xF0) | (period >> 8));
+    pattern[1] = uint8_t(period & 0xFF);
+    pattern[2] = uint8_t((1 & 0x0F) << 4);
+    o.insert(o.end(), pattern.begin(), pattern.end());
+    for (int i = 0; i < 2 * words; ++i) o.push_back(uint8_t(int8_t((i % 100) * 2 - 100)));  // a saw, signed 8-bit
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(o.data(), 1, o.size(), f) == o.size();
+    return std::fclose(f) == 0 && ok;
+}
+
+void testMod(const std::string& dir) {
+    const std::string path = dir + "/song.mod";
+    ACHECK(writeTestMod(path));
+    Pcm whole;
+    std::string err;
+    ACHECK(decodeAudioFile(path, whole, err, size_t(1) << 30));
+    // The song's length as jar_mod plays it once through (48 kHz), here at 44.1 kHz.
+    unsigned long long n48 = 0;
+    gh_mod_song* song = gh_mod_open(path.c_str(), &n48);
+    ACHECK(song && n48 > 360000 && n48 <= 368640);  // 63 to 64 rows of 5,760 samples
+    gh_mod_close(song);
+    const double expect = double(n48) * 44100.0 / 48000.0;
+    ACHECK(whole.channels == 2 && std::fabs(double(whole.frames()) - expect) < 3.0);
+    int peak = 0;
+    for (int16_t v : whole.data) peak = std::max(peak, std::abs(int(v)));
+    ACHECK(peak > 1000);  // heard, not silence
+    auto pcm = openAudioStream(path, 0.5);  // from the middle (played up to there), then the start
+    ACHECK(pcm && pcm->stream && pcm->frames() == whole.frames());
+    if (pcm && pcm->stream) ACHECK(waitFinished(*pcm->stream));
+    const std::string empty = dir + "/empty.mod";  // nothing jar_mod plays: refused, nothing left open
+    FILE* f = std::fopen(empty.c_str(), "wb");
+    if (f) std::fclose(f);
+    Pcm none;
+    ACHECK(!decodeAudioFile(empty, none, err, size_t(1) << 30));
+}
+
 // Issue #219: QOA streamed frame by frame (5120 samples each), a seek
 // straight to its frame: the same samples as raylib's whole decode.
 void testQoa(const std::string& dir) {
@@ -1473,6 +1533,7 @@ void runAudioTests() {
     testFlac(d);
     testAiff(d);
     testQoa(d);
+    testMod(d);
     testConverterHook(d);
     testResample(d);
     testOverFullScale(d);
