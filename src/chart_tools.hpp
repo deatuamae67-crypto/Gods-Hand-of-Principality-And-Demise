@@ -196,6 +196,10 @@ struct EchoResult {
 // the last and one gap more (the smallest between them, or a step).
 double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps);
 EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
+// Selected echo (issue #226): the selected notes alone are the source,
+// wherever they are, the copies going on after the last of them.
+double echoLengthSelected(const Notes& notes, double stepMs, double lengthSteps);
+EchoResult echoSelected(Notes& notes, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
 
 // ---------------------------------------------------------------- events --
 // What an event's values mean, for editing them field by field (issue #87):

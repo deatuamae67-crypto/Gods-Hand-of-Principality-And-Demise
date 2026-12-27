@@ -941,6 +941,8 @@ private:
         bool hasMult = false;
         int selected = 0;
         size_t firstSel = size_t(-1);  // index of the first selected note
+        size_t lastSel = size_t(-1);   // and of the last (issue #226)
+        double selMinGap = -1;         // the smallest gap between selected notes (over half a millisecond)
         double maxLen = 0;
     };
     // The Change Note Multiplier events as they are (issue #225): an event
@@ -1002,7 +1004,15 @@ private:
                     }
                     addStackTo(n, seg[sd]);
                 }
-                if (n.sel && st.selected++ == 0) st.firstSel = i;
+                if (n.sel) {
+                    if (st.selected++ == 0) {
+                        st.firstSel = i;
+                    } else {
+                        const double d = n.t - notes_[st.lastSel].t;
+                        if (d > 0.5 && (st.selMinGap < 0 || d < st.selMinGap)) st.selMinGap = d;
+                    }
+                    st.lastSel = i;
+                }
                 st.maxLen = std::max(st.maxLen, n.len);
                 if (n.len > 0 && n.col < 2 * kMaxKeys) {  // notes_ go by time: each column's runs too
                     if (holdRuns_.size() <= n.col) holdRuns_.resize(size_t(n.col) + 1);
@@ -4096,8 +4106,12 @@ private:
                 heading("Echo (as in Threadripper)");
                 note("The notes again, each copy as long as the last");
                 note("one times the ratio, a gap apart.");
-                static const std::vector<std::string> sources = {"This section", "Sections of the range"};
+                static const std::vector<std::string> sources = {"This section", "Sections of the range", "Selected notes"};
                 ui_.choice(row(), "Source", sources, echoSource_, 128);
+                if (echoSource_ == 2) {  // issue #226: the selected notes alone, wherever they are
+                    note("The selected notes, the copies after the last");
+                    note("of them (the copies are not selected).");
+                }
                 if (echoSource_ == 1) {
                     const Rectangle r = row();
                     gfx::text(FontId::Ui, "Sections", r.x, r.y + 6, 18, kDim);
@@ -4124,7 +4138,17 @@ private:
                 ui_.choice(row(), "Holds", holds, echo_.holds, 128);
                 ui_.check(row(), "Copies on the snap", echo_.snap);
                 ui_.check(row(), "Not where a note already is", echo_.skipTaken);
-                {
+                if (echoSource_ == 2) {
+                    const Stats& st = stats();
+                    if (st.selected == 0) {
+                        note("No notes selected.");
+                    } else {
+                        const double first = notes_[st.firstSel].t, stepMs = 15000.0 / bpmAt(first);
+                        const double len = echo_.lengthSteps > 0 ? echo_.lengthSteps * stepMs
+                                                                 : notes_[st.lastSel].t - first + (st.selMinGap > 0 ? st.selMinGap : stepMs);
+                        note(TextFormat("%s selected: %.0f ms; copy 1: %.0f ms", fmtThousands((long long)st.selected).c_str(), len, len * echo_.ratio));
+                    }
+                } else {
                     double a = 0, b = 0;
                     echoSpan(a, b);
                     const double stepMs = 15000.0 / bpmAt(a + 0.5);
@@ -4232,17 +4256,28 @@ private:
     }
     void doEcho() {
         double a = 0, b = 0;
-        echoSpan(a, b);
+        if (echoSource_ == 2) {  // issue #226: the tempo and the snap from the first selected note's section
+            const Stats& st = stats();
+            if (st.selected == 0) {
+                echoInfo_ = "No notes selected to echo";
+                flash(echoInfo_);
+                return;
+            }
+            a = sectionStart(sectionAt(notes_[st.firstSel].t)) - 0.5;
+        } else {
+            echoSpan(a, b);
+        }
         edtools::EchoOptions o = echo_;
         const double stepMs = 15000.0 / bpmAt(a + 0.5);
         o.snapMs = 60000.0 / bpmAt(a + 0.5) * snapBeats();
         o.snapBase = a + 0.5;
         snapshot();
         const double endMs = std::max(songLength(), sectionStart(int(sections_.size())));
-        const edtools::EchoResult r = edtools::echo(notes_, a, b, stepMs, endMs, keys_, o, 5000000);
+        const edtools::EchoResult r = echoSource_ == 2 ? edtools::echoSelected(notes_, stepMs, endMs, keys_, o, 5000000)
+                                                       : edtools::echo(notes_, a, b, stepMs, endMs, keys_, o, 5000000);
         dirty_ = statsDirty_ = true;
         if (r.tooMany) echoInfo_ = "Too many: 5,000,000 notes at most an echo";
-        else if (r.source == 0) echoInfo_ = "No notes to echo there";
+        else if (r.source == 0) echoInfo_ = echoSource_ == 2 ? "No notes selected to echo" : "No notes to echo there";
         else
             echoInfo_ = TextFormat("%s notes added%s%s", fmtThousands((long long)r.added).c_str(),
                                    r.skipped ? TextFormat(", %s skipped", fmtThousands((long long)r.skipped).c_str()) : "",

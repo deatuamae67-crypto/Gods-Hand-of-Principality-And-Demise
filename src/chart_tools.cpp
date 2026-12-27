@@ -644,29 +644,65 @@ bool repeatSections(Notes& notes, std::vector<EdSection>& sections, const Grid& 
     return true;
 }
 
-double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps) {
-    const auto [lo, hi] = span(notes, a, b);
+namespace {
+// The copies' length from source notes in time order.
+template <class It>
+double echoLengthOf(It lo, It hi, double stepMs, double lengthSteps) {
     if (lo == hi) return 0;
     if (lengthSteps > 0) return lengthSteps * stepMs;
     double minGap = -1;
-    for (size_t i = lo + 1; i < hi; ++i) {
-        const double d = notes[i].t - notes[i - 1].t;
+    for (It i = lo + 1; i < hi; ++i) {
+        const double d = i->t - (i - 1)->t;
         if (d > 0.5 && (minGap < 0 || d < minGap)) minGap = d;
     }
-    return (notes[hi - 1].t - notes[lo].t) + (minGap > 0 ? minGap : stepMs);
+    return ((hi - 1)->t - lo->t) + (minGap > 0 ? minGap : stepMs);
+}
+Notes selectedOf(const Notes& notes) {
+    Notes src;
+    for (const EdNote& n : notes)
+        if (n.sel) src.push_back(n);
+    return src;
+}
+EchoResult echoOf(Notes& notes, const Notes& src, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
+}  // namespace
+
+double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps) {
+    const auto [lo, hi] = span(notes, a, b);
+    return echoLengthOf(notes.begin() + std::ptrdiff_t(lo), notes.begin() + std::ptrdiff_t(hi), stepMs, lengthSteps);
+}
+
+double echoLengthSelected(const Notes& notes, double stepMs, double lengthSteps) {
+    const Notes src = selectedOf(notes);
+    return echoLengthOf(src.begin(), src.end(), stepMs, lengthSteps);
 }
 
 EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
-    EchoResult r;
     const auto [lo, hi] = span(notes, a, b);
-    r.source = hi - lo;
-    if (lo == hi || o.copies < 1 || keys < 1) return r;
-    if (double(r.source) * double(o.copies) > double(maxAdd)) {
+    if (double(hi - lo) * double(std::max(o.copies, 1LL)) > double(maxAdd)) {
+        EchoResult r;
+        r.source = hi - lo;
         r.tooMany = true;
         return r;
     }
     const Notes src(notes.begin() + std::ptrdiff_t(lo), notes.begin() + std::ptrdiff_t(hi));
-    const double len = echoLength(notes, a, b, stepMs, o.lengthSteps);
+    return echoOf(notes, src, stepMs, endMs, keys, o, maxAdd);
+}
+
+EchoResult echoSelected(Notes& notes, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
+    const Notes src = selectedOf(notes);
+    return echoOf(notes, src, stepMs, endMs, keys, o, maxAdd);
+}
+
+namespace {
+EchoResult echoOf(Notes& notes, const Notes& src, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
+    EchoResult r;
+    r.source = src.size();
+    if (src.empty() || o.copies < 1 || keys < 1) return r;
+    if (double(r.source) * double(o.copies) > double(maxAdd)) {
+        r.tooMany = true;
+        return r;
+    }
+    const double len = echoLengthOf(src.begin(), src.end(), stepMs, o.lengthSteps);
     const double gap = o.gapSteps * stepMs, holdMin = stepMs / 12.0, first = src.front().t;
     const long long k = keys, total = 2LL * keys;
     Taken taken;
@@ -733,6 +769,7 @@ EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, i
     r.added = add.size();
     return r;
 }
+}  // namespace
 
 // ---------------------------------------------------------------- events --
 namespace {

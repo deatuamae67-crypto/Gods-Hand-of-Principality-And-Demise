@@ -293,6 +293,41 @@ void testEcho() {
     CHECK(echo(n, 0, 10, 125, 1e9, 4, big, 100).tooMany && n.size() == 1);
 }
 
+// Issue #226: the selected notes alone echoed, wherever they are; the note
+// between them that is not selected is not copied, and the copies are not
+// selected (the source stays selected for another echo).
+void testEchoSelected() {
+    Notes n = {note(0, 0), note(1000, 2), note(2000, 1)};
+    n[0].sel = n[2].sel = true;
+    EchoOptions o;
+    o.copies = 1;
+    o.ratio = 1;
+    CHECK(std::fabs(echoLengthSelected(n, 125, 0) - 4000) < 1e-9);  // first to last selected and the gap between them
+    CHECK(std::fabs(echoLengthSelected(n, 125, 8) - 1000) < 1e-9);  // a length in steps as given
+    const EchoResult r = echoSelected(n, 125, 1e9, 4, o, 1000);
+    CHECK(r.source == 2 && r.added == 2 && n.size() == 5 && sorted(n));
+    CHECK(has(n, 4000, 0) && has(n, 6000, 1) && !has(n, 5000, 2));
+    size_t selected = 0;
+    for (const EdNote& e : n) selected += e.sel ? 1 : 0;
+    CHECK(selected == 2 && n[0].sel && n[2].sel);
+    // Half the length each copy, and the song's end stops it.
+    n = {note(0, 0), note(500, 1)};
+    n[0].sel = n[1].sel = true;
+    o.copies = 3;
+    o.ratio = 0.5;
+    const EchoResult h = echoSelected(n, 125, 1600, 4, o, 1000);
+    CHECK(h.added == 3 && h.hitEnd && has(n, 1000, 0) && has(n, 1250, 1) && has(n, 1500, 0) && !has(n, 1625, 1));
+    // Nothing selected: nothing to echo.
+    n = {note(0, 0), note(125, 1)};
+    CHECK(echoSelected(n, 125, 1e9, 4, o, 1000).source == 0 && n.size() == 2);
+    // Too many notes for one click: nothing added.
+    n = {note(0, 0)};
+    n[0].sel = true;
+    EchoOptions big;
+    big.copies = 5000;
+    CHECK(echoSelected(n, 125, 1e9, 4, big, 100).tooMany && n.size() == 1);
+}
+
 void testEventFields() {
     size_t count = 0;
     const EventField* f = eventFields("Screen Shake", count);
@@ -729,6 +764,7 @@ void runEditorTests() {
     testPatterns();
     testRepeat();
     testEcho();
+    testEchoSelected();
     testEventFields();
     testExtras();
     testLengths();
