@@ -774,6 +774,7 @@ void PlayState::setup() {
     // Options > Act as one hit for holds (issue #104); off, held notes give
     // health a step of the song at a time.
     cfg_.holdsOneHit = replaying_ ? playback_.holdsOneHit : a.settings.holdsOneHit;
+    cfg_.holdAutoHits = replaying_ ? playback_.holdAutoHits : std::clamp(a.settings.holdAutoHits, 0, 2);  // issue #242
     cfg_.stepMsAt = [this](double ms) { return chart_.stepMs(ms); };
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
@@ -2310,7 +2311,8 @@ void PlayState::finish() {
         r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : "") +
                                                     (bothSides_ ? "#bothsides" : "") + (layered_ ? "#split" : "") +
                                                     (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
-                                                    (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : ""),
+                                                    (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : "") +
+                                                    (cfg_.holdAutoHits ? "#holdauto" + std::to_string(cfg_.holdAutoHits) : ""),
                                                 req_.diff), e);
     }
     if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !layered_ && !record_.events.empty() && req_.startOnMs < 0 &&
@@ -2335,6 +2337,7 @@ void PlayState::finish() {
         record_.instakill = cfg_.instakill;
         record_.overHealth = (cfg_.overBf ? 1 : 0) + (cfg_.overOpp ? 2 : 0);
         record_.holdsOneHit = cfg_.holdsOneHit;
+        record_.holdAutoHits = cfg_.holdAutoHits;
         record_.bothSides = bothSides_;
         record_.jacks = jacks_;
         record_.notesPerHit = notesPerHit_;

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <limits>
 
+#include "script_console.hpp"
 #include "basegame.hpp"
 #include "vfs.hpp"
 #include "builtin_events.hpp"
@@ -3000,16 +3001,23 @@ void PlayState::triggerEvent(const std::string& name, const std::string& v1, con
 // Options > DEBUG: each kind is shown always (0), only for scripts that set
 // luaDebugMode as in Psych (1), or never (2).
 void PlayState::debugNotice(const std::string& text, bool error, bool debugMode) {
+    const uint32_t argb = error ? 0xFFFF4050 : 0xFFFFD040;
+    ScriptConsole::get().add(text, argb, error ? 2 : 1);  // the advanced editor's console has them all (issue #229)
     const Settings& s = app().settings;
     const int mode = error ? s.luaErrors : s.luaWarnings;
     if (mode == 2 || (mode == 1 && !debugMode)) {
         if (app().autoRun.enabled) std::printf("[lua, hidden] %s\n", text.c_str());
         return;
     }
-    debugPrint(text, error ? 0xFFFF4050 : 0xFFFFD040);
+    showDebug(text, argb);
 }
 
 void PlayState::debugPrint(const std::string& text, uint32_t argb) {
+    ScriptConsole::get().add(text, argb, 0);
+    showDebug(text, argb);
+}
+
+void PlayState::showDebug(const std::string& text, uint32_t argb) {
     const Color c{(unsigned char)(argb >> 16), (unsigned char)(argb >> 8), (unsigned char)argb, 255};
     debug_.push_back({text, c, app().now});
     while (debug_.size() > 12) debug_.pop_front();

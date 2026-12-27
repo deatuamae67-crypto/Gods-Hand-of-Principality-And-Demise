@@ -50,7 +50,7 @@ A Psych / JS Engine style grid: the events lane, the opponent's lanes, then the 
 | `[` / `]` | Section BPM -1 / +1 (`SHIFT`: 0.1) |
 | `-` / `=` | Scroll speed |
 | `1` to `0` | With Vortex on (Charting tab): a note in lanes 1 to 10 at the line, or the one there taken away (Psych's Vortex editor) |
-| `CTRL+Z` or `F3` / `CTRL+Y` | Undo / redo (undo keeps only what changed, so it is instant on huge charts) |
+| `CTRL+Z` or `F3` / `CTRL+Y` | Undo / redo (undo keeps only what changed, so it is instant on huge charts); `CTRL+SHIFT+Z` redoes too (Options → Ctrl+Shift+Z redoes, 3.0.2) |
 | `CTRL+S` or `F2` | Save |
 | `ENTER` | Save and play the song |
 | `F1` | Keys and mouse |
@@ -83,6 +83,19 @@ Since 2.8.0 the grid is **Psych Engine's** (issue #113): grey cells in a checker
 
 The editor's hit sounds follow the notes: each note plays on its own sample of the song, and a fast spam becomes a tone at the rate of its notes (16 notes a step at 520 BPM sound at 555 Hz) instead of a louder, crackling pile.
 
+### The Rust Editor type
+
+Since 3.0.2 (issue #238) **Options → Chart editor type** (or the Charting tab, or the View menu) makes the chart editor the **Rust Editor**'s (SENAndrhevn23's chart editor); **Psych Engine** keeps it as above. Its tabs, five a row: Charting, Data, Events, Note, **Spamming**, **Optimiser**, **Section**, Song, **Controls** (the keys) and Echo. A click on a note selects it (right click removes it); `P` makes the selection's holds a snap longer; `N` / `M` zoom the lanes out and in; `J` / `L` go to the lanes over; `I` / `K` a row up or down; `R` swaps the section's sides.
+
+- **Spamming**: a *density* (notes a row, 1/64 to a million) and a *strength* (rows, 1 to 4096) for the lanes chosen: **Spam notes across grids** from the line; **EZ spam** fills a lane's rows with a click on an empty cell; *Holds x2*, *A step later* and *Duplicate* (the section again half a section later). Every note is a note of its own (notes at the same time are a stack).
+- **Section**: clear the opponent's or the player's side; copy and paste every note of the chart, paste on the next section; **Remove notes** by lanes (in every section), before a time, a number from the end, or every one.
+- **Optimiser**: the notes' opacity, and a low-latency grid (no cells or waveform drawn).
+- **Graphite**: its grey theme, the sixth theme (both types have it).
+
+**File → Open in the Rust Editor** (and the Editors menu's **Rust Editor**) runs the program itself on Windows, Linux and macOS: its path is asked once, and the chart goes as an FNFEBIN `.bin` in `export/` (its path is copied too). *Get the Rust Editor* in the Charting tab opens its page. **Save as** writes the Rust Editor's **`.bin`** (FNFEBIN3) and **`.bin.zst`** (FNFEBIN4 packed with Zstandard, no patterns), every note a record, as the Chart Converter, JSON merging and SNIFF's Save as do.
+
+A chart dropped on the editor is opened; a file it does not open says so.
+
 ### Advanced event editor
 
 `F6` (or *Advanced editor* in the Events tab or the View menu) turns the chart editor into a video editor for the chart's events (issue #87): the game's play screen at the top (always the full visuals, playing at the editor's time, so every change shows at once), an inspector on the right, and a timeline along the bottom. `F6` or `ESC` goes back to the chart; both edit the same chart, with the same undo.
@@ -94,7 +107,9 @@ The editor's hit sounds follow the notes: each note plays on its own sample of t
 - **The song's scripts** (issue #102): each script in the song's data folder (`data/<song>/*.lua`, `.hx`) is a clip of when it runs - the whole song at first. Drag it to move it, drag its start or its end to trim it (dragging the end past the song's end makes it run to the end); `LEFT` / `RIGHT` move a selected one. In the game the script loads at its start (its `onCreate`, `onEventPushed` for the chart's events, `onCreatePost`, and `onSongStart` when the song has started) and stops at its end (hearing `onDestroy` first, so it can take away what it made); one with no length never runs, nor one whose time is all before where the editor's preview starts. Saved in the chart as `ghScriptTimes`, so each difficulty can have its own.
 - **Playing**: `SPACE` plays and pauses; `P` plays what is selected, looped (`L`: loop on / off), so a moment can be tuned while it repeats.
 - **The inspector**, for one event: its name; *When* (the time to the microsecond, its step, and buttons that move it a snap or a microsecond); *How long* for events that last - the length typed in milliseconds or in steps, buttons that make it a snap or a millisecond longer or shorter, *Its length* for custom events, and how far through it the line is; *What* - its values, with fields for what they mean in known events (colours, easings, targets...), and the ease curve drawn; *Where* for events with a position (Camera Follow Pos): **drag the cross** on the preview, or `CTRL` + click the preview for a new one at the line. For several: move them together, give every one that lasts the same length (typed, or a snap or a millisecond more or less each), **spread them evenly**, give them the first one's values, play or frame them, duplicate or remove them. For a script: when it starts (typed, or moved a snap or a millisecond), *Until the song ends*, its length in milliseconds or steps (and its buttons), *Start at the line* (moved there), *End at the line*, *The whole song*, *Line to it*, and play or frame it. With none selected: a new event (from the list or by name) with its values, added at the line.
-- `CTRL+S` saves, as in the chart editor.
+- **The console** (3.0.2, issue #229, as patch.aul's): `F8` or the bar's *Console* button shows, over the play screen, every message of the song's scripts - their prints, warnings and errors in their colours (*Console!* when errors came since it was last seen), with the time (*Times*), *Copy* and *Clear*; the wheel scrolls it.
+- **Tracks** (3.0.2): the timeline's tracks small, normal or large (the inspector's *The timeline*).
+- `CTRL+S` saves, as in the chart editor; `CTRL+Z` / `CTRL+Y` (and `CTRL+SHIFT+Z`) undo and redo.
 
 ## Character Editor
 

@@ -111,6 +111,11 @@ struct SessionConfig {
     // 0.023 times the health gain and the note multiplier, while held.
     bool holdsOneHit = false;
     std::function<double(double)> stepMsAt;
+    // Options > Hold auto hits (issue #242): 0 off; 1 every key of the
+    // player held - each note is hit as it comes, on time; 2 a key held - its
+    // lane's notes are. Only notes that come after the key (the last of
+    // them) went down: the press itself judges the note it hits, as always.
+    int holdAutoHits = 0;
 };
 
 class Session {
@@ -308,6 +313,7 @@ private:
     bool endpointIndexInvalid_[2][kMaxKeys]{};
     void rebuildEndpointIndex(int side,int lane);
     bool held_[kMaxKeys]{};
+    double heldSince_[kMaxKeys]{};  // when each key went down (Hold auto hits)
     double lastMs_ = -1e18;
     LaneMask autoLanes_;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }

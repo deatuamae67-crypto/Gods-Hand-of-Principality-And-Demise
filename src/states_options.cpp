@@ -109,6 +109,10 @@ public:
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
             {Row::Bool, "Middlescroll", "Centre your lanes and dim the opponent's.", &s.middlescroll},
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
+            {Row::Choice, "Hold auto hits", "Hold all arrows: while every one of your keys is held, each note is hit as it "
+             "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
+             "hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.", nullptr, nullptr, 0, 0, 0,
+             &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
             {Row::Choice, "Over health", "As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past "
@@ -364,6 +368,12 @@ public:
             {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
              "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
              "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
+            {Row::Choice, "Chart editor type", "The chart editor as Psych Engine's (its tabs and keys, a click on a note deleting it) or "
+             "as the Rust Editor's: its tabs with Optimiser and Controls, E/P longer holds, N/M lane zoom, J/L lanes over, I/K a row, "
+             "R swaps the section's sides, its spamming and section tools, a click on a note selecting it, its graphite theme.",
+             nullptr, nullptr, 0, 0, 0, &s.editorType, {0, 1}, {"Psych Engine", "Rust Editor"}},
+            {Row::Bool, "  Ctrl+Shift+Z redoes", "In the chart editor and its advanced editor, Ctrl+Shift+Z redoes as Ctrl+Y does "
+             "(as patch.aul's). OFF: Ctrl+Y alone redoes.", &s.editorShiftRedo},
             {Row::Bool, "  Download PulseForge music", kForgeHelp, &s.pulseForgeDownload},
             {Row::Bool, "  God's Hand menu song", "God's Hand's own menu song plays while no PulseForge track is here (none "
              "found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.",

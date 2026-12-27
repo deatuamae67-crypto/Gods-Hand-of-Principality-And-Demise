@@ -328,6 +328,51 @@ bool relaunch(const std::string& exe, const std::vector<std::string>& args) {
 #endif
 }
 
+bool startDetached(const std::string& exe, const std::vector<std::string>& args) {
+#if defined(_WIN32)
+    std::wstring cmd = L"\"" + toPath(exe).wstring() + L"\"";
+    for (const std::string& a : args) cmd += L" \"" + toPath(a).wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    const std::wstring dir = toPath(exe).parent_path().wstring();
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, dir.empty() ? nullptr : dir.c_str(), &si,
+                        &pi))
+        return false;
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return true;
+#elif defined(__ANDROID__) || defined(GH_IOS)
+    (void)exe;
+    (void)args;
+    return false;
+#else
+#if defined(__APPLE__)
+    if (std::error_code ec; fs::is_directory(toPath(exe), ec)) {  // an .app: as the system opens one
+        std::vector<std::string> open = {"-a", exe};
+        if (!args.empty()) open.push_back("--args");
+        open.insert(open.end(), args.begin(), args.end());
+        return startDetached("/usr/bin/open", open);
+    }
+#endif
+    std::vector<std::string> store;
+    store.push_back(exe);
+    store.insert(store.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (std::string& a : store) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    pid_t pid = -1;
+    if (posix_spawn(&pid, exe.c_str(), nullptr, nullptr, argv.data(), environ) != 0) return false;
+    std::thread([pid] {  // reaped when it ends: no zombie of it while the game runs
+        int st = 0;
+        waitpid(pid, &st, 0);
+    }).detach();
+    return true;
+#endif
+}
+
 std::string currentExePath() {
 #if defined(_WIN32)
     std::vector<wchar_t> buf(32768);

@@ -1637,3 +1637,17 @@ Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down the black
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Écrans tactiles : la force avec laquelle PAUSE, les flèches, OK, BACK et les autres boutons sont dessinés.
 A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Un fichier MIDI au PPQ choisi (96 à 15630) : chaque note une note MIDI, les touches de SNIFF, ses changements de tempo.
 PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ : %d   (GAUCHE/DROITE ; SHIFT un par un, CTRL cent par cent : 96 à 15630)
+Hold auto hits	Coups automatiques en maintenant
+Hold all arrows: while every one of your keys is held, each note is hit as it comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.	Maintenir toutes les flèches : tant que toutes tes touches sont maintenues, chaque note est touchée à son arrivée, à temps. Maintenir 1 flèche : une touche maintenue touche les notes de sa propre colonne à leur arrivée. L'appui juge toujours la note qu'il touche ; les mines passent. Les parties avec cette option gardent leurs propres records. Désactivé : c'est toi qui appuies sur chaque note.
+Hold all arrows	Maintenir toutes les flèches
+Hold 1 arrow	Maintenir 1 flèche
+Chart editor type	Type d'éditeur de charts
+The chart editor as Psych Engine's (its tabs and keys, a click on a note deleting it) or as the Rust Editor's: its tabs with Optimiser and Controls, E/P longer holds, N/M lane zoom, J/L lanes over, I/K a row, R swaps the section's sides, its spamming and section tools, a click on a note selecting it, its graphite theme.	L'éditeur de charts comme celui de Psych Engine (ses onglets et ses touches, un clic sur une note la supprime) ou comme celui du Rust Editor : ses onglets avec Optimiser et Controls, E/P notes tenues plus longues, N/M zoom des colonnes, J/L colonnes à côté, I/K une ligne, R échange les côtés de la section, ses outils de spam et de sections, un clic sur une note la sélectionne, son thème graphite.
+  Ctrl+Shift+Z redoes	  Ctrl+Shift+Z rétablit
+In the chart editor and its advanced editor, Ctrl+Shift+Z redoes as Ctrl+Y does (as patch.aul's). OFF: Ctrl+Y alone redoes.	Dans l'éditeur de charts et son éditeur avancé, Ctrl+Shift+Z rétablit comme Ctrl+Y (comme dans patch.aul). DÉSACTIVÉ : seul Ctrl+Y rétablit.
+SENAndrhevn23's chart editor, the program itself (Windows, Linux, macOS): the Chart Editor's File menu opens a chart in it	L'éditeur de charts de SENAndrhevn23, le programme lui-même (Windows, Linux, macOS) : le menu File de l'éditeur de charts y ouvre un chart
+The Rust Editor's chart (FNFEBIN3): every note a record; one tempo, no note types or events.	Le chart du Rust Editor (FNFEBIN3) : chaque note un enregistrement ; un seul tempo, ni types de notes ni événements.
+The Rust Editor's chart packed with Zstandard (FNFEBIN4, no patterns): every note a record.	Le chart du Rust Editor compressé avec Zstandard (FNFEBIN4, sans motifs) : chaque note un enregistrement.
+The Rust Editor runs on Windows, Linux and macOS	Le Rust Editor fonctionne sous Windows, Linux et macOS
+Choose the Rust Editor's program (github.com/SENAndrhevn23/Rust-Editor)	Choisis le programme du Rust Editor (github.com/SENAndrhevn23/Rust-Editor)
+The Rust Editor is starting	Le Rust Editor démarre

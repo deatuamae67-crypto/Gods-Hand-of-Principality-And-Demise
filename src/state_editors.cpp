@@ -533,7 +533,7 @@ public:
         DrawRectangleRec({40, 30, gfx::W - 80, gfx::H - 90}, fade(BLACK, 0.6f));
         const Target& t = kTargets[target()];
         gfx::text(FontId::Ui, std::string(i18n::tr("Chart converter   mod: ")) + modLabel(mod_), 60, 44, 26, kGold);
-        gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
+        gfx::text(FontId::Ui, std::string(i18n::tr("Writes each chart as ")) + t.ext + (t.rustBin ? " (Rust Editor)" : "") + "  (F)   " + std::string(i18n::tr(t.what)), 60, 76, 18, kIvory);
         gfx::text(FontId::Ui, "Reads .json, .ghx, .thr, .bin, .raid, .ghc, .ghn, .ghb and ADR Engine's: the newest of the chart's files.", 60, 100, 15,
                   fade(kIvory, 0.65f));
         if (midiTarget())
@@ -595,19 +595,22 @@ private:
     struct Target {
         const char* ext;
         const char* what;
+        bool rustBin;  // a .bin as the Rust Editor's FNFEBIN3, not iutk's (issue #238)
     };
     static constexpr Target kTargets[] = {
-        {".ghx", "The game's own chart: each note a record, any number of them."},
-        {".ghx.zst", "The game's own chart packed with Zstandard: played as it is, never unpacked (from its .ghx or JSON)."},
-        {".json", "Psych's JSON: every engine reads it."},
-        {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295."},
-        {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295."},
-        {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295."},
-        {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
-        {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53."},
-        {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53."},
-        {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647."},
-        {".mid", "A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes."},
+        {".ghx", "The game's own chart: each note a record, any number of them.", false},
+        {".ghx.zst", "The game's own chart packed with Zstandard: played as it is, never unpacked (from its .ghx or JSON).", false},
+        {".json", "Psych's JSON: every engine reads it.", false},
+        {".ghc", "The game's binary chart of before: every note listed, up to 4,294,967,295.", false},
+        {".ghb", "The game's bigit chart of before, the smallest: every note listed, up to 4,294,967,295.", false},
+        {".ghn", "The game's count chart of before: every note listed, up to 4,294,967,295.", false},
+        {".thr", "The threadripper engine's chart: every note a record, up to 2^53.", false},
+        {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53.", false},
+        {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53.", false},
+        {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; every note a cell, up to 2,147,483,647.", false},
+        {".bin", "The Rust Editor's chart (FNFEBIN3): every note a record; one tempo, no note types or events.", true},
+        {".bin.zst", "The Rust Editor's chart packed with Zstandard (FNFEBIN4, no patterns): every note a record.", true},
+        {".mid", "A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.", false},
     };
     // Every format the game reads a chart from, in the order a tie is read
     // (the game's old .ghc, .ghn and .ghb too).
@@ -717,7 +720,8 @@ private:
         stop_ = false;
         running_ = true;
         progress_.cancel = false;
-        worker_ = std::thread([this, which] {
+        const bool rustBin = kTargets[target()].rustBin;
+        worker_ = std::thread([this, which, rustBin] {
             setGhxProgress(&progress_);  // a .ghx past a billion notes: how far it is (issue #124)
             for (size_t i : which) {
                 if (stop_.load()) break;
@@ -734,6 +738,7 @@ private:
                     rows_[i].bad = false;
                 }
                 ChartConvertInfo info;
+                info.rustBin = rustBin;
                 std::string err;
                 const bool ok = convertChart(from, to, err, &info);
                 std::lock_guard<std::mutex> lk(mtx_);
@@ -1338,8 +1343,40 @@ public:
             case 6: a.change(makeDialogueEditor()); break;
             case 7: a.change(makeDialoguePortraitEditor()); break;
             case 8: a.change(makeSplashDebug()); break;
-            default: a.change(makeChartConverter()); break;
+            case 9: a.change(makeChartConverter()); break;
+            default: openRustEditor(); break;
         }
+    }
+    // SENAndrhevn23's Rust Editor (issue #238), run on its own; where its
+    // program is is asked once (Options keep it). Desktop only.
+    void openRustEditor() {
+        App& a = app();
+#if defined(__ANDROID__) || defined(GH_IOS)
+        a.notify("The Rust Editor runs on Windows, Linux and macOS");
+#else
+        std::string& path = a.settings.rustEditorPath;
+        std::error_code ec;
+        if (path.empty() || !fs::exists(toPath(path), ec)) {
+#if defined(_WIN32)
+            const std::vector<std::string> picked = platform::pickFiles("The Rust Editor's program", "*.exe");
+#else
+            const std::vector<std::string> picked = platform::pickFiles("The Rust Editor's program", "*");
+#endif
+            if (picked.empty()) {
+                a.notify("Choose the Rust Editor's program (github.com/SENAndrhevn23/Rust-Editor)");
+                return;
+            }
+            path = picked.front();
+            a.saveSettings();
+        }
+        if (startDetached(path, {})) {
+            a.notify("The Rust Editor is starting");
+        } else {
+            a.notify("Could not run " + path);
+            path.clear();
+            a.saveSettings();
+        }
+#endif
     }
     void draw() override {
         App& a = app();
@@ -1366,11 +1403,11 @@ public:
     TouchLayout touchLayout() const override { return {}; }
 
 private:
-    static constexpr int kItems = 10;
+    static constexpr int kItems = 11;
     static constexpr const char* kNames[kItems] = {"Chart Editor",    "Character Editor", "Stage Editor",
                                                    "Event Editor",    "Script Editor",    "Week Editor",
                                                    "Dialogue Editor", "Dialogue Portrait Editor", "Note Splash Debug",
-                                                   "Chart Converter"};
+                                                   "Chart Converter", "Rust Editor"};
     static constexpr const char* kAbout[kItems] = {"A song of this mod (the one chosen in Freeplay if it is here)",
                                                    "Animations, offsets, image, icon and colours of a character",
                                                    "Zoom, where the characters stand and what the camera sees",
@@ -1380,7 +1417,8 @@ private:
                                                    "A song's dialogue: each line's character, expression, box, speed, sound and text",
                                                    "Dialogue characters: picture, place, scale and animations with their offsets",
                                                    "Note splash skins: each splash's animation, frame rates and offsets",
-                                                   "The mod's charts to the game's .ghx: much smaller, loaded faster"};
+                                                   "The mod's charts to the game's .ghx: much smaller, loaded faster",
+                                                   "SENAndrhevn23's chart editor, the program itself (Windows, Linux, macOS): the Chart Editor's File menu opens a chart in it"};
     int sel_ = 0;
 
     // PulseForge's FORGE TOOLS: the editors in its list panel, the chosen

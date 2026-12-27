@@ -321,7 +321,7 @@ void writeNote(std::string& o, bool& first, const StreamedNotes& sn, const Strea
 // What the merged chart is written as, by its extension.
 // Every one of them lists every note (2.9.0: no file the game writes keeps
 // notes counting for more).
-enum class OutKind { Json, Ghx, Ghc, Ghb, Ghn, Thr, AdrcBinF, Fnc1, Midi, None };
+enum class OutKind { Json, Ghx, Ghc, Ghb, Ghn, Thr, AdrcBinF, FnfBinZst, Fnc1, Midi, None };
 OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, ".json")) return OutKind::Json;
     if (endsWithI(path, kGhxExt) || zst::isPackedChart(path)) return OutKind::Ghx;  // (x.ghx.zst: packed, 2.9.1)
@@ -330,6 +330,7 @@ OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;
     if (endsWithI(path, kThrExt) || endsWithI(path, kAdrExt)) return OutKind::Thr;  // ADR Engine's .adr: a .thr of its own marks
     if (endsWithI(path, kAdrcBinFExt)) return OutKind::AdrcBinF;
+    if (endsWithI(path, ".bin.zst")) return OutKind::FnfBinZst;  // the Rust Editor's FNFEBIN4, packed (issue #238)
     if (endsWithI(path, ".bin")) return OutKind::Fnc1;
     if (isMidiName(path)) return OutKind::Midi;  // a MIDI file at the PPQ chosen (issue #233)
     return OutKind::None;
@@ -436,7 +437,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     };
     const OutKind kind = outKindOf(out);
     if (kind == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .mid";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
         return false;
     }
     // A part with compressed spam (notes worth more than one) is merged as
@@ -678,6 +679,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
                 StreamedNotes().notes.swap(merged.notes);
                 ok = kind == OutKind::Thr        ? writeThrChart(out, c, err)
                      : kind == OutKind::AdrcBinF ? writeAdrcBinF(out, c, err)
+                     : kind == OutKind::FnfBinZst ? writeFnfBin(out, c, true, err)
                      : kind == OutKind::Ghn      ? writeGhn(out, c, err)
                      : kind == OutKind::Midi     ? writeChartMidi(out, c, midiPpq(), err)
                                                  : writeFnc1(out, c, err);
@@ -706,7 +708,7 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         return false;
     }
     if (outKindOf(out) == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .mid";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
         return false;
     }
     auto cancelled = [&] {
@@ -775,7 +777,7 @@ bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err)
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.adr|.adrcbinf|.bin> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.adr|.adrcbinf|.bin|.bin.zst> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);

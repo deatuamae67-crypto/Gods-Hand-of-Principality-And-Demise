@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include "miniz.h"
 #include "thr_chart.hpp"
 #include "vfs.hpp"
+#include "zst_file.hpp"
 #include "zstd.h"
 
 namespace gh {
@@ -1426,6 +1428,167 @@ bool writeAdrcBinF(const std::string& path, const Chart& c, std::string& err) {
         std::remove(tmp.c_str());
         if (err.empty()) err = "cannot write " + path;
     }
+    return ok;
+}
+
+bool writeFnfBin(const std::string& path, const Chart& c, bool packed, std::string& err) {
+    if (c.autoCharted) {
+        err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghx";
+        return false;
+    }
+    // One key count for both sides (a Leather chart's larger one).
+    const int keys = std::max(c.keysOf(0), c.keysOf(1));
+    const double bpm = c.tempo.empty() ? 120.0 : c.tempo.front().bpm;
+    if (!(bpm > 0) || !std::isfinite(bpm) || keys < 1 || keys > kMaxKeys) {
+        err = "the chart has no tempo or keys an FNFEBIN holds";
+        return false;
+    }
+    // One tempo (the chart's first): each section's length in its steps,
+    // each section starting within half a step of where it does (at least a
+    // step long; past 1,000,000 steps, as the readers take, split).
+    const double step = 15000.0 / bpm;
+    const double endMs = std::max(c.lengthMs, c.notes.empty() ? 0.0 : c.notes.back().time) + 1.0;
+    if (!std::isfinite(endMs) || endMs / step > 1e12) {
+        err = "a note's time is past what an FNFEBIN holds";
+        return false;
+    }
+    std::vector<std::pair<int64_t, bool>> starts;  // its first step, mustHitSection
+    auto addStart = [&](double ms, bool must) {
+        const int64_t s = starts.empty() ? 0 : std::max(starts.back().first + 1, int64_t(std::llround(ms / step)));
+        starts.push_back({s, must});
+    };
+    if (!c.sections.empty()) {
+        if (c.sections.front().timeMs > 0.5) addStart(0, c.focusAt(1) == 1);
+        for (const SectionInfo& si : c.sections) addStart(si.timeMs, si.mustHit);
+    } else {
+        for (double t = 0; t < endMs;) {
+            addStart(t, c.focusAt(t + 1) == 1);
+            const double b = c.bpmAt(t + 0.01);
+            t += 4 * 60000.0 / (b > 0 && std::isfinite(b) ? b : bpm);
+        }
+    }
+    if (starts.empty()) starts.push_back({0, true});
+    struct Sec {
+        int32_t steps;
+        bool must;
+        size_t from = 0, to = 0;  // its notes in c.notes
+        uint64_t count = 0;       // the records they make
+    };
+    std::vector<Sec> secs;
+    const int64_t endStep = std::max(starts.back().first + 1, int64_t(std::ceil(endMs / step)));
+    for (size_t i = 0; i < starts.size(); ++i) {
+        const int64_t e = i + 1 < starts.size() ? starts[i + 1].first : endStep;
+        for (int64_t s = starts[i].first; s < e;) {
+            const int64_t len = std::min<int64_t>(e - s, 1000000);
+            secs.push_back({int32_t(len), starts[i].second});
+            s += len;
+        }
+    }
+    // Each note in the section its time falls in, as the readers count them
+    // (lengths times the step, one after the other): every note a record
+    // of its own - a stack, a count chart's cell, as that many.
+    uint64_t total = 0;
+    {
+        double start = 0;
+        size_t i = 0;
+        for (size_t s = 0; s < secs.size(); ++s) {
+            const double next = start + secs[s].steps * step;
+            secs[s].from = i;
+            while (i < c.notes.size() && (s + 1 == secs.size() || c.notes[i].time < next)) {
+                const Count n = c.countOf(c.notes[i]);
+                if (!n.fits64() || n.w[0] > uint64_t(INT64_MAX) - secs[s].count) {
+                    err = "an FNFEBIN section holds at most 9,223,372,036,854,775,807 notes (.ghx lists any number)";
+                    return false;
+                }
+                secs[s].count += n.w[0];
+                ++i;
+            }
+            secs[s].to = i;
+            total = UINT64_MAX - total < secs[s].count ? UINT64_MAX : total + secs[s].count;
+            start = next;
+        }
+    }
+    bool needsVoices = true;
+    if (const std::string* v = c.extra("needsVoices")) needsVoices = *v != "false";
+    std::string buf;
+    auto str = [&](const std::string& s) {
+        putBe(buf, uint32_t(s.size()), 4);
+        buf += s;
+    };
+    auto f64 = [&](double v) {
+        uint64_t u;
+        std::memcpy(&u, &v, 8);
+        putBe(buf, u, 8);
+    };
+    str(packed ? "FNFEBIN4" : "FNFEBIN3");
+    str(c.title);
+    f64(bpm);
+    buf += char(needsVoices ? 1 : 0);
+    str(c.player.empty() ? "bf" : c.player);
+    str(c.opponent.empty() ? "dad" : c.opponent);
+    str(c.gf.empty() ? "gf" : c.gf);
+    f64(c.speed > 0 && std::isfinite(c.speed) ? c.speed : 1.0);
+    putBe(buf, uint32_t(2 * keys), 4);
+    if (packed) putBe(buf, uint64_t(secs.size()), 8);
+    // The file: as it is (.part, renamed when whole), or packed as it is
+    // written (zst::Packer: its own .part).
+    const std::string tmp = path + ".part";
+    std::FILE* f = nullptr;
+    zst::Packer z;
+    if (packed ? !z.open(path, err) : !(f = std::fopen(tmp.c_str(), "wb"))) {
+        if (err.empty()) err = "cannot write " + path;
+        return false;
+    }
+    bool ok = true;
+    auto flush = [&] {
+        if (ok && !buf.empty()) ok = packed ? z.write(buf.data(), buf.size()) : std::fwrite(buf.data(), 1, buf.size(), f) == buf.size();
+        buf.clear();
+    };
+    uint64_t written = 0, reported = 0;
+    ghxProgressStart(total);  // a screen showing how far (a save of billions of notes), which can stop it
+    for (const Sec& sc : secs) {
+        if (!ok) break;
+        putBe(buf, uint32_t(sc.steps), 4);
+        buf += char(sc.must ? 1 : 0);
+        putBe(buf, sc.count, 8);
+        for (size_t i = sc.from; i < sc.to && ok; ++i) {
+            const Note& n = c.notes[i];
+            const uint32_t lane = uint32_t(n.side ? n.lane + keys : n.lane);  // the player's after the opponent's
+            const double hold = n.length > 0 ? double(n.length) : 0.0;
+            const uint64_t copies = c.countOf(n).w[0];
+            for (uint64_t k = 0; k < copies && ok; ++k) {
+                f64(n.time);
+                putBe(buf, lane, 4);
+                f64(hold);
+                if (buf.size() >= (size_t(1) << 20)) flush();
+                if (++written - reported >= (uint64_t(1) << 22)) {
+                    if (!ghxProgressWritten(written - reported)) {
+                        ok = false;
+                        err = kGhxStopped;
+                    }
+                    reported = written;
+                }
+            }
+        }
+    }
+    if (packed) putBe(buf, 0, 8);  // FNFEBIN4's patterns: none (every note is listed)
+    flush();
+    if (ok) ghxProgressWritten(written - reported);
+    if (packed) {
+        if (ok) ok = z.finish(err);
+        else {
+            if (err.empty()) err = z.error();
+            z.abort();
+        }
+    } else {
+        ok = std::fclose(f) == 0 && ok;
+        if (ok) {
+            std::remove(path.c_str());
+            ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+        }
+        if (!ok) std::remove(tmp.c_str());
+    }
+    if (!ok && err.empty()) err = "cannot write " + path;
     return ok;
 }
 

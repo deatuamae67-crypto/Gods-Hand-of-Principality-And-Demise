@@ -1959,12 +1959,14 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
         ok = writeThrChart(out, c, err);
     } else if (endsWithI(out, kAdrcBinFExt)) {
         ok = writeAdrcBinF(out, c, err);
+    } else if (endsWithI(out, ".bin.zst")) {  // the Rust Editor's FNFEBIN4, packed (issue #238)
+        ok = writeFnfBin(out, c, true, err);
     } else if (endsWithI(out, ".bin")) {
         ok = writeFnc1(out, c, err);
     } else if (endsWithI(out, ".json")) {
         ok = writeChartAsJson(out, c, err);
     } else {
-        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf or .bin";
+        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .bin.zst";
         ok = false;
     }
     if (!ok) {
@@ -2177,6 +2179,13 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!writeAdrcBinF(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(ADR Engine .adrcbinf, every note a record)");
     }
+    // The Rust Editor's (issue #238): a .bin.zst is its FNFEBIN4 packed, a
+    // .bin its FNFEBIN3 when asked (info->rustBin), else iutk's.
+    if (const bool packed = endsWithI(out, ".bin.zst"); packed || (endsWithI(out, ".bin") && info && info->rustBin)) {
+        if (!writeFnfBin(out, c, packed, err)) return false;
+        return done(c.playerNotes + c.opponentNotes,
+                    packed ? "(Rust Editor .bin.zst: FNFEBIN4, every note a record)" : "(Rust Editor .bin: FNFEBIN3, every note a record)");
+    }
     if (endsWithI(out, ".bin")) {
         if (!writeFnc1(out, c, err)) return false;
         return done(c.playerNotes + c.opponentNotes, "(iutk FNC1, a cell a note)");
@@ -2192,7 +2201,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return done(c.playerNotes + c.opponentNotes, "(MIDI, " + std::to_string(ppq) + " PPQ, " + std::to_string(ms.tracks) +
                                                          " tracks" + (ms.sniffKeys ? ", SNIFF's keys" : "") + ")");
     }
-    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .mid";
+    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
     return false;
 }
 

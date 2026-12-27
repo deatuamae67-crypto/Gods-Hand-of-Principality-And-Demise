@@ -45,6 +45,7 @@ bool Replay::save(const std::string& path) const {
         std::snprintf(w, sizeof w, "health=%.4f,%.4f\ninstakill=%d\nbothsides=%d\njacks=%d\nperhit=%d\noverhealth=%d\nholdonehit=%d\n",
                       healthGain, healthLoss, instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit, overHealth, holdsOneHit ? 1 : 0);
         f << w;
+        if (holdAutoHits) f << "holdauto=" << holdAutoHits << "\n";
     }
     f << "score=" << score << "\nacc=" << acc << "\nmisses=" << misses << "\nevents=" << events.size() << "\n";
     char buf[64];
@@ -89,6 +90,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "perhit") notesPerHit = clampv(std::atoi(v.c_str()), 1, 1000000000);
         else if (k == "overhealth") overHealth = clampv(std::atoi(v.c_str()), 0, 3);
         else if (k == "holdonehit") holdsOneHit = v == "1";
+        else if (k == "holdauto") holdAutoHits = clampv(std::atoi(v.c_str()), 0, 2);
         else if (k == "denpa") denpaBug = v == "1";
         else if (k == "drain") {
             int on = 0;

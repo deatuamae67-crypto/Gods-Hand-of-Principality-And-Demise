@@ -56,5 +56,10 @@ std::string findProgram(const std::string& baseDir, const std::string& name, con
 bool relaunch(const std::string& exe, const std::vector<std::string>& args);
 // The running program's file ("" where the system does not say).
 std::string currentExePath();
+// exe started on its own (the Rust Editor, issue #238), with args (after
+// the program's name), not waited for: it goes on when the game closes. A
+// macOS .app opens as the system opens one. False if it could not start, and
+// on phones.
+bool startDetached(const std::string& exe, const std::vector<std::string>& args);
 
 }  // namespace gh

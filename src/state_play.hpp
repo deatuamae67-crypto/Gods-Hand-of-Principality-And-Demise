@@ -101,6 +101,7 @@ public:
     void triggerEvent(const std::string& name, const std::string& v1, const std::string& v2) override;
     void debugPrint(const std::string& text, uint32_t argb) override;
     void debugNotice(const std::string& text, bool error, bool debugMode) override;
+    void showDebug(const std::string& text, uint32_t argb);  // on the screen (the console keeps it too)
     void endSong() override;
     void restartSong() override;
     void exitSong() override;

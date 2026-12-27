@@ -1418,6 +1418,40 @@ static void testSession() {
     CHECK(near(s.accuracy(), 1.0));
     CHECK(s.rank() == "S+" && s.clearLabel() == "SFC");
 
+    // Hold auto hits (issue #242). Hold 1 arrow: a held key hits its own
+    // lane's notes as they come, on time; a mine passes; the other lanes are
+    // pressed as ever.
+    SessionConfig holdOne;
+    holdOne.holdAutoHits = 2;
+    s.init(c, holdOne);
+    s.press(0, 700);  // nothing in reach yet: a ghost tap
+    for (double t = 700; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1 && s.misses == 4);  // lane 0's note; lanes 1 to 3 missed
+    // Hold all arrows: nothing while a key is up; then every lane's notes,
+    // the held note held to its end.
+    SessionConfig holdAll;
+    holdAll.holdAutoHits = 1;
+    s.init(c, holdAll);
+    for (int l = 0; l < 3; ++l) s.press(l, 500);
+    for (double t = 500; t <= 1700; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 0 && s.misses == 2);  // 1000 and 1500 missed: lane 3 was up
+    s.press(3, 1700);
+    for (double t = 1700; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 3 && s.misses == 2 && s.allResolved());
+    // ... and a key let go stops it for every lane.
+    s.init(c, holdAll);
+    for (int l = 0; l < 4; ++l) s.press(l, 500);
+    for (double t = 500; t <= 1100; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1);
+    s.release(3, 1100);
+    for (double t = 1100; t <= 1800; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1 && s.misses == 1);  // lane 1 held, its note at 1500 missed
+    // Off, as before: a held key hits nothing.
+    s.init(c, SessionConfig{});
+    s.press(0, 700);
+    for (double t = 700; t <= 1300; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 0 && s.misses == 1);
+
     // Playback rate widens windows in song time (constant in real time).
     SessionConfig fast;
     fast.rate = 1.5;

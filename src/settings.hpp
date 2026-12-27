@@ -220,6 +220,28 @@ struct Settings {
     // (sqrt(BPM / 120) times Psych's speed); 0 Psych's, the same speed
     // whatever the song.
     int cameraMovement = 1;
+    // The chart editor's type (issue #238): 0 Psych Engine's (as before), 1
+    // the Rust Editor's - its tabs (with Optimiser and Controls), its keys
+    // (E/P, N/M, J/L, I/K, R), its spamming and section tools, its blue
+    // divider, a click on a note selecting it - and, with it, its note
+    // opacity (0 to 100) and low-latency grid. rustEditorPath: the Rust
+    // Editor itself, run from the editors (desktop; "" = asked for once).
+    int editorType = 0;
+    std::string rustEditorPath;
+    // Options > Hold auto hits (issue #242): 0 off, 1 Hold all arrows (every
+    // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
+    // its lane's notes are). Their runs keep bests of their own.
+    int holdAutoHits = 0;
+    int editorNoteOpacity = 100;
+    bool editorLowLatency = false;
+    // CTRL+SHIFT+Z redoes as well (issue #229, as patch.aul's redo.shift), in
+    // the chart editor and its advanced editor; off, CTRL+Y alone.
+    bool editorShiftRedo = true;
+    // The advanced editor's tracks (issue #229, as patch.aul's layer sizes):
+    // 0 small (22 px), 1 normal (24), 2 large (31); its console's lines with
+    // their times.
+    int editorTrackHeight = 1;
+    bool editorConsoleTimes = true;
     bool showFps = true;  // on from 2.4.0 (issue #36): the plain counter, no extras
     // More in the FPS counter (JS Engine's RAM and debug info, and more):
     bool fpsMemory = false;      // the game's memory and its peak
@@ -583,7 +605,7 @@ struct Settings {
     // the snap, no unsaved-changes warning, undo steps, the metronome.
     bool editorAutosave = true;
     int editorAutosaveMin = 2, editorAutosaveMax = 10;
-    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default)
+    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default), 5 Graphite (the Rust Editor's, issue #238)
     unsigned editorCustom[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     unsigned editorView = 15;
     int editorWave = 0;
@@ -802,6 +824,14 @@ struct Settings {
         f("popupsOverNotes", popupsOverNotes);
         f("camBopAfterNotes", camBopAfterNotes);
         f("cameraMovement", cameraMovement, 0, 1);
+        f("editorType", editorType, 0, 1);
+        f("holdAutoHits", holdAutoHits, 0, 2);
+        f("rustEditorPath", rustEditorPath);
+        f("editorNoteOpacity", editorNoteOpacity, 0, 100);
+        f("editorLowLatency", editorLowLatency);
+        f("editorShiftRedo", editorShiftRedo);
+        f("editorTrackHeight", editorTrackHeight, 0, 2);
+        f("editorConsoleTimes", editorConsoleTimes);
         f("opponentSplashes", opponentSplashes);
         f("holdSplashes", holdSplashes);
         f("opponentHoldSplashes", opponentHoldSplashes);

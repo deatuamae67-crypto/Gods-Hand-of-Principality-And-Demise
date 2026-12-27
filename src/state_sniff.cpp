@@ -80,10 +80,12 @@ const Color kSoundColor{150, 150, 175, 255};
 // the .ghx packed with Zstandard as it is written, .ghx.zst (2.9.1), played
 // as it is; ADR Engine's .adr and .adrcbinf (3.0.1), every note a record.
 // And a MIDI file (issue #233): every note a MIDI note, SNIFF's keys, at the PPQ chosen.
-constexpr int kSaveFormats = 11;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb", ".ghn", ".thr", ".bin", ".adr", ".adrcbinf", ".mid"};
+// And the Rust Editor's FNFEBIN3 .bin and FNFEBIN4 .bin.zst (issue #238), every note a record.
+constexpr int kSaveFormats = 13;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb",     ".ghn",     ".thr",
+                                          ".bin", ".adr", ".adrcbinf", ".mid", "Rust .bin", ".bin.zst"};
 const char* kSaveExts[kSaveFormats] = {".json",       kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt,
-                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt,   ".mid"};
+                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt,   ".mid",         ".bin", ".bin.zst"};
 
 // The chart as SAVE's format `format`.
 bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
@@ -99,6 +101,8 @@ bool writeSniffAs(int format, const std::string& path, const Chart& c, std::stri
         case 8: return writeThrChart(path, c, err);  // (x.adr: with ADR Engine's marks)
         case 9: return writeAdrcBinF(path, c, err);
         case 10: return writeChartMidi(path, c, midiPpq(), err);
+        case 11:
+        case 12: return writeFnfBin(path, c, format == 12, err);  // the Rust Editor's (issue #238)
         default: return writeFnc1(path, c, err);
     }
 }

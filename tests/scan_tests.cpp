@@ -4338,6 +4338,31 @@ void testAdrCharts() {
         SCHECK(!writeAdrcBinF(str(base / "auto.adrcbinf"), a, err));
     }
     {
+        // The Rust Editor's (issue #238): FNFEBIN3 .bin and FNFEBIN4 .bin.zst
+        // (packed, no patterns), every note a record - the stack of three as
+        // three - the opponent's lanes first, read back as they were.
+        for (const bool packed : {false, true}) {
+            const fs::path p = base / (packed ? "rust.bin.zst" : "rust.bin");
+            SCHECK(writeFnfBin(str(p), c, packed, err) && !fs::exists(str(p) + ".part"));
+            SCHECK(adrChartKind(str(p)) == AdrChartKind::FnfBin);
+            if (!packed) {
+                std::string bytes;
+                SCHECK(readTextFile(str(p), bytes) && bytes.size() > 12 && bytes.compare(4, 8, "FNFEBIN3") == 0);
+                // Six records of 20 bytes after the song and its sections' heads.
+                SCHECK(bytes.size() > 6 * 20);
+            }
+            Chart r;
+            SCHECK(loadChartFile(str(p), "Normal", r, err) && r.title == "Adr Out" && std::fabs(r.speed - 1.8) < 1e-9 && r.keys == 4);
+            SCHECK(r.playerNotes == Count(5) && r.opponentNotes == Count(1) && !r.compressedSpam);
+            const Note* h = noteAt(r, 125.5, 0);
+            SCHECK(h && h->lane == 3 && std::fabs(h->length - 250.25) < 1e-3 && noteAt(r, 900, 1) && noteAt(r, 0, 1));
+            SCHECK(!r.tempo.empty() && std::fabs(r.tempo.front().bpm - 150) < 1e-9);
+        }
+        Chart a = c;
+        a.autoCharted = true;
+        SCHECK(!writeFnfBin(str(base / "auto.bin"), a, false, err));
+    }
+    {
         // .adr: threadripper's files with ADR's own marks ("ADRN"...) and
         // its metadata under "adr"; read back as the .thr would be.
         const fs::path p = base / "out.adr";
