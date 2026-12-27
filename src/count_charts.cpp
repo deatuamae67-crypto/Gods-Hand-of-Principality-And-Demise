@@ -1955,7 +1955,7 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
              (endsWithI(out, kBinaryChartExt) ? writeBinaryChart(out, j, sn, 3, err) : writeBigitChart(out, j, sn, err));
     } else if (endsWithI(out, kCountChartExt)) {
         ok = writeGhn(out, c, err);
-    } else if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt)) {
+    } else if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt) || thrPackedName(out)) {  // (x.thr.zst: packed, issue #246)
         ok = writeThrChart(out, c, err);
     } else if (endsWithI(out, kAdrcBinFExt)) {
         ok = writeAdrcBinF(out, c, err);
@@ -1966,7 +1966,7 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec) {
     } else if (endsWithI(out, ".json")) {
         ok = writeChartAsJson(out, c, err);
     } else {
-        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin or .bin.zst";
+        err = "a max-notes chart is saved as .ghx, .ghx.zst, .json, .ghc, .ghb, .ghn, .thr, .thr.zst, .adr, .adrcbinf, .bin or .bin.zst";
         ok = false;
     }
     if (!ok) {
@@ -2071,6 +2071,15 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         if (!packGhxFile(in, out, err)) return false;
         return done(Count(ghxDeclaredNotes(in)), "(.ghx.zst: the .ghx packed as it is, seekable)");
     }
+    // A .thr into x.thr.zst (issue #246) likewise: the archive packed as it is,
+    // every chart of a bundle (a song's difficulties) and every record kept.
+    if (thrPackedName(out) && thrBundleName(in) && !thrPackedName(in) && in.find('#') == std::string::npos &&
+        endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4)) && title.empty() && offsetMs == 0 && bpm <= 0) {
+        Chart c;  // its notes, for the count shown
+        if (!loadThrChart(in, c, err)) return false;
+        if (!packGhxFile(in, out, err)) return false;
+        return done(c.playerNotes + c.opponentNotes, "(.thr.zst: the .thr packed as it is, seekable)");
+    }
     const bool autoIn = isAutoChartFile(in) || isGhxAutoChart(in);
     if (autoIn && !toGhx && !toGhac) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
@@ -2171,9 +2180,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         err = "an AutoChart chart plays only in Pulseforge Rewrite; it can only be saved as .ghx or .ghac";
         return false;
     }
-    if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt)) {  // threadripper's: every note a record (made again from 2.5.0)
+    if (endsWithI(out, kThrExt) || endsWithI(out, kAdrExt) || thrPackedName(out)) {  // threadripper's: every note a record (made again from 2.5.0)
         if (!writeThrChart(out, c, err)) return false;  // ADR Engine's .adr: the same, with its own marks
-        return done(c.playerNotes + c.opponentNotes, endsWithI(out, kAdrExt) ? "(ADR Engine .adr)" : "(threadripper .thr)");
+        return done(c.playerNotes + c.opponentNotes, thrPackedName(out)         ? "(threadripper .thr, every note a record, packed with Zstandard)"
+                                                     : endsWithI(out, kAdrExt) ? "(ADR Engine .adr)"
+                                                                               : "(threadripper .thr)");
     }
     if (endsWithI(out, kAdrcBinFExt)) {  // ADR Engine's ADRC Chart Bin Format: every note a record
         if (!writeAdrcBinF(out, c, err)) return false;
@@ -2201,7 +2212,7 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         return done(c.playerNotes + c.opponentNotes, "(MIDI, " + std::to_string(ppq) + " PPQ, " + std::to_string(ms.tracks) +
                                                          " tracks" + (ms.sniffKeys ? ", SNIFF's keys" : "") + ")");
     }
-    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
+    err = "write .ghx, .json, .ghc, .ghb, .ghn, .thr, .thr.zst, .adr, .adrcbinf, .bin, .bin.zst or .mid";
     return false;
 }
 
@@ -2262,9 +2273,16 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     // note, nothing unpacked to the disk (zst_file.hpp).
     // ADR Engine's FNFEBIN packed (x.bin.zst) is a chart: read as one, unpacked only into its .bin.
     const bool adrPacked = endsWithI(in, ".bin.zst") && adrChartKind(in) == AdrChartKind::FnfBin;
-    if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx")) && !(adrPacked && !endsWithI(out, ".bin")))
+    // A .thr.zst (issue #246) likewise: unpacked only into the archive it holds (x.thr).
+    const std::string thrInner = thrPackedName(in) ? zst::unpackedName(in) : std::string();
+    const bool thrPacked = !thrInner.empty() && !endsWithI(out, thrInner.substr(thrInner.size() - 4));
+    if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx")) && !(adrPacked && !endsWithI(out, ".bin")) &&
+        !thrPacked)
         return unpackChartFile(in, out);
-    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
+    // A .thr into x.thr.zst, or a .ghx into x.ghx.zst, the chart unchanged: packed byte for byte.
+    const bool thrToPacked = thrPackedName(out) && thrBundleName(in) && !thrPackedName(in) && in.find('#') == std::string::npos &&
+                             endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4));
+    if (((zst::isPackedChart(out) && endsWithI(in, kGhxExt)) || thrToPacked) && title.empty() && offsetMs == 0 && bpm <= 0) {
         // A .ghx into x.ghx.zst (2.9.1): packed byte for byte, as it is.
         namespace fs = std::filesystem;
         auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };

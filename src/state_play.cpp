@@ -389,6 +389,7 @@ void PlayState::update(double dt) {
         if (psych_) soundCommand("__music", "stop", 0, 0, 0);
         if (scripts_) scripts_->call("onSongStart");
     }
+    spamTicks();  // Spam all keys' Hold to spam (issue #245): the presses due by now
 #ifdef GH_ENABLE_GHX
     if(paged_) {if(!pagingCall(songMs_))return;}
     else
@@ -775,6 +776,7 @@ void PlayState::setup() {
     // health a step of the song at a time.
     cfg_.holdsOneHit = replaying_ ? playback_.holdsOneHit : a.settings.holdsOneHit;
     cfg_.holdAutoHits = replaying_ ? playback_.holdAutoHits : std::clamp(a.settings.holdAutoHits, 0, 2);  // issue #242
+    cfg_.cpuSpreadMs = replaying_ ? playback_.cpuSpread : double(std::clamp(a.settings.cpuSpread, 0, 160));  // issue #243
     cfg_.stepMsAt = [this](double ms) { return chart_.stepMs(ms); };
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;
     // Showcase Mode (issue #69): the song plays itself, as JS Engine's did
@@ -807,6 +809,14 @@ void PlayState::setup() {
         rendering_ = a.startRender(entry_->title, req_.diff);
         if (rendering_) cfg_.botplay = true;
     }
+    // Options > CPU control (issue #243): your own songs (not a week's, a
+    // room's or the editor's preview), with no bot playing; a replay turns
+    // it on and off where its run did. Options > Spam all keys (issue #245).
+    cpuAllowed_ = !req_.story && !req_.preview && !req_.mp && !cfg_.botplay;
+    cpuKey_ = cpuAllowed_ && !replaying_ && a.settings.cpuControl == 1 ? a.settings.cpuKey : 0;
+    spamMode_ = !replaying_ && !cfg_.botplay && !req_.preview ? std::clamp(a.settings.spamAll, 0, 2) : 0;
+    spamKey_ = spamMode_ ? a.settings.spamKey : 0;
+    spamStep_ = 1000.0 / double(std::clamp(a.settings.spamRate, 2, 60));
     const CharId opp = entry_->builtin ? charFromName(entry_->opponent) : CharId::Shade;
     left_ = CharacterState{};
     left_.id = opp;
@@ -1030,6 +1040,10 @@ void PlayState::restart() {
     for (int& h : heldCount_) h = 0;
     record_.events.clear();
     replayIdx_ = 0;
+    // CPU control's Always (issue #243): on from the start (a replay turns
+    // it on and off where its run did, among its presses).
+    cpuUsed_ = spamUsed_ = spamDown_ = false;
+    if (!replaying_ && cpuAllowed_ && a.settings.cpuControl == 2) setCpu(true, kCpuFromStart);
     leadMs_ = 60000.0 / chart_.bpmAt(0) * 5.0;
     lastBeat_ = clockIndex(chart_.beatAt(countdownToMs() - leadMs_)) - 1;  // where the clock starts (beginCountdown)
     lastStep_ = clockIndex(double(lastBeat_)*4.0+3.0);
@@ -1216,6 +1230,18 @@ void PlayState::handleInput() {
             session_.dead = true;
             return;
         }
+        // CPU control's key (issue #243) and Spam all keys' (issue #245), or
+        // their touch buttons - unless a lane has the key.
+        if (!replaying_ && e.code > 0 && e.code < Input::kMaxCodes && keyLane_[size_t(e.code)] < 0 &&
+            ((cpuKey_ && e.code == cpuKey_) || (spamKey_ && e.code == spamKey_))) {
+            const double t = std::min(songMs_, songMs_ - (a.now - e.t) * 1000.0 * rate_);
+            if (cpuKey_ && e.code == cpuKey_) {
+                if (e.down && !cutscene_) setCpu(!session_.cpu(), t);
+            } else if (phase_ == Phase::Playing || !e.down) {
+                spamPress(e.down, t);
+            }
+            continue;
+        }
         if (e.code <= 0 || e.code >= Input::kMaxCodes || replaying_) continue;
         const int lane = keyLane_[size_t(e.code)];
         if (lane < 0) continue;
@@ -1230,6 +1256,10 @@ void PlayState::handleInput() {
     // Replays feed the recorded presses at their song times.
     while (replaying_ && replayIdx_ < playback_.events.size() && playback_.events[replayIdx_].t <= songMs_) {
         const ReplayEvent& ev = playback_.events[replayIdx_++];
+        if (ev.lane == kReplayCpu) {  // CPU control turned on or off (issue #243)
+            setCpu(ev.down, ev.t);
+            continue;
+        }
         if (ev.lane >= chart_.keys) continue;
         if (ev.down) { heldCount_[ev.lane] = 1; laneDown(ev.lane, ev.t); }
         else { heldCount_[ev.lane] = 0; laneUp(ev.lane, ev.t); }
@@ -1375,6 +1405,68 @@ void PlayState::laneUp(int lane, double t) {
     if (scripts_) scripts_->call("onKeyRelease", {scene::Value(double(lane))});
 }
 
+// Options > CPU control (issue #243): the CPU plays the player's lanes from
+// t on, or stops; the run keeps its score (with bests of its own) and its
+// replay turns it on and off at the same times.
+void PlayState::setCpu(bool on, double t) {
+    if (on == session_.cpu()) return;
+    session_.setCpu(on, t);
+    if (on) {
+        cpuUsed_ = true;
+        usingBotEnergy_ = false;
+        session_.setAutoLanes(LaneMask());  // every lane the CPU's (Bot Energy waits)
+    }
+    if (!pagedMode() && !replaying_) record_.events.push_back({t, kReplayCpu, on});
+    refreshCpuText();
+}
+
+bool PlayState::cpuShown() const {
+    return session_.cpu() && !cfg_.botplay && !replaying_ && app().settings.cpuText > 0;
+}
+
+// Psych songs: BOTPLAY's object says CPU (or BOTPLAY) while the CPU plays,
+// unless Options > CPU text is Silent.
+void PlayState::refreshCpuText() {
+    if (cfg_.botplay || replaying_ || showcase_ != kShowcaseOff) return;  // BOTPLAY or REPLAY is there
+    if (scene::Sprite* o = hudObject("botplayTxt")) {
+        o->visible = cpuShown();
+        o->text.text = botEngineText_ = app().settings.cpuText == 1 ? "CPU" : "BOTPLAY";
+    }
+}
+
+// Options > Spam all keys (issue #245): its key held is every lane's key held.
+void PlayState::spamPress(bool down, double t) {
+    if (down == spamDown_) return;
+    spamDown_ = down;
+    const int keys = std::min(chart_.keysOf(1), kMaxKeys);
+    if (down) {
+        spamUsed_ = true;
+        spamNext_ = t + spamStep_ * rate_;
+        for (int l = 0; l < keys; ++l)
+            if (heldCount_[l]++ == 0) laneDown(l, t);
+    } else {
+        for (int l = 0; l < keys; ++l)
+            if (heldCount_[l] > 0 && --heldCount_[l] == 0) laneUp(l, t);
+    }
+}
+
+// Hold to spam: while the key is held, every lane only it holds is let go and
+// pressed again each step of Options > Spam speed - not a lane holding a note.
+void PlayState::spamTicks() {
+    if (spamMode_ != 2 || !spamDown_ || phase_ != Phase::Playing) return;
+    const double step = std::max(1.0, spamStep_ * rate_);
+    const int keys = std::min(chart_.keysOf(1), kMaxKeys);
+    for (int guard = 0; spamNext_ <= songMs_ && guard < 256; ++guard) {
+        for (int l = 0; l < keys; ++l)
+            if (heldCount_[l] == 1 && !session_.isHolding(1, l)) {
+                laneUp(l, spamNext_);
+                laneDown(l, spamNext_);
+            }
+        spamNext_ += step;
+    }
+    if (spamNext_ <= songMs_) spamNext_ = songMs_ + step;  // a long stall: on from now
+}
+
 // Touchscreens (the on-screen buttons): the whole screen is split into the
 // player's lanes, with a PAUSE button in the corner.
 TouchLayout PlayState::touchLayout() const {
@@ -1414,6 +1506,8 @@ TouchLayout PlayState::touchLayout() const {
     // The chart editor on this song, as 7 does on a keyboard.
     if (!replaying_) t.keys.push_back({"CHART", KEY_SEVEN});
     if (botEnergyOn_ && !cfg_.botplay) t.keys.push_back({"BOT", KEY_LEFT_CONTROL});
+    if (cpuKey_ && !replaying_ && !cfg_.botplay) t.keys.push_back({"CPU", cpuKey_});  // issue #243
+    if (spamKey_ && !replaying_ && !cfg_.botplay) t.keys.push_back({"ALL", spamKey_});  // issue #245
     if (!replaying_ && !cfg_.botplay) {
         t.lanes = chart_.keysOf(1);
         // Options > Space hitbox (issue #221): a strip that holds SPACE, for
@@ -1890,6 +1984,11 @@ void PlayState::resume() {
         if (kv.second.started && !kv.second.paused) ResumeMusicStream(kv.second.mus);
     phase_ = Phase::Playing;
     a.input.clear();
+    if (spamDown_) {  // Spam all keys (issue #245): let go while paused
+        spamDown_ = false;
+        for (int l = 0; l < chart_.keysOf(1) && l < kMaxKeys; ++l)
+            if (heldCount_[l] > 0 && --heldCount_[l] == 0) laneUp(l, songMs_);
+    }
     const auto lk = a.settings.laneKeys(chart_.keysOf(1));
     for (int l = 0; l < chart_.keysOf(1); ++l) {
         if (heldCount_[l] <= 0) continue;
@@ -2296,6 +2395,8 @@ void PlayState::finish() {
     r.errors = session_.hitErrors;
     r.lengthMs = std::max(1.0, chart_.lengthMs);
     r.botplay = cfg_.botplay;
+    r.cpu = cpuUsed_;
+    r.spamAll = spamUsed_;
     r.practice = cfg_.practice && !replaying_;
     r.replay = replaying_;
     r.rate = rate_;
@@ -2312,7 +2413,8 @@ void PlayState::finish() {
                                                     (bothSides_ ? "#bothsides" : "") + (layered_ ? "#split" : "") +
                                                     (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
                                                     (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : "") +
-                                                    (cfg_.holdAutoHits ? "#holdauto" + std::to_string(cfg_.holdAutoHits) : ""),
+                                                    (cfg_.holdAutoHits ? "#holdauto" + std::to_string(cfg_.holdAutoHits) : "") +
+                                                    (cpuUsed_ ? "#cpu" : "") + (spamUsed_ ? "#spamall" : ""),
                                                 req_.diff), e);
     }
     if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !layered_ && !record_.events.empty() && req_.startOnMs < 0 &&
@@ -2338,6 +2440,7 @@ void PlayState::finish() {
         record_.overHealth = (cfg_.overBf ? 1 : 0) + (cfg_.overOpp ? 2 : 0);
         record_.holdsOneHit = cfg_.holdsOneHit;
         record_.holdAutoHits = cfg_.holdAutoHits;
+        record_.cpuSpread = cpuUsed_ ? cfg_.cpuSpreadMs : 0.0;
         record_.bothSides = bothSides_;
         record_.jacks = jacks_;
         record_.notesPerHit = notesPerHit_;
@@ -3115,6 +3218,10 @@ bool PlayState::nearestNotes(size_t count, double untilMs) {
 bool PlayState::hudShown(const char* name, float* alpha) const {
     if (alpha) *alpha = 1.0f;
     if (!psych_) return !showcaseHides(name);
+    // Issue #244: in Showcase Mode what the preset hides stays hidden, whatever
+    // a script or an event shows again (Options: Showcase hidden HUD; Until a
+    // script shows it - as JS Engine - only from the start, below).
+    if (showcase_ != kShowcaseOff && app().settings.showcaseHudLock == 0 && showcaseHides(name)) return false;
     auto it = scene_->hud.find(name);
     if (it == scene_->hud.end()) return !showcaseHides(name);
     if (alpha) *alpha = it->second->alpha;
@@ -3203,7 +3310,8 @@ void PlayState::initHudObjects() {
         o->text.text = botEngineText_ = replaying_ ? "REPLAY" : "BOTPLAY";
     }
     // Showcase Mode (issues #69 and #85): the preset's objects hidden from
-    // the start (a script can show them again, as in JS Engine); JS (V1)
+    // the start (a script can show them again, as in JS Engine, when Options
+    // say so: issue #244 keeps them hidden, hudShown); JS (V1)
     // writes its counts in BOTPLAY's place, 60 pixels further from the time bar.
     for (const auto& kv : scene_->hud)
         if (showcaseHides(kv.first.c_str())) kv.second->visible = false;
@@ -4568,7 +4676,7 @@ void PlayState::drawHud(int part) {
         // Psych songs: the object (BOTPLAY, or what a script wrote and showed).
         float botAlpha = 1;
         const bool engineText = bo->text.text == botEngineText_;
-        if (hudShown("botplayTxt", &botAlpha) && (s.botplayText || !engineText || v1Counts) && !bo->text.text.empty()) {
+        if (hudShown("botplayTxt", &botAlpha) && (s.botplayText || !engineText || v1Counts || cpuShown()) && !bo->text.text.empty()) {
             const Vector2 c{bo->x + bo->width * 0.5f, bo->y};
             turned({c.x, c.y + 16}, bo->angle, bo->scaleX, bo->scaleY, [&] {
                 // The game's own look: where its BOTPLAY goes (150, or 560 in
@@ -4581,8 +4689,11 @@ void PlayState::drawHud(int part) {
                                fade(kGold, botAlpha));
             });
         }
-    } else if ((cfg_.botplay || replaying_) && (s.botplayText || v1Counts) && !showcaseHides("botplayTxt")) {
-        const std::string label = v1Counts ? showcaseBotText() : replaying_ ? "REPLAY" : "BOTPLAY";
+    } else if ((((cfg_.botplay || replaying_) && (s.botplayText || v1Counts)) || cpuShown()) && !showcaseHides("botplayTxt")) {
+        const std::string label = v1Counts                       ? showcaseBotText()
+                                  : replaying_                   ? "REPLAY"
+                                  : !cfg_.botplay && s.cpuText == 1 ? "CPU"
+                                                                 : "BOTPLAY";
         const float lower = v1Counts ? (s.downscroll ? -60.0f : 60.0f) : 0.0f;
         // Psych: under the time bar (above it in downscroll), fading out and
         // back in over a second, then a second fully shown; JS (V1)'s counts

@@ -1706,3 +1706,33 @@ CLOSE (M)	SCHLIESSEN (M)
 , %d soft notes left out	, %d leise Noten weggelassen
 , %d notes spread inside their tick	, %d Noten in ihrem Tick verteilt
 A MIDI-to-chart converter: SNIFF's OPTIONS (balanced lanes, any number of lanes, notes spread inside their tick, a side a file), and MegaOllz's Version of the showcase	Ein MIDI-zu-Chart-Konverter: SNIFFs OPTIONEN (ausgeglichene Spuren, beliebig viele Spuren, Noten in ihrem Tick verteilt, eine Seite je Datei), und MegaOllz's Version des Showcase
+CPU control	CPU-Steuerung
+A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays hidden and the run is saved, with bests of its own (as Hold auto hits) and its replay. Key: the CPU key (the CPU button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or multiplayer rooms.	Ein stilles Botplay, das deine Punktzahl behält: die CPU spielt deine Noten, BOTPLAY bleibt verborgen und der Lauf wird gespeichert, mit eigenen Bestwerten (wie Automatische Treffer beim Halten) und seinem Replay. Taste: die CPU-Taste (der CPU-Knopf auf einem Touchscreen) schaltet es während eines Songs ein und aus; Immer: von Anfang an an. Nicht im Story-Modus oder in Mehrspieler-Räumen.
+Key	Taste
+  CPU key	  CPU-Taste
+The key that turns CPU control on and off during a song (a key your lanes use stays a lane).	Die Taste, die die CPU-Steuerung während eines Songs ein- und ausschaltet (eine Taste, die deine Spuren nutzen, bleibt eine Spur).
+  CPU text	  CPU-Text
+What shows while the CPU plays: nothing (Silent), CPU, or BOTPLAY in its place.	Was angezeigt wird, während die CPU spielt: nichts (Still), CPU, oder BOTPLAY an seiner Stelle.
+Silent	Still
+  CPU timing	  CPU-Timing
+How far, at most, the CPU hits a note early or late (0 ms: always on time, every note a Sick!). Each note is hit the same way every play.	Wie weit die CPU eine Note höchstens zu früh oder zu spät trifft (0 ms: immer pünktlich, jede Note ein Sick!). Jede Note wird bei jedem Lauf gleich getroffen.
+Spam all keys	Alle Tasten spammen
+Press: the spam key (the ALL button on a touchscreen) presses every one of your lanes while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Runs with it keep bests of their own.	Drücken: die Spam-Taste (der ALL-Knopf auf einem Touchscreen) drückt alle deine Spuren, solange sie gehalten wird. Halten zum Spammen: dasselbe, immer wieder gedrückt, solange sie gehalten wird (eine gehaltene Note bleibt gehalten). Läufe damit haben eigene Bestwerte.
+Press	Drücken
+Hold to spam	Halten zum Spammen
+  Spam key	  Spam-Taste
+The key that presses every lane (a key your lanes use stays a lane).	Die Taste, die alle Spuren drückt (eine Taste, die deine Spuren nutzen, bleibt eine Spur).
+  Spam speed	  Spam-Tempo
+Hold to spam: the presses a second while the spam key is held.	Halten zum Spammen: die Tastendrücke pro Sekunde, solange die Spam-Taste gehalten wird.
+FPS while rendering	FPS beim Aufnehmen
+In Render Mode: Rendering Mode, JS Engine's and H-Slice's "FPS: 37 - Rendering Mode - No GC" (the game has no garbage collector to stop), with the video frames made each real second - the rendering speed, red as it drops under the video's frame rate; Render speed, the FPS counter in its look with that speed. Both show whether Show FPS is on or not. REC line: the video's size and frame rate, as before.	Im Aufnahmemodus: Rendering Mode, das "FPS: 37 - Rendering Mode - No GC" von JS Engine und H-Slice (das Spiel hat keinen Garbage Collector, der anhalten könnte), mit den Videobildern, die jede echte Sekunde entstehen - das Aufnahmetempo, rot, wenn es unter die Bildrate des Videos fällt; Aufnahmetempo, der FPS-Zähler in seinem Aussehen mit diesem Tempo. Beide erscheinen, ob FPS anzeigen an ist oder nicht. REC-Zeile: Größe und Bildrate des Videos, wie bisher.
+Render speed	Aufnahmetempo
+REC line	REC-Zeile
+  Showcase hidden HUD	  Verstecktes HUD im Showcase
+In Showcase Mode, what the preset hides (the score text, BOTPLAY, the health bar, the time bar...): Always hidden, the whole song, whatever a mod's script or event shows again (a "show the HUD" event...); Until a script shows it, hidden from the start only, as JS Engine.	Im Showcase-Modus, was die Vorlage versteckt (der Punktetext, BOTPLAY, die Lebensleiste, die Zeitleiste...): Immer versteckt, den ganzen Song, auch wenn ein Skript oder Event eines Mods es wieder zeigt (ein Event "HUD zeigen"...); Bis ein Skript es zeigt, nur vom Anfang an versteckt, wie in JS Engine.
+Always hidden	Immer versteckt
+Until a script shows it	Bis ein Skript es zeigt
+CPU control and Spam all keys - bests of their own	CPU-Steuerung und Alle Tasten spammen - eigene Bestwerte
+CPU control - bests of its own	CPU-Steuerung - eigene Bestwerte
+Spam all keys - bests of its own	Alle Tasten spammen - eigene Bestwerte
+The threadripper engine's chart packed with Zstandard: every note a record, up to 2^53; played as it is, never unpacked.	Der Chart der threadripper-Engine, mit Zstandard gepackt: jede Note ein Eintrag, bis zu 2^53; so gespielt, nie entpackt.

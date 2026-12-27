@@ -112,6 +112,12 @@ private:
         if (r_.newBest && std::fmod(t * 2.0f, 2.0f) < 1.5f) { pf::text("NEW BEST!", 290, ly, 1.6f, pf::kGood, Align::Center); ly += 28; }
         if (r_.botplay) pf::text("Botplay - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
         else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
+        else if (r_.cpu || r_.spamAll)  // issues #243 and #245: saved, with bests of their own
+            pf::text(r_.cpu && r_.spamAll ? "CPU control and Spam all keys - bests of their own"
+                     : r_.cpu             ? "CPU control - bests of its own"
+                                          : "Spam all keys - bests of its own",
+                     290, ly, 1.0f, p.muted, Align::Center),
+                ly += 24;
         if (r_.renderSeconds >= 0) {  // Render Mode: how long recording the song took
             i18n::Untranslated asIs;
             pf::text(std::string(i18n::tr("RENDER TIME")) + "  " + fmtDurationDec(r_.renderSeconds, app().settings.timeDecimals), 290, ly, 1.15f,

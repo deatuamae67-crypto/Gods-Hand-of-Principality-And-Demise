@@ -232,6 +232,16 @@ struct Settings {
     // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
     // its lane's notes are). Their runs keep bests of their own.
     int holdAutoHits = 0;
+    // Options > CPU control (issue #243): a silent botplay whose run keeps
+    // its score (with bests of its own). 0 off; 1 cpuKey (a CPU button on a
+    // touchscreen) turns it on and off during a song; 2 on from the start.
+    // cpuText: 0 nothing shown, 1 "CPU", 2 "BOTPLAY"; cpuSpread: how far, at
+    // most, it hits early or late (ms, 0: always on time). Key codes are raylib's.
+    int cpuControl = 0, cpuKey = 290 /* F1 */, cpuText = 0, cpuSpread = 0;
+    // Options > Spam all keys (issue #245): 0 off; 1 spamKey (an ALL button
+    // on a touchscreen) presses every lane while it is held; 2 the same,
+    // pressed again spamRate times a second while held (a held note stays held).
+    int spamAll = 0, spamKey = 66 /* B */, spamRate = 20;
     // SNIFF's OPTIONS (issue #235, after MegaOllz's MIDI-to-chart converter),
     // each 0 SNIFF's own way: instrument lanes (1 balanced), lanes a side,
     // instrument holds (1 each note its length, 2 none), stacks (1 spread
@@ -329,6 +339,12 @@ struct Settings {
     // as Psych Engine's, H-Slice's or JS Engine's counters show it - their
     // words, letters, colours and box.
     int fpsLook = 0;
+    // The FPS counter in Render Mode (issue #247): 0 the REC line, the
+    // video's size and frame rate (as up to 3.0.2); 1 JS Engine's and
+    // H-Slice's "FPS: 37 - Rendering Mode - No GC", 37 the video frames made
+    // each real second; 2 the counter in its look with that speed. 1 and 2
+    // show whether Show FPS is on or not.
+    int fpsRender = 1;
     // The audio visualizer's decibels (issue #201): 0 none, 1 the peak, 2 the
     // RMS level (as a VU meter), 3 both - of the song as it is mixed, dBFS.
     int visualizerDb = 1;
@@ -357,6 +373,11 @@ struct Settings {
     // outline around dark colours, black around the others (as JS Engine's
     // showcase videos); 1 always black (as before).
     int showcaseOutline = 0;
+    // Showcase Mode's hidden HUD (issue #244): 0 kept hidden the whole song,
+    // whatever a script or an event shows again (a mod's "show the HUD"
+    // event...); 1 hidden from the start, a script can show it again (as JS
+    // Engine, and the game up to 3.0.2).
+    int showcaseHudLock = 0;
     // Freeplay (issue #104): the song chosen plays by itself (off: SPACE, or
     // LISTEN, plays it), and from its start instead of its middle.
     bool autoListen = true;
@@ -784,6 +805,7 @@ struct Settings {
         f("fpsBox", fpsBox);
         f("fpsVsync", fpsVsync, 0, 2);
         f("fpsLook", fpsLook, 0, 3);
+        f("fpsRender", fpsRender, 0, 2);
         f("visualizerDb", visualizerDb, 0, 3);
         f("systemTextBox", systemTextBox);
         f("hideCursor", hideCursor, 0, 2);
@@ -793,6 +815,7 @@ struct Settings {
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
         f("showcaseOutline", showcaseOutline, 0, 1);
+        f("showcaseHudLock", showcaseHudLock, 0, 1);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);
@@ -834,6 +857,13 @@ struct Settings {
         f("cameraMovement", cameraMovement, 0, 1);
         f("editorType", editorType, 0, 1);
         f("holdAutoHits", holdAutoHits, 0, 2);
+        f("cpuControl", cpuControl, 0, 2);
+        f("cpuKey", cpuKey, 1, 511);
+        f("cpuText", cpuText, 0, 2);
+        f("cpuSpread", cpuSpread, 0, 160);
+        f("spamAll", spamAll, 0, 2);
+        f("spamKey", spamKey, 1, 511);
+        f("spamRate", spamRate, 2, 60);
         f("sniffLanes", sniffLanes, 0, 1);
         f("sniffKeys", sniffKeys, 1, 1024);
         f("sniffHolds", sniffHolds, 0, 2);

@@ -27,6 +27,7 @@
 #include "lzma_dec.hpp"
 #include "miniz.h"
 #include "zstd.h"
+#include "zst_file.hpp"
 
 namespace gh {
 
@@ -102,6 +103,22 @@ void unfilter(const uint8_t* src, uint8_t* dst, size_t records, size_t rec) {
 class Zip {
 public:
     explicit Zip(const std::string& path, bool strict = false) : strict_(strict) {
+        if (thrPackedName(path)) {
+            // A .thr.zst (issue #246): the archive read where it is, through
+            // the frames that hold what is read (a mod's inside its zip too).
+            std::string why;
+            if (!packed_.open(path, why)) return;
+            z_.m_pRead = [](void* opaque, mz_uint64 at, void* buf, size_t n) -> size_t {
+                zst::File& f = *static_cast<zst::File*>(opaque);
+                if (at >= f.size()) return 0;
+                const size_t take = size_t(std::min<uint64_t>(n, f.size() - at));
+                std::string e;
+                return f.read(at, buf, take, e) ? take : 0;
+            };
+            z_.m_pIO_opaque = &packed_;
+            ok_ = mz_zip_reader_init(&z_, packed_.size(), 0);
+            return;
+        }
         ok_ = mz_zip_reader_init_file(&z_, vfs::openable(path).c_str(), 0);  // a mod's .thr in its zip: its copy
     }
     ~Zip() {
@@ -168,6 +185,7 @@ public:
     }
 
 private:
+    zst::File packed_;  // a .thr.zst's bytes (before z_: it reads through them)
     mz_zip_archive z_{};
     bool ok_ = false;
     bool strict_ = false;
@@ -297,7 +315,13 @@ private:
 }  // namespace
 
 bool thrBundleName(const std::string& name) {
-    return endsWithI(name, kThrExt) || endsWithI(name, kAdrExt) || endsWithI(name, ".tbl");
+    return endsWithI(name, kThrExt) || endsWithI(name, kAdrExt) || endsWithI(name, ".tbl") || thrPackedName(name);
+}
+
+bool thrPackedName(const std::string& name) {
+    if (!endsWithI(name, ".zst") || name.size() <= 4) return false;
+    const std::string inner = name.substr(0, name.size() - 4);
+    return endsWithI(inner, kThrExt) || endsWithI(inner, kAdrExt) || endsWithI(inner, ".tbl");
 }
 
 bool thrChartPath(const std::string& path, std::string& file, int& part) {
@@ -319,6 +343,12 @@ bool isThrChart(const std::string& path) {
     std::string file;
     int part = 0;
     if (!thrChartPath(path, file, part)) return false;
+    if (thrPackedName(file)) {  // a .thr.zst: a zip once unpacked
+        zst::File f;
+        std::string why;
+        char m[4] = {};
+        return f.open(file, why) && f.size() >= 4 && f.read(0, m, 4, why) && m[0] == 'P' && m[1] == 'K' && m[2] == 3 && m[3] == 4;
+    }
     std::string m;  // a mod's file read inside its zip too
     return vfs::readHead(file, m, 4) && m.size() == 4 && m[0] == 'P' && m[1] == 'K' && m[2] == 3 && m[3] == 4;
 }
@@ -884,7 +914,26 @@ bool stageThrNotes(const std::string& path, PhysicalGhx& sink, std::string& err)
 }
 #endif
 
+static bool writeThrFile(const std::string& path, const Chart& c, std::string& err);
+
 bool writeThrChart(const std::string& path, const Chart& c, std::string& err) {
+    if (!thrPackedName(path)) return writeThrFile(path, c, err);
+    // A .thr.zst (issue #246): the .thr beside it, every note a record as
+    // ever, then packed whole with Zstandard (zstd's seekable format, as a
+    // .ghx.zst) - what a long run of notes packs to: their records repeat.
+    const std::string inner = path.substr(0, path.size() - 4);
+    const std::string ext = endsWithI(inner, kAdrExt) ? kAdrExt : endsWithI(inner, ".tbl") ? ".tbl" : kThrExt;
+    const std::string plain = inner.substr(0, inner.size() - ext.size()) + ".packing" + ext;
+    if (!writeThrFile(plain, c, err)) {
+        std::remove(plain.c_str());
+        return false;
+    }
+    const bool ok = packGhxFile(plain, path, err);  // a screen showing how far, which can stop it
+    std::remove(plain.c_str());
+    return ok;
+}
+
+static bool writeThrFile(const std::string& path, const Chart& c, std::string& err) {
     if (c.autoCharted) {
         err = "an AutoChart chart plays only in Pulseforge Rewrite: it stays .ghx";
         return false;

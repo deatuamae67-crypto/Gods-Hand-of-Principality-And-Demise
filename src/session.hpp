@@ -116,6 +116,10 @@ struct SessionConfig {
     // lane's notes are. Only notes that come after the key (the last of
     // them) went down: the press itself judges the note it hits, as always.
     int holdAutoHits = 0;
+    // CPU control (issue #243): how far, at most, the CPU hits a note early
+    // or late (real-time ms, 0 always on time) - the same for a note every
+    // play, so a replay comes out the same.
+    double cpuSpreadMs = 0;
 };
 
 class Session {
@@ -159,6 +163,12 @@ public:
     bool isHolding(int side, int lane) const { return activeHold_[side][lane] >= 0; }
     long long activeHold(int side, int lane) const { return activeHold_[side][lane]; }
     void setBotplay(bool b) { cfg_.botplay = b; }
+    // CPU control (issue #243): the CPU plays the player's lanes from
+    // `songMs` on (a silent botplay whose run keeps its score); its notes
+    // are judged as hit (cpuSpreadMs). Off: its hits up to `songMs` first,
+    // then the holds it kept go where no key holds them.
+    void setCpu(bool on, double songMs);
+    bool cpu() const { return cpu_; }
     // Lanes the bot plays for the player (JS Engine bot energy), one bit per lane.
     void setAutoLanes(const LaneMask& mask) { autoLanes_ = mask; }
     // Each player/opponent hit counts this many notes (JS Engine "Change Note
@@ -316,6 +326,10 @@ private:
     double heldSince_[kMaxKeys]{};  // when each key went down (Hold auto hits)
     double lastMs_ = -1e18;
     LaneMask autoLanes_;
+    bool cpu_ = false;
+    double cpuSince_ = -1e18;  // CPU control: when it was turned on
+    void cpuHits(int lane, double upTo, const EventVisitor* visitor);
+    double cpuOffset(int lane, const LaneNote& n) const;
     bool botLane(int lane) const { return autoLanes_[size_t(lane)] || cfg_.keylessLanes[size_t(lane)]; }
     struct MultStep { double t; long long m; };
     std::vector<MultStep> multSteps_[2];  // each side's note multipliers by time

@@ -84,10 +84,11 @@ bool isSep(char c) { return c == '-' || c == '_' || c == ' ' || c == '.'; }
 // (The game's old .ghc, .ghb and .ghn are read as well; a .ghx packed with
 // Zstandard; ADR Engine's .adr, .tbl, .adrc, .adrcbin, .adrcx, .adrcbinf and
 // FNFEBIN .bin and .bin.zst, 3.0.1.)
+// (And threadripper's packed with Zstandard, x.thr.zst: issue #246.)
 constexpr const char* kPartPattern = "*.json;*.ghx;*.zst;*.thr;*.bin;*.raid;*.ghc;*.ghb;*.ghn;*.adr;*.tbl;*.adrc;*.adrcbin;*.adrcx;*.adrcbinf";
 bool partFile(const std::string& p) {
-    for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc", ".adrcbin",
-                          ".adrcx", ".adrcbinf", ".bin.zst"})
+    for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".thr.zst", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc",
+                          ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst"})
         if (endsWithI(p, e)) return true;
     return false;
 }
@@ -104,6 +105,7 @@ constexpr OutFormat kOutFormats[] = {
     {".ghx", "The game's own chart: no JSON made, every note listed, any number of them."},
     {".ghx.zst", "The game's own chart packed with Zstandard as it is written: played as it is, never unpacked."},
     {".thr", "The threadripper engine's chart: every note a record, up to 2^53."},
+    {".thr.zst", "The threadripper engine's chart packed with Zstandard: every note a record, up to 2^53; played as it is, never unpacked."},
     {".adr", "ADR Engine's chart (a .thr with its own marks): every note a record, up to 2^53."},
     {".adrcbinf", "ADR Engine's ADRC Chart Bin Format: every note a record, up to 2^53."},
     {".bin", "The iutk engine's chart (FNC1): four lanes a side, no holds; up to 2,147,483,647 notes."},
@@ -124,7 +126,9 @@ int& outFormat() {  // the one chosen, kept while the game runs
 // of that name in another format, which the game would take for the same.
 std::string outputFor(const std::vector<std::string>& parts, const std::string& ext) {
     const fs::path first = pathOf(parts.front());
-    std::string stem = textOf(first.stem());
+    fs::path firstName = first.filename();
+    if (endsWithI(textOf(firstName), ".zst")) firstName = firstName.stem();  // x.ghx.zst, x.thr.zst: x
+    std::string stem = textOf(firstName.stem());
     size_t e = stem.size();
     while (e > 0 && std::isdigit(static_cast<unsigned char>(stem[e - 1]))) --e;
     if (e < stem.size()) {
@@ -138,8 +142,8 @@ std::string outputFor(const std::vector<std::string>& parts, const std::string& 
     const fs::path dir = first.parent_path();
     auto taken = [&](const std::string& name) {
         std::error_code ec;
-        for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl", ".adrc",
-                              ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst", ".mid"})
+        for (const char* e : {".json", ".ghx", ".ghx.zst", ".thr", ".thr.zst", ".bin", ".raid", ".ghc", ".ghb", ".ghn", ".adr", ".tbl",
+                              ".adrc", ".adrcbin", ".adrcx", ".adrcbinf", ".bin.zst", ".mid"})
             if (fs::exists(dir / pathOf(name + e), ec)) return true;
         return false;
     };

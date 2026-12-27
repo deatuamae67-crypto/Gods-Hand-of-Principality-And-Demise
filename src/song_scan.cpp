@@ -168,7 +168,7 @@ bool chartContent(const fs::path& f) {
 }
 
 // A count chart's name: God's Hand's .ghn, R-Slice's .raid, the iutk
-// engine's .bin (FNC1), threadripper's .thr, ADR Engine's .adr, .tbl,
+// engine's .bin (FNC1), threadripper's .thr (and .thr.zst), ADR Engine's .adr, .tbl,
 // .adrc, .adrcbin, .adrcx, .adrcbinf and FNFEBIN .bin and .bin.zst - each
 // read for what it holds.
 bool countChartName(const std::string& lowerName) {
@@ -306,6 +306,7 @@ int chartFormatRank(const std::string& name) {
                                              ".adrcx", ".adrc",    ".bin.zst", ".bin",    ".raid"};
     static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
     if (zst::isPackedChart(name)) return kGhxRank;  // a .ghx packed with Zstandard, read where it is
+    if (thrPackedName(name)) return chartFormatRank(zst::unpackedName(name));  // a .thr.zst (issue #246): as its .thr
     for (size_t i = 0; i < std::size(kOrder); ++i)
         if (endsWithI(name, kOrder[i])) return int(i);
     return int(std::size(kOrder));
@@ -313,10 +314,11 @@ int chartFormatRank(const std::string& name) {
 namespace {
 
 // A chart's name without its format: x for x.ghx, x.json and x.ghx.zst (a
-// .ghx packed with Zstandard), x.bin.zst (ADR Engine's FNFEBIN packed).
+// .ghx packed with Zstandard), x.bin.zst (ADR Engine's FNFEBIN packed) and
+// x.thr.zst (threadripper's packed, issue #246).
 std::string chartStem(const fs::path& c) {
     fs::path n = c.filename();
-    if (zst::isPackedChart(pathStr(n)) || endsWithI(pathStr(n), ".bin.zst")) n = n.stem();
+    if (zst::isPackedChart(pathStr(n)) || endsWithI(pathStr(n), ".bin.zst") || thrPackedName(pathStr(n))) n = n.stem();
     return pathStr(n.stem());
 }
 

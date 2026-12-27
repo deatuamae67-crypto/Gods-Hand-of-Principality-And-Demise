@@ -81,11 +81,12 @@ const Color kSoundColor{150, 150, 175, 255};
 // as it is; ADR Engine's .adr and .adrcbinf (3.0.1), every note a record.
 // And a MIDI file (issue #233): every note a MIDI note, SNIFF's keys, at the PPQ chosen.
 // And the Rust Editor's FNFEBIN3 .bin and FNFEBIN4 .bin.zst (issue #238), every note a record.
-constexpr int kSaveFormats = 13;
-const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc", ".ghb",     ".ghn",     ".thr",
-                                          ".bin", ".adr", ".adrcbinf", ".mid", "Rust .bin", ".bin.zst"};
-const char* kSaveExts[kSaveFormats] = {".json",       kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt,
-                                       kThrExt,       ".bin",  kAdrExt,    kAdrcBinFExt,   ".mid",         ".bin", ".bin.zst"};
+// And threadripper's .thr packed whole with Zstandard, .thr.zst (issue #246), every note a record.
+constexpr int kSaveFormats = 14;
+const char* kFormatNames[kSaveFormats] = {"JSON", ".ghx", ".ghx.zst", ".ghc",      ".ghb", ".ghn",      ".thr",
+                                          ".bin", ".adr", ".adrcbinf", ".mid", "Rust .bin", ".bin.zst", ".thr.zst"};
+const char* kSaveExts[kSaveFormats] = {".json", kGhxExt, ".ghx.zst",   kBinaryChartExt, kBigitChartExt, kCountChartExt, kThrExt,
+                                       ".bin",  kAdrExt, kAdrcBinFExt, ".mid",          ".bin",         ".bin.zst",     kThrZstExt};
 
 // The chart as SAVE's format `format`.
 bool writeSniffAs(int format, const std::string& path, const Chart& c, std::string& saved, std::string& err, GhxWriteStats& st) {
@@ -98,7 +99,8 @@ bool writeSniffAs(int format, const std::string& path, const Chart& c, std::stri
         case 4: return writeChartAsGhb(path, c, err);
         case 5: return writeGhn(path, c, err);
         case 6:
-        case 8: return writeThrChart(path, c, err);  // (x.adr: with ADR Engine's marks)
+        case 8:
+        case 13: return writeThrChart(path, c, err);  // (x.adr: with ADR Engine's marks; x.thr.zst: packed)
         case 9: return writeAdrcBinF(path, c, err);
         case 10: return writeChartMidi(path, c, midiPpq(), err);
         case 11:
@@ -1101,7 +1103,7 @@ private:
         // file is no chart the game plays: the charts stay beside it.
         if (!isMidiName(path))
         for (const char* o : {".json", kGhxExt, ".ghx.zst", kBinaryChartExt, kBigitChartExt, kCountChartExt, kAutoChartExt, kThrExt, ".bin",
-                              ".raid", kAdrExt, ".tbl", kAdrcBinFExt, ".adrcbin", ".adrcx", ".adrc", ".bin.zst"}) {
+                              ".raid", kAdrExt, ".tbl", kAdrcBinFExt, ".adrcbin", ".adrcx", ".adrc", ".bin.zst", kThrZstExt}) {
             if (std::string_view(o) == kSaveExts[format_]) continue;
             const fs::path f = pathOf(stem + o);
             if (!fs::exists(f, ec)) continue;

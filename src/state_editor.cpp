@@ -95,7 +95,8 @@ enum SaveFormat {
     kSaveGhxZst = 9,  // the .ghx packed with Zstandard as it is written (2.9.1), played as it is
     kSaveAdr = 10, kSaveAdrcBinF = 11,  // ADR Engine's .adr (its .thr) and ADRC Chart Bin Format (3.0.1)
     kSaveFnfBin = 12, kSaveFnfBinZst = 13,  // the Rust Editor's FNFEBIN3 .bin and FNFEBIN4 .bin.zst (issue #238)
-    kSaveGhac = 14
+    kSaveGhac = 14,
+    kSaveThrZst = 15  // threadripper's .thr packed whole with Zstandard (issue #246), every note a record
 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
 // memory: more than this many notes are saved as .ghx, which lists any number.
@@ -790,6 +791,7 @@ private:
             else if (endsWithI(cp, kBigitChartExt)) saveFormat_ = listed <= Count(kMaxJsonNotes) ? kSaveJson : kSaveGhb;
             else if (endsWithI(cp, kCountChartExt)) saveFormat_ = kSaveGhn;
             else if (endsWithI(cp, kThrExt)) saveFormat_ = kSaveThr;
+            else if (endsWithI(cp, kThrZstExt)) saveFormat_ = kSaveThrZst;
             else if (endsWithI(cp, kAdrExt) || endsWithI(cp, ".tbl")) saveFormat_ = kSaveAdr;
             else if (const AdrChartKind k = adrChartKind(cp); k == AdrChartKind::FnfBin)
                 saveFormat_ = endsWithI(cp, ".zst") ? kSaveFnfBinZst : kSaveFnfBin;  // the Rust Editor's, as it came (issue #238)
@@ -2404,6 +2406,7 @@ private:
             case kSaveGhn: return kCountChartExt;
             case kSaveGhac: return kAutoChartExt;
             case kSaveThr: return kThrExt;
+            case kSaveThrZst: return kThrZstExt;
             case kSaveAdr: return kAdrExt;
             case kSaveAdrcBinF: return kAdrcBinFExt;
             case kSaveBin: case kSaveFnfBin: return ".bin";
@@ -2801,7 +2804,7 @@ private:
             if (e == kBinaryChartExt) return writeOwnGhc(j.oldPath, *skeleton, *sn, j.err, &j.st);
             if (e == kBigitChartExt) return writeBigitChart(j.oldPath, *skeleton, *sn, j.err);
             if (e == kCountChartExt || e == kAutoChartExt) return writeGhn(j.oldPath, *chart, j.err);
-            if (e == kThrExt || e == kAdrExt) return writeThrChart(j.oldPath, *chart, j.err);  // .adr: with ADR's marks
+            if (e == kThrExt || e == kAdrExt || e == kThrZstExt) return writeThrChart(j.oldPath, *chart, j.err);  // .adr: ADR's marks
             if (e == kAdrcBinFExt) return writeAdrcBinF(j.oldPath, *chart, j.err);
             if (j.fmt == kSaveFnfBin || j.fmt == kSaveFnfBinZst) return writeFnfBin(j.oldPath, *chart, j.fmt == kSaveFnfBinZst, j.err);
             return writeFnc1(j.oldPath, *chart, j.err);
@@ -3762,11 +3765,18 @@ private:
                 } else {
                     // Every format the game reads and wrote before (2.9.0),
                     // each listing every note: no note counting for more.
-                    // (And the .ghx packed with Zstandard, 2.9.1.)
-                    ui_.choice(row(), "Save as",
-                               {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin", ".ghx.zst",
-                                "ADR .adr", "ADR .adrcbinf", "Rust Editor .bin", "Rust Editor .bin.zst"},
-                               saveFormat_);
+                    // (And the .ghx packed with Zstandard, 2.9.1; the .thr so, issue #246.)
+                    static constexpr int kListed[] = {kSaveJson, kSaveGhx,       kSaveBoth,     kSaveJsonCompressed, kSaveGhc,
+                                                      kSaveGhb,  kSaveGhn,       kSaveThr,      kSaveThrZst,         kSaveBin,
+                                                      kSaveGhxZst, kSaveAdr,     kSaveAdrcBinF, kSaveFnfBin,         kSaveFnfBinZst};
+                    int k = 0;
+                    for (int i = 0; i < int(std::size(kListed)); ++i)
+                        if (kListed[i] == saveFormat_) k = i;
+                    if (ui_.choice(row(), "Save as",
+                                   {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", ".thr.zst", "iutk .bin",
+                                    ".ghx.zst", "ADR .adr", "ADR .adrcbinf", "Rust Editor .bin", "Rust Editor .bin.zst"},
+                                   k))
+                        saveFormat_ = kListed[std::clamp(k, 0, int(std::size(kListed)) - 1)];
                 }
                 y += 6;
                 if (ui_.button(half(0), "Save (F2)")) save(false);

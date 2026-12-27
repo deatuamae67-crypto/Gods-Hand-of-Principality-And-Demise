@@ -14,7 +14,7 @@ See also: [Editors](Editors.md), [Mods](Mods.md).
 | Pulseforge Rewrite | `.ghx`, the engine's own chart: every note a record, any number of them ([past a billion too](#past-a-billion-notes)) |
 | The engine's old formats | God's Hand's `.ghc`, `.ghb`, `.ghn` and AutoChart's `.ghac`: played as they are, and written again when asked, every note listed ([below](#the-old-formats-ghc-ghb-ghn-ghac)) |
 | Count charts | R-Slice's `.raid` and the iutk engine's `Chart.bin` (FNC1) (below) |
-| Threadripper engine | `.thr`, as the strand engine reads it (below) |
+| Threadripper engine | `.thr`, as the strand engine reads it (below); `.thr.zst`, one packed with Zstandard (3.0.3) |
 | ADR Engine | the Rust Editor's FNFEBIN `.bin` (1 to 5) and `.bin.zst`, `.adrc`, `.adrcbin`, `.adrcx`, `.adrcbinf` and `.adr` ([below](#adr-engine-charts)) |
 | AutoChart | a `.ghx` marked as AutoChart's, saved by the AUTOCHART screen, with a shame watermark (below) |
 | Audio only | a folder with a song and no chart: AutoChart makes one for every track of 30 s or more |
@@ -87,6 +87,8 @@ The [threadripper](https://github.com/buatedz/threadripper) engine's charts (bua
 - `noteData` on the section's mustHit side, or the player's for `psych_v1`; note types through the same names as JSON charts (Hurt Note: a mine).
 
 Song folders list `.thr` charts, and `--convert` reads them into any other format. The engine **makes `.thr` again** from 2.5.0 (2.4.1 made none): `godshand --convert <chart> <out.thr>` writes threadripper's own layout (deflated, filtered, Psych's section fields, the events in `<song>-events.json` too), every note a record of its own, 4,194,304 to a file. Threadripper numbers its notes in 64-bit floating point, so a `.thr` holds up to 9,007,199,254,740,992 (2^53) notes; a chart with more says so and writes nothing (a `.ghx` lists more). A `.thr` lists notes and never one worth more: a chart with [compressed spam](#compressed-spam) goes into one as the notes it counts, each a record (2.9.0), and a file of 4,194,304 records of one note is packed once and written again for as many files as the run fills.
+
+**Packed whole with Zstandard** (`.thr.zst`, 3.0.3, issue #246): the `.thr` archive in zstd's seekable format, as a `.ghx.zst` packs a `.ghx` - read where it is, frame by frame, never unpacked on the disk (a bundle's charts are difficulties too: `x.thr.zst#2`). Every place that saves a chart writes one: SNIFF's SAVE, the chart editor's Save as, the Chart Converter, JSON merging, `--convert`, `--merge` and `--max-notes` (the `.thr` written beside it, every note a record, then packed and removed); a `.thr` converted to `.thr.zst` is packed byte for byte, every chart of a bundle kept. 100,000,000 notes: a `.thr` of 2.07 MB, a `.thr.zst` of 57 KB, written in 4.4 s.
 
 Which of the two section layouts a file uses: threadripper's header (version 1 and the record's size) or any of Psych's fields say threadripper's; failing both, sections that start at the running note count say threadripper's too — unless each also ends where its own BPM and beats say (God's Hand's earlier layout), as in a chart of one note a millisecond.
 

@@ -328,7 +328,8 @@ OutKind outKindOf(const std::string& path) {
     if (endsWithI(path, kBinaryChartExt)) return OutKind::Ghc;  // the game's old formats again (issues #120 and #122)
     if (endsWithI(path, kBigitChartExt)) return OutKind::Ghb;
     if (endsWithI(path, kCountChartExt)) return OutKind::Ghn;
-    if (endsWithI(path, kThrExt) || endsWithI(path, kAdrExt)) return OutKind::Thr;  // ADR Engine's .adr: a .thr of its own marks
+    if (endsWithI(path, kThrExt) || endsWithI(path, kAdrExt) || thrPackedName(path))  // .adr: a .thr of ADR's marks; x.thr.zst packed (#246)
+        return OutKind::Thr;
     if (endsWithI(path, kAdrcBinFExt)) return OutKind::AdrcBinF;
     if (endsWithI(path, ".bin.zst")) return OutKind::FnfBinZst;  // the Rust Editor's FNFEBIN4, packed (issue #238)
     if (endsWithI(path, ".bin")) return OutKind::Fnc1;
@@ -437,7 +438,7 @@ bool mergeLoaded(std::vector<std::unique_ptr<Loaded>>& L, std::vector<std::uniqu
     };
     const OutKind kind = outKindOf(out);
     if (kind == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .thr.zst, .adr, .adrcbinf, .bin, .bin.zst or .mid";
         return false;
     }
     // A part with compressed spam (notes worth more than one) is merged as
@@ -708,7 +709,7 @@ bool mergeChartParts(const std::vector<std::string>& parts, const std::string& o
         return false;
     }
     if (outKindOf(out) == OutKind::None) {
-        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .adr, .adrcbinf, .bin, .bin.zst or .mid";
+        err = "write the merged chart as .json, .ghx, .ghc, .ghb, .ghn, .thr, .thr.zst, .adr, .adrcbinf, .bin, .bin.zst or .mid";
         return false;
     }
     auto cancelled = [&] {
@@ -777,7 +778,7 @@ bool writeChartAsJson(const std::string& path, const Chart& c, std::string& err)
 
 int mergeChartFiles(const std::string& out, const std::vector<std::string>& parts, const std::string& mode) {
     if (parts.empty()) {
-        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.adr|.adrcbinf|.bin|.bin.zst> <part> <part> ... [--merge-mode auto|overlay|append]\n");
+        std::fprintf(stderr, "usage: godshand --merge <out.json|.ghx|.ghc|.ghb|.ghn|.thr|.thr.zst|.adr|.adrcbinf|.bin|.bin.zst> <part> <part> ... [--merge-mode auto|overlay|append]\n");
         return 2;
     }
     const std::string m = toLower(mode);

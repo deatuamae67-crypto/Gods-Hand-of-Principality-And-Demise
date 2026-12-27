@@ -16,6 +16,11 @@ struct ReplayEvent {
     uint16_t lane = 0;
     bool down = false;
 };
+// A replay event with this lane turns CPU control on (down) or off at its
+// time (issue #243), in its place among the presses.
+constexpr uint16_t kReplayCpu = 0xFFFF;
+// CPU control's Always: on from before the song's first note.
+constexpr double kCpuFromStart = -1e9;
 
 struct Replay {
     std::string songId, diff, title, date;
@@ -45,6 +50,7 @@ struct Replay {
     int overHealth = 0;  // Options > Over health (kOverHealthNames) as it was played
     bool holdsOneHit = false;  // Options > Act as one hit for holds as it was played
     int holdAutoHits = 0;      // Options > Hold auto hits as it was played (issue #242)
+    double cpuSpread = 0;      // Options > CPU timing as it was played (issue #243)
     long long score = 0;
     double acc = 0;
     long long misses = 0;
