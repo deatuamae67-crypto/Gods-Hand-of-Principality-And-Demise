@@ -51,9 +51,7 @@ chart as GHN.
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
-and no characters. Fast boot has neither here (the song is its author's):
-it plays on the game's own stage, without audio unless its audio is added
-(see Fast boot below).
+and no characters.
 
 
 Amfoternost (Preobrazovanyi) - data/amfoternost
@@ -195,13 +193,18 @@ the "every note" pack.
   counting all of its notes; the longest run, at one time on one lane, is
   1,237,634,496 notes (the player's down arrow, at 3:46.1). 610 of the runs
   are holds.
-- The notes run from 0:11.7 to 5:39.1.
-- No audio and no video here: the song is its author's. The chart plays
-  without audio, or with it when its audio is put in this pack's folder as
-  songs/fast-boot/Inst.ogg (mods/charts made in sniff/songs/fast-boot/Inst.ogg:
-  the game reads the folder's own files beside its zip), or in the
-  songs/fast-boot folder of any other mod (the game takes a song's audio
-  from another mod of the same name).
+- The notes run from 0:11.7 to 5:39.1 of the song's 5:45.
+- Audio and background: the song's animation video ("Fastboot - Vs. Mitu
+  FNF ANIMATION"; Fastboot is a song of the Vs. Mitu mod), 1280x720 at 60
+  fps: its audio as Inst.ogg, its picture as Background.mpg (640x360, 60
+  fps). The project holds no audio: the chart's beat 0 is 5.909 s into the
+  video (the video's intro comes before it), and the audio and the video
+  here are both cut there, at the same point, so every Fast boot chart -
+  GHC, GHN and the every note pack's .ghx.zst, all made with no offset -
+  plays in time with them. Measured on the audio: its beats keep the
+  project's 327 BPM from start to end (at the same point of the beat,
+  within a few ms, from 0:00 to 5:49 of the video), and its sharp attacks
+  (779) fall most often on the chart's eighth notes, within 1 ms.
 
   GHC 774,794 bytes, GHN 648,852 bytes.
 
@@ -257,7 +260,7 @@ Amfoternost, Overflow Redemption, The System Failure Trap and Fast boot
 with every one of their notes a record of the .ghx
 (data/<song>/<song>-GHX.ghx.zst: 1.80 GB, 85.0 GB, 2.44 TB and 262 GB once
 unpacked, packed in 31 MB, 54 MB, 273 MB and 130 MB, a zip each), with the
-songs' audio and video (Fast boot without its audio): issue #124 asked for
+songs' audio and video: issue #124 asked for
 the charts' every note, "no matter what the final file size ends up
 being". It is a pack of its own so that those charts come only to whoever
 chooses them. The game reads every block of each chart each time it loads

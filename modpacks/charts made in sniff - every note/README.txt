@@ -6,8 +6,8 @@ a record of its own (issue #124: "if they have trillions or quadrillions,
 then the charts should also have them, no matter what the final file size
 ends up being"), each with the song's audio and video: every chart of that
 pack whose notes a file can list and a release file can carry. And Fast
-boot's (issue #211), made the same way from its own FL Studio project,
-without its audio (the song is its author's).
+boot's (issue #211), made the same way from its own FL Studio project, with
+the song's audio and video too.
 
   data/amfoternost/amfoternost-GHX.ghx                  1,799,875,119 bytes (1.80 GB)
   data/overflow-redemption/overflow-redemption-GHX.ghx  85,032,598,908 bytes (85.0 GB)
@@ -38,7 +38,7 @@ the ones there is room for, the smallest first.
   GodsHand-mod-charts-made-in-sniff-every-note.zip                      98 MB
   GodsHand-mod-charts-made-in-sniff-every-note-overflow-redemption.zip  91 MB
   GodsHand-mod-charts-made-in-sniff-every-note-the-system-failure-trap.zip  285 MB
-  GodsHand-mod-charts-made-in-sniff-every-note-fast-boot.zip            130 MB
+  GodsHand-mod-charts-made-in-sniff-every-note-fast-boot.zip            204 MB
 
 All four are Pulseforge Rewrite's own chart, .ghx revision 3, found
 through a paged directory. A run of the same note (one lane, the notes less
@@ -118,11 +118,12 @@ The project's own sheet of its count says 463,205,402,936,926: it takes
 notes more), and 33,556,062 notes for the other patterns, which play
 39,469,584 (5,913,522 fewer).
 The project is not in the game's repository (15 GiB): the .ghx.zst is (in
-Git LFS), and its zip carries it as it is. The song's audio is not in the
-zip (the song is its author's): the chart plays without it, or with
-it when its audio is put in the pack's folder as songs/fast-boot/Inst.ogg
-(mods/charts made in sniff - every note/songs/fast-boot/Inst.ogg: the game
-reads the folder's own files beside its zips).
+Git LFS), and its zip carries it as it is. The zip has the song's audio and
+video as well (songs/fast-boot, the same as in "charts made in sniff"): the
+song's animation video ("Fastboot - Vs. Mitu FNF ANIMATION"; Fastboot is a
+song of the Vs. Mitu mod), its audio and its picture both cut 5.909 s in,
+where the chart's beat 0 is, so the chart, made with no offset, plays in
+time with them (measured on the audio: "charts made in sniff"'s README).
 
 
 Not in this pack
