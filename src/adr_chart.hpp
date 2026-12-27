@@ -54,4 +54,13 @@ bool loadAdrChart(const std::string& path, Chart& out, std::string& err);
 // decimal place of a millisecond (fewer for a chart past 37 minutes).
 bool writeAdrcBinF(const std::string& path, const Chart& chart, std::string& err);
 
+// The chart as the Rust Editor's binary chart (issue #238), every note a
+// record of its own (a stack, a count chart's cell as that many; no
+// patterns): FNFEBIN3 as it is (a .bin), or packed, FNFEBIN4 with no
+// patterns packed with Zstandard (a .bin.zst: the engine reads it where it
+// is, any zstd reader unpacks it). Lanes 0 to keys - 1 the opponent's, the
+// rest the player's; one tempo, the chart's first (each section's length
+// in its steps); no note types or events (FNFEBIN has none).
+bool writeFnfBin(const std::string& path, const Chart& chart, bool packed, std::string& err);
+
 }  // namespace gh

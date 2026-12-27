@@ -267,6 +267,7 @@ public:
         std::string shotPrefix = "shot";
         double quitAfter = -1;
         bool botplay = true;
+        bool practice = false;  // --practice: no game over (a --human run that keeps playing)
         bool wallClock = false; // automation only; bypass unpaced CI audio sink
         std::string editorSong, editorExport;  // --editor <song> [diff], --editor-export <file>
         bool editorSaveGhx = false;  // --editor-save-ghx selects the ordinary editor's GHX save target

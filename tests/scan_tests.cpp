@@ -23,6 +23,7 @@
 #include "bigit_chart.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "count_charts.hpp"
 #include "miniz.h"
@@ -4337,6 +4338,31 @@ void testAdrCharts() {
         SCHECK(!writeAdrcBinF(str(base / "auto.adrcbinf"), a, err));
     }
     {
+        // The Rust Editor's (issue #238): FNFEBIN3 .bin and FNFEBIN4 .bin.zst
+        // (packed, no patterns), every note a record - the stack of three as
+        // three - the opponent's lanes first, read back as they were.
+        for (const bool packed : {false, true}) {
+            const fs::path p = base / (packed ? "rust.bin.zst" : "rust.bin");
+            SCHECK(writeFnfBin(str(p), c, packed, err) && !fs::exists(str(p) + ".part"));
+            SCHECK(adrChartKind(str(p)) == AdrChartKind::FnfBin);
+            if (!packed) {
+                std::string bytes;
+                SCHECK(readTextFile(str(p), bytes) && bytes.size() > 12 && bytes.compare(4, 8, "FNFEBIN3") == 0);
+                // Six records of 20 bytes after the song and its sections' heads.
+                SCHECK(bytes.size() > 6 * 20);
+            }
+            Chart r;
+            SCHECK(loadChartFile(str(p), "Normal", r, err) && r.title == "Adr Out" && std::fabs(r.speed - 1.8) < 1e-9 && r.keys == 4);
+            SCHECK(r.playerNotes == Count(5) && r.opponentNotes == Count(1) && !r.compressedSpam);
+            const Note* h = noteAt(r, 125.5, 0);
+            SCHECK(h && h->lane == 3 && std::fabs(h->length - 250.25) < 1e-3 && noteAt(r, 900, 1) && noteAt(r, 0, 1));
+            SCHECK(!r.tempo.empty() && std::fabs(r.tempo.front().bpm - 150) < 1e-9);
+        }
+        Chart a = c;
+        a.autoCharted = true;
+        SCHECK(!writeFnfBin(str(base / "auto.bin"), a, false, err));
+    }
+    {
         // .adr: threadripper's files with ADR's own marks ("ADRN"...) and
         // its metadata under "adr"; read back as the .thr would be.
         const fs::path p = base / "out.adr";
@@ -5062,6 +5088,273 @@ void testSniffScreen() {
     fs::remove_all(base);
 }
 
+// Issue #235: SNIFF's OPTIONS (after MegaOllz's MIDI-to-chart converter),
+// each first choice SNIFF's own way: instrument lanes by the pitch or
+// balanced, lanes a side, instrument holds, stacks spread inside their tick,
+// the velocity cutoff, the offset, an empty section's camera, a side a file -
+// every note still listed.
+void testSniffOptions() {
+    const fs::path base = fs::temp_directory_path() / "gh_sniff_235";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string err;
+    // A MIDI file read into memory: 96 ticks a beat at 150 BPM (a beat 400 ms, a step 100).
+    auto source = [](std::vector<std::pair<SniffRole, std::vector<FlpNote>>> chans) {
+        SniffSource s;
+        auto p = std::make_shared<FlpProject>();
+        p->ppqn = 96;
+        p->stepsPerBeat = 4;
+        p->bpm = 150;
+        s.project = p;
+        s.midi = true;
+        s.path = s.name = "options.mid";
+        int k = 0;
+        for (auto& [role, notes] : chans) {
+            SniffChannel c;
+            c.index = k++;
+            c.name = "Track " + std::to_string(k);
+            c.role = role;
+            c.notes = std::make_shared<const std::vector<FlpNote>>(std::move(notes));
+            s.channels.push_back(std::move(c));
+        }
+        return s;
+    };
+    auto note = [](uint32_t tick, uint32_t pitch, uint32_t duration = 16, uint8_t velocity = 100) {
+        FlpNote n;
+        n.time = tick;
+        n.pitch = pitch;
+        n.duration = duration;
+        n.velocity = velocity;
+        return n;
+    };
+    auto perLane = [](const Chart& c, int side) {
+        std::vector<int> v(size_t(std::max(1, c.keys)), 0);
+        for (const Note& n : c.notes)
+            if (n.side == side && n.lane < v.size()) ++v[n.lane];
+        return v;
+    };
+
+    // Lanes: E (64) four times, F three, F# two, G and G# once each, a step apart.
+    std::vector<FlpNote> tune;
+    uint32_t tick = 0;
+    for (auto [pitch, times] : std::vector<std::pair<uint32_t, int>>{{64, 4}, {65, 3}, {66, 2}, {67, 1}, {68, 1}})
+        for (int k = 0; k < times; ++k, tick += 24) tune.push_back(note(tick, pitch));
+    const SniffSource melody = source({{SniffRole::Player, tune}});
+    Chart c;
+    SCHECK(sniffToChart({melody}, {}, c, err) && c.keys == 4 && c.notes.size() == 11 && perLane(c, 1) == std::vector<int>({5, 3, 2, 1}));
+    SniffOptions o;
+    o.lanes = 1;  // balanced: E lane 1, F 2, F# 3, G 4, then G# to the lane with the fewest (the fourth)
+    SCHECK(sniffToChart({melody}, o, c, err) && c.notes.size() == 11 && perLane(c, 1) == std::vector<int>({4, 3, 2, 2}) &&
+           c.notes.back().lane == 3);
+    o = SniffOptions();
+    o.keys = 6;  // the pitch modulo six lanes
+    SCHECK(sniffToChart({melody}, o, c, err) && c.keys == 6 && perLane(c, 1) == std::vector<int>({2, 1, 1, 0, 4, 3}));
+    o.lanes = 1;  // balanced over six: each pitch a lane of its own, the most used first
+    SCHECK(sniffToChart({melody}, o, c, err) && perLane(c, 1) == std::vector<int>({4, 3, 2, 1, 1, 0}));
+    // SNIFF KEYS' four lanes go round fewer: D#3 (the player's fourth) on the second of two.
+    o = SniffOptions();
+    o.keys = 2;
+    SCHECK(sniffToChart({source({{SniffRole::Keys, {note(0, 51), note(24, 60)}}})}, o, c, err) && c.keys == 2 && c.notes.size() == 2 &&
+           c.notes[0].side == 1 && c.notes[0].lane == 1 && c.notes[1].side == 0 && c.notes[1].lane == 0);
+    // Psych's JSON keeps the lane count (keyCount, mania) and reads back the same.
+    {
+        o = SniffOptions();
+        o.keys = 6;
+        SCHECK(sniffToChart({melody}, o, c, err) && writeSniffJson(str(base / "six.json"), c, err));
+        std::string text;
+        SCHECK(readTextFile(str(base / "six.json"), text) && text.find("\"keyCount\": 6") != std::string::npos &&
+               text.find("\"mania\": 5") != std::string::npos);
+        Chart back;
+        SCHECK(loadChartFile(str(base / "six.json"), "normal", back, err) && back.keys == 6 && back.notes.size() == c.notes.size());
+        bool same = back.notes.size() == c.notes.size();
+        for (size_t i = 0; same && i < c.notes.size(); ++i)
+            same = back.notes[i].lane == c.notes[i].lane && back.notes[i].side == c.notes[i].side &&
+                   std::fabs(back.notes[i].time - c.notes[i].time) < 1e-3;
+        SCHECK(same);
+    }
+
+    // Holds: half a beat at full velocity, then a beat.
+    const SniffSource held = source({{SniffRole::Player, {note(0, 60, 48), note(192, 61, 96)}}});
+    SCHECK(sniffToChart({held}, {}, c, err) && c.notes.size() == 2 && c.notes[0].length == 0 && std::fabs(c.notes[1].length - 300) < 1e-3);
+    o = SniffOptions();
+    o.holds = 1;  // every note for its length
+    SCHECK(sniffToChart({held}, o, c, err) && std::fabs(c.notes[0].length - 200) < 1e-3 && std::fabs(c.notes[1].length - 400) < 1e-3);
+    o.holds = 2;  // none
+    SCHECK(sniffToChart({held}, o, c, err) && c.notes.size() == 2 && c.notes[0].length == 0 && c.notes[1].length == 0);
+    // SNIFF KEYS keep SNIFF's holds: a soft note holds, whatever is chosen.
+    SCHECK(sniffToChart({source({{SniffRole::Keys, {note(0, 48, 48, 40)}}})}, o, c, err) && c.notes.size() == 1 &&
+           std::fabs(c.notes[0].length - 100) < 1e-3);
+
+    // Stacks: three notes on the first lane at one tick and one on the second.
+    const SniffSource stack = source({{SniffRole::Player, {note(0, 60), note(0, 60), note(0, 61), note(0, 60)}}});
+    SniffInfo info;  // kept together: the three one stack (a note counting as three), as every chart keeps notes within 1 ms
+    SCHECK(sniffToChart({stack}, {}, c, err, &info) && c.notes.size() == 2 && info.spread == 0 && c.playerNotes == Count(4) &&
+           c.notes[0].lane == 0 && c.notes[0].count32() == 3);
+    SCHECK(std::all_of(c.notes.begin(), c.notes.end(), [](const Note& n) { return n.time == 0; }));
+    o = SniffOptions();
+    o.stacks = 1;  // spread inside the tick (a tick: 400 / 96 ms), the first on it: each a note of its own
+    SCHECK(sniffToChart({stack}, o, c, err, &info) && c.notes.size() == 4 && info.spread == 2 && c.playerNotes == Count(4));
+    {
+        std::vector<double> first;
+        for (const Note& n : c.notes)
+            if (n.lane == 0) first.push_back(n.time);
+            else SCHECK(n.time == 0);
+        const double tickMs = 400.0 / 96.0;
+        SCHECK(first.size() == 3 && first[0] == 0 && std::fabs(first[1] - tickMs / 3) < 1e-6 && std::fabs(first[2] - 2 * tickMs / 3) < 1e-6);
+        SCHECK(std::is_sorted(c.notes.begin(), c.notes.end(), [](const Note& a, const Note& b) { return a.time < b.time; }));
+    }
+
+    // The velocity cutoff: a soft instrument note left out, a soft SNIFF KEYS note kept (a hold).
+    const SniffSource soft = source({{SniffRole::Player, {note(0, 60, 16, 30), note(24, 61, 16, 100)}}, {SniffRole::Keys, {note(48, 50, 48, 30)}}});
+    SCHECK(sniffToChart({soft}, {}, c, err, &info) && c.notes.size() == 3 && info.quiet == 0);
+    o = SniffOptions();
+    o.minVelocity = 64;
+    SCHECK(sniffToChart({soft}, o, c, err, &info) && c.notes.size() == 2 && info.quiet == 1 && c.notes[0].lane == 1 && c.notes[1].length > 0);
+    o.minVelocity = 127;  // all of the instrument's left out: SNIFF KEYS' alone
+    SCHECK(sniffToChart({source({{SniffRole::Player, {note(0, 60, 16, 30)}}})}, o, c, err) == false && !err.empty());
+
+    // The offset: every note later, or sooner (none before 0).
+    const SniffSource two = source({{SniffRole::Player, {note(0, 60), note(96, 61)}}});
+    o = SniffOptions();
+    o.offsetMs = 50;
+    SCHECK(sniffToChart({two}, o, c, err) && c.notes.size() == 2 && std::fabs(c.notes[0].time - 50) < 1e-6 && std::fabs(c.notes[1].time - 450) < 1e-6);
+    o.offsetMs = -50;
+    SCHECK(sniffToChart({two}, o, c, err) && c.notes.size() == 2 && c.notes[0].time == 0 && std::fabs(c.notes[1].time - 350) < 1e-6);
+
+    // An empty section's camera: the player's, or where it was.
+    const SniffSource gap = source({{SniffRole::Opponent, {note(0, 60), note(96, 61)}}, {SniffRole::Player, {note(768, 62)}}});
+    SCHECK(sniffToChart({gap}, {}, c, err) && c.sections.size() >= 3 && !c.sections[0].mustHit && c.sections[1].mustHit && c.sections[2].mustHit);
+    o = SniffOptions();
+    o.emptyCamera = 1;
+    SCHECK(sniffToChart({gap}, o, c, err) && c.sections.size() >= 3 && !c.sections[0].mustHit && !c.sections[1].mustHit && c.sections[2].mustHit);
+
+    // A side a file: the first file's instruments the player's, the second's the opponent's; SNIFF KEYS and OFF as they were.
+    {
+        std::vector<SniffSource> files = {source({{SniffRole::Player, {note(0, 60)}}, {SniffRole::Opponent, {note(24, 61)}}}),
+                                          source({{SniffRole::Player, {note(0, 62)}}, {SniffRole::Keys, {note(24, 48)}}, {SniffRole::Off, {note(48, 63)}}})};
+        sniffFileSides(files, 1);  // the second file only
+        SCHECK(files[0].channels[1].role == SniffRole::Opponent && files[1].channels[0].role == SniffRole::Opponent &&
+               files[1].channels[1].role == SniffRole::Keys && files[1].channels[2].role == SniffRole::Off);
+        sniffFileSides(files);
+        SCHECK(files[0].channels[0].role == SniffRole::Player && files[0].channels[1].role == SniffRole::Player &&
+               files[1].channels[0].role == SniffRole::Opponent);
+        Chart duet;
+        SCHECK(sniffToChart(files, {}, duet, err) && duet.playerNotes == Count(3) && duet.opponentNotes == Count(1));  // C3: the player's
+    }
+    fs::remove_all(base);
+}
+
+// Issue #233: a chart as a MIDI file at the PPQ chosen (96 to 15630),
+// every note a MIDI note of its own - a stack as many notes - with its tempo
+// map and SNIFF's section marks, read back through SNIFF as it was: each
+// note on its lane and side, holds their length (one under another on its
+// key too), the tempo changes, each section's camera and alt.
+void testChartMidi() {
+    const fs::path base = fs::temp_directory_path() / "gh_midi_233";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string err;
+    Chart c;
+    c.title = "Midi Test";
+    c.keys = 4;
+    c.tempo = {{0, 150, 0}, {3200, 200, 0}};  // 8 beats at 150 BPM, then 200
+    auto at = [](double beat) { return beat <= 8 ? beat * 400.0 : 3200.0 + (beat - 8) * 300.0; };
+    c.sections = {{at(0), true, false, false, 4, 150, {}},
+                  {at(4), false, false, true, 4, 150, {}},
+                  {at(8), true, false, false, 4, 200, {}},
+                  {at(12), false, false, false, 4, 200, {}}};
+    auto add = [&](int side, int lane, double beat, double holdBeats, uint32_t count = 1) {
+        Note n;
+        n.side = uint8_t(side);
+        n.lane = uint16_t(lane);
+        n.time = at(beat);
+        n.length = holdBeats > 0 ? float(at(beat + holdBeats) - at(beat)) : 0.0f;
+        if (count > 1) n.setCount32(count);
+        c.notes.push_back(n);
+    };
+    add(1, 0, 0, 0);
+    add(1, 1, 1, 1);
+    add(0, 2, 4.5, 0);
+    add(0, 3, 6, 4);           // a hold over the tempo change
+    add(1, 3, 10, 0, 3);       // a stack of three
+    add(1, 2, 12, 3);          // a hold...
+    add(1, 2, 13, 0.5);        // ...a shorter one under it on its key
+    add(1, 2, 14, 0);          // ...and a tap
+    add(0, 0, 15.25, 0);
+    c.finalize(150);
+    SCHECK(c.playerNotes == Count(8) && c.opponentNotes == Count(3));
+    for (const int ppq : {96, 960, 15630}) {
+        const std::string mid = str(base / ("chart" + std::to_string(ppq) + ".mid"));
+        MidiWriteStats st;
+        SCHECK(writeChartMidi(mid, c, ppq, err, &st) && st.notes == 11 && st.sniffKeys && st.tracks == 4);
+        std::string bytes;
+        SCHECK(readTextFile(mid, bytes) && bytes.size() > 14 && bytes.compare(0, 4, "MThd") == 0 &&
+               (uint8_t(bytes[12]) << 8 | uint8_t(bytes[13])) == ppq && uint8_t(bytes[11]) == 4 && uint8_t(bytes[9]) == 1);
+        FlpProject proj;
+        SCHECK(readMidi(bytes, proj, err) && proj.ppqn == ppq && proj.tempoChanges.size() == 2 &&
+               std::fabs(proj.bpm - 150) < 0.01 && std::fabs(proj.tempoChanges[1].second - 200) < 0.01 &&
+               proj.tempoChanges[1].first == uint64_t(8 * ppq));
+        SniffSource s;
+        SCHECK(sniffLoad(mid, s, err) && s.midi);
+        bool keys = !s.channels.empty();
+        for (const SniffChannel& ch : s.channels) keys = keys && ch.role == SniffRole::Keys;
+        SCHECK(keys);
+        const std::vector<TempoPoint> tm = s.tempoMap();
+        SCHECK(tm.size() == 2 && std::fabs(tm[1].timeMs - 3200) < 0.01 && std::fabs(tm[1].bpm - 200) < 0.01);
+        Chart back;
+        SniffInfo info;
+        SCHECK(sniffToChart({s}, {}, back, err, &info));
+        const double tick = 60000.0 / 150.0 / ppq;  // a tick at the slower tempo
+        bool same = back.notes.size() == c.notes.size();
+        for (size_t i = 0; same && i < c.notes.size(); ++i) {
+            const Note& a = c.notes[i];
+            const Note& b = back.notes[i];
+            same = a.side == b.side && a.lane == b.lane && std::fabs(a.time - b.time) <= tick && back.countOf(b) == c.countOf(a) &&
+                   std::fabs(double(a.length) - double(b.length)) <= 2 * tick + 0.01;
+        }
+        SCHECK(same);
+        bool sections = back.sectionCount() >= 4;
+        for (uint64_t i = 0; sections && i < 4; ++i) {
+            const SectionInfo x = c.sectionInfo(i), y = back.sectionInfo(i);
+            sections = x.mustHit == y.mustHit && x.alt == y.alt && std::fabs(x.timeMs - y.timeMs) <= tick;
+        }
+        SCHECK(sections);
+    }
+    // The PPQ kept to 96 .. 15630; the converter writes .mid at the one chosen.
+    {
+        const std::string low = str(base / "low.mid"), high = str(base / "high.mid");
+        std::string a, b;
+        SCHECK(writeChartMidi(low, c, 10, err) && writeChartMidi(high, c, 1 << 20, err) && readTextFile(low, a) && readTextFile(high, b) &&
+               (uint8_t(a[12]) << 8 | uint8_t(a[13])) == kMidiPpqMin && (uint8_t(b[12]) << 8 | uint8_t(b[13])) == kMidiPpqMax);
+        SCHECK(writeChartAsJson(str(base / "chart.json"), c, err));
+        setMidiPpq(480);
+        SCHECK(midiPpq() == 480);
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "chart.json"), str(base / "chart.mid"), err, &ci) && ci.notes == Count(11) &&
+               readTextFile(str(base / "chart.mid"), a) && (uint8_t(a[12]) << 8 | uint8_t(a[13])) == 480);
+        setMidiPpq(0);
+        SCHECK(midiPpq() == kMidiPpqMin);
+        setMidiPpq(kMidiPpqDefault);
+        SCHECK(isMidiName("a.MID") && isMidiName("b.midi") && !isMidiName("c.mid.json") && !isMidiName("mid"));
+        SCHECK(!fs::exists(base / "chart.mid.part"));
+    }
+    // More than four lanes: a track a side, lane L at C4 + L, every note.
+    {
+        Chart w = c;
+        w.keys = 9;
+        w.notes.back().lane = 8;
+        w.finalize(150);
+        MidiWriteStats st;
+        SCHECK(writeChartMidi(str(base / "nine.mid"), w, 960, err, &st) && st.notes == 11 && !st.sniffKeys && st.tracks == 3);
+        FlpProject p;
+        std::string bytes;
+        SCHECK(readTextFile(str(base / "nine.mid"), bytes) && readMidi(bytes, p, err) && p.patterns.size() == 1 &&
+               p.patterns[0].notes.size() == 11 &&
+               std::any_of(p.patterns[0].notes.begin(), p.patterns[0].notes.end(), [](const FlpNote& n) { return n.pitch == 68; }));
+    }
+    fs::remove_all(base);
+}
+
 // Issue #187: a .ghx (or .ghx.zst) kept without its JSON is a difficulty
 // wherever that JSON was one: beside V-Slice's chart (a difficulty of its
 // name played from the newer file, one of another name a difficulty more),
@@ -5210,6 +5503,8 @@ const ScanCase scanCases[] = {
     {"testListedWritersStop", &testListedWritersStop},
     {"testFlStudio", &testFlStudio},
     {"testSniffScreen", &testSniffScreen},
+    {"testChartMidi", &testChartMidi},
+    {"testSniffOptions", &testSniffOptions},
     {"testFlpSong", &testFlpSong},
     {"testFlpWholeSong", &testFlpWholeSong},
     {"testFlpCount", &testFlpCount},

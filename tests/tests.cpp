@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <thread>
 #if !defined(_WIN32)
@@ -1417,6 +1418,40 @@ static void testSession() {
     CHECK(near(s.accuracy(), 1.0));
     CHECK(s.rank() == "S+" && s.clearLabel() == "SFC");
 
+    // Hold auto hits (issue #242). Hold 1 arrow: a held key hits its own
+    // lane's notes as they come, on time; a mine passes; the other lanes are
+    // pressed as ever.
+    SessionConfig holdOne;
+    holdOne.holdAutoHits = 2;
+    s.init(c, holdOne);
+    s.press(0, 700);  // nothing in reach yet: a ghost tap
+    for (double t = 700; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1 && s.misses == 4);  // lane 0's note; lanes 1 to 3 missed
+    // Hold all arrows: nothing while a key is up; then every lane's notes,
+    // the held note held to its end.
+    SessionConfig holdAll;
+    holdAll.holdAutoHits = 1;
+    s.init(c, holdAll);
+    for (int l = 0; l < 3; ++l) s.press(l, 500);
+    for (double t = 500; t <= 1700; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 0 && s.misses == 2);  // 1000 and 1500 missed: lane 3 was up
+    s.press(3, 1700);
+    for (double t = 1700; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 3 && s.misses == 2 && s.allResolved());
+    // ... and a key let go stops it for every lane.
+    s.init(c, holdAll);
+    for (int l = 0; l < 4; ++l) s.press(l, 500);
+    for (double t = 500; t <= 1100; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1);
+    s.release(3, 1100);
+    for (double t = 1100; t <= 1800; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 1 && s.misses == 1);  // lane 1 held, its note at 1500 missed
+    // Off, as before: a held key hits nothing.
+    s.init(c, SessionConfig{});
+    s.press(0, 700);
+    for (double t = 700; t <= 1300; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 0 && s.misses == 1);
+
     // Playback rate widens windows in song time (constant in real time).
     SessionConfig fast;
     fast.rate = 1.5;
@@ -1602,8 +1637,17 @@ static void testSession() {
 
 // Freeplay's Game Modifiers of issue #104: Play Both Sides, Jack Amount,
 // Notes per hit, Health Gain/Loss and Instakill on Miss.
-// The time bar's texts of issue #104 (JS Engine's types, decimals) and the song percentage.
+// The time bar's texts of issue #104 (JS Engine's types, decimals), the song percentage and
+// the audio visualizer's time (#217).
 static void testTimeTexts() {
+    // Issue #241: H-Slice+JS's camera, sqrt(BPM / 120) times Psych's speed (a step of 15000 / BPM ms).
+    CHECK(std::fabs(camBpmFactor(15000.0 / 120) - 1.0) < 1e-12 && std::fabs(camBpmFactor(15000.0 / 480) - 2.0) < 1e-12 &&
+          std::fabs(camBpmFactor(15000.0 / 30) - 0.5) < 1e-12 && camBpmFactor(0) == 1.0 && camBpmFactor(-5) == 1.0 &&
+          camBpmFactor(std::numeric_limits<double>::infinity()) == 1.0);
+    // Issue #236: Showcase Mode's outline goes white around dark colours only.
+    CHECK(darkTextColour(0, 0, 0) && darkTextColour(0x40, 0x10, 0x60) && darkTextColour(0x80, 0, 0) && darkTextColour(0x60, 0x60, 0x60) &&
+          darkTextColour(0xA5, 0x00, 0x4D));
+    CHECK(!darkTextColour(255, 255, 255) && !darkTextColour(0x31, 0xB0, 0xD1) && !darkTextColour(255, 0, 0) && !darkTextColour(0x80, 0x80, 0x80));
     CHECK(fmtTimeDec(67.29, 0) == "1:07" && fmtTimeDec(67.29, 1) == "1:07.2" && fmtTimeDec(67.3, 1) == "1:07.3");
     CHECK(fmtTimeDec(67.3, 2) == "1:07.30" && fmtTimeDec(5.005, 3) == "0:05.005" && fmtTimeDec(-3, 2) == "0:00.00");
     CHECK(fmtTimeDec(3725.5, 1) == "62:05.5" && fmtDurationDec(3725.5, 1) == "1:02:05.5" && fmtDurationDec(65.25, 2) == "1:05.25");
@@ -1616,6 +1660,10 @@ static void testTimeTexts() {
     CHECK(timeBarText(kTimeLeftNoBar, "Song", 70, 67.9, 0) == "0:00" && timeBarText(kTimeElapsedNoBar, "Song", 12.4, 67.9, 0) == "0:12");
     CHECK(songPercentText(0.42571, 0) == "42%" && songPercentText(0.42571, 2) == "42.57%" && songPercentText(0.42571, 3) == "42.571%");
     CHECK(songPercentText(1.5, 1) == "100.0%" && songPercentText(-1, 0) == "0%" && songPercentText(0.425, 1) == "42.5%");
+    // Issue #217: the audio visualizer's time with Visualizer time precision's decimals.
+    CHECK(visualizerTimeText(67.29, 220.0, 0) == "1:07 / 3:40" && visualizerTimeText(67.29, 220.0, 2) == "1:07.29 / 3:40.00");
+    CHECK(visualizerTimeText(-2, 220.5, 1) == "0:00.0 / 3:40.5" && visualizerTimeText(300, 220.5, 3) == "3:40.500 / 3:40.500");
+    CHECK(visualizerTimeText(5, -1, 1) == "0:00.0 / 0:00.0");
 }
 
 static void testGameModifiers() {

@@ -101,6 +101,7 @@ public:
     void triggerEvent(const std::string& name, const std::string& v1, const std::string& v2) override;
     void debugPrint(const std::string& text, uint32_t argb) override;
     void debugNotice(const std::string& text, bool error, bool debugMode) override;
+    void showDebug(const std::string& text, uint32_t argb);  // on the screen (the console keeps it too)
     void endSong() override;
     void restartSong() override;
     void exitSong() override;
@@ -180,10 +181,24 @@ private:
     void drawLanes();
     void adaptNoteGap();  // Note detail "Adaptive": see noteGap_
     void drawDebugOverlay();  // F3: chart, clock, audio, notes, frame times (S2X's debug menu)
+    // Options > Show Info (H-Slice's, issue #220): the chosen info's lines
+    // (kShowInfo...; Every Info: all of them, Debug Info's every page), and
+    // the block of them, centred, its bottom at `bottom` (its top at `top`
+    // in downscroll).
+    std::vector<std::string> showInfoLines(int mode) const;
+    void drawShowInfo(float top, float bottom);
+    static constexpr int kInfoPages = 5;
+    int infoPage_ = 0;            // Debug Info's page
+    uint64_t infoFrames_ = 0;     // frames drawn in this song (Video Info)
+    double infoFrameStart_ = 0;   // when this frame's update began (real time)
+    double infoFrameGap_ = 0;     // and how long after the last one's (seconds)
     // part 0: all of it; 1: the health bar alone; 2: the icons and what
     // follows them (Psych songs draw the scripts' sprites between, issue #196).
     void drawHud(int part = 0);
     void drawUnderNotes();  // rating popups and countdown (under the notes, as Psych's comboGroup)
+    void drawOverNotes();   // the popups with Pop-ups over notes (H-Slice's order, issue #230)
+    void drawPopups();
+    bool beatBops() const;  // Camera zoom on beat, and After the last note (issue #224)
     void drawHudLayer(int part = 0);  // lanes, effects and HUD with the HUD camera (part: as drawHud's, 1 with the lanes)
     void drawHudCentered(bool underNotes = false, int part = 0);
     void setGameWidth(float w);  // FlxG.width
@@ -470,6 +485,9 @@ private:
     std::vector<bool> gfSection_;  // sections whose notes GF mostly sings (the camera goes to her)
     void findGfSections();
     float camZoom_ = 1, hudZoom_ = 1, beatPulse_ = 0, minePulse_ = 0, healthShown_ = 1;
+    // The frame's health before Over Health brings it back inside the bar
+    // (issue #240: the health's texts past 100% and 0% for that frame).
+    double frameHealth_ = 1.0;
     // Over Health (issue #140): how far past the bar's ends the icons go at
     // most, in bars (H-Slice's have no end; this keeps them in a float's reach).
     static constexpr float kOverShown = 1000.0f;
@@ -567,6 +585,10 @@ private:
     // the score line goes.
     bool boxRowOnTop() const { return boxHud_ == kBoxHudLua || (boxHud_ == kBoxHudAndre && cfg_.botplay); }
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
+    // Showcase Mode's outline around text of colour c (issue #236): white
+    // around dark colours (Options > Showcase outlines: White on dark
+    // colours), dark otherwise - dark as the caller's own black.
+    Color showcaseEdge(Color c, Color dark = BLACK) const;
     // Issue #109's presets: the notes alone (AMZ, Notes Only, Notes and Time
     // Only: no visualizer, watermark or toasts), JS (V1) and its Colored,
     // MegaOllz's Version and its White Text, H-Slice+JS and its Colored.
@@ -800,6 +822,12 @@ private:
     // chart): it plays in time with the song in place of the stage and the
     // characters (issue #36's "charts made in sniff").
     std::unique_ptr<VideoPlayer> bgVideo_;
+    // Issue #219: a background in a format that neither pl_mpeg nor the
+    // system plays, while ffmpeg makes its MPEG-1 copy (polled in update).
+    std::string bgVideoConverting_;
+    double bgVideoPoll_ = 0;
+    bool openBackgroundFile(const std::string& path);
+    void pollBackgroundVideo();
     void openBackgroundVideo();
     void drawBackgroundVideo();
     std::map<std::string, VideoSlot> videoSprites_;

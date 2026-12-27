@@ -31,6 +31,7 @@
 #include "audio_decode.hpp"
 #include "bigit_chart.hpp"
 #include "chart_binary.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "chart_tools.hpp"
 #include "count_charts.hpp"
@@ -50,6 +51,8 @@
 #include "state_play.hpp"
 #include "thr_chart.hpp"
 #include "adr_chart.hpp"
+#include "process.hpp"
+#include "script_console.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_editor.hpp"
 #include "ghx_pages.hpp"
@@ -91,7 +94,8 @@ enum SaveFormat {
     kSaveGhb = 5, kSaveGhn = 6, kSaveThr = 7, kSaveBin = 8,
     kSaveGhxZst = 9,  // the .ghx packed with Zstandard as it is written (2.9.1), played as it is
     kSaveAdr = 10, kSaveAdrcBinF = 11,  // ADR Engine's .adr (its .thr) and ADRC Chart Bin Format (3.0.1)
-    kSaveGhac = 12
+    kSaveFnfBin = 12, kSaveFnfBinZst = 13,  // the Rust Editor's FNFEBIN3 .bin and FNFEBIN4 .bin.zst (issue #238)
+    kSaveGhac = 14
 };
 // A JSON writes every note out as text (about 30 bytes each) and is built in
 // memory: more than this many notes are saved as .ghx, which lists any number.
@@ -190,6 +194,10 @@ public:
             saveProgress_->cancel = true;
             saver_.join();
         }
+        if (midiExport_.valid()) {  // a MIDI export too (issue #233)
+            midiProgress_->cancel = true;
+            midiExport_.wait();
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             ghxProgress_->cancel = true;
@@ -245,7 +253,7 @@ public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
         t.pad = false;
-        bool busy = saver_.joinable();  // a long save: it can be stopped
+        bool busy = saver_.joinable() || midiExport_.valid();  // a long save (or MIDI export): it can be stopped
 #ifdef GH_ENABLE_GHX
         busy = busy || ghxExport_.valid();
 #endif
@@ -258,6 +266,15 @@ public:
     void update(double dt) override {
         App& a = app();
         Input& in = a.input;
+        if (midiExport_.valid()) {  // a MIDI file being written (issue #233): ESC stops it
+            if (midiExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                if (in.back()) midiProgress_->cancel = true;
+                return;
+            }
+            flash(midiExport_.get());
+            midiProgress_.reset();
+            return;
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             if (ghxExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
@@ -344,15 +361,29 @@ public:
         }
         // SNIFF in the editor: FL Studio projects or scores dropped on the
         // window - several at once (a chart split over 1.flp, 2.flp, ...) make one chart.
+        // A chart dropped opens as Open Chart does; a file that is neither
+        // says so (patch.aul's: issue #229) instead of nothing happening.
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
             std::vector<std::string> fl;
+            std::string chart, unused;
             for (unsigned i = 0; i < dropped.count; ++i) {
                 const std::string f = dropped.paths[i];
                 if (isSniffFile(f)) fl.push_back(f);
+                else if (chart.empty() && isChartFile(f)) chart = f;
+                else if (unused.empty()) unused = f;
             }
             UnloadDroppedFiles(dropped);
-            if (!fl.empty()) importFlpFiles(fl);
+            if (!fl.empty()) {
+                importFlpFiles(fl);
+                if (!chart.empty() && unused.empty()) unused = chart;  // FL Studio's files first: the chart waits
+            } else if (!chart.empty()) {
+                openChartFile(chart);
+            }
+            if (!unused.empty())
+                flash(TextFormat(i18n::trf("%s: not opened. Drop a chart (.json, .ghx, .ghx.zst, .bin, .bin.zst, .thr, .adr...) "
+                                           "or FL Studio projects, scores and MIDI files"),
+                                 pathStr(toPath(unused).filename()).c_str()));
         }
         if (flpPicking_) {  // a phone's file manager, answering
             int count = 0;
@@ -368,6 +399,10 @@ public:
             files.swap(pendingFlp_);
             if (pickKind_ == kPickChart) {
                 openChartFile(files.front());
+            } else if (pickKind_ == kPickRust) {  // the Rust Editor's program, kept (issue #238)
+                a.settings.rustEditorPath = files.front();
+                a.saveSettings();
+                openInRustEditor();
             } else if (pickKind_ == kPickEvents) {
                 openEventsFile(files.front());
             } else {
@@ -474,10 +509,22 @@ public:
         if (in.pressed(KEY_Z) && !ctrl) zoom_ = std::max(0.25f, zoom_ / 1.25f);
         if (in.pressed(KEY_X)) zoom_ = std::min(8.0f, zoom_ * 1.25f);
 
-        // Editing
-        if ((ctrl && in.pressed(KEY_Z)) || in.pressed(KEY_F3)) undo();
-        if (ctrl && in.pressed(KEY_Y)) redo();
+        // Editing (CTRL+SHIFT+Z redoes too, as patch.aul's: issue #229)
+        const bool shiftRedo = ctrl && shift && a.settings.editorShiftRedo && in.pressed(KEY_Z);
+        if ((ctrl && in.pressed(KEY_Z) && !shiftRedo) || in.pressed(KEY_F3)) undo();
+        if ((ctrl && in.pressed(KEY_Y)) || shiftRedo) redo();
         if ((ctrl && in.pressed(KEY_S)) || in.pressed(KEY_F2)) save(false);
+        if (rustType() && !ctrl) {  // the Rust Editor's keys (issue #238)
+            if (in.pressed(KEY_P))  // as E: the holds of the selection a snap longer
+                applyToSelection([&](EdNote& n) { n.len = std::max(0.0, n.len + 60000.0 / bpmAt(n.t) * snapBeats()); });
+            if (in.pressed(KEY_N)) laneZoom_ = std::max(0.25f, laneZoom_ / 1.25f);  // the lanes narrower
+            if (in.pressed(KEY_M)) laneZoom_ = std::min(4.0f, laneZoom_ * 1.25f);   // and wider
+            if (in.pressed(KEY_J)) scrollColumns(-1);
+            if (in.pressed(KEY_L)) scrollColumns(1);
+            if (in.pressed(KEY_I)) stepBy(-1);
+            if (in.pressed(KEY_K)) stepBy(1);
+            if (in.pressed(KEY_R)) swapSides();
+        }
         if (ctrl && in.pressed(KEY_A)) selectSection();
         if (in.pressed(KEY_TAB)) {
             snapshot();
@@ -505,7 +552,7 @@ public:
         if (ctrl && in.pressed(KEY_C)) copySelectionOrSection();
         if (ctrl && in.pressed(KEY_X)) cutSelectionOrSection();
         if (ctrl && in.pressed(KEY_V)) paste();
-        if (in.pressed(KEY_M)) mirror();
+        if (in.pressed(KEY_M) && !rustType()) mirror();  // the Rust Editor's M: the lanes wider (Section tab: Mirror lanes)
         if (in.pressed(KEY_DELETE)) {
             if (anySelected()) deleteSelection();
             else clearSection(true, false);
@@ -535,6 +582,12 @@ public:
         const Color bg = loaded_ ? theme().bg : Color{14, 10, 22, 255};
         ClearBackground(bg);
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, bg);
+        if (midiExport_.valid()) {
+            gfx::text(FontId::Ui, ghxProgressText(*midiProgress_), gfx::W / 2, gfx::H / 2 - 24, 28, WHITE, Align::Center);
+            gfx::text(FontId::Ui, "Exporting the MIDI file    ESC to cancel", gfx::W / 2, gfx::H / 2 + 24, 22, WHITE, Align::Center);
+            gfx::endCanvas();
+            return;
+        }
 #ifdef GH_ENABLE_GHX
         if (ghxExport_.valid()) {
             gfx::text(FontId::Ui, ghxProgressText(*ghxProgress_), gfx::W / 2, gfx::H / 2 - 24, 28, WHITE, Align::Center);
@@ -738,7 +791,9 @@ private:
             else if (endsWithI(cp, kCountChartExt)) saveFormat_ = kSaveGhn;
             else if (endsWithI(cp, kThrExt)) saveFormat_ = kSaveThr;
             else if (endsWithI(cp, kAdrExt) || endsWithI(cp, ".tbl")) saveFormat_ = kSaveAdr;
-            else if (adrChartKind(cp) != AdrChartKind::None) saveFormat_ = kSaveAdrcBinF;  // ADR's others: its .adrcbinf beside them
+            else if (const AdrChartKind k = adrChartKind(cp); k == AdrChartKind::FnfBin)
+                saveFormat_ = endsWithI(cp, ".zst") ? kSaveFnfBinZst : kSaveFnfBin;  // the Rust Editor's, as it came (issue #238)
+            else if (k != AdrChartKind::None) saveFormat_ = kSaveAdrcBinF;  // ADR's others: its .adrcbinf beside them
             else if (endsWithI(cp, ".bin")) saveFormat_ = kSaveBin;
             else if (endsWithI(cp, ".raid")) saveFormat_ = kSaveGhx;
         }
@@ -914,18 +969,85 @@ private:
     // of millions of notes is not walked every frame).
     struct Stats {
         Count total;
+        // Issue #225: the notes as the game counts them with the chart's
+        // Change Note Multiplier events (compressed spam's stacks in each
+        // note's count already); hasMult when it has any.
+        Count withMult;
+        bool hasMult = false;
         int selected = 0;
         size_t firstSel = size_t(-1);  // index of the first selected note
+        size_t lastSel = size_t(-1);   // and of the last (issue #226)
+        double selMinGap = -1;         // the smallest gap between selected notes (over half a millisecond)
         double maxLen = 0;
     };
+    // The Change Note Multiplier events as they are (issue #225): an event
+    // edited, added or removed counts the notes again.
+    uint64_t multEventsKey() const {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](const void* p, size_t n) {
+            for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const unsigned char*>(p)[i]) * 1099511628211ull;
+        };
+        for (const psych::ChartEvent& e : events_) {
+            if (!equalsI(e.name, "Change Note Multiplier")) continue;
+            mix(&e.timeMs, sizeof e.timeMs);
+            mix(e.v1.data(), e.v1.size());
+            mix("|", 1);
+            mix(e.v2.data(), e.v2.size());
+            mix(";", 1);
+        }
+        return h;
+    }
     const Stats& stats() {
+        const uint64_t evKey = multEventsKey();
+        if (evKey != statsMultKey_) statsDirty_ = true;
+        statsMultKey_ = evKey;
         if (notes_.size() != statsSize_ || statsDirty_) {
             Stats st;
             for (std::vector<std::pair<double, double>>& r : holdRuns_) r.clear();
+            // Each side's multipliers from their events' times on, as the game
+            // applies them (value 2: 1 the opponent's, 2 yours, empty both).
+            std::vector<std::pair<double, uint64_t>> mults[2];
+            for (const psych::ChartEvent& e : events_) {
+                if (!equalsI(e.name, "Change Note Multiplier")) continue;
+                const std::string v1 = trim(e.v1), v2 = trim(e.v2);
+                char* end = nullptr;
+                double x = std::strtod(v1.c_str(), &end);
+                if (v1.empty() || end == v1.c_str() || !std::isfinite(x)) x = 1;
+                const uint64_t m = uint64_t(std::llround(std::clamp(x, 1.0, 1e15)));
+                if (v2.empty() || v2 == "1") mults[0].push_back({e.timeMs, m});
+                if (v2.empty() || v2 == "2") mults[1].push_back({e.timeMs, m});
+            }
+            for (auto& v : mults)
+                std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            st.hasMult = !mults[0].empty() || !mults[1].empty();
+            Count seg[2];
+            uint64_t curM[2] = {1, 1};
+            size_t at[2] = {0, 0};
+            auto flush = [&](int sd) {
+                if (seg[sd] == Count()) return;
+                st.withMult += curM[sd] == 1 ? seg[sd] : seg[sd].times(curM[sd]);
+                seg[sd] = Count();
+            };
             for (size_t i = 0; i < notes_.size(); ++i) {
                 const EdNote& n = notes_[i];
                 addStackTo(n, st.total);
-                if (n.sel && st.selected++ == 0) st.firstSel = i;
+                if (st.hasMult) {
+                    const int sd = n.col >= keys_ ? 1 : 0;
+                    while (at[sd] < mults[sd].size() && mults[sd][at[sd]].first <= n.t) {
+                        flush(sd);
+                        curM[sd] = mults[sd][at[sd]++].second;
+                    }
+                    addStackTo(n, seg[sd]);
+                }
+                if (n.sel) {
+                    if (st.selected++ == 0) {
+                        st.firstSel = i;
+                    } else {
+                        const double d = n.t - notes_[st.lastSel].t;
+                        if (d > 0.5 && (st.selMinGap < 0 || d < st.selMinGap)) st.selMinGap = d;
+                    }
+                    st.lastSel = i;
+                }
                 st.maxLen = std::max(st.maxLen, n.len);
                 if (n.len > 0 && n.col < 2 * kMaxKeys) {  // notes_ go by time: each column's runs too
                     if (holdRuns_.size() <= n.col) holdRuns_.resize(size_t(n.col) + 1);
@@ -934,6 +1056,8 @@ private:
                     else r.push_back({n.t, n.t + n.len});
                 }
             }
+            flush(0);
+            flush(1);
             stats_ = st;
             statsSize_ = notes_.size();
             statsDirty_ = false;
@@ -1288,12 +1412,12 @@ private:
     }
     // The clipboard at beat `at`: the notes pasted are selected (DEL removes
     // them again); a note where one already is is not doubled, nor an event.
-    void pasteAt(double at, const char* where) {
+    void pasteAt(double at, const char* where, bool snap = true) {
         if (clipboard_.empty() && clipEvents_.empty()) {
             flash("Nothing copied yet");
             return;
         }
-        snapshot();
+        if (snap) snapshot();
         clearSelection();
         userSel_ = false;
         const size_t n0 = notes_.size();
@@ -1353,6 +1477,196 @@ private:
         sortNotes();
         dirty_ = statsDirty_ = true;
     }
+    // ------------------------------- the Rust Editor's tools (issue #238) --
+    // Its spam: from t0, ceil(density x strength) notes in each lane of
+    // [c0, c1] over `strength` rows of the grid (the snap), 1 / density rows
+    // apart - the lanes' notes over those rows taken away first - each a
+    // note of its own: a lane's notes under a millisecond apart one stack of
+    // them all (what the game plays), so that a click can place any number.
+    Count rustSpam(int c0, int c1, double t0) {
+        const double rowMs = 60000.0 / std::max(1e-6, bpmAt(t0)) * snapBeats();
+        const double density = std::max(1e-9, rustDensity_), strength = clampv(rustStrength_, 1.0 / 32, 4096.0);
+        const double perLane = std::max(1.0, std::ceil(density * strength - 1e-9)), gap = rowMs / density, span = strength * rowMs;
+        notes_.erase(std::remove_if(notes_.begin(), notes_.end(),
+                                    [&](const EdNote& n) { return n.col >= c0 && n.col <= c1 && n.t >= t0 - 0.5 && n.t < t0 + span - 0.5; }),
+                     notes_.end());
+        constexpr size_t kMaxAdded = 5000000;  // notes of the editor (stacks) for one go: memory, not the count
+        size_t added = 0;
+        Count total;
+        const uint16_t type = typeId(noteTypes_[size_t(typeIdx_)]);
+        for (int c = c0; c <= c1 && added < kMaxAdded; ++c)
+            for (double j = 0; j < perLane && added < kMaxAdded; ++added) {
+                const double inMs = std::min(gap > 0 ? std::floor((1.0 - 1e-9) / gap) + 1 : perLane, perLane - j);
+                EdNote n;
+                n.t = t0 + gap * j;
+                n.col = uint16_t(c);
+                n.type = type;
+                setStack(n, Count::fromDouble(inMs));
+                notes_.push_back(n);
+                total += Count::fromDouble(inMs);
+                j += inMs;
+            }
+        sortNotes();
+        dirty_ = statsDirty_ = true;
+        if (added >= kMaxAdded) flash("Spam: stopped at 5,000,000 notes of the editor (stacks of notes) for one go");
+        return total;
+    }
+    // "Spam Notes Across Grids": the lanes of the range, from the line's row.
+    void rustSpamAcross() {
+        const int a = std::clamp(int(std::min(rustLaneFrom_, rustLaneTo_)) - 1, 0, 2 * keys_ - 1);
+        const int b = std::clamp(int(std::max(rustLaneFrom_, rustLaneTo_)) - 1, 0, 2 * keys_ - 1);
+        snapshot();
+        clearSelection();
+        const Count c = rustSpam(a, b, msAtBeat(snapBeat(beatAt(cur_))));
+        flash(TextFormat(i18n::trf("Spammed %s notes over lanes %d to %d"), fmtCount(c).c_str(), a + 1, b + 1));
+    }
+    // Its quick tools on the section at the line: 0 holds twice as long, 1
+    // a step later, 2 its notes again half a section later (none on a note
+    // already there).
+    void rustSectionTool(int what) {
+        const int s = sectionAt(cur_);
+        const double a = sectionStart(s), b = sectionStart(s + 1), step = 15000.0 / std::max(1e-6, bpmAt(a)), half = (b - a) * 0.5;
+        snapshot();
+        std::vector<EdNote> add;
+        for (EdNote& n : notes_)
+            if (n.t >= a - 0.5 && n.t < b - 0.5) {
+                if (what == 0) n.len *= 2;
+                else if (what == 1) n.t += step;
+                else {
+                    EdNote c = n;
+                    c.t += half;
+                    c.sel = false;
+                    c.setFine(0);
+                    add.push_back(c);
+                }
+            }
+        if (what == 1) sortNotes();
+        size_t put = 0;
+        std::vector<EdNote> keep;
+        for (const EdNote& c : add)
+            if (findNote(c.t, c.col, 0.5) < 0) keep.push_back(c);
+        for (const EdNote& c : keep) notes_.push_back(c), ++put;
+        if (put) sortNotes();
+        dirty_ = statsDirty_ = true;
+        static const char* const kDone[] = {"Holds twice as long", "A step later", "Duplicated half a section later"};
+        flash(TextFormat(i18n::trf("%s (section %d)"), i18n::tr(kDone[std::clamp(what, 0, 2)]).data(), s));
+    }
+    // Its "Remove Notes From Chart": 0 the lanes of a range in every section,
+    // 1 every note before a time, 2 a number of notes from the end (a stack
+    // made smaller), 3 every note.
+    void rustRemove() {
+        snapshot();
+        Count gone;
+        if (removeMode_ == 2) {
+            Count left = Count::fromDouble(std::max(1.0, std::floor(removeCount_)));
+            while (!notes_.empty() && !left.isZero()) {
+                EdNote& n = notes_.back();
+                const Count c = stackOf(n);
+                if (c <= left) {
+                    left -= c;
+                    gone += c;
+                    notes_.pop_back();
+                } else {
+                    setStack(n, c - left);
+                    gone += left;
+                    left = Count();
+                }
+            }
+        } else {
+            const int a = std::clamp(int(std::min(removeLaneFrom_, removeLaneTo_)) - 1, 0, 2 * keys_ - 1);
+            const int b = std::clamp(int(std::max(removeLaneFrom_, removeLaneTo_)) - 1, 0, 2 * keys_ - 1);
+            auto goes = [&](const EdNote& n) {
+                return removeMode_ == 3 || (removeMode_ == 0 ? n.col >= a && n.col <= b : n.t < removeBeforeMs_);
+            };
+            for (const EdNote& n : notes_)
+                if (goes(n)) addStackTo(n, gone);
+            notes_.erase(std::remove_if(notes_.begin(), notes_.end(), goes), notes_.end());
+        }
+        clearSelection();
+        dirty_ = statsDirty_ = true;
+        flash(TextFormat(i18n::trf("Removed %s notes"), fmtCount(gone).c_str()));
+    }
+    // Its Paste All Notes (on the section of the line) and Paste Next Notes
+    // Section (on the one after): the notes copied, in place of those there.
+    void rustPaste(bool next) {
+        if (clipboard_.empty() && clipEvents_.empty()) {
+            flash("Nothing copied yet");
+            return;
+        }
+        const int s = sectionAt(cur_) + (next ? 1 : 0);
+        const double at = beatAt(sectionStart(s));
+        double span = 0;
+        for (const EdNote& c : clipboard_) span = std::max(span, c.t);
+        const double a = sectionStart(s), b = msAtBeat(at + span);
+        snapshot();
+        if (!clipboard_.empty())
+            notes_.erase(std::remove_if(notes_.begin(), notes_.end(), [&](const EdNote& n) { return n.t >= a - 0.5 && n.t <= b + 0.5; }),
+                         notes_.end());
+        pasteAt(at, next ? "on the next section" : ("on section " + std::to_string(s)).c_str(), false);
+    }
+    // Psych Engine's or the Rust Editor's (issue #238): its graphite theme
+    // with it (any other theme can still be chosen after).
+    void setEditorType(int type) {
+        Settings& st = app().settings;
+        st.editorType = std::clamp(type, 0, 1);
+        if (st.editorType == 1 && theme_ == 4) theme_ = 5;
+        else if (st.editorType == 0 && theme_ == 5) theme_ = 4;
+        if (st.editorType == 0 && tab_ > 7) tab_ = 4;
+        laneZoom_ = 1.0f;
+        saveEditorSettings();
+    }
+    // The Rust Editor itself (issue #238; desktop): the chart written for it
+    // as its .bin (FNFEBIN3, every note a record) in the song's exports
+    // folder, then the program run on its own - it opens no file it is
+    // given, so its Song tab's Load Chart opens that one (its path copied).
+    // Where the program is is asked once (File > Open in the Rust Editor).
+    void openInRustEditor() {
+#if defined(__ANDROID__) || defined(GH_IOS)
+        flash("The Rust Editor runs on Windows, Linux and macOS");
+#else
+        Settings& st = app().settings;
+        std::error_code ec;
+        if (st.rustEditorPath.empty() || !fs::exists(toPath(st.rustEditorPath), ec)) {
+            flash("Where is the Rust Editor? Choose its program (Charting tab: Get the Rust Editor)");
+            startPick(kPickRust, "The Rust Editor's program",
+#if defined(_WIN32)
+                      "*.exe"
+#else
+                      "*"
+#endif
+            );
+            return;
+        }
+        Count listed;
+        for (const EdNote& n : notes_) addStackTo(n, listed);
+        if (listed > Count(100000000ULL)) {  // its sections hold 100,000,000 notes at most; 2 GB of them already
+            flash("More than 100,000,000 notes: too many for the Rust Editor (Save as its .bin yourself to try)");
+            return;
+        }
+        Chart c;
+        std::string err;
+        if (!chartForCount(c, err, eventsInChart())) {
+            flash("Could not write the chart for the Rust Editor: " + err);
+            return;
+        }
+        c.autoCharted = false;
+        const std::string key = songPathName(entry_ && !entry_->songKey.empty() ? entry_->songKey : title_);
+        const std::string out = exportDir() + key + "-rust-editor.bin";
+        if (!writeFnfBin(out, c, false, err)) {
+            flash("Could not write the chart for the Rust Editor: " + err);
+            return;
+        }
+        if (!startDetached(st.rustEditorPath, {})) {
+            flash("Could not run " + st.rustEditorPath + " (choose it again: Charting tab, Rust Editor)");
+            st.rustEditorPath.clear();
+            app().saveSettings();
+            return;
+        }
+        SetClipboardText(out.c_str());
+        flash("The Rust Editor is starting: its Song tab's Load Chart opens " + out + " (the path is copied)");
+#endif
+    }
+
     // Left becomes right within each side.
     void mirror() {
         const bool sel = anySelected();
@@ -1444,7 +1758,12 @@ private:
     // more of them than fit (from 25 keys a side, up to 1024) scrolls sideways
     // under a fixed event lane (Ctrl + wheel, or the bar at the top).
     static constexpr float kGridL = 250, kGridW = 610, kMinLaneW = 12;
-    float laneW() const { return std::max(kMinLaneW, std::min(48.0f, (kGridW - 20) / float(2 * keys_ + 1))); }
+    float laneW() const {
+        const float w = std::max(kMinLaneW, std::min(48.0f, (kGridW - 20) / float(2 * keys_ + 1)));
+        return rustType() && laneZoom_ != 1.0f ? std::max(4.0f, w * laneZoom_) : w;  // the Rust Editor's N/M (issue #238)
+    }
+    // The Rust Editor's type of chart editor (issue #238; Options > Chart editor type).
+    bool rustType() const { return app().settings.editorType == 1; }
     bool wideGrid() const { return float(2 * keys_ + 1) * laneW() + 10 > kGridW + 0.5f; }
     float gridX() const {
         const float lw = laneW();
@@ -1622,12 +1941,24 @@ private:
                     m.type = typeId(noteTypes_[size_t(typeIdx_)]);
                     userSel_ = true;
                     dirty_ = true;
+                } else if (ezMode_ && ezPattern_ && ezErase_) {
+                    ezErasePattern(size_t(hit));
+                } else if (rustType()) {  // the Rust Editor's: a click selects the note (a right click deletes it)
+                    clearSelection();
+                    notes_[size_t(hit)].sel = true;
+                    userSel_ = true;
                 } else {
                     snapshotRange(n.t, n.t);
                     notes_.erase(notes_.begin() + hit);
                     dirty_ = true;
                 }
                 statsDirty_ = true;
+            } else if (!alt && !tapSel && rustType() && rustEz_) {  // its EZ spam: the lane's rows from the cell
+                snapshot();
+                clearSelection();
+                userSel_ = false;
+                const Count c = rustSpam(col, col, t);
+                flash(TextFormat(i18n::trf("Spammed %s notes over lanes %d to %d"), fmtCount(c).c_str(), col + 1, col + 1));
             } else if (!alt && !tapSel) {
                 if (ezMode_) snapshot();
                 else snapshotRange(t, t);
@@ -2075,7 +2406,8 @@ private:
             case kSaveThr: return kThrExt;
             case kSaveAdr: return kAdrExt;
             case kSaveAdrcBinF: return kAdrcBinFExt;
-            case kSaveBin: return ".bin";
+            case kSaveBin: case kSaveFnfBin: return ".bin";
+            case kSaveFnfBinZst: return ".bin.zst";
             default: return {};
         }
     }
@@ -2184,11 +2516,46 @@ private:
         Count listed;
         std::string path, stemPath, ghxPath;
         std::string oldExt, oldPath;  // a format of before asked for (2.9.0)
+        int fmt = kSaveJson;           // the SaveFormat (a .bin: iutk's or the Rust Editor's)
         std::string note;  // what the message adds
         bool ok = false;   // the .ghx (or the format of before) written
         std::string saved, err;
         GhxWriteStats st;
     };
+
+    // The chart as a MIDI file beside it (issue #233), at the PPQ chosen:
+    // every note a MIDI note of its own (a stack as many), SNIFF's keys and
+    // section marks, the tempo changes. The chart's own files stay as they
+    // are; written on a thread (billions of notes take a while: ESC stops it).
+    std::shared_ptr<GhxProgress> midiProgress_;
+    std::future<std::string> midiExport_;
+    void exportMidi() {
+        if (midiExport_.valid() || saver_.joinable()) return;
+        auto chart = std::make_shared<Chart>();
+        std::string err;
+        if (notes_.empty()) {
+            flash("MIDI export: the chart has no notes");
+            return;
+        }
+        if (!chartForCount(*chart, err, false)) {
+            flash("MIDI export: " + err);
+            return;
+        }
+        const fs::path from = toPath(savePath());
+        const std::string dest = pathStr(from.parent_path() / toPath(pathStr(from.stem()) + ".mid"));
+        const int ppq = midiPpq();
+        midiProgress_ = std::make_shared<GhxProgress>();
+        midiExport_ = std::async(std::launch::async, [chart, dest, ppq, p = midiProgress_] {
+            setGhxProgress(p.get());
+            std::string why;
+            MidiWriteStats st;
+            const bool ok = writeChartMidi(dest, *chart, ppq, why, &st);
+            setGhxProgress(nullptr);
+            if (!ok) return why == kGhxStopped ? std::string("MIDI export stopped: nothing was written") : "MIDI export: " + why;
+            return "Exported " + Count(st.notes).grouped() + " notes as " + pathStr(toPath(dest).filename()) + " (" + std::to_string(ppq) +
+                   " PPQ, SNIFF reads it back)";
+        });
+    }
 
 #ifdef GH_ENABLE_GHX
     std::shared_ptr<GhxProgress> ghxProgress_;
@@ -2347,6 +2714,7 @@ private:
         job.ghxPath = onDisk(job.stemPath + (saveFormat_ == kSaveGhxZst ? ".ghx.zst" : kGhxExt));
         const fs::path gp = toPath(job.ghxPath);
         job.oldExt = oldExtOf(saveFormat_);
+        job.fmt = saveFormat_;
         if (!job.oldExt.empty()) job.oldPath = onDisk(job.stemPath + job.oldExt);
         job.wantGhx = saveFormat_ == kSaveGhx || saveFormat_ == kSaveBoth || saveFormat_ == kSaveGhxZst;
         job.wantJson = saveFormat_ == kSaveJson || saveFormat_ == kSaveBoth || saveFormat_ == kSaveJsonCompressed;
@@ -2414,9 +2782,9 @@ private:
             StreamedNotesBuilder bin(*sn);
             *skeleton = buildJson(eventsInChart(), &bin);
         } else {
-            // iutk's .bin holds no events: the song's events.json keeps them
-            // (made beside the .bin when the song had none).
-            if (ext == ".bin" && !events_.empty()) {
+            // iutk's .bin and the Rust Editor's hold no events: the song's
+            // events.json keeps them (made beside the .bin when the song had none).
+            if ((ext == ".bin" || ext == ".bin.zst") && !events_.empty()) {
                 if (eventsFile_.empty()) eventsFile_ = pathStr(toPath(job.oldPath).parent_path() / "events.json");
                 eventsSeparate_ = true;
             }
@@ -2435,6 +2803,7 @@ private:
             if (e == kCountChartExt || e == kAutoChartExt) return writeGhn(j.oldPath, *chart, j.err);
             if (e == kThrExt || e == kAdrExt) return writeThrChart(j.oldPath, *chart, j.err);  // .adr: with ADR's marks
             if (e == kAdrcBinFExt) return writeAdrcBinF(j.oldPath, *chart, j.err);
+            if (j.fmt == kSaveFnfBin || j.fmt == kSaveFnfBinZst) return writeFnfBin(j.oldPath, *chart, j.fmt == kSaveFnfBinZst, j.err);
             return writeFnc1(j.oldPath, *chart, j.err);
         };
         if (job.listed <= Count(ghxListedPast())) {
@@ -2620,7 +2989,12 @@ private:
             DrawRectangleRec({ex, ya, lw, yb - ya}, th.events);
         }
         const float drop = noteDrop();  // Psych's grid: notes drawn from their time down
-        if (cells()) {
+        // The Rust Editor's type (issue #238): its Optimiser's note opacity
+        // (0: no notes drawn) and low-latency grid (no cells, no waveform).
+        const bool rustDraw = rustType();
+        const float noteAlpha = rustDraw ? std::clamp(app().settings.editorNoteOpacity, 0, 100) / 100.0f : 1.0f;
+        const bool lowLatency = rustDraw && app().settings.editorLowLatency;
+        if (cells() && !lowLatency) {
             // Psych's checkerboard: every other cell a shade darker. A cell
             // is a snap; one too thin to see (far out, a fine snap) is
             // joined with the next ones.
@@ -2640,7 +3014,7 @@ private:
                 clipLanes(false);
             }
         }
-        if (wave_ > 0) {  // the waveform, behind the lines and notes
+        if (wave_ > 0 && !lowLatency) {  // the waveform, behind the lines and notes
             clipLanes(true);
             drawWaveform(x0, lw, ly, pp);
             clipLanes(false);
@@ -2663,7 +3037,7 @@ private:
         clipLanes(true);
         for (int c = c0; c <= c1; ++c)
             DrawRectangleRec({x0 + c * lw - (c == keys_ ? 1.5f : 0.5f), 40, c == keys_ ? 3.0f : 1.0f, gfx::H - 40.0f},
-                             c == keys_ ? Color{200, 170, 255, 200} : th.line);
+                             c == keys_ ? (rustDraw ? Color{70, 140, 255, 230} : Color{200, 170, 255, 200}) : th.line);
         clipLanes(false);
         DrawRectangleRec({ex + lw, 40, 1, gfx::H - 40.0f}, th.line);
         // Events
@@ -2687,14 +3061,14 @@ private:
         const Stats& st = stats();
         const double msPerPx = 1.0 / std::max(1e-9, double(pp));
         clipLanes(true);
-        if (st.maxLen > 0)
+        if (st.maxLen > 0 && noteAlpha > 0)
             for (int col = c0; col < c1; ++col) {
                 const int dir = gfx::laneDir(keys_, col % keys_);
                 const float cx = x0 + (col + 0.5f) * lw;
                 forHoldRuns(col, tTop, tBot, [&](double a, double b) {
                     const float y = ly + float((a - cur_) * pp) + drop, yEnd = ly + float((b - cur_) * pp) + drop;
                     gfx::drawSustain(dir == gfx::kCenter ? gfx::kUp : dir, cx, std::max(y, -40.0f), std::min(yEnd, gfx::H + 40.0f),
-                                     lw * 0.32f, 0.85f, yEnd < gfx::H + 40);
+                                     lw * 0.32f, 0.85f * noteAlpha, yEnd < gfx::H + 40);
                 });
             }
         // A note is ~lw tall: one every few pixels per column looks the same
@@ -2712,7 +3086,7 @@ private:
         auto it = std::lower_bound(notes_.begin(), notes_.end(), tTop - 2 * msPerPx * lw, byTime);
         double row = -1e300;
         int covered = 0, walked = 0;
-        while (it != notes_.end() && it->t <= tBot) {
+        while (noteAlpha > 0 && it != notes_.end() && it->t <= tBot) {
             const EdNote& n = *it;
             const double r = std::floor(n.t * rowsPerMs);
             if (r != row) {
@@ -2750,9 +3124,9 @@ private:
         // on a spam chart otherwise.
         for (int d = 0; d <= gfx::kCenter; ++d)
             for (const VisNote& v : vis_)
-                if (!v.mine && v.dir == d) gfx::drawNote(d, {v.cx, v.y}, lw * 0.82f, 1.0f);
+                if (!v.mine && v.dir == d) gfx::drawNote(d, {v.cx, v.y}, lw * 0.82f, noteAlpha);
         for (const VisNote& v : vis_) {
-            if (v.mine) DrawCircleV({v.cx, v.y}, lw * 0.32f, Color{220, 40, 60, 255});
+            if (v.mine) DrawCircleV({v.cx, v.y}, lw * 0.32f, gfx::fade(Color{220, 40, 60, 255}, noteAlpha));
             else if (v.typed) DrawCircleV({v.cx + lw * 0.3f, v.y - lw * 0.3f}, 5, gfx::rgb(0xFFD54A));
             if (v.sel) DrawRectangleLinesEx({v.cx - lw * 0.48f, v.y - lw * 0.48f, lw * 0.96f, lw * 0.96f}, 2, th.light ? gfx::rgb(0x1E5ADC) : gfx::rgb(0xFFFFFF));
         }
@@ -3217,6 +3591,12 @@ private:
                 line(evs);
             }
         }
+        // With the Note Multiplier events (issue #225), as the game counts the notes.
+        if (st.hasMult) {
+            const std::string nm = "With multipliers " + fmtCount(st.withMult);
+            if (gfx::measure(FontId::Ui, nm, 18).x <= 220) line(nm, gfx::rgb(0xFFD27A));
+            else line("With multipliers " + shortCount(st.withMult), gfx::rgb(0xFFD27A), 15);
+        }
         if (st.selected) line("Selected " + fmtInt(st.selected), gfx::rgb(0x9AE6FF));
         y += 4;
         if (touch) {
@@ -3281,14 +3661,22 @@ private:
         panelBg({kPanelX - 8, 46 + top, gfx::W - kPanelX, gfx::H - 54 - top}, 0.03f);
         static const char* tabs[] = {"Song", "Data", "Section", "Note", "Events", "Charting", "Spam", "Echo"};
         static const int tabIds[] = {0, 6, 1, 2, 3, 4, 5, 7};
+        // The Rust Editor's (issue #238): its tabs in its order, with
+        // Optimiser and Controls; five a row.
+        static const char* rustTabs[] = {"Charting", "Data", "Events", "Note", "Spamming", "Optimiser", "Section", "Song", "Controls", "Echo"};
+        static const int rustIds[] = {4, 6, 3, 2, 5, 8, 1, 0, 9, 7};
+        const bool rust = rustType();
+        if (!rust && tab_ > 7) tab_ = 4;
+        const int nTabs = rust ? 10 : 8, perRow = rust ? 5 : 4;
         // Psych's look: the tabs across the box's top, flush (PsychUIBox's);
         // the game's: buttons apart.
         const bool ps = psychLook();
-        const float tw = ps ? (gfx::W - kPanelX) / 4.0f : (gfx::W - kPanelX - 16) / 4.0f;
-        for (int i = 0; i < 8; ++i) {
-            const Rectangle t = ps ? Rectangle{kPanelX - 8 + float(i % 4) * tw, 46 + top + float(i / 4) * 30, tw, 30}
-                                   : Rectangle{kPanelX + float(i % 4) * tw, 52 + top + float(i / 4) * 34, tw - 4, 30};
-            if (ui_.tab(t, tabs[i], tab_ == tabIds[i])) tab_ = tabIds[i];
+        const float tw = ps ? (gfx::W - kPanelX) / float(perRow) : (gfx::W - kPanelX - 16) / float(perRow);
+        for (int i = 0; i < nTabs; ++i) {
+            const Rectangle t = ps ? Rectangle{kPanelX - 8 + float(i % perRow) * tw, 46 + top + float(i / perRow) * 30, tw, 30}
+                                   : Rectangle{kPanelX + float(i % perRow) * tw, 52 + top + float(i / perRow) * 34, tw - 4, 30};
+            const int id = rust ? rustIds[i] : tabIds[i];
+            if (ui_.tab(t, rust ? rustTabs[i] : tabs[i], tab_ == id)) tab_ = id;
         }
         const float viewTop = ps ? 46 + top + 60 + 8 : 52 + top + 68 + 6, viewBot = gfx::H - 12;
         const Rectangle view{kPanelX - 8, viewTop, gfx::W - kPanelX, viewBot - viewTop};
@@ -3377,7 +3765,7 @@ private:
                     // (And the .ghx packed with Zstandard, 2.9.1.)
                     ui_.choice(row(), "Save as",
                                {"Psych JSON", ".ghx", "Both", "Compressed JSON", ".ghc", ".ghb", ".ghn", ".thr", "iutk .bin", ".ghx.zst",
-                                "ADR .adr", "ADR .adrcbinf"},
+                                "ADR .adr", "ADR .adrcbinf", "Rust Editor .bin", "Rust Editor .bin.zst"},
                                saveFormat_);
                 }
                 y += 6;
@@ -3387,6 +3775,11 @@ private:
 #ifdef GH_ENABLE_GHX
                 if (ui_.button(row(), "Export GHX copy (unit notes only)")) exportGhxCopy();
 #endif
+                {  // a MIDI file of the chart, at the PPQ chosen (issue #233)
+                    double ppq = midiPpq();
+                    if (ui_.stepper(row(), "MIDI PPQ", ppq, 24, kMidiPpqMin, kMidiPpqMax, "%.0f")) setMidiPpq(int(std::lround(ppq)));
+                    if (ui_.button(row(), "Export MIDI (.mid)")) exportMidi();
+                }
                 if (ui_.button(half(0), "Reload audio")) reloadAudio();
                 if (ui_.button(half(1), reloadArmed_ ? "Reload: unsaved, again" : "Reload chart")) reloadChart();
                 y += 30 + gap;
@@ -3525,6 +3918,37 @@ private:
                     if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Cut section")) cutSection();
                     if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste section")) pasteSection();
                     y += 30 + gap;
+                }
+                if (rustType()) {  // the Rust Editor's section tools (issue #238)
+                    if (ui_.button(half(0), "Clear opponent side"))
+                        sectionTool("Cleared", [&](double a, double b) { return edtools::clearSide(notes_, a - 0.5, b - 0.5, keys_, 0); });
+                    if (ui_.button(half(1), "Clear player side"))
+                        sectionTool("Cleared", [&](double a, double b) { return edtools::clearSide(notes_, a - 0.5, b - 0.5, keys_, 1); });
+                    y += 30 + gap;
+                    {
+                        const float tw3 = (w - 8) / 3.0f;
+                        if (ui_.button({x, y, tw3 - 2, 30}, "Copy all notes")) copySectionRange(0, int(sections_.size()) - 1);
+                        if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "Paste all notes")) rustPaste(false);
+                        if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Paste next")) rustPaste(true);
+                        y += 30 + gap;
+                    }
+                    note("Paste all: from this section on, in place of its notes; next: on the section after.");
+                    static const std::vector<std::string> modes = {"Lanes, every section", "Before a time", "From the end", "Every note"};
+                    ui_.choice(row(), "Remove notes", modes, removeMode_, 128);
+                    const double lanes = double(2 * keys_);
+                    if (removeMode_ == 0) {
+                        const Rectangle r = row();
+                        gfx::text(FontId::Ui, "Lanes", r.x, r.y + 6, 18, kDim);
+                        ui_.stepper({r.x + 80, r.y, 150, r.height}, "", removeLaneFrom_, 1, 1, lanes, "%.0f");
+                        gfx::text(FontId::Ui, "to", r.x + 238, r.y + 6, 18, kDim);
+                        ui_.stepper({r.x + 262, r.y, r.width - 262, r.height}, "", removeLaneTo_, 1, 1, lanes, "%.0f");
+                    } else if (removeMode_ == 1) {
+                        ui_.stepper(row(), "Before (ms)", removeBeforeMs_, 100, 0, kNoTop, "%.0f");
+                    } else if (removeMode_ == 2) {
+                        ui_.stepper(row(), "Notes", removeCount_, 100, 1, kNoTop, "%.0f");
+                    }
+                    if (ui_.button(row(), "Remove notes from the chart")) rustRemove();
+                    y += 4;
                 }
                 if (ui_.button(half(0), "Clear the section")) clearSection(affectNotes_, affectEvents_);
                 if (ui_.button(half(1), "Duet (both sides)"))
@@ -3801,7 +4225,13 @@ private:
                     // The editors' widgets (issue #114), as Options > Editor look.
                     static const std::vector<std::string> looks = {"Psych Engine", "PulseForge"};
                     if (ui_.choice(row(), "Buttons", looks, app().settings.editorLook, 128)) app().saveSettings();
-                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom", "Psych"};
+                    // The editor's type (issue #238), as Options > Chart editor type.
+                    static const std::vector<std::string> types = {"Psych Engine", "Rust Editor"};
+                    int type = app().settings.editorType;
+                    if (ui_.choice(row(), "Editor type", types, type, 128)) setEditorType(type);
+                    note(type == 1 ? "The Rust Editor's tabs, keys (Controls tab) and tools; a click on a note selects it."
+                                   : "Psych Engine's: a click on a note deletes it.");
+                    static const std::vector<std::string> themes = {"Default", "Light", "Dark", "Custom", "Psych", "Graphite"};
                     if (ui_.choice(row(), "Theme", themes, theme_, 128)) saveEditorSettings();
                     if (theme_ == 3) {
                         static const char* names[3] = {"Lanes", "Camera side", "Background"};
@@ -3826,9 +4256,48 @@ private:
                 }
                 if (ui_.stepper(row(), "Undo steps", undoMax_, 10, 1, 10000, "%.0f")) saveEditorSettings();
                 if (ui_.check(row(), "No warning for unsaved changes", noWarn_)) saveEditorSettings();
+                if (ui_.check(row(), "Ctrl+Shift+Z redoes too", app().settings.editorShiftRedo)) app().saveSettings();
+#if !defined(__ANDROID__) && !defined(GH_IOS)
+                // SENAndrhevn23's Rust Editor, the program (issue #238).
+                heading("Rust Editor (the program)");
+                if (ui_.button(row(), "Open this chart in the Rust Editor")) openInRustEditor();
+                if (ui_.button(half(0), "Choose its program")) {
+                    app().settings.rustEditorPath.clear();
+                    openInRustEditor();
+                }
+                if (ui_.button(half(1), "Get the Rust Editor")) platform::openUrl("https://github.com/SENAndrhevn23/Rust-Editor");
+                y += 30 + gap;
+                note(app().settings.rustEditorPath.empty() ? std::string("Its program: not chosen yet.")
+                                                           : "Its program: " + app().settings.rustEditorPath);
+#endif
                 break;
             }
             case 5: {  // Spam: JS Engine's "Note Spamming" tab, on a range (issue #86)
+                if (rustType()) {  // the Rust Editor's spamming (issue #238)
+                    heading("Spamming (as in the Rust Editor)");
+                    ui_.stepper(row(), "Density (notes a row)", rustDensity_, 1, 1.0 / 64, 1e6, "%.6g");
+                    ui_.stepper(row(), "Strength (rows)", rustStrength_, 1, 1, 4096, "%.0f");
+                    {
+                        const double lanes = double(2 * keys_);
+                        const Rectangle r = row();
+                        gfx::text(FontId::Ui, "Lanes", r.x, r.y + 6, 18, kDim);
+                        ui_.stepper({r.x + 80, r.y, 150, r.height}, "", rustLaneFrom_, 1, 1, lanes, "%.0f");
+                        gfx::text(FontId::Ui, "to", r.x + 238, r.y + 6, 18, kDim);
+                        ui_.stepper({r.x + 262, r.y, r.width - 262, r.height}, "", rustLaneTo_, 1, 1, lanes, "%.0f");
+                    }
+                    if (ui_.button(row(), "Spam notes across grids (from the line)")) rustSpamAcross();
+                    ui_.check(row(), "EZ spam: a click fills its lane's rows", rustEz_);
+                    note("A row is a snap of the grid; each note is a note of its own.");
+                    {
+                        const float tw3 = (w - 8) / 3.0f;
+                        if (ui_.button({x, y, tw3 - 2, 30}, "Holds x2")) rustSectionTool(0);
+                        if (ui_.button({x + tw3 + 2, y, tw3 - 2, 30}, "A step later")) rustSectionTool(1);
+                        if (ui_.button({x + 2 * tw3 + 4, y, tw3 - 2, 30}, "Duplicate")) rustSectionTool(2);
+                        y += 30 + gap;
+                    }
+                    note("On the section at the line; Duplicate: half a section later.");
+                    y += 4;
+                }
                 heading("Note Spamming (as in JS Engine)");
                 ui_.check(row(), "Enable EZ Spam Mode", ezMode_);
                 auto twoButtons = [&](const char* a, const char* b, double& v, double lo, double hi) {
@@ -3845,6 +4314,53 @@ private:
                 note(ezMode_ ? TextFormat("Each note placed becomes %s notes, %.4g per step.", fmtCount(Count::fromDouble(placed)).c_str(), ezMult_)
                              : "Placing a note places Spam Count x Spam Multiplier notes when on.");
                 y += 4;
+                heading("Patterns (as in ADR Engine)");
+                ui_.check(row(), "Spam along a pattern", ezPattern_);
+                if (ezPattern_) {
+                    const auto& presets = edtools::patternPresets();
+                    static std::vector<std::string> names;
+                    if (names.empty())
+                        for (const auto& pr : presets) names.push_back(pr.name);
+                    if (ui_.choice(row(), "Pattern", names, ezPreset_, 128) && presets[size_t(ezPreset_)].steps[0]) {
+                        edtools::setPattern(ezPat_, presets[size_t(ezPreset_)].steps);
+                        ezPatLen_ = ezPat_.length;
+                    }
+                    if (ui_.stepper(row(), "Steps", ezPatLen_, 1, 1, 16, "%.0f")) {
+                        ezPat_.length = int(ezPatLen_);
+                        syncPatternPreset();
+                    }
+                    // The steps, eight a row: a click turns one to the next arrow.
+                    static const char* const kStep[] = {"L", "D", "U", "R"};
+                    for (int line = 0; line < 2 && line * 8 < ezPat_.length; ++line) {
+                        const Rectangle r = row();
+                        const float bw = (r.width - 7 * 4) / 8;
+                        for (int i = 0; i < 8 && line * 8 + i < ezPat_.length; ++i) {
+                            uint8_t& st = ezPat_.steps[line * 8 + i];
+                            if (ui_.button({r.x + float(i) * (bw + 4), r.y, bw, r.height}, kStep[st & 3])) {
+                                st = uint8_t((st + 1) & 3);
+                                syncPatternPreset();
+                            }
+                        }
+                    }
+                    if (ui_.button(half(0), "Reverse")) {
+                        edtools::reversePattern(ezPat_);
+                        syncPatternPreset();
+                    }
+                    if (ui_.button(half(1), "Mirror")) {
+                        edtools::mirrorPattern(ezPat_);
+                        syncPatternPreset();
+                    }
+                    y += 30 + gap;
+                    note(TextFormat(i18n::trf("From the lane clicked: %s"), edtools::patternText(ezPat_).c_str()));
+                    ui_.stepper(row(), "End gap %", ezEndGap_, 1, 0, 50, "%.0f");
+                    ezPat_.endGapPct = ezEndGap_;
+                    note(ezEndGap_ > 0 ? TextFormat(i18n::trf("Each gap shorter: the last one %.0f percent of the first."), ezEndGap_)
+                                       : "0: the notes evenly apart.");
+                    ui_.check(row(), "A click on a note erases the pattern", ezErase_);
+                    if (ezErase_) ui_.stepper(row(), "Cycles", ezCycles_, 1, 1, 64, "%.0f");
+                    note("Spam Scroll Amount is not used along a pattern.");
+                    y += 4;
+                }
                 {
                     static const std::vector<std::string> ranges = {"This section", "Sections of the range", "The whole chart"};
                     ui_.choice(row(), "Tools act on", ranges, spamRange_, 128);
@@ -3923,8 +4439,12 @@ private:
                 heading("Echo (as in Threadripper)");
                 note("The notes again, each copy as long as the last");
                 note("one times the ratio, a gap apart.");
-                static const std::vector<std::string> sources = {"This section", "Sections of the range"};
+                static const std::vector<std::string> sources = {"This section", "Sections of the range", "Selected notes"};
                 ui_.choice(row(), "Source", sources, echoSource_, 128);
+                if (echoSource_ == 2) {  // issue #226: the selected notes alone, wherever they are
+                    note("The selected notes, the copies after the last");
+                    note("of them (the copies are not selected).");
+                }
                 if (echoSource_ == 1) {
                     const Rectangle r = row();
                     gfx::text(FontId::Ui, "Sections", r.x, r.y + 6, 18, kDim);
@@ -3951,7 +4471,17 @@ private:
                 ui_.choice(row(), "Holds", holds, echo_.holds, 128);
                 ui_.check(row(), "Copies on the snap", echo_.snap);
                 ui_.check(row(), "Not where a note already is", echo_.skipTaken);
-                {
+                if (echoSource_ == 2) {
+                    const Stats& st = stats();
+                    if (st.selected == 0) {
+                        note("No notes selected.");
+                    } else {
+                        const double first = notes_[st.firstSel].t, stepMs = 15000.0 / bpmAt(first);
+                        const double len = echo_.lengthSteps > 0 ? echo_.lengthSteps * stepMs
+                                                                 : notes_[st.lastSel].t - first + (st.selMinGap > 0 ? st.selMinGap : stepMs);
+                        note(TextFormat("%s selected: %.0f ms; copy 1: %.0f ms", fmtThousands((long long)st.selected).c_str(), len, len * echo_.ratio));
+                    }
+                } else {
                     double a = 0, b = 0;
                     echoSpan(a, b);
                     const double stepMs = 15000.0 / bpmAt(a + 0.5);
@@ -3960,6 +4490,34 @@ private:
                 }
                 if (ui_.button(row(), "Echo")) doEcho();
                 if (!echoInfo_.empty()) note(echoInfo_);
+                break;
+            }
+            case 8: {  // Optimiser: the Rust Editor's (issue #238)
+                heading("Optimiser (as in the Rust Editor)");
+                Settings& st = app().settings;
+                double op = st.editorNoteOpacity;
+                if (ui_.stepper(row(), "Note opacity (%)", op, 5, 0, 100, "%.0f")) {
+                    st.editorNoteOpacity = int(std::lround(op));
+                    app().saveSettings();
+                }
+                note("0: no notes or holds drawn, the fastest; the chart is the same.");
+                if (ui_.check(row(), "Low-latency grid", st.editorLowLatency)) app().saveSettings();
+                note("No checkerboard, no waveform: the lines and the notes alone.");
+                note("Charts of millions of notes draw fast either way: a row");
+                note("of the grid draws one note a lane (stacks, counted).");
+                break;
+            }
+            case 9: {  // Controls: the Rust Editor's keys, as this editor has them
+                heading("Controls (Rust Editor type)");
+                static const char* const kKeys[] = {
+                    "Click: put a note (EZ spam on: fill the lane's rows)", "Click a note: select it (Ctrl: add or remove)",
+                    "Right click: delete a note", "Shift + drag: select a box",
+                    "E / P: holds of the selection a snap longer; Q shorter", "N / M: lanes narrower / wider",
+                    "J / L: the lanes one over (wide charts)", "I / K or W / S: a row up / down", "A / D: a section back / on",
+                    "R: swap the sides (selection or section)", "Left / Right: the snap", "Z / X: zoom", "Space: play / pause",
+                    "Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z): undo / redo", "Ctrl+C / X / V: copy, cut, paste", "Ctrl+S: save; Enter: save and play",
+                    "Tab: must hit; T: note type; Del: delete", "F1: every key; F6: the advanced editor"};
+                for (const char* k : kKeys) note(k);
                 break;
             }
             default: break;
@@ -4059,17 +4617,28 @@ private:
     }
     void doEcho() {
         double a = 0, b = 0;
-        echoSpan(a, b);
+        if (echoSource_ == 2) {  // issue #226: the tempo and the snap from the first selected note's section
+            const Stats& st = stats();
+            if (st.selected == 0) {
+                echoInfo_ = "No notes selected to echo";
+                flash(echoInfo_);
+                return;
+            }
+            a = sectionStart(sectionAt(notes_[st.firstSel].t)) - 0.5;
+        } else {
+            echoSpan(a, b);
+        }
         edtools::EchoOptions o = echo_;
         const double stepMs = 15000.0 / bpmAt(a + 0.5);
         o.snapMs = 60000.0 / bpmAt(a + 0.5) * snapBeats();
         o.snapBase = a + 0.5;
         snapshot();
         const double endMs = std::max(songLength(), sectionStart(int(sections_.size())));
-        const edtools::EchoResult r = edtools::echo(notes_, a, b, stepMs, endMs, keys_, o, 5000000);
+        const edtools::EchoResult r = echoSource_ == 2 ? edtools::echoSelected(notes_, stepMs, endMs, keys_, o, 5000000)
+                                                       : edtools::echo(notes_, a, b, stepMs, endMs, keys_, o, 5000000);
         dirty_ = statsDirty_ = true;
         if (r.tooMany) echoInfo_ = "Too many: 5,000,000 notes at most an echo";
-        else if (r.source == 0) echoInfo_ = "No notes to echo there";
+        else if (r.source == 0) echoInfo_ = echoSource_ == 2 ? "No notes selected to echo" : "No notes to echo there";
         else
             echoInfo_ = TextFormat("%s notes added%s%s", fmtThousands((long long)r.added).c_str(),
                                    r.skipped ? TextFormat(", %s skipped", fmtThousands((long long)r.skipped).c_str()) : "",
@@ -4264,7 +4833,8 @@ private:
         s.editorMetroOffset = float(metroOffset_);
         app().saveSettings();
     }
-    // The grid's colours: Default, Light, Dark, the player's own or Psych's.
+    // The grid's colours: Default, Light, Dark, the player's own, Psych's or
+    // Graphite (the Rust Editor's).
     // `cell` darkens (or lightens) every other cell of the Psych grid; `light`:
     // light cells, so what is written on them is dark.
     struct Theme {
@@ -4296,6 +4866,9 @@ private:
                         Color{ink.r, ink.g, ink.b, 120}, Color{ink.r, ink.g, ink.b, 50}, Color{ink.r, ink.g, ink.b, 110}, ink,
                         lightCells ? Color{0, 0, 0, 16} : Color{255, 255, 255, 12}, lightCells};
             }
+            case 5:  // Graphite, the Rust Editor's (issue #238): dark grey panels, light grey ink
+                return {{31, 33, 36, 255}, {39, 42, 46, 255}, {50, 53, 58, 255}, {58, 50, 60, 255}, {36, 38, 42, 255},
+                        {225, 228, 232, 100}, {225, 228, 232, 36}, {72, 76, 82, 200}, {225, 228, 232, 255}, {255, 255, 255, 8}};
             default:
                 return {{14, 10, 22, 255}, {28, 22, 40, 255}, {44, 34, 66, 255}, {54, 40, 52, 255}, {24, 18, 34, 255},
                         {110, 90, 150, 140}, {80, 66, 110, 70}, {70, 58, 96, 160}, {255, 255, 255, 255}};
@@ -4325,20 +4898,20 @@ private:
         const float y = bar.y, mw = (bar.width - 2 * mg) / 3, mh = bar.height, x0 = bar.x;
         auto tick = [](bool on, const std::string& s) { return std::string(on ? "[x] " : "[ ] ") + s; };
         static const char* waves[] = {"Off", "Instrumental", "Player voices", "Opponent voices"};
-        static const char* themes[] = {"Default", "Light", "Dark", "Custom", "Psych"};
+        static const char* themes[] = {"Default", "Light", "Dark", "Custom", "Psych", "Graphite"};
         static const char* previews[] = {"Off", "Notes only", "Full visuals"};
-        enum { F_New, F_S1, F_Open, F_Auto, F_Events, F_S2, F_Save, F_Play, F_ExpEvents, F_ExpVSlice, F_S3, F_Audio, F_Chart, F_S4, F_Exit };
+        enum { F_New, F_S1, F_Open, F_Auto, F_Events, F_S2, F_Save, F_Play, F_ExpEvents, F_ExpVSlice, F_S3, F_Audio, F_Chart, F_Rust, F_S4, F_Exit };
         const int f = ui_.menu("m:file", {x0, y, mw, mh}, "File",
                                {"New chart", "-", "Open chart...", "Open autosave...", "Open events...", "-", "Save\tCtrl+S",
-                                "Save and play\tENTER", "Export events.json", "Export as V-Slice", "-", "Reload audio", "Reload chart", "-",
-                                "Exit\tESC"},
+                                "Save and play\tENTER", "Export events.json", "Export as V-Slice", "-", "Reload audio", "Reload chart",
+                                "Open in the Rust Editor", "-", "Exit\tESC"},
                                290);
         switch (f) {
             case F_New: newChart(); break;
             case F_Open:
                 if (confirmDiscard("Open chart"))
                     startPick(kPickChart, "A chart (Psych, JS Engine, V-Slice, .ghx...)",
-                              "*.json;*.ghx;*.zst;*.bin;*.thr;*.raid;*.adr;*.tbl;*.adrc;*.adrcbin;*.adrcx;*.adrcbinf");
+                              "*.json;*.ghx;*.zst;*.bin;*.thr;*.raid;*.adr;*.tbl;*.adrc;*.adrcbin;*.adrcx;*.adrcbinf;*.ghc;*.ghb;*.ghn");
                 break;
             case F_Auto: listAutosaves(); break;
             case F_Events: startPick(kPickEvents, "Events (events.json or a chart)", "*.json"); break;
@@ -4350,13 +4923,14 @@ private:
             case F_ExpVSlice: exportVSlice(); break;
             case F_Audio: reloadAudio(); break;
             case F_Chart: reloadChart(); break;
+            case F_Rust: openInRustEditor(); break;
             case F_Exit: leave(); break;
             default: break;
         }
         enum { E_Undo, E_Redo, E_S1, E_Copy, E_Cut, E_Paste, E_CopySec, E_PasteSec, E_S2, E_SelSec, E_SelAll, E_Unsel, E_Del, E_S3, E_Mirror,
                E_Swap, E_Duet, E_S4, E_ClearSec, E_ClearNotes, E_ClearEvents };
         const int e = ui_.menu("m:edit", {x0 + mw + mg, y, mw, mh}, "Edit",
-                               {"Undo\tCtrl+Z", "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "Copy the section",
+                               {"Undo\tCtrl+Z", app().settings.editorShiftRedo ? "Redo\tCtrl+Y, Ctrl+Shift+Z" : "Redo\tCtrl+Y", "-", "Copy\tCtrl+C", "Cut\tCtrl+X", "Paste\tCtrl+V", "Copy the section",
                                 "Paste on the section", "-",
                                 "Select the section\tCtrl+A", "Select every note", "Unselect", "Delete the selected\tDEL", "-",
                                 "Mirror lanes\tM", "Swap sides", "Duet (both sides)", "-", "Clear the section", "Clear every note",
@@ -4386,13 +4960,14 @@ private:
             case E_ClearEvents: clearAll(false, true); break;
             default: break;
         }
-        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Grid, V_Preview, V_S3, V_Help, V_Adv };
+        enum { V_In, V_Out, V_S1, V_Lines, V_Types, V_Nps, V_Buddies, V_S2, V_Wave, V_Theme, V_Grid, V_Preview, V_Type, V_S3, V_Help, V_Adv };
         const int v = ui_.menu("m:view", {x0 + 2 * (mw + mg), y, mw, mh}, "View",
                                {"Zoom in\tX", "Zoom out\tZ", "-", tick(view_ & kViewLines, "Snap lines"),
                                 tick(view_ & kViewTypes, "Note type names"), tick(view_ & kViewNps, "Notes a second graph"),
                                 tick(view_ & kViewBuddies, "Lil' Buddies"), "-", std::string("Waveform: ") + waves[wave_ & 3],
-                                std::string("Theme: ") + themes[std::clamp(theme_, 0, 4)], std::string("Grid: ") + (grid_ ? "Lines" : "Psych (cells)"),
+                                std::string("Theme: ") + themes[std::clamp(theme_, 0, 5)], std::string("Grid: ") + (grid_ ? "Lines" : "Psych (cells)"),
                                 std::string("Preview: ") + previews[std::clamp(previewMode_, 0, 2)],
+                                std::string("Editor type: ") + (rustType() ? "Rust Editor" : "Psych Engine"),
                                 "-", "Keys and mouse\tF1", "Advanced editor\tF6"},
                                290);
         switch (v) {
@@ -4407,7 +4982,7 @@ private:
                 saveEditorSettings();
                 break;
             case V_Theme:
-                theme_ = (theme_ + 1) % 5;
+                theme_ = (theme_ + 1) % 6;
                 saveEditorSettings();
                 break;
             case V_Grid:
@@ -4418,6 +4993,7 @@ private:
                 previewMode_ = (previewMode_ + 1) % 3;
                 savePreview();
                 break;
+            case V_Type: setEditorType(rustType() ? 0 : 1); break;
             case V_Help: help_ = !help_; break;
             case V_Adv: setAdvanced(!advanced_); break;
             default: break;
@@ -4844,12 +5420,33 @@ private:
             {"HOME / F", "the whole song / the selected"}, {"LEFT / RIGHT", "a pixel on (SHIFT: a snap)"},
             {", / .", "previous / next event"},          {"Ctrl+C / X / V", "copy / cut / paste at the line"},
             {"Ctrl+D", "duplicate at the line"},        {"Ctrl+A", "select every event"},
-            {"DEL, BACKSPACE", "remove the selected"},  {"Ctrl+Z / Y", "undo / redo"},
+            {"DEL, BACKSPACE", "remove the selected"},  {"Ctrl+Z / Y, Ctrl+Shift+Z", "undo / redo"},
+            {"F8", "the console (scripts' messages)"},
             {"Drag the cross", "Camera Follow Pos: where"}, {"Ctrl + click the preview", "a Camera Follow Pos there"},
             {"Ctrl+S", "save"},                         {"F6, ESC", "back to the chart"},
             {"F1", "close this"}};
         if (advanced_) {
             drawKeyList("Advanced event editor: keys and mouse", advLines, int(std::size(advLines)));
+            return;
+        }
+        // The Rust Editor's type (issue #238): its keys.
+        static const char* rustLines[][2] = {
+            {"SPACE", "play / pause"},               {"ENTER", "save and play"},
+            {"Wheel, W/S, I/K", "a row (SHIFT: 4)"}, {"A/D, PAGE UP/DOWN", "sections (SHIFT: 4)"},
+            {"HOME / END", "start / end"},           {"LEFT / RIGHT", "snap"},
+            {"Z / X", "zoom"},                       {"N / M", "lanes narrower / wider"},
+            {"J / L", "lanes over (wide charts)"},   {"Click", "a note (EZ spam: its rows)"},
+            {"Click a note", "select it (Ctrl: more)"}, {"Right click", "remove"},
+            {"SHIFT + drag", "select a box"},        {"Drag down a new note", "a hold"},
+            {"E / P, Q", "hold longer / shorter"},   {"R", "swap sides"},
+            {"T", "next note type"},                 {"TAB", "camera side of the section"},
+            {"Ctrl+C / X / V", "copy / cut / paste"}, {"Ctrl+A", "select the section"},
+            {"Ctrl+Z / Y, Ctrl+Shift+Z", "undo / redo"}, {"DEL", "delete (the section with none)"},
+            {"[ / ]", "section BPM"},                {"- / =", "scroll speed"},
+            {"Ctrl+S, F2", "save"},                  {"F6", "advanced event editor"},
+            {"F1, ESC", "close this"}};
+        if (rustType()) {
+            drawKeyList("Chart editor (Rust Editor type): keys and mouse", rustLines, int(std::size(rustLines)));
             return;
         }
         static const char* lines[][2] = {
@@ -4863,7 +5460,7 @@ private:
             {"T", "next note type"},                 {"TAB", "camera side of the section"},
             {"Ctrl+C / X / V", "copy / cut / paste"}, {"Ctrl+A", "select the section"},
             {"Section tab", "copy / cut / paste the section"},
-            {"Ctrl+Z / Y, F3", "undo / redo"},       {"DEL", "delete (the section with none)"},
+            {"Ctrl+Z / Y, F3", "undo / redo (Ctrl+Shift+Z too)"}, {"DEL", "delete (the section with none)"},
             {"M", "mirror lanes"},                   {"[ / ]", "section BPM"},
             {"- / =", "scroll speed"},               {"1 to 0", "Vortex: a note at the line"},
             {"Ctrl+S, F2", "save"},                  {"F6", "advanced event editor"},
@@ -4895,7 +5492,12 @@ private:
     // whole song down to a microsecond a pixel. Clips are moved and stretched
     // with the mouse, their values set in the inspector, and the song plays
     // above as the game shows it, at the playhead, changing with them.
-    static constexpr float kTlLabelW = 136, kTlRulerH = 22, kTlSongH = 34, kTlRowH = 24;
+    static constexpr float kTlLabelW = 136, kTlRulerH = 22, kTlSongH = 34;
+    // A track's height (issue #229, as patch.aul's layer sizes): small, normal or large.
+    float tlRowH() const {
+        static constexpr float kH[3] = {22, 24, 31};
+        return kH[std::clamp(app().settings.editorTrackHeight, 0, 2)];
+    }
     static constexpr double kTlMaxPpm = 1000.0;  // pixels a millisecond: a microsecond a pixel
     static float vdist(Vector2 a, Vector2 b) { return std::hypot(a.x - b.x, a.y - b.y); }
     // The selection without events that are gone (the chart changed under it).
@@ -5344,6 +5946,7 @@ private:
         const bool alt = in.isDown(KEY_LEFT_ALT) || in.isDown(KEY_RIGHT_ALT);
         if (in.pressed(KEY_P)) playSelection();
         if (in.pressed(KEY_L)) toggleLoop();
+        if (in.pressed(KEY_F8)) console_ = !console_;  // the scripts' messages (issue #229)
         if (in.pressed(KEY_HOME)) tlFit();
         if (in.pressed(KEY_END)) {
             cur_ = songLength();
@@ -5353,11 +5956,12 @@ private:
         const float px = clampv(tlX(cur_), tlX0(), tlX1());
         if (in.pressed(KEY_EQUAL) || in.pressed(KEY_KP_ADD)) tlZoomAt(1.5, px);
         if (in.pressed(KEY_MINUS) || in.pressed(KEY_KP_SUBTRACT)) tlZoomAt(1.0 / 1.5, px);
-        if ((ctrl && in.pressed(KEY_Z)) || in.pressed(KEY_F3)) {
+        const bool shiftRedo = ctrl && shift && app().settings.editorShiftRedo && in.pressed(KEY_Z);  // patch.aul's (issue #229)
+        if ((ctrl && in.pressed(KEY_Z) && !shiftRedo) || in.pressed(KEY_F3)) {
             undo();
             tlUnselect();
         }
-        if (ctrl && in.pressed(KEY_Y)) {
+        if ((ctrl && in.pressed(KEY_Y)) || shiftRedo) {
             redo();
             tlUnselect();
         }
@@ -5428,7 +6032,8 @@ private:
         }
         DrawRectangleRec({0, 0, gfx::W, 40}, Color{8, 5, 14, 235});
         drawAdvBar();
-        drawAdvPreview(live);
+        if (console_) drawConsole(live);
+        else drawAdvPreview(live);
         drawInspector();
         drawTimeline(live);
         // The bar between the top and the timeline: dragged, the timeline grows or shrinks.
@@ -5481,7 +6086,18 @@ private:
         if (ui_.button({x, y, 34, h}, ">>")) gotoEvent(1);
         x += 38;
         if (ui_.button({x, y, 58, h}, "Loop", advLoop_)) toggleLoop();
-        x += 66;
+        x += 62;
+        {  // the console (F8), red while it holds errors not looked at
+            uint64_t errors = 0, warnings = 0;
+            ScriptConsole::get().counts(errors, warnings);
+            const bool unseen = !console_ && ScriptConsole::get().serial() != consoleSeen_ && errors > consoleSeenErrors_;
+            if (ui_.button({x, y, 84, h}, unseen ? "Console!" : "Console", console_)) console_ = !console_;
+            if (console_) {
+                consoleSeen_ = ScriptConsole::get().serial();
+                consoleSeenErrors_ = errors;
+            }
+            x += 92;
+        }
         gfx::text(FontId::Ui, fmtClock(cur_, tlDecimals()), x, 4, 19, kInk);
         gfx::text(FontId::Ui, TextFormat("step %.3f   section %d", beatAt(cur_) * 4.0, sectionAt(cur_)), x, 23, 13, kDim);
         // The snap: off, or a part of a bar.
@@ -5492,6 +6108,84 @@ private:
             advSnap_ = idx > 0;
             if (idx > 0) snapIdx_ = idx - 1;
         }
+    }
+
+    // The console (issue #229, as patch.aul's): the song's scripts'
+    // messages - prints light blue (or the script's colour), warnings
+    // yellow, errors red - newest at the bottom, with their times or not;
+    // the wheel goes back through them.
+    void drawConsole(bool live) {
+        const Rectangle area = advPreviewArea();
+        DrawRectangleRounded(area, 0.02f, 6, Color{8, 5, 14, 255});
+        ScriptConsole& con = ScriptConsole::get();
+        Settings& st = app().settings;
+        uint64_t errors = 0, warnings = 0;
+        con.counts(errors, warnings);
+        const float top = area.y + 6, bx = area.x + 10;
+        gfx::text(FontId::Ui, "Console", bx, top + 4, 20, kHead);
+        gfx::text(FontId::Ui, TextFormat(i18n::trf("%llu errors, %llu warnings"), (unsigned long long)errors, (unsigned long long)warnings),
+                  bx + 100, top + 8, 15, errors ? gfx::rgb(0xFF6070) : kDim);
+        float rx = area.x + area.width - 10;
+        auto rightButton = [&](float w, const char* label, bool on = false) {
+            rx -= w;
+            const bool hit = live && ui_.button({rx, top, w, 28}, label, on);
+            rx -= 6;
+            return hit;
+        };
+        if (rightButton(70, "Copy")) {
+            std::string all;
+            for (const ConsoleLine& l : con.lines()) all += consoleText(l, st.editorConsoleTimes) + "\n";
+            SetClipboardText(all.c_str());
+            flash(TextFormat(i18n::trf("%zu lines copied"), con.size()));
+        }
+        if (rightButton(70, "Clear")) {
+            con.clear();
+            consoleScroll_ = 0;
+        }
+        if (rightButton(80, "Times", st.editorConsoleTimes)) {
+            st.editorConsoleTimes = !st.editorConsoleTimes;
+            app().saveSettings();
+        }
+        const Rectangle list{area.x + 6, top + 36, area.width - 12, area.y + area.height - top - 42};
+        DrawRectangleRec(list, Color{0, 0, 0, 120});
+        const float lh = 19;
+        const size_t shown = size_t(std::max(1.0f, std::floor((list.height - 8) / lh)));
+        const size_t total = con.size();
+        const size_t maxBack = total > shown ? total - shown : 0;
+        if (live && CheckCollisionPointRec(ui_.mouse, list) && ui_.wheel != 0) {
+            consoleScroll_ = std::clamp(consoleScroll_ + long(std::lround(ui_.wheel * 3)), 0L, long(maxBack));
+            ui_.wheel = 0;
+        }
+        consoleScroll_ = std::clamp(consoleScroll_, 0L, long(maxBack));
+        const size_t from = total > shown ? total - shown - size_t(consoleScroll_) : 0;
+        ui_.beginClip(list);
+        float y = list.y + 4;
+        if (total == 0) {
+            gfx::text(FontId::Ui, "Nothing yet: the song's scripts' prints, warnings and errors come here", list.x + 8, y, 16, kDim);
+            gfx::text(FontId::Ui, "(play the song in the preview: SPACE).", list.x + 8, y + lh, 16, kDim);
+        }
+        for (const ConsoleLine& l : con.range(from, shown)) {
+            Color c = l.kind == 2 ? Color{255, 90, 100, 255} : l.kind == 1 ? Color{255, 214, 80, 255} : Color{150, 205, 255, 255};
+            if (l.kind == 0 && (l.argb & 0xFFFFFFu) != 0xFFFFFFu) c = Color{(unsigned char)(l.argb >> 16), (unsigned char)(l.argb >> 8), (unsigned char)l.argb, 255};
+            gfx::text(FontId::Ui, consoleText(l, st.editorConsoleTimes), list.x + 8, y, 16, c);
+            y += lh;
+        }
+        ui_.endClip();
+        if (consoleScroll_ > 0)
+            gfx::text(FontId::Ui, TextFormat(i18n::trf("%ld newer below (wheel)"), consoleScroll_), list.x + list.width - 10,
+                      list.y + list.height - 22, 14, kDim, Align::Right);
+    }
+    static std::string consoleText(const ConsoleLine& l, bool times) {
+        std::string out;
+        if (times) {
+            char stamp[16] = "";
+            const std::time_t t = l.at;
+            if (const std::tm* lt = std::localtime(&t)) std::strftime(stamp, sizeof stamp, "%H:%M:%S", lt);
+            out = std::string("[") + stamp + "] ";
+        }
+        if (l.kind == 2) out += "ERROR: ";
+        else if (l.kind == 1) out += "WARNING: ";
+        return out + l.text;
     }
 
     // The song as the game plays it, at the playhead; Camera Follow Pos
@@ -5937,6 +6631,10 @@ private:
                 putAtLine({e});
             }
             heading("The timeline");
+            {  // the tracks' height (issue #229, as patch.aul's layer sizes)
+                static const std::vector<std::string> sizes = {"Small", "Normal", "Large"};
+                if (ui_.choice(row(), "Tracks", sizes, app().settings.editorTrackHeight, 92)) app().saveSettings();
+            }
             note("Click a clip: select it (SHIFT: more).");
             note("Drag it: when; drag its end: how long.");
             note("Double click a track: a new one there.");
@@ -5966,7 +6664,7 @@ private:
         // The tracks: the song's own scripts first (issue #102: when each one
         // runs), then one for each event name.
         const int nS = int(scriptClips_.size()), nRows = int(tlNames_.size()), nAll = nS + nRows;
-        const float shownRows = std::floor(rowsH / kTlRowH);
+        const float shownRows = std::floor(rowsH / tlRowH());
         const float maxRows = std::max(0.0f, float(nAll) - shownRows);
         const bool over = live && m.x >= 8 && m.x <= gfx::W - 8 && m.y >= top && m.y <= gfx::H - 8;
         const float grab = platform::touchFirst() ? 12.0f : 5.0f;  // how near a clip's end grabs it (a finger: nearer)
@@ -6030,27 +6728,27 @@ private:
         EndScissorMode();
         // ---- tracks: their names on the left, their clips on the right
         const int firstRow = int(tlRowScroll_);
-        auto rowY = [&](int r) { return rowsY + (float(r) - tlRowScroll_) * kTlRowH; };
+        auto rowY = [&](int r) { return rowsY + (float(r) - tlRowScroll_) * tlRowH(); };
         clipTo(8, rowsY, gfx::W - 16, rowsH);
         for (int d = firstRow; d < nAll && rowY(d) < rowsY + rowsH; ++d) {
             const float y = rowY(d);
-            if (d % 2 == 0) DrawRectangleRec({x0, y, x1 - x0, kTlRowH}, Color{255, 255, 255, 8});
+            if (d % 2 == 0) DrawRectangleRec({x0, y, x1 - x0, tlRowH()}, Color{255, 255, 255, 8});
             if (d < nS) {  // a script: its file
-                DrawRectangleRec({10, y + 1, kTlLabelW - 4, kTlRowH - 2}, Color{16, 32, 42, 255});
-                DrawRectangleRec({10, y + 1, 4, kTlRowH - 2}, kScriptInk);
-                clipTo(16, std::max(rowsY, y), kTlLabelW - 10, kTlRowH);
+                DrawRectangleRec({10, y + 1, kTlLabelW - 4, tlRowH() - 2}, Color{16, 32, 42, 255});
+                DrawRectangleRec({10, y + 1, 4, tlRowH() - 2}, kScriptInk);
+                clipTo(16, std::max(rowsY, y), kTlLabelW - 10, tlRowH());
                 gfx::text(FontId::Ui, scriptClips_[size_t(d)].file, 18, y + 4, 15, kScriptInk);
                 clipTo(8, rowsY, gfx::W - 16, rowsH);
                 continue;
             }
             const int r = d - nS;
-            DrawRectangleRec({10, y + 1, kTlLabelW - 4, kTlRowH - 2}, Color{30, 22, 48, 255});
-            DrawRectangleRec({10, y + 1, 4, kTlRowH - 2}, tlColours_[size_t(r)]);
-            clipTo(16, std::max(rowsY, y), kTlLabelW - 44, kTlRowH);
+            DrawRectangleRec({10, y + 1, kTlLabelW - 4, tlRowH() - 2}, Color{30, 22, 48, 255});
+            DrawRectangleRec({10, y + 1, 4, tlRowH() - 2}, tlColours_[size_t(r)]);
+            clipTo(16, std::max(rowsY, y), kTlLabelW - 44, tlRowH());
             gfx::text(FontId::Ui, tlNames_[size_t(r)].empty() ? "(no name)" : tlNames_[size_t(r)], 18, y + 4, 15, kInk);
             clipTo(8, rowsY, gfx::W - 16, rowsH);
             gfx::text(FontId::Ui, shortCount(Count(tlCounts_[size_t(r)])), kTlLabelW - 24, y + 6, 12, kDim, Align::Right);
-            const Rectangle plus{kTlLabelW - 18, y + 3, 18, kTlRowH - 6};
+            const Rectangle plus{kTlLabelW - 18, y + 3, 18, tlRowH() - 6};
             if (live && ui_.button(plus, "+")) {  // one more at the line, like the last one before it
                 const double at = advSnap_ ? msAtBeat(snapBeat(beatAt(cur_))) : cur_;
                 advInsert({likeNeighbour(tlNames_[size_t(r)], at)});
@@ -6122,7 +6820,7 @@ private:
         int hotRow = -1, hotScript = -1, hotPart = 0;
         bool onScripts = false;
         if (live && m.x >= x0 - grab && m.x <= x1 + grab && m.y >= rowsY && m.y < rowsY + rowsH) {
-            const int d = int(std::floor((m.y - rowsY) / kTlRowH + tlRowScroll_));
+            const int d = int(std::floor((m.y - rowsY) / tlRowH() + tlRowScroll_));
             if (d >= 0 && d < nS) {
                 onScripts = true;
                 float xa = 0, xb = 0;
@@ -6159,7 +6857,7 @@ private:
             float xa = 0, xb = 0;
             scriptX(c, xa, xb);
             if (xb < x0 - 8 || xa > x1 + 8) continue;
-            const float y = rowY(d) + 3, h = kTlRowH - 6;
+            const float y = rowY(d) + 3, h = tlRowH() - 6;
             const bool sel = scriptSel_ == d, hot = hotScript == d;
             const bool on = cur_ >= c.startMs && cur_ <= scriptEnd(c);
             const bool never = c.endMs >= 0 && c.endMs <= c.startMs;  // the game never runs it
@@ -6184,7 +6882,7 @@ private:
             const Clip& c = clips[k];
             const psych::ChartEvent& e = events_[size_t(c.i)];
             const int r = c.row - nS;
-            const float y = rowY(c.row) + 3, h = kTlRowH - 6, cy = y + h * 0.5f;
+            const float y = rowY(c.row) + 3, h = tlRowH() - 6, cy = y + h * 0.5f;
             const Color col = tlColours_[size_t(r)];
             const double ta = e.timeMs + (c.sel ? moveBy : 0.0);
             const bool on = cur_ >= ta && cur_ <= ta + (tlEnd_[size_t(c.i)] - e.timeMs) && tlEnd_[size_t(c.i)] > e.timeMs;
@@ -6388,8 +7086,8 @@ private:
             if (!down) {
                 tlDrag_ = 0;
                 const double ta = tlMs(std::max(x0, b.x)), tb = tlMs(std::min(x1, b.x + b.width));
-                const int ra = int(std::floor((b.y - rowsY) / kTlRowH + tlRowScroll_)) - nS;
-                const int rb = int(std::floor((b.y + b.height - rowsY) / kTlRowH + tlRowScroll_)) - nS;
+                const int ra = int(std::floor((b.y - rowsY) / tlRowH() + tlRowScroll_)) - nS;
+                const int rb = int(std::floor((b.y + b.height - rowsY) / tlRowH() + tlRowScroll_)) - nS;
                 const auto lo = std::lower_bound(events_.begin(), events_.end(), ta - tlLongest_ - 1.0,
                                                  [](const psych::ChartEvent& e, double v) { return e.timeMs < v; });
                 for (auto it = lo; it != events_.end() && it->timeMs <= tb; ++it) {
@@ -6566,6 +7264,13 @@ private:
     static bool isSniffFile(const std::string& f) {
         return endsWithI(f, ".flp") || endsWithI(f, ".fsc") || endsWithI(f, ".mid") || endsWithI(f, ".midi");
     }
+    // A chart the editor opens when dropped on it (issue #229): the formats of Open Chart.
+    static bool isChartFile(const std::string& f) {
+        for (const char* e : {".json", ".ghx", ".zst", ".bin", ".thr", ".raid", ".adr", ".tbl", ".adrc", ".adrcbin", ".adrcx",
+                              ".adrcbinf", ".ghc", ".ghb", ".ghn"})
+            if (endsWithI(f, e)) return true;
+        return false;
+    }
     // One FL Studio file's chart: the pattern named like this difficulty,
     // else the first with notes in SNIFF's lanes.
     bool flpPart(const std::string& path, FlpProject& p, int& pattern, Chart& c, std::string& err) {
@@ -6705,13 +7410,49 @@ private:
                          notes_.size() - before >= kMaxAdded ? " (5,000,000 at most a click)" : ""));
     }
 
+    // The preset shown: the one with the pattern's steps, else Custom.
+    void syncPatternPreset() {
+        const auto& presets = edtools::patternPresets();
+        const std::string mine = edtools::patternLetters(ezPat_);
+        ezPreset_ = int(presets.size()) - 1;
+        for (size_t i = 0; i + 1 < presets.size(); ++i)
+            if (mine == presets[i].steps) ezPreset_ = int(i);
+    }
+    // A click on the note at `hit` with "A click on a note erases the
+    // pattern": it and the notes after it along the pattern go.
+    void ezErasePattern(size_t hit) {
+        const double total = std::max(0.0, std::floor(ezCount_ * ezMult_) - 1);
+        const double gap = sectionStepMs(sectionAt(notes_[hit].t)) / std::max(ezMult_, 1e-9);
+        ezPat_.endGapPct = ezEndGap_;
+        const std::vector<size_t> doomed = edtools::patternNotes(notes_, hit, total, gap, ezPat_, keys_, int(ezCycles_));
+        if (doomed.empty()) return;
+        snapshotRange(notes_[doomed.front()].t, notes_[doomed.back()].t);
+        Count count;
+        for (size_t i : doomed) count += stackOf(notes_[i]);
+        edtools::eraseNotes(notes_, doomed);
+        dirty_ = statsDirty_ = true;
+        flash(TextFormat(i18n::trf("Erased %s notes along the pattern"), fmtCount(count).c_str()));
+    }
+
     // EZ Spam Mode: a note placed at (t, col) brings Spam Count x Spam
     // Multiplier - 1 more, each 1/Multiplier step later and Scroll Amount
-    // lanes over (wrapping round both sides' lanes).
+    // lanes over (wrapping round both sides' lanes) - or, along a pattern,
+    // on its lanes from the lane clicked.
     void ezPlaceSpam(const EdNote& first) {
         const double total = std::floor(ezCount_ * ezMult_) - 1;  // the notes after the first
         if (!(total >= 1) || ezMult_ <= 0) return;
         const double gap = sectionStepMs(sectionAt(first.t)) / ezMult_;
+        if (ezPattern_) {
+            constexpr size_t kMaxAdded = 5000000;
+            ezPat_.endGapPct = ezEndGap_;
+            bool cut = false;
+            edtools::patternSpam(notes_, first, total, gap, ezPat_, keys_, kMaxAdded,
+                                 [](EdNote& n, double c, void* self) { static_cast<ChartEditorState*>(self)->setStack(n, Count::fromDouble(c)); },
+                                 this, &cut);
+            dirty_ = statsDirty_ = true;
+            if (cut) flash("EZ Spam: stopped at 5,000,000 notes of the editor (stacks of notes) for one click");
+            return;
+        }
         const int cols = keys_ * 2;
         const long long shift = (long long)std::fmod(std::floor(ezScroll_), double(cols));
         // Note k (1..total) is gap * k after the first and k * shift lanes over:
@@ -6901,6 +7642,13 @@ private:
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;
     double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1, ezPerHit_ = 2;
+    // Patterns (as in ADR Engine, issue #233): EZ Spam's notes on a pattern's
+    // lanes, the gaps evenly apart or shrinking; a click on a note erasing
+    // the notes along it.
+    bool ezPattern_ = false, ezErase_ = false;
+    int ezPreset_ = 0;
+    double ezPatLen_ = 4, ezEndGap_ = 0, ezCycles_ = 1;
+    edtools::SpamPattern ezPat_;
     long selEvent_ = -1;
     double cur_ = 0, lastT_ = 0, speed_ = 1, flashAt_ = -10, escAt_ = -10;
     double playRate_ = 1, instVol_ = 1, voiceVol_ = 1, copyBack_ = 1;
@@ -6956,11 +7704,12 @@ private:
     std::vector<std::string> typeNames_{""};  // EdNote::type -> name
     std::vector<char> typeHurt_{0};           // ... a mine (Hurt Note)
     Stats stats_;
+    uint64_t statsMultKey_ = 0;
     size_t statsSize_ = size_t(-1);
     bool statsDirty_ = true;
     bool exactPlace_ = false;  // Charting tab: notes only selected in their own cell
     // The panel (issue #86): each tab's scroll; 1 dragging its empty space, 2 its bar.
-    float panelScroll_[8] = {};
+    float panelScroll_[10] = {};  // by tab id (the Rust Editor's Optimiser and Controls: 8 and 9)
     int panelDrag_ = 0;
     float panelGrab_ = 0;
     // Section tab: what copying, pasting and clearing take; Threadripper's tools.
@@ -7030,7 +7779,21 @@ private:
     int scriptDragIdx_ = -1;
     double scriptDragA_ = 0, scriptDragB_ = 0;
     // What the system's file picker is choosing: FL Studio files, a chart, events.
-    enum PickKind { kPickFlp = 0, kPickChart = 1, kPickEvents = 2 };
+    enum PickKind { kPickFlp = 0, kPickChart = 1, kPickEvents = 2, kPickRust = 3 };
+    // The advanced editor's console (issue #229): shown in the preview's
+    // place, how many lines back, what was there when last looked at.
+    bool console_ = false;
+    long consoleScroll_ = 0;
+    uint64_t consoleSeen_ = 0, consoleSeenErrors_ = 0;
+    // The Rust Editor's type (issue #238): its lane zoom (N/M), its spam
+    // (density: notes a row; strength: rows; the lanes, from 1) and its EZ
+    // spam, its Remove Notes From Chart (0 lanes, 1 before a time, 2 from the
+    // end, 3 all; the lanes from 1).
+    float laneZoom_ = 1.0f;
+    double rustDensity_ = 1, rustStrength_ = 16, rustLaneFrom_ = 1, rustLaneTo_ = 8;
+    bool rustEz_ = false;
+    int removeMode_ = 0;
+    double removeBeforeMs_ = 0, removeCount_ = 100, removeLaneFrom_ = 1, removeLaneTo_ = 4;
     int pickKind_ = kPickFlp;
     bool help_ = false;                       // F1
     std::string armedWhat_;                   // an action asked about (unsaved changes), and when

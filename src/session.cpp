@@ -202,6 +202,7 @@ void Session::missNote(int lane, size_t idx,const EventVisitor* visitor) {
 void Session::press(int lane, double songMs) {
     if (lane < 0 || lane >= keys_) return;
     held_[lane] = true;
+    heldSince_[lane] = songMs;
     if (cfg_.botplay || botLane(lane)) return;
     std::vector<LaneNote>& v = lanes_[1][lane];
     const double win = cfg_.windows[kSinful] * cfg_.rate;  // Safe Frames
@@ -395,6 +396,20 @@ void Session::updateStreaming(double songMs,const EventVisitor& visitor){
 void Session::updateImpl(double songMs,const EventVisitor* visitor) {
     lastMs_ = songMs;
     const double win = cfg_.windows[kSinful] * cfg_.rate;
+    // Hold auto hits (issue #242), Hold all arrows: every key the player
+    // has held, from when the last of them went down.
+    bool allHeld = cfg_.holdAutoHits == 1 && !cfg_.botplay;
+    double allSince = -std::numeric_limits<double>::infinity();
+    if (allHeld) {
+        int keyed = 0;
+        for (int l = 0; l < keys_ && allHeld; ++l) {
+            if (botLane(l)) continue;
+            ++keyed;
+            if (!held_[l]) allHeld = false;
+            else allSince = std::max(allSince, heldSince_[l]);
+        }
+        if (keyed == 0) allHeld = false;
+    }
     for (int lane = 0; lane < keys_; ++lane) {
         // ---- player side
         std::vector<LaneNote>& v = lanes_[1][lane];
@@ -412,6 +427,15 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
         if (cfg_.botplay || botLane(lane)) {
             for (size_t j = c; j < v.size() && v[j].t <= songMs; ++j) {
                 if (v[j].state != kPending) continue;
+                if (v[j].kind == kMine || (v[j].flags & kFlagIgnore)) v[j].state = kMinePassed;
+                else hitNote(lane, j, v[j].t, true,visitor);
+            }
+        } else if (held_[lane] && (allHeld || cfg_.holdAutoHits == 2)) {
+            // Hold auto hits: the held key's notes as they come, each on
+            // time; a mine (or a note to leave) passes, as a held key does not press it.
+            const double since = allHeld ? allSince : heldSince_[lane];
+            for (size_t j = c; j < v.size() && v[j].t <= songMs; ++j) {
+                if (v[j].state != kPending || v[j].t < since) continue;
                 if (v[j].kind == kMine || (v[j].flags & kFlagIgnore)) v[j].state = kMinePassed;
                 else hitNote(lane, j, v[j].t, true,visitor);
             }

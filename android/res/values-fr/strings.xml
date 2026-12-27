@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Où le jeu doit-il garder ses dossiers ?</string>
+    <string name="storage_message">Stockage du téléphone : le dossier .PulseforgeRewrite, où tout gestionnaire de fichiers atteint les mods, chansons et sauvegardes. Android demande l\'accès aux fichiers du téléphone.\n\nDossier de l\'app : Android/data, celui de l\'app (sans autorisation ; certains gestionnaires de fichiers ne peuvent pas l\'ouvrir).\n\nOptions &gt; Type de stockage le change plus tard.</string>
+    <string name="storage_phone">Stockage du téléphone</string>
+    <string name="storage_app">Dossier de l\'app</string>
+    <string name="storage_app_chosen">Le jeu garde ses dossiers dans le dossier de l\'app (Options &gt; Type de stockage le change).</string>
+</resources>

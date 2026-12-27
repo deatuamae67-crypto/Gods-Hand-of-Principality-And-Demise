@@ -26,6 +26,18 @@
 // Several files: overlaid (each the whole song, with some of its notes) or
 // one after another (a file starting again from 0 goes where the ones before
 // it end), told apart as JSON merging tells parts apart.
+//
+// Its OPTIONS (M, issue #235 - after MegaOllz's MIDI-to-chart converter),
+// each one's first choice SNIFF's own way, as before: the PLAYER and
+// OPPONENT channels' lanes by the pitch modulo the lanes or balanced (the
+// most used pitches first, each to the side's lane with the fewest notes
+// yet), any number of lanes a side, their holds (SNIFF's, each note its
+// length, none), notes on one lane at one tick kept a stack or spread
+// evenly inside the tick, a velocity cutoff, an offset, an empty section's
+// camera (the player's, or where it was), the files' roles (by instrument,
+// or a side a file: the first the player's, the next the opponent's), and
+// the tempo lane's every BPM halved or doubled. Every note is still
+// listed, none standing for more.
 #pragma once
 
 #include <cstdint>
@@ -68,6 +80,9 @@ struct SniffSource {
     int ppqn() const { return project ? project->ppqn : 96; }
     double bpm() const { return project ? project->bpm : 0.0; }
     double lengthBeats() const;  // to the end of its last note, in whole bars
+    // Its tempo: a MIDI file's tempo map (every change, issue #233), else its
+    // BPM from 0; empty when it has none.
+    std::vector<TempoPoint> tempoMap() const;
 };
 
 // A file bigger than this is not kept in memory: it is converted as it is read.
@@ -94,19 +109,50 @@ void sniffDefaultRoles(SniffSource& s);
 // A streamed source's rack, from a first reading of it (flp_song.hpp's).
 void sniffStreamedRack(SniffSource& s, const std::vector<FlpSongChannel>& rack);
 
+constexpr int kSniffMaxKeys = 1024;  // lanes a side (the chart editor's own limit)
+
 struct SniffOptions {
     // The song's tempo, its first point at 0 (empty: the first file's, else 120).
     std::vector<TempoPoint> tempo;
     int layout = 0;      // several files: 0 Auto, 1 overlaid, 2 one after another
     double speed = 0;    // the scroll speed; 0: SNIFF's (the BPM / 50, 0.5 to 6)
     std::string title, player = "bf", opponent = "dad", gf = "gf", stage;
+    // OPTIONS (issue #235): each first value SNIFF's own way, as before.
+    // PLAYER and OPPONENT notes' lanes: 0 the pitch modulo the lanes (C, C#,
+    // D, D# ... as SNIFF reads instruments); 1 balanced - each side's pitches
+    // by how many notes they have, the most first, each to the side's lane
+    // with the fewest notes yet (the lowest on a tie).
+    int lanes = 0;
+    int keys = 4;        // lanes a side, 1 to kSniffMaxKeys (SNIFF KEYS' four go round fewer)
+    // PLAYER and OPPONENT holds: 0 SNIFF's (a note played softly or a beat
+    // long holds for its length less a step); 1 every note for its length;
+    // 2 none, every note a tap. SNIFF KEYS keep SNIFF's always (their
+    // velocity tells holds).
+    int holds = 0;
+    // Notes on one lane of a side at one tick: 0 kept together (a stack); 1
+    // spread evenly inside that tick, the first on it - none reaching the next.
+    int stacks = 0;
+    // PLAYER and OPPONENT notes played softer than this are left out (0, 1: none).
+    int minVelocity = 0;
+    // Every note this much later (sooner when negative), none before 0; the
+    // camera and alt marks stay on their sections.
+    double offsetMs = 0;
+    // A section with no notes and no camera marks: 0 the player's; 1 the camera stays where it was.
+    int emptyCamera = 0;
 };
 struct SniffInfo {
     bool appended = false;               // the files went one after another
     size_t cameraMarks = 0, altMarks = 0;  // F3 / F#3 and A3 / A#3 marks read
     size_t skipped = 0;                  // SNIFF KEYS notes on no lane (other keys)
+    size_t quiet = 0;                    // notes softer than the velocity cutoff, left out
+    size_t spread = 0;                   // notes moved inside their tick (spread stacks)
     std::vector<double> startBeat;       // where each file starts, in beats
 };
+// Roles a side a file (OPTIONS, issue #235): every PLAYER and OPPONENT
+// channel of the first file the player's, of the second the opponent's, of
+// the others the player's - the files from `from` on; SNIFF KEYS and OFF
+// channels stay as they are.
+void sniffFileSides(std::vector<SniffSource>& sources, size_t from = 0);
 // The sources' channels as one chart, every note listed (none stands for more).
 bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& opt, Chart& out, std::string& err,
                   SniffInfo* info = nullptr);

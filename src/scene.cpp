@@ -230,10 +230,11 @@ bool GraphicCache::loadPng(const std::string& key, std::string& path, int& w, in
     path = files_.find("images/" + key + ".png");
     if (path.empty()) path = files_.find(key + ".png");
     if (path.empty()) return false;
-    std::ifstream f(toPath(path), std::ios::binary);
-    char head[32] = {};
-    f.read(head, sizeof head);
-    return psych::pngSize(std::string_view(head, size_t(f.gcount())), w, h);
+    // Its size from its first bytes, on the disk or in a mod's zip (issue
+    // #222: a mod installed from its zip is read there since 2.9.1, and a
+    // file stream found none of its pictures - no characters, no stages).
+    std::string head;
+    return vfs::readHead(path, head, 32) && psych::pngSize(head, w, h);
 }
 
 GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh, bool animated) {
@@ -1597,9 +1598,11 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     }
     for (Character* c : {bf.get(), dad.get(), gf.get()})
         if (c) tick(c->shader);
-    // Camera follow and zoom decay (Psych PlayState.update).
+    // Camera follow and zoom decay (Psych PlayState.update); with H-Slice+JS's
+    // camera (issue #241), both faster with a higher BPM.
+    const double bpmK = camFollowsBpm ? camBpmFactor(stepMs) : 1.0;
     const float tx = followX - kW * 0.5f, ty = followY - kH * 0.5f;
-    const float rate = float(2.4 * cameraSpeed);
+    const float rate = float(2.4 * cameraSpeed * bpmK);
     camGame.scrollX = approach(camGame.scrollX, tx, rate, float(dt));
     camGame.scrollY = approach(camGame.scrollY, ty, rate, float(dt));
     for (ScriptCamera& c : scriptCams)
@@ -1615,7 +1618,7 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
             }
             return false;
         };
-        const float zr = float(3.125 * camZoomingDecay);
+        const float zr = float(3.125 * camZoomingDecay * bpmK);
         if (!tweened(camGame)) camGame.zoom = approach(camGame.zoom, float(defaultCamZoom), zr, float(dt));
         if (!tweened(camHud)) camHud.zoom = approach(camHud.zoom, 1.0f, zr, float(dt));
     }

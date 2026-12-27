@@ -127,6 +127,45 @@ std::string tuneName(int semitone, int octave);
 // whole); at most maxAdd notes of the editor are added.
 double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size_t maxAdd);
 
+// Patterns (as in ADR Engine, issue #233): the lanes an EZ Spam's notes go
+// to, step by step - L D U R, up to 16 steps, from the lane clicked (the
+// pattern turned so that its first step is that lane, on its side) - and a
+// density ramp: the gaps shrinking evenly from the first to the last, which
+// is endGapPct % of the first, the spam still ending where it would.
+struct SpamPattern {
+    uint8_t steps[16] = {0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3};  // 0 left, 1 down, 2 up, 3 right
+    int length = 4;         // 1 to 16 steps
+    double endGapPct = 0;   // the ramp: the last gap this % of the first (1 to 50); 0: even gaps
+};
+struct PatternPreset {
+    const char* name;
+    const char* steps;  // its steps as letters, "LDUR"
+};
+const std::vector<PatternPreset>& patternPresets();  // the last one is "Custom" (no steps)
+bool setPattern(SpamPattern& p, std::string_view letters);  // from "LDUR" (spaces skipped): false when none fit
+std::string patternText(const SpamPattern& p);             // "L D U R"
+std::string patternLetters(const SpamPattern& p);          // "LDUR"
+void reversePattern(SpamPattern& p);
+void mirrorPattern(SpamPattern& p);  // left and right swapped, down and up
+// The lane (0..2K-1, K keys a side) of note k of a spam from the note at col.
+int patternLane(const SpamPattern& p, int col, int keys, double k);
+// How long after the spam's first note its note k comes (ms): a spam of
+// `intervals` gaps, `gap` ms each when even.
+double patternTime(const SpamPattern& p, double intervals, double gap, double k);
+// The spam's `intervals` notes after `first`, on the pattern's lanes; a
+// lane's notes within a millisecond of each other are one stack, its count
+// set by setCount. At most maxAdd notes of the editor (cut: stopped there).
+// Returns the notes made, stacks counted whole.
+double patternSpam(Notes& notes, const EdNote& first, double intervals, double gap, const SpamPattern& p, int keys, size_t maxAdd,
+                   void (*setCount)(EdNote&, double, void*), void* ctx, bool* cut = nullptr);
+// Erasing along a pattern: notes[at] and the notes after it on the pattern -
+// at each step the note of that step's lane nearest where the spam puts it,
+// within half the gap before it - for `cycles` times the pattern's steps.
+// The indices, in order (notes[at] first).
+std::vector<size_t> patternNotes(const Notes& notes, size_t at, double intervals, double gap, const SpamPattern& p, int keys, int cycles);
+// The notes at those indices (in order) erased in one pass.
+void eraseNotes(Notes& notes, const std::vector<size_t>& sorted);
+
 // Threadripper's Repeat Sections: each section from `first` to `last` gets
 // the notes of the section `back` before it (what was there goes), timed to
 // its tempo; with swap the copies change sides. flags < 0 takes the
@@ -157,6 +196,10 @@ struct EchoResult {
 // the last and one gap more (the smallest between them, or a step).
 double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps);
 EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
+// Selected echo (issue #226): the selected notes alone are the source,
+// wherever they are, the copies going on after the last of them.
+double echoLengthSelected(const Notes& notes, double stepMs, double lengthSteps);
+EchoResult echoSelected(Notes& notes, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
 
 // ---------------------------------------------------------------- events --
 // What an event's values mean, for editing them field by field (issue #87):

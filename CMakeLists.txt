@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 3.0.1 LANGUAGES C CXX)
+project(GodsHand VERSION 3.0.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -209,6 +209,7 @@ add_library(gh_core STATIC
   src/json_merge.cpp
   src/thr_chart.cpp
   src/adr_chart.cpp
+  src/chart_midi.cpp
   src/ghx_chart.cpp
   src/ghx_listed.cpp
   src/ghx_pages.cpp
@@ -557,7 +558,7 @@ if(GH_BUILD_GAME)
   else()
     set(GH_RAYLIB_EXTERNAL ${raylib_SOURCE_DIR}/external)
   endif()
-  set_source_files_properties(src/audio_decode.cpp PROPERTIES INCLUDE_DIRECTORIES ${GH_RAYLIB_EXTERNAL})
+  set_source_files_properties(src/audio_decode.cpp src/audio_tracker.c PROPERTIES INCLUDE_DIRECTORIES ${GH_RAYLIB_EXTERNAL})
   # The main loop polls input ~1000 times per second and only renders at the
   # frame limit, so raylib must not swap/poll/sleep inside EndDrawing().
   target_compile_definitions(raylib PRIVATE SUPPORT_CUSTOM_FRAME_CONTROL=1)
@@ -859,6 +860,8 @@ if(GH_BUILD_GAME)
     src/app_icon.cpp
     src/audio.cpp
     src/audio_decode.cpp
+    src/audio_tracker.c
+    src/system_media.cpp
     src/input.cpp
     src/settings.cpp
     src/library.cpp
@@ -1044,7 +1047,7 @@ endif()
 
 # Streamed song audio is tested with raylib's decoders when raylib is built.
 if(GH_BUILD_TESTS AND TARGET raylib)
-  target_sources(gh_tests PRIVATE tests/audio_tests.cpp src/audio.cpp src/audio_decode.cpp src/platform.cpp src/folder_picker.cpp
+  target_sources(gh_tests PRIVATE tests/audio_tests.cpp src/audio.cpp src/audio_decode.cpp src/audio_tracker.c src/system_media.cpp src/platform.cpp src/folder_picker.cpp
                  src/render_mode.cpp src/process.cpp src/net.cpp src/updater_job.cpp src/forge_fetch.cpp src/sysinfo.cpp src/settings.cpp
                  src/autochart_train.cpp)
   target_link_libraries(gh_tests PRIVATE raylib)

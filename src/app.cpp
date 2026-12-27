@@ -33,6 +33,8 @@
 #include <thread>
 #include <typeinfo>
 
+#include "audio_decode.hpp"
+#include "chart_midi.hpp"
 #include "chart_stream.hpp"
 #include "colorblind.hpp"
 #include "autochart.hpp"
@@ -40,6 +42,7 @@
 #include "gfx.hpp"
 #include "hud_text.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_listed.hpp"
 #include "platform.hpp"
 #include "psych_menus.hpp"
 #include "pulseforge_ui.hpp"
@@ -59,6 +62,7 @@ extern unsigned int GhAudioPeriodMs, GhAudioPeriods;
 }
 
 #include "display_version.hpp"
+#include "video.hpp"
 
 namespace gh {
 
@@ -471,6 +475,7 @@ int App::run(int argc, char** argv) {
             autoRun.song = next();
             if (i + 1 < argc && argv[i + 1][0] != '-') autoRun.diff = next();
         } else if (!std::strcmp(a, "--human")) autoRun.botplay = false;
+        else if (!std::strcmp(a, "--practice")) autoRun.practice = true;
         else if (!std::strcmp(a, "--mp-botplay")) autoRun.mpBotplay = true;
         else if (!std::strcmp(a, "--automation-wall-clock")) autoRun.wallClock = true;
         else if (!std::strcmp(a, "--state")) { autoRun.enabled = true; autoRun.state = next(); }
@@ -547,6 +552,7 @@ int App::run(int argc, char** argv) {
         } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
         else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
         else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
+        else if (!std::strcmp(a, "--ppq")) setMidiPpq(std::atoi(next()));  // a .mid's ticks a quarter note, 96 to 15630 (issue #233)
         else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
             maxNotes.fromMs = std::atof(next());
@@ -578,8 +584,9 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--autochart")) autoChartCli = true;  // the --autoplay song with an AutoChart
         else if (!std::strcmp(a, "--size")) std::sscanf(next(), "%dx%d", &winW_, &winH_);  // e.g. 2400x1080
     }
-    if(autoRun.wallClock && (autoRun.song.empty() || !autoRun.enabled || renderCli || !autoRun.botplay)){
-        std::fprintf(stderr,"--automation-wall-clock requires non-rendering bot autoplay\n");
+    // (a --human run in --practice keeps playing too, for the touch controls' pictures)
+    if(autoRun.wallClock && (autoRun.song.empty() || !autoRun.enabled || renderCli || !(autoRun.botplay || autoRun.practice))){
+        std::fprintf(stderr,"--automation-wall-clock requires non-rendering bot (or --practice) autoplay\n");
         return 2;
     }
     if (!kAutoChartOpen && (trainCli || autoChartCli || !autoRun.studioSong.empty() || autoRun.state == "autochart-list")) {
@@ -608,7 +615,7 @@ int App::run(int argc, char** argv) {
         for (const std::string& line : flpCountReport(r, name, countPatterns)) std::printf("%s\n", line.c_str());
         return 0;
     }
-    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>]
+    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>] [--ppq <96..15630>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",
@@ -685,6 +692,12 @@ int App::run(int argc, char** argv) {
         return us.stage == update::Stage::Failed ? 1 : 0;
     }
     userDir = base;
+    if (!platform::kMobile) {
+        // Issue #219: a song's track that no decoder reads (an unusual
+        // codec) is converted once by ffmpeg, when the computer has it.
+        const std::string gameBase = base;
+        setAudioConverter([gameBase](const std::string& path) { return convertedSongAudio(path, gameBase); });
+    }
     if (!platform::kMobile && !baseGiven && !FileExists((base + "portable.txt").c_str())) {
         const std::string u = platform::userDir();
         std::error_code ec;
@@ -733,6 +746,7 @@ int App::run(int argc, char** argv) {
     }
     // Big charts read once load from here afterwards (chart_stream.hpp).
     setChartCacheDir(userDir + "cache/charts/");
+    setGhxCheckMode(settings.ghxCheck);  // issue #228 (again at each song's start: Options may change it)
     if (trainCli) {
         // godshand --train-autochart [--base dir]: AutoChart learns from every
         // charted song of the mods, without the window; the game uses the
@@ -840,6 +854,7 @@ int App::run(int argc, char** argv) {
         r.diff = autoRun.diff;
         r.autoChart = autoChartCli;
         mods.botplay = autoRun.botplay;
+        mods.practice = autoRun.practice;
         state_ = makePlay(r);
     } else if (!autoRun.editorSong.empty()) state_ = makeChartEditor(autoRun.editorSong, autoRun.diff);
     else if (!autoRun.studioSong.empty()) state_ = makeAutoChartStudio(autoRun.studioSong, 2);  // --autochart-studio <song>
@@ -1121,7 +1136,11 @@ void App::frame() {
         platform::setVsync(settings.vsync);  // a new surface starts with the system's default
         state_->onResume();
     }
-    if (touchMode) touch.setLayout(input, state_->touchLayout(), now);
+    if (touchMode) {
+        TouchLayout tl = state_->touchLayout();
+        tl.keysInBar = settings.touchButtonsInBars;  // issue #239
+        touch.setLayout(input, tl, now);
+    }
     if (input.pressed(KEY_F11) || (input.pressed(KEY_ENTER) && (input.isDown(KEY_LEFT_ALT) || input.isDown(KEY_RIGHT_ALT))))
         toggleFullscreen();
     systemOptions();
@@ -1226,6 +1245,7 @@ void App::frame() {
     ClearBackground(BLACK);
     if (rendering) {
         gfx::beginFrameTarget(renderer.drawTarget());  // a Custom size of another shape: its 16:9 picture (issue #188)
+        gfx::setPictureShape(renderer.inOwnShape());   // or the video's own shape (Fit, issue #216)
         ClearBackground(BLACK);
     } else if (blurLive) {
         gfx::beginFrameTarget(mbFrame_);
@@ -1245,7 +1265,8 @@ void App::frame() {
         DrawTextureRec(t, {0, 0, float(t.width), -float(t.height)}, {0, 0}, WHITE);
     }
     if (rendering) {
-        gfx::drawLetterbox();
+        if (!gfx::pictureShape()) gfx::drawLetterbox();  // Fit: the world shown there instead
+        gfx::setPictureShape(false);
         gfx::endFrameTarget();
         renderer.compose();  // the 16:9 picture into the video's frame (issue #188), when it has one
         gfx::resumeTarget();  // the window's picture again (Colorblind filter), if it is being drawn aside
@@ -1307,7 +1328,19 @@ void App::frame() {
     gfx::endCanvas();
     gfx::drawLetterbox(!(state_ && state_->wide()));  // issue #200: a screen across the whole window
     drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
-    if (touchMode) touch.draw();
+    if (touchMode) {
+        TouchLook look;  // Options > MOBILE CONTROLS (issue #221)
+        look.style = settings.hitboxStyle;
+        look.hitboxAlpha = float(settings.hitboxAlpha) / 100.0f;
+        look.buttonAlpha = float(settings.touchButtonsAlpha) / 100.0f;
+        look.colours = settings.hitboxColors;
+        for (int d = 0; d < 4; ++d) {
+            const uint32_t c = settings.noteColors[d][0];
+            look.noteColours[d] = Color{uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c), 255};
+        }
+        touch.setLook(look);
+        touch.draw();
+    }
     if (filterLive) gfx::endWindowTarget(colorblind::screenMatrix(settings.colorblind, settings.colorblindSimulate).data());
     EndDrawing();
 
@@ -1429,10 +1462,11 @@ void App::drawFpsPanel() {
     // sit in that corner.
     const float pw = fpsPanelW_ * cs, ph = fpsPanelH_ * cs;
     float px = 2, py = 2;
-    if (platform::kAndroid) {
+    if (platform::kMobile) {
         // A phone's corners are round and its edges can hold a camera: the
         // window's corner may be out of sight (issue #36). The game picture's
-        // corner, a little in from it, is always on the screen.
+        // corner, a little in from it, is always on the screen - beside the
+        // touch buttons in the black bar (issue #239, iPhones as Android).
         const Vector2 o = gfx::canvasOrigin();
         const float m = std::max(8.0f, float(GetScreenHeight()) * 0.03f);
         px = std::max(px, o.x + m);
@@ -1486,13 +1520,16 @@ void App::refreshFpsPanel() {
     if (s.showFps) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
         // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
-        // H-Slice's look says it its own way).
+        // H-Slice's look says it its own way, as FPS: V-Sync asks, issue
+        // #234: "FPS: 240 - No VSync").
+        const int vs = clampv(s.fpsVsync, 0, 2);
+        const bool sayVsync = vs == 2 || (vs == 1 && !s.vsync);
         std::string tag = s.wrMode ? "WR Mode" : "";
-        if (const int vs = clampv(s.fpsVsync, 0, 2); look != kFpsLookHSlice && (vs == 2 || (vs == 1 && !s.vsync)))
-            tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
+        if (look != kFpsLookHSlice && sayVsync) tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
         std::string l;
         if (own) l = std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
-        else if (look == kFpsLookHSlice) l = TextFormat("FPS: %d - %s%s", f, s.vsync ? "VSync" : "No VSync", s.wrMode ? " - WR Mode" : "");
+        else if (look == kFpsLookHSlice)
+            l = std::string(TextFormat("FPS: %d", f)) + (sayVsync ? (s.vsync ? " - VSync" : " - No VSync") : "") + (s.wrMode ? " - WR Mode" : "");
         else l = std::string(TextFormat("FPS: %d", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
         lines.push_back({l, fpsCol});
     }
@@ -1665,13 +1702,14 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     // blurred copy of itself, or with black bars).
     o.width = sz == 4 ? settings.renderWidth : kSizes[sz][0];
     o.height = sz == 4 ? settings.renderHeight : kSizes[sz][1];
-    o.fit = clampv(settings.renderFit, 0, 3);
+    o.fit = clampv(settings.renderFit, 0, kFrameFitLast);
     o.fps = settings.renderFps;
     o.encoder = settings.renderEncoder;
     o.bitrateMbps = settings.renderBitrate;
     o.speed = settings.renderSpeed;
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
+    o.audioDelayMs = settings.renderAdjustDelay ? double(settings.offsetMs) : 0.0;  // issue #231
     o.limit = limiterSettings();
     // The game's own sound limited already (issue #209), with these very
     // settings: the video's limiter adds no gain of its own (it would be the

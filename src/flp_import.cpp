@@ -337,9 +337,12 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err, bool tr
                 const uint8_t type = b[p++];
                 uint64_t ml = 0;
                 if (!vlq(ml) || p + ml > end) break;
-                if (type == 0x51 && ml == 3 && out.bpm <= 0) {  // the tempo: microseconds a quarter note (SNIFF takes one)
+                if (type == 0x51 && ml == 3) {  // the tempo: microseconds a quarter note (SNIFF takes the first)
                     const uint32_t us = uint32_t(b[p]) << 16 | uint32_t(b[p + 1]) << 8 | b[p + 2];
-                    if (us) out.bpm = 60000000.0 / us;
+                    if (us) {
+                        if (out.bpm <= 0) out.bpm = 60000000.0 / us;
+                        out.tempoChanges.push_back({t, 60000000.0 / us});  // and the rest, a tempo map (issue #233)
+                    }
                 } else if ((type == 0x03 || type == 0x01) && out.title.empty() && ml > 0 && ml < 200) {
                     out.title.assign(reinterpret_cast<const char*>(b + p), size_t(ml));
                 }
@@ -387,6 +390,7 @@ bool readMidi(std::string_view bytes, FlpProject& out, std::string& err, bool tr
             }
     }
     std::stable_sort(notes.begin(), notes.end(), [](const FlpNote& a, const FlpNote& c) { return a.time < c.time; });
+    std::stable_sort(out.tempoChanges.begin(), out.tempoChanges.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
     if (notes.empty()) { err = "no notes in the MIDI file"; return false; }
     if (!(out.bpm > 0)) out.bpm = 120;  // MIDI's own default
     if (tracks) {

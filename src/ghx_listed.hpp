@@ -54,4 +54,13 @@ bool planListedGhx(const std::string& path, const StreamedNotes& sn, const Count
 // "11.0 GB" (powers of 1000).
 std::string ghxSizeText(double bytes);
 
+// Options > GHX notes check (issue #228): the SHA-256 of each copy of each
+// note of a chart read run by run, 0 the first time a file is read (then it
+// is known by its own bytes, in the chart cache's ghx-checked.txt), 1 every
+// time, 2 never (every other check still made).
+void setGhxCheckMode(int mode);
+// While a chart is read run by run (on any thread): how far, and whether its
+// notes' hashes are checked. False when none is being read.
+bool ghxListedProgress(double& fraction, bool& checking);
+
 }  // namespace gh

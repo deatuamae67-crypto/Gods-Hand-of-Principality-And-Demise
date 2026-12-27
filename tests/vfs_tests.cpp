@@ -21,6 +21,7 @@
 #include "miniz.h"
 #include "mod_install.hpp"
 #include "mod_sync.hpp"
+#include "scene.hpp"
 #include "vfs.hpp"
 #include "zst_file.hpp"
 #include "zst_pack.hpp"
@@ -444,6 +445,39 @@ void testDroppedZip() {
     fs::remove_all(root, ec);
 }
 
+// Issue #222: a mod read inside its zip shows its pictures - its characters'
+// atlases, its icons, its stages' images (their sizes were read from the
+// disk alone, so none of them was found).
+void testModPicturesInZip() {
+    const fs::path root = fs::temp_directory_path() / "gh_vfs_pictures";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+    png += std::string("\0\0\x01\x2c\0\0\0\x96", 8);  // 300 x 150
+    png += std::string(40, '\0');
+    const std::string xml =
+        R"(<TextureAtlas imagePath="bf.png"><SubTexture name="idle0000" x="0" y="0" width="150" height="150"/></TextureAtlas>)";
+    const fs::path zp = root / "mods" / ".installed" / "mod.zip";
+    put(zp, rawZip({{"Mod/images/characters/bf.png", png, 8},
+                    {"Mod/images/characters/bf.xml", xml, 8},
+                    {"Mod/images/icons/icon-bf.png", png, 93},
+                    {"Mod/images/stage/back.png", png, 0}}));
+    const std::string mod = str(root / "mods" / "Mod");
+    vfs::setMounts({{mod, {{str(zp), "Mod/"}}}});
+    scene::Files files;
+    files.setRoots({mod + "/"});
+    scene::GraphicCache cache(files);
+    const scene::GraphicPtr bf = cache.atlas("characters/bf");
+    VCHECK(bf && bf->sizes.size() == 1 && bf->sizes[0] == std::make_pair(300, 150) && bf->frames.size() == 1);
+    const scene::GraphicPtr icon = cache.image("icons/icon-bf", 150);
+    VCHECK(icon && icon->frames.size() == 2 && icon->healthIcon);
+    const scene::GraphicPtr back = cache.image("stage/back");
+    VCHECK(back && back->sizes[0] == std::make_pair(300, 150));
+    VCHECK(!cache.image("stage/none") && cache.missing.size() == 1);
+    vfs::setMounts({});
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 void runVfsTests() {
@@ -453,4 +487,5 @@ void runVfsTests() {
     testConvertUnpacked();
     testPartialPack();
     testDroppedZip();
+    testModPicturesInZip();
 }

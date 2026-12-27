@@ -33,6 +33,7 @@
 #include "flp_import.hpp"
 #include "json.hpp"
 #include "scene.hpp"
+#include "media_files.hpp"
 
 namespace gh {
 
@@ -57,10 +58,8 @@ std::vector<fs::path> listDir(const fs::path& dir, bool wantDirs) {
     return out;
 }
 
-bool isAudioExt(const std::string& lowerName) {
-    return endsWithI(lowerName, ".ogg") || endsWithI(lowerName, ".mp3") || endsWithI(lowerName, ".wav") ||
-           endsWithI(lowerName, ".qoa") || endsWithI(lowerName, ".flac");
-}
+// Every sound format (issue #219): Inst.m4a, Voices.opus... play too.
+bool isAudioExt(const std::string& lowerName) { return isSongAudioName(lowerName); }
 
 uint32_t colorFor(const std::string& s) {
     static const uint32_t palette[] = {0xB48CDC, 0x8CC8DC, 0xDCA08C, 0x8CDCA0, 0xDC8CB4, 0xC8DC8C, 0x8CA0DC, 0xDCC88C};

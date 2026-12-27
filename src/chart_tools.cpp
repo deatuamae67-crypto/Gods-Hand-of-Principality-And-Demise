@@ -417,6 +417,168 @@ double tunedSpam(Notes& notes, double t0, double lenMs, double hz, int col, size
     return made;
 }
 
+// ---------------------------------------------------------------- patterns
+const std::vector<PatternPreset>& patternPresets() {
+    static const std::vector<PatternPreset> kPresets = {
+        {"Stairs up", "LDUR"},      {"Stairs down", "RUDL"},      {"Zigzag", "LDURUD"},  {"Cross", "LUDR"},
+        {"Split", "LRDU"},          {"Trill", "LR"},              {"Inner trill", "DU"}, {"Jacks", "L"},
+        {"Long roll", "LDURLDURLDURLDUR"}, {"Bounce", "LDURRUDL"}, {"Custom", ""},
+    };
+    return kPresets;
+}
+
+bool setPattern(SpamPattern& p, std::string_view letters) {
+    int n = 0;
+    uint8_t steps[16] = {};
+    for (char c : letters) {
+        const char u = char(std::toupper((unsigned char)c));
+        const int lane = u == 'L' ? 0 : u == 'D' ? 1 : u == 'U' ? 2 : u == 'R' ? 3 : -1;
+        if (lane < 0 || n >= 16) continue;
+        steps[n++] = uint8_t(lane);
+    }
+    if (n == 0) return false;
+    for (int i = 0; i < 16; ++i) p.steps[i] = steps[i % n];
+    p.length = n;
+    return true;
+}
+
+std::string patternText(const SpamPattern& p) {
+    static const char kLetters[] = "LDUR";
+    std::string s;
+    for (int i = 0; i < std::clamp(p.length, 1, 16); ++i) {
+        if (i) s += ' ';
+        s += kLetters[p.steps[i] & 3];
+    }
+    return s;
+}
+
+std::string patternLetters(const SpamPattern& p) {
+    std::string s = patternText(p);
+    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
+    return s;
+}
+
+void reversePattern(SpamPattern& p) {
+    const int len = std::clamp(p.length, 1, 16);
+    std::reverse(p.steps, p.steps + len);
+}
+
+void mirrorPattern(SpamPattern& p) {
+    for (uint8_t& s : p.steps) s = uint8_t(3 - (s & 3));
+}
+
+int patternLane(const SpamPattern& p, int col, int keys, double k) {
+    keys = std::max(1, keys);
+    const int len = std::clamp(p.length, 1, 16);
+    const int side = col / keys, lane0 = col % keys;
+    const int step = int(std::fmod(std::max(0.0, std::floor(k)), double(len)));
+    const int off = int(p.steps[step] & 3) - int(p.steps[0] & 3);
+    return side * keys + ((lane0 + off) % keys + keys) % keys;
+}
+
+namespace {
+// The ramp's ratio of a gap to the one before, as a logarithm (0: even gaps).
+double rampLog(const SpamPattern& p, double intervals) {
+    if (!(p.endGapPct > 0) || !(intervals >= 2)) return 0;
+    return std::log(std::clamp(p.endGapPct, 1.0, 100.0) / 100.0) / (intervals - 1);
+}
+// The note whose time after the first is dt (patternTime's inverse), as a real index.
+double patternIndex(const SpamPattern& p, double m, double gap, double dt) {
+    const double lnd = rampLog(p, m);
+    if (lnd == 0) return dt / gap;
+    // dt = gap m (e^(k lnd) - 1) / (e^(m lnd) - 1)
+    return std::log1p(dt / (gap * m) * std::expm1(m * lnd)) / lnd;
+}
+}  // namespace
+
+double patternTime(const SpamPattern& p, double m, double gap, double k) {
+    const double lnd = rampLog(p, m);
+    if (lnd == 0) return gap * k;
+    // The gaps g, g d, g d^2 ... over the span gap * m: note k after the first by
+    // g (1 - d^k) / (1 - d), expm1 keeping it exact when d is close to 1.
+    return gap * m * std::expm1(k * lnd) / std::expm1(m * lnd);
+}
+
+double patternSpam(Notes& notes, const EdNote& first, double m, double gap, const SpamPattern& p, int keys, size_t maxAdd,
+                   void (*setCount)(EdNote&, double, void*), void* ctx, bool* cut) {
+    if (cut) *cut = false;
+    if (!(m >= 1) || !(gap > 0) || keys < 1) return 0;
+    const int len = std::clamp(p.length, 1, 16);
+    const double span = patternTime(p, m, gap, m);
+    Notes add;
+    double made = 0;
+    bool full = false;
+    // The notes r, r + len, r + 2 len ...: one step of the pattern, one lane.
+    for (int r = 1; r <= len && double(r) <= m && !full; ++r) {
+        EdNote n = first;
+        n.sel = false;
+        n.len = 0;
+        n.big = 0;
+        n.stack = 1;
+        n.col = uint16_t(patternLane(p, first.col, keys, r));
+        const double count = std::floor((m - double(r)) / double(len)) + 1;  // the notes of this step
+        for (double j = 0; j < count;) {
+            if (add.size() >= maxAdd) {
+                full = true;
+                break;
+            }
+            const double k = double(r) + double(len) * j;
+            const double dt = patternTime(p, m, gap, k);
+            // It and this step's notes after it within its millisecond: one stack.
+            const double kEnd = dt + 1.0 >= span ? m : patternIndex(p, m, gap, dt + 1.0 - 1e-9);
+            const double inMs = std::clamp(std::floor((kEnd - k) / double(len) + 1e-9) + 1, 1.0, count - j);
+            n.t = first.t + dt;
+            if (setCount) setCount(n, inMs, ctx);
+            else n.stack = uint32_t(std::min(inMs, 4294967295.0));
+            add.push_back(n);
+            made += inMs;
+            j += inMs;
+        }
+    }
+    if (cut) *cut = full;
+    addSorted(notes, add);
+    return made;
+}
+
+std::vector<size_t> patternNotes(const Notes& notes, size_t at, double m, double gap, const SpamPattern& p, int keys, int cycles) {
+    std::vector<size_t> found;
+    if (at >= notes.size() || !(gap > 0)) return found;
+    const EdNote& first = notes[at];
+    const int len = std::clamp(p.length, 1, 16);
+    const double steps = double(std::clamp(cycles, 1, 64)) * double(len);
+    const double last = m >= 1 ? std::min(steps - 1, m) : steps - 1;
+    const double total = std::max(m, last);  // the spam the times are worked out for
+    found.push_back(at);
+    for (double k = 1; k <= last; ++k) {
+        const double dt = patternTime(p, total, gap, k);
+        const double tol = std::max(0.5 * (dt - patternTime(p, total, gap, k - 1)), 1e-6);
+        const int col = patternLane(p, first.col, keys, k);
+        const double t = first.t + dt;
+        const auto [lo, hi] = span(notes, t - tol, t + tol + 1e-9);
+        size_t best = notes.size();
+        for (size_t i = lo; i < hi; ++i)
+            if (notes[i].col == col && std::find(found.begin(), found.end(), i) == found.end() &&
+                (best == notes.size() || std::fabs(notes[i].t - t) < std::fabs(notes[best].t - t)))
+                best = i;
+        if (best != notes.size()) found.push_back(best);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
+void eraseNotes(Notes& notes, const std::vector<size_t>& sorted) {
+    if (sorted.empty()) return;
+    size_t w = sorted.front(), k = 0;
+    for (size_t i = sorted.front(); i < notes.size(); ++i) {
+        if (k < sorted.size() && sorted[k] == i) {
+            ++k;
+            continue;
+        }
+        notes[w++] = notes[i];
+    }
+    notes.resize(w);
+}
+
 Unstacked removeStacked(Notes& notes, double a, double b, double ms) {
     Unstacked r;
     const auto [lo, hi] = span(notes, a, b);
@@ -482,29 +644,65 @@ bool repeatSections(Notes& notes, std::vector<EdSection>& sections, const Grid& 
     return true;
 }
 
-double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps) {
-    const auto [lo, hi] = span(notes, a, b);
+namespace {
+// The copies' length from source notes in time order.
+template <class It>
+double echoLengthOf(It lo, It hi, double stepMs, double lengthSteps) {
     if (lo == hi) return 0;
     if (lengthSteps > 0) return lengthSteps * stepMs;
     double minGap = -1;
-    for (size_t i = lo + 1; i < hi; ++i) {
-        const double d = notes[i].t - notes[i - 1].t;
+    for (It i = lo + 1; i < hi; ++i) {
+        const double d = i->t - (i - 1)->t;
         if (d > 0.5 && (minGap < 0 || d < minGap)) minGap = d;
     }
-    return (notes[hi - 1].t - notes[lo].t) + (minGap > 0 ? minGap : stepMs);
+    return ((hi - 1)->t - lo->t) + (minGap > 0 ? minGap : stepMs);
+}
+Notes selectedOf(const Notes& notes) {
+    Notes src;
+    for (const EdNote& n : notes)
+        if (n.sel) src.push_back(n);
+    return src;
+}
+EchoResult echoOf(Notes& notes, const Notes& src, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd);
+}  // namespace
+
+double echoLength(const Notes& notes, double a, double b, double stepMs, double lengthSteps) {
+    const auto [lo, hi] = span(notes, a, b);
+    return echoLengthOf(notes.begin() + std::ptrdiff_t(lo), notes.begin() + std::ptrdiff_t(hi), stepMs, lengthSteps);
+}
+
+double echoLengthSelected(const Notes& notes, double stepMs, double lengthSteps) {
+    const Notes src = selectedOf(notes);
+    return echoLengthOf(src.begin(), src.end(), stepMs, lengthSteps);
 }
 
 EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
-    EchoResult r;
     const auto [lo, hi] = span(notes, a, b);
-    r.source = hi - lo;
-    if (lo == hi || o.copies < 1 || keys < 1) return r;
-    if (double(r.source) * double(o.copies) > double(maxAdd)) {
+    if (double(hi - lo) * double(std::max(o.copies, 1LL)) > double(maxAdd)) {
+        EchoResult r;
+        r.source = hi - lo;
         r.tooMany = true;
         return r;
     }
     const Notes src(notes.begin() + std::ptrdiff_t(lo), notes.begin() + std::ptrdiff_t(hi));
-    const double len = echoLength(notes, a, b, stepMs, o.lengthSteps);
+    return echoOf(notes, src, stepMs, endMs, keys, o, maxAdd);
+}
+
+EchoResult echoSelected(Notes& notes, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
+    const Notes src = selectedOf(notes);
+    return echoOf(notes, src, stepMs, endMs, keys, o, maxAdd);
+}
+
+namespace {
+EchoResult echoOf(Notes& notes, const Notes& src, double stepMs, double endMs, int keys, const EchoOptions& o, size_t maxAdd) {
+    EchoResult r;
+    r.source = src.size();
+    if (src.empty() || o.copies < 1 || keys < 1) return r;
+    if (double(r.source) * double(o.copies) > double(maxAdd)) {
+        r.tooMany = true;
+        return r;
+    }
+    const double len = echoLengthOf(src.begin(), src.end(), stepMs, o.lengthSteps);
     const double gap = o.gapSteps * stepMs, holdMin = stepMs / 12.0, first = src.front().t;
     const long long k = keys, total = 2LL * keys;
     Taken taken;
@@ -571,6 +769,7 @@ EchoResult echo(Notes& notes, double a, double b, double stepMs, double endMs, i
     r.added = add.size();
     return r;
 }
+}  // namespace
 
 // ---------------------------------------------------------------- events --
 namespace {

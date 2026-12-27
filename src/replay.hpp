@@ -44,6 +44,7 @@ struct Replay {
     int notesPerHit = 1;
     int overHealth = 0;  // Options > Over health (kOverHealthNames) as it was played
     bool holdsOneHit = false;  // Options > Act as one hit for holds as it was played
+    int holdAutoHits = 0;      // Options > Hold auto hits as it was played (issue #242)
     long long score = 0;
     double acc = 0;
     long long misses = 0;

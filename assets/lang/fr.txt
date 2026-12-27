@@ -157,7 +157,6 @@ Video size Custom's width in pixels, an even number from 16 to 7680: LEFT/RIGHT 
   Custom height	  Hauteur personnalisée
 Video size Custom's height in pixels, an even number from 16 to 7680: LEFT/RIGHT (SHIFT: 20 pixels at a time), or ENTER to type it.	La hauteur de la taille Personnalisé, en pixels, un nombre pair de 16 à 7680 : GAUCHE/DROITE (MAJ : 20 pixels à la fois), ou ENTRÉE pour la taper.
   Custom picture	  Image personnalisée
-How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of it, with black bars where the shapes differ.	Comment l'image 16:9 du jeu remplit une taille Personnalisé d'une autre forme. Étirer : toute l'image, étirée à la forme de la vidéo - sans bandes, rien de coupé. Remplir : elle couvre toute la vidéo, ses bords coupés là où les formes diffèrent. Bandes floues : toute l'image, le reste de la vidéo une copie floue et plus sombre de celle-ci. Bandes noires : toute l'image, avec des bandes noires là où les formes diffèrent.
 Stretch	Étirer
 Fill	Remplir
 Blurred bars	Bandes floues
@@ -734,7 +733,7 @@ Reading the project: %d%%	Lecture du projet : %d%%
 Making the chart...	Création du chart...
 No FL Studio project or MIDI file beside this song: add one (F).	Aucun projet FL Studio ni fichier MIDI à côté de cette chanson : ajoutes-en un (F).
 Reading the song's sounds and FL Studio files...	Lecture des sons de la chanson et des fichiers FL Studio...
-UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   ESC back	HAUT/BAS canal   GAUCHE/DROITE rôle   X alt   P motif   D difficulté   F ajouter des fichiers   ESPACE écouter   ENTRÉE jouer   S sauver   E éditer   C compter   ÉCHAP revenir
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   M options   ESC back	HAUT/BAS canal   GAUCHE/DROITE rôle   X alt   P motif   D difficulté   F ajouter des fichiers   ESPACE écouter   ENTRÉE jouer   S sauver   E éditer   C compter   M options   ÉCHAP revenir
 A project this big is read whole: the whole song.	Un projet aussi gros se lit en entier : toute la chanson.
 BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Changement de BPM ajouté au début d'une section : la molette dessus le change, un clic droit le retire.
 %s is too big to read with other files: add it alone.	%s est trop gros pour être lu avec d'autres fichiers : ajoute-le seul.
@@ -794,6 +793,10 @@ Health drain level   %.1f	Niveau du drain de vie   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Drain de vie : chaque note que touche l'adversaire te prend un peu de vie (fois le niveau)
 Showcase mode	Mode showcase
   Showcase green screen	  Écran vert du showcase
+  Showcase outlines	  Contours du showcase
+In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase videos, and a black one around the others; Black, always black.	En mode showcase, les nombres dessinés dans la couleur de la barre de vie d'un côté (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored) : Blanc sur les couleurs sombres, un contour blanc autour d'une couleur trop sombre pour ressortir avec un noir (une barre de vie sombre sur un décor sombre), comme dans les vidéos de showcase de JS Engine, et un noir autour des autres ; Noir, toujours noir.
+White on dark colours	Blanc sur les couleurs sombres
+Black	Noir
   HaxePixel's boxes	  Cases de HaxePixel
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	Dans la version de HaxePixel : chaque case aussi large que son compte, celle du milieu (tous les coups) tenue au milieu de l'écran et les autres à côté, comme dans les vidéos de HaxePixel (le visualiseur audio passe dans le coin inférieur droit) - qui grandissent et rétrécissent en douceur, ou d'un coup.
   HaxePixel's font	  Police de HaxePixel
@@ -1588,3 +1591,104 @@ Holds in front of spam	Notes longues devant le spam
 Held notes - their heads and their trails - drawn over every other note of their lane, so a hold is never hidden under spam notes (as H-Slice's showcases). OFF: each in its place.	Les notes longues - leur tête et leur traînée - dessinées par-dessus toutes les autres notes de leur colonne, pour qu'une note longue ne soit jamais cachée sous des notes de spam (comme dans les showcases de H-Slice). OFF : chacune à sa place.
 FPS look	Apparence du FPS
 How the FPS counter looks: the game's own, or as Psych Engine's ("FPS: 60", red under half the frame limit), H-Slice's ("FPS: 60 - No VSync" on a dark box, red to yellow to white as the frame rate climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory and system lines in their words too.	L'apparence du compteur de FPS : celle du jeu, ou comme celle de Psych Engine (« FPS: 60 », rouge sous la moitié de la limite d'images), de H-Slice (« FPS: 60 - No VSync » sur une boîte sombre, du rouge au jaune puis au blanc quand les FPS montent) ou de JS Engine (lettres VCR avec contour, rouge, orange et jaune quand les FPS baissent). Les lignes de la mémoire et du système avec leurs mots aussi.
+  Visualizer time precision	  Précision du temps dans le visualiseur
+Decimals of the seconds in the audio visualizer's time, as Time text precision gives the time bar's.	Décimales des secondes dans le temps du visualiseur audio, comme la Précision du temps en donne à celui de la barre de temps.
+GHX notes check	Vérification des notes GHX
+A .ghx listing trillions of notes (every note) is checked note by note as it loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.	Un .ghx qui liste des billions de notes (every note) est vérifié note par note au chargement : le SHA-256 de chaque copie, des minutes pour les plus gros. Première fois : une fois, puis le fichier est reconnu à ses propres octets (s'il change en quoi que ce soit, il est vérifié à nouveau). À chaque fois : à chaque chargement. Jamais : seulement ses autres vérifications.
+First time	Première fois
+Every time	À chaque fois
+Pop-ups over notes	Pop-ups devant les notes
+The rating and combo pop-ups in front of the notes and their splashes, as H-Slice draws them. OFF: under the notes, as Psych, JS Engine and H-Slice+JS do.	Les pop-ups de la note et du combo devant les notes et leurs splashes, comme H-Slice les dessine. DÉSACTIVÉ : sous les notes, comme le font Psych, JS Engine et H-Slice+JS.
+  After the last note	  Après la dernière note
+The beat bops go on to the song's end, as in Psych. OFF: they stop once every note has been played.	Les bops du temps continuent jusqu'à la fin de la chanson, comme dans Psych. DÉSACTIVÉ : ils s'arrêtent une fois toutes les notes jouées.
+Camera movement	Mouvement de la caméra
+How fast the camera goes from one character to the other and its zoom back after a bop. H-Slice+JS: faster as the song's BPM is higher, as H-Slice+JS moves it (the square root of BPM / 120 times Psych's speed: the same at 120 BPM, twice at 480, half at 30). Psych: the same speed whatever the song.	La vitesse à laquelle la caméra passe d'un personnage à l'autre et son zoom revient après un saut. H-Slice+JS : plus rapide quand le BPM de la chanson est plus haut, comme H-Slice+JS la déplace (la racine carrée de BPM / 120 fois la vitesse de Psych : la même à 120 BPM, le double à 480, la moitié à 30). Psych : la même vitesse quelle que soit la chanson.
+Tap along to a metronome to measure your offset (Adjust Delay and Combo sets it by hand).	Tape au rythme d'un métronome pour mesurer ton décalage (Ajuster le délai et le combo le règle à la main).
+  Adjust Delay	  Ajuster le délai
+The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the game records it.	Le son de la vidéo décalé par le décalage audio d'Ajuster le délai et le combo : à +200 ms il s'entend 200 ms après l'image, à -100 ms 100 ms avant. DÉSACTIVÉ : synchronisé avec l'image, comme le jeu l'enregistre.
+Pause when the app returns	Pause au retour de l'appli
+Android: back from the background (another app, the notifications) while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by frame, while the game was away.	Android : au retour de l'arrière-plan (une autre appli, les notifications) pendant un enregistrement, le menu pause s'ouvre, comme avant. DÉSACTIVÉ : l'enregistrement continue tout seul - il a attendu, image par image, pendant que le jeu était absent.
+Checking the chart's notes (the first time only): %d%%	Vérification des notes du chart (la première fois seulement) : %d%%
+Reading the chart: %d%%	Lecture du chart : %d%%
+With multipliers 	Avec multiplicateurs 
+How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of it, with black bars where the shapes differ. Fit: the game in the video's own shape - all of the HUD, nothing stretched or cut, and more of the stage where the bars would be.	Comment l'image 16:9 du jeu remplit une taille Personnalisé d'une autre forme. Étirer : toute l'image, étirée à la forme de la vidéo - sans bandes, rien de coupé. Remplir : elle couvre toute la vidéo, ses bords coupés là où les formes diffèrent. Bandes floues : toute l'image, le reste de la vidéo une copie floue et plus sombre de celle-ci. Bandes noires : toute l'image, avec des bandes noires là où les formes diffèrent. Ajuster : le jeu dans la forme même de la vidéo - tout le HUD, rien d'étiré ni de coupé, et plus de la scène là où seraient les bandes.
+Fit	Ajuster
+Show Info	Afficher les infos
+What the game is doing, in a line over the health bar (over the rendered notes' line when it is there), as H-Slice shows it - mainly to find what goes wrong. Note Splash Counter: the splashes on each receptor. Note Spawn Time: how long before its hit a note comes on screen. Video Info: the frame's time and the frames so far. Note Info: the notes drawn and the receptors' places. Strums Info: each receptor (0 still, 1 pressed, 2 hit). Song Info: BPM, section, beat and step. Music Sync Info: how far the song's clock is from the sound. Debug Info: pages of the game's insides (PAGE UP/PAGE DOWN, or UP/DOWN while the bot plays). Every Info: all of them.	Ce que fait le jeu, sur une ligne au-dessus de la barre de vie (au-dessus de la ligne des notes affichées quand elle est là), comme H-Slice l'affiche - surtout pour trouver ce qui ne va pas. Note Splash Counter : les splashes sur chaque récepteur. Note Spawn Time : combien de temps avant son coup une note apparaît à l'écran. Video Info : le temps de l'image et les images jusqu'ici. Note Info : les notes dessinées et les places des récepteurs. Strums Info : chaque récepteur (0 au repos, 1 appuyé, 2 touché). Song Info : BPM, section, temps et pas. Music Sync Info : l'écart entre l'horloge de la chanson et le son. Debug Info : des pages de l'intérieur du jeu (PAGE PRÉC./PAGE SUIV., ou HAUT/BAS quand le bot joue). Every Info : toutes.
+MOBILE CONTROLS	COMMANDES TACTILES
+Hitbox style	Style des hitboxes
+Touchscreens: the lanes you tap in a song, each a column of the screen. Gradient: a glow rises in the lane you hold. No gradient: the lane lit all over. Outline: each lane a frame, lit while held. Hidden: nothing drawn (the lanes still work).	Écrans tactiles : les couloirs que tu touches dans une chanson, chacun une colonne de l'écran. Gradient : une lueur monte dans le couloir que tu tiens. No gradient : le couloir allumé en entier. Outline : chaque couloir un cadre, allumé tant que tu le tiens. Hidden : rien de dessiné (les couloirs marchent toujours).
+Gradient	Dégradé
+No gradient	Sans dégradé
+Hidden	Cachées
+  Hitbox opacity	  Opacité des hitboxes
+How strongly the hitboxes are drawn, from none at all to fully.	La force avec laquelle les hitboxes sont dessinées, de pas du tout à entièrement.
+  Hitbox colors	  Couleurs des hitboxes
+The hitboxes' colours: the arrows' own, the ones Note colors gives each direction, or white.	Les couleurs des hitboxes : celles des flèches, celles que Couleurs des notes donne à chaque direction, ou blanc.
+Arrows	Flèches
+White	Blanc
+  Space hitbox	  Hitbox ESPACE
+A strip across the screen that holds SPACE, for mods that dodge or attack with it: at the bottom or the top of the screen, the lanes above or under it. Off: the lanes take the whole screen.	Une bande en travers de l'écran qui tient ESPACE, pour les mods qui esquivent ou attaquent avec : en bas ou en haut de l'écran, les couloirs au-dessus ou en dessous. Désactivé : les couloirs prennent tout l'écran.
+Bottom	En bas
+Top	En haut
+Buttons opacity	Opacité des boutons
+  Buttons in the black bars	  Boutons dans les bandes noires
+Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down the black bar on the left of the game picture, one under the other, when the screen is wider than the picture (most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the top, as before.	Écrans tactiles : les boutons d'une chanson (PAUSE, CHART, BOT, SKIP, STOP) descendent le long de la bande noire à gauche de l'image du jeu, l'un sous l'autre, quand l'écran est plus large que l'image (la plupart des téléphones) : ils ne cachent rien du jeu et laissent son coin au compteur de FPS. DÉSACTIVÉ : en rang le long du haut, comme avant.
+Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Écrans tactiles : la force avec laquelle PAUSE, les flèches, OK, BACK et les autres boutons sont dessinés.
+A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Un fichier MIDI au PPQ choisi (96 à 15630) : chaque note une note MIDI, les touches de SNIFF, ses changements de tempo.
+PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ : %d   (GAUCHE/DROITE ; SHIFT un par un, CTRL cent par cent : 96 à 15630)
+Hold auto hits	Coups automatiques en maintenant
+Hold all arrows: while every one of your keys is held, each note is hit as it comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.	Maintenir toutes les flèches : tant que toutes tes touches sont maintenues, chaque note est touchée à son arrivée, à temps. Maintenir 1 flèche : une touche maintenue touche les notes de sa propre colonne à leur arrivée. L'appui juge toujours la note qu'il touche ; les mines passent. Les parties avec cette option gardent leurs propres records. Désactivé : c'est toi qui appuies sur chaque note.
+Hold all arrows	Maintenir toutes les flèches
+Hold 1 arrow	Maintenir 1 flèche
+Chart editor type	Type d'éditeur de charts
+The chart editor as Psych Engine's (its tabs and keys, a click on a note deleting it) or as the Rust Editor's: its tabs with Optimiser and Controls, E/P longer holds, N/M lane zoom, J/L lanes over, I/K a row, R swaps the section's sides, its spamming and section tools, a click on a note selecting it, its graphite theme.	L'éditeur de charts comme celui de Psych Engine (ses onglets et ses touches, un clic sur une note la supprime) ou comme celui du Rust Editor : ses onglets avec Optimiser et Controls, E/P notes tenues plus longues, N/M zoom des colonnes, J/L colonnes à côté, I/K une ligne, R échange les côtés de la section, ses outils de spam et de sections, un clic sur une note la sélectionne, son thème graphite.
+  Ctrl+Shift+Z redoes	  Ctrl+Shift+Z rétablit
+In the chart editor and its advanced editor, Ctrl+Shift+Z redoes as Ctrl+Y does (as patch.aul's). OFF: Ctrl+Y alone redoes.	Dans l'éditeur de charts et son éditeur avancé, Ctrl+Shift+Z rétablit comme Ctrl+Y (comme dans patch.aul). DÉSACTIVÉ : seul Ctrl+Y rétablit.
+SENAndrhevn23's chart editor, the program itself (Windows, Linux, macOS): the Chart Editor's File menu opens a chart in it	L'éditeur de charts de SENAndrhevn23, le programme lui-même (Windows, Linux, macOS) : le menu File de l'éditeur de charts y ouvre un chart
+The Rust Editor's chart (FNFEBIN3): every note a record; one tempo, no note types or events.	Le chart du Rust Editor (FNFEBIN3) : chaque note un enregistrement ; un seul tempo, ni types de notes ni événements.
+The Rust Editor's chart packed with Zstandard (FNFEBIN4, no patterns): every note a record.	Le chart du Rust Editor compressé avec Zstandard (FNFEBIN4, sans motifs) : chaque note un enregistrement.
+The Rust Editor runs on Windows, Linux and macOS	Le Rust Editor fonctionne sous Windows, Linux et macOS
+Choose the Rust Editor's program (github.com/SENAndrhevn23/Rust-Editor)	Choisis le programme du Rust Editor (github.com/SENAndrhevn23/Rust-Editor)
+The Rust Editor is starting	Le Rust Editor démarre
+OPTIONS (M)	OPTIONS (M)
+UP/DOWN option   LEFT/RIGHT change (SHIFT by 10, CTRL by 100)   BACKSPACE SNIFF's way   M, ENTER or ESC close	HAUT/BAS option   GAUCHE/DROITE changer (MAJ par 10, CTRL par 100)   RETOUR ARRIÈRE à la manière de SNIFF   M, ENTRÉE ou ÉCHAP fermer
+SNIFF'S WAY	À LA MANIÈRE DE SNIFF
+Instrument lanes	Couloirs des instruments
+Lanes a side	Couloirs par côté
+Instrument holds	Notes tenues des instruments
+Notes at one tick	Notes au même tick
+Velocity cutoff	Seuil de vélocité
+Offset	Décalage
+Empty sections	Sections vides
+Files' roles	Rôles des fichiers
+Tempo lane	Couloir du tempo
+PLAYER and OPPONENT channels: a note's lane is its pitch modulo the lanes (C, C#, D, D#...), or balanced - each side's pitches by how many notes they have, the most first, each to the side's lane with the fewest notes yet.	Canaux PLAYER et OPPONENT : le couloir d'une note est sa hauteur modulo le nombre de couloirs (C, C#, D, D#...), ou équilibré - les hauteurs de chaque côté selon leur nombre de notes, les plus utilisées d'abord, chacune vers le couloir de ce côté qui a le moins de notes jusque-là.
+Lanes a side, 1 to 1024: the instruments' pitches go round them, and SNIFF KEYS' four too when there are fewer.	Couloirs par côté, de 1 à 1024 : les hauteurs des instruments en font le tour, et les quatre de SNIFF KEYS aussi quand il y en a moins.
+PLAYER and OPPONENT holds: SNIFF's (a note played softly or a beat long holds for its length less a step), every note for its length, or none. SNIFF KEYS keep SNIFF's: their velocity tells holds.	Notes tenues de PLAYER et OPPONENT : celles de SNIFF (une note jouée doucement ou longue d'un temps est tenue sa durée moins un pas), chaque note pendant sa durée, ou aucune. SNIFF KEYS garde celles de SNIFF : leur vélocité indique les notes tenues.
+Notes on one lane of a side at one tick: kept together (a stack), or spread evenly inside that tick - the first on it, none reaching the next - so each comes on its own (closer than a millisecond, they still play as one stack). Every note stays listed.	Notes sur un couloir d'un côté au même tick : gardées ensemble (une pile), ou réparties également dans ce tick - la première sur lui, aucune n'atteignant le suivant - pour que chacune vienne seule (à moins d'une milliseconde, elles se jouent encore comme une pile). Chaque note reste listée.
+PLAYER and OPPONENT notes played softer than this (a MIDI velocity, 1 to 127) are left out.	Les notes PLAYER et OPPONENT jouées plus doucement que ceci (une vélocité MIDI, de 1 à 127) sont laissées de côté.
+Every note this much later, or sooner when negative (none before 0); the camera and alt marks stay on their sections.	Chaque note d'autant plus tard, ou plus tôt si c'est négatif (aucune avant 0) ; les marques de caméra et d'alt restent sur leurs sections.
+With no F3 / F#3 marks the camera goes to the side with more notes in each section: one with none goes to the player, or the camera stays where it was.	Sans marques F3 / F#3, la caméra va au côté qui a le plus de notes dans chaque section : une section sans notes va au joueur, ou la caméra reste où elle était.
+By instrument (the first the player's, the second the opponent's, the others the player's), or a side a file (the first file the player's, the second the opponent's). A change gives every file's channels these roles again.	Par instrument (le premier au joueur, le deuxième à l'adversaire, les autres au joueur), ou un côté par fichier (le premier fichier au joueur, le deuxième à l'adversaire). Un changement redonne ces rôles aux canaux de tous les fichiers.
+Every BPM of the tempo lane halved (LEFT) or doubled (RIGHT), its changes kept on their beats: for a MIDI file made at another tempo. FILE BPM takes the file's again.	Chaque BPM du couloir du tempo divisé par deux (GAUCHE) ou doublé (DROITE), ses changements gardés sur leurs temps : pour un fichier MIDI fait à un autre tempo. FILE BPM reprend celui du fichier.
+By pitch (SNIFF)	Par hauteur (SNIFF)
+4 (SNIFF)	4 (SNIFF)
+Every note its length	Chaque note sa durée
+None: every note a tap	Aucune : chaque note simple
+SNIFF's	Celles de SNIFF
+Spread inside the tick	Réparties dans le tick
+Kept together (SNIFF)	Gardées ensemble (SNIFF)
+None (SNIFF)	Aucun (SNIFF)
+Softer than %d left out	Plus douces que %d laissées de côté
+0 ms (SNIFF)	0 ms (SNIFF)
+The camera stays	La caméra reste
+The player's (SNIFF)	Au joueur (SNIFF)
+A side a file	Un côté par fichier
+By instrument (SNIFF)	Par instrument (SNIFF)
+how instruments and MIDI files become a chart - after MegaOllz's MIDI-to-chart converter	comment les instruments et les fichiers MIDI deviennent un chart - à la manière du convertisseur MIDI vers chart de MegaOllz
+Each first choice is SNIFF's own way. A project too big to keep in memory keeps SNIFF's ways.	Le premier choix de chacune est celui de SNIFF. Un projet trop gros pour la mémoire garde la manière de SNIFF.
+CLOSE (M)	FERMER (M)
+, %d soft notes left out	, %d notes douces laissées de côté
+, %d notes spread inside their tick	, %d notes réparties dans leur tick
+A MIDI-to-chart converter: SNIFF's OPTIONS (balanced lanes, any number of lanes, notes spread inside their tick, a side a file), and MegaOllz's Version of the showcase	Un convertisseur MIDI vers chart : les OPTIONS de SNIFF (couloirs équilibrés, n'importe quel nombre de couloirs, notes réparties dans leur tick, un côté par fichier), et la MegaOllz's Version du showcase

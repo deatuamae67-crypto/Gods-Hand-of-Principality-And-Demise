@@ -53,6 +53,14 @@ inline float approach(float cur, float target, float rate, float dt) {
     return target + (cur - target) * std::exp(-rate * dt);
 }
 
+// H-Slice+JS's camera (issue #241): it follows the characters and its zoom
+// goes back sqrt(BPM / 120) times as fast as Psych's - as fast at 120 BPM,
+// twice at 480, half at 30. A step of stepMs: BPM 15000 / stepMs.
+inline double camBpmFactor(double stepMs) {
+    if (!(stepMs > 0) || !std::isfinite(stepMs)) return 1.0;
+    return std::sqrt(15000.0 / stepMs / 120.0);
+}
+
 // Small deterministic PRNG (xorshift64*). Same seed -> same song/chart on every platform.
 struct Rng {
     uint64_t s;

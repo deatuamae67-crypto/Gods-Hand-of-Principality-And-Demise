@@ -185,6 +185,22 @@ inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
 enum CrossFadeMode : int { kCrossFadeMasses, kCrossFadeStatic, kCrossFadeEccentric, kCrossFadeOff, kCrossFadeModeCount };
 inline constexpr const char* kCrossFadeNames[kCrossFadeModeCount] = {"Mid-Fight Masses", "Static", "Eccentric", "Off"};
 
+
+// Show Info's choices (issue #220), in Options' order.
+enum ShowInfo : int {
+    kShowInfoNone = 0,
+    kShowInfoSplashes,   // Note Splash Counter
+    kShowInfoSpawn,      // Note Spawn Time
+    kShowInfoVideo,      // Video Info
+    kShowInfoNotes,      // Note Info
+    kShowInfoStrums,     // Strums Info
+    kShowInfoSong,       // Song Info
+    kShowInfoSync,       // Music Sync Info
+    kShowInfoDebug,      // Debug Info (pages)
+    kShowInfoEvery,      // Every Info: all of them
+    kShowInfoCount
+};
+
 struct Settings {
     int keys4[4][2];  // two bindings per lane for 4-key charts
     // The other key counts (1 to 18): a key per lane chosen in Options > Key
@@ -196,6 +212,44 @@ struct Settings {
     bool noteSplashes = true;
     bool flashing = true;
     bool camZoom = true;
+    // After the last note (issue #224): the beat's bops on to the song's end
+    // (as Psych), or none once every note has been played.
+    bool camBopAfterNotes = true;
+    // Camera movement (issue #241): 1 H-Slice+JS's - the camera follows the
+    // characters and its zoom goes back faster with a higher BPM
+    // (sqrt(BPM / 120) times Psych's speed); 0 Psych's, the same speed
+    // whatever the song.
+    int cameraMovement = 1;
+    // The chart editor's type (issue #238): 0 Psych Engine's (as before), 1
+    // the Rust Editor's - its tabs (with Optimiser and Controls), its keys
+    // (E/P, N/M, J/L, I/K, R), its spamming and section tools, its blue
+    // divider, a click on a note selecting it - and, with it, its note
+    // opacity (0 to 100) and low-latency grid. rustEditorPath: the Rust
+    // Editor itself, run from the editors (desktop; "" = asked for once).
+    int editorType = 0;
+    std::string rustEditorPath;
+    // Options > Hold auto hits (issue #242): 0 off, 1 Hold all arrows (every
+    // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
+    // its lane's notes are). Their runs keep bests of their own.
+    int holdAutoHits = 0;
+    // SNIFF's OPTIONS (issue #235, after MegaOllz's MIDI-to-chart converter),
+    // each 0 SNIFF's own way: instrument lanes (1 balanced), lanes a side,
+    // instrument holds (1 each note its length, 2 none), stacks (1 spread
+    // inside their tick), the velocity cutoff (0 none), the offset in ms, an
+    // empty section's camera (1 where it was), the files' roles (1 a side a
+    // file).
+    int sniffLanes = 0, sniffKeys = 4, sniffHolds = 0, sniffStacks = 0, sniffVelocity = 0, sniffOffsetMs = 0, sniffCamera = 0,
+        sniffRoles = 0;
+    int editorNoteOpacity = 100;
+    bool editorLowLatency = false;
+    // CTRL+SHIFT+Z redoes as well (issue #229, as patch.aul's redo.shift), in
+    // the chart editor and its advanced editor; off, CTRL+Y alone.
+    bool editorShiftRedo = true;
+    // The advanced editor's tracks (issue #229, as patch.aul's layer sizes):
+    // 0 small (22 px), 1 normal (24), 2 large (31); its console's lines with
+    // their times.
+    int editorTrackHeight = 1;
+    bool editorConsoleTimes = true;
     bool showFps = true;  // on from 2.4.0 (issue #36): the plain counter, no extras
     // More in the FPS counter (JS Engine's RAM and debug info, and more):
     bool fpsMemory = false;      // the game's memory and its peak
@@ -299,6 +353,10 @@ struct Settings {
     // JS (V2) (#104): each side's counts follow its receptors where scripts
     // move them (true), or stay where the receptors start (false).
     bool showcaseFollow = true;
+    // Showcase Mode's counts in a side's colour (issue #236): 0 a white
+    // outline around dark colours, black around the others (as JS Engine's
+    // showcase videos); 1 always black (as before).
+    int showcaseOutline = 0;
     // Freeplay (issue #104): the song chosen plays by itself (off: SPACE, or
     // LISTEN, plays it), and from its start instead of its middle.
     bool autoListen = true;
@@ -317,6 +375,12 @@ struct Settings {
     // limiter (off: what goes past it is cut off), and the countdown's sounds
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
+    // Render: Adjust Delay (issue #231): the video's sound moved by the audio
+    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner).
+    bool renderAdjustDelay = false;
+    // Android (issue #223): back from the background mid-recording, the
+    // pause menu (as before) - off, the recording goes on by itself.
+    bool renderPauseOnResume = false;
     // The limiter's own settings (issue #166): its ceiling (dB under full
     // scale), the gain the sound gets on its way in (dB: what gets louder than
     // the ceiling is held down to it), how fast the sound comes back after a
@@ -445,6 +509,10 @@ struct Settings {
     // game's, 2 the song's mod's data/funnyTips.txt too) and the window's
     // name during a mod's songs (data/windowTitleBase.txt).
     int loadingTips = 2;
+    // GHX notes check (issue #228): the SHA-256 of each copy of each note of
+    // a chart listing trillions of them (minutes to work out). 0 the first
+    // time a file is read (then known by its own bytes), 1 every time, 2 never.
+    int ghxCheck = 0;
     bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
@@ -454,12 +522,30 @@ struct Settings {
     int visualizerStyle = 0;
     bool visualizerScope = false;
     bool visualizerTime = true;
+    int visualizerTimeDecimals = 0;  // Visualizer time precision: 0 to 3 decimals of the seconds (issue #217)
     bool scoreZoom = true;      // the score line grows a little on each note you hit
     bool botplayText = true;    // BOTPLAY (or REPLAY) on screen while the game plays by itself
     // The notes coming on screen (JS Engine, H-Slice; issue #104): 0 off, 1 in
     // the note counter (now/most), 2 a line of their own over the health bar
     // (JS Engine's), 3 there with the notes skipped (H-Slice's Rendered/Skipped).
     int renderedNotes = 1;
+    // Show Info (H-Slice's, issue #220): a line of what the game is doing,
+    // over the health bar (past the rendered notes' line): kShowInfo...
+    int showInfo = 0;
+    // Touchscreens' hitboxes (issue #221), as JS Engine Mobile's and the
+    // mobile ports' options: how they look (kHitbox...), how strongly, their
+    // colours (0 the arrows', 1 Note colors', 2 white), a strip that holds
+    // SPACE for mods that dodge with it (0 none, 1 at the bottom, 2 at the
+    // top), and the buttons' (PAUSE, the arrows, OK...) strength.
+    int hitboxStyle = 0;
+    int hitboxAlpha = 100;  // percent
+    int hitboxColors = 0;
+    int hitboxSpace = 0;
+    int touchButtonsAlpha = 100;  // percent
+    // Issue #239: a song's buttons (PAUSE, CHART, BOT...) down the black bar
+    // on the game picture's left when the screen has one (true), or in a row
+    // along its top (false, as before).
+    bool touchButtonsInBars = true;
     // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
     // as if it had no note multipliers or compressed spam - Change Note
     // Multiplier events do nothing, and a note of the file worth more than
@@ -527,7 +613,7 @@ struct Settings {
     // the snap, no unsaved-changes warning, undo steps, the metronome.
     bool editorAutosave = true;
     int editorAutosaveMin = 2, editorAutosaveMax = 10;
-    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default)
+    int editorTheme = 4;  // 0 Default, 1 Light, 2 Dark, 3 Custom, 4 Psych's (2.8.0's default), 5 Graphite (the Rust Editor's, issue #238)
     unsigned editorCustom[3] = {0x1C1628, 0x2C2242, 0x0E0A16};
     unsigned editorView = 15;
     int editorWave = 0;
@@ -621,6 +707,9 @@ struct Settings {
     // splash on held notes while they are held and when they end (each side
     // its own), and how many splashes a receptor shows at once (0: no limit).
     bool splashesOverNotes = true;
+    // The rating and combo pop-ups over the notes, as H-Slice draws them;
+    // off, under them as Psych and JS Engine do (issue #230).
+    bool popupsOverNotes = false;
     bool opponentSplashes = false;
     bool holdSplashes = true;
     bool opponentHoldSplashes = false;
@@ -703,6 +792,7 @@ struct Settings {
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
+        f("showcaseOutline", showcaseOutline, 0, 1);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);
@@ -718,6 +808,14 @@ struct Settings {
         f("visualizerStyle", visualizerStyle, 0, 2);
         f("visualizerScope", visualizerScope);
         f("visualizerTime", visualizerTime);
+        f("visualizerTimeDecimals", visualizerTimeDecimals, 0, 3);
+        f("showInfo", showInfo, 0, 9);
+        f("hitboxStyle", hitboxStyle, 0, 3);
+        f("hitboxAlpha", hitboxAlpha, 0, 100);
+        f("hitboxColors", hitboxColors, 0, 2);
+        f("hitboxSpace", hitboxSpace, 0, 2);
+        f("touchButtonsAlpha", touchButtonsAlpha, 10, 100);
+        f("touchButtonsInBars", touchButtonsInBars);
         f("timeDecimals", timeDecimals, 0, 3);
         f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
         f("songPercentDecimals", songPercentDecimals, 0, 3);
@@ -731,6 +829,25 @@ struct Settings {
         f("comboNotes", comboNotes);
         f("popupSpeed", popupSpeed, 0, kPopupSpeedCount - 1);
         f("splashesOverNotes", splashesOverNotes);
+        f("popupsOverNotes", popupsOverNotes);
+        f("camBopAfterNotes", camBopAfterNotes);
+        f("cameraMovement", cameraMovement, 0, 1);
+        f("editorType", editorType, 0, 1);
+        f("holdAutoHits", holdAutoHits, 0, 2);
+        f("sniffLanes", sniffLanes, 0, 1);
+        f("sniffKeys", sniffKeys, 1, 1024);
+        f("sniffHolds", sniffHolds, 0, 2);
+        f("sniffStacks", sniffStacks, 0, 1);
+        f("sniffVelocity", sniffVelocity, 0, 127);
+        f("sniffOffsetMs", sniffOffsetMs, -60000, 60000);
+        f("sniffCamera", sniffCamera, 0, 1);
+        f("sniffRoles", sniffRoles, 0, 1);
+        f("rustEditorPath", rustEditorPath);
+        f("editorNoteOpacity", editorNoteOpacity, 0, 100);
+        f("editorLowLatency", editorLowLatency);
+        f("editorShiftRedo", editorShiftRedo);
+        f("editorTrackHeight", editorTrackHeight, 0, 2);
+        f("editorConsoleTimes", editorConsoleTimes);
         f("opponentSplashes", opponentSplashes);
         f("holdSplashes", holdSplashes);
         f("opponentHoldSplashes", opponentHoldSplashes);
@@ -752,11 +869,14 @@ struct Settings {
         f("sortNotes", sortNotes, 0, 4);
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
+        f("renderAdjustDelay", renderAdjustDelay);
+        f("renderPauseOnResume", renderPauseOnResume);
         f("songLimiter", songLimiter, 0, 2);
         f("splitCharts", splitCharts);
         f("renderSpeed", renderSpeed, 0, 2);
         f("ratingNames", ratingNames);
         f("loadingTips", loadingTips, 0, 2);
+        f("ghxCheck", ghxCheck, 0, 2);
         f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);
@@ -778,7 +898,7 @@ struct Settings {
         f("renderCountdown", renderCountdown);
         f("renderWidth", renderWidth, 16, kRenderSideMax);
         f("renderHeight", renderHeight, 16, kRenderSideMax);
-        f("renderFit", renderFit, 0, 3);
+        f("renderFit", renderFit, 0, 4);
         f("poseLengthBf", poseLengthBf, 0, 4);
         f("poseLengthOpp", poseLengthOpp, 0, 4);
         f("exportName", exportName);

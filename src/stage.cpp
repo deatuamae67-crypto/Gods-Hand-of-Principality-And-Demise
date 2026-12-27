@@ -17,7 +17,10 @@ using gfx::mix;
 namespace {
 
 constexpr Color kInk{24, 16, 36, 255};
-constexpr Rectangle kFull{-760, -560, 2800, 1820};  // what any camera can see, zoomed out too
+constexpr Rectangle kReach{-760, -560, 2800, 1820};  // what any 16:9 camera can see, zoomed out too
+// What this frame's camera sees, kReach at least: more in a video of another
+// shape drawn with Render Mode's Fit (issue #216). Set by drawBack.
+Rectangle g_full = kReach;
 
 uint32_t hash3(int a, int b, int c) {
     uint32_t h = uint32_t(a) * 73856093u ^ uint32_t(b) * 19349663u ^ uint32_t(c) * 83492791u;
@@ -171,8 +174,8 @@ void Stage::onBeat(int64_t beat) {
 // that swap on every beat, a chain-link fence, the water tower.
 void Stage::drawRooftop(float t) const {
     const Color skyTop{64, 34, 120, 255}, skyMid{238, 96, 140, 255}, skyLow{255, 176, 96, 255};
-    gfx::gradientRect({kFull.x, kFull.y, kFull.width, 210 - kFull.y}, skyTop, skyMid);
-    gfx::gradientRect({kFull.x, 210, kFull.width, 362}, skyMid, skyLow);
+    gfx::gradientRect({g_full.x, g_full.y, g_full.width, 210 - g_full.y}, skyTop, skyMid);
+    gfx::gradientRect({g_full.x, 210, g_full.width, 362}, skyMid, skyLow);
     const Vector2 sun{640, 410};
     const float sr = 200 + 6 * pulse_;
     gfx::glow(sun, sr * 1.8f, Color{255, 150, 120, 110});
@@ -215,16 +218,16 @@ void Stage::drawRooftop(float t) const {
     }
     // the fence on the roof's low wall
     const Color wire = fade(Color{60, 40, 80, 255}, 0.55f);
-    for (float x = kFull.x; x < kFull.x + kFull.width + 130; x += 22) {
+    for (float x = g_full.x; x < g_full.x + g_full.width + 130; x += 22) {
         gfx::thickLine({x, 400}, {x - 120, 520}, 1.4f, wire);
         gfx::thickLine({x - 120, 400}, {x, 520}, 1.4f, wire);
     }
-    for (float x = kFull.x + 60; x < kFull.x + kFull.width; x += 220) DrawRectangleRec({x - 5, 384, 10, 136}, Color{70, 46, 92, 255});
-    gfx::thickLine({kFull.x, 400}, {kFull.x + kFull.width, 400}, 5, Color{70, 46, 92, 255});
-    DrawRectangleRec({kFull.x, 512, kFull.width, 52}, Color{176, 138, 168, 255});
-    DrawRectangleRec({kFull.x, 512, kFull.width, 10}, Color{206, 170, 196, 255});
-    gfx::thickLine({kFull.x, 512}, {kFull.x + kFull.width, 512}, 3, kInk);
-    gfx::thickLine({kFull.x, 564}, {kFull.x + kFull.width, 564}, 3, kInk);
+    for (float x = g_full.x + 60; x < g_full.x + g_full.width; x += 220) DrawRectangleRec({x - 5, 384, 10, 136}, Color{70, 46, 92, 255});
+    gfx::thickLine({g_full.x, 400}, {g_full.x + g_full.width, 400}, 5, Color{70, 46, 92, 255});
+    DrawRectangleRec({g_full.x, 512, g_full.width, 52}, Color{176, 138, 168, 255});
+    DrawRectangleRec({g_full.x, 512, g_full.width, 10}, Color{206, 170, 196, 255});
+    gfx::thickLine({g_full.x, 512}, {g_full.x + g_full.width, 512}, 3, kInk);
+    gfx::thickLine({g_full.x, 564}, {g_full.x + g_full.width, 564}, 3, kInk);
     // an air conditioner, its fan turning
     inkRect({1090, 440, 150, 72}, Color{190, 180, 204, 255});
     const Vector2 fan{1130, 476};
@@ -250,11 +253,11 @@ void Stage::drawRooftop(float t) const {
         if (on && !low_) gfx::glow({p.x, p.y + 8}, 30 + 10 * pulse_, fade(bc, 0.5f));
     }
     // the roof's floor
-    gfx::gradientRect({kFull.x, 566, kFull.width, kFull.y + kFull.height - 566}, Color{150, 116, 150, 255}, Color{66, 46, 80, 255});
+    gfx::gradientRect({g_full.x, 566, g_full.width, g_full.y + g_full.height - 566}, Color{150, 116, 150, 255}, Color{66, 46, 80, 255});
     for (int i = -26; i <= 26; ++i) gfx::thickLine({640 + float(i) * 90.0f, 566}, {640 + float(i) * 290.0f, 1000}, 2, fade(kInk, 0.18f));
     for (int r = 0; r < 6; ++r) {
         const float y = 566 + std::pow(1.55f, float(r)) * 22 - 10;
-        gfx::thickLine({kFull.x, y}, {kFull.x + kFull.width, y}, 2, fade(kInk, 0.18f));
+        gfx::thickLine({g_full.x, y}, {g_full.x + g_full.width, y}, 2, fade(kInk, 0.18f));
     }
 }
 
@@ -263,7 +266,7 @@ void Stage::drawRooftop(float t) const {
 // The club: an equalizer wall, a mirror ball, lasers, a dance floor lighting
 // up on the beat (the crowd is drawn in front).
 void Stage::drawClub(float t) const {
-    gfx::gradientRect(kFull, Color{10, 6, 26, 255}, Color{40, 14, 66, 255});
+    gfx::gradientRect(g_full, Color{10, 6, 26, 255}, Color{40, 14, 66, 255});
     const Rectangle wall{170, 30, 940, 430};
     inkRect({wall.x - 10, wall.y - 10, wall.width + 20, wall.height + 20}, Color{24, 20, 40, 255}, 5);
     const int cols = 24, rows = 11;
@@ -324,7 +327,7 @@ void Stage::drawClub(float t) const {
     speaker({1190, 400, 170, 160}, pulse_);
     // the dance floor, in perspective
     const float fy = 560;
-    gfx::gradientRect({kFull.x, fy, kFull.width, kFull.y + kFull.height - fy}, Color{24, 10, 40, 255}, Color{8, 4, 14, 255});
+    gfx::gradientRect({g_full.x, fy, g_full.width, g_full.y + g_full.height - fy}, Color{24, 10, 40, 255}, Color{8, 4, 14, 255});
     const Vector2 vp{640, 300};
     static const Color kTile[3] = {{255, 60, 200, 255}, {40, 220, 255, 255}, {255, 230, 80, 255}};
     float y0 = fy;
@@ -338,7 +341,7 @@ void Stage::drawClub(float t) const {
             gfx::quad({vp.x + float(c) * tw * s0, y0}, {vp.x + float(c + 1) * tw * s0, y0}, {vp.x + float(c + 1) * tw * s1, y1},
                       {vp.x + float(c) * tw * s1, y1}, col);
         }
-        gfx::thickLine({kFull.x, y0}, {kFull.x + kFull.width, y0}, 3, kInk);
+        gfx::thickLine({g_full.x, y0}, {g_full.x + g_full.width, y0}, 3, kInk);
         y0 = y1;
     }
     for (int c = -14; c <= 14; ++c) {
@@ -352,7 +355,7 @@ void Stage::drawClub(float t) const {
 // The back alley: brick walls under a red moon, a neon LIVE sign, graffiti,
 // a fire barrel, puddles that hold the moon.
 void Stage::drawAlley(float t) const {
-    gfx::gradientRect({kFull.x, kFull.y, kFull.width, 580 - kFull.y}, Color{8, 4, 18, 255}, Color{86, 14, 44, 255});
+    gfx::gradientRect({g_full.x, g_full.y, g_full.width, 580 - g_full.y}, Color{8, 4, 18, 255}, Color{86, 14, 44, 255});
     const Rectangle seen = gfx::visibleArea();  // most of the sky is off screen
     for (const Star& s : stars_)
         if (s.y < 260 && gfx::inArea(seen, {s.x, s.y}, s.s * 0.5f))
@@ -366,8 +369,8 @@ void Stage::drawAlley(float t) const {
     // the walls: the back one, and the tall side buildings
     bricks({160, 250, 960, 330}, Color{116, 42, 58, 255}, Color{58, 20, 36, 255}, 64, 24, !low_);
     gfx::thickLine({160, 250}, {1120, 250}, 6, kInk);
-    bricks({kFull.x, -60, 170 - kFull.x, 640}, Color{72, 30, 54, 255}, Color{36, 14, 30, 255}, 70, 26, !low_);
-    bricks({1110, -60, kFull.x + kFull.width - 1110, 640}, Color{72, 30, 54, 255}, Color{36, 14, 30, 255}, 70, 26, !low_);
+    bricks({g_full.x, -60, 170 - g_full.x, 640}, Color{72, 30, 54, 255}, Color{36, 14, 30, 255}, 70, 26, !low_);
+    bricks({1110, -60, g_full.x + g_full.width - 1110, 640}, Color{72, 30, 54, 255}, Color{36, 14, 30, 255}, 70, 26, !low_);
     gfx::thickLine({170, -60}, {170, 580}, 6, kInk);
     gfx::thickLine({1110, -60}, {1110, 580}, 6, kInk);
     for (int w = 0; w < 4; ++w) {  // windows, one lit violet
@@ -425,8 +428,8 @@ void Stage::drawAlley(float t) const {
     inkRect({bar.x - 40, bar.y - 96, 80, 96}, Color{126, 72, 50, 255});
     for (int r = 0; r < 3; ++r) gfx::thickLine({bar.x - 40, bar.y - 80 + float(r) * 30}, {bar.x + 40, bar.y - 80 + float(r) * 30}, 4, fade(kInk, 0.6f));
     // wet asphalt and puddles
-    gfx::gradientRect({kFull.x, 578, kFull.width, kFull.y + kFull.height - 578}, Color{48, 32, 54, 255}, Color{12, 8, 18, 255});
-    gfx::thickLine({kFull.x, 578}, {kFull.x + kFull.width, 578}, 4, kInk);
+    gfx::gradientRect({g_full.x, 578, g_full.width, g_full.y + g_full.height - 578}, Color{48, 32, 54, 255}, Color{12, 8, 18, 255});
+    gfx::thickLine({g_full.x, 578}, {g_full.x + g_full.width, 578}, 4, kInk);
     for (Vector2 c : {Vector2{150, 690}, Vector2{640, 660}, Vector2{1170, 700}}) {
         DrawEllipse(int(c.x), int(c.y), 120, 20, Color{30, 20, 44, 255});
         DrawEllipse(int(c.x + 10), int(c.y), 46, 8, fade(Color{226, 52, 72, 255}, 0.35f + 0.2f * pulse_));
@@ -441,7 +444,7 @@ void Stage::drawSynthwave(float t) const {
     const Color tint = accent_;
     constexpr float horizon = 560;
     const Color skyTop = mix(Color{6, 4, 22, 255}, tint, 0.10f), skyLow = mix(Color{70, 18, 86, 255}, tint, 0.40f);
-    gfx::gradientRect({kFull.x, kFull.y, kFull.width, horizon - kFull.y + 2}, skyTop, skyLow);
+    gfx::gradientRect({g_full.x, g_full.y, g_full.width, horizon - g_full.y + 2}, skyTop, skyLow);
     const Rectangle seen = gfx::visibleArea();  // most of the sky is off screen
     for (const Star& s : stars_) {
         if (s.y > horizon - 90 || !gfx::inArea(seen, {s.x, s.y}, s.s * 3.2f)) continue;  // rays reach 2.4 x 1.25 x its size
@@ -455,9 +458,9 @@ void Stage::drawSynthwave(float t) const {
     for (int k = 0; k < 6; ++k) {
         const float y = sun.y + 18 + float(k) * 24 + std::fmod(t * 8.0f, 24.0f);
         DrawRectangleRec({sun.x - sunR - 4, y, sunR * 2 + 8, 3 + float(k) * 2.4f},
-                         mix(skyTop, skyLow, saturate((y - kFull.y) / (horizon - kFull.y))));
+                         mix(skyTop, skyLow, saturate((y - g_full.y) / (horizon - g_full.y))));
     }
-    gfx::gradientRect({kFull.x, horizon, kFull.width, kFull.y + kFull.height - horizon}, mix(Color{24, 6, 36, 255}, tint, 0.22f),
+    gfx::gradientRect({g_full.x, horizon, g_full.width, g_full.y + g_full.height - horizon}, mix(Color{24, 6, 36, 255}, tint, 0.22f),
                       Color{4, 2, 12, 255});
     const Color line = mix(Color{255, 80, 200, 255}, tint, 0.35f);
     BeginBlendMode(BLEND_ADDITIVE);
@@ -465,13 +468,13 @@ void Stage::drawSynthwave(float t) const {
     for (int i = 0; i < 16; ++i) {
         const float z = float(i) + 1.0f - run;
         const float y = horizon + 320.0f / z - 8.0f;
-        if (y < horizon || y > kFull.y + kFull.height) continue;
-        gfx::thickLine({kFull.x, y}, {kFull.x + kFull.width, y}, 1.5f + 1.5f / z, fade(line, std::min(0.75f, 0.12f + 0.9f / z) * (0.8f + 0.4f * pulse_)));
+        if (y < horizon || y > g_full.y + g_full.height) continue;
+        gfx::thickLine({g_full.x, y}, {g_full.x + g_full.width, y}, 1.5f + 1.5f / z, fade(line, std::min(0.75f, 0.12f + 0.9f / z) * (0.8f + 0.4f * pulse_)));
     }
     for (int i = -40; i <= 40; ++i)
-        gfx::thickLine({640.0f + float(i) * 40.0f, horizon}, {640.0f + float(i) * 330.0f, kFull.y + kFull.height}, 1.6f,
+        gfx::thickLine({640.0f + float(i) * 40.0f, horizon}, {640.0f + float(i) * 330.0f, g_full.y + g_full.height}, 1.6f,
                    fade(line, 0.32f + 0.2f * pulse_));
-    gfx::thickLine({kFull.x, horizon}, {kFull.x + kFull.width, horizon}, 2.5f, fade(line, 0.9f));
+    gfx::thickLine({g_full.x, horizon}, {g_full.x + g_full.width, horizon}, 2.5f, fade(line, 0.9f));
     EndBlendMode();
     static const Color kCubeColors[5] = {{255, 79, 163, 255}, {40, 220, 255, 255}, {130, 255, 90, 255}, {170, 100, 255, 255}, {255, 222, 64, 255}};
     for (int i = 0; i < 7; ++i) {
@@ -488,6 +491,10 @@ void Stage::drawSynthwave(float t) const {
 
 void Stage::drawBack(double now) const {
     const float t = float(now);
+    const Rectangle v = gfx::visibleArea();
+    const float x0 = std::min(kReach.x, v.x - 40), y0 = std::min(kReach.y, v.y - 40);
+    const float x1 = std::max(kReach.x + kReach.width, v.x + v.width + 40), y1 = std::max(kReach.y + kReach.height, v.y + v.height + 40);
+    g_full = {x0, y0, x1 - x0, y1 - y0};
     switch (kind_) {
         case 0: drawRooftop(t); break;
         case 1: drawClub(t); break;
@@ -523,7 +530,7 @@ void Stage::drawFront(double now) const {
 }
 
 void Stage::drawOverlay() const {
-    if (flash_ > 0 && flashing_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{255, 220, 220, (unsigned char)(flash_ * 160)});
+    if (flash_ > 0 && flashing_) DrawRectangleRec(gfx::visibleRect(), Color{255, 220, 220, (unsigned char)(flash_ * 160)});
 }
 
 }  // namespace gh

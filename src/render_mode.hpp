@@ -117,11 +117,16 @@ struct LimiterSettings {
 // covers the video, its edges cut where the shapes differ. BlurredBars: all
 // of it, the rest of the video a blurred, darker copy of it. BlackBars: all of
 // it, with black bars (2.9.1's: drawn straight into the video).
-enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3 };
+// Fit (issue #216): the game drawn straight into the video in the video's
+// own shape - all of the 16:9 canvas in its middle, as big as it fits, and
+// the world seen past its edges where Black bars has bars: nothing
+// stretched, nothing of the HUD cut.
+enum class FrameFit { Stretch = 0, Fill = 1, BlurredBars = 2, BlackBars = 3, Fit = 4 };
+constexpr int kFrameFitLast = 4;
 constexpr int kFitMaxSide = 8192;  // the widest picture a graphics card is asked for
 // The 16:9 picture's size for a w x h video, as fine as the video in both
 // directions (BlurredBars: as big as it is shown); 0 x 0 when there is none
-// (a 16:9 video, or BlackBars).
+// (a 16:9 video, BlackBars or Fit: drawn straight into the video).
 void fitCanvasSize(int w, int h, FrameFit fit, int& cw, int& ch);
 // The part of a cw x ch picture the video shows (src: its pixels, counted
 // from the top) and where it goes in the w x h video (dst).
@@ -143,6 +148,27 @@ struct RenderOptions {
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
     int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
+    // Options > Render: Adjust Delay (issue #231): the video's sound this
+    // many milliseconds later than its picture (sooner when negative).
+    double audioDelayMs = 0;
+};
+
+// Options > Render: Adjust Delay (issue #231): the video's sound moved by
+// the audio offset, as many frames of it out in all as came in, so it ends
+// with the picture. Later: silence first, the last moment held back is left
+// out; sooner: the first moment left out, silence for it at the end.
+class AudioDelayLine {
+public:
+    void reset(long long frames);  // > 0 later, < 0 sooner, 0 as it is
+    // Stereo frames in; what is ready out (none while the start is left out).
+    void push(const float* stereo, unsigned frames, std::vector<float>& out);
+    // At the end: the silence for what was left out (and what is held back dropped).
+    void finish(std::vector<float>& out);
+    bool active() const { return delay_ > 0 || skipTotal_ > 0; }
+
+private:
+    std::vector<float> held_;
+    uint64_t delay_ = 0, skipTotal_ = 0, skipLeft_ = 0;
 };
 
 // Render mode videos (issue #104): a look-ahead peak limiter for the video's
@@ -281,6 +307,11 @@ public:
     // another shape than 16:9 (issue #188) a 16:9 picture compose() puts in it
     // (raylib's own framebuffer bound after it).
     const RenderTexture2D& drawTarget() const { return canvas_.id ? canvas_ : rt_; }
+    // Custom picture Fit (issue #216): the frames drawn in the video's own
+    // shape, the world past the canvas' edges instead of bars.
+    bool inOwnShape() const {
+        return active_ && opt_.fit == int(FrameFit::Fit) && int64_t(rt_.texture.width) * 9 != int64_t(rt_.texture.height) * 16;
+    }
     void compose();
     // Audio frames (44.1 kHz) that go with video frame `frame`.
     unsigned audioFramesFor(long long frame) const;
@@ -312,6 +343,9 @@ private:
     std::vector<int16_t> pcm_;
     std::unique_ptr<AudioLimiter> limiter_;
     std::vector<float> limited_;
+    AudioDelayLine delay_;          // Adjust Delay (issue #231)
+    std::vector<float> delayed_;
+    void emitAudio(const float* stereo, unsigned frames);
     void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
 

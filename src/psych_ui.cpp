@@ -1440,7 +1440,7 @@ bool PsychUi::timeBar(Rectangle frame, float frac, float alpha, float frameAlpha
 // FlxText: the text sits 2 pixels in from its box, and its OUTLINE border is
 // the text drawn in black around itself, in rings a pixel apart (borderSize
 // 2: rings at 1 and 2 pixels; 1.25: one ring at 1.25).
-bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c, int align, float border) const {
+bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c, int align, float border, Color edgeColour) const {
     if (!active_ || !font_.texture.id) return false;
     const std::string s(i18n::trText(s0));
     const float px = size * fontScale_;
@@ -1448,7 +1448,7 @@ bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c,
     const float left = align == 0 ? x - w * 0.5f : align < 0 ? x + 2 : x - 2 - w;
     const float top = y + 2;
     if (border > 0) {
-        const Color edge{0, 0, 0, c.a};
+        const Color edge{edgeColour.r, edgeColour.g, edgeColour.b, (unsigned char)(int(edgeColour.a) * int(c.a) / 255)};
         const int rings = std::max(1, int(border));
         for (int r = 1; r <= rings; ++r) {
             const float d = border * float(r) / float(rings);
@@ -1665,15 +1665,17 @@ scene::Files libraryRoots(const std::string& folder) {
 }
 
 // A folder holding an engine build: its assets/ has a note skin.
+// On the disk or in a mod's zips: an engine build installed from the mods
+// list is read inside its zips (issue #204: H-Slice's assets were not found).
 bool isEngineFolder(const fs::path& d) {
     static const char* const kMarks[] = {
         "assets/shared/images/NOTE_assets.png", "assets/shared/images/noteSkins/NOTE_assets.png",
         "assets/shared/images/noteskins/NOTE_assets.png", "assets/images/NOTE_assets.png",
         "assets/images/noteSkins/NOTE_assets.png", "assets/preload/images/NOTE_assets.png",
     };
-    std::error_code ec;
+    const std::string dir = u8str(d);
     for (const char* m : kMarks)
-        if (fs::is_regular_file(d / m, ec)) return true;
+        if (vfs::isFile(dir + "/" + m)) return true;
     return false;
 }
 
@@ -1750,12 +1752,10 @@ std::vector<PsychFolder> findPsychFolders(const std::string& gameBase) {
             continue;
         }
         if (it.depth <= 0) continue;
-        for (fs::directory_iterator d(it.dir, fs::directory_options::skip_permission_denied, ec), end; !ec && d != end; d.increment(ec)) {
-            std::error_code e2;
-            if (!d->is_directory(e2)) continue;
-            const std::string name = u8str(d->path().filename());
-            if (skipWhenSearching(name)) continue;
-            todo.push_back({d->path(), it.depth - 1});
+        // Its folders, the mods mounted from their zips among them.
+        for (const vfs::Entry& e : vfs::list(u8str(it.dir))) {
+            if (!e.dir || skipWhenSearching(e.name)) continue;
+            todo.push_back({it.dir / u8path(e.name), it.depth - 1});
         }
     }
     // Most complete first; an engine's own build (its name says engine,

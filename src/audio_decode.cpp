@@ -9,10 +9,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <mutex>
 #include <thread>
 #include <vector>
 
 #include "audio.hpp"
+#include "media_files.hpp"
+#include "system_media.hpp"
 #include "vfs.hpp"
 
 // The decoders compiled into raylib (raudio.c): only their declarations here.
@@ -21,6 +25,21 @@
 #include "dr_mp3.h"
 #include "dr_wav.h"
 #include "dr_flac.h"
+// QOA and the trackers (XM, MOD), compiled into raudio.c (issue #219).
+// jar_xm.h defines functions in its header part (and is C only), so only
+// the few it exports that are used here are declared; jar_mod.h is read
+// by audio_tracker.c alone (C++20 compilers take a line of it for a module
+// declaration).
+#include "audio_tracker.h"
+#include "qoa.h"
+extern "C" {
+typedef struct jar_xm_context_s jar_xm_context_t;
+int jar_xm_create_context_safe(jar_xm_context_t** ctx, const char* moddata, size_t moddata_length, uint32_t rate);
+void jar_xm_free_context(jar_xm_context_t* ctx);
+void jar_xm_generate_samples(jar_xm_context_t* ctx, float* output, size_t numsamples);
+uint64_t jar_xm_get_remaining_samples(jar_xm_context_t* ctx);
+void jar_xm_reset(jar_xm_context_t* ctx);
+}
 
 namespace gh {
 
@@ -82,6 +101,12 @@ struct In {
         else n = std::fread(out, 1, n, f);
         pos += n;
         return n;
+    }
+    bool seekTo(uint64_t to) {
+        if (to > size) return false;
+        if (!inMem && !seek64(f, base + to)) return false;
+        pos = to;
+        return true;
     }
     bool seek(int offset, bool fromCurrent) {
         const int64_t to = (fromCurrent ? int64_t(pos) : 0) + offset;
@@ -220,6 +245,163 @@ struct FlacSource final : Source {
     bool seek(uint64_t f) override { return drflac_seek_to_pcm_frame(fl, f) != 0; }
 };
 
+// QOA (issue #219): raylib's decoder, a frame of 5120 samples at a time;
+// every frame but the last is the same size, so a seek goes straight there.
+struct QoaSource final : Source {
+    In in;
+    qoa_desc q{};
+    uint64_t frameBytes = 0, pos = 0, have = ~0ull;  // `have`: the first sample the decoded frame holds
+    unsigned haveLen = 0;
+    std::vector<unsigned char> buf;
+    std::vector<short> pcm;
+    bool open(const std::string& path) {
+        unsigned char h[QOA_MIN_FILESIZE];
+        if (!in.open(path) || in.read(h, sizeof h) != sizeof h || !qoa_decode_header(h, int(sizeof h), &q)) return false;
+        if (q.channels == 0 || q.channels > QOA_MAX_CHANNELS || q.samplerate == 0 || q.samples == 0) return false;
+        rate = q.samplerate;
+        channels = q.channels;
+        frames = q.samples;
+        frameBytes = qoa_max_frame_size(&q);
+        buf.resize(size_t(frameBytes));
+        pcm.resize(size_t(QOA_FRAME_LEN) * channels);
+        return true;
+    }
+    bool frameAt(uint64_t sample) {
+        const uint64_t fi = sample / QOA_FRAME_LEN;
+        if (have == fi * QOA_FRAME_LEN) return true;
+        have = ~0ull;
+        if (!in.seekTo(8 + fi * frameBytes)) return false;
+        const size_t got = in.read(buf.data(), buf.size());
+        unsigned len = 0;
+        if (!got || !qoa_decode_frame(buf.data(), unsigned(got), &q, pcm.data(), &len) || len == 0) return false;
+        have = fi * QOA_FRAME_LEN;
+        haveLen = len;
+        return true;
+    }
+    size_t read(float* out, size_t n) override {
+        size_t got = 0;
+        while (got < n && pos < frames && frameAt(pos)) {
+            const size_t from = size_t(pos - have);
+            if (from >= haveLen) break;
+            const size_t k = std::min<size_t>(n - got, haveLen - from);
+            const short* s = pcm.data() + from * channels;
+            for (size_t i = 0; i < k * channels; ++i) out[got * channels + i] = float(s[i]) * (1.0f / 32768.0f);
+            got += k;
+            pos += k;
+        }
+        return got;
+    }
+    bool seek(uint64_t f) override {
+        pos = f;
+        return f <= frames;
+    }
+};
+
+// Tracker songs (issue #219): XM and MOD, played by raylib's jar_xm and
+// jar_mod (stereo); a seek back plays from the start up to there.
+struct XmSource final : Source {
+    jar_xm_context_t* ctx = nullptr;
+    uint64_t pos = 0;
+    ~XmSource() override {
+        if (ctx) jar_xm_free_context(ctx);
+    }
+    bool open(const std::string& path) {
+        std::string data;
+        if (!vfs::read(path, data, uint64_t(64) << 20)) return false;
+        if (jar_xm_create_context_safe(&ctx, data.data(), data.size(), 44100) != 0) {
+            ctx = nullptr;
+            return false;
+        }
+        frames = jar_xm_get_remaining_samples(ctx);  // once through the song
+        jar_xm_reset(ctx);
+        rate = 44100;
+        channels = 2;
+        return frames > 0;
+    }
+    size_t read(float* out, size_t n) override {
+        n = size_t(std::min<uint64_t>(n, frames > pos ? frames - pos : 0));
+        if (n) jar_xm_generate_samples(ctx, out, n);
+        pos += n;
+        return n;
+    }
+    bool seek(uint64_t f) override {
+        if (f < pos) {
+            jar_xm_reset(ctx);
+            pos = 0;
+        }
+        std::vector<float> skip(8192);
+        while (pos < f) {
+            const size_t k = size_t(std::min<uint64_t>(4096, f - pos));
+            jar_xm_generate_samples(ctx, skip.data(), k);
+            pos += k;
+        }
+        return true;
+    }
+};
+
+struct ModSource final : Source {
+    gh_mod_song* song = nullptr;
+    uint64_t pos = 0;
+    std::vector<short> tmp;
+    ~ModSource() override { gh_mod_close(song); }
+    bool open(const std::string& path) {
+        const std::string local = vfs::openable(path);  // jar_mod reads files by name
+        if (local.empty()) return false;
+        unsigned long long n = 0;
+        song = gh_mod_open(local.c_str(), &n);
+        if (!song) return false;
+        frames = n;
+        rate = gh_mod_rate;
+        channels = 2;
+        return frames > 0;
+    }
+    size_t read(float* out, size_t n) override {
+        n = size_t(std::min<uint64_t>(n, frames > pos ? frames - pos : 0));
+        size_t done = 0;
+        while (done < n) {
+            const size_t k = std::min<size_t>(n - done, 4096);
+            tmp.resize(k * 2);
+            gh_mod_fill(song, tmp.data(), static_cast<unsigned long>(k));
+            for (size_t i = 0; i < k * 2; ++i) out[done * 2 + i] = float(tmp[i]) * (1.0f / 32768.0f);
+            done += k;
+        }
+        pos += n;
+        return n;
+    }
+    bool seek(uint64_t f) override {
+        if (f < pos) {
+            gh_mod_rewind(song);
+            pos = 0;
+        }
+        while (pos < f) {
+            const size_t k = size_t(std::min<uint64_t>(4096, f - pos));
+            tmp.resize(k * 2);
+            gh_mod_fill(song, tmp.data(), static_cast<unsigned long>(k));
+            pos += k;
+        }
+        return true;
+    }
+};
+
+// What the system decodes (issue #219): Android's MediaCodec, Windows' Media
+// Foundation - AAC, M4A, Opus, WMA and the sound of videos.
+struct SysSource final : Source {
+    std::unique_ptr<sysmedia::AudioReader> r;
+    bool open(const std::string& path) {
+        r = sysmedia::openAudio(path);
+        if (!r) return false;
+        rate = r->rate;
+        channels = r->channels;
+        frames = r->frames;
+        return rate > 0 && channels > 0 && frames > 0;
+    }
+    size_t read(float* out, size_t n) override { return r->read(out, n); }
+    bool seek(uint64_t f) override { return r->seek(f); }
+};
+
+std::mutex g_convertMtx;
+std::function<std::string(const std::string&)> g_convert;
+
 template <class T> std::unique_ptr<Source> tryOpen(const std::string& path) {
     auto s = std::make_unique<T>();
     if (!s->open(path)) return nullptr;
@@ -234,23 +416,46 @@ bool endsWithNoCase(const std::string& s, const char* ext) {
     return true;
 }
 
-// By the file's first bytes (mods name files anything): Ogg Vorbis, WAV, MP3, FLAC.
-std::unique_ptr<Source> openSource(const std::string& path) {
-    unsigned char h[12] = {};
+// By the file's first bytes (mods name files anything): Ogg Vorbis, WAV,
+// AIFF, MP3, FLAC, QOA, XM; MOD by its name.
+std::unique_ptr<Source> openNative(const std::string& path) {
+    unsigned char h[20] = {};
     std::string head;  // a mod's file read inside its zip too
     if (!vfs::readHead(path, head, sizeof h)) return nullptr;
     const size_t n = head.size();
     std::memcpy(h, head.data(), n);
     if (n < 4) return nullptr;
-    if (!std::memcmp(h, "OggS", 4)) {  // Vorbis, or FLAC in Ogg (Opus fails here: raylib cannot either)
+    if (!std::memcmp(h, "OggS", 4)) {  // Vorbis, or FLAC in Ogg (Opus: the system's decoder or ffmpeg)
         if (auto s = tryOpen<OggSource>(path)) return s;
         return tryOpen<FlacSource>(path);
     }
     if (!std::memcmp(h, "fLaC", 4)) return tryOpen<FlacSource>(path);
-    if (!std::memcmp(h, "RIFF", 4) || !std::memcmp(h, "RIFX", 4) || !std::memcmp(h, "RF64", 4) || !std::memcmp(h, "riff", 4))
-        return tryOpen<WavSource>(path);
-    if (!std::memcmp(h, "ID3", 3) || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0) || endsWithNoCase(path, ".mp3"))
+    if (!std::memcmp(h, "RIFF", 4) || !std::memcmp(h, "RIFX", 4) || !std::memcmp(h, "RF64", 4) || !std::memcmp(h, "riff", 4) ||
+        (!std::memcmp(h, "FORM", 4) && n >= 12 && (!std::memcmp(h + 8, "AIFF", 4) || !std::memcmp(h + 8, "AIFC", 4))))
+        return tryOpen<WavSource>(path);  // (dr_wav reads AIFF and AIFF-C too)
+    if (!std::memcmp(h, "qoaf", 4)) return tryOpen<QoaSource>(path);
+    if (n >= 17 && !std::memcmp(h, "Extended Module: ", 17)) return tryOpen<XmSource>(path);
+    if (endsWithNoCase(path, ".mod")) return tryOpen<ModSource>(path);
+    if (!std::memcmp(h, "ID3", 3) || (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0 && (h[1] & 0x06) != 0) || endsWithNoCase(path, ".mp3"))
         return tryOpen<Mp3Source>(path);
+    return nullptr;
+}
+
+// The game's decoders, then the system's (Android, Windows), then a copy
+// converted by the game's converter (ffmpeg on computers: issue #219).
+std::unique_ptr<Source> openSource(const std::string& path) {
+    if (auto s = openNative(path)) return s;
+    if (sysmedia::available())
+        if (auto s = tryOpen<SysSource>(path)) return s;
+    std::function<std::string(const std::string&)> convert;
+    {
+        std::lock_guard<std::mutex> lk(g_convertMtx);
+        convert = g_convert;
+    }
+    if (convert && mediaKindOf(path) != MediaKind::None) {
+        const std::string copy = convert(path);
+        if (!copy.empty() && copy != path) return openNative(copy);
+    }
     return nullptr;
 }
 
@@ -609,6 +814,11 @@ void stopAudioDecoders() {
 }
 
 void startAudioDecoders() { g_stop.store(false); }
+
+void setAudioConverter(std::function<std::string(const std::string&)> fn) {
+    std::lock_guard<std::mutex> lk(g_convertMtx);
+    g_convert = std::move(fn);
+}
 
 int liveAudioDecoders() { return g_live.load(); }
 

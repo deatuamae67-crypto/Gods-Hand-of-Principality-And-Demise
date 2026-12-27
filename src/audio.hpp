@@ -67,6 +67,12 @@ public:
 
     double time(double now);  // smoothed position in seconds
     double rawTime() const;   // position of the last mixed frame
+    // Show Info's Music Sync Info (issue #220): how far the device's position
+    // was from the smoothed clock at the last time(), in seconds, and how
+    // many times the clock jumped to it (more than 35 ms away: a seek, a
+    // loop, a hiccup). Game thread.
+    double clockDrift() const { return drift_; }
+    uint64_t clockResyncs() const { return resyncs_; }
     double lengthSec() const;
     bool ended() const;
     // A streamed track has not decoded the part being played yet (after a
@@ -229,6 +235,8 @@ private:
     // smoothing
     bool haveLast_ = false;
     double lastValue_ = 0, lastNow_ = 0;
+    double drift_ = 0;        // clockDrift
+    uint64_t resyncs_ = 0;    // clockResyncs
 };
 
 // Procedurally generated sound effects.

@@ -198,8 +198,9 @@ public:
     // HUD text in vcr.ttf with Psych's black outline, placed as a FlxText
     // whose box is at (x, y): centred on x when align is 0 (left edge at x:
     // -1, right edge: 1), `size` as FlxText's (Flash's em size, not raylib's
-    // line height). False without the font.
-    bool text(const std::string& s, float x, float y, float size, Color c, int align = 0, float border = 1.25f) const;
+    // line height). False without the font. edge: the outline's colour
+    // (Showcase Mode's counts: white around dark colours, issue #236).
+    bool text(const std::string& s, float x, float y, float size, Color c, int align = 0, float border = 1.25f, Color edge = BLACK) const;
     float textWidth(const std::string& s, float size) const;  // as text() draws it
     float lineHeight(float size) const;                       // a FlxText line (OpenFL's ascent + descent)
     // Alphabet's bold letters (images/alphabet.png), the pause menu's font;

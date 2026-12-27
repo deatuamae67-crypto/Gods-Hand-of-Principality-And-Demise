@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <limits>
 
+#include "script_console.hpp"
 #include "basegame.hpp"
 #include "vfs.hpp"
 #include "builtin_events.hpp"
@@ -580,11 +581,7 @@ void PlayState::updateChartGlobals() {
 // The game plays the chart's keys itself, so they would draw a second set.
 static bool extraKeysScript(const std::string& path) {
     std::string head;
-    if (FILE* f = std::fopen(path.c_str(), "rb")) {
-        head.resize(16384);
-        head.resize(std::fread(head.data(), 1, head.size(), f));
-        std::fclose(f);
-    }
+    vfs::readHead(path, head, 16384);  // a mod's zip too
     return head.find("Extra Keys Script") != std::string::npos ||
            (head.find("maniaData") != std::string::npos && head.find("swagWidth") != std::string::npos);
 }
@@ -784,6 +781,7 @@ bool PlayState::setupPsych() {
     sc.defaultCamZoom = sc.stage.zoom;
     sc.camGame.zoom = float(sc.stage.zoom);
     sc.cameraSpeed = sc.stage.camSpeed;
+    sc.camFollowsBpm = app().settings.cameraMovement == 1;  // issue #241
 
     sc.gfMarker = std::make_shared<scene::Sprite>();
     sc.gfMarker->kind = scene::Kind::Marker;
@@ -966,6 +964,7 @@ void PlayState::psychUpdate(double dt) {
     bool holding = false;
     for (int l = 0; l < chart_.keys; ++l)
         holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+    sc.camFollowsBpm = app().settings.cameraMovement == 1;  // Options > Camera movement (issue #241), as it is now
     sc.update(dt, chart_.stepMs(std::max(0.0, songMs_)), holding);
     if (zoomEventBoost_ && std::none_of(sc.tweens.begin(), sc.tweens.end(),
                                         [](const scene::Tween& t) { return t.tag == "__camZoomEvent"; })) {
@@ -1144,7 +1143,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
         const uint32_t tint = up(ch.barColor, 16) | up(ch.barColor, 8) | up(ch.barColor, 0);
         scene_->doubleGhost(ch, side == 1 ? singAnim(side, ev.lane, 0) : anim, tint);
         scene::Scene& sc = *scene_;
-        if (s.doubleGhostZoom && s.camZoom && sc.camZooming && sc.camGame.zoom < 1.35f) {
+        if (s.doubleGhostZoom && beatBops() && sc.camZooming && sc.camGame.zoom < 1.35f) {
             sc.camGame.zoom += 0.0075f;
             sc.camHud.zoom += 0.015f;
         }
@@ -1253,7 +1252,7 @@ void PlayState::psychBeat(int64_t b) {
         if (((b % every) + every) % every == 0 && an.rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
     if (b >= 0 && sc.camBopInterval > 0 && std::fmod(double(b), sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
-        a.settings.camZoom) {
+        beatBops()) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
     }
@@ -2005,7 +2004,7 @@ void PlayState::drawNotices() {
         if (n.kind != 2) continue;  // popup window, centred, until OK
         const float w = std::clamp(gfx::measure(FontId::Ui, n.text, 26).x + 80, 420.0f, gameW_ - 80);
         const float x = (gameW_ - w) * 0.5f, y = 250;
-        DrawRectangleRec({0, 0, gfx::W, gfx::H}, Color{0, 0, 0, 90});
+        DrawRectangleRec(gfx::visibleRect(), Color{0, 0, 0, 90});
         DrawRectangleRounded({x, y, w, 220}, 0.08f, 8, Color{24, 16, 40, 245});
         DrawRectangleRoundedLinesEx({x, y, w, 220}, 0.08f, 8, 2, fade(kGold, 0.8f));
         gfx::text(FontId::Title, n.title, x + w * 0.5f, y + 18, 32, kGold, Align::Center, 2.0f);
@@ -2158,8 +2157,12 @@ void PlayState::drawHudLayer(int part) {
 void PlayState::drawHudCentered(bool underNotes, int part) {
     const float shift = (gameW_ - gfx::W) * 0.5f;
     auto body = [&] {
-        if (underNotes) drawUnderNotes();
-        else drawHud(part);
+        if (underNotes) {
+            drawUnderNotes();
+        } else {
+            if (part != 2) drawOverNotes();  // over the notes, under the health bar (issue #230)
+            drawHud(part);
+        }
     };
     if (shift == 0) {
         body();
@@ -2261,7 +2264,11 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         const float s = gfx::canvasScale();
         const Vector2 origin = gfx::canvasOrigin();
-        const int fw = std::max(1, int(gfx::W * s)), fh = std::max(1, int(gfx::H * s));
+        // Render Mode's Fit (issue #216): the camera's picture is the whole
+        // frame, the world past the canvas' edges too (the canvas in its middle).
+        const bool own = gfx::pictureShape();
+        const int fw = std::max(1, own ? gfx::targetWidth() : int(gfx::W * s)), fh = std::max(1, own ? gfx::targetHeight() : int(gfx::H * s));
+        const Rectangle back = own ? Rectangle{0, 0, float(fw), float(fh)} : Rectangle{origin.x, origin.y, float(fw), float(fh)};
         // Options > Shader resolution (issue #149): the camera and its shaders
         // at the game's 1280x720 at most (Half: 640x360), drawn back over the
         // whole screen - a big phone screen's shaders cost a fraction. A video
@@ -2290,7 +2297,7 @@ void PlayState::psychDraw() {
         gfx::endCanvas();
         gfx::setRenderTargetSize(0, 0);
         gfx::endTexture();
-        renderer_.drawFiltered(sc, cam.filters, camRt_, Rectangle{origin.x, origin.y, float(fw), float(fh)});
+        renderer_.drawFiltered(sc, cam.filters, camRt_, back);
         gfx::beginCanvas();
     };
     // The cameras in FlxG.cameras' order, bottom first: Psych's three and
@@ -2312,10 +2319,10 @@ void PlayState::psychDraw() {
             if (c == scene::Cam::Hud && dialogue_) dialogue_->draw(renderer_);  // Psych puts it on camHUD
             continue;
         }
-        if (bgHidden_) DrawRectangleRec({0, 0, gfx::W, gfx::H}, greenScreen_ ? kShowcaseGreen : BLACK);
+        if (bgHidden_) DrawRectangleRec(gfx::visibleRect(), greenScreen_ ? kShowcaseGreen : BLACK);
         else if (bgVideo_) drawBackgroundVideo();
         else pass(c, sc.camGame, false);
-        if (minePulse_ > 0) DrawRectangleRec({0, 0, gfx::W, gfx::H}, gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
+        if (minePulse_ > 0) DrawRectangleRec(gfx::visibleRect(), gfx::fade(Color{200, 0, 30, 255}, minePulse_ * 0.35f));
     }
     renderer_.hideCharacters = false;
     gfx::endCanvas();
@@ -2698,8 +2705,14 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "health") return num(session_.health);
     // The health bar's fill, 0 to 100 (Psych's Bar / Flixel's FlxBar.percent):
     // icon scripts swap to the losing face under 20.
-    if (path == "healthBar.percent" || path == "healthBar.value")
-        return num(path == "healthBar.percent" ? std::clamp(session_.health / session_.maxHealth * 100.0, 0.0, 100.0) : session_.health);
+    if (path == "healthBar.percent" || path == "healthBar.value") {
+        if (path == "healthBar.value") return num(session_.health);
+        // Over Health (issue #240): a health percentage script's text past
+        // 100% (yours) or 0% (the opponent's drain) for the frame it is there.
+        const double pc = session_.health / std::max(1e-9, session_.maxHealth) * 100.0;
+        const double inf = std::numeric_limits<double>::infinity();
+        return num(std::clamp(pc, cfg_.overOpp ? -inf : 0.0, cfg_.overBf ? inf : 100.0));
+    }
     if (path == "maxHealth") return num(session_.maxHealth);
     if (path == "songScore") return num(session_.score.toDouble());
     if (path == "songMisses") return num(session_.misses.toDouble());
@@ -2988,16 +3001,23 @@ void PlayState::triggerEvent(const std::string& name, const std::string& v1, con
 // Options > DEBUG: each kind is shown always (0), only for scripts that set
 // luaDebugMode as in Psych (1), or never (2).
 void PlayState::debugNotice(const std::string& text, bool error, bool debugMode) {
+    const uint32_t argb = error ? 0xFFFF4050 : 0xFFFFD040;
+    ScriptConsole::get().add(text, argb, error ? 2 : 1);  // the advanced editor's console has them all (issue #229)
     const Settings& s = app().settings;
     const int mode = error ? s.luaErrors : s.luaWarnings;
     if (mode == 2 || (mode == 1 && !debugMode)) {
         if (app().autoRun.enabled) std::printf("[lua, hidden] %s\n", text.c_str());
         return;
     }
-    debugPrint(text, error ? 0xFFFF4050 : 0xFFFFD040);
+    showDebug(text, argb);
 }
 
 void PlayState::debugPrint(const std::string& text, uint32_t argb) {
+    ScriptConsole::get().add(text, argb, 0);
+    showDebug(text, argb);
+}
+
+void PlayState::showDebug(const std::string& text, uint32_t argb) {
     const Color c{(unsigned char)(argb >> 16), (unsigned char)(argb >> 8), (unsigned char)argb, 255};
     debug_.push_back({text, c, app().now});
     while (debug_.size() > 12) debug_.pop_front();

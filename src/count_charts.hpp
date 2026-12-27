@@ -164,6 +164,7 @@ struct ChartConvertInfo {
     double seconds = 0;
     std::string detail;     // how the format kept them
     std::string written;    // that file (`out`)
+    bool rustBin = false;   // asked for: a .bin written as the Rust Editor's FNFEBIN3, not iutk's (issue #238)
 };
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info = nullptr,
                   const std::string& title = "", double offsetMs = 0, double bpm = 0);

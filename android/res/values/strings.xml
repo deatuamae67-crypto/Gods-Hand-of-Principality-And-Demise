@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pulseforge Rewrite</string>
+    <!-- The first start's question (issue #237): StorageSetupActivity. -->
+    <string name="storage_title">Where should the game keep its folders?</string>
+    <string name="storage_message">Phone\'s storage: the .PulseforgeRewrite folder, where any file manager reaches the mods, songs and saves. Android asks for access to the phone\'s files.\n\nApp\'s folder: Android/data, the app\'s own (no permission; some file managers cannot open it).\n\nOptions &gt; Storage type changes it later.</string>
+    <string name="storage_phone">Phone\'s storage</string>
+    <string name="storage_app">App\'s folder</string>
+    <string name="storage_app_chosen">The game keeps its folders in the app\'s own folder (Options &gt; Storage type changes it).</string>
 </resources>

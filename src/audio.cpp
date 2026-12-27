@@ -453,9 +453,11 @@ double Mixer::time(double now) {
     const double dt = std::max(0.0, now - lastNow_);
     const double pred = lastValue_ + dt * rate_.load();
     const double diff = m - pred;
+    drift_ = diff;
     double v;
     if (std::fabs(diff) > 0.035) {
         v = m;  // hard resync (seek, loop, hiccup)
+        ++resyncs_;
     } else {
         v = pred + diff * std::min(1.0, dt * 6.0);
         v = std::max(v, lastValue_);

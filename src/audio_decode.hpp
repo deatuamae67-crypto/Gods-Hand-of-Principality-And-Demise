@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -71,7 +72,7 @@ struct PcmStream {
     bool ready(size_t from, size_t to) const;
 };
 
-// Opens an Ogg Vorbis, MP3, WAV or FLAC file and returns at once: the length is
+// Opens a song's audio file (any format openSource reads: issue #219) and returns at once: the length is
 // known, the samples arrive in the background, starting at `startFraction`
 // of the track (where playing starts). Null when the file is not one of
 // those formats (use loadAudioFile then). Tracks over `wholeBytes` keep a
@@ -80,7 +81,7 @@ std::shared_ptr<Pcm> openAudioStream(const std::string& path, double startFracti
                                      size_t wholeBytes = PcmStream::kWholeBytes);
 
 // The whole file decoded by the same decoders (16-bit, 44.1 kHz). False with
-// an empty `err` when the format is not Ogg Vorbis, MP3, WAV or FLAC; false with
+// an empty `err` when no decoder reads the file; false with
 // `err` set when decoding fails or the track is over `maxBytes`.
 bool decodeAudioFile(const std::string& path, Pcm& out, std::string& err, size_t maxBytes);
 
@@ -95,5 +96,11 @@ void audioReadEnd();
 void stopAudioDecoders();
 void startAudioDecoders();
 int liveAudioDecoders();
+
+// Issue #219: for a file that neither the game's decoders (Ogg Vorbis, FLAC,
+// WAV, AIFF, MP3, QOA, XM, MOD) nor the system's (Android, Windows) read, a
+// copy to read instead, made by `fn` ("" when it cannot): ffmpeg's, set by
+// the game on computers. Called from the thread that opens the song.
+void setAudioConverter(std::function<std::string(const std::string&)> fn);
 
 }  // namespace gh

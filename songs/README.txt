@@ -14,7 +14,9 @@ Option 1 - one folder per song inside "songs":
         my-song.json           (Normal)
         my-song-hard.json
         events.json            <- optional Psych events
-        Inst.ogg               <- instrumental (ogg, mp3 or wav)
+        Inst.ogg               <- instrumental (ogg, mp3, wav, flac, aiff,
+                                  qoa, xm, mod; m4a, aac, opus, wma... on
+                                  Android and Windows, or with ffmpeg)
         Voices.ogg             <- optional vocals (muted when you miss)
 
 Option 2 - just the audio: a folder with only Inst.ogg, or a lone
@@ -35,9 +37,11 @@ is then moved to mods/.installed/). The usual Psych layout works:
     mods/<mod>/custom_events/      event scripts
     mods/<mod>/custom_notetypes/   note type scripts
     mods/<mod>/shaders/            .frag shaders
-    mods/<mod>/videos/             cutscenes (.mpg plays directly; .mp4 and
-                                   .webm need ffmpeg installed, or ffmpeg
-                                   next to the game, and convert once)
+    mods/<mod>/videos/             cutscenes (.mpg plays directly; .mp4,
+                                   .webm and the rest play through the
+                                   system on Android and Windows, else
+                                   need ffmpeg installed, or ffmpeg next
+                                   to the game, and convert once)
 
 Scripts can be .lua or .hx (HScript). Only the chosen mod's scripts run,
 sandboxed (no file or system access); script save data goes to saves/.

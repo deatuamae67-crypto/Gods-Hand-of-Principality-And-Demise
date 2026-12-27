@@ -245,7 +245,7 @@ bool Settings::loadFrom(std::istream& f) {
         else if (k == "editorAutosave") editorAutosave = b;
         else if (k == "editorAutosaveMin") editorAutosaveMin = clampv(int(d), 1, 120);
         else if (k == "editorAutosaveMax") editorAutosaveMax = clampv(int(d), 1, 100);
-        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 4);
+        else if (k == "editorTheme") editorTheme = clampv(int(d), 0, 5);
         else if (k == "editorCustom") {
             unsigned cc[3] = {};
             if (std::sscanf(v.c_str(), "%x,%x,%x", &cc[0], &cc[1], &cc[2]) == 3)

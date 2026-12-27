@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +58,8 @@ struct FlpProject {
     int stepsPerBeat = 4;
     double ticksPerBeat() const { return double(ppqn) * double(std::max(1, stepsPerBeat)) / 4.0; }
     double bpm = 0;         // 0: not in the file (.fsc scores)
+    // A MIDI file's every tempo, (tick, BPM) in order: its tempo map (issue #233).
+    std::vector<std::pair<uint64_t, double>> tempoChanges;
     std::string title;
     int chartChannel = 0;   // the FPC channel (SNIFF's choice), else the first
     bool chartChannelFpc = false;  // it is an FPC (not just the first channel)

@@ -109,6 +109,10 @@ public:
             {Row::Bool, "Downscroll", "Notes fall from the top towards receptors at the bottom.", &s.downscroll},
             {Row::Bool, "Middlescroll", "Centre your lanes and dim the opponent's.", &s.middlescroll},
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
+            {Row::Choice, "Hold auto hits", "Hold all arrows: while every one of your keys is held, each note is hit as it "
+             "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
+             "hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.", nullptr, nullptr, 0, 0, 0,
+             &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
             {Row::Choice, "Over health", "As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past "
@@ -130,9 +134,9 @@ public:
             {Row::Number, "Safe frames", "How many frames (of 1/60 s) early or late a note can still be hit (Psych's Safe Frames).",
              nullptr, &s.safeFrames, 2, 10, 0.1f},
             {Row::Number, "Scroll speed", "0 = use each chart's own speed.", nullptr, &s.scrollSpeed, 0, 6, 0.1f},
-            {Row::Number, "Audio offset", "Positive if you hear the music late. Hold SHIFT for steps of 10 ms.", nullptr,
-             &s.offsetMs, -300, 300, 1},
-            {Row::Action, "Calibrate offset...", "Tap along to a metronome to measure your offset."},
+            // The audio offset itself is set in Adjust Delay and Combo (issue #232: one place for it).
+            {Row::Action, "Calibrate offset...", "Tap along to a metronome to measure your offset (Adjust Delay and Combo "
+             "sets it by hand)."},
             {Row::Choice, "Audio latency", "The sound card's buffer: smaller is heard sooner (hit sounds, the song). Raise it "
              "if the sound crackles. Applied the next time the game starts.", nullptr, nullptr, 0, 0, 0, &s.audioLatency,
              {0, 1, 2, 3}, {"Lowest (6 ms)", "Low (15 ms)", "Normal (30 ms)", "Safe (60 ms)"}},
@@ -255,6 +259,12 @@ public:
             {Row::Bool, "  Simulate it", "With a Colorblind filter: the screen as a player with that colour blindness sees "
              "it, instead of corrected - to check a mod's colours.", &s.colorblindSimulate},
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
+            {Row::Bool, "  After the last note", "The beat bops go on to the song's end, as in Psych. OFF: they stop once every "
+             "note has been played.", &s.camBopAfterNotes},
+            {Row::Choice, "Camera movement", "How fast the camera goes from one character to the other and its zoom back "
+             "after a bop. H-Slice+JS: faster as the song's BPM is higher, as H-Slice+JS moves it (the square root of BPM / "
+             "120 times Psych's speed: the same at 120 BPM, twice at 480, half at 30). Psych: the same speed whatever the "
+             "song.", nullptr, nullptr, 0, 0, 0, &s.cameraMovement, {1, 0}, {"H-Slice+JS", "Psych"}},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
              "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
              &s.doubleGhost},
@@ -313,6 +323,15 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.renderedNotes, {0, 1, 2, 3}, {"Off", "Note counter", "Rendered/Max", "Rendered/Skipped"}},
             {Row::Bool, "  Note totals", "With the note counter and Showcase Mode: the chart's total after the notes hit (\"/ 12,345\"). OFF: the count alone.",
              &s.noteTotals},
+            {Row::Choice, "Show Info", "What the game is doing, in a line over the health bar (over the rendered notes' line "
+             "when it is there), as H-Slice shows it - mainly to find what goes wrong. Note Splash Counter: the splashes on "
+             "each receptor. Note Spawn Time: how long before its hit a note comes on screen. Video Info: the frame's time "
+             "and the frames so far. Note Info: the notes drawn and the receptors' places. Strums Info: each receptor "
+             "(0 still, 1 pressed, 2 hit). Song Info: BPM, section, beat and step. Music Sync Info: how far the song's clock "
+             "is from the sound. Debug Info: pages of the game's insides (PAGE UP/PAGE DOWN, or UP/DOWN while the bot "
+             "plays). Every Info: all of them.", nullptr, nullptr, 0, 0, 0, &s.showInfo, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
+             {"None", "Note Splash Counter", "Note Spawn Time", "Video Info", "Note Info", "Strums Info", "Song Info",
+              "Music Sync Info", "Debug Info", "Every Info"}},
             {Row::Choice, "Rating names", "The word on the score line for how the song is going, as Threadripper Lite's and "
              "Table Engine's rating quotes. Auto: Psych's (Sick!, Great...) with the Psych interface, the game's ranks (S+, S, "
              "A...) otherwise. Psych and Ranks: those everywhere. Letters, Words and Forge: the game's own lists. Then the mods' "
@@ -324,6 +343,10 @@ public:
              "what Pulseforge Rewrite can do. The mod's too: with the song's mod's own, from its data/funnyTips.txt (a tip a line, "
              "as Threadripper Lite and Table Engine read it).",
              nullptr, nullptr, 0, 0, 0, &s.loadingTips, {0, 1, 2}, {"Off", "The game's", "The mod's too"}},
+            {Row::Choice, "GHX notes check", "A .ghx listing trillions of notes (every note) is checked note by note as it "
+             "loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own "
+             "bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxCheck, {0, 1, 2}, {"First time", "Every time", "Never"}},
             {Row::Bool, "Mod window titles", "During a mod's songs, the window named as the mod asks, from its "
              "data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's "
              "own window name (JS Engine's windowName) goes first. OFF: the game's own name.", &s.modWindowTitle},
@@ -345,12 +368,20 @@ public:
             {Row::Choice, "Editor look", "The editors' buttons, fields, boxes and tabs: Psych Engine's, as Psych 1.0 and H-Slice "
              "draw them (grey buttons going white under the mouse, white fields, black boxes, the tab chosen white), or "
              "Pulseforge Rewrite's own purple ones.", nullptr, nullptr, 0, 0, 0, &s.editorLook, {0, 1}, {"Psych Engine", "PulseForge"}},
+            {Row::Choice, "Chart editor type", "The chart editor as Psych Engine's (its tabs and keys, a click on a note deleting it) or "
+             "as the Rust Editor's: its tabs with Optimiser and Controls, E/P longer holds, N/M lane zoom, J/L lanes over, I/K a row, "
+             "R swaps the section's sides, its spamming and section tools, a click on a note selecting it, its graphite theme.",
+             nullptr, nullptr, 0, 0, 0, &s.editorType, {0, 1}, {"Psych Engine", "Rust Editor"}},
+            {Row::Bool, "  Ctrl+Shift+Z redoes", "In the chart editor and its advanced editor, Ctrl+Shift+Z redoes as Ctrl+Y does "
+             "(as patch.aul's). OFF: Ctrl+Y alone redoes.", &s.editorShiftRedo},
             {Row::Bool, "  Download PulseForge music", kForgeHelp, &s.pulseForgeDownload},
             {Row::Bool, "  God's Hand menu song", "God's Hand's own menu song plays while no PulseForge track is here (none "
              "found, or not downloaded yet). OFF: the menus stay silent until PulseForge's tracks are in.",
              &s.godsHandMenuSong},
             {Row::Bool, "Show rating pop-up", "The rating (Sick!!, Good...) that pops up on each hit, as H-Slice+JS's.", &s.hitPopups},
             {Row::Bool, "Show combo number pop-up", "The combo's digits that pop up on each hit, as H-Slice+JS's.", &s.comboPopups},
+            {Row::Bool, "Pop-ups over notes", "The rating and combo pop-ups in front of the notes and their splashes, as H-Slice "
+             "draws them. OFF: under the notes, as Psych, JS Engine and H-Slice+JS do.", &s.popupsOverNotes},
             {Row::Bool, "  Simple rating popups", "JS Engine's: the rating's name and the combo as text in the rating's colour "
              "(\"Sick!!\" over \"21\") in place of the pictures, the newest alone.", &s.simplePopups},
             {Row::Choice, "  Pop-up speed", "How long the rating and combo popups stay: BPM-Based, as Psych's (the rating a beat, "
@@ -421,6 +452,11 @@ public:
              "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
              "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
              "video.", &s.showcaseGreen},
+            {Row::Choice, "  Showcase outlines", "In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) "
+             "Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around "
+             "a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase "
+             "videos, and a black one around the others; Black, always black.", nullptr, nullptr, 0, 0, 0, &s.showcaseOutline,
+             {0, 1}, {"White on dark colours", "Black"}},
             {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
@@ -489,6 +525,9 @@ public:
              &s.visualizerScope},
             {Row::Bool, "  Visualizer time", "The song's time and its length (\"1:07 / 3:40\") in the audio visualizer's corner.",
              &s.visualizerTime},
+            {Row::Choice, "  Visualizer time precision", "Decimals of the seconds in the audio visualizer's time, as Time text "
+             "precision gives the time bar's.", nullptr, nullptr, 0, 0, 0, &s.visualizerTimeDecimals, {0, 1, 2, 3},
+             {"1:07", "1:07.2", "1:07.25", "1:07.250"}},
             {Row::Choice, "  Visualizer decibels", "How loud the song is, in decibels of full scale, in the audio visualizer's corner: "
              "its peak (each sound's top), its RMS level (as a VU meter shows it), or both. Over 0 dB it is red.", nullptr, nullptr,
              0, 0, 0, &s.visualizerDb, {0, 1, 2, 3}, {"Off", "Peak", "RMS", "Peak and RMS"}},
@@ -558,8 +597,9 @@ public:
             {Row::Choice, "  Custom picture", "How the game's 16:9 picture fills a Custom size of another shape. Stretch: all of "
              "it, stretched to the video's shape - no bars, nothing cut. Fill: it covers the whole video, its edges cut where "
              "the shapes differ. Blurred bars: all of it, the rest of the video a blurred, darker copy of it. Black bars: all of "
-             "it, with black bars where the shapes differ.", nullptr, nullptr, 0, 0, 0, &s.renderFit, {0, 1, 2, 3},
-             {"Stretch", "Fill", "Blurred bars", "Black bars"}},
+             "it, with black bars where the shapes differ. Fit: the game in the video's own shape - all of the HUD, nothing "
+             "stretched or cut, and more of the stage where the bars would be.", nullptr, nullptr, 0, 0, 0, &s.renderFit,
+             {0, 1, 2, 3, 4}, {"Stretch", "Fill", "Blurred bars", "Black bars", "Fit"}},
             {Row::Choice, "Video frame rate", "The videos' frames each second, 1 to 1000 as JS Engine's and H-Slice+JS's: "
              "LEFT/RIGHT (SHIFT: 10 at a time), or ENTER to type it.", nullptr, nullptr, 0, 0, 0, &s.renderFps, fpsChoices(false)},
             {Row::Choice, "Video encoder", "Auto: the graphics card's own encoder when this computer has one that works (much faster), "
@@ -576,6 +616,12 @@ public:
              "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
              "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
+            {Row::Bool, "  Adjust Delay", "The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms "
+             "it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the "
+             "game records it.", &s.renderAdjustDelay},
+            {Row::Bool, "Pause when the app returns", "Android: back from the background (another app, the notifications) "
+             "while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by "
+             "frame, while the game was away.", &s.renderPauseOnResume},
             {Row::Bool, "  Limiter audio", "The video's sound held under full scale by a limiter: where the song and the "
              "hit sounds together would go past it (or the song's own files do, as songs mastered too loud), the sound is "
              "brought down smoothly for a moment instead of being cut off (crackling), the wave between the samples too. "
@@ -662,6 +708,24 @@ public:
              "speed, R from the start at 1x, ESC stop.", &s.autoListen},
             {Row::Bool, "Listen from the start", "Freeplay plays the song from its start, not from its middle: the song chosen "
              "and the one listened to (SPACE).", &s.listenFromStart},
+            {Row::Header, "MOBILE CONTROLS", ""},
+            {Row::Choice, "Hitbox style", "Touchscreens: the lanes you tap in a song, each a column of the screen. Gradient: "
+             "a glow rises in the lane you hold. No gradient: the lane lit all over. Outline: each lane a frame, lit while "
+             "held. Hidden: nothing drawn (the lanes still work).", nullptr, nullptr, 0, 0, 0, &s.hitboxStyle, {0, 1, 2, 3},
+             {"Gradient", "No gradient", "Outline", "Hidden"}},
+            {Row::Choice, "  Hitbox opacity", "How strongly the hitboxes are drawn, from none at all to fully.", nullptr,
+             nullptr, 0, 0, 0, &s.hitboxAlpha, stepChoices(0, 100, 5), percentNames(0, 100, 5)},
+            {Row::Choice, "  Hitbox colors", "The hitboxes' colours: the arrows' own, the ones Note colors gives each "
+             "direction, or white.", nullptr, nullptr, 0, 0, 0, &s.hitboxColors, {0, 1, 2}, {"Arrows", "Note colors", "White"}},
+            {Row::Choice, "  Space hitbox", "A strip across the screen that holds SPACE, for mods that dodge or attack with "
+             "it: at the bottom or the top of the screen, the lanes above or under it. Off: the lanes take the whole screen.",
+             nullptr, nullptr, 0, 0, 0, &s.hitboxSpace, {0, 1, 2}, {"Off", "Bottom", "Top"}},
+            {Row::Choice, "Buttons opacity", "Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are "
+             "drawn.", nullptr, nullptr, 0, 0, 0, &s.touchButtonsAlpha, stepChoices(10, 100, 5), percentNames(10, 100, 5)},
+            {Row::Bool, "  Buttons in the black bars", "Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down "
+             "the black bar on the left of the game picture, one under the other, when the screen is wider than the picture "
+             "(most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the "
+             "top, as before.", &s.touchButtonsInBars},
             {Row::Header, "MULTIPLAYER AND VOICE CHAT", ""},
             {Row::Action, "Your name", "The name the rooms show for you (ENTER to type it)."},
             {Row::Choice, "Voice chat", "Off: no microphone, and the others' voices are not played. Push-to-talk: your voice "
@@ -700,7 +764,7 @@ public:
         };
         for (Row& r : rows_) {
             if (r.label == "Scroll speed") r.fmt = [](float v) { return v <= 0.001f ? std::string("Chart") : std::string(TextFormat("%.1f", v)); };
-            else if (r.label == "Audio offset" || r.label == "Rating offset")
+            else if (r.label == "Rating offset")
                 r.fmt = [](float v) { return std::string(TextFormat("%+d ms", int(std::lround(v)))); };
             else if (r.label.find("hit window") != std::string::npos || r.label == "  Perfect window")
                 r.fmt = [](float v) { return std::string(TextFormat("%d ms", int(std::lround(v)))); };
