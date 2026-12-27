@@ -1708,9 +1708,15 @@ private:
     }
     // JS Engine style spam tools: a note on every snap of the section.
     void fillSection(int pattern, int side) {
-        snapshot();
         const int s = sectionAt(cur_);
         const double b0 = sectionBeatStart(s), b1 = sectionBeatStart(s + 1);
+        // A section of billions of beats (issue #251: 10^12 BPM) would take
+        // billions of notes, one a snap: more than a million, not filled.
+        if ((b1 - b0) / snapBeats() > 1e6) {
+            flash(TextFormat("Section %d holds more than a million snaps: not filled (a coarser snap, or a lower BPM)", s));
+            return;
+        }
+        snapshot();
         std::mt19937 r(unsigned(s * 7919 + snapIdx_));
         int k = 0;
         for (double b = b0; b < b1 - 1e-6; b += snapBeats(), ++k) {
@@ -3022,9 +3028,13 @@ private:
             drawWaveform(x0, lw, ly, pp);
             clipLanes(false);
         }
-        // Beat / snap lines
+        // Beat / snap lines. At millions of BPM and more (issue #251: 10^12)
+        // the screen spans billions of beats: a line every so many of them
+        // then, a few thousand lines at most.
         const double b0 = std::floor(beatAt(std::max(0.0, tTop))), b1 = std::ceil(beatAt(std::max(0.0, tBot)));
-        for (double b = b0; b <= b1; b += snapBeats()) {
+        double lb = snapBeats();
+        while ((b1 - b0) / lb > 4096 && lb < 1e300) lb *= 2;
+        for (double b = lb == snapBeats() ? b0 : std::floor(b0 / lb) * lb; b <= b1; b += lb) {
             const float y = ly + float((msAtBeat(b) - cur_) * pp);
             if (y < 40 || y > gfx::H) continue;
             const bool beat = std::fabs(b - std::round(b)) < 1e-6;
