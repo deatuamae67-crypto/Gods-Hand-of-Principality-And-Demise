@@ -2,7 +2,8 @@ charts made in sniff
 ====================
 
 Charts made with the game for issue #36 (then God's Hand, now Pulseforge
-Rewrite). Each song has one difficulty per chart format:
+Rewrite), and Fast boot's (issues #211 and #246). Each song has one
+difficulty per chart format:
 
   GHC   .ghc  the game's own chart for what a .ghx cannot hold here (2.8.0,
               issues #120 and #124): every note of the song, with its holds
@@ -10,14 +11,20 @@ Rewrite). Each song has one difficulty per chart format:
   GHN   .ghn  the game's old count chart (version 3, as 2.5.0 to 2.7.0
               wrote it): the same chart as GHC
   FNC1  .bin  the iutk engine's chart: counted cells, counts up to 2^64 - 1,
-              no holds (the FL Studio songs only)
+              no holds (Amfoternost, Overflow Redemption and The System
+              Failure Trap only)
+
+GHC and GHN are the light charts of these songs (775 KB at most, each read
+in about a fifth of a second on a PC), for weaker devices too (phones and
+the like): the .ghx of every note takes minutes to read.
 
 The .ghx of every note - Pulseforge Rewrite's own chart, each note a record
 of its own - is in the pack "charts made in sniff - every note" (below) for
-Amfoternost (11.0 GB), Overflow Redemption (85.0 GB) and The System
-Failure Trap (2.44 TB, packed as a .ghx.zst of 273 MB that 2.9.1 plays as
-it is); godshand --convert <song>-GHC.ghc <song>-GHX.ghx makes any of them
-where the disk holds it. The max-notes charts count more notes than any
+Amfoternost (1.80 GB), Overflow Redemption (85.0 GB), The System Failure
+Trap (2.44 TB) and Fast boot (262 GB), each packed as a .ghx.zst (31 MB,
+54 MB, 273 MB and 130 MB) that 2.9.1 and later play as it is;
+godshand --convert <song>-GHC.ghc <song>-GHX.ghx makes any of the first
+three where the disk holds it. The max-notes charts count more notes than any
 .ghx can list: a .ghx lists any number (2.9.1: past 2^64 too), but theirs
 would take about 10^19,724 bytes, past the 8 EiB a file can be. Until
 2.8.0's test builds this pack had a GHX of each song that listed each run
@@ -44,7 +51,9 @@ chart as GHN.
 
 Each song plays its own audio (songs/<song>/Inst.ogg) with its video as the
 background (songs/<song>/Background.mpg, in time with the song): no stage
-and no characters.
+and no characters. Fast boot has neither here (the song is its author's):
+it plays on the game's own stage, without audio unless its audio is added
+(see Fast boot below).
 
 
 Amfoternost (Preobrazovanyi) - data/amfoternost
@@ -79,12 +88,12 @@ Made with:
   godshand --convert "Amfoternost (Preobrazovanyi).flp#playlist" amfoternost-GHN.ghn   (2.7.0)
   godshand --convert amfoternost-GHN.ghn amfoternost-FNC1.bin                         (2.7.0)
   godshand --convert amfoternost-GHN.ghn amfoternost-GHC.ghc                          (243,603 bytes)
-  godshand --convert amfoternost-GHC.ghc amfoternost-GHX.ghx   (every note listed: 11.0 GB, 48 s;
-                                                              the "every note" pack's)
+  godshand --convert amfoternost-GHC.ghc amfoternost-GHX.ghx   (every note listed: 1.80 GB, 6 minutes
+                                                              32 s with 2.9.1; the "every note" pack's)
 
 Every note as a record: the .ghx of the "every note" pack (revision 3 of
-the format, 91,181,776 blocks: each run's record once a block, its copies
-in bits); a .thr would take 57 TB (16 bytes a note), and R-Slice's .raid
+the format, 11,517,207 blocks of 8 MiB: each run's record once a block, its
+copies in bits); a .thr would take 57 TB (16 bytes a note), and R-Slice's .raid
 stacks 65,535 notes an event at most (55,725,072 events; the game reads
 .raid but does not write it).
 
@@ -167,6 +176,49 @@ Made with (the project is read as xz unpacks it, never on disk):
   godshand --convert the-system-failure-trap-GHN.ghn the-system-failure-trap-GHC.ghc    (45,286 bytes)
   godshand --convert the-system-failure-trap-GHC.ghc the-system-failure-trap-GHX.ghx    (every note listed: 2.44 TB; in "charts made in sniff - every note" as .ghx.zst)
 
+
+Fast boot - data/fast-boot
+--------------------------
+Made from the song's FL Studio project (issue #211: FL Studio 26.1.4.5589,
+its vocals project of 15.25 GiB, 327 BPM, PPQ 960 with 16 steps a beat) by
+Pulseforge Rewrite 3.0.1's SNIFF converter, through the whole playlist: 38
+patterns with notes, 659,555,864 note records, 5,907,310 clips - every note
+FL Studio plays. Its .ghx of every note (262 GB, packed in 130 MB) is in
+the "every note" pack.
+
+  463,205,366,907,408 notes
+    231,602,686,399,602 the player's
+    231,602,680,507,806 the opponent's
+
+- Notes on the same lane less than 1 ms apart are one run: 1,164,176 runs
+  (592,491 the player's, 571,685 the opponent's), each played as one note
+  counting all of its notes; the longest run, at one time on one lane, is
+  1,237,634,496 notes (the player's down arrow, at 3:46.1). 610 of the runs
+  are holds.
+- The notes run from 0:11.7 to 5:39.1.
+- No audio and no video here: the song is its author's. The chart plays
+  without audio, or with it when its audio is put in this pack's folder as
+  songs/fast-boot/Inst.ogg (mods/charts made in sniff/songs/fast-boot/Inst.ogg:
+  the game reads the folder's own files beside its zip), or in the
+  songs/fast-boot folder of any other mod (the game takes a song's audio
+  from another mod of the same name).
+
+  GHC 774,794 bytes, GHN 648,852 bytes.
+
+Made with (since 2.9.0 the game itself writes no note counting for more
+than one; these two were made once, at the owner's request, for weaker
+devices - issue #246 - by a build of Pulseforge Rewrite 3.0.3 whose .ghc
+writer is 2.8.0's, the one that made the other songs' GHC (that build makes
+Amfoternost's, Overflow Redemption's and The System Failure Trap's GHC from
+their GHN byte for byte), and whose .ghn writer writes version 3 as 2.7.0
+did, each run once with its count):
+  godshand --convert fast-boot-GHX.ghx.zst fast-boot-GHN.ghn   (14 minutes on 4 cores, 562 MB of memory)
+  godshand --convert fast-boot-GHN.ghn fast-boot-GHC.ghc       (0.3 s)
+Read back by Pulseforge Rewrite 3.0.3, the GHC, the GHN and the .ghx.zst
+hold the same notes, run for run: the same times, lanes, sides, holds and
+counts.
+
+
 Andromeda Galaxy - data/andromeda-galaxy (the omniverse, 0:36 to 2:05)
 Hopeless (Pixelified) - data/hopeless-pixelified (vs. redacted fantrack, 2:22 to 3:40)
 -----------------------------------------------------------------------------------
@@ -201,11 +253,14 @@ Made with:
 
 charts made in sniff - every note (a pack of its own)
 ----------------------------------------------------
-Amfoternost and Overflow Redemption with every one of their notes a record
-of the .ghx (data/<song>/<song>-GHX.ghx: 11.0 GB and 85.0 GB once
-unpacked, about 149 MB and 426 MB to download, a zip each), with the
-songs' audio and video: issue #124 asked for the charts' every note, "no
-matter what the final file size ends up being". It is a pack of its own so
-that those gigabytes come only to whoever chooses them. The game reads each
-chart once the first time (every block checked) and from its cache in a
-twentieth of a second after that; they play as GHC does, note for note.
+Amfoternost, Overflow Redemption, The System Failure Trap and Fast boot
+with every one of their notes a record of the .ghx
+(data/<song>/<song>-GHX.ghx.zst: 1.80 GB, 85.0 GB, 2.44 TB and 262 GB once
+unpacked, packed in 31 MB, 54 MB, 273 MB and 130 MB, a zip each), with the
+songs' audio and video (Fast boot without its audio): issue #124 asked for
+the charts' every note, "no matter what the final file size ends up
+being". It is a pack of its own so that those charts come only to whoever
+chooses them. The game reads every block of each chart each time it loads
+it, packed as it is (there is no cache of a .ghx): minutes for each (about
+5 and a half for Amfoternost, 24 for The System Failure Trap, on 4 cores);
+they play as GHC does, note for note.
