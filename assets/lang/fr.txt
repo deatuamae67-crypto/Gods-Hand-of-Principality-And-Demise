@@ -793,6 +793,10 @@ Health drain level   %.1f	Niveau du drain de vie   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Drain de vie : chaque note que touche l'adversaire te prend un peu de vie (fois le niveau)
 Showcase mode	Mode showcase
   Showcase green screen	  Écran vert du showcase
+  Showcase outlines	  Contours du showcase
+In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase videos, and a black one around the others; Black, always black.	En mode showcase, les nombres dessinés dans la couleur de la barre de vie d'un côté (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored) : Blanc sur les couleurs sombres, un contour blanc autour d'une couleur trop sombre pour ressortir avec un noir (une barre de vie sombre sur un décor sombre), comme dans les vidéos de showcase de JS Engine, et un noir autour des autres ; Noir, toujours noir.
+White on dark colours	Blanc sur les couleurs sombres
+Black	Noir
   HaxePixel's boxes	  Cases de HaxePixel
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	Dans la version de HaxePixel : chaque case aussi large que son compte, celle du milieu (tous les coups) tenue au milieu de l'écran et les autres à côté, comme dans les vidéos de HaxePixel (le visualiseur audio passe dans le coin inférieur droit) - qui grandissent et rétrécissent en douceur, ou d'un coup.
   HaxePixel's font	  Police de HaxePixel
@@ -1626,6 +1630,8 @@ A strip across the screen that holds SPACE, for mods that dodge or attack with i
 Bottom	En bas
 Top	En haut
 Buttons opacity	Opacité des boutons
+  Buttons in the black bars	  Boutons dans les bandes noires
+Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down the black bar on the left of the game picture, one under the other, when the screen is wider than the picture (most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the top, as before.	Écrans tactiles : les boutons d'une chanson (PAUSE, CHART, BOT, SKIP, STOP) descendent le long de la bande noire à gauche de l'image du jeu, l'un sous l'autre, quand l'écran est plus large que l'image (la plupart des téléphones) : ils ne cachent rien du jeu et laissent son coin au compteur de FPS. DÉSACTIVÉ : en rang le long du haut, comme avant.
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Écrans tactiles : la force avec laquelle PAUSE, les flèches, OK, BACK et les autres boutons sont dessinés.
 A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Un fichier MIDI au PPQ choisi (96 à 15630) : chaque note une note MIDI, les touches de SNIFF, ses changements de tempo.
 PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ : %d   (GAUCHE/DROITE ; SHIFT un par un, CTRL cent par cent : 96 à 15630)

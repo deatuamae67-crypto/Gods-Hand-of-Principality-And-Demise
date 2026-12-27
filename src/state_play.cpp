@@ -46,6 +46,9 @@ using gfx::fade;
 
 namespace {
 
+// The outline gfx::text draws in the game's own letters (its dark, not black).
+constexpr Color kOwnEdge{10, 6, 18, 255};
+
 // fn(line, index) for each line of a text.
 template <class Fn>
 void forEachLine(const std::string& text, Fn&& fn) {
@@ -3318,8 +3321,8 @@ void PlayState::drawPieces(const Pieces& line, float x, float y, float size, int
     for (const Piece& p : line) {
         const float w = vcr ? ui.textWidth(p.text, size) : gfx::measure(own, p.text, ownSize).x;
         // ui.text's left edge is 2 pixels after x: the pieces meet.
-        if (!(vcr && ui.text(p.text, at - 2, y, size, fade(p.colour, alpha), -1, border)))
-            gfx::text(own, p.text, at, y + 2, ownSize, fade(p.colour, alpha), Align::Left, 2.0f);
+        if (!(vcr && ui.text(p.text, at - 2, y, size, fade(p.colour, alpha), -1, border, showcaseEdge(p.colour))))
+            gfx::text(own, p.text, at, y + 2, ownSize, fade(p.colour, alpha), Align::Left, 2.0f, showcaseEdge(p.colour, kOwnEdge));
         at += w;
     }
 }
@@ -3380,8 +3383,17 @@ bool PlayState::showcaseNm(int side) const {
 // look, the game's own letters otherwise. align: -1 left, 0 centred.
 void PlayState::showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const {
     const PsychUi& ui = psychUi();
-    if (!(ui.active() && ui.font() && ui.text(t, x, y, size, c, align, border)))
-        gfx::text(FontId::Ui, t, align < 0 ? x + 2 : x, y + 2, size * 0.8f, c, align < 0 ? Align::Left : Align::Center, 2.0f);
+    if (!(ui.active() && ui.font() && ui.text(t, x, y, size, c, align, border, showcaseEdge(c))))
+        gfx::text(FontId::Ui, t, align < 0 ? x + 2 : x, y + 2, size * 0.8f, c, align < 0 ? Align::Left : Align::Center, 2.0f,
+                  showcaseEdge(c, kOwnEdge));
+}
+
+// Issue #236: a side's colour can be as dark as the stage behind it (the
+// opponent's in Piirangud (Remake)), and a black outline then hides it; JS
+// Engine's showcase videos outline such counts in white.
+Color PlayState::showcaseEdge(Color c, Color dark) const {
+    if (app().settings.showcaseOutline != 0 || !darkTextColour(c.r, c.g, c.b)) return dark;
+    return Color{255, 255, 255, 255};
 }
 
 // JS (V2)'s counts (issue #85): one block a side, where its receptors are
@@ -3762,8 +3774,9 @@ void PlayState::drawShowcaseMega() const {
     auto line = [&](const std::string& t, float x, float y, float size, Color c, int align) {
         const float lh = lineH(size);
         sheared(y + lh * 0.5f, kLean, [&] {
-            if (!(vcr && ui.text(t, x, y, size, c, align, 1.5f)))
-                gfx::text(FontId::Ui, t, x, y + 2, size, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center, 2.0f);
+            if (!(vcr && ui.text(t, x, y, size, c, align, 1.5f, showcaseEdge(c))))
+                gfx::text(FontId::Ui, t, x, y + 2, size, c, align < 0 ? Align::Left : align > 0 ? Align::Right : Align::Center, 2.0f,
+                          showcaseEdge(c, kOwnEdge));
         });
     };
     const Color midColour = white ? WHITE : sideColour(1);

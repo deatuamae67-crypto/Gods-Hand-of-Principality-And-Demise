@@ -1440,7 +1440,7 @@ bool PsychUi::timeBar(Rectangle frame, float frac, float alpha, float frameAlpha
 // FlxText: the text sits 2 pixels in from its box, and its OUTLINE border is
 // the text drawn in black around itself, in rings a pixel apart (borderSize
 // 2: rings at 1 and 2 pixels; 1.25: one ring at 1.25).
-bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c, int align, float border) const {
+bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c, int align, float border, Color edgeColour) const {
     if (!active_ || !font_.texture.id) return false;
     const std::string s(i18n::trText(s0));
     const float px = size * fontScale_;
@@ -1448,7 +1448,7 @@ bool PsychUi::text(const std::string& s0, float x, float y, float size, Color c,
     const float left = align == 0 ? x - w * 0.5f : align < 0 ? x + 2 : x - 2 - w;
     const float top = y + 2;
     if (border > 0) {
-        const Color edge{0, 0, 0, c.a};
+        const Color edge{edgeColour.r, edgeColour.g, edgeColour.b, (unsigned char)(int(edgeColour.a) * int(c.a) / 255)};
         const int rings = std::max(1, int(border));
         for (int r = 1; r <= rings; ++r) {
             const float d = border * float(r) / float(rings);

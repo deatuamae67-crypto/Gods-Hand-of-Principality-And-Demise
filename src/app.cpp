@@ -1136,7 +1136,11 @@ void App::frame() {
         platform::setVsync(settings.vsync);  // a new surface starts with the system's default
         state_->onResume();
     }
-    if (touchMode) touch.setLayout(input, state_->touchLayout(), now);
+    if (touchMode) {
+        TouchLayout tl = state_->touchLayout();
+        tl.keysInBar = settings.touchButtonsInBars;  // issue #239
+        touch.setLayout(input, tl, now);
+    }
     if (input.pressed(KEY_F11) || (input.pressed(KEY_ENTER) && (input.isDown(KEY_LEFT_ALT) || input.isDown(KEY_RIGHT_ALT))))
         toggleFullscreen();
     systemOptions();
@@ -1458,10 +1462,11 @@ void App::drawFpsPanel() {
     // sit in that corner.
     const float pw = fpsPanelW_ * cs, ph = fpsPanelH_ * cs;
     float px = 2, py = 2;
-    if (platform::kAndroid) {
+    if (platform::kMobile) {
         // A phone's corners are round and its edges can hold a camera: the
         // window's corner may be out of sight (issue #36). The game picture's
-        // corner, a little in from it, is always on the screen.
+        // corner, a little in from it, is always on the screen - beside the
+        // touch buttons in the black bar (issue #239, iPhones as Android).
         const Vector2 o = gfx::canvasOrigin();
         const float m = std::max(8.0f, float(GetScreenHeight()) * 0.03f);
         px = std::max(px, o.x + m);

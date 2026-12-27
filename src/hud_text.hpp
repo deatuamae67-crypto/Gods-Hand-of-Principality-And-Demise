@@ -16,6 +16,18 @@
 
 namespace gh {
 
+// Issue #236: a text colour too dark for a black outline to set it off (a
+// dark health bar colour on a dark stage) - its relative luminance (sRGB, as
+// WCAG measures it) under 0.179, where white stands out from it more than
+// black does. Showcase Mode outlines such counts in white.
+inline bool darkTextColour(unsigned char r, unsigned char g, unsigned char b) {
+    auto lin = [](unsigned char v) {
+        const double x = v / 255.0;
+        return x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) < 0.179;
+}
+
 // fmtTime with `decimals` (0 to 3) digits of the second after it, cut as
 // Psych cuts the seconds ("1:07.2" for 67.29 s and one decimal).
 inline std::string fmtTimeDec(double sec, int decimals) {

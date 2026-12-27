@@ -584,6 +584,10 @@ private:
     // the score line goes.
     bool boxRowOnTop() const { return boxHud_ == kBoxHudLua || (boxHud_ == kBoxHudAndre && cfg_.botplay); }
     void showcaseText(const std::string& t, float x, float y, float size, Color c, int align, float border) const;
+    // Showcase Mode's outline around text of colour c (issue #236): white
+    // around dark colours (Options > Showcase outlines: White on dark
+    // colours), dark otherwise - dark as the caller's own black.
+    Color showcaseEdge(Color c, Color dark = BLACK) const;
     // Issue #109's presets: the notes alone (AMZ, Notes Only, Notes and Time
     // Only: no visualizer, watermark or toasts), JS (V1) and its Colored,
     // MegaOllz's Version and its White Text, H-Slice+JS and its Colored.

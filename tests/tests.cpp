@@ -1605,6 +1605,10 @@ static void testSession() {
 // The time bar's texts of issue #104 (JS Engine's types, decimals), the song percentage and
 // the audio visualizer's time (#217).
 static void testTimeTexts() {
+    // Issue #236: Showcase Mode's outline goes white around dark colours only.
+    CHECK(darkTextColour(0, 0, 0) && darkTextColour(0x40, 0x10, 0x60) && darkTextColour(0x80, 0, 0) && darkTextColour(0x60, 0x60, 0x60) &&
+          darkTextColour(0xA5, 0x00, 0x4D));
+    CHECK(!darkTextColour(255, 255, 255) && !darkTextColour(0x31, 0xB0, 0xD1) && !darkTextColour(255, 0, 0) && !darkTextColour(0x80, 0x80, 0x80));
     CHECK(fmtTimeDec(67.29, 0) == "1:07" && fmtTimeDec(67.29, 1) == "1:07.2" && fmtTimeDec(67.3, 1) == "1:07.3");
     CHECK(fmtTimeDec(67.3, 2) == "1:07.30" && fmtTimeDec(5.005, 3) == "0:05.005" && fmtTimeDec(-3, 2) == "0:00.00");
     CHECK(fmtTimeDec(3725.5, 1) == "62:05.5" && fmtDurationDec(3725.5, 1) == "1:02:05.5" && fmtDurationDec(65.25, 2) == "1:05.25");

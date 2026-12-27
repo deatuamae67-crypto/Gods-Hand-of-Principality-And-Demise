@@ -438,6 +438,11 @@ public:
              "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
              "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
              "video.", &s.showcaseGreen},
+            {Row::Choice, "  Showcase outlines", "In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) "
+             "Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around "
+             "a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase "
+             "videos, and a black one around the others; Black, always black.", nullptr, nullptr, 0, 0, 0, &s.showcaseOutline,
+             {0, 1}, {"White on dark colours", "Black"}},
             {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
@@ -703,6 +708,10 @@ public:
              nullptr, nullptr, 0, 0, 0, &s.hitboxSpace, {0, 1, 2}, {"Off", "Bottom", "Top"}},
             {Row::Choice, "Buttons opacity", "Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are "
              "drawn.", nullptr, nullptr, 0, 0, 0, &s.touchButtonsAlpha, stepChoices(10, 100, 5), percentNames(10, 100, 5)},
+            {Row::Bool, "  Buttons in the black bars", "Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down "
+             "the black bar on the left of the game picture, one under the other, when the screen is wider than the picture "
+             "(most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the "
+             "top, as before.", &s.touchButtonsInBars},
             {Row::Header, "MULTIPLAYER AND VOICE CHAT", ""},
             {Row::Action, "Your name", "The name the rooms show for you (ENTER to type it)."},
             {Row::Choice, "Voice chat", "Off: no microphone, and the others' voices are not played. Push-to-talk: your voice "

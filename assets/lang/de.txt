@@ -808,6 +808,10 @@ Health drain level   %.1f	Stärke des Lebensentzugs   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Lebensentzug: Jede Note, die der Gegner trifft, nimmt dir etwas Leben (mal der Stärke)
 Showcase mode	Showcase-Modus
   Showcase green screen	  Showcase-Greenscreen
+  Showcase outlines	  Showcase-Umrandung
+In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase videos, and a black one around the others; Black, always black.	Im Showcase-Modus die Zahlen in der Farbe der Lebensleiste einer Seite (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): Weiß bei dunklen Farben, eine weiße Umrandung um eine Farbe, die mit einer schwarzen zu dunkel bliebe (eine dunkle Lebensleiste auf einer dunklen Bühne), wie in den Showcase-Videos der JS Engine, und eine schwarze um die anderen; Schwarz, immer schwarz.
+White on dark colours	Weiß bei dunklen Farben
+Black	Schwarz
   HaxePixel's boxes	  HaxePixels Kästen
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	In HaxePixels Version: jeder Kasten so breit wie seine Zahl, der mittlere (alle Treffer) in der Bildschirmmitte festgehalten und die anderen daneben, wie in HaxePixels Videos (der Audio-Visualizer geht in die untere rechte Ecke) - sanft wachsend und schrumpfend oder auf einmal.
   HaxePixel's font	  HaxePixels Schrift
@@ -1640,6 +1644,8 @@ A strip across the screen that holds SPACE, for mods that dodge or attack with i
 Bottom	Unten
 Top	Oben
 Buttons opacity	Tasten-Deckkraft
+  Buttons in the black bars	  Tasten in den schwarzen Balken
+Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down the black bar on the left of the game picture, one under the other, when the screen is wider than the picture (most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the top, as before.	Touchscreens: die Tasten eines Songs (PAUSE, CHART, BOT, SKIP, STOP) stehen untereinander im schwarzen Balken links vom Spielbild, wenn der Bildschirm breiter als das Bild ist (die meisten Handys): Sie verdecken nichts vom Spiel und lassen seine Ecke dem FPS-Zähler. AUS: in einer Reihe am oberen Rand, wie bisher.
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Touchscreens: wie stark PAUSE, die Pfeile, OK, BACK und die anderen Tasten gezeichnet werden.
 A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Eine MIDI-Datei mit dem gewählten PPQ (96 bis 15630): jede Note eine MIDI-Note, die Tasten von SNIFF, seine Tempowechsel.
 PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ: %d   (LINKS/RECHTS; SHIFT einzeln, CTRL in Hunderten: 96 bis 15630)

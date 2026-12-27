@@ -318,6 +318,10 @@ struct Settings {
     // JS (V2) (#104): each side's counts follow its receptors where scripts
     // move them (true), or stay where the receptors start (false).
     bool showcaseFollow = true;
+    // Showcase Mode's counts in a side's colour (issue #236): 0 a white
+    // outline around dark colours, black around the others (as JS Engine's
+    // showcase videos); 1 always black (as before).
+    int showcaseOutline = 0;
     // Freeplay (issue #104): the song chosen plays by itself (off: SPACE, or
     // LISTEN, plays it), and from its start instead of its middle.
     bool autoListen = true;
@@ -503,6 +507,10 @@ struct Settings {
     int hitboxColors = 0;
     int hitboxSpace = 0;
     int touchButtonsAlpha = 100;  // percent
+    // Issue #239: a song's buttons (PAUSE, CHART, BOT...) down the black bar
+    // on the game picture's left when the screen has one (true), or in a row
+    // along its top (false, as before).
+    bool touchButtonsInBars = true;
     // WR mode (world-record runs, issues #48, #51 and #68): every chart plays,
     // as if it had no note multipliers or compressed spam - Change Note
     // Multiplier events do nothing, and a note of the file worth more than
@@ -749,6 +757,7 @@ struct Settings {
         f("showcaseRendered", showcaseRendered);
         f("showcaseShrink", showcaseShrink);
         f("showcaseFollow", showcaseFollow);
+        f("showcaseOutline", showcaseOutline, 0, 1);
         f("playerChar", playerChar);
         f("opponentChar", opponentChar);
         f("modHealthGain", modHealthGain, 0.1f, 100.0f);
@@ -771,6 +780,7 @@ struct Settings {
         f("hitboxColors", hitboxColors, 0, 2);
         f("hitboxSpace", hitboxSpace, 0, 2);
         f("touchButtonsAlpha", touchButtonsAlpha, 10, 100);
+        f("touchButtonsInBars", touchButtonsInBars);
         f("timeDecimals", timeDecimals, 0, 3);
         f("songPercent", songPercent, 0, kPercentPlaceCount - 1);
         f("songPercentDecimals", songPercentDecimals, 0, 3);

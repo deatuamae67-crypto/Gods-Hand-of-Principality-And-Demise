@@ -813,6 +813,10 @@ Health drain level   %.1f	Nível do dreno de vida   %.1f
 Health drain: each note the opponent hits takes some of your health (the level times it)	Dreno de vida: cada nota que o adversário acerta tira-te alguma vida (vezes o nível)
 Showcase mode	Modo showcase
   Showcase green screen	  Ecrã verde do showcase
+  Showcase outlines	  Contornos do showcase
+In Showcase Mode, the counts drawn in a side's health bar colour (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): White on dark colours, a white outline around a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase videos, and a black one around the others; Black, always black.	No modo showcase, os números desenhados na cor da barra de vida de um lado (JS (V1) Colored, JS (V2), MegaOllz's Version, H-Slice+JS Version Colored): Branco nas cores escuras, um contorno branco à volta de uma cor demasiado escura para se destacar com um preto (uma barra de vida escura num cenário escuro), como nos vídeos de showcase da JS Engine, e um preto à volta das outras; Preto, sempre preto.
+White on dark colours	Branco nas cores escuras
+Black	Preto
   HaxePixel's boxes	  Caixas do HaxePixel
 In HaxePixel's Version: each box as wide as its count, the middle one (all hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer goes to the bottom-right corner) - growing and shrinking smoothly, or at once.	Na versão do HaxePixel: cada caixa da largura da sua contagem, a do meio (todos os acertos) presa ao meio do ecrã e as outras ao lado, como nos vídeos do HaxePixel (o visualizador de áudio passa para o canto inferior direito) - a crescer e a encolher suavemente, ou de uma vez.
   HaxePixel's font	  Fonte do HaxePixel
@@ -1648,6 +1652,8 @@ A strip across the screen that holds SPACE, for mods that dodge or attack with i
 Bottom	Em baixo
 Top	Em cima
 Buttons opacity	Opacidade dos botões
+  Buttons in the black bars	  Botões nas barras pretas
+Touchscreens: a song's buttons (PAUSE, CHART, BOT, SKIP, STOP) go down the black bar on the left of the game picture, one under the other, when the screen is wider than the picture (most phones): they cover nothing of the game and leave its corner to the FPS counter. OFF: in a row along the top, as before.	Ecrãs táteis: os botões de uma música (PAUSE, CHART, BOT, SKIP, STOP) descem pela barra preta à esquerda da imagem do jogo, um por baixo do outro, quando o ecrã é mais largo do que a imagem (a maioria dos telemóveis): não tapam nada do jogo e deixam o seu canto ao contador de FPS. DESLIGADO: numa fila ao longo do topo, como antes.
 Touchscreens: how strongly PAUSE, the arrows, OK, BACK and the other buttons are drawn.	Ecrãs táteis: com que força o PAUSE, as setas, o OK, o BACK e os outros botões são desenhados.
 A MIDI file at the PPQ chosen (96 to 15630): every note a MIDI note, SNIFF's keys, its tempo changes.	Um ficheiro MIDI com o PPQ escolhido (96 a 15630): cada nota uma nota MIDI, as teclas do SNIFF, as suas mudanças de tempo.
 PPQ: %d   (LEFT/RIGHT; SHIFT one by one, CTRL a hundred: 96 to 15630)	PPQ: %d   (ESQUERDA/DIREITA; SHIFT um a um, CTRL cem a cem: 96 a 15630)

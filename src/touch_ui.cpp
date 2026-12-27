@@ -42,7 +42,30 @@ void TouchUi::build(const TouchLayout& l, int sw, int sh) {
     auto width = [&](const std::string& label) {
         return std::max(h * 1.7f, gfx::measure(gfx::FontId::Ui, label, ts).x + 40 * u);
     };
-    if (l.keysLeft) {
+    // Issue #239: on a screen wider than the game picture (most phones), the
+    // buttons on the left go down the black bar beside it, one under the
+    // other, where they cover nothing of the game and leave the picture's
+    // corner to the FPS counter - as narrow as the bar needs (never narrower
+    // than they are tall), their letters smaller to fit. A bar too narrow
+    // for them, or Options > Buttons in the black bars OFF: a row along the
+    // top, as before.
+    const float view = gfx::viewWidth();
+    const float bar = (W - view * std::min(W / view, H / gfx::H)) * 0.5f;
+    const float inset = std::min(m, bar * 0.1f);
+    float widest = 0;
+    for (const auto& k : l.keys) widest = std::max(widest, width(k.first));
+    const float colW = std::min(widest, bar - 2 * inset);
+    const float colH = float(l.keys.size()) * (h + gap) - gap;
+    if (l.keysLeft && l.keysInBar && !l.keys.empty() && colW >= h && m + colH <= H * 0.5f) {
+        float y = m;
+        for (const auto& [label, code] : l.keys) {
+            Button b{{inset, y, colW, h}, code, label, kNone, false};
+            const float tw = gfx::measure(gfx::FontId::Ui, label, ts).x;
+            if (tw > 0 && tw + 20 * u > colW) b.textSize = ts * (colW - 20 * u) / tw;
+            buttons_.push_back(b);
+            y += h + gap;
+        }
+    } else if (l.keysLeft) {
         float x = m;
         for (const auto& [label, code] : l.keys) {
             const float w = width(label);
@@ -93,7 +116,7 @@ void TouchUi::setLayout(Input& in, const TouchLayout& l, double now) {
     const int sw = GetScreenWidth(), sh = GetScreenHeight();
     std::string sig = std::to_string(sw) + "x" + std::to_string(sh) + (l.pad ? "P" : "-") + std::to_string(l.tapCode) + ":" +
                       std::to_string(l.lanes) + (l.keysLeft ? "L" : "R") + "S" + std::to_string(l.stripCode) + "@" +
-                      std::to_string(l.stripPlace);
+                      std::to_string(l.stripPlace) + (l.keysInBar ? "B" : "-") + std::to_string(int(gfx::viewWidth()));
     for (const auto& k : l.keys) sig += "|" + k.first + "=" + std::to_string(k.second);
     if (sig == sig_) return;
     releaseAll(in, now);
@@ -281,7 +304,7 @@ void TouchUi::draw() const {
             case kLeft: gfx::tri({c.x - a, c.y}, {c.x + a * 0.6f, c.y - a}, {c.x + a * 0.6f, c.y + a}, ic); break;
             case kRight: gfx::tri({c.x + a, c.y}, {c.x - a * 0.6f, c.y - a}, {c.x - a * 0.6f, c.y + a}, ic); break;
             default: {
-                const float ts = (b.icon == kOk ? 40 : 26) * u;
+                const float ts = b.textSize > 0 ? b.textSize : (b.icon == kOk ? 40 : 26) * u;
                 const Vector2 sz = gfx::measure(gfx::FontId::Ui, b.label, ts);
                 gfx::text(gfx::FontId::Ui, b.label, c.x, c.y - sz.y * 0.5f, ts, ic, gfx::Align::Center);
             }

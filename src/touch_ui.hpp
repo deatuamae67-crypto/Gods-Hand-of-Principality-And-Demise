@@ -33,6 +33,10 @@ struct TouchLayout {
     // none) - Options > Space hitbox (issue #221): 1 at the bottom, 2 at the top.
     int stripCode = 0, stripPlace = 0;
     bool keysLeft = false;  // labelled buttons in the top left corner instead of the right
+    // With keysLeft (issue #239): the buttons down the black bar on the game
+    // picture's left, one under the other, when the screen has one wide
+    // enough (Options > Buttons in the black bars).
+    bool keysInBar = true;
     std::vector<std::pair<std::string, int>> keys;  // labelled buttons
 };
 
@@ -69,6 +73,7 @@ private:
         Icon icon;
         bool round;
         bool held = false;
+        float textSize = 0;  // the label's letters (0: the usual size)
     };
     enum Kind { kButton, kFree, kIgnored };  // a finger that began on a button, elsewhere, or on the last screen
     struct Finger {
