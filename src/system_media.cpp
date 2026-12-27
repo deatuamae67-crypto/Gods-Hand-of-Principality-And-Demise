@@ -541,6 +541,11 @@ bool seekReader(IMFSourceReader* r, double seconds) {
     return SUCCEEDED(hr);
 }
 
+// IMF2DBuffer's interface ID, a constant of its own: the Windows SDK's
+// mfobjects.h only declares IID_IMF2DBuffer (it is defined in mfuuid.lib,
+// which is not linked), where MinGW's headers define it here.
+const IID kIidMf2DBuffer = {0x7dc9d5f9, 0x9ed9, 0x44ec, {0x9b, 0xbf, 0x06, 0x00, 0xbb, 0x58, 0x9f, 0xbb}};
+
 class WinAudio final : public AudioReader {
 public:
     ~WinAudio() override { release(r_); }
@@ -710,7 +715,7 @@ private:
         BYTE* p = nullptr;
         DWORD len = 0;
         bool locked2d = false, locked = false;
-        if (SUCCEEDED(b->QueryInterface(IID_IMF2DBuffer, reinterpret_cast<void**>(&b2))) && SUCCEEDED(b2->Lock2D(&row0, &pitch))) {
+        if (SUCCEEDED(b->QueryInterface(kIidMf2DBuffer, reinterpret_cast<void**>(&b2))) && SUCCEEDED(b2->Lock2D(&row0, &pitch))) {
             locked2d = true;
         } else if (SUCCEEDED(b->Lock(&p, nullptr, &len))) {
             locked = true;
