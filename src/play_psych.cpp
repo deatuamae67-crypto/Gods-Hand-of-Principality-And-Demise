@@ -384,7 +384,8 @@ void PlayState::fileCharsUpdate(double dt) {
         }
     }
     bool holding = false;
-    for (int l = 0; l < chart_.keys; ++l) holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+    for (int l = 0; l < chart_.keys; ++l)
+        holding |= heldCount_[l] > 0 || ((session_.botplay() || session_.cpu()) && session_.isHolding(1, l));
     for (const CharacterPtr& p : fileChar_)
         if (p) {
             p->updateAnim(dt);
@@ -963,7 +964,7 @@ void PlayState::psychUpdate(double dt) {
     scripts_->call("onUpdate", {Value(dt)});
     bool holding = false;
     for (int l = 0; l < chart_.keys; ++l)
-        holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+        holding |= heldCount_[l] > 0 || ((session_.botplay() || session_.cpu()) && session_.isHolding(1, l));
     sc.camFollowsBpm = app().settings.cameraMovement == 1;  // Options > Camera movement (issue #241), as it is now
     sc.update(dt, chart_.stepMs(std::max(0.0, songMs_)), holding);
     if (zoomEventBoost_ && std::none_of(sc.tweens.begin(), sc.tweens.end(),
@@ -1944,7 +1945,7 @@ void PlayState::updateJsEngine(double dt) {
     // Bot energy: hold CTRL (or BOT on a touchscreen) and the bot plays the
     // lanes you are holding while the bar drains; it refills otherwise.
     energyAlpha_ = approach(energyAlpha_, botEnergyOn_ ? 1.0f : 0.0f, 6.0f, float(dt));
-    if (!botEnergyOn_ || cfg_.botplay) return;
+    if (!botEnergyOn_ || cfg_.botplay || session_.cpu()) return;  // CPU control plays every lane (issue #243)
     const bool key = a.input.isDown(KEY_LEFT_CONTROL) || a.input.isDown(KEY_RIGHT_CONTROL);
     usingBotEnergy_ = key && !noEnergy_;
     LaneMask mask;

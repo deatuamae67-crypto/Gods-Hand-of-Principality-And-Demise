@@ -1448,7 +1448,7 @@ void App::drawFpsPanel() {
     // into its picture (the letters as sharp as at 100%).
     const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
-                      int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7;
+                      int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1512,12 +1512,33 @@ void App::refreshFpsPanel() {
     } else if (!uncapped) {  // JS Engine's steps (none without a frame limit)
         fpsCol = f <= cap / 4 ? Color{255, 0, 0, 255} : f <= cap / 3 ? Color{255, 128, 0, 255} : f <= cap / 2 ? Color{255, 255, 0, 255} : WHITE;
     }
-    const Color dim = own ? Color{205, 205, 215, 255} : s.showFps ? fpsCol : WHITE;
-    if (renderer.active()) {  // recording: the video's resolution and frame rate
+    // Render Mode (issue #247): the rendering speed - the video frames made
+    // each real second (the loops, a subframe each, over the subframes of a
+    // frame) - against the video's frame rate, in the look's colours.
+    const int recLook = renderer.active() ? clampv(s.fpsRender, 0, 2) : -1;
+    if (recLook > 0) {
+        const int vf = std::max(1, renderer.options().fps);
+        const int rf = int(fps / float(std::max(1, renderSubframes())) + 0.5f);
+        if (look == kFpsLookOwn || look == kFpsLookPsych) fpsCol = rf < vf / 2 ? Color{255, 90, 90, 255} : WHITE;
+        else if (look == kFpsLookHSlice) {
+            auto part = [](double x, double lo, double hi) { return hi > lo ? std::clamp((x - lo) / (hi - lo), 0.0, 1.0) : 1.0; };
+            fpsCol = {255, (unsigned char)(part(rf, 1, vf / 2) * 255.0 + 0.5), (unsigned char)(part(rf, vf / 2, vf) * 255.0 + 0.5), 255};
+        } else {
+            fpsCol = rf <= vf / 4 ? Color{255, 0, 0, 255} : rf <= vf / 3 ? Color{255, 128, 0, 255} : rf <= vf / 2 ? Color{255, 255, 0, 255} : WHITE;
+        }
+    }
+    const Color dim = own ? Color{205, 205, 215, 255} : s.showFps || recLook > 0 ? fpsCol : WHITE;
+    if (recLook == 0) {  // recording: the video's resolution and frame rate
         const RenderOptions& o = renderer.options();
         lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
     }
-    if (s.showFps) {
+    if (recLook > 0) {
+        const int rf = int(fps / float(std::max(1, renderSubframes())) + 0.5f);
+        std::string l;
+        if (recLook == 1) l = TextFormat("FPS: %d - Rendering Mode - No GC", rf);
+        else l = own ? TextFormat("%d FPS", rf) : TextFormat("FPS: %d", rf);
+        lines.push_back({l, fpsCol});
+    } else if (s.showFps) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
         // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
         // H-Slice's look says it its own way, as FPS: V-Sync asks, issue
@@ -1576,7 +1597,7 @@ void App::refreshFpsPanel() {
     // high, H-Slice's 16; the game's own has its frame rate bigger.
     const float size = look == kFpsLookHSlice ? 16.0f : 14.0f, lineH = look == kFpsLookHSlice ? 19.0f : 16.0f;
     const float firstSize = own ? 18.0f : size, firstH = own ? 21.0f : lineH, maxW = (float(gfx::W) - 24) / sizeScale;
-    const bool fpsFirst = s.showFps;
+    const bool fpsFirst = s.showFps || recLook > 0;
     // Options > FPS font (issue #104): the game's letters, Psych's VCR, the
     // title ones, the pixel ones, or a .ttf/.otf.
     const Font* ff = nullptr;

@@ -1452,6 +1452,62 @@ static void testSession() {
     for (double t = 700; t <= 1300; t += 16.6) s.update(t);
     CHECK(s.counts[kDivine] == 0 && s.misses == 1);
 
+    // CPU control (issue #243): the CPU plays every note on time, as the
+    // bot; a key pressed meanwhile (the mine at 5000) presses nothing.
+    s.init(c, SessionConfig{});
+    s.setCpu(true, -1e9);
+    CHECK(s.cpu() && !s.botplay());
+    s.press(0, 5000);
+    s.release(0, 5010);
+    for (double t = 0; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.misses == 0 && s.counts[kDivine] == 5 && s.allResolved() && s.health > 1.0);  // the mine passed
+    {
+        // CPU timing: up to 40 ms early or late, each note the same way every
+        // play whatever the frames - still Sick!s in a 45 ms window.
+        SessionConfig spread;
+        spread.cpuSpreadMs = 40;
+        s.init(c, spread);
+        s.setCpu(true, -1e9);
+        for (double t = 0; t <= 8000; t += 16.6) s.update(t);
+        CHECK(s.misses == 0 && s.counts[kDivine] == 5);
+        const std::vector<Session::HitError> errs = s.hitErrors;
+        bool off = false, within = errs.size() == 5;
+        for (const Session::HitError& h : errs) {
+            off |= std::fabs(h.err) > 0.5f;
+            within &= std::fabs(h.err) <= 40.01f;
+        }
+        CHECK(off && within);
+        s.init(c, spread);
+        s.setCpu(true, -1e9);
+        for (double t = 0; t <= 8000; t += 7.3) s.update(t);
+        bool same = s.hitErrors.size() == errs.size();
+        for (size_t i = 0; same && i < errs.size(); ++i) same = s.hitErrors[i].err == errs[i].err;
+        CHECK(same);
+    }
+    // On at 1200: the note at 1000 was the player's (missed). Off at 2500:
+    // the hold the CPU kept at 2000 goes, no key holding it; the rest are the player's.
+    s.init(c, SessionConfig{});
+    for (double t = 0; t < 1200; t += 16.6) s.update(t);
+    CHECK(s.misses == 1);
+    s.setCpu(true, 1200);
+    for (double t = 1200; t < 2500; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 2 && s.isHolding(1, 2));
+    s.setCpu(false, 2500);
+    CHECK(!s.cpu() && !s.isHolding(1, 2) && s.misses == 2);
+    s.press(3, 4000);
+    s.release(3, 4050);
+    for (double t = 2500; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] == 3 && s.misses == 3 && s.allResolved());
+    // ... while a key held on it keeps the hold going.
+    s.init(c, SessionConfig{});
+    s.setCpu(true, -1e9);
+    s.press(2, 1900);
+    for (double t = 0; t < 2500; t += 16.6) s.update(t);
+    s.setCpu(false, 2500);
+    CHECK(s.isHolding(1, 2));
+    for (double t = 2500; t <= 3100; t += 16.6) s.update(t);
+    CHECK(!s.isHolding(1, 2) && s.misses == 0);
+
     // Playback rate widens windows in song time (constant in real time).
     SessionConfig fast;
     fast.rate = 1.5;

@@ -49,8 +49,12 @@ constexpr const char* kThrExt = ".thr";
 // .thr is (every note a record).
 constexpr const char* kAdrExt = ".adr";
 
-// A name a .thr-layout bundle has: .thr, .adr or .tbl (any case).
+// A name a .thr-layout bundle has: .thr, .adr or .tbl (any case), or one of
+// them packed whole with Zstandard (x.thr.zst, issue #246: read where it is,
+// as a .ghx.zst; written as the .thr, then packed).
 bool thrBundleName(const std::string& name);
+bool thrPackedName(const std::string& name);  // x.thr.zst, x.adr.zst, x.tbl.zst
+constexpr const char* kThrZstExt = ".thr.zst";
 bool isThrChart(const std::string& path);  // a zip archive named so (or x.thr#2: a bundle's second chart)
 // "x.thr#2" (x.adr#2...): the second chart of a bundle (part 1); a plain x.thr is part 0.
 bool thrChartPath(const std::string& path, std::string& file, int& part);

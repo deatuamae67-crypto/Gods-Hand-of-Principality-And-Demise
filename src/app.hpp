@@ -156,6 +156,7 @@ struct ResultData {
     std::vector<Session::HitError> errors;
     double lengthMs = 1;
     bool newBest = false, botplay = false, practice = false, replay = false;
+    bool cpu = false, spamAll = false;  // CPU control / Spam all keys played a part (issues #243 and #245): bests of their own
     double renderSeconds = -1, renderVideoSeconds = 0;  // Render Mode: how long recording it took (-1: not recorded)
     std::string replayPath;  // replay saved for this run ("" if none)
     double rate = 1.0;

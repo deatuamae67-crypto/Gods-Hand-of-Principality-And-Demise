@@ -913,6 +913,20 @@ private:
     std::vector<Notice> notices_;
     bool popupHold_ = false;  // "Popup": the song waits until it is closed
     bool botEnergyOn_ = false, noEnergy_ = false, usingBotEnergy_ = false;
+    // Options > CPU control (issue #243): the CPU plays your notes (a silent
+    // botplay) and the run keeps its score, with bests of its own (cpuUsed_).
+    bool cpuAllowed_ = false, cpuUsed_ = false;
+    int cpuKey_ = 0;  // the key that turns it on and off (0: Always, or off)
+    void setCpu(bool on, double t);
+    bool cpuShown() const;  // its text shows (Options > CPU text)
+    void refreshCpuText();
+    // Options > Spam all keys (issue #245): a key that presses every lane;
+    // Hold to spam presses them again every spamStep_ ms of the song.
+    int spamMode_ = 0, spamKey_ = 0;
+    bool spamDown_ = false, spamUsed_ = false;
+    double spamNext_ = 0, spamStep_ = 50;
+    void spamPress(bool down, double t);
+    void spamTicks();
     double botEnergy_ = 1, energyDrain_ = 1, energyRefill_ = 1, energyCooldown_ = 0;
     float energyAlpha_ = 0;
     bool prevKeys_[kMaxKeys] = {};

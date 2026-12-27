@@ -1714,3 +1714,33 @@ CLOSE (M)	FECHAR (M)
 , %d soft notes left out	, %d notas suaves de fora
 , %d notes spread inside their tick	, %d notas espalhadas dentro do seu tick
 A MIDI-to-chart converter: SNIFF's OPTIONS (balanced lanes, any number of lanes, notes spread inside their tick, a side a file), and MegaOllz's Version of the showcase	Um conversor de MIDI para chart: as OPÇÕES do SNIFF (pistas equilibradas, qualquer número de pistas, notas espalhadas dentro do seu tick, um lado por ficheiro), e a MegaOllz's Version do showcase
+CPU control	Controlo pelo CPU
+A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays hidden and the run is saved, with bests of its own (as Hold auto hits) and its replay. Key: the CPU key (the CPU button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or multiplayer rooms.	Um botplay silencioso que guarda a tua pontuação: o CPU toca as tuas notas, o BOTPLAY fica escondido e a partida é guardada, com recordes à parte (como Acertos automáticos ao segurar) e o seu replay. Tecla: a tecla do CPU (o botão CPU num ecrã tátil) liga-o e desliga-o durante uma música; Sempre: ligado desde o início. Não no Modo História nem em salas multijogador.
+Key	Tecla
+  CPU key	  Tecla do CPU
+The key that turns CPU control on and off during a song (a key your lanes use stays a lane).	A tecla que liga e desliga o Controlo pelo CPU durante uma música (uma tecla que as tuas pistas usam continua a ser uma pista).
+  CPU text	  Texto do CPU
+What shows while the CPU plays: nothing (Silent), CPU, or BOTPLAY in its place.	O que aparece enquanto o CPU toca: nada (Silencioso), CPU, ou BOTPLAY no seu lugar.
+Silent	Silencioso
+  CPU timing	  Tempo do CPU
+How far, at most, the CPU hits a note early or late (0 ms: always on time, every note a Sick!). Each note is hit the same way every play.	Quão longe, no máximo, o CPU acerta uma nota cedo ou tarde (0 ms: sempre a tempo, cada nota um Sick!). Cada nota é acertada da mesma maneira em todas as partidas.
+Spam all keys	Spam de todas as teclas
+Press: the spam key (the ALL button on a touchscreen) presses every one of your lanes while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Runs with it keep bests of their own.	Premir: a tecla de spam (o botão ALL num ecrã tátil) prime todas as tuas pistas enquanto está segurada. Segurar para spam: o mesmo, premidas vezes sem conta enquanto está segurada (uma nota longa segurada continua segurada). As partidas com isto têm recordes à parte.
+Press	Premir
+Hold to spam	Segurar para spam
+  Spam key	  Tecla de spam
+The key that presses every lane (a key your lanes use stays a lane).	A tecla que prime todas as pistas (uma tecla que as tuas pistas usam continua a ser uma pista).
+  Spam speed	  Velocidade do spam
+Hold to spam: the presses a second while the spam key is held.	Segurar para spam: os toques por segundo enquanto a tecla de spam está segurada.
+FPS while rendering	FPS ao gravar
+In Render Mode: Rendering Mode, JS Engine's and H-Slice's "FPS: 37 - Rendering Mode - No GC" (the game has no garbage collector to stop), with the video frames made each real second - the rendering speed, red as it drops under the video's frame rate; Render speed, the FPS counter in its look with that speed. Both show whether Show FPS is on or not. REC line: the video's size and frame rate, as before.	No Modo de gravação: Rendering Mode, o "FPS: 37 - Rendering Mode - No GC" do JS Engine e do H-Slice (o jogo não tem coletor de lixo para parar), com as imagens do vídeo feitas a cada segundo real - a velocidade da gravação, a vermelho quando desce abaixo da taxa de imagens do vídeo; Velocidade da gravação, o contador de FPS no seu aspeto com essa velocidade. Ambos aparecem com Mostrar FPS ligado ou não. Linha REC: o tamanho e a taxa de imagens do vídeo, como antes.
+Render speed	Velocidade da gravação
+REC line	Linha REC
+  Showcase hidden HUD	  HUD escondido no showcase
+In Showcase Mode, what the preset hides (the score text, BOTPLAY, the health bar, the time bar...): Always hidden, the whole song, whatever a mod's script or event shows again (a "show the HUD" event...); Until a script shows it, hidden from the start only, as JS Engine.	No Modo showcase, o que a predefinição esconde (o texto da pontuação, o BOTPLAY, a barra de vida, a barra do tempo...): Sempre escondido, a música toda, mesmo que um script ou evento de um mod o volte a mostrar (um evento "mostrar o HUD"...); Até um script o mostrar, escondido só desde o início, como no JS Engine.
+Always hidden	Sempre escondido
+Until a script shows it	Até um script o mostrar
+CPU control and Spam all keys - bests of their own	Controlo pelo CPU e Spam de todas as teclas - recordes à parte
+CPU control - bests of its own	Controlo pelo CPU - recordes à parte
+Spam all keys - bests of its own	Spam de todas as teclas - recordes à parte
+The threadripper engine's chart packed with Zstandard: every note a record, up to 2^53; played as it is, never unpacked.	O chart do motor threadripper comprimido com Zstandard: cada nota um registo, até 2^53; tocado assim mesmo, nunca descomprimido.

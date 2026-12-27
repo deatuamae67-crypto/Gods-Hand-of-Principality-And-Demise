@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <limits>
 
@@ -82,6 +83,8 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     combo = maxCombo = misses = Count();
     opponentHits = Count();
     autoLanes_.reset();
+    cpu_ = false;
+    cpuSince_ = -1e18;
     multSteps_[0].clear();
     multSteps_[1].clear();
     counts.fill(Count());
@@ -203,7 +206,7 @@ void Session::press(int lane, double songMs) {
     if (lane < 0 || lane >= keys_) return;
     held_[lane] = true;
     heldSince_[lane] = songMs;
-    if (cfg_.botplay || botLane(lane)) return;
+    if (cfg_.botplay || cpu_ || botLane(lane)) return;
     std::vector<LaneNote>& v = lanes_[1][lane];
     const double win = cfg_.windows[kSinful] * cfg_.rate;  // Safe Frames
     const double mineWin = cfg_.windows[kDivine] * cfg_.rate;
@@ -273,7 +276,7 @@ void Session::press(int lane, double songMs) {
 void Session::release(int lane, double songMs) {
     if (lane < 0 || lane >= keys_) return;
     held_[lane] = false;
-    if (cfg_.botplay || botLane(lane)) return;
+    if (cfg_.botplay || cpu_ || botLane(lane)) return;
     // Stable linear compaction: retain the original event order while
     // avoiding a vector shift for every released overlapping sustain.
     size_t kept = 0;
@@ -389,6 +392,59 @@ void Session::finishHold(int side, int lane, size_t idx,const EventVisitor* visi
 }
 
 void Session::update(double songMs){updateImpl(songMs,nullptr);}
+// CPU control (issue #243): a note's own offset from its time, up to
+// cpuSpreadMs either way (song ms), more often near the middle - two dice
+// thrown from the note itself, so every play of it hits it the same.
+double Session::cpuOffset(int lane, const LaneNote& n) const {
+    if (!(cfg_.cpuSpreadMs > 0)) return 0;
+    uint64_t bits = 0;
+    std::memcpy(&bits, &n.t, sizeof bits);
+    auto mix = [](uint64_t z) {
+        z += 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    };
+    const uint64_t a = mix(bits ^ (uint64_t(lane) << 56) ^ n.id), b = mix(a);
+    const double u = double(a >> 11) * 0x1.0p-53, v = double(b >> 11) * 0x1.0p-53;
+    const double spread = std::min(cfg_.cpuSpreadMs, cfg_.windows[kSinful] * 0.98);  // never past the Safe Frames
+    return (u + v - 1.0) * spread * cfg_.rate;
+}
+
+void Session::cpuHits(int lane, double upTo, const EventVisitor* visitor) {
+    std::vector<LaneNote>& v = lanes_[1][lane];
+    const size_t c = cursor_[1][lane];
+    const double win = cfg_.windows[kSinful] * cfg_.rate;
+    const double lead = cfg_.ratingOffset - std::min(cfg_.cpuSpreadMs, cfg_.windows[kSinful]) * cfg_.rate;  // the earliest hit
+    for (size_t j = c; j < v.size() && v[j].t + std::min(0.0, lead) <= upTo; ++j) {
+        LaneNote& n = v[j];
+        if (n.state != kPending) continue;
+        if (n.kind == kMine || (n.flags & kFlagIgnore)) {  // passes, as with the bot
+            if (n.t <= upTo) n.state = kMinePassed;
+            continue;
+        }
+        // On time is the note's time plus the Rating Offset, as a key judges it;
+        // turned on after that: at once (a note already out of reach is missed).
+        const double at = std::max(cpuSince_, n.t + cfg_.ratingOffset + cpuOffset(lane, n));
+        if (at > upTo || at - n.t - cfg_.ratingOffset > win) continue;
+        hitNote(lane, j, at, false, visitor);
+    }
+}
+
+void Session::setCpu(bool on, double songMs) {
+    if (on == cpu_) return;
+    if (!on && !paged_) {
+        for (int lane = 0; lane < keys_; ++lane)
+            if (!cfg_.botplay && !botLane(lane)) cpuHits(lane, songMs, nullptr);
+    }
+    cpu_ = on;
+    cpuSince_ = songMs;
+    // (Paged GHX judges through its visitor only: a hold the CPU kept there plays to its end.)
+    if (!on && !cfg_.botplay && !paged_)
+        for (int lane = 0; lane < keys_; ++lane)
+            if (!botLane(lane) && !held_[lane]) release(lane, songMs);  // a hold the CPU kept, with no key on it
+}
+
 void Session::updateStreaming(double songMs,const EventVisitor& visitor){
     if(!paged_||!events.empty()||!visitor)throw std::runtime_error("streamed judgment requires paged session and empty event queue");
     updateImpl(songMs,&visitor);
@@ -398,7 +454,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
     const double win = cfg_.windows[kSinful] * cfg_.rate;
     // Hold auto hits (issue #242), Hold all arrows: every key the player
     // has held, from when the last of them went down.
-    bool allHeld = cfg_.holdAutoHits == 1 && !cfg_.botplay;
+    bool allHeld = cfg_.holdAutoHits == 1 && !cfg_.botplay && !cpu_;
     double allSince = -std::numeric_limits<double>::infinity();
     if (allHeld) {
         int keyed = 0;
@@ -430,6 +486,8 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
                 if (v[j].kind == kMine || (v[j].flags & kFlagIgnore)) v[j].state = kMinePassed;
                 else hitNote(lane, j, v[j].t, true,visitor);
             }
+        } else if (cpu_) {
+            cpuHits(lane, songMs, visitor);
         } else if (held_[lane] && (allHeld || cfg_.holdAutoHits == 2)) {
             // Hold auto hits: the held key's notes as they come, each on
             // time; a mine (or a note to leave) passes, as a held key does not press it.
@@ -530,6 +588,7 @@ void Session::rewindTo(double songMs) {
         }
     bgHolds_.clear();
     lastMs_ = -1e18;
+    if (cpu_) cpuSince_ = std::min(cpuSince_, songMs);  // the CPU plays the notes rewound to as well
 }
 
 void Session::skipTo(double songMs) {

@@ -46,6 +46,7 @@ bool Replay::save(const std::string& path) const {
                       healthGain, healthLoss, instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit, overHealth, holdsOneHit ? 1 : 0);
         f << w;
         if (holdAutoHits) f << "holdauto=" << holdAutoHits << "\n";
+        if (cpuSpread > 0) f << "cpuspread=" << cpuSpread << "\n";
     }
     f << "score=" << score << "\nacc=" << acc << "\nmisses=" << misses << "\nevents=" << events.size() << "\n";
     char buf[64];
@@ -91,6 +92,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "overhealth") overHealth = clampv(std::atoi(v.c_str()), 0, 3);
         else if (k == "holdonehit") holdsOneHit = v == "1";
         else if (k == "holdauto") holdAutoHits = clampv(std::atoi(v.c_str()), 0, 2);
+        else if (k == "cpuspread") cpuSpread = clampv(std::atof(v.c_str()), 0.0, 1000.0);
         else if (k == "denpa") denpaBug = v == "1";
         else if (k == "drain") {
             int on = 0;
@@ -104,7 +106,8 @@ bool Replay::load(const std::string& path) {
     events.reserve(count);
     double t;
     int lane, down;
-    while (f >> t >> lane >> down) events.push_back({t, uint16_t(clampv(lane, 0, kMaxKeys - 1)), down != 0});  // was cut at 9 keys
+    while (f >> t >> lane >> down)  // lanes were cut at 9 keys; kReplayCpu turns CPU control on or off
+        events.push_back({t, lane == kReplayCpu ? kReplayCpu : uint16_t(clampv(lane, 0, kMaxKeys - 1)), down != 0});
     if (!(rate > 0)) rate = 1.0;
     return !songId.empty();
 }

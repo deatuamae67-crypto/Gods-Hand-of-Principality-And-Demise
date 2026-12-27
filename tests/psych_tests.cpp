@@ -1480,6 +1480,42 @@ void testReplayDeterminism() {
     PCHECK(modded.load(path) && pnear(modded.healthGain, 3) && pnear(modded.healthLoss, 0.5) && modded.instakill && modded.bothSides &&
            modded.jacks == 2 && modded.notesPerHit == 7 && modded.overHealth == 3 && modded.holdsOneHit &&
            modded.denpaBug);
+    // CPU control (issue #243): its timing and the times it went on and off,
+    // among the presses - a run with it plays back the same.
+    {
+        Replay cpu = rec;
+        cpu.cpuSpread = 35;
+        cpu.events = {{kCpuFromStart, kReplayCpu, true}, {2500, kReplayCpu, false}, {2600, 1, true}, {2700, 1, false}};
+        PCHECK(cpu.save(path));
+        Replay back2;
+        PCHECK(back2.load(path) && pnear(back2.cpuSpread, 35) && back2.events.size() == 4);
+        PCHECK(back2.events[0].lane == kReplayCpu && back2.events[0].down && back2.events[0].t < -1e8);
+        PCHECK(back2.events[1].lane == kReplayCpu && !back2.events[1].down && pnear(back2.events[1].t, 2500));
+        PCHECK(back2.events[2].lane == 1 && back2.events[2].down);
+        // A session fed those events (as PlayState feeds a replay) comes out the same.
+        Session x, y;
+        SessionConfig cc;
+        cc.cpuSpreadMs = 35;
+        x.init(c, cc);
+        y.init(c, cc);
+        auto feed = [&](Session& s, const std::vector<ReplayEvent>& list, double step) {
+            size_t i = 0;
+            for (double t = 0; t < 14000; t += step) {
+                while (i < list.size() && list[i].t <= t) {
+                    const ReplayEvent& e = list[i++];
+                    if (e.lane == kReplayCpu) s.setCpu(e.down, e.t);
+                    else if (e.down) s.press(e.lane, e.t);
+                    else s.release(e.lane, e.t);
+                }
+                s.update(t);
+                s.events.clear();
+            }
+        };
+        feed(x, cpu.events, 4);
+        feed(y, back2.events, 9.7);  // other frames: the same judgement
+        PCHECK(x.score == y.score && x.misses == y.misses && x.counts == y.counts && x.maxCombo == y.maxCombo);
+        PCHECK(!(x.counts[kDivine] + x.counts[kGrace]).isZero());
+    }
     // An older replay (no judgement lines) was played with the defaults.
     {
         std::ofstream old(std::filesystem::path(path), std::ios::binary);
@@ -1490,6 +1526,7 @@ void testReplayDeterminism() {
     PCHECK(!older.ezSpam && !older.opponentDrain && pnear(older.drainLevel, 1) && !older.practice);
     PCHECK(older.noMultipliers == -1);  // played with the options of the time
     PCHECK(older.overHealth == 0 && older.notesPerHit == 1 && older.jacks == 0 && !older.instakill && !older.holdsOneHit && !older.denpaBug);
+    PCHECK(older.cpuSpread == 0);
     std::filesystem::remove(path);
 }
 

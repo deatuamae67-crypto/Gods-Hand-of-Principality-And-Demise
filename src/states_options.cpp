@@ -113,6 +113,25 @@ public:
              "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
              "hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.", nullptr, nullptr, 0, 0, 0,
              &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+            {Row::Choice, "CPU control", "A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays "
+             "hidden and the run is saved, with bests of its own (as Hold auto hits) and its replay. Key: the CPU key (the CPU "
+             "button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or "
+             "multiplayer rooms.", nullptr, nullptr, 0, 0, 0, &s.cpuControl, {0, 1, 2}, {"Off", "Key", "Always"}},
+            {Row::Choice, "  CPU key", "The key that turns CPU control on and off during a song (a key your lanes use stays "
+             "a lane).", nullptr, nullptr, 0, 0, 0, &s.cpuKey, extraKeyCodes(), extraKeyNames()},
+            {Row::Choice, "  CPU text", "What shows while the CPU plays: nothing (Silent), CPU, or BOTPLAY in its place.", nullptr,
+             nullptr, 0, 0, 0, &s.cpuText, {0, 1, 2}, {"Silent", "CPU", "BOTPLAY"}},
+            {Row::Choice, "  CPU timing", "How far, at most, the CPU hits a note early or late (0 ms: always on time, every "
+             "note a Sick!). Each note is hit the same way every play.", nullptr, nullptr, 0, 0, 0, &s.cpuSpread,
+             stepChoices(0, 160, 5), unitNames(0, 160, 5, " ms")},
+            {Row::Choice, "Spam all keys", "Press: the spam key (the ALL button on a touchscreen) presses every one of your lanes "
+             "while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Runs "
+             "with it keep bests of their own.", nullptr, nullptr, 0, 0, 0, &s.spamAll, {0, 1, 2},
+             {"Off", "Press", "Hold to spam"}},
+            {Row::Choice, "  Spam key", "The key that presses every lane (a key your lanes use stays a lane).", nullptr, nullptr, 0,
+             0, 0, &s.spamKey, extraKeyCodes(), extraKeyNames()},
+            {Row::Choice, "  Spam speed", "Hold to spam: the presses a second while the spam key is held.", nullptr, nullptr, 0, 0,
+             0, &s.spamRate, rangeChoices(2, 60), unitNames(2, 60, 1, "/s")},
             {Row::Bool, "Auto pause", "The song pauses when the game's window loses focus (Psych's Auto Pause).", &s.autoPause},
             {Row::Bool, "Disable reset button", "OFF: R during a song makes you lose at once, as in Psych.", &s.noReset},
             {Row::Choice, "Over health", "As H-Slice+JS's: health goes past the bar's ends for a frame, taking the icons past "
@@ -229,6 +248,11 @@ public:
              "climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory "
              "and system lines in their words too.", nullptr, nullptr, 0, 0, 0, &s.fpsLook, {0, 1, 2, 3},
              {kFpsLookNames[0], kFpsLookNames[1], kFpsLookNames[2], kFpsLookNames[3]}},
+            {Row::Choice, "FPS while rendering", "In Render Mode: Rendering Mode, JS Engine's and H-Slice's \"FPS: 37 - Rendering "
+             "Mode - No GC\" (the game has no garbage collector to stop), with the video frames made each real second - the "
+             "rendering speed, red as it drops under the video's frame rate; Render speed, the FPS counter in its look with that "
+             "speed. Both show whether Show FPS is on or not. REC line: the video's size and frame rate, as before.", nullptr,
+             nullptr, 0, 0, 0, &s.fpsRender, {1, 2, 0}, {"Rendering Mode", "Render speed", "REC line"}},
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
              "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
@@ -457,6 +481,10 @@ public:
              "a colour too dark to stand out with a black one (a dark health bar on a dark stage), as in JS Engine's showcase "
              "videos, and a black one around the others; Black, always black.", nullptr, nullptr, 0, 0, 0, &s.showcaseOutline,
              {0, 1}, {"White on dark colours", "Black"}},
+            {Row::Choice, "  Showcase hidden HUD", "In Showcase Mode, what the preset hides (the score text, BOTPLAY, the "
+             "health bar, the time bar...): Always hidden, the whole song, whatever a mod's script or event shows again (a "
+             "\"show the HUD\" event...); Until a script shows it, hidden from the start only, as JS Engine.", nullptr, nullptr,
+             0, 0, 0, &s.showcaseHudLock, {0, 1}, {"Always hidden", "Until a script shows it"}},
             {Row::Choice, "  HaxePixel's boxes", "In HaxePixel's Version: each box as wide as its count, the middle one (all "
              "hits) held in the middle of the screen and the others beside it, as in HaxePixel's videos (the audio visualizer "
              "goes to the bottom-right corner) - growing and shrinking smoothly, or at once.", nullptr, nullptr, 0, 0, 0,
@@ -1861,6 +1889,22 @@ private:
     static std::vector<std::string> percentNames(int from, int to, int step) {
         std::vector<std::string> v;
         for (int k = from; k <= to; k += step) v.push_back(std::to_string(k) + "%");
+        return v;
+    }
+    static std::vector<std::string> unitNames(int from, int to, int step, const char* unit) {
+        std::vector<std::string> v;
+        for (int k = from; k <= to; k += step) v.push_back(std::to_string(k) + unit);
+        return v;
+    }
+    // The keys CPU control and Spam all keys can use (issues #243 and #245):
+    // none the game takes in a song (F3 debug, F11 full screen, 7, R, ENTER...).
+    static std::vector<int> extraKeyCodes() {
+        return {KEY_F1, KEY_F2, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F12, KEY_TAB, KEY_LEFT_SHIFT,
+                KEY_RIGHT_SHIFT, KEY_SPACE, KEY_B, KEY_C, KEY_G, KEY_H, KEY_N, KEY_V, KEY_X, KEY_Z, KEY_Q, KEY_E};
+    }
+    static std::vector<std::string> extraKeyNames() {  // as the Controls screen names them ("Space" in the language)
+        std::vector<std::string> v;
+        for (int code : extraKeyCodes()) v.push_back(keyName(code));
         return v;
     }
     static std::vector<int> rangeChoices(int from, int to) {

@@ -34,6 +34,7 @@
 #include "ghx_chart.hpp"
 #include "sniff.hpp"
 #include "zst_pack.hpp"
+#include "zst_file.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
 #include "json.hpp"
@@ -3158,6 +3159,30 @@ void testLzmaAndThreadripper() {
             }
         SCHECK(both);
         SCHECK(thrPartNames(str(base / "test.thr")).size() == 2 && thrPartNames(str(base / "missing.thr")).empty());
+        // The bundle packed whole with Zstandard (x.thr.zst, issue #246): read
+        // where it is, both charts, each a difficulty of the song as before.
+        fs::create_directories(base / "songs" / "thr-zst");
+        SCHECK(zst::packFile(str(base / "test.thr"), str(base / "songs" / "thr-zst" / "thr-zst.thr.zst"), err));
+        put(base / "songs" / "thr-zst" / "Inst.ogg", "not audio");
+        const std::string packed = str(base / "songs" / "thr-zst" / "thr-zst.thr.zst");
+        SCHECK(isThrChart(packed) && countChartKind(packed) == CountChartKind::Thr && thrPartNames(packed).size() == 2);
+        Chart ph;
+        SCHECK(loadChartFile(packed + "#2", "Hard", ph, err) && ph.title == "Thr Test Hard" && ph.notes.size() == 1 &&
+               ph.opponentNotes == Count(1) && std::fabs(ph.speed - 3) < 1e-9 && ph.events.size() == 1);
+        SongScan sz;
+        scanSongsDir(str(base / "songs"), sz);
+        bool packedBoth = false;
+        for (const SongEntry& e : sz.songs)
+            if (e.songKey == "thr-zst" && e.diffs.size() == 2 && e.chartPaths.size() == 2)
+                packedBoth = (endsWithI(e.chartPaths[0], ".thr.zst#2") || endsWithI(e.chartPaths[1], ".thr.zst#2")) &&
+                             (equalsI(e.diffs[0], "Normal") || equalsI(e.diffs[1], "Normal"));
+        SCHECK(packedBoth);
+        // Into a .thr.zst by the converter: the archive packed as it is, both charts kept.
+        ChartConvertInfo ci;
+        SCHECK(convertChart(str(base / "test.thr"), str(base / "conv.thr.zst"), err, &ci) && thrPartNames(str(base / "conv.thr.zst")).size() == 2);
+        // Damaged: no chart, no crash.
+        put(base / "bad.thr.zst", "\x28\xb5\x2f\xfd not really");
+        SCHECK(!isThrChart(str(base / "bad.thr.zst")) && thrPartNames(str(base / "bad.thr.zst")).empty());
     }
     // A .thr as God's Hand wrote it up to 2.3.0 (strand's layout): each
     // section starts with its time and keeps its BPM at +16 - still read so.
@@ -4453,6 +4478,33 @@ void testThrCharts() {
     c.tempo = {{0, 150, 0}, {2000, 180, 0}};  // a change inside the second 4-beat section
     c.finalize(150);
     SCHECK(writeThrChart(str(base / "a.thr"), c, err) && isThrChart(str(base / "a.thr")) && countChartKind(str(base / "a.thr")) == CountChartKind::Thr);
+    {
+        // The same as a .thr.zst (issue #246): the .thr packed whole with
+        // Zstandard, every note still a record, read back where it is.
+        const std::string z = str(base / "a.thr.zst");
+        SCHECK(writeThrChart(z, c, err) && isThrChart(z) && countChartKind(z) == CountChartKind::Thr && thrPackedName(z) &&
+               !thrPackedName(str(base / "a.thr")) && !thrPackedName("a.ghx.zst") && thrBundleName(z));
+        SCHECK(!fs::exists(base / "a.packing.thr") && !fs::exists(base / "a.thr.zst.part"));  // nothing left beside it
+        Chart zr;
+        SCHECK(loadChartFile(z, "Normal", zr, err) && zr.title == "Thr Song" && zr.notes.size() == 4 && zr.playerNotes == Count(70002) &&
+               zr.opponentNotes == Count(1) && zr.events.size() == 1 && std::fabs(zr.bpmAt(2001) - 180) < 1e-9);
+        // What it unpacks to is a .thr: the same chart read from it.
+        zst::File zf;
+        std::string all;
+        SCHECK(zf.open(z, err) && zf.size() > 4);
+        if (zf.isOpen()) {
+            all.resize(size_t(zf.size()));
+            SCHECK(zf.read(0, all.data(), all.size(), err) && all.compare(0, 4, "PK\x03\x04") == 0);
+            put(base / "unpacked.thr", all);
+            Chart ur;
+            SCHECK(loadChartFile(str(base / "unpacked.thr"), "Normal", ur, err) && ur.notes.size() == 4 && ur.playerNotes == Count(70002));
+        }
+        // Converted on to the game's own and back: every note through.
+        ChartConvertInfo ci;
+        SCHECK(convertChart(z, str(base / "from-zst.ghn"), err, &ci) && ci.notes == Count(70003));
+        SCHECK(convertChart(str(base / "from-zst.ghn"), str(base / "again.thr.zst"), err, &ci) && ci.notes == Count(70003) &&
+               isThrChart(str(base / "again.thr.zst")));
+    }
     Chart r;
     SCHECK(loadChartFile(str(base / "a.thr"), "Normal", r, err) && r.title == "Thr Song" && r.keys == 4 && std::fabs(r.speed - 2.7) < 1e-9);
     SCHECK(r.notes.size() == 4 && r.playerNotes == Count(70002) && r.opponentNotes == Count(1) && r.events.size() == 1 &&
