@@ -1,0 +1,28 @@
+# This pack's zips are kept on the release as they are (packs.txt: preserve):
+# charts asked for in the game's issues, every note a record of its own, too
+# big to make on a build runner. The game's own .ghx writer wrote each one
+# outside the workflow, packed as it came (zstd's seekable format), so the
+# chart was never whole on the disk that made it; the .ghx.zst is kept here
+# in Git LFS and stored in the zip as it is, and the game (2.9.1) plays it
+# packed. stream_pack.py (mod-packs.yml) builds each zip below that the
+# release lacks; this file is not in the zips.
+
+# Abode of the Dead (issue #251): the chart of "JS Bambi Fansong Charts" with
+# its spam at 1,000,000 and 10^12 BPM - its .ghx of 565 GB packed in 68 MB,
+# and the same chart as .ghc and .ghn, its light charts - with the song's
+# audio, stage, characters, scripts, events and note type, the mod's.
+zip GodsHand-mod-chart-requests-abode-of-the-dead.zip
+copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHX.ghx.zst" data/abode-of-the-dead/abode-of-the-dead-GHX.ghx.zst
+copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHC.ghc" data/abode-of-the-dead/abode-of-the-dead-GHC.ghc
+copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHN.ghn" data/abode-of-the-dead/abode-of-the-dead-GHN.ghn
+copy "chart requests/data/abode-of-the-dead/fadeEvents.lua" data/abode-of-the-dead/fadeEvents.lua
+copy "chart requests/data/abode-of-the-dead/script.lua" data/abode-of-the-dead/script.lua
+copy "chart requests/data/abode-of-the-dead/shake.lua" data/abode-of-the-dead/shake.lua
+copy "chart requests/README.txt" README.txt
+copy "chart requests/songs/abode-of-the-dead" songs/abode-of-the-dead
+copy "chart requests/stages" stages
+copy "chart requests/characters" characters
+copy "chart requests/custom_events" custom_events
+copy "chart requests/custom_notetypes" custom_notetypes
+copy "chart requests/images" images
+copy "chart requests/shaders" shaders

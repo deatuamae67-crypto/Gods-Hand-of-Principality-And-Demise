@@ -2,7 +2,9 @@
 # Git LFS: a clone or a CI checkout does not download them; the Mod packs
 # workflow pulls them when it packs the folder. So do the packed charts
 # (.ghx.zst) made outside the workflow, such as Fast boot's, whose FL Studio
-# project (15 GiB) is not in the repository (issue #211).
+# project (15 GiB) is not in the repository (issue #211), and the packs'
+# pictures (the characters' and stages' of "chart requests", issue #251).
 modpacks/**/*.mpg filter=lfs diff=lfs merge=lfs -text
 modpacks/**/*.ogg filter=lfs diff=lfs merge=lfs -text
 modpacks/**/*.zst filter=lfs diff=lfs merge=lfs -text
+modpacks/**/*.png filter=lfs diff=lfs merge=lfs -text
