@@ -232,6 +232,14 @@ struct Settings {
     // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
     // its lane's notes are). Their runs keep bests of their own.
     int holdAutoHits = 0;
+    // SNIFF's OPTIONS (issue #235, after MegaOllz's MIDI-to-chart converter),
+    // each 0 SNIFF's own way: instrument lanes (1 balanced), lanes a side,
+    // instrument holds (1 each note its length, 2 none), stacks (1 spread
+    // inside their tick), the velocity cutoff (0 none), the offset in ms, an
+    // empty section's camera (1 where it was), the files' roles (1 a side a
+    // file).
+    int sniffLanes = 0, sniffKeys = 4, sniffHolds = 0, sniffStacks = 0, sniffVelocity = 0, sniffOffsetMs = 0, sniffCamera = 0,
+        sniffRoles = 0;
     int editorNoteOpacity = 100;
     bool editorLowLatency = false;
     // CTRL+SHIFT+Z redoes as well (issue #229, as patch.aul's redo.shift), in
@@ -826,6 +834,14 @@ struct Settings {
         f("cameraMovement", cameraMovement, 0, 1);
         f("editorType", editorType, 0, 1);
         f("holdAutoHits", holdAutoHits, 0, 2);
+        f("sniffLanes", sniffLanes, 0, 1);
+        f("sniffKeys", sniffKeys, 1, 1024);
+        f("sniffHolds", sniffHolds, 0, 2);
+        f("sniffStacks", sniffStacks, 0, 1);
+        f("sniffVelocity", sniffVelocity, 0, 127);
+        f("sniffOffsetMs", sniffOffsetMs, -60000, 60000);
+        f("sniffCamera", sniffCamera, 0, 1);
+        f("sniffRoles", sniffRoles, 0, 1);
         f("rustEditorPath", rustEditorPath);
         f("editorNoteOpacity", editorNoteOpacity, 0, 100);
         f("editorLowLatency", editorLowLatency);

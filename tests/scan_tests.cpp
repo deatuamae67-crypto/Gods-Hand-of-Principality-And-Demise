@@ -5088,6 +5088,162 @@ void testSniffScreen() {
     fs::remove_all(base);
 }
 
+// Issue #235: SNIFF's OPTIONS (after MegaOllz's MIDI-to-chart converter),
+// each first choice SNIFF's own way: instrument lanes by the pitch or
+// balanced, lanes a side, instrument holds, stacks spread inside their tick,
+// the velocity cutoff, the offset, an empty section's camera, a side a file -
+// every note still listed.
+void testSniffOptions() {
+    const fs::path base = fs::temp_directory_path() / "gh_sniff_235";
+    fs::remove_all(base);
+    fs::create_directories(base);
+    std::string err;
+    // A MIDI file read into memory: 96 ticks a beat at 150 BPM (a beat 400 ms, a step 100).
+    auto source = [](std::vector<std::pair<SniffRole, std::vector<FlpNote>>> chans) {
+        SniffSource s;
+        auto p = std::make_shared<FlpProject>();
+        p->ppqn = 96;
+        p->stepsPerBeat = 4;
+        p->bpm = 150;
+        s.project = p;
+        s.midi = true;
+        s.path = s.name = "options.mid";
+        int k = 0;
+        for (auto& [role, notes] : chans) {
+            SniffChannel c;
+            c.index = k++;
+            c.name = "Track " + std::to_string(k);
+            c.role = role;
+            c.notes = std::make_shared<const std::vector<FlpNote>>(std::move(notes));
+            s.channels.push_back(std::move(c));
+        }
+        return s;
+    };
+    auto note = [](uint32_t tick, uint32_t pitch, uint32_t duration = 16, uint8_t velocity = 100) {
+        FlpNote n;
+        n.time = tick;
+        n.pitch = pitch;
+        n.duration = duration;
+        n.velocity = velocity;
+        return n;
+    };
+    auto perLane = [](const Chart& c, int side) {
+        std::vector<int> v(size_t(std::max(1, c.keys)), 0);
+        for (const Note& n : c.notes)
+            if (n.side == side && n.lane < v.size()) ++v[n.lane];
+        return v;
+    };
+
+    // Lanes: E (64) four times, F three, F# two, G and G# once each, a step apart.
+    std::vector<FlpNote> tune;
+    uint32_t tick = 0;
+    for (auto [pitch, times] : std::vector<std::pair<uint32_t, int>>{{64, 4}, {65, 3}, {66, 2}, {67, 1}, {68, 1}})
+        for (int k = 0; k < times; ++k, tick += 24) tune.push_back(note(tick, pitch));
+    const SniffSource melody = source({{SniffRole::Player, tune}});
+    Chart c;
+    SCHECK(sniffToChart({melody}, {}, c, err) && c.keys == 4 && c.notes.size() == 11 && perLane(c, 1) == std::vector<int>({5, 3, 2, 1}));
+    SniffOptions o;
+    o.lanes = 1;  // balanced: E lane 1, F 2, F# 3, G 4, then G# to the lane with the fewest (the fourth)
+    SCHECK(sniffToChart({melody}, o, c, err) && c.notes.size() == 11 && perLane(c, 1) == std::vector<int>({4, 3, 2, 2}) &&
+           c.notes.back().lane == 3);
+    o = SniffOptions();
+    o.keys = 6;  // the pitch modulo six lanes
+    SCHECK(sniffToChart({melody}, o, c, err) && c.keys == 6 && perLane(c, 1) == std::vector<int>({2, 1, 1, 0, 4, 3}));
+    o.lanes = 1;  // balanced over six: each pitch a lane of its own, the most used first
+    SCHECK(sniffToChart({melody}, o, c, err) && perLane(c, 1) == std::vector<int>({4, 3, 2, 1, 1, 0}));
+    // SNIFF KEYS' four lanes go round fewer: D#3 (the player's fourth) on the second of two.
+    o = SniffOptions();
+    o.keys = 2;
+    SCHECK(sniffToChart({source({{SniffRole::Keys, {note(0, 51), note(24, 60)}}})}, o, c, err) && c.keys == 2 && c.notes.size() == 2 &&
+           c.notes[0].side == 1 && c.notes[0].lane == 1 && c.notes[1].side == 0 && c.notes[1].lane == 0);
+    // Psych's JSON keeps the lane count (keyCount, mania) and reads back the same.
+    {
+        o = SniffOptions();
+        o.keys = 6;
+        SCHECK(sniffToChart({melody}, o, c, err) && writeSniffJson(str(base / "six.json"), c, err));
+        std::string text;
+        SCHECK(readTextFile(str(base / "six.json"), text) && text.find("\"keyCount\": 6") != std::string::npos &&
+               text.find("\"mania\": 5") != std::string::npos);
+        Chart back;
+        SCHECK(loadChartFile(str(base / "six.json"), "normal", back, err) && back.keys == 6 && back.notes.size() == c.notes.size());
+        bool same = back.notes.size() == c.notes.size();
+        for (size_t i = 0; same && i < c.notes.size(); ++i)
+            same = back.notes[i].lane == c.notes[i].lane && back.notes[i].side == c.notes[i].side &&
+                   std::fabs(back.notes[i].time - c.notes[i].time) < 1e-3;
+        SCHECK(same);
+    }
+
+    // Holds: half a beat at full velocity, then a beat.
+    const SniffSource held = source({{SniffRole::Player, {note(0, 60, 48), note(192, 61, 96)}}});
+    SCHECK(sniffToChart({held}, {}, c, err) && c.notes.size() == 2 && c.notes[0].length == 0 && std::fabs(c.notes[1].length - 300) < 1e-3);
+    o = SniffOptions();
+    o.holds = 1;  // every note for its length
+    SCHECK(sniffToChart({held}, o, c, err) && std::fabs(c.notes[0].length - 200) < 1e-3 && std::fabs(c.notes[1].length - 400) < 1e-3);
+    o.holds = 2;  // none
+    SCHECK(sniffToChart({held}, o, c, err) && c.notes.size() == 2 && c.notes[0].length == 0 && c.notes[1].length == 0);
+    // SNIFF KEYS keep SNIFF's holds: a soft note holds, whatever is chosen.
+    SCHECK(sniffToChart({source({{SniffRole::Keys, {note(0, 48, 48, 40)}}})}, o, c, err) && c.notes.size() == 1 &&
+           std::fabs(c.notes[0].length - 100) < 1e-3);
+
+    // Stacks: three notes on the first lane at one tick and one on the second.
+    const SniffSource stack = source({{SniffRole::Player, {note(0, 60), note(0, 60), note(0, 61), note(0, 60)}}});
+    SniffInfo info;  // kept together: the three one stack (a note counting as three), as every chart keeps notes within 1 ms
+    SCHECK(sniffToChart({stack}, {}, c, err, &info) && c.notes.size() == 2 && info.spread == 0 && c.playerNotes == Count(4) &&
+           c.notes[0].lane == 0 && c.notes[0].count32() == 3);
+    SCHECK(std::all_of(c.notes.begin(), c.notes.end(), [](const Note& n) { return n.time == 0; }));
+    o = SniffOptions();
+    o.stacks = 1;  // spread inside the tick (a tick: 400 / 96 ms), the first on it: each a note of its own
+    SCHECK(sniffToChart({stack}, o, c, err, &info) && c.notes.size() == 4 && info.spread == 2 && c.playerNotes == Count(4));
+    {
+        std::vector<double> first;
+        for (const Note& n : c.notes)
+            if (n.lane == 0) first.push_back(n.time);
+            else SCHECK(n.time == 0);
+        const double tickMs = 400.0 / 96.0;
+        SCHECK(first.size() == 3 && first[0] == 0 && std::fabs(first[1] - tickMs / 3) < 1e-6 && std::fabs(first[2] - 2 * tickMs / 3) < 1e-6);
+        SCHECK(std::is_sorted(c.notes.begin(), c.notes.end(), [](const Note& a, const Note& b) { return a.time < b.time; }));
+    }
+
+    // The velocity cutoff: a soft instrument note left out, a soft SNIFF KEYS note kept (a hold).
+    const SniffSource soft = source({{SniffRole::Player, {note(0, 60, 16, 30), note(24, 61, 16, 100)}}, {SniffRole::Keys, {note(48, 50, 48, 30)}}});
+    SCHECK(sniffToChart({soft}, {}, c, err, &info) && c.notes.size() == 3 && info.quiet == 0);
+    o = SniffOptions();
+    o.minVelocity = 64;
+    SCHECK(sniffToChart({soft}, o, c, err, &info) && c.notes.size() == 2 && info.quiet == 1 && c.notes[0].lane == 1 && c.notes[1].length > 0);
+    o.minVelocity = 127;  // all of the instrument's left out: SNIFF KEYS' alone
+    SCHECK(sniffToChart({source({{SniffRole::Player, {note(0, 60, 16, 30)}}})}, o, c, err) == false && !err.empty());
+
+    // The offset: every note later, or sooner (none before 0).
+    const SniffSource two = source({{SniffRole::Player, {note(0, 60), note(96, 61)}}});
+    o = SniffOptions();
+    o.offsetMs = 50;
+    SCHECK(sniffToChart({two}, o, c, err) && c.notes.size() == 2 && std::fabs(c.notes[0].time - 50) < 1e-6 && std::fabs(c.notes[1].time - 450) < 1e-6);
+    o.offsetMs = -50;
+    SCHECK(sniffToChart({two}, o, c, err) && c.notes.size() == 2 && c.notes[0].time == 0 && std::fabs(c.notes[1].time - 350) < 1e-6);
+
+    // An empty section's camera: the player's, or where it was.
+    const SniffSource gap = source({{SniffRole::Opponent, {note(0, 60), note(96, 61)}}, {SniffRole::Player, {note(768, 62)}}});
+    SCHECK(sniffToChart({gap}, {}, c, err) && c.sections.size() >= 3 && !c.sections[0].mustHit && c.sections[1].mustHit && c.sections[2].mustHit);
+    o = SniffOptions();
+    o.emptyCamera = 1;
+    SCHECK(sniffToChart({gap}, o, c, err) && c.sections.size() >= 3 && !c.sections[0].mustHit && !c.sections[1].mustHit && c.sections[2].mustHit);
+
+    // A side a file: the first file's instruments the player's, the second's the opponent's; SNIFF KEYS and OFF as they were.
+    {
+        std::vector<SniffSource> files = {source({{SniffRole::Player, {note(0, 60)}}, {SniffRole::Opponent, {note(24, 61)}}}),
+                                          source({{SniffRole::Player, {note(0, 62)}}, {SniffRole::Keys, {note(24, 48)}}, {SniffRole::Off, {note(48, 63)}}})};
+        sniffFileSides(files, 1);  // the second file only
+        SCHECK(files[0].channels[1].role == SniffRole::Opponent && files[1].channels[0].role == SniffRole::Opponent &&
+               files[1].channels[1].role == SniffRole::Keys && files[1].channels[2].role == SniffRole::Off);
+        sniffFileSides(files);
+        SCHECK(files[0].channels[0].role == SniffRole::Player && files[0].channels[1].role == SniffRole::Player &&
+               files[1].channels[0].role == SniffRole::Opponent);
+        Chart duet;
+        SCHECK(sniffToChart(files, {}, duet, err) && duet.playerNotes == Count(3) && duet.opponentNotes == Count(1));  // C3: the player's
+    }
+    fs::remove_all(base);
+}
+
 // Issue #233: a chart as a MIDI file at the PPQ chosen (96 to 15630),
 // every note a MIDI note of its own - a stack as many notes - with its tempo
 // map and SNIFF's section marks, read back through SNIFF as it was: each
@@ -5348,6 +5504,7 @@ const ScanCase scanCases[] = {
     {"testFlStudio", &testFlStudio},
     {"testSniffScreen", &testSniffScreen},
     {"testChartMidi", &testChartMidi},
+    {"testSniffOptions", &testSniffOptions},
     {"testFlpSong", &testFlpSong},
     {"testFlpWholeSong", &testFlpWholeSong},
     {"testFlpCount", &testFlpCount},

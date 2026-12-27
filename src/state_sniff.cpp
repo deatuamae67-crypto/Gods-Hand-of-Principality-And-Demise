@@ -277,6 +277,7 @@ public:
             std::vector<SoundTrack> sounds = loadSounds(e);
             std::string note;
             std::vector<SniffSource> found = restore ? reload(again, diff, note) : loadSources(findFiles(e), diff, note);
+            if (!restore && app().settings.sniffRoles == 1) sniffFileSides(found);  // OPTIONS: a side a file
             std::lock_guard<std::mutex> lk(mtx_);
             sounds_ = std::move(sounds);
             sources_ = std::move(found);
@@ -326,6 +327,10 @@ public:
             countKeys();
             return;
         }
+        if (optionsShown_) {  // OPTIONS (issue #235): its keys until closed
+            optionKeys();
+            return;
+        }
         // --studio-count: counts the first file's notes once it is read (screenshots).
         if (a.autoRun.studioCount && !studioCounted_ && !loading_.load() && !sources_.empty()) {
             studioCounted_ = true;
@@ -358,6 +363,7 @@ public:
         if (in.pressed(KEY_L) && sources_.size() > 1) changeLayout();
         if (in.pressed(KEY_D)) changeDiff(shift ? -1 : 1);
         if (in.pressed(KEY_C)) startCount();
+        if (in.pressed(KEY_M)) openOptions();
         bool follow = false;  // the rack shows the row the keys chose (the wheel scrolls it freely)
         if (in.arrowUp()) sel_ = std::max(0, sel_ - 1), follow = true;
         if (in.arrowDown()) sel_ = std::max(0, std::min(int(rows.size()) - 1, sel_ + 1)), follow = true;
@@ -384,7 +390,8 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         const bool click = ui_.click;
         const bool saving = saver_.joinable();
-        if (countShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
+        if (countShown_ || optionsShown_ || saving) ui_.click = false;  // the screen under the report (or a save) takes no clicks
+        if (optionsShown_) ui_.wheel = 0;
         if(saving){ui_.rclick=false;ui_.wheel=0;}
         drawTop();
         drawRack();
@@ -402,9 +409,13 @@ public:
         } else if (countShown_) {
             drawCount();
             hints("UP/DOWN scroll   C, ENTER or ESC close");
+        } else if (optionsShown_) {
+            ui_.click = click;
+            drawOptions();
+            hints("UP/DOWN option   LEFT/RIGHT change (SHIFT by 10, CTRL by 100)   BACKSPACE SNIFF's way   M, ENTER or ESC close");
         } else {
             hints("UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   "
-                  "E edit   C count   ESC back");
+                  "E edit   C count   M options   ESC back");
         }
         gfx::endCanvas();
     }
@@ -417,6 +428,10 @@ public:
         }
         if (countShown_) {  // the arrows scroll the report
             t.keys = {{"CLOSE", KEY_C}};
+            return t;
+        }
+        if (optionsShown_) {  // the arrows choose and change
+            t.keys = {{"SNIFF'S WAY", KEY_BACKSPACE}, {"CLOSE", KEY_M}};
             return t;
         }
         t.pad = false;
@@ -813,8 +828,9 @@ private:
             if ((streamedHere || streamedNew) && !sources_.empty() && !fresh.empty()) {
                 note = "A project too big to keep in memory is read alone: remove the other files first (DEL).";
             } else {
-                const size_t added = fresh.size();
+                const size_t added = fresh.size(), from = sources_.size();
                 for (SniffSource& s : fresh) sources_.push_back(std::move(s));
+                if (app().settings.sniffRoles == 1) sniffFileSides(sources_, from);  // OPTIONS: a side a file
                 takeTempo();
                 if (added && note.empty()) note = TextFormat(i18n::trf("%d file(s) added: give each channel a role."), int(added));
                 dirty_ = true;
@@ -885,6 +901,16 @@ private:
         }
         opt.layout = layout_;
         opt.speed = speed_;
+        {
+            const Settings& st = app().settings;  // OPTIONS (issue #235)
+            opt.lanes = st.sniffLanes;
+            opt.keys = st.sniffKeys;
+            opt.holds = st.sniffHolds;
+            opt.stacks = st.sniffStacks;
+            opt.minVelocity = st.sniffVelocity;
+            opt.offsetMs = st.sniffOffsetMs;
+            opt.emptyCamera = st.sniffCamera;
+        }
         opt.title = entry_ ? entry_->title : std::string();
         opt.player = meta_.player;
         opt.opponent = meta_.opponent;
@@ -959,6 +985,8 @@ private:
         if (info_.cameraMarks) s += TextFormat(i18n::trf(", camera from %d marks"), int(info_.cameraMarks));
         if (info_.appended) s += std::string(i18n::tr(", files one after another"));
         if (info_.skipped) s += TextFormat(i18n::trf(", %d keys off the lanes left out"), int(info_.skipped));
+        if (info_.quiet) s += TextFormat(i18n::trf(", %d soft notes left out"), int(std::min<size_t>(info_.quiet, INT32_MAX)));  // OPTIONS
+        if (info_.spread) s += TextFormat(i18n::trf(", %d notes spread inside their tick"), int(std::min<size_t>(info_.spread, INT32_MAX)));
         status_ = s;
     }
 
@@ -1320,6 +1348,217 @@ private:
         gfx::text(FontId::Ui,ghxProgressText(p),gfx::W/2,gfx::H/2+30,22,kIvory,Align::Center);
     }
 
+    // ----------------------------------------------------------- options --
+    // OPTIONS (M, issue #235 - after MegaOllz's MIDI-to-chart converter): how
+    // the instruments' notes and MIDI files become a chart, each first choice
+    // SNIFF's own way (sniff.hpp). Kept in the settings.
+    static constexpr int kOptRows = 9;
+    static const char* optionName(int row) {
+        static const char* const names[kOptRows] = {"Instrument lanes", "Lanes a side", "Instrument holds",
+                                                    "Notes at one tick", "Velocity cutoff", "Offset",
+                                                    "Empty sections", "Files' roles", "Tempo lane"};
+        return names[std::clamp(row, 0, kOptRows - 1)];
+    }
+    static const char* optionHelp(int row) {
+        static const char* const help[kOptRows] = {
+            "PLAYER and OPPONENT channels: a note's lane is its pitch modulo the lanes (C, C#, D, D#...), or balanced - each side's "
+            "pitches by how many notes they have, the most first, each to the side's lane with the fewest notes yet.",
+            "Lanes a side, 1 to 1024: the instruments' pitches go round them, and SNIFF KEYS' four too when there are fewer.",
+            "PLAYER and OPPONENT holds: SNIFF's (a note played softly or a beat long holds for its length less a step), every note "
+            "for its length, or none. SNIFF KEYS keep SNIFF's: their velocity tells holds.",
+            "Notes on one lane of a side at one tick: kept together (a stack), or spread evenly inside that tick - the first on it, "
+            "none reaching the next - so each comes on its own (closer than a millisecond, they still play as one stack). Every "
+            "note stays listed.",
+            "PLAYER and OPPONENT notes played softer than this (a MIDI velocity, 1 to 127) are left out.",
+            "Every note this much later, or sooner when negative (none before 0); the camera and alt marks stay on their sections.",
+            "With no F3 / F#3 marks the camera goes to the side with more notes in each section: one with none goes to the "
+            "player, or the camera stays where it was.",
+            "By instrument (the first the player's, the second the opponent's, the others the player's), or a side a file (the "
+            "first file the player's, the second the opponent's). A change gives every file's channels these roles again.",
+            "Every BPM of the tempo lane halved (LEFT) or doubled (RIGHT), its changes kept on their beats: for a MIDI file made "
+            "at another tempo. FILE BPM takes the file's again."};
+        return help[std::clamp(row, 0, kOptRows - 1)];
+    }
+    // A choice that is not SNIFF's own (the button shows it).
+    bool sniffOptionsSet() const {
+        const Settings& s = app().settings;
+        return s.sniffLanes || s.sniffKeys != 4 || s.sniffHolds || s.sniffStacks || s.sniffVelocity || s.sniffOffsetMs ||
+               s.sniffCamera || s.sniffRoles;
+    }
+    std::string optionValue(int row) const {
+        const Settings& s = app().settings;
+        const auto tr = [](const char* english) { return std::string(i18n::tr(english)); };
+        switch (row) {
+            case 0: return tr(s.sniffLanes ? "Balanced" : "By pitch (SNIFF)");
+            case 1: return s.sniffKeys == 4 ? tr("4 (SNIFF)") : std::to_string(s.sniffKeys);
+            case 2: return tr(s.sniffHolds == 1 ? "Every note its length" : s.sniffHolds == 2 ? "None: every note a tap" : "SNIFF's");
+            case 3: return tr(s.sniffStacks ? "Spread inside the tick" : "Kept together (SNIFF)");
+            case 4: return s.sniffVelocity <= 1 ? tr("None (SNIFF)") : std::string(TextFormat(i18n::trf("Softer than %d left out"), s.sniffVelocity));
+            case 5: return s.sniffOffsetMs ? std::string(TextFormat("%+d ms", s.sniffOffsetMs)) : tr("0 ms (SNIFF)");
+            case 6: return tr(s.sniffCamera ? "The camera stays" : "The player's (SNIFF)");
+            case 7: return tr(s.sniffRoles ? "A side a file" : "By instrument (SNIFF)");
+            default: {
+                const std::vector<TempoPoint> t = tempoShown();
+                return TextFormat("%.2f BPM%s   (x0.5  x2)", t.front().bpm, t.size() > 1 ? " +" : "");
+            }
+        }
+    }
+    void openOptions() {
+        optionsShown_ = true;
+        sfxPlay(Sfx::Confirm);
+    }
+    void closeOptions() {
+        optionsShown_ = false;
+        app().saveSettings();
+        sfxPlay(Sfx::Cancel);
+    }
+    // The tempo lane's every BPM times f, its changes on their beats.
+    void scaleTempo(double f) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (tempo_.empty()) tempo_ = tempoShown();
+        const std::vector<double> beats = tempoBeats();
+        for (TempoPoint& t : tempo_) t.bpm = std::clamp(t.bpm * f, 1.0, 10000.0);
+        retime(beats);
+        changed();
+    }
+    // Every file's channels the roles of the choice made (OPTIONS), anew.
+    void applyRoles() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        for (SniffSource& s : sources_)
+            if (!s.streamed) sniffDefaultRoles(s);
+        if (app().settings.sniffRoles == 1) sniffFileSides(sources_);
+        changed();
+    }
+    void changeOption(int row, int dir, int by) {
+        Settings& s = app().settings;
+        const auto step = [&](int& v, int lo, int hi) {
+            const int was = v;
+            v = std::clamp(v + dir * by, lo, hi);
+            return v != was;
+        };
+        const auto cycle = [&](int& v, int n) {
+            v = ((v + dir) % n + n) % n;
+            return true;
+        };
+        bool done = false;
+        switch (row) {
+            case 0: done = cycle(s.sniffLanes, 2); break;
+            case 1: done = step(s.sniffKeys, 1, kSniffMaxKeys); break;
+            case 2: done = cycle(s.sniffHolds, 3); break;
+            case 3: done = cycle(s.sniffStacks, 2); break;
+            case 4: done = step(s.sniffVelocity, 0, 127); break;
+            case 5: done = step(s.sniffOffsetMs, -60000, 60000); break;
+            case 6: done = cycle(s.sniffCamera, 2); break;
+            case 7:
+                done = cycle(s.sniffRoles, 2);
+                applyRoles();
+                break;
+            default:
+                scaleTempo(dir > 0 ? 2.0 : 0.5);
+                done = true;
+                break;
+        }
+        if (!done) return;
+        if (row != 7 && row != 8) changed();
+        sfxPlay(Sfx::Scroll);
+    }
+    void resetOption(int row) {
+        Settings& s = app().settings;
+        const Settings d;
+        switch (row) {
+            case 0: s.sniffLanes = d.sniffLanes; break;
+            case 1: s.sniffKeys = d.sniffKeys; break;
+            case 2: s.sniffHolds = d.sniffHolds; break;
+            case 3: s.sniffStacks = d.sniffStacks; break;
+            case 4: s.sniffVelocity = d.sniffVelocity; break;
+            case 5: s.sniffOffsetMs = d.sniffOffsetMs; break;
+            case 6: s.sniffCamera = d.sniffCamera; break;
+            case 7:
+                if (s.sniffRoles != d.sniffRoles) {
+                    s.sniffRoles = d.sniffRoles;
+                    applyRoles();
+                }
+                break;
+            default: {  // the file's tempo again
+                std::lock_guard<std::mutex> lk(mtx_);
+                tempo_.clear();
+                takeTempo();
+                break;
+            }
+        }
+        changed();
+        sfxPlay(Sfx::Scroll);
+    }
+    void optionKeys() {
+        Input& in = app().input;
+        const bool shift = in.isDown(KEY_LEFT_SHIFT) || in.isDown(KEY_RIGHT_SHIFT);
+        const bool ctrl = in.isDown(KEY_LEFT_CONTROL) || in.isDown(KEY_RIGHT_CONTROL);
+        const int by = ctrl ? 100 : shift ? 10 : 1;
+        if (in.arrowUp()) optSel_ = (optSel_ + kOptRows - 1) % kOptRows;
+        if (in.arrowDown()) optSel_ = (optSel_ + 1) % kOptRows;
+        if (in.arrowLeft()) changeOption(optSel_, -1, by);
+        if (in.arrowRight()) changeOption(optSel_, 1, by);
+        if (in.pressed(KEY_BACKSPACE)) resetOption(optSel_);
+        if (in.back() || in.pressed(KEY_M) || in.enter()) closeOptions();
+    }
+    void drawOptions() {
+        DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.72f));
+        const Rectangle p{110, 40, gfx::W - 220, gfx::H - 106};
+        DrawRectangleRec(p, Color{32, 30, 42, 252});
+        DrawRectangleLinesEx(p, 2, kGold);
+        gfx::text(FontId::Title, "OPTIONS", p.x + 18, p.y + 10, 26, kGold, Align::Left, 2.0f);
+        gfx::text(FontId::Ui, "how instruments and MIDI files become a chart - after MegaOllz's MIDI-to-chart converter", p.x + p.width - 18,
+                  p.y + 18, 14, fade(kIvory, 0.55f), Align::Right);
+        const float top = p.y + 54, rowH = 40;
+        for (int r = 0; r < kOptRows; ++r) {
+            const float y = top + float(r) * rowH;
+            const Rectangle line{p.x + 12, y, p.width - 24, rowH - 4};
+            const bool on = r == optSel_;
+            DrawRectangleRec(line, on ? Color{58, 50, 80, 255} : Color{44, 40, 58, 255});
+            if (ui_.click && !ui_.used && CheckCollisionPointRec(ui_.mouse, {line.x, line.y, 300, line.height})) optSel_ = r;
+            gfx::text(FontId::Ui, optionName(r), line.x + 14, y + 9, 17, on ? kGold : kIvory);
+            const float vx = line.x + 330, vw = line.width - 330 - 12;
+            if (button({vx, y + 3, 30, rowH - 10}, "<")) later([this, r] { changeOption(r, -1, 1); });
+            {
+                const i18n::Untranslated asIs;  // already in the game's language
+                gfx::text(FontId::Ui, optionValue(r), vx + vw / 2, y + 9, 17, kIvory, Align::Center);
+            }
+            if (button({vx + vw - 30, y + 3, 30, rowH - 10}, ">")) later([this, r] { changeOption(r, 1, 1); });
+        }
+        // The chosen option's help, wrapped to the panel.
+        const float hy = top + float(kOptRows) * rowH + 8;
+        {
+            const std::string help(i18n::tr(optionHelp(optSel_)));
+            const i18n::Untranslated asIs;
+            std::string line, word;
+            float ly = hy;
+            auto flush = [&] {
+                if (!line.empty()) gfx::text(FontId::Ui, line, p.x + 22, ly, 15, fade(kIvory, 0.85f));
+                line.clear();
+                ly += 20;
+            };
+            for (size_t i = 0; i <= help.size(); ++i) {
+                if (i < help.size() && help[i] != ' ') {
+                    word += help[i];
+                    continue;
+                }
+                const std::string next = line.empty() ? word : line + " " + word;
+                if (!line.empty() && gfx::measure(FontId::Ui, next, 15).x > p.width - 44) {
+                    flush();
+                    line = word;
+                } else {
+                    line = next;
+                }
+                word.clear();
+            }
+            flush();
+        }
+        const float by = p.y + p.height - 44;
+        gfx::text(FontId::Ui, "Each first choice is SNIFF's own way. A project too big to keep in memory keeps SNIFF's ways.", p.x + 22, by + 9, 14,
+                  fade(kIvory, 0.55f));
+        if (button({p.x + p.width - 168, by, 150, 34}, "CLOSE (M)")) later([this] { closeOptions(); });
+    }
+
     void drawCount() {
         DrawRectangleRec({0, 0, gfx::W, gfx::H}, fade(BLACK, 0.72f));
         const Rectangle p{50, 30, gfx::W - 100, gfx::H - 86};
@@ -1461,6 +1700,9 @@ private:
             speed_ = std::min(20.0, std::round((s + 0.1) * 10) / 10);
             changed();
         });
+        x += 140;
+        // OPTIONS (issue #235): how instruments and MIDI files become a chart.
+        if (button({x, 14, gfx::W - x - 10, 32}, "OPTIONS (M)", true, sniffOptionsSet())) later([this] { openOptions(); });
     }
 
     void drawRack() {
@@ -1647,22 +1889,23 @@ private:
             DrawRectangleRec({xa, kChartY, std::max(1.0f, xb - xa - 1), 3},
                              chart_.sections[k].mustHit ? Color{80, 170, 255, 230} : Color{255, 110, 110, 230});
         }
-        const float rowH = (kChartH - 8) / 8.0f;
+        // A row a lane: the opponent's above, the player's below (any number a side, OPTIONS).
+        const int keys = std::clamp(chart_.keys, 1, kSniffMaxKeys);
+        const float rowH = (kChartH - 8) / float(2 * keys);
         const auto first = std::lower_bound(chart_.notes.begin(), chart_.notes.end(), xToMs(x0) - 500,
                                             [](const Note& n, double t) { return n.time < t; });
-        float lastX[8];
-        std::fill(std::begin(lastX), std::end(lastX), -1e9f);
+        std::vector<float> lastX(size_t(2 * keys), -1e9f);
         for (auto it = first; it != chart_.notes.end(); ++it) {
             const float x = msToX(it->time);
             if (x > x0 + w) break;
-            const int row = (it->side ? 4 : 0) + (it->lane & 3);
-            if (x - lastX[row] < 1.0f && it->length <= 0) continue;
-            lastX[row] = x;
+            const int row = (it->side ? keys : 0) + std::min<int>(it->lane, keys - 1);
+            if (x - lastX[size_t(row)] < 1.0f && it->length <= 0) continue;
+            lastX[size_t(row)] = x;
             const float y = kChartY + 4 + float(row) * rowH;
             const float len = it->length > 0 ? float(it->length / msPerPx_) : 0.0f;
             const Color c = (it->flags & kFlagAlt) ? Color{255, 255, 255, 255} : kLaneColors[it->lane & 3];
-            if (len > 0) DrawRectangleRec({x, y + rowH * 0.35f, len, rowH * 0.3f}, fade(kLaneColors[it->lane & 3], 0.5f));
-            DrawRectangleRec({x - 1, y, 3, rowH - 1}, c);
+            if (len > 0) DrawRectangleRec({x, y + rowH * 0.35f, len, std::max(1.0f, rowH * 0.3f)}, fade(kLaneColors[it->lane & 3], 0.5f));
+            DrawRectangleRec({x - 1, y, 3, std::max(1.0f, rowH - 1)}, c);
         }
         DrawLineEx({x0, kChartY + kChartH * 0.5f}, {x0 + w, kChartY + kChartH * 0.5f}, 1, Color{60, 60, 70, 255});
         if (generating_.load() && streaming_) {
@@ -1746,6 +1989,8 @@ private:
     std::string countName_;
     bool countShown_ = false;
     int countScroll_ = 0;
+    bool optionsShown_ = false;  // OPTIONS (issue #235)
+    int optSel_ = 0;
 };
 
 }  // namespace

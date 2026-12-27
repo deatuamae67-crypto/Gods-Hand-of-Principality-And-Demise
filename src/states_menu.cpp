@@ -1693,6 +1693,8 @@ private:
         {"LostAm", "HUD.lua: its HaxePixel HUD of boxes in the health bar's colours, and the opponent's hits for scripts", 0xFF7A7A},
         {"twiddlefinger4734", "FLPBM Counter in Rust: SNIFF's COUNT counts an FL Studio project's notes as FL Studio plays its "
                               "playlist, as it does", 0xE0A04C},
+        {"MegaOllz", "A MIDI-to-chart converter: SNIFF's OPTIONS (balanced lanes, any number of lanes, notes spread inside their "
+                     "tick, a side a file), and MegaOllz's Version of the showcase", 0x5CE0B0},
         {"NAEL2XD", "fnf-sdl-showcase, a JS Engine fork and Psych Lua scripts", 0xE04C8C},
         {"A-Slice Productions", "A-Slice", 0x9A9AFF},
         {"alediomacaj", "DenpaEx", 0xFF6464},

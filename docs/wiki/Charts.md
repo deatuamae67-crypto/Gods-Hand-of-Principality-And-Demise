@@ -168,7 +168,7 @@ The pack's songs play their own instrumentals with their videos as the backgroun
 
 - the **channel rack**: the song's sounds (to listen to: LISTEN) and **every channel** of the projects and MIDI files (a MIDI file's tracks apart, named as their tracks), each with its **role** and **ALT**:
   - **SNIFF KEYS**: SNIFF's own chart — C3–D#3 the player's left, down, up and right, C4–D#4 the opponent's; F3 and F#3 point the camera at the player or the opponent from that section on, A3 and A#3 give that section's opponent or player notes their alt animation; any other key is left out (the status says how many);
-  - **PLAYER** / **OPPONENT**: every note of the channel is that side's, its lane the key's place in C, C#, D, D# (every octave alike), as the [whole-song conversion](#a-whole-fl-studio-project-songflpplaylist) reads instruments;
+  - **PLAYER** / **OPPONENT**: every note of the channel is that side's, its lane the key's place in C, C#, D, D# (every octave alike), as the [whole-song conversion](#a-whole-fl-studio-project-songflpplaylist) reads instruments - or as **OPTIONS** choose (below);
   - **OFF**: left out; **ALT**: every note of the channel with its alt animation.
 
   The roles start as SNIFF would read the file: the FPC channel with SNIFF's keys (or, with no FPC, the first channel in SNIFF's keys with camera or alt marks) is SNIFF KEYS and the rest off; a MIDI file all in SNIFF's keys is SNIFF KEYS on every track; anything else by instrument (the first the player's, the second the opponent's, the others the player's, an "(Alt)" channel alt).
@@ -177,6 +177,22 @@ The pack's songs play their own instrumentals with their videos as the backgroun
 - along the top: the **difficulty** it is saved as, the **pattern** read (a SNIFF chart's pattern — the one named as the difficulty — or the whole song: the playlist's clips, or - with no playlist - the patterns one after another; a playlist of audio clips alone plays no notes, so its first pattern is read), the **BPM** (SNIFF asks for the song's; FILE BPM takes the file's again) and the **scroll speed** (SNIFF's, the BPM / 50, or as set).
 
 Several files make one chart, overlaid or one after another (FILES: AUTO tells them apart as JSON merging does). **PLAY CHART** (ENTER) plays it over the song - a run that keeps no score and no replay, as it is not one of the song's charts - and **LISTEN** (SPACE) plays the sounds alone; the arrows choose a channel and its role (the letters are the screen's shortcuts); **SAVE** writes it beside the song's charts as `<song>-sniff-<difficulty>` — **Psych's JSON** (what SNIFF makes, read by every engine), **`.ghx`** (every note listed, [past a billion](#past-a-billion-notes) too, then on a thread with how far it got: ESC stops it; 2^64 notes or more, or more than the disk holds listed, is not written, and the status says so) or a format of before - **`.ghc`**, **`.ghb`**, **`.ghn`**, **`.thr`** or iutk's **`.bin`** (issue #122), every note listed in each too (2.9.0, [the old formats](#the-old-formats-ghc-ghb-ghn-ghac)) — the other files of that name moved aside (`.bak`: one chart a name), listed as "Sniff <difficulty>" of the song (a loose audio file in `songs/` gets a folder of its own, with its audio); **EDIT** opens it in the chart editor. No watermark: it is the song's chart, as SNIFF would make it. The song's FL Studio projects are found by themselves (its charts' projects, and the ones beside its charts or its audio, or in the mod's `data/<song>/`); **+ FLP / MIDI** adds others. A project too big to keep in memory (past 512 MB) is read as it converts, the whole song, with a progress bar. **COUNT** (C) counts the chosen project's notes as FL Studio plays them ([below](#counting-an-fl-studio-projects-notes-count)).
+
+**OPTIONS** (`M`, or the button at the top right; 3.0.2, issue #235 - after MegaOllz's MIDI-to-chart converter) choose how the instruments' notes and MIDI files become a chart. Each first choice is SNIFF's own way (as before); the others light the button up and are kept in the settings. UP/DOWN chooses, LEFT/RIGHT changes (SHIFT by 10, CTRL by 100), BACKSPACE gives back SNIFF's way:
+
+| Option | SNIFF's way | The others |
+|---|---|---|
+| **Instrument lanes** | a PLAYER or OPPONENT note's lane is its pitch modulo the lanes (C, C#, D, D#...) | **Balanced**: each side's pitches by how many notes they have, the most used first, each to the side's lane with the fewest notes yet (the lowest on a tie) |
+| **Lanes a side** | 4 | 1 to 1024: the pitches go round them (SNIFF KEYS' four too, when fewer); Psych's JSON gets `keyCount` and `mania` |
+| **Instrument holds** | a note played softly or a beat long holds for its length less a step | **Every note its length**; **None** (every note a tap). SNIFF KEYS keep SNIFF's: their velocity tells holds |
+| **Notes at one tick** | kept together (a stack) | **Spread inside the tick**: notes on one lane of a side at one tick spread evenly inside it, the first on it, none reaching the next tick (closer than a millisecond they still play as one stack) |
+| **Velocity cutoff** | none | PLAYER and OPPONENT notes softer than a MIDI velocity (1 to 127) left out; the status says how many |
+| **Offset** | 0 ms | every note that much later or sooner (none before 0); camera and alt marks stay on their sections |
+| **Empty sections** | with no F3/F#3 marks, a section with no notes goes to the player | **The camera stays** where it was |
+| **Files' roles** | by instrument (the first the player's, the second the opponent's, the others the player's) | **A side a file**: every instrument of the first file the player's, of the second the opponent's (a P1 and a P2 MIDI file); a change gives every file's channels these roles again |
+| **Tempo lane** | the file's (FILE BPM) | every BPM halved (LEFT) or doubled (RIGHT), its changes kept on their beats - for a MIDI file made at another tempo |
+
+Every note is still listed (none standing for more). A project too big to keep in memory (read as it converts) keeps SNIFF's ways.
 
 `godshand --sniff-studio <song id> [--diff <name>]` opens the screen for a song (ids: `--list-songs`); `--studio-count` counts its first file's notes once it is read.
 

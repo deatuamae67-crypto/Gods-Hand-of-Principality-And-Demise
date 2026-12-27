@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <unordered_map>
 
 #include "common.hpp"
 #include "json_merge.hpp"
@@ -251,6 +252,12 @@ void sniffStreamedRack(SniffSource& s, const std::vector<FlpSongChannel>& rack) 
     }
 }
 
+void sniffFileSides(std::vector<SniffSource>& sources, size_t from) {
+    for (size_t i = from; i < sources.size(); ++i)
+        for (SniffChannel& c : sources[i].channels)
+            if (c.role == SniffRole::Player || c.role == SniffRole::Opponent) c.role = i == 1 ? SniffRole::Opponent : SniffRole::Player;
+}
+
 bool sniffLoad(const std::string& path, SniffSource& out, std::string& err, const std::string& difficulty) {
     out = SniffSource();
     out.path = path;
@@ -372,9 +379,59 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
         }
     }
 
+    // The OPTIONS (issue #235), each first value SNIFF's own way.
+    const int keys = std::clamp(opt.keys, 1, kSniffMaxKeys);
+    const int holdsBy = std::clamp(opt.holds, 0, 2);
+    const int minVel = std::clamp(opt.minVelocity, 0, 255);
+    const double offset = std::isfinite(opt.offsetMs) ? std::clamp(opt.offsetMs, -3600000.0, 3600000.0) : 0.0;
+    // A PLAYER or OPPONENT note the velocity cutoff keeps.
+    auto kept = [&](const FlpNote& fn) { return minVel <= 1 || fn.velocity >= minVel; };
+    // Balanced lanes: each side's pitches by how many notes they have, the
+    // most first, each to the side's lane with the fewest notes yet.
+    struct LaneTable {
+        std::array<int32_t, 256> low;
+        std::unordered_map<uint32_t, int32_t> high;
+        LaneTable() { low.fill(-1); }
+        int32_t find(uint32_t pitch) const {
+            if (pitch < 256) return low[pitch];
+            const auto it = high.find(pitch);
+            return it == high.end() ? -1 : it->second;
+        }
+    };
+    LaneTable table[2];
+    if (opt.lanes == 1) {
+        std::array<uint64_t, 256> low[2] = {};
+        std::unordered_map<uint32_t, uint64_t> high[2];  // pitches past 255 (never in a MIDI file)
+        for (const SniffSource& s : sources)
+            for (const SniffChannel& c : s.channels) {
+                if ((c.role != SniffRole::Player && c.role != SniffRole::Opponent) || !c.notes) continue;
+                const int side = c.role == SniffRole::Player ? 1 : 0;
+                for (const FlpNote& fn : *c.notes) {
+                    if (!kept(fn)) continue;
+                    if (fn.pitch < 256) ++low[side][fn.pitch];
+                    else ++high[side][fn.pitch];
+                }
+            }
+        for (int side = 0; side < 2; ++side) {
+            std::vector<std::pair<uint32_t, uint64_t>> by(high[side].begin(), high[side].end());
+            for (uint32_t k = 0; k < 256; ++k)
+                if (low[side][k]) by.push_back({k, low[side][k]});
+            std::sort(by.begin(), by.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+            std::vector<uint64_t> load(size_t(keys), 0);
+            for (const auto& [pitch, count] : by) {
+                const size_t lane = size_t(std::min_element(load.begin(), load.end()) - load.begin());
+                load[lane] += count;
+                if (pitch < 256) table[side].low[pitch] = int32_t(lane);
+                else table[side].high[pitch] = int32_t(lane);
+            }
+        }
+    }
+
     // The notes, and SNIFF's marks.
     struct Mark { double beat; uint32_t pitch; };
     std::vector<Mark> marks;
+    // Each note and where it is, in beats. Until their times are worked out
+    // (below), a note's time holds its hold and its length a tick, in beats.
     struct Pending { Note n; double beat; };
     std::vector<Pending> notes;
     double endBeat = 0;
@@ -391,38 +448,78 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
             for (const FlpNote& fn : *c.notes) {
                 const double beat = inf.startBeat[i] + fn.time / tpb;
                 Note n;
+                double hold = 0;
                 if (c.role == SniffRole::Keys) {
                     if (flpMarkPitch(fn.pitch)) {
                         if (fn.pitch != 56) marks.push_back({beat, fn.pitch});  // 56: a tempo change (the tempo lane gives those)
                         endBeat = std::max(endBeat, beat);
                         continue;
                     }
-                    if (fn.pitch >= 48 && fn.pitch <= 51) n.side = 1, n.lane = uint16_t(fn.pitch - 48);
-                    else if (fn.pitch >= 60 && fn.pitch <= 63) n.side = 0, n.lane = uint16_t(fn.pitch - 60);
+                    if (fn.pitch >= 48 && fn.pitch <= 51) n.side = 1, n.lane = uint16_t((fn.pitch - 48) % uint32_t(keys));
+                    else if (fn.pitch >= 60 && fn.pitch <= 63) n.side = 0, n.lane = uint16_t((fn.pitch - 60) % uint32_t(keys));
                     else {
                         ++inf.skipped;
                         continue;
                     }
+                    hold = holdTicks(fn, ppqn) / tpb;
                 } else {
+                    if (!kept(fn)) {
+                        ++inf.quiet;
+                        continue;
+                    }
                     n.side = c.role == SniffRole::Player ? 1 : 0;
-                    n.lane = uint16_t(fn.pitch % 4);
+                    const int32_t mapped = opt.lanes == 1 ? table[n.side].find(fn.pitch) : -1;
+                    n.lane = uint16_t(mapped >= 0 ? uint32_t(mapped) : fn.pitch % uint32_t(keys));
                     if (fn.flags & 0x10) n.flags |= kFlagAlt;  // a portamento note (as SNIFF's Rust version marks them)
+                    hold = holdsBy == 0 ? holdTicks(fn, ppqn) / tpb : holdsBy == 1 ? double(fn.duration) / tpb : 0.0;
                 }
                 if (c.alt) n.flags |= kFlagAlt;
-                const double hold = holdTicks(fn, ppqn) / tpb;
-                n.time = grid.msAtBeat(beat);
-                n.length = hold > 0 ? float(grid.msAtBeat(beat + hold) - n.time) : 0.0f;
+                n.time = hold;
+                n.length = float(1.0 / tpb);
                 notes.push_back({n, beat});
                 endBeat = std::max(endBeat, beat + hold);
             }
         }
     }
     if (notes.empty()) {
-        err = "no notes: give a channel with notes a role (PLAYER, OPPONENT or SNIFF KEYS)";
+        err = inf.quiet ? "no notes: every one is softer than the velocity cutoff (OPTIONS)"
+                        : "no notes: give a channel with notes a role (PLAYER, OPPONENT or SNIFF KEYS)";
         return false;
     }
     std::stable_sort(marks.begin(), marks.end(), [](const Mark& a, const Mark& b) { return a.beat < b.beat; });
+    if (opt.stacks == 1) {
+        // Notes on one lane of a side at one tick: spread evenly inside the
+        // tick (the first stays on it), so each comes on its own.
+        std::stable_sort(notes.begin(), notes.end(), [](const Pending& a, const Pending& b) {
+            if (a.beat != b.beat) return a.beat < b.beat;
+            if (a.n.side != b.n.side) return a.n.side < b.n.side;
+            return a.n.lane < b.n.lane;
+        });
+        for (size_t a = 0; a < notes.size();) {
+            size_t b = a + 1;
+            double tick = notes[a].n.length;
+            while (b < notes.size() && notes[b].beat == notes[a].beat && notes[b].n.side == notes[a].n.side && notes[b].n.lane == notes[a].n.lane)
+                tick = std::min(tick, double(notes[b++].n.length));
+            for (size_t k = a + 1; k < b; ++k) notes[k].beat += tick * double(k - a) / double(b - a);
+            inf.spread += b - a - 1;
+            a = b;
+        }
+    }
     std::stable_sort(notes.begin(), notes.end(), [](const Pending& a, const Pending& b) { return a.beat < b.beat; });
+    // Their times, and the offset (none before 0): a section takes a note by its time.
+    for (Pending& p : notes) {
+        const double hold = p.n.time;
+        const double t0 = grid.msAtBeat(p.beat);
+        const double t1 = hold > 0 ? grid.msAtBeat(p.beat + hold) : t0;
+        p.n.time = std::max(0.0, t0 + offset);
+        p.n.length = hold > 0 ? float(std::max(0.0, t1 + offset - p.n.time)) : 0.0f;
+        if (offset != 0) {
+            p.beat = grid.beatAt(p.n.time);
+            endBeat = std::max(endBeat, grid.beatAt(p.n.time + p.n.length));
+        } else {
+            endBeat = std::max(endBeat, p.beat + hold);  // a spread note a little past its tick
+        }
+    }
 
     // Sections of four beats: the camera from the F3 / F#3 marks (SNIFF), or
     // with none to the side with more notes; A3 / A#3: alt for that section.
@@ -452,8 +549,8 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     for (size_t sc = 0; sc < nsec; ++sc) {
         if (marked) {
             if (camera[sc] >= 0) mustHit = camera[sc] == 1;
-        } else {
-            mustHit = !(per[sc][0] > per[sc][1]);
+        } else if (per[sc][0] + per[sc][1] > 0 || opt.emptyCamera != 1) {
+            mustHit = !(per[sc][0] > per[sc][1]);  // the side with more notes (an empty section the player's, or as before: OPTIONS)
         }
         const double t = grid.msAtBeat(double(sc) * 4.0);
         out.sections.push_back({t, mustHit, false, altOpp[sc] != 0, 4, grid.bpmAt(t + 1e-6), {}});
@@ -467,7 +564,7 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     out.opponent = opt.opponent.empty() ? "dad" : opt.opponent;
     out.gf = opt.gf;
     out.stage = opt.stage;
-    out.keys = 4;
+    out.keys = keys;
     out.speed = opt.speed > 0 ? opt.speed : clampv(bpm0 / 50.0, 0.5, 6.0);  // SNIFF's default scroll speed
     out.tempo = grid.tempo;
     out.rawNoteCount = out.notes.size();
@@ -520,6 +617,9 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err,
          ",\n  \"needsVoices\": true,\n  \"player1\": " + esc(c.player.empty() ? "bf" : c.player) + ",\n  \"player2\": " +
          esc(c.opponent.empty() ? "dad" : c.opponent) + ",\n  \"gfVersion\": " + esc(c.gf.empty() ? "gf" : c.gf);
     if (!c.stage.empty()) o += ",\n  \"stage\": " + esc(c.stage);
+    // Not four lanes a side: their count, as the chart editor writes it (Leather Engine's keyCount, Extra Keys' mania).
+    const int keys = std::max(1, c.keys);
+    if (keys != 4) o += ",\n  \"keyCount\": " + std::to_string(keys) + ",\n  \"mania\": " + std::to_string(keys - 1);
     o += ",\n  \"events\": [],\n  \"notes\": [";
     auto at = [&](double ms) {
         return std::lower_bound(c.notes.begin(), c.notes.end(), ms, [](const Note& n, double t) { return n.time < t; });
@@ -540,7 +640,7 @@ bool writeSniffJson(const std::string& path, const Chart& c, std::string& err,
         bool first = true;
         for (auto it = from; it < to; ++it) {
             const Note& n = *it;
-            const int data = (n.side == 1) == s.mustHit ? n.lane : n.lane + 4;
+            const int data = (n.side == 1) == s.mustHit ? n.lane : n.lane + keys;
             std::string one = "[" + num(n.time) + ", " + std::to_string(data) + ", " + num(n.length);
             // Alt animation: the section's for the opponent; a note type otherwise (Psych's "Alt Animation").
             if ((n.flags & kFlagAlt) && !(n.side == 0 && s.alt)) one += ", \"Alt Animation\"";

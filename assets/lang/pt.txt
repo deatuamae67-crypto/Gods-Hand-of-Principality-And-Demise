@@ -753,7 +753,7 @@ Reading the project: %d%%	A ler o projeto: %d%%
 Making the chart...	A fazer o chart...
 No FL Studio project or MIDI file beside this song: add one (F).	Nenhum projeto do FL Studio ou ficheiro MIDI junto desta música: adiciona um (F).
 Reading the song's sounds and FL Studio files...	A ler os sons da música e os ficheiros do FL Studio...
-UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   ESC back	CIMA/BAIXO canal   ESQ./DIR. papel   X alt   P padrão   D dificuldade   F juntar ficheiros   ESPAÇO ouvir   ENTER jogar   S gravar   E editar   C contar   ESC voltar
+UP/DOWN channel   LEFT/RIGHT role   X alt   P pattern   D difficulty   F add files   SPACE listen   ENTER play   S save   E edit   C count   M options   ESC back	CIMA/BAIXO canal   ESQ./DIR. papel   X alt   P padrão   D dificuldade   F juntar ficheiros   ESPAÇO ouvir   ENTER jogar   S gravar   E editar   C contar   M opções   ESC voltar
 A project this big is read whole: the whole song.	Um projeto deste tamanho lê-se inteiro: a música toda.
 BPM change added at a section's start: the wheel over it changes it, a right click removes it.	Mudança de BPM no início de uma secção: a roda sobre ela muda-a, um clique direito tira-a.
 %s is too big to read with other files: add it alone.	%s é demasiado grande para ler com outros ficheiros: junta-o sozinho.
@@ -1673,3 +1673,44 @@ The Rust Editor's chart packed with Zstandard (FNFEBIN4, no patterns): every not
 The Rust Editor runs on Windows, Linux and macOS	O Rust Editor funciona no Windows, no Linux e no macOS
 Choose the Rust Editor's program (github.com/SENAndrhevn23/Rust-Editor)	Escolhe o programa do Rust Editor (github.com/SENAndrhevn23/Rust-Editor)
 The Rust Editor is starting	O Rust Editor está a arrancar
+OPTIONS (M)	OPÇÕES (M)
+UP/DOWN option   LEFT/RIGHT change (SHIFT by 10, CTRL by 100)   BACKSPACE SNIFF's way   M, ENTER or ESC close	CIMA/BAIXO opção   ESQ./DIR. mudar (SHIFT de 10 em 10, CTRL de 100 em 100)   BACKSPACE à maneira do SNIFF   M, ENTER ou ESC fechar
+SNIFF'S WAY	À MANEIRA DO SNIFF
+Instrument lanes	Pistas dos instrumentos
+Lanes a side	Pistas de cada lado
+Instrument holds	Notas longas dos instrumentos
+Notes at one tick	Notas no mesmo tick
+Velocity cutoff	Corte por velocidade
+Offset	Desfasamento
+Empty sections	Secções vazias
+Files' roles	Papéis dos ficheiros
+Tempo lane	Pista do tempo
+PLAYER and OPPONENT channels: a note's lane is its pitch modulo the lanes (C, C#, D, D#...), or balanced - each side's pitches by how many notes they have, the most first, each to the side's lane with the fewest notes yet.	Canais PLAYER e OPPONENT: a pista de uma nota é a sua altura módulo o número de pistas (C, C#, D, D#...), ou equilibrada - as alturas de cada lado por quantas notas têm, as mais usadas primeiro, cada uma para a pista desse lado com menos notas até aí.
+Lanes a side, 1 to 1024: the instruments' pitches go round them, and SNIFF KEYS' four too when there are fewer.	Pistas de cada lado, de 1 a 1024: as alturas dos instrumentos dão a volta a elas, e as quatro das SNIFF KEYS também quando há menos.
+PLAYER and OPPONENT holds: SNIFF's (a note played softly or a beat long holds for its length less a step), every note for its length, or none. SNIFF KEYS keep SNIFF's: their velocity tells holds.	Notas longas dos PLAYER e OPPONENT: as do SNIFF (uma nota tocada suavemente ou com um tempo de duração segura durante a sua duração menos um passo), cada nota durante a sua duração, ou nenhuma. As SNIFF KEYS mantêm as do SNIFF: a velocidade delas indica as notas longas.
+Notes on one lane of a side at one tick: kept together (a stack), or spread evenly inside that tick - the first on it, none reaching the next - so each comes on its own (closer than a millisecond, they still play as one stack). Every note stays listed.	Notas na mesma pista de um lado no mesmo tick: mantidas juntas (uma pilha), ou espalhadas por igual dentro desse tick - a primeira nele, nenhuma a chegar ao seguinte - para que cada uma venha sozinha (a menos de um milissegundo, continuam a tocar como uma pilha). Todas as notas continuam listadas.
+PLAYER and OPPONENT notes played softer than this (a MIDI velocity, 1 to 127) are left out.	As notas PLAYER e OPPONENT tocadas mais suavemente do que isto (uma velocidade MIDI, de 1 a 127) ficam de fora.
+Every note this much later, or sooner when negative (none before 0); the camera and alt marks stay on their sections.	Todas as notas este tanto mais tarde, ou mais cedo quando é negativo (nenhuma antes do 0); as marcas da câmara e de alt ficam nas suas secções.
+With no F3 / F#3 marks the camera goes to the side with more notes in each section: one with none goes to the player, or the camera stays where it was.	Sem marcas F3 / F#3, a câmara vai para o lado com mais notas em cada secção: uma sem notas vai para o jogador, ou a câmara fica onde estava.
+By instrument (the first the player's, the second the opponent's, the others the player's), or a side a file (the first file the player's, the second the opponent's). A change gives every file's channels these roles again.	Por instrumento (o primeiro do jogador, o segundo do adversário, os outros do jogador), ou um lado por ficheiro (o primeiro ficheiro do jogador, o segundo do adversário). Mudar isto dá de novo estes papéis aos canais de todos os ficheiros.
+Every BPM of the tempo lane halved (LEFT) or doubled (RIGHT), its changes kept on their beats: for a MIDI file made at another tempo. FILE BPM takes the file's again.	Todos os BPM da pista do tempo a metade (ESQ.) ou ao dobro (DIR.), com as mudanças nos seus tempos: para um ficheiro MIDI feito com outro andamento. FILE BPM volta a usar o do ficheiro.
+By pitch (SNIFF)	Pela altura (SNIFF)
+4 (SNIFF)	4 (SNIFF)
+Every note its length	Cada nota com a sua duração
+None: every note a tap	Nenhuma: todas as notas simples
+SNIFF's	As do SNIFF
+Spread inside the tick	Espalhadas dentro do tick
+Kept together (SNIFF)	Mantidas juntas (SNIFF)
+None (SNIFF)	Nenhum (SNIFF)
+Softer than %d left out	Mais suaves do que %d ficam de fora
+0 ms (SNIFF)	0 ms (SNIFF)
+The camera stays	A câmara fica
+The player's (SNIFF)	Do jogador (SNIFF)
+A side a file	Um lado por ficheiro
+By instrument (SNIFF)	Por instrumento (SNIFF)
+how instruments and MIDI files become a chart - after MegaOllz's MIDI-to-chart converter	como os instrumentos e os ficheiros MIDI se tornam um chart - à maneira do conversor de MIDI para chart do MegaOllz
+Each first choice is SNIFF's own way. A project too big to keep in memory keeps SNIFF's ways.	A primeira escolha de cada uma é a do próprio SNIFF. Um projeto grande demais para a memória fica à maneira do SNIFF.
+CLOSE (M)	FECHAR (M)
+, %d soft notes left out	, %d notas suaves de fora
+, %d notes spread inside their tick	, %d notas espalhadas dentro do seu tick
+A MIDI-to-chart converter: SNIFF's OPTIONS (balanced lanes, any number of lanes, notes spread inside their tick, a side a file), and MegaOllz's Version of the showcase	Um conversor de MIDI para chart: as OPÇÕES do SNIFF (pistas equilibradas, qualquer número de pistas, notas espalhadas dentro do seu tick, um lado por ficheiro), e a MegaOllz's Version do showcase
