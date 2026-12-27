@@ -257,6 +257,10 @@ public:
             {Row::Bool, "Camera zoom on beat", "Only the beat bops: zoom events from charts and scripts always work.", &s.camZoom},
             {Row::Bool, "  After the last note", "The beat bops go on to the song's end, as in Psych. OFF: they stop once every "
              "note has been played.", &s.camBopAfterNotes},
+            {Row::Choice, "Camera movement", "How fast the camera goes from one character to the other and its zoom back "
+             "after a bop. H-Slice+JS: faster as the song's BPM is higher, as H-Slice+JS moves it (the square root of BPM / "
+             "120 times Psych's speed: the same at 120 BPM, twice at 480, half at 30). Psych: the same speed whatever the "
+             "song.", nullptr, nullptr, 0, 0, 0, &s.cameraMovement, {1, 0}, {"H-Slice+JS", "Psych"}},
             {Row::Bool, "Double note ghosts", "When a singer hits two notes or more at once, it takes the first one's pose while a "
              "copy of it in its health bar colour sings another and fades, as JS Engine's Double Note Ghosts (VS Impostor's).",
              &s.doubleGhost},

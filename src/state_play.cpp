@@ -494,11 +494,13 @@ void PlayState::update(double dt) {
         if (fileChar_[0] || fileChar_[1]) fileCharsUpdate(dt);
         updateIconBounce(dt);
         const bool focusLeft = (focus == 1) == playerLeft_;
-        camFocus_.x = approach(camFocus_.x, focusLeft ? 540.0f : 740.0f, 2.4f, float(dt));
-        camFocus_.y = approach(camFocus_.y, 370.0f, 2.4f, float(dt));
+        // Options > Camera movement (issue #241): H-Slice+JS's, faster with a higher BPM.
+        const float k = a.settings.cameraMovement == 1 ? float(camBpmFactor(chart_.stepMs(std::max(0.0, songMs_)))) : 1.0f;
+        camFocus_.x = approach(camFocus_.x, focusLeft ? 540.0f : 740.0f, 2.4f * k, float(dt));
+        camFocus_.y = approach(camFocus_.y, 370.0f, 2.4f * k, float(dt));
         if (zoomingOn_) {  // zoom events stay until the first note is hit
-            camZoom_ = approach(camZoom_, 1.0f, 4.0f, float(dt));
-            hudZoom_ = approach(hudZoom_, 1.0f, 5.0f, float(dt));
+            camZoom_ = approach(camZoom_, 1.0f, 4.0f * k, float(dt));
+            hudZoom_ = approach(hudZoom_, 1.0f, 5.0f * k, float(dt));
         }
     } else {
         psychHoldRefresh();

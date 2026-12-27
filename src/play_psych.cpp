@@ -780,6 +780,7 @@ bool PlayState::setupPsych() {
     sc.defaultCamZoom = sc.stage.zoom;
     sc.camGame.zoom = float(sc.stage.zoom);
     sc.cameraSpeed = sc.stage.camSpeed;
+    sc.camFollowsBpm = app().settings.cameraMovement == 1;  // issue #241
 
     sc.gfMarker = std::make_shared<scene::Sprite>();
     sc.gfMarker->kind = scene::Kind::Marker;
@@ -962,6 +963,7 @@ void PlayState::psychUpdate(double dt) {
     bool holding = false;
     for (int l = 0; l < chart_.keys; ++l)
         holding |= heldCount_[l] > 0 || (session_.botplay() && session_.isHolding(1, l));
+    sc.camFollowsBpm = app().settings.cameraMovement == 1;  // Options > Camera movement (issue #241), as it is now
     sc.update(dt, chart_.stepMs(std::max(0.0, songMs_)), holding);
     if (zoomEventBoost_ && std::none_of(sc.tweens.begin(), sc.tweens.end(),
                                         [](const scene::Tween& t) { return t.tag == "__camZoomEvent"; })) {

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <thread>
 #if !defined(_WIN32)
@@ -1605,6 +1606,10 @@ static void testSession() {
 // The time bar's texts of issue #104 (JS Engine's types, decimals), the song percentage and
 // the audio visualizer's time (#217).
 static void testTimeTexts() {
+    // Issue #241: H-Slice+JS's camera, sqrt(BPM / 120) times Psych's speed (a step of 15000 / BPM ms).
+    CHECK(std::fabs(camBpmFactor(15000.0 / 120) - 1.0) < 1e-12 && std::fabs(camBpmFactor(15000.0 / 480) - 2.0) < 1e-12 &&
+          std::fabs(camBpmFactor(15000.0 / 30) - 0.5) < 1e-12 && camBpmFactor(0) == 1.0 && camBpmFactor(-5) == 1.0 &&
+          camBpmFactor(std::numeric_limits<double>::infinity()) == 1.0);
     // Issue #236: Showcase Mode's outline goes white around dark colours only.
     CHECK(darkTextColour(0, 0, 0) && darkTextColour(0x40, 0x10, 0x60) && darkTextColour(0x80, 0, 0) && darkTextColour(0x60, 0x60, 0x60) &&
           darkTextColour(0xA5, 0x00, 0x4D));

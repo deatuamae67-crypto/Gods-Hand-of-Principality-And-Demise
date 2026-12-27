@@ -1598,9 +1598,11 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
     }
     for (Character* c : {bf.get(), dad.get(), gf.get()})
         if (c) tick(c->shader);
-    // Camera follow and zoom decay (Psych PlayState.update).
+    // Camera follow and zoom decay (Psych PlayState.update); with H-Slice+JS's
+    // camera (issue #241), both faster with a higher BPM.
+    const double bpmK = camFollowsBpm ? camBpmFactor(stepMs) : 1.0;
     const float tx = followX - kW * 0.5f, ty = followY - kH * 0.5f;
-    const float rate = float(2.4 * cameraSpeed);
+    const float rate = float(2.4 * cameraSpeed * bpmK);
     camGame.scrollX = approach(camGame.scrollX, tx, rate, float(dt));
     camGame.scrollY = approach(camGame.scrollY, ty, rate, float(dt));
     for (ScriptCamera& c : scriptCams)
@@ -1616,7 +1618,7 @@ void Scene::update(double dt, double stepMs, bool playerHolding) {
             }
             return false;
         };
-        const float zr = float(3.125 * camZoomingDecay);
+        const float zr = float(3.125 * camZoomingDecay * bpmK);
         if (!tweened(camGame)) camGame.zoom = approach(camGame.zoom, float(defaultCamZoom), zr, float(dt));
         if (!tweened(camHud)) camHud.zoom = approach(camHud.zoom, 1.0f, zr, float(dt));
     }

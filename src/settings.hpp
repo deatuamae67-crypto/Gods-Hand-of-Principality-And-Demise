@@ -215,6 +215,11 @@ struct Settings {
     // After the last note (issue #224): the beat's bops on to the song's end
     // (as Psych), or none once every note has been played.
     bool camBopAfterNotes = true;
+    // Camera movement (issue #241): 1 H-Slice+JS's - the camera follows the
+    // characters and its zoom goes back faster with a higher BPM
+    // (sqrt(BPM / 120) times Psych's speed); 0 Psych's, the same speed
+    // whatever the song.
+    int cameraMovement = 1;
     bool showFps = true;  // on from 2.4.0 (issue #36): the plain counter, no extras
     // More in the FPS counter (JS Engine's RAM and debug info, and more):
     bool fpsMemory = false;      // the game's memory and its peak
@@ -796,6 +801,7 @@ struct Settings {
         f("splashesOverNotes", splashesOverNotes);
         f("popupsOverNotes", popupsOverNotes);
         f("camBopAfterNotes", camBopAfterNotes);
+        f("cameraMovement", cameraMovement, 0, 1);
         f("opponentSplashes", opponentSplashes);
         f("holdSplashes", holdSplashes);
         f("opponentHoldSplashes", opponentHoldSplashes);

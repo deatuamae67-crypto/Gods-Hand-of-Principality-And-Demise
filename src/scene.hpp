@@ -404,6 +404,10 @@ public:
     std::map<std::string, std::string, std::less<>> spriteVars;
     float followX = 0, followY = 0;
     bool camForced = false, camZooming = false;
+    // Options > Camera movement (issue #241): H-Slice+JS's (true), faster
+    // with a higher BPM (camBpmFactor), or Psych's (false), the same speed
+    // whatever the song.
+    bool camFollowsBpm = false;
     double defaultCamZoom = 1.05, cameraSpeed = 1, camZoomingMult = 1, camZoomingDecay = 1;
     // The camera bops every this many beats (0: never), camZoomingMult times
     // as hard: JS Engine's camBopInterval and camBopIntensity (issue #170).
