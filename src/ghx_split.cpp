@@ -1,7 +1,7 @@
 // Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
-// A .ghx in files of its own, one bit a note (3.0.5): see ghx_split.hpp.
+// A .ghx in files of its own, every note a bit (or a record) of its own (3.0.5): see ghx_split.hpp.
 
 #include "ghx_split.hpp"
 
@@ -22,8 +22,10 @@
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_cm.hpp"
 #include "ghx_listed.hpp"
 #include "json.hpp"
+#include "miniz.h"
 #include "sha256.hpp"
 #include "vfs.hpp"
 #include "zst_file.hpp"
@@ -36,6 +38,8 @@ namespace {
 namespace fs = std::filesystem;
 
 std::atomic<int> gLayout{int(GhxLayout::Split)};
+std::atomic<int> gCodec{int(GhxSplitCodec::Max)};
+std::atomic<int> gNotes{int(GhxSplitNotes::Bits)};
 
 [[noreturn]] void bad(const std::string& why) { throw std::runtime_error(why); }
 
@@ -56,16 +60,20 @@ constexpr char kMagic[4] = {'G', 'H', 'X', 'B'};
 constexpr char kFooterTag[4] = {'B', 'X', 'H', 'G'};
 constexpr char kFrameTag[4] = {'G', 'X', 'F', '1'};
 constexpr char kDirTag[4] = {'D', 'I', 'R', '1'};
-constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion = 1;         // each note a bit (GHX notes > Bits); the files in frames, stored or Zstandard
+constexpr uint8_t kVersionRecords = 2;  // each note a record of its own (GHX notes > Records); the same frames
+constexpr uint8_t kVersionCm = 3;       // the chart as one stream of the engine's own context mixing (ghx_cm.hpp)
+constexpr size_t kCmHead = 5, kCmTail = 4;            // "GHXB" and the version; the CRC-32 of all before it
+constexpr uint64_t kCmMaxBytes = uint64_t(1) << 31;  // a version 3 file at most
 constexpr size_t kHeaderBytes = 16, kFooterBytes = 56;
 constexpr size_t kDataHead = 24, kNotesHead = 64;  // a frame's header (with its tag), then its payload, then its SHA-256
 
 enum Codec : uint8_t { kStored = 0, kZstd = 2 };
-enum Kind : uint8_t { kData = 0, kBitmap = 1, kUnary = 2, kList = 3 };
-constexpr uint16_t kRunFlag = 1;  // a unary frame of ones alone, going on with the place before it
+enum Kind : uint8_t { kData = 0, kBitmap = 1, kUnary = 2, kList = 3, kRecords = 4 };
+constexpr uint16_t kRunFlag = 1;  // a frame of one place's notes alone, going on with the place before it
 
 constexpr size_t kDataFrameRaw = 8u << 20;          // a data file's frames, unpacked
-constexpr uint64_t kMixedBits = uint64_t(1) << 26;  // a notes frame's bits (8 MiB), runs aside
+constexpr uint64_t kMixedBits = uint64_t(1) << 26;  // a version 1 notes frame's bits (8 MiB), runs aside
 constexpr uint64_t kRunMin = uint64_t(1) << 20;     // notes in one place past which they go in frames of their own
 constexpr uint64_t kRawCap = uint64_t(1) << 30;     // the most a data file, or a notes frame not a run, unpacks to
 constexpr uint32_t kRleBlock = 128u << 10;          // Zstandard's largest block
@@ -187,11 +195,12 @@ std::string_view sv(const std::array<uint8_t, 32>& h) { return {reinterpret_cast
 // --------------------------------------------------------- Zstandard ----
 
 // These bytes as a Zstandard frame (level 19, as `zstd -19` packs them), or
-// as they are (stored: a few bytes, or what packing does not make smaller).
-void pack(std::string_view raw, unsigned& codec, std::string& out) {
+// as they are (stored: a few bytes, what packing does not make smaller, or
+// everything when the chart is written unpacked).
+void pack(std::string_view raw, unsigned& codec, std::string& out, bool stored) {
     codec = kStored;
     out.assign(raw.data(), raw.size());
-    if (raw.size() < 64) return;
+    if (raw.size() < 64 || stored) return;
     struct Ctx {
         ZSTD_CCtx* c = ZSTD_createCCtx();
         ~Ctx() { ZSTD_freeCCtx(c); }
@@ -206,12 +215,13 @@ void pack(std::string_view raw, unsigned& codec, std::string& out) {
     }
 }
 
-// A Zstandard frame of `bytes` bytes of 0xFF (eight notes each), as zstd
-// itself packs such bytes: a block of one byte repeated (RLE) for each 128
-// KiB, the frame's size in it, no checksum of its own (the frame's SHA-256
-// checks it).
+// A Zstandard frame of `bytes` bytes of one value (0xFF, eight notes a
+// byte, or a note's record again and again), as zstd itself packs such
+// bytes: a block of one byte repeated (RLE) for each 128 KiB, the frame's
+// size in it, no checksum of its own (the frame's SHA-256 checks it).
 struct RleFrame {
     uint64_t bytes = 0;
+    uint8_t byte = 0xFF;
     static constexpr uint64_t kHead = 14;
     uint64_t blocks() const { return (bytes + kRleBlock - 1) / kRleBlock; }
     uint64_t size() const { return kHead + 4 * blocks(); }
@@ -232,16 +242,16 @@ struct RleFrame {
             out += char(h & 0xFF);
             out += char((h >> 8) & 0xFF);
             out += char((h >> 16) & 0xFF);
-            out += char(0xFF);
+            out += char(byte);
         }
     }
 };
 
-// Whether a Zstandard frame is only blocks of the byte 0xFF repeated (RLE),
+// Whether a Zstandard frame is only blocks of the byte `byte` repeated (RLE),
 // `raw` bytes in all, as a run of notes packs: the bytes it unpacks to are
 // known without unpacking them then. False for anything else (unpacked, as
 // any frame is).
-bool rleOnes(const unsigned char* p, uint64_t n, uint64_t raw) {
+bool rleRun(const unsigned char* p, uint64_t n, uint64_t raw, unsigned byte) {
     if (n < 6 || get32(p) != 0xFD2FB528u) return false;
     const unsigned fhd = p[4];
     const unsigned fcsFlag = fhd >> 6, single = (fhd >> 5) & 1, checksum = (fhd >> 2) & 1, dict = fhd & 3;
@@ -267,7 +277,7 @@ bool rleOnes(const unsigned char* p, uint64_t n, uint64_t raw) {
         if (at + 4 > n) return false;
         const uint32_t h = uint32_t(p[at]) | uint32_t(p[at + 1]) << 8 | uint32_t(p[at + 2]) << 16;
         const uint32_t len = h >> 3;
-        if (((h >> 1) & 3) != 1 || len > kRleBlock || p[at + 3] != 0xFF) return false;  // not 0xFF repeated
+        if (((h >> 1) & 3) != 1 || len > kRleBlock || p[at + 3] != byte) return false;  // not that byte repeated
         at += 4;
         got += len;
         if (got > raw) return false;
@@ -305,6 +315,7 @@ void unpackZstd(std::string_view payload, uint64_t raw, const std::function<void
 struct Sink {
     FILE* f = nullptr;
     uint64_t at = 0;
+    bool stored = false;  // nothing packed (Options > GHX compression > None)
     struct Part {
         std::string name;
         uint64_t offset = 0, bytes = 0, frames = 0, raw = 0;
@@ -386,7 +397,7 @@ void writeData(Sink& s, const char* name, std::string_view raw) {
         const std::string_view piece = raw.substr(at, kDataFrameRaw);
         unsigned codec = 0;
         std::string payload;
-        pack(piece, codec, payload);
+        pack(piece, codec, payload, s.stored);
         s.frame(dataHead(codec, payload.size(), piece.size()), payload, piece.size());
         at += piece.size();
     } while (at < raw.size());
@@ -427,7 +438,14 @@ struct Cell {
     uint32_t ch;   // its kind (channels.bin)
 };
 
-// The notes, frame by frame, each frame packed and hashed on its own.
+// The notes, each a bit of their own (version 1), frame by frame, each frame
+// packed and hashed on its own: the notes as a matrix of 0s and 1s, the
+// rows (times) by the kinds of note a frame walks in each - a bitmap frame
+// gives each place one bit (1, a note; 0, none), a unary frame gives a place
+// a 1 for each of its notes and a 0 to end it, and a list frame names each
+// note's kind (a byte each). A place of a million notes or more goes on in
+// frames of its ones alone: 0xFF again and again, packed as Zstandard packs
+// such bytes (or, nothing packed, frames of them written again).
 class NotesWriter {
 public:
     NotesWriter(Sink& s, GhxProgress* prog) : s_(s), prog_(prog) {}
@@ -527,15 +545,27 @@ private:
             if (k >= kRunMin && st_.open) {
                 // Notes past a million in one place: frames of ones of their
                 // own, packed as zstd packs them (a block of 0xFF repeated for
-                // each 128 KiB: a million notes in 4 bytes).
+                // each 128 KiB: a million notes in 4 bytes), or - nothing
+                // packed - 8 MiB of 0xFF written again and again.
                 flush();
-                while (k >= 8) {
-                    RleFrame rf;
-                    rf.bytes = std::min<uint64_t>(k / 8, kRunRawCap);
-                    const uint64_t bits = rf.bytes * 8;
-                    s_.runFrame(notesHead(kZstd, kUnary, kRunFlag, rf.size(), rf.bytes, bits, bits, st_, 0), rf);
-                    k -= bits;
-                    note(bits);
+                if (s_.stored) {
+                    const uint64_t per = kDataFrameRaw;  // bytes a frame
+                    const std::string raw(size_t(std::min<uint64_t>(k / 8, per)), char(0xFF));
+                    while (k / 8 >= raw.size()) {
+                        const uint64_t bits = uint64_t(raw.size()) * 8;
+                        s_.frame(notesHead(kStored, kUnary, kRunFlag, raw.size(), raw.size(), bits, bits, st_, 0), raw, raw.size());
+                        k -= bits;
+                        note(bits);
+                    }
+                } else {
+                    while (k >= 8) {
+                        RleFrame rf;
+                        rf.bytes = std::min<uint64_t>(k / 8, kRunRawCap);
+                        const uint64_t bits = rf.bytes * 8;
+                        s_.runFrame(notesHead(kZstd, kUnary, kRunFlag, rf.size(), rf.bytes, bits, bits, st_, 0), rf);
+                        k -= bits;
+                        note(bits);
+                    }
                 }
                 startFrame();
                 continue;
@@ -555,7 +585,7 @@ private:
             if (list_.empty()) return;
             unsigned codec = 0;
             std::string payload;
-            pack(list_, codec, payload);
+            pack(list_, codec, payload, s_.stored);
             s_.frame(notesHead(codec, kList, 0, payload.size(), list_.size(), 0, ones_, start_, 0), payload, list_.size());
             startFrame();
             return;
@@ -565,7 +595,7 @@ private:
         raw += bits_;
         unsigned codec = 0;
         std::string payload;
-        pack(raw, codec, payload);
+        pack(raw, codec, payload, s_.stored);
         s_.frame(notesHead(codec, kind_, 0, payload.size(), raw.size(), nbits_, ones_, start_, uint32_t(activeBytes_.size())),
                  payload, raw.size());
         startFrame();
@@ -579,6 +609,107 @@ private:
     std::string activeBytes_, bits_, list_;
     uint64_t nbits_ = 0, ones_ = 0;
     State st_, start_;
+};
+
+// The notes, each a record of its own (version 2): varint(kind * 2 + next),
+// kind its place in channels.bin (lane, hold, type, alt) and next 1 when the
+// note is at the next time of rows.bin (the chart's first note too), 0 when
+// at the same time as the note before it; a time's notes by kind, a kind's
+// notes together. No record stands for more than the one note it is. In
+// frames of up to 8 MiB of records, each packed and hashed on its own; a
+// place of a million notes or more goes on in frames of its records alone:
+// one byte again and again, packed as Zstandard packs such bytes (a block
+// of the byte for each 128 KiB), or a record of more bytes in frames packed
+// once and written again.
+class RecordsWriter {
+public:
+    RecordsWriter(Sink& s, GhxProgress* prog) : s_(s), prog_(prog) {}
+
+    // A place: n notes (one or more) of kind ch, at the next time or the same.
+    void place(uint32_t ch, uint64_t n, bool next) {
+        if (n == 0) bad("a place without notes");
+        if (buf_.size() + 10 > kDataFrameRaw) flush();
+        putVar(buf_, uint64_t(ch) * 2 + (next ? 1 : 0));
+        ++notes_;
+        note(1);
+        if (next) ++st_.row;
+        st_.slot = ch;
+        st_.open = true;
+        std::string same;  // each of its other notes' record: the same kind, at the same time
+        putVar(same, uint64_t(ch) * 2);
+        for (--n; n;) {
+            if (n >= kRunMin && same.size() == 1 && !s_.stored) {
+                flush();
+                while (n >= kRunMin) {
+                    RleFrame rf;
+                    rf.byte = uint8_t(same[0]);
+                    rf.bytes = std::min<uint64_t>(n, kRunRawCap);
+                    s_.runFrame(notesHead(kZstd, kRecords, kRunFlag, rf.size(), rf.bytes, 0, rf.bytes, st_, 0), rf);
+                    n -= rf.bytes;
+                    note(rf.bytes);
+                }
+                startFrame();
+                continue;
+            }
+            const uint64_t per = kDataFrameRaw / same.size();
+            if (n >= per && (same.size() > 1 || s_.stored)) {
+                flush();
+                std::string raw;
+                raw.reserve(size_t(per * same.size()));
+                for (uint64_t i = 0; i < per; ++i) raw += same;
+                unsigned codec = 0;
+                std::string payload;
+                pack(raw, codec, payload, s_.stored);
+                const std::string head = notesHead(codec, kRecords, 0, payload.size(), raw.size(), 0, per, st_, 0);
+                for (; n >= per; n -= per) {
+                    s_.frame(head, payload, raw.size());
+                    note(per);
+                }
+                startFrame();
+                continue;
+            }
+            if (buf_.size() + same.size() > kDataFrameRaw) flush();
+            const uint64_t take = std::min<uint64_t>(n, (kDataFrameRaw - buf_.size()) / same.size());
+            if (same.size() == 1) {
+                buf_.append(size_t(take), same[0]);
+            } else {
+                for (uint64_t i = 0; i < take; ++i) buf_ += same;
+            }
+            notes_ += take;
+            n -= take;
+            note(take);
+        }
+    }
+    void end() { flush(); }
+
+private:
+    void startFrame() {
+        start_ = st_;
+        buf_.clear();
+        notes_ = 0;
+    }
+    void note(uint64_t k) {
+        pending_ += k;
+        if (prog_ && pending_ >= (uint64_t(1) << 20)) {
+            if (!ghxProgressWritten(pending_)) bad(kGhxStopped);
+            pending_ = 0;
+        }
+    }
+    void flush() {
+        if (!buf_.empty()) {
+            unsigned codec = 0;
+            std::string payload;
+            pack(buf_, codec, payload, s_.stored);
+            s_.frame(notesHead(codec, kRecords, 0, payload.size(), buf_.size(), 0, notes_, start_, 0), payload, buf_.size());
+        }
+        startFrame();
+    }
+
+    Sink& s_;
+    GhxProgress* prog_ = nullptr;
+    uint64_t pending_ = 0, notes_ = 0;
+    std::string buf_;
+    State st_, start_;  // st_: rows begun, the last note's kind, whether a note came before
 };
 
 // The chart's JSON in its files.
@@ -697,7 +828,25 @@ size_t rowAt(const NotesPlan& p, size_t at, size_t end, std::vector<Cell>& out) 
     return at;
 }
 
-void planNotes(const StreamedNotes& sn, size_t arrays, NotesPlan& p) {
+// The row at order[at] as the codec of version 3 takes it: its places,
+// each place's notes a Count of any size (past 2^64 too). Returns where the
+// next row starts.
+size_t placesAt(const NotesPlan& p, size_t at, size_t end, uint64_t& key, std::vector<cm::Place>& out) {
+    out.clear();
+    const auto& notes = p.sn->notes;
+    key = keyOf(notes[p.order[at]].time);
+    for (; at < end; ++at) {
+        const uint32_t i = p.order[at];
+        if (keyOf(notes[i].time) != key) break;
+        const uint32_t ch = p.chan[i];
+        if (!out.empty() && out.back().ch == ch) out.back().n += p.sn->countAt(i);
+        else out.push_back({ch, p.sn->countAt(i)});
+    }
+    return at;
+}
+
+// big: places of any size (version 3), not at most 2^64 notes (version 2).
+void planNotes(const StreamedNotes& sn, size_t arrays, NotesPlan& p, bool big) {
     if (sn.rangeStart.size() != arrays + 1 || sn.rangeStart.front() != 0 || sn.rangeStart.back() != sn.notes.size())
         bad("notes outside the song's sections");
     for (size_t a = 0; a < arrays; ++a)
@@ -758,6 +907,30 @@ void planNotes(const StreamedNotes& sn, size_t arrays, NotesPlan& p) {
     p.rows = p.cells = 0;
     p.total = Count();
     uint64_t small = 0;
+    if (big) {
+        std::vector<cm::Place> places;
+        uint64_t key = 0;
+        for (size_t a = 0; a < arrays; ++a)
+            for (size_t at = p.arrayAt[a]; at < p.arrayAt[a + 1];) {
+                at = placesAt(p, at, p.arrayAt[a + 1], key, places);
+                ++p.rowsInArray[a];
+                ++p.rows;
+                p.cells += places.size();
+                for (const cm::Place& c : places) {
+                    if (!c.n.fits64() || UINT64_MAX - small < c.n.w[0]) {
+                        p.total += Count(small);
+                        small = 0;
+                        if (!c.n.fits64()) {
+                            p.total += c.n;
+                            continue;
+                        }
+                    }
+                    small += c.n.w[0];
+                }
+            }
+        p.total += Count(small);
+        return;
+    }
     std::vector<Cell> cells;
     for (size_t a = 0; a < arrays; ++a)
         for (size_t at = p.arrayAt[a]; at < p.arrayAt[a + 1];) {
@@ -776,9 +949,10 @@ void planNotes(const StreamedNotes& sn, size_t arrays, NotesPlan& p) {
     p.total += Count(small);
 }
 
-// The notes in frames, rows grouped: each group in the form that takes the
-// fewest bits (a bitmap when no place has more than one note), about 8 MiB
-// a frame, and places of more than a million notes in frames of their own.
+// notes.bin as version 1 holds it: the rows in frames, grouped, each group
+// in the form that takes the fewest bits (a bitmap when no place has more
+// than one note), about 8 MiB a frame, and places of more than a million
+// notes in frames of their own.
 void writeNotes(Sink& s, const NotesPlan& p, GhxProgress* prog) {
     s.begin(kNotes);
     NotesWriter w(s, prog);
@@ -860,6 +1034,20 @@ void writeNotes(Sink& s, const NotesPlan& p, GhxProgress* prog) {
     s.end();
 }
 
+// notes.bin: each place's notes, a record each, row by row.
+void writeRecords(Sink& s, const NotesPlan& p, GhxProgress* prog) {
+    s.begin(kNotes);
+    RecordsWriter w(s, prog);
+    std::vector<Cell> cells;
+    for (size_t a = 0; a + 1 < p.arrayAt.size(); ++a)
+        for (size_t at = p.arrayAt[a]; at < p.arrayAt[a + 1];) {
+            at = rowAt(p, at, p.arrayAt[a + 1], cells);
+            for (size_t i = 0; i < cells.size(); ++i) w.place(cells[i].ch, cells[i].n, i == 0);
+        }
+    w.end();
+    s.end();
+}
+
 std::string channelsBin(const NotesPlan& p) {
     std::string b;
     putVar(b, p.channels.size());
@@ -874,16 +1062,22 @@ std::string channelsBin(const NotesPlan& p) {
 
 // Each array's rows, then each row's time: the second difference of the
 // times' keys (notes on a grid: zeros).
-std::string rowsBin(const NotesPlan& p) {
+std::string rowsBin(const NotesPlan& p, bool big) {
     std::string b;
     putVar(b, p.rowsInArray.size());
     for (const uint64_t r : p.rowsInArray) putVar(b, r);
     uint64_t prevKey = 0, prevDelta = 0;
     std::vector<Cell> cells;
+    std::vector<cm::Place> places;
     for (size_t a = 0; a + 1 < p.arrayAt.size(); ++a)
         for (size_t at = p.arrayAt[a]; at < p.arrayAt[a + 1];) {
-            at = rowAt(p, at, p.arrayAt[a + 1], cells);
-            const uint64_t key = cells.front().key;
+            uint64_t key = 0;
+            if (big) {
+                at = placesAt(p, at, p.arrayAt[a + 1], key, places);
+            } else {
+                at = rowAt(p, at, p.arrayAt[a + 1], cells);
+                key = cells.front().key;
+            }
             const uint64_t delta = key - prevKey;
             putVar(b, zigzag(int64_t(delta - prevDelta)));
             prevKey = key;
@@ -910,25 +1104,41 @@ struct Digest {
         for (int i = 0; i < 8; ++i) b[i] = static_cast<unsigned char>(v >> (8 * i));
         h.update(b, 8);
     }
+    void count(const Count& c) {
+        if (c.fits64()) return u64(c.w[0]);
+        const size_t words = (c.bits() + 63) / 64;
+        u64(UINT64_MAX);
+        u64(words);
+        for (size_t i = 0; i < words; ++i) u64(c.word(i));
+    }
+    // A place: its row, the array the row is in, its time, kind and notes.
+    void place(uint64_t row, uint64_t array, uint64_t key, uint32_t ch, const Count& n) {
+        u64(row);
+        u64(array);
+        u64(key);
+        u64(ch);
+        count(n);
+    }
 };
 
-void digestPlan(const NotesPlan& p, Digest& d) {
+void digestPlan(const NotesPlan& p, Digest& d, bool big) {
     for (const auto& c : p.channels)
         for (const uint64_t v : c) d.u64(v);
     std::vector<Cell> cells;
+    std::vector<cm::Place> places;
     uint64_t row = 0;
-    for (size_t a = 0; a + 1 < p.arrayAt.size(); ++a) {
-        d.u64(p.rowsInArray[a]);
+    for (size_t a = 0; a + 1 < p.arrayAt.size(); ++a)
         for (size_t at = p.arrayAt[a]; at < p.arrayAt[a + 1]; ++row) {
-            at = rowAt(p, at, p.arrayAt[a + 1], cells);
-            for (const Cell& c : cells) {
-                d.u64(row);
-                d.u64(c.key);
-                d.u64(c.ch);
-                d.u64(c.n);
+            if (big) {
+                uint64_t key = 0;
+                at = placesAt(p, at, p.arrayAt[a + 1], key, places);
+                for (const cm::Place& c : places) d.place(row, a, key, c.ch, c.n);
+                continue;
             }
+            at = rowAt(p, at, p.arrayAt[a + 1], cells);
+            for (const Cell& c : cells) d.place(row, a, c.key, c.ch, Count(c.n));
         }
-    }
+    for (const uint64_t r : p.rowsInArray) d.u64(r);
 }
 
 // ------------------------------------------------------------ reading ----
@@ -941,6 +1151,7 @@ struct DirPart {
 
 struct Directory {
     std::vector<DirPart> parts;
+    unsigned version = kVersionRecords;
     uint64_t arrays = 0, rows = 0, channels = 0, cells = 0;
     Count notes;
     const DirPart* find(std::string_view n) const {
@@ -981,12 +1192,13 @@ Directory readDirectory(Source& src) {
     if (src.size() < kHeaderBytes + kFooterBytes) bad("too short to be one");
     const std::string head = src.read(0, kHeaderBytes);
     if (std::memcmp(head.data(), kMagic, 4) != 0) bad("not a split .ghx");
-    if (static_cast<unsigned char>(head[4]) != kVersion) bad("a split .ghx of a later version");
+    const unsigned version = static_cast<unsigned char>(head[4]);
+    if (version != kVersion && version != kVersionRecords) bad("a split .ghx of a later version");
     for (size_t i = 5; i < kHeaderBytes; ++i)
         if (head[i]) bad("a split .ghx of a later version");
     const std::string foot = src.read(src.size() - kFooterBytes, kFooterBytes);
     const auto* f = reinterpret_cast<const unsigned char*>(foot.data());
-    if (std::memcmp(f + 48, kFooterTag, 4) != 0 || f[52] != kVersion || f[53] || f[54] || f[55]) bad("its end is damaged");
+    if (std::memcmp(f + 48, kFooterTag, 4) != 0 || f[52] != version || f[53] || f[54] || f[55]) bad("its end is damaged");
     const uint64_t dirAt = get64(f), dirSize = get64(f + 8);
     if (dirAt < kHeaderBytes || dirAt > src.size() - kFooterBytes || dirSize != src.size() - kFooterBytes - dirAt ||
         dirSize > (uint64_t(1) << 20))
@@ -998,6 +1210,7 @@ Directory readDirectory(Source& src) {
     if (dir.size() < 4 || std::memcmp(dir.data(), kDirTag, 4) != 0) bad("its directory is damaged");
     In in(std::string_view(dir).substr(4));
     Directory d;
+    d.version = version;
     const uint64_t n = in.var();
     if (n > 64) bad("its directory is damaged");
     uint64_t end = kHeaderBytes;
@@ -1069,7 +1282,7 @@ public:
         f.flags = get16(h + 6);
         f.payloadBytes = get64(h + 8);
         f.raw = get64(h + 16);
-        if ((f.kind == kData) == notes_ || f.kind > kList || (f.codec != kStored && f.codec != kZstd)) bad(p_.name + " is damaged");
+        if ((f.kind == kData) == notes_ || f.kind > kRecords || (f.codec != kStored && f.codec != kZstd)) bad(p_.name + " is damaged");
         if (notes_) {
             f.bits = get64(h + 24);
             f.ones = get64(h + 32);
@@ -1215,12 +1428,22 @@ Rows readRows(const std::string& raw, const Directory& d) {
 // The notes, place by place, each frame checked as it is read: every bit a note.
 using CellSink = std::function<void(uint64_t row, uint32_t ch, uint64_t n)>;
 
+// A place as reading gives it: its row (0, 1, 2... over the chart), the
+// sectionNotes array the row is in, its time (keyOf), its kind and notes.
+struct PlaceRead {
+    uint64_t row = 0, array = 0, key = 0;
+    uint32_t ch = 0;
+    Count n;
+};
+using PlaceSink = std::function<void(const PlaceRead&)>;
+
 class NotesReader {
 public:
     NotesReader(const Directory& d, size_t channels, const CellSink& sink) : d_(d), channels_(channels), sink_(sink) {}
 
     // The notes of the frame (what it says it has, checked).
     uint64_t frame(const Frame& f) {
+        if (f.kind > kList) bad("notes.bin is damaged");
         // It starts where the last one ended.
         if (f.st.row != st_.row || f.st.slot != st_.slot || f.st.open != (count_ > 0)) bad("notes.bin is out of order");
         const bool midRow = st_.slot != 0 || count_ > 0;
@@ -1233,7 +1456,7 @@ public:
             // Ones alone, going on with an open place.
             if (f.kind != kUnary || !count_ || f.activeBytes || f.bits == 0 || f.bits % 8 || f.raw != f.bits / 8 || f.ones != f.bits)
                 bad("notes.bin is damaged");
-            if (!(f.codec == kZstd && rleOnes(reinterpret_cast<const unsigned char*>(f.payload.data()), f.payload.size(), f.raw))) {
+            if (!(f.codec == kZstd && rleRun(reinterpret_cast<const unsigned char*>(f.payload.data()), f.payload.size(), f.raw, 0xFF))) {
                 unpackFrame(f, [&](const unsigned char* b, size_t n) {
                     for (size_t i = 0; i < n; ++i)
                         if (b[i] != 0xFF) bad("notes.bin is damaged");
@@ -1372,10 +1595,121 @@ private:
     uint32_t lastCh_ = 0;
 };
 
+// Version 2's notes.bin, record by record: each record one note, at the next
+// time or the same, of its kind - each place (a time's notes of one kind)
+// to the sink, once its records end.
+class RecordsReader {
+public:
+    RecordsReader(const Directory& d, size_t channels, const CellSink& sink) : d_(d), channels_(channels), sink_(sink) {}
+
+    // The notes of the frame (what it says it has, checked).
+    uint64_t frame(const Frame& f) {
+        if (f.kind != kRecords || f.bits || f.activeBytes || (f.flags & ~unsigned(kRunFlag))) bad("notes.bin is damaged");
+        // It starts where the last one ended.
+        if (f.st.row != rows_ || f.st.slot != (open_ ? kind_ : 0) || f.st.open != open_) bad("notes.bin is out of order");
+        uint64_t notes = 0;
+        if (!(f.flags & kRunFlag) && again_ && open_ && kind_ == againKind_ && f.codec == againCodec_ && f.raw == againRaw_ &&
+            f.ones == againNotes_ && f.payload == againPayload_) {
+            // The frame before it again (a place's notes in frames of their
+            // own): more notes of the open place, the same records.
+            if (UINT64_MAX - count_ < f.ones) bad("more than 2^64 notes in one place");
+            count_ += f.ones;
+            notes = f.ones;
+        } else if (f.flags & kRunFlag) {
+            // One record again and again: more notes of the open place.
+            if (!open_ || kind_ >= 64 || f.codec != kZstd || f.raw == 0 || f.ones != f.raw) bad("notes.bin is damaged");
+            const unsigned byte = kind_ * 2;
+            if (!rleRun(reinterpret_cast<const unsigned char*>(f.payload.data()), f.payload.size(), f.raw, byte)) {
+                unpackFrame(f, [&](const unsigned char* b, size_t n) {
+                    for (size_t i = 0; i < n; ++i)
+                        if (b[i] != byte) bad("notes.bin is damaged");
+                });
+            }
+            if (UINT64_MAX - count_ < f.raw) bad("more than 2^64 notes in one place");
+            count_ += f.raw;
+            notes = f.raw;
+        } else {
+            const std::string raw = unpackWhole(f);
+            const uint64_t rows = rows_, cells = cells_;
+            const uint32_t kind = kind_;
+            const bool open = open_;
+            In in(raw);
+            while (!in.done()) {
+                const unsigned char* at = in.p;
+                const uint64_t v = in.var();
+                if (uint64_t(in.p - at) != varLen(v)) bad("notes.bin is damaged");  // each record as short as it can be
+                record(v >> 1, (v & 1) != 0);
+                ++notes;
+            }
+            // Only more notes of the place open before it: its bytes kept, to
+            // know the frame if it comes again.
+            again_ = open && rows_ == rows && cells_ == cells && kind_ == kind;
+            if (again_) {
+                againKind_ = kind_;
+                againCodec_ = f.codec;
+                againRaw_ = f.raw;
+                againNotes_ = notes;
+                againPayload_ = f.payload;
+            }
+        }
+        if (notes == 0 || notes != f.ones) bad("notes.bin is damaged (a frame's notes)");
+        total_ += Count(notes);
+        return notes;
+    }
+    void finish() {
+        if (open_) place();
+        if (rows_ != d_.rows) bad("notes.bin is cut short");
+        if (total_ != d_.notes || cells_ != d_.cells) bad("notes.bin does not hold the notes it says");
+    }
+
+private:
+    void record(uint64_t kind, bool next) {
+        if (kind >= channels_) bad("notes.bin is damaged");
+        if (next) {
+            if (open_) place();
+            if (rows_ >= d_.rows) bad("notes.bin has more rows than rows.bin");
+            ++rows_;
+            open_ = true;
+            kind_ = uint32_t(kind);
+            count_ = 1;
+            return;
+        }
+        if (!open_) bad("notes.bin is damaged");  // the first note is at the first time
+        if (kind == kind_) {
+            if (count_ == UINT64_MAX) bad("more than 2^64 notes in one place");
+            ++count_;
+            return;
+        }
+        if (kind < kind_) bad("notes.bin is out of order");
+        place();
+        kind_ = uint32_t(kind);
+        count_ = 1;
+    }
+    void place() {
+        ++cells_;
+        sink_(rows_ - 1, kind_, count_);
+    }
+
+    const Directory& d_;
+    size_t channels_;
+    const CellSink& sink_;
+    uint64_t rows_ = 0, count_ = 0, cells_ = 0;
+    uint32_t kind_ = 0;
+    bool open_ = false;
+    Count total_;
+    bool again_ = false;  // the last frame of records was only more notes of the open place
+    uint32_t againKind_ = 0;
+    unsigned againCodec_ = 0;
+    uint64_t againRaw_ = 0, againNotes_ = 0;
+    std::string againPayload_;
+};
+
 // Everything of a split .ghx, checked: its JSON files, kinds, rows and
-// every note (each place in order to the sink).
+// every note (each place in order to the sink). Version 3 fills rows.inArray
+// as its rows are read (rows.key stays empty: each place has its time).
 struct Whole {
     Directory dir;
+    unsigned version = kVersionRecords;
     std::string song, stage, sections, events, chart, types;
     std::vector<std::string> typeNames;
     std::vector<Channel> channels;
@@ -1392,38 +1726,144 @@ void readJsonParts(Source& src, Whole& w) {
 }
 
 struct ReadHooks {
-    std::function<void(const Directory&)> directory;  // before anything big is read: may refuse it
+    std::function<void(const Directory&)> directory;  // before anything big is read: may refuse it (version 3: its counts)
     std::function<void(const Whole&)> ready;          // the files read, before the notes
     std::function<void(uint64_t)> frameNotes;         // each notes frame's notes, after it
 };
 
-void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const CellSink& sink) {
+// The version a split .ghx is of (its fifth byte).
+unsigned versionOf(Source& src) {
+    if (src.size() < kCmHead) bad("too short to be one");
+    unsigned char h[kCmHead];
+    src.read(0, h, kCmHead);
+    if (std::memcmp(h, kMagic, 4) != 0) bad("not a split .ghx");
+    if (h[4] != kVersion && h[4] != kVersionRecords && h[4] != kVersionCm) bad("a split .ghx of a later version");
+    return h[4];
+}
+
+json::Document parsedTypes(const std::string& types, std::vector<std::string>& names) {
+    json::Document t;
+    if (!t.parse(types) || t.root().type != json::Type::Array || t.size(t.root()) > kMaxTypes) bad("types.json is damaged");
+    for (size_t i = 0; i < t.size(t.root()); ++i) {
+        const json::Value& v = t.at(t.root(), i);
+        if (v.type != json::Type::String) bad("types.json is damaged");
+        names.emplace_back(t.str(v));
+    }
+    return t;
+}
+
+uint64_t markersIn(const json::Document& sections);
+
+// How far a version 3 file is read: its counts and two small files (the
+// song list's), every JSON file (the chart without notes), or all of it.
+enum class CmUpTo { info, json, all };
+
+// Version 3: the whole file in memory (its CRC-32 checked), then its one
+// stream in order - counts, files, kinds of note, rows - each place to the
+// sink as it comes.
+void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink, CmUpTo upTo) {
+    if (src.size() < kCmHead + kCmTail + 1 || src.size() > kCmMaxBytes) bad("cut short");
+    const std::string all = src.read(0, size_t(src.size()));
+    const auto* b = reinterpret_cast<const unsigned char*>(all.data());
+    if (uint32_t(mz_crc32(MZ_CRC32_INIT, b, all.size() - kCmTail)) != get32(b + all.size() - kCmTail)) bad("it is damaged");
+    w.version = kVersionCm;
+    cm::ChartReader r(std::string_view(all).substr(kCmHead, all.size() - kCmHead - kCmTail));
+    Directory& d = w.dir;
+    r.counts(d.notes, d.cells);
+    if (Count(d.cells) > d.notes || (d.cells == 0) != d.notes.isZero()) bad("its counts are damaged");
+    if (hooks && hooks->directory) hooks->directory(d);
+    r.part(cm::Part::song, w.song, kRawCap);
+    r.part(cm::Part::stage, w.stage, kRawCap);
+    if (upTo == CmUpTo::info) return;
+    r.part(cm::Part::sections, w.sections, kRawCap);
+    if (!r.part(cm::Part::events, w.events, kRawCap)) w.events.clear();
+    if (!r.part(cm::Part::chart, w.chart, kRawCap)) w.chart.clear();
+    r.part(cm::Part::types, w.types, kRawCap);
+    if (upTo == CmUpTo::json) return;
+    parsedTypes(w.types, w.typeNames);
+    const std::string channels = r.kinds(kMaxChannels);
+    In in(channels);
+    w.channels = readChannels(channels, w.typeNames.size(), in.var());
+    d.channels = w.channels.size();
+    {
+        json::Document sec;
+        if (!sec.parse(w.sections) || sec.root().type != json::Type::Array) bad("sections.json is damaged");
+        d.arrays = markersIn(sec);
+    }
+    d.rows = r.rows(d.arrays, d.cells);
+    if (d.rows && !d.channels) bad("channels.bin is damaged");
+    w.rows.inArray.assign(size_t(d.arrays), 0);
+    if (hooks && hooks->ready) hooks->ready(w);
+    PlaceRead pr;
+    std::vector<cm::Place> places;
+    uint64_t lastArray = 0, notes = 0;
+    for (uint64_t row = 0; row < d.rows; ++row) {
+        uint64_t key = 0, array = 0;
+        r.row(key, array, places);
+        if (array >= d.arrays || array < lastArray) bad("rows.bin is damaged");
+        if (!std::isfinite(timeOf(key))) bad("rows.bin has a time that is no number");
+        lastArray = array;
+        ++w.rows.inArray[size_t(array)];
+        pr.row = row;
+        pr.array = array;
+        pr.key = key;
+        for (const cm::Place& c : places) {
+            if (c.ch >= d.channels) bad("notes.bin is damaged");
+            notes = c.n.fits64() && UINT64_MAX - notes > c.n.w[0] ? notes + c.n.w[0] : UINT64_MAX;
+            if (!sink) continue;
+            pr.ch = c.ch;
+            pr.n = c.n;
+            (*sink)(pr);
+        }
+        if (hooks && hooks->frameNotes && (row % 4096 == 4095 || row + 1 == d.rows)) {
+            hooks->frameNotes(notes);
+            notes = 0;
+        }
+    }
+    r.finish();
+}
+
+void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const PlaceSink& sink) {
     Source src(path);
+    if (versionOf(src) == kVersionCm) return readCm(src, w, &hooks, &sink, CmUpTo::all);
     w.dir = readDirectory(src);
     if (hooks.directory) hooks.directory(w.dir);
     const Directory& d = w.dir;
     readJsonParts(src, w);
     w.types = readData(src, *d.find(kTypes));
-    {
-        json::Document t;
-        if (!t.parse(w.types) || t.root().type != json::Type::Array || t.size(t.root()) > kMaxTypes) bad("types.json is damaged");
-        for (size_t i = 0; i < t.size(t.root()); ++i) {
-            const json::Value& v = t.at(t.root(), i);
-            if (v.type != json::Type::String) bad("types.json is damaged");
-            w.typeNames.emplace_back(t.str(v));
-        }
-    }
+    parsedTypes(w.types, w.typeNames);
     w.channels = readChannels(readData(src, *d.find(kChannels)), w.typeNames.size(), d.channels);
     w.rows = readRows(readData(src, *d.find(kRows)), d);
     if (hooks.ready) hooks.ready(w);
-    NotesReader nr(d, w.channels.size(), sink);
+    uint64_t array = 0, arrayEnd = w.rows.inArray.empty() ? 0 : w.rows.inArray[0];
+    PlaceRead place;
+    const CellSink bits = [&](uint64_t row, uint32_t ch, uint64_t n) {
+        while (row >= arrayEnd && array + 1 < w.rows.inArray.size()) arrayEnd += w.rows.inArray[size_t(++array)];
+        place.row = row;
+        place.array = array;
+        place.key = w.rows.key[size_t(row)];
+        place.ch = ch;
+        place.n = Count(n);
+        sink(place);
+    };
+    w.version = d.version;
     PartReader pr(src, *d.find(kNotes), true);
     Frame f;
+    if (d.version == kVersion) {
+        NotesReader nr(d, w.channels.size(), bits);
+        while (pr.next(f)) {
+            const uint64_t n = nr.frame(f);
+            if (hooks.frameNotes) hooks.frameNotes(n);
+        }
+        nr.finish();
+        return;
+    }
+    RecordsReader rr(d, w.channels.size(), bits);
     while (pr.next(f)) {
-        const uint64_t n = nr.frame(f);
+        const uint64_t n = rr.frame(f);
         if (hooks.frameNotes) hooks.frameNotes(n);
     }
-    nr.finish();
+    rr.finish();
 }
 
 // The places of the notes in sections.json: 0, 1, 2... in order.
@@ -1497,6 +1937,10 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
 
 void setGhxLayout(GhxLayout l) { gLayout.store(int(l), std::memory_order_relaxed); }
 GhxLayout ghxLayout() { return GhxLayout(gLayout.load(std::memory_order_relaxed)); }
+void setGhxSplitCodec(GhxSplitCodec c) { gCodec.store(int(c), std::memory_order_relaxed); }
+GhxSplitCodec ghxSplitCodec() { return GhxSplitCodec(gCodec.load(std::memory_order_relaxed)); }
+void setGhxSplitNotes(GhxSplitNotes n) { gNotes.store(int(n), std::memory_order_relaxed); }
+GhxSplitNotes ghxSplitNotes() { return GhxSplitNotes(gNotes.load(std::memory_order_relaxed)); }
 
 bool isSplitGhxFile(const std::string& path) {
     try {
@@ -1513,8 +1957,21 @@ bool isSplitGhxFile(const std::string& path) {
 bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& err) {
     try {
         Source src(path);
+        if (versionOf(src) == kVersionCm) {
+            Whole w;
+            readCm(src, w, nullptr, nullptr, CmUpTo::info);
+            out = SplitGhxInfo{};
+            out.notes = w.dir.notes;
+            out.cells = w.dir.cells;
+            out.version = kVersionCm;
+            out.parts.push_back({"stream", src.size(), 0, 1});
+            out.song = std::move(w.song);
+            out.stage = std::move(w.stage);
+            return true;
+        }
         const Directory d = readDirectory(src);
         out = SplitGhxInfo{};
+        out.version = d.version;
         out.notes = d.notes;
         out.rows = d.rows;
         out.cells = d.cells;
@@ -1538,7 +1995,7 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
         StreamedNotes out;
         std::unique_ptr<StreamedNotesBuilder> b;
         bool each = false;
-        uint64_t array = 0, nextArrayRow = 0;
+        uint64_t array = 0;
         ReadHooks hooks;
         hooks.directory = [&](const Directory& d) {
             each = !(d.notes > Count(individual));
@@ -1551,17 +2008,19 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
             out.notes.reserve(size_t(each ? whole.dir.notes.sat64() : whole.dir.cells));
         };
         static const std::string none;
-        readWhole(path, w, hooks, [&](uint64_t row, uint32_t ch, uint64_t n) {
-            while (row >= nextArrayRow && array < w.rows.inArray.size()) {
+        readWhole(path, w, hooks, [&](const PlaceRead& p) {
+            while (array <= p.array) {  // the arrays up to this place's begun
                 b->beginArray();
-                nextArrayRow += w.rows.inArray[size_t(array++)];
+                ++array;
             }
-            const Channel& c = w.channels[ch];
-            const double t = timeOf(w.rows.key[size_t(row)]);
+            const Channel& c = w.channels[p.ch];
+            const double t = timeOf(p.key);
             const float len = bitsFloat(c.lengthBits);
-            for (uint64_t k = 0; k < (each ? n : 1); ++k) {
+            if (each && !p.n.fits64()) bad("notes.bin is damaged");
+            const uint64_t times = each ? p.n.w[0] : 1;
+            for (uint64_t k = 0; k < times; ++k) {
                 const size_t had = out.notes.size();
-                b->addCount(t, c.data, double(len), none, Count(each ? 1 : n), c.alt);
+                b->addCount(t, c.data, double(len), none, each ? Count(1) : p.n, c.alt);
                 if (out.notes.size() != had + 1) bad("a note the game does not take");
                 StreamedNote& one = out.notes.back();
                 one.length = len;  // to the bit (an endless hold too)
@@ -1569,7 +2028,7 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
             }
         });
         if (!b) bad("cut short");
-        while (array < w.rows.inArray.size()) {
+        while (array < w.dir.arrays) {
             b->beginArray();
             ++array;
         }
@@ -1592,8 +2051,12 @@ bool readSplitGhxChartJson(const std::string& path, std::string& out, std::strin
     try {
         Source src(path);
         Whole w;
-        w.dir = readDirectory(src);
-        readJsonParts(src, w);
+        if (versionOf(src) == kVersionCm) {
+            readCm(src, w, nullptr, nullptr, CmUpTo::json);
+        } else {
+            w.dir = readDirectory(src);
+            readJsonParts(src, w);
+        }
         // Each place in the notes left out: what is not a note stays.
         json::Document sec;
         if (!sec.parse(w.sections) || sec.root().type != json::Type::Array) bad("sections.json is damaged");
@@ -1643,6 +2106,63 @@ bool writeSplitGhx(const std::string& path, const std::string& skeleton, const S
 
 namespace {
 
+// The steps of the song's BPMs (the song's, then each change's): where the
+// times of its notes likely are, the codec's hints of its grid.
+std::vector<double> bpmSteps(const Parts& parts) {
+    std::vector<double> out;
+    const auto add = [&](const json::Value* bpm) {
+        if (!bpm || bpm->type != json::Type::Number || !(bpm->num > 0) || !std::isfinite(bpm->num)) return;
+        const double step = ((60.0 / bpm->num) * 1000.0) / 4.0;
+        if (out.size() < 8 && std::find(out.begin(), out.end(), step) == out.end()) out.push_back(step);
+    };
+    json::Document song, sections;
+    if (song.parse(parts.song) && song.root().type == json::Type::Object) add(song.get(song.root(), "bpm"));
+    if (sections.parse(parts.sections) && sections.root().type == json::Type::Array)
+        for (size_t i = 0; i < sections.size(sections.root()); ++i) {
+            const json::Value& sec = sections.at(sections.root(), i);
+            if (sec.type == json::Type::Object && json::Document::boolean(sections.get(sec, "changeBPM"), false))
+                add(sections.get(sec, "bpm"));
+        }
+    return out;
+}
+
+// Version 3: "GHXB", 3, the chart as one stream (ghx_cm.hpp: its counts,
+// files, kinds of note, then row by row its times and places), and the
+// CRC-32 of all before it.
+std::string packCm(const Parts& parts, const NotesPlan& plan, const std::string& types, const std::string& channels,
+                   const std::string& rows, GhxProgress* prog) {
+    cm::ChartWriter w;
+    w.counts(plan.total, plan.cells);
+    w.part(cm::Part::song, parts.song);
+    w.part(cm::Part::stage, parts.stage);
+    w.part(cm::Part::sections, parts.sections);
+    w.part(cm::Part::events, parts.events, !parts.events.empty());
+    w.part(cm::Part::chart, parts.chart, !parts.chart.empty());
+    w.part(cm::Part::types, types);
+    w.kinds(channels);
+    w.rows(rows, parts.arrays, bpmSteps(parts));
+    std::vector<cm::Place> places;
+    uint64_t key = 0, notes = 0, since = 0;
+    for (size_t a = 0; a + 1 < plan.arrayAt.size(); ++a)
+        for (size_t at = plan.arrayAt[a]; at < plan.arrayAt[a + 1];) {
+            at = placesAt(plan, at, plan.arrayAt[a + 1], key, places);
+            w.row(places.data(), places.size());
+            if (!prog) continue;
+            for (const cm::Place& c : places) notes = c.n.fits64() && UINT64_MAX - notes > c.n.w[0] ? notes + c.n.w[0] : UINT64_MAX;
+            if (++since == 4096) {
+                if (!ghxProgressWritten(notes)) bad(kGhxStopped);
+                notes = since = 0;
+            }
+        }
+    if (prog && !ghxProgressWritten(notes)) bad(kGhxStopped);
+    std::string file(kMagic, 4);
+    put8(file, kVersionCm);
+    file += w.finish();
+    put32(file, uint32_t(mz_crc32(MZ_CRC32_INIT, reinterpret_cast<const unsigned char*>(file.data()), file.size())));
+    if (file.size() > kCmMaxBytes) bad("more than a version 3 file holds (Options > GHX compression > Zstandard)");
+    return file;
+}
+
 bool writeSplit(const std::string& path, const std::string& skeleton, const StreamedNotes& sn, std::string& err,
                 GhxWriteStats* stats, bool asRead) {
     Parts parts;
@@ -1660,9 +2180,13 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
         if (!chartAsStreamed(c, j, sn2, err, true)) return false;
         return writeSplit(path, j, sn2, err, stats, true);
     }
+    const GhxSplitCodec codec = ghxSplitCodec();
+    const bool cmCodec = codec == GhxSplitCodec::Max;
+    const bool bits = ghxSplitNotes() == GhxSplitNotes::Bits;
+    const uint8_t version = cmCodec ? kVersionCm : bits ? kVersion : kVersionRecords;
     NotesPlan plan;
     try {
-        planNotes(sn, parts.arrays, plan);
+        planNotes(sn, parts.arrays, plan, cmCodec);
     } catch (const std::exception& e) {
         err = std::string("cannot write ") + path + ": " + e.what();
         return false;
@@ -1677,14 +2201,26 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
     }
     const bool packed = zst::isPackedChart(path);
     {
-        // Room for it at least: 4 bytes for each 2^20 notes in one place, a
-        // bit for each of the others.
+        // Room for it at least. Version 1: a bit a note (packed: 4 bytes for
+        // each 2^20 notes in one place of a million or more). Version 2: each
+        // note's record (unpacked: all of them; packed: 4 bytes for each 128
+        // Ki notes in one place of a million or more). Version 3: about 16
+        // bytes a place at the most.
         double need = double(1u << 20);
         std::vector<Cell> cells;
-        for (size_t a = 0; a + 1 < plan.arrayAt.size(); ++a)
+        if (cmCodec) need += double(plan.cells) * 16.0;
+        for (size_t a = 0; !cmCodec && a + 1 < plan.arrayAt.size(); ++a)
             for (size_t at = plan.arrayAt[a]; at < plan.arrayAt[a + 1];) {
                 at = rowAt(plan, at, plan.arrayAt[a + 1], cells);
-                for (const Cell& c : cells) need += c.n >= kRunMin ? double(c.n) / (8.0 * kRleBlock) * 4.0 : double(c.n) / 8.0;
+                for (const Cell& c : cells) {
+                    const bool stored = codec == GhxSplitCodec::None || c.n < kRunMin;
+                    if (bits) {
+                        need += stored ? double(c.n) / 8.0 : double(c.n) / (8.0 * kRleBlock) * 4.0;
+                        continue;
+                    }
+                    const double rec = double(varLen(uint64_t(c.ch) * 2 + 1));
+                    need += stored || rec > 1 ? double(c.n) * rec : double(c.n) / kRleBlock * 4.0;
+                }
             }
         st.estimate = uint64_t(std::min(need, 1.8e19));
         std::error_code ec;
@@ -1702,9 +2238,9 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
     Digest meant;
     std::string channels, rows;
     try {
-        digestPlan(plan, meant);
+        digestPlan(plan, meant, cmCodec);
         channels = channelsBin(plan);
-        rows = rowsBin(plan);
+        rows = rowsBin(plan, cmCodec);
     } catch (const std::exception& e) {
         err = std::string("cannot write ") + path + ": " + e.what();
         return false;
@@ -1722,53 +2258,61 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
     bool ok = true;
     Sink s;
     s.f = f;
+    s.stored = codec == GhxSplitCodec::None;
     try {
-        std::string head(kMagic, 4);
-        put8(head, kVersion);
-        head.append(kHeaderBytes - 5, '\0');
-        s.write(head);
-        writeData(s, kSong, parts.song);
-        writeData(s, kStage, parts.stage);
-        writeData(s, kSections, parts.sections);
-        if (!parts.events.empty()) writeData(s, kEvents, parts.events);
-        if (!parts.chart.empty()) writeData(s, kChartPart, parts.chart);
-        writeData(s, kTypes, types);
-        writeData(s, kChannels, channels);
-        writeData(s, kRows, rows);
-        writeNotes(s, plan, prog);
-        // The directory, then the end.
-        std::string dir(kDirTag, 4);
-        putVar(dir, s.parts.size());
-        for (const Sink::Part& p : s.parts) {
-            putVar(dir, p.name.size());
-            dir += p.name;
-            put64(dir, p.offset);
-            put64(dir, p.bytes);
-            putVar(dir, p.frames);
-            putVar(dir, p.raw);
-            dir.append(sv(p.chainHash));
+        if (cmCodec) {
+            s.write(packCm(parts, plan, types, channels, rows, prog));
+            st.bytes = s.at;
+            st.blocks = 1;
+        } else {
+            std::string head(kMagic, 4);
+            put8(head, version);
+            head.append(kHeaderBytes - 5, '\0');
+            s.write(head);
+            writeData(s, kSong, parts.song);
+            writeData(s, kStage, parts.stage);
+            writeData(s, kSections, parts.sections);
+            if (!parts.events.empty()) writeData(s, kEvents, parts.events);
+            if (!parts.chart.empty()) writeData(s, kChartPart, parts.chart);
+            writeData(s, kTypes, types);
+            writeData(s, kChannels, channels);
+            writeData(s, kRows, rows);
+            if (bits) writeNotes(s, plan, prog);
+            else writeRecords(s, plan, prog);
+            // The directory, then the end.
+            std::string dir(kDirTag, 4);
+            putVar(dir, s.parts.size());
+            for (const Sink::Part& p : s.parts) {
+                putVar(dir, p.name.size());
+                dir += p.name;
+                put64(dir, p.offset);
+                put64(dir, p.bytes);
+                putVar(dir, p.frames);
+                putVar(dir, p.raw);
+                dir.append(sv(p.chainHash));
+            }
+            putVar(dir, parts.arrays);
+            putVar(dir, plan.rows);
+            putVar(dir, plan.channels.size());
+            putVar(dir, plan.cells);
+            const std::string total = plan.total.str();
+            putVar(dir, total.size());
+            dir += total;
+            const uint64_t dirAt = s.at;
+            s.write(dir);
+            Sha256 h;
+            h.update(dir.data(), dir.size());
+            std::string foot;
+            put64(foot, dirAt);
+            put64(foot, dir.size());
+            foot.append(sv(h.finish()));
+            foot.append(kFooterTag, 4);
+            put8(foot, version);
+            foot.append(3, '\0');
+            s.write(foot);
+            st.bytes = s.at;
+            for (const Sink::Part& p : s.parts) st.blocks += p.frames;
         }
-        putVar(dir, parts.arrays);
-        putVar(dir, plan.rows);
-        putVar(dir, plan.channels.size());
-        putVar(dir, plan.cells);
-        const std::string total = plan.total.str();
-        putVar(dir, total.size());
-        dir += total;
-        const uint64_t dirAt = s.at;
-        s.write(dir);
-        Sha256 h;
-        h.update(dir.data(), dir.size());
-        std::string foot;
-        put64(foot, dirAt);
-        put64(foot, dir.size());
-        foot.append(sv(h.finish()));
-        foot.append(kFooterTag, 4);
-        put8(foot, kVersion);
-        foot.append(3, '\0');
-        s.write(foot);
-        st.bytes = s.at;
-        for (const Sink::Part& p : s.parts) st.blocks += p.frames;
     } catch (const std::exception& e) {
         err = std::string_view(e.what()) == kGhxStopped ? std::string(kGhxStopped) : "cannot write " + path + ": " + e.what();
         ok = false;
@@ -1800,7 +2344,6 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
         }
         Whole w;
         Digest got;
-        uint64_t arrayAt = 0, arrayEnd = 0;
         ReadHooks hooks;
         hooks.ready = [&](const Whole& whole) {
             for (const Channel& c : whole.channels)
@@ -1808,25 +2351,13 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
             if (whole.song != parts.song || whole.stage != parts.stage || whole.sections != parts.sections ||
                 whole.events != parts.events || whole.chart != parts.chart || whole.types != types)
                 bad("its JSON came back different");
-            if (!whole.rows.inArray.empty()) {
-                arrayEnd = whole.rows.inArray[0];
-                got.u64(arrayEnd);
-            }
         };
         hooks.frameNotes = [&](uint64_t n) {
             if (prog && !ghxProgressWritten(n)) bad(kGhxStopped);
         };
-        readWhole(tmp, w, hooks, [&](uint64_t row, uint32_t ch, uint64_t n) {
-            while (row >= arrayEnd && arrayAt + 1 < w.rows.inArray.size()) {
-                arrayEnd += w.rows.inArray[size_t(++arrayAt)];
-                got.u64(w.rows.inArray[size_t(arrayAt)]);
-            }
-            got.u64(row);
-            got.u64(w.rows.key[size_t(row)]);
-            got.u64(ch);
-            got.u64(n);
-        });
-        while (arrayAt + 1 < w.rows.inArray.size()) got.u64(w.rows.inArray[size_t(++arrayAt)]);
+        readWhole(tmp, w, hooks, [&](const PlaceRead& p) { got.place(p.row, p.array, p.key, p.ch, p.n); });
+        if (w.version != version) bad("it came back of another version");
+        for (const uint64_t r : w.rows.inArray) got.u64(r);
         if (got.h.finish() != meant.h.finish()) bad("its notes came back different");
     } catch (const std::exception& e) {
         fs::remove(u8path(tmp), ec);

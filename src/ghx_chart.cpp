@@ -657,7 +657,7 @@ bool unitStageable(const std::string& skeleton,const StreamedNotes& sn){
 bool writeGhx(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& err,GhxWriteStats* stats,bool countEachOnce){
     // Each stack once would leave notes out: no file the game writes does.
     if(countEachOnce){err="GHX refuses count expansion or count reduction";return false;}
-    // Options > GHX layout (3.0.5): the notes in a file of their own, a bit each.
+    // Options > GHX layout (3.0.5): the notes in a file of their own, a record each.
     if(ghxLayout()==GhxLayout::Split)return writeSplitGhx(path,skeleton,sn,err,stats);
 #ifdef GH_ENABLE_GHX
     if(sn.notes.size()<=ghxListedPast()&&unitStageable(skeleton,sn)){
@@ -682,7 +682,7 @@ bool writeChartAsGhx(const std::string& path,const Chart& chart,std::string& err
 }
 bool writeOwnChart(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& saved,std::string& err,GhxWriteStats* stats){
     saved=path;
-    if(ghxLayout()==GhxLayout::Split)return writeSplitGhx(path,skeleton,sn,err,stats);  // any number of notes, a bit each
+    if(ghxLayout()==GhxLayout::Split)return writeSplitGhx(path,skeleton,sn,err,stats);  // any number of notes, a record each
     if(!(streamedTotal(sn)>Count(ghxListedPast())))return writeGhx(path,skeleton,sn,err,stats);
     // Past a billion (issue #124): every note listed all the same, whatever
     // the file's size and their number (2.9.1: past 2^64 too) - when the disk

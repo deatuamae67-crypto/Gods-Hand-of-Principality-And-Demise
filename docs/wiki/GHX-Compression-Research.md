@@ -253,3 +253,40 @@ The paged editor's GHX and JSON exports report preparing, writing, independent v
 ### Explicit GHX export entry points
 
 In every build (with `GH_ENABLE_GHX` or the default `GH_GHX_PORTABLE_FULL`), the regular editor offers **Export GHX copy** and SNIFF offers a GHX target. Both refuse grouped counts, AutoChart and compressed-spam sources instead of expanding a cell into artificial note records. Their current UI implementations stage an edited/generated Psych JSON file (maximum one million unit records), then verify the exact occurrence count and publish a fresh `-ghx-export.ghx` copy; they do not overwrite existing charts. The streaming converter (including `--convert in.json out.ghx`) accepts only a physical Psych JSON source with no transformations and preserves the exact ordered records and metadata with the existing native verifier. It uses the explicit admission budget and destination free-space preflight. Existing destination files are refused. These exports use indexed GHX1 revision 4, not the experimental GHXS v10 transport. The editor/SNIFF copy actions are synchronous in this initial integration; large sources should use the streaming converter or the existing paged editor. Structural and source-count verification is not a blanket WR approval for metadata/events or provenance.
+
+## The split layout's own context mixing (Pulseforge 3.0.5)
+
+Not GHX research: the engine's split `.ghx` (see [GHX](GHX.md#the-split-layout-305)).
+Unpacked, its notes are one record per note (`varint(kind × 2 + next)`, about
+a byte), as The Biggest FNF Charts List's rules want every note's own entry.
+**Maximum** packs that chart - its JSON files, its kinds of note, its times and
+every record - as one stream of context mixing written for it (`ghx_cm.hpp`,
+no code taken from PAQ, lpaq or zpaq):
+
+- one binary arithmetic coder (32-bit, carry-less) and one set of models for
+  the whole chart, integers only (so 32-bit x87 builds decode the same);
+- each bit predicted by several hashed contexts (bit histories and adaptive
+  probabilities), mixed in the logistic domain by weights chosen by a small
+  context and trained as it goes, then refined by an APM;
+- JSON as text with the key, the value the same key had before and numbers
+  that count up; the times on the song's BPM grids (binary and decimal grids
+  tried, the cheapest kept), off-grid times as residuals; each row's places
+  from what each lane had in the rows before; a place's length (how many
+  records of one kind follow one another at one time: a run, as Zstandard
+  codes runs in RLE blocks and LZMA in its matches) from the same lane's last
+  two lengths and how it changed.
+
+Measured with the engine (`--ghx-compression max --convert`), whole files:
+
+| Chart | Notes | Maximum | Compared with |
+|---|---|---|---|
+| nine of the game's own charts | 4,110 | 3,497 bytes | paq8px -9LT on their JSON (minified): 8,069 bytes |
+| Abode of the Dead | 1,038,194,295,406,872 | 28,006 bytes (2.16 × 10^-10 bits a note) | Zstandard with the notes as bits (GHX notes → Bits, a bit a note; the first split layout, byte for byte): 3,021,163 bytes as `.ghx.zst` (2.33 × 10^-8) |
+| Fast boot | 463,205,366,907,408 | 414,507 bytes | Zstandard with the notes as bits: 30,474,163 bytes as `.ghx.zst` (5.26 × 10^-7) |
+| a place of 2^80 + 5 notes, twice | 2.4 × 10^24 | 70 bytes | - |
+
+Writing it is one pass over the places (not the notes): Abode of the Dead is
+read and written again, checked, in 0.8 s. A file's size grows with its
+places and times, not with how many notes stack at one place; it can never be
+smaller than what tells its places and times apart, which is why a chart of
+many different times costs more than one spam of the same size.

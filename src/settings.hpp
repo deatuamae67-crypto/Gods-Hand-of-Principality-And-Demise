@@ -543,9 +543,20 @@ struct Settings {
     int ghxCheck = 0;
     // GHX layout (3.0.5, the owner's design): how .ghx and .ghx.zst charts
     // are written. 1 split (ghx_split.hpp: the notes in a file of their own,
-    // a bit each, beside the song's, background's, sections' and events'
-    // files), 0 records (GHX's own, a record a note, as up to 3.0.4). Both read.
+    // a bit or a record each, beside the song's, background's, sections' and
+    // events' files), 0 records (GHX's own, as up to 3.0.4). Both read.
     int ghxLayout = 1;
+    // GHX compression (3.0.5): how a split .ghx is packed (ghx_split.hpp,
+    // GhxSplitCodec). 1 Maximum (version 3: the engine's own context
+    // mixing), 0 Zstandard (version 1 or 2: each file's frames packed with
+    // Zstandard), 2 None (version 1 or 2 unpacked: every note's bit or record
+    // as it is). All read; every note a bit or a record of its own in each.
+    int ghxCompression = 1;
+    // GHX notes (3.0.5): how a split .ghx keeps its notes (GhxSplitNotes).
+    // 0 Bits (version 1: the notes as a matrix of 0s and 1s, a bit a note),
+    // 1 Records (version 2: a record a note). Both read; Maximum packs either
+    // into the same file.
+    int ghxNotes = 0;
     bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
@@ -922,6 +933,8 @@ struct Settings {
         f("loadingTips", loadingTips, 0, 2);
         f("ghxCheck", ghxCheck, 0, 2);
         f("ghxLayout", ghxLayout, 0, 1);
+        f("ghxCompression", ghxCompression, 0, 2);
+        f("ghxNotes", ghxNotes, 0, 1);
         f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);

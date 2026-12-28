@@ -38,13 +38,24 @@ ZST_FRAME = 64 << 20  # bytes of the chart a frame
 ZST_LEVEL, ZST_WINDOW = 3, 23  # zstd's default level; 8 MiB back, what the game's unpacking keeps
 
 
+def packed_ghx(path):
+    """A split .ghx packed with the engine's own context mixing (3.0.5: "GHXB",
+    version 3) packs no smaller: stored, read where it is."""
+    if not path.lower().endswith('.ghx'):
+        return False
+    try:
+        with open(path, 'rb') as f:
+            return f.read(5) == b'GHXB\x03'
+    except OSError:
+        return False
+
 def add(zip_path, pairs):
     with zipfile.ZipFile(zip_path, 'a', allowZip64=True) as zf:
         have = set(zf.namelist())
         for src, name in pairs:
             if name in have:
                 raise SystemExit('already in the zip: ' + name)
-            stored = os.path.splitext(src)[1].lower() in STORED
+            stored = os.path.splitext(src)[1].lower() in STORED or packed_ghx(src)
             zf.write(src, name, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED, compresslevel=6)
             print(name, os.path.getsize(src), flush=True)
 

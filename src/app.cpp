@@ -214,12 +214,20 @@ void App::applyVolumes() {
 }
 
 namespace {
-int gGhxLayoutArg = -1;  // --ghx-layout records|split: for this run, over Options > GHX layout
+int gGhxLayoutArg = -1;       // --ghx-layout records|split: for this run, over Options > GHX layout
+int gGhxCompressionArg = -1;  // --ghx-compression max|zstd|none: for this run, over Options > GHX compression
+int gGhxNotesArg = -1;        // --ghx-notes bits|records: for this run, over Options > GHX notes
+
+void applyGhxWriting(const Settings& s) {
+    setGhxLayout(GhxLayout(gGhxLayoutArg >= 0 ? gGhxLayoutArg : s.ghxLayout));
+    setGhxSplitCodec(GhxSplitCodec(gGhxCompressionArg >= 0 ? gGhxCompressionArg : s.ghxCompression));
+    setGhxSplitNotes(GhxSplitNotes(gGhxNotesArg >= 0 ? gGhxNotesArg : s.ghxNotes));
+}
 }
 
 void App::saveSettings() {
     applyCountFormat();
-    setGhxLayout(GhxLayout(gGhxLayoutArg >= 0 ? gGhxLayoutArg : settings.ghxLayout));
+    applyGhxWriting(settings);
     settings.save(userDir + "settings.cfg");
 }
 
@@ -552,7 +560,18 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--with-muted")) countWithMuted = true;  // --count-flp: muted clips counted too
         else if (!std::strcmp(a, "--sha256")) countSha = true;            // --count-flp: the file's SHA-256 too
         else if (!std::strcmp(a, "--no-patterns")) countPatterns = false; // --count-flp: no line per pattern
-        else if (!std::strcmp(a, "--convert")) {
+        else if (!std::strcmp(a, "--ghx-unpack")) {  // <in> <out.ghx>: a chart as a split .ghx with nothing packed (3.0.5)
+            // Every note's bit or record as it is (Options > GHX notes, or
+            // --ghx-notes): what any split .ghx, packed in any way, unpacks
+            // to - the same as --ghx-layout split --ghx-compression none
+            // --convert.
+            gGhxLayoutArg = 1;
+            gGhxCompressionArg = int(GhxSplitCodec::None);
+            setGhxLayout(GhxLayout::Split);
+            setGhxSplitCodec(GhxSplitCodec::None);
+            convertIn = next();
+            convertOut = next();
+        } else if (!std::strcmp(a, "--convert")) {
             convertIn = next();
             convertOut = next();
         } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
@@ -562,11 +581,29 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--ghx-layout")) {  // records | split: how .ghx charts are written (3.0.5)
             const std::string v = next();
             if (v != "records" && v != "split") {
-                std::fprintf(stderr, "--ghx-layout: records (GHX's own, a record a note) or split (the notes a bit each)\n");
+                std::fprintf(stderr, "--ghx-layout: records (GHX's own) or split (the chart in files of its own)\n");
                 return 2;
             }
             gGhxLayoutArg = v == "split" ? 1 : 0;
             setGhxLayout(GhxLayout(gGhxLayoutArg));
+        } else if (!std::strcmp(a, "--ghx-compression")) {  // max | zstd | none: how a split .ghx is packed (3.0.5)
+            const std::string v = next();
+            if (v != "max" && v != "zstd" && v != "none") {
+                std::fprintf(stderr, "--ghx-compression: max (the engine's own context mixing), zstd or none (every note's "
+                                     "bit or record as it is)\n");
+                return 2;
+            }
+            gGhxCompressionArg = int(v == "max" ? GhxSplitCodec::Max : v == "zstd" ? GhxSplitCodec::Zstd : GhxSplitCodec::None);
+            setGhxSplitCodec(GhxSplitCodec(gGhxCompressionArg));
+        } else if (!std::strcmp(a, "--ghx-notes")) {  // bits | records: how a split .ghx keeps its notes (3.0.5)
+            const std::string v = next();
+            if (v != "bits" && v != "records") {
+                std::fprintf(stderr, "--ghx-notes: bits (the notes as a matrix of 0s and 1s, a bit a note) or records (a "
+                                     "record a note)\n");
+                return 2;
+            }
+            gGhxNotesArg = int(v == "bits" ? GhxSplitNotes::Bits : GhxSplitNotes::Records);
+            setGhxSplitNotes(GhxSplitNotes(gGhxNotesArg));
         }  // a .mid's ticks a quarter note, 96 to 15630 (issue #233)
         else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
@@ -762,7 +799,7 @@ int App::run(int argc, char** argv) {
     // Big charts read once load from here afterwards (chart_stream.hpp).
     setChartCacheDir(userDir + "cache/charts/");
     setGhxCheckMode(settings.ghxCheck);  // issue #228 (again at each song's start: Options may change it)
-    setGhxLayout(GhxLayout(gGhxLayoutArg >= 0 ? gGhxLayoutArg : settings.ghxLayout));  // Options > GHX layout (3.0.5)
+    applyGhxWriting(settings);  // Options > GHX layout and GHX compression (3.0.5)
     if (trainCli) {
         // godshand --train-autochart [--base dir]: AutoChart learns from every
         // charted song of the mods, without the window; the game uses the
