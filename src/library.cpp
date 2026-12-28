@@ -12,6 +12,7 @@
 
 #include "autochart.hpp"
 #include "chart_stream.hpp"
+#include "ghx_split.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_psych_policy.hpp"
 #include "common.hpp"
@@ -335,7 +336,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             // read whole when the chart can be: run by run past ten million
             // records (ghx_listed.hpp).
             std::string pagedWhy;
-            if (pagedGhx && hasGhxExtension(from) && !mirror &&
+            if (pagedGhx && hasGhxExtension(from) && !mirror && !isSplitGhxFile(from) &&  // a split .ghx: read whole (ghx_split.hpp)
                 ghxDeclaredNotes(from) <= ghxDesktopAdmission().maxNotes) {
                 try {
                     p.paged=std::make_unique<GhxGameplaySource>(from,diff,extraKeys,ghxDesktopAdmission());

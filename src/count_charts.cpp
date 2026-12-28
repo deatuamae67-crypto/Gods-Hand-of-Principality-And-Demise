@@ -27,6 +27,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "ghx_split.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_physical.hpp"
 #include "json.hpp"
@@ -2069,7 +2070,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     // A .ghx into x.ghx.zst, the chart unchanged: its bytes packed as they are.
     if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
         if (!packGhxFile(in, out, err)) return false;
-        return done(Count(ghxDeclaredNotes(in)), "(.ghx.zst: the .ghx packed as it is, seekable)");
+        Count notes(ghxDeclaredNotes(in));
+        if (SplitGhxInfo si; isSplitGhxFile(in) && readSplitGhxInfo(in, si, err)) notes = si.notes;  // past 2^64 too
+        return done(notes, "(.ghx.zst: the .ghx packed as it is, seekable)");
     }
     // A .thr into x.thr.zst (issue #246) likewise: the archive packed as it is,
     // every chart of a bundle (a song's difficulties) and every record kept.
@@ -2111,8 +2114,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     // is (its numbers' digits kept). An FNC1 of cells counting more, and a
     // JSON this importer turns away (a Haxe extra, another layout), are
     // listed below, note by note; a .thr or an FNC1 of single notes it turns
-    // away is damaged: refused, nothing written.
-    if (toGhx && !fromFlp && !edit) {
+    // away is damaged: refused, nothing written. (With Options > GHX layout
+    // on Split, 3.0.5, the notes are read and written split, below.)
+    if (toGhx && !fromFlp && !edit && ghxLayout() == GhxLayout::Records) {
         const auto kind = countChartKind(in);
         GhxWriteStats st;
         std::string why;
@@ -2161,6 +2165,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         // them (2.9.1); what the disk cannot hold listed (or a file could
         // not, past 8 EiB) is not written.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
+        if (isSplitGhxFile(written))  // Options > GHX layout: Split (3.0.5)
+            return done(st.total, "(.ghx split: " + std::to_string(st.blocks) + (st.blocks == 1 ? " frame" : " frames") +
+                                      ", each note a bit of its own)");
         return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
                                   (st.listed ? ", every note listed (revision 3)" : std::string()) +
                                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +

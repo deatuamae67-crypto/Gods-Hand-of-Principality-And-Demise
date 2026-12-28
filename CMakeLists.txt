@@ -212,6 +212,7 @@ add_library(gh_core STATIC
   src/chart_midi.cpp
   src/ghx_chart.cpp
   src/ghx_listed.cpp
+  src/ghx_split.cpp
   src/ghx_pages.cpp
   src/synth.cpp
   src/composer.cpp

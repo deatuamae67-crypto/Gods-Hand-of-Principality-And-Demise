@@ -1595,6 +1595,10 @@ How the FPS counter looks: the game's own, or as Psych Engine's ("FPS: 60", red 
 Decimals of the seconds in the audio visualizer's time, as Time text precision gives the time bar's.	Décimales des secondes dans le temps du visualiseur audio, comme la Précision du temps en donne à celui de la barre de temps.
 GHX notes check	Vérification des notes GHX
 A .ghx listing trillions of notes (every note) is checked note by note as it loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.	Un .ghx qui liste des billions de notes (every note) est vérifié note par note au chargement : le SHA-256 de chaque copie, des minutes pour les plus gros. Première fois : une fois, puis le fichier est reconnu à ses propres octets (s'il change en quoi que ce soit, il est vérifié à nouveau). À chaque fois : à chaque chargement. Jamais : seulement ses autres vérifications.
+GHX layout	Organisation du GHX
+How the game writes .ghx and .ghx.zst charts (the chart editor, the converter, SNIFF). Split: the chart in files of its own inside it - one with the notes alone, each note a bit, and others with the song, its background (stage and characters), sections, events and note types - many times smaller, every note still one of its own. Records: GHX's own layout, a record for each note, as up to 3.0.4. Both are read.	Comment le jeu écrit les charts .ghx et .ghx.zst (l'éditeur de charts, le convertisseur, SNIFF). Séparé : le chart en fichiers à lui à l'intérieur - un avec les notes seules, chaque note un bit, et d'autres avec la chanson, son décor (scène et personnages), les sections, les événements et les types de notes - bien plus petit, chaque note restant une note à part. Enregistrements : l'organisation propre au GHX, un enregistrement par note, comme jusqu'à la 3.0.4. Les deux sont lus.
+Split	Séparé
+Records	Enregistrements
 First time	Première fois
 Every time	À chaque fois
 Pop-ups over notes	Pop-ups devant les notes

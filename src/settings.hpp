@@ -541,6 +541,11 @@ struct Settings {
     // a chart listing trillions of them (minutes to work out). 0 the first
     // time a file is read (then known by its own bytes), 1 every time, 2 never.
     int ghxCheck = 0;
+    // GHX layout (3.0.5, the owner's design): how .ghx and .ghx.zst charts
+    // are written. 1 split (ghx_split.hpp: the notes in a file of their own,
+    // a bit each, beside the song's, background's, sections' and events'
+    // files), 0 records (GHX's own, a record a note, as up to 3.0.4). Both read.
+    int ghxLayout = 1;
     bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
@@ -916,6 +921,7 @@ struct Settings {
         f("ratingNames", ratingNames);
         f("loadingTips", loadingTips, 0, 2);
         f("ghxCheck", ghxCheck, 0, 2);
+        f("ghxLayout", ghxLayout, 0, 1);
         f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);

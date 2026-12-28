@@ -19,9 +19,12 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "chart.hpp"
@@ -32,8 +35,10 @@
 #include "ghx_chart.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_editor.hpp"
-#include "ghx_listed.hpp"
 #endif
+#include "ghx_listed.hpp"
+#include "ghx_split.hpp"
+#include "json.hpp"
 #include "ghx/reader.hpp"
 #include "ghx/temporal.hpp"
 #include "sniff.hpp"
@@ -1563,6 +1568,342 @@ void testPackedWrite(const fs::path& base) {
     }
     setGhxListedPast(0);
 }
+
+// ------------------------------------------------ the split layout ----
+// 3.0.5 (ghx_split.hpp): the chart in files of its own inside the .ghx - the
+// notes alone, a bit each, and the song's, background's, sections', events'
+// and note types' files beside them.
+
+using SplitKey = std::tuple<uint64_t, int, uint32_t, std::string, bool>;  // time's bits, lane, hold's bits, type, alt
+// Each array's notes however they are stacked or ordered: how many of each.
+std::vector<std::map<SplitKey, Count>> splitNotesOf(const StreamedNotes& sn) {
+    std::vector<std::map<SplitKey, Count>> out;
+    for (size_t a = 0; a + 1 < sn.rangeStart.size(); ++a) {
+        auto& m = out.emplace_back();
+        for (size_t i = sn.rangeStart[a]; i < sn.rangeStart[a + 1]; ++i) {
+            const StreamedNote& n = sn.notes[i];
+            const Count c = sn.countAt(i);
+            if (c.isZero()) continue;
+            uint64_t tb;
+            std::memcpy(&tb, &n.time, 8);
+            const float len = n.length == 0 ? 0.0f : n.length;
+            uint32_t lb;
+            std::memcpy(&lb, &len, 4);
+            m[{tb, n.noteData(), lb, n.typeIdx() ? sn.types.at(n.typeIdx() - 1) : std::string(), n.alt()}] += c;
+        }
+    }
+    return out;
+}
+
+std::string splitPsychJson() {
+    std::string j =
+        "{\"song\":{\"song\":\"Split Song\",\"bpm\":150,\"speed\":2.4,\"needsVoices\":true,\"player1\":\"bf\",\"player2\":\"dad\","
+        "\"gfVersion\":\"gf\",\"stage\":\"spooky\",\"events\":[[1000,[[\"Hey!\",\"BF\",\"0.6\"]]],[2500,[[\"Change Scroll Speed\",\"1.5\",\"1\"]]]],"
+        "\"notes\":[";
+    for (int s = 0; s < 5; ++s) {
+        j += std::string(s ? "," : "") + "{\"mustHitSection\":" + (s % 2 ? "true" : "false") + ",\"lengthInSteps\":16,\"sectionNotes\":[";
+        bool first = true;
+        auto add = [&](const std::string& n) {
+            j += (first ? "" : ",") + n;
+            first = false;
+        };
+        const int t0 = s * 1600;
+        if (s == 1)
+            for (int k = 0; k < 700; ++k) add("[" + std::to_string(t0) + ",3,0]");  // a stack of 700
+        if (s == 2) {
+            add("[" + std::to_string(t0) + ",1,0,true]");  // an alt note
+            add("[" + std::to_string(t0 + 4) + ",2,0,\"Hurt Note\"]");
+            add("[" + std::to_string(t0 + 9) + ",-1,\"Hey!\",\"GF\",\"0.4\"]");  // an old event among the notes
+        }
+        if (s == 3) {
+            add("[" + std::to_string(t0) + ",0,0]");  // both sides at once
+            add("[" + std::to_string(t0) + ",4,0]");
+        }
+        for (int k = 0; k < 64; ++k)
+            add("[" + std::to_string(t0 + 25 + k * 12) + "." + std::to_string(k % 10) + "," + std::to_string(k % 8) + "," +
+                (k % 6 == 0 ? "187.5" : "0") + (k % 11 == 0 ? ",\"GF Sing\"" : "") + "]");
+        j += "]}";
+    }
+    j += "]},\"generatedBy\":\"gh_tests\",\"extra\":{\"a\":[1,2,3]}}";
+    return j;
+}
+
+// One array of notes as the game holds them, and a chart with one section around it.
+const char* kSplitOneSection = "{\"song\":{\"song\":\"Made\",\"bpm\":120,\"speed\":2,\"player1\":\"bf\",\"player2\":\"dad\","
+                               "\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[{\"__gh_stream\":0}]}]}}";
+
+void testSplit(const fs::path& base) {
+    const GhxLayout was = ghxLayout();
+    setGhxLayout(GhxLayout::Split);
+    const fs::path d = base / "split";
+    fs::create_directories(d);
+    std::string err, why, saved;
+    // A chart with all there is: holds, types, alt notes, a stack, an old
+    // event among the notes, both sides at once, the background's names,
+    // the song's events and the chart's own keys.
+    put(d / "song.json", splitPsychJson());
+    std::string sj;
+    StreamedNotes nj;
+    CHECK(streamChartSkeleton(str(d / "song.json"), sj, nj, err));
+    const uint64_t expected = 5 * 64 + 700 + 2 + 2;
+    GhxWriteStats st;
+    const bool wrote = writeOwnChart(str(d / "song.ghx"), sj, nj, saved, err, &st);
+    if (!wrote) std::printf("    split song.ghx: %s\n", err.c_str());
+    CHECK(wrote && saved == str(d / "song.ghx") && st.total == Count(expected) && st.notes == expected && !st.listed);
+    CHECK(isSplitGhxFile(str(d / "song.ghx")) && isGhxChart(str(d / "song.ghx")) && ghxDeclaredNotes(str(d / "song.ghx")) == expected);
+    CHECK(!fs::exists(d / "song.ghx.part"));
+    {
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "song.ghx"), info, err) && info.notes == Count(expected) && info.arrays == 5);
+        std::vector<std::string> names;
+        for (const auto& p : info.parts) names.push_back(p.name);
+        CHECK((names == std::vector<std::string>{"song.json", "stage.json", "sections.json", "events.json", "chart.json", "types.json",
+                                                 "channels.bin", "rows.bin", "notes.bin"}));
+        CHECK(info.stage.find("\"player2\":\"dad\"") != std::string::npos && info.stage.find("\"stage\":\"spooky\"") != std::string::npos &&
+              info.song.find("\"player2\"") == std::string::npos && info.song.find("\"song\":\"Split Song\"") != std::string::npos);
+    }
+    const ChartPeek pk = peekGhxChart(str(d / "song.ghx"));
+    CHECK(pk.isChart && pk.song == "Split Song" && pk.player2 == "dad" && pk.stage == "spooky");
+    // Every note back, each one of its own.
+    {
+        std::string sk;
+        StreamedNotes ns;
+        bool listed = true, ac = true;
+        CHECK(readGhxChart(str(d / "song.ghx"), sk, ns, err, &ac, &listed) && !listed && !ac && ns.preserveIndividualNotes);
+        CHECK(splitNotesOf(ns) == splitNotesOf(nj) && ns.notes.size() == expected && streamedTotal(ns) == Count(expected));
+        for (size_t i = 0; i < ns.notes.size(); ++i) CHECK(ns.countAt(i) == Count(1));
+        // Written again from what was read: the same bytes.
+        CHECK(writeOwnChart(str(d / "song2.ghx"), sk, ns, saved, err) && slurp(d / "song2.ghx") == slurp(d / "song.ghx"));
+    }
+    // The chart as played: the same as from its JSON.
+    {
+        Chart a, b;
+        StreamedNotes ng = nj;
+        ng.preserveIndividualNotes = true;  // (as a .ghx plays them)
+        CHECK(parseChartStreamed(sj, ng, "Normal", a, err) && loadChartFile(str(d / "song.ghx"), "Normal", b, err));
+        const bool same = sameListed(a, b, why);
+        if (!same) std::printf("    split song.ghx: %s\n", why.c_str());
+        CHECK(same);
+        CHECK(b.title == "Split Song" && b.opponent == "dad" && b.stage == "spooky" && b.events.size() == a.events.size() &&
+              a.events.size() >= 3);
+    }
+    // Its JSON without the notes (for what reads a chart's fields).
+    {
+        std::string j;
+        json::Document doc;
+        CHECK(readGhxChartJson(str(d / "song.ghx"), j) && doc.parse(j) && j.find("__gh_stream") == std::string::npos &&
+              j.find("\"generatedBy\":\"gh_tests\"") != std::string::npos && j.find("\"Hey!\",\"GF\"") != std::string::npos);
+    }
+    // Psych 1.0's layout (no "song" around the chart) plays the same.
+    put(d / "root.json",
+        "{\"song\":\"Root\",\"bpm\":120,\"speed\":2,\"format\":\"psych_v1\",\"player1\":\"bf\",\"player2\":\"dad\",\"events\":[[500,[[\"Hey!\",\"\",\"\"]]]],"
+        "\"notes\":[{\"mustHitSection\":true,\"sectionNotes\":[[0,0,0],[250,5,100,\"Hurt Note\"]]},{\"mustHitSection\":false,\"sectionNotes\":[[2000,1,0]]}]}");
+    {
+        Chart r1, r2;
+        std::string sr;
+        StreamedNotes nr;
+        CHECK(convertChartFile(str(d / "root.json"), str(d / "root.ghx")) == 0 && isSplitGhxFile(str(d / "root.ghx")) &&
+              streamChartSkeleton(str(d / "root.json"), sr, nr, err));
+        nr.preserveIndividualNotes = true;
+        CHECK(parseChartStreamed(sr, nr, "Normal", r1, err) && loadChartFile(str(d / "root.ghx"), "Normal", r2, err) &&
+              sameChart(r1, r2, why) && r2.notes.size() == 3 && r2.notes[1].length == 100.0f);
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "root.ghx"), info, err));
+        bool chartPart = false;
+        for (const auto& p : info.parts) chartPart = chartPart || p.name == "chart.json";
+        CHECK(!chartPart);
+    }
+    // Times and holds to the bit: -0 and 0 apart, a time past a million
+    // years, one before the song, an endless hold, a hold too short for a
+    // float's normal numbers, a hold of less than nothing.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        const double times[] = {-0.0, 0.0, 0.1 + 0.2, 1e-300, 4.2e16, -250.125, 1234.567890123456789, 1e308};
+        for (size_t i = 0; i < std::size(times); ++i) b.addCount(times[i], int(i % 8), 0, "", Count(1), i == 3);
+        b.finish();
+        sn.notes[0].length = std::numeric_limits<float>::infinity();
+        sn.notes[1].length = 1e-40f;
+        sn.notes[2].length = -1.5f;
+        sn.notes[5].length = 0.1f;
+        CHECK(writeSplitGhx(str(d / "bits.ghx"), kSplitOneSection, sn, err, nullptr));
+        std::string sk;
+        StreamedNotes back;
+        CHECK(readSplitGhx(str(d / "bits.ghx"), sk, back, err, nullptr, nullptr, 100, 100) && splitNotesOf(back) == splitNotesOf(sn));
+        bool zeroFirst = false;
+        for (const StreamedNote& n : back.notes)
+            if (n.time == 0) {
+                zeroFirst = std::signbit(n.time);  // -0 comes before 0
+                break;
+            }
+        CHECK(zeroFirst && back.notes.size() == std::size(times));
+        // A time that is no number, or a hold that is no number: not written.
+        StreamedNotes nan = sn;
+        nan.notes[4].length = std::numeric_limits<float>::quiet_NaN();
+        CHECK(!writeSplitGhx(str(d / "nan.ghx"), kSplitOneSection, nan, err, nullptr) && !fs::exists(d / "nan.ghx"));
+    }
+    // A grid full of notes: a bit each.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        for (int r = 0; r < 100000; ++r)
+            for (int lane = 0; lane < 8; ++lane) b.addCount(r * 10.0, lane, 0, "", Count(1), false);
+        b.finish();
+        CHECK(writeSplitGhx(str(d / "grid.ghx"), kSplitOneSection, sn, err, nullptr));
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "grid.ghx"), info, err) && info.notes == Count(800000) && info.rows == 100000 && info.channels == 8);
+        for (const auto& p : info.parts)
+            if (p.name == "notes.bin") CHECK(p.raw >= 100000 && p.raw <= 100000 + 64);  // 800,000 bits
+        CHECK(fs::file_size(d / "grid.ghx") < 20000);
+        std::printf("split: 800,000 notes on a full grid, %s bytes; song.ghx %s bytes\n",
+                    Count(uint64_t(fs::file_size(d / "grid.ghx"))).grouped().c_str(), Count(uint64_t(fs::file_size(d / "song.ghx"))).grouped().c_str());
+        std::string sk;
+        StreamedNotes back;
+        CHECK(readSplitGhx(str(d / "grid.ghx"), sk, back, err, nullptr, nullptr, 1000000, 1000000) && splitNotesOf(back) == splitNotesOf(sn));
+    }
+    // Every note a hold of its own length: the list form.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        for (int k = 0; k < 12000; ++k) b.addCount(k * 3.5, k % 8, 10.0 + k * 0.25, k % 3 ? "" : "Kind " + std::to_string(k % 7), Count(1), k % 5 == 0);
+        b.finish();
+        CHECK(writeSplitGhx(str(d / "list.ghx"), kSplitOneSection, sn, err, nullptr));
+        std::string sk;
+        StreamedNotes back;
+        CHECK(readSplitGhx(str(d / "list.ghx"), sk, back, err, nullptr, nullptr, 1000000, 1000000) && splitNotesOf(back) == splitNotesOf(sn));
+        CHECK(back.types.size() == sn.types.size());
+    }
+    // Places of many notes: about a million on either side of where they
+    // go in frames of their own, and a trillion in one place - each note a
+    // bit, packed as Zstandard packs a run of the same byte.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        const uint64_t counts[] = {(1u << 20) - 1, 1u << 20, (1u << 20) + 1, 3000000, 1000000000000ull, 255, 256, 2};
+        Count total;
+        for (size_t i = 0; i < std::size(counts); ++i) {
+            b.addCount(1000.0 + 10.0 * double(i), int(i % 8), 0, "", Count(counts[i]), false);
+            total += Count(counts[i]);
+        }
+        b.addCount(1040.0, 1, 0, "", Count(7), false);  // beside the trillion
+        total += Count(7);
+        for (int k = 0; k < 1000; ++k) b.addCount(2000.0 + k, k % 8, 0, "", Count(1), false);
+        total += Count(1000);
+        b.finish();
+        const auto t0 = std::chrono::steady_clock::now();
+        GhxWriteStats gs;
+        const bool ok = writeSplitGhx(str(d / "giant.ghx"), kSplitOneSection, sn, err, &gs);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (!ok) std::printf("    giant.ghx: %s\n", err.c_str());
+        CHECK(ok && gs.total == total && secs < 120);
+        CHECK(fs::file_size(d / "giant.ghx") < (8u << 20));
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "giant.ghx"), info, err) && info.notes == total && info.cells == std::size(counts) + 1 + 1000);
+        // Past ten million notes: each place one note counting all of its own.
+        std::string sk;
+        StreamedNotes back;
+        bool listed = false;
+        CHECK(readSplitGhx(str(d / "giant.ghx"), sk, back, err, nullptr, &listed, 10000000, 64000000) && listed &&
+              !back.preserveIndividualNotes && back.notes.size() == info.cells && splitNotesOf(back) == splitNotesOf(sn) &&
+              streamedTotal(back) == total);
+        // More places than the game holds: refused, and so said.
+        CHECK(!readSplitGhx(str(d / "giant.ghx"), sk, back, err, nullptr, &listed, 10000000, 100) && err == kGhxTooManyRuns);
+        // As the game reads it.
+        Chart c;
+        CHECK(loadChartFile(str(d / "giant.ghx"), "Normal", c, err) && c.playerNotes + c.opponentNotes == total && !c.compressedSpam);
+        // Packed with Zstandard: a few kilobytes, read where it is.
+        CHECK(writeSplitGhx(str(d / "giant.ghx.zst"), kSplitOneSection, sn, err, nullptr) && isSplitGhxFile(str(d / "giant.ghx.zst")));
+        CHECK(fs::file_size(d / "giant.ghx.zst") < 400000);
+        std::printf("split: %s notes, a trillion in one place: %s bytes (.ghx), %s bytes (.ghx.zst), %.2f s\n", total.grouped().c_str(),
+                    Count(uint64_t(fs::file_size(d / "giant.ghx"))).grouped().c_str(),
+                    Count(uint64_t(fs::file_size(d / "giant.ghx.zst"))).grouped().c_str(), secs);
+        StreamedNotes packedBack;
+        CHECK(readSplitGhx(str(d / "giant.ghx.zst"), sk, packedBack, err, nullptr, &listed, 10000000, 64000000) && listed &&
+              splitNotesOf(packedBack) == splitNotesOf(sn));
+        CHECK(zst::unpack(str(d / "giant.ghx.zst"), str(d / "giant-unpacked.ghx"), err) &&
+              slurp(d / "giant-unpacked.ghx") == slurp(d / "giant.ghx"));
+        fs::remove(d / "giant-unpacked.ghx");
+        CHECK(!fs::exists(d / "giant.ghx.zst.part.zst") && !fs::exists(d / "giant.ghx.part.zst"));
+    }
+    // A chart of sections and no notes.
+    {
+        StreamedNotes sn;
+        StreamedNotesBuilder b(sn);
+        b.beginArray();
+        b.finish();
+        CHECK(writeSplitGhx(str(d / "empty.ghx"), kSplitOneSection, sn, err, nullptr));
+        std::string sk;
+        StreamedNotes back;
+        CHECK(readSplitGhx(str(d / "empty.ghx"), sk, back, err, nullptr, nullptr, 100, 100) && back.notes.empty() &&
+              back.rangeStart.size() == 2);
+    }
+    // Damaged anywhere: turned away, whatever byte it is.
+    {
+        const std::string good = slurp(d / "song.ghx");
+        std::mt19937 rng(305);
+        int refused = 0, tries = 0;
+        std::vector<size_t> at = {0, 4, 5, 15, 16, 17, 40, good.size() / 2, good.size() - 57, good.size() - 56, good.size() - 30,
+                                  good.size() - 8, good.size() - 4, good.size() - 1};
+        for (int k = 0; k < 40; ++k) at.push_back(size_t(rng() % good.size()));
+        for (const size_t i : at) {
+            std::string bad = good;
+            bad[i] = char(bad[i] ^ (1 << (rng() % 8)));
+            put(d / "bad.ghx", bad);
+            std::string sk;
+            StreamedNotes sn;
+            ++tries;
+            if (!readGhxChart(str(d / "bad.ghx"), sk, sn, err)) ++refused;
+            else std::printf("    split: a byte changed at %zu, read all the same\n", i);
+        }
+        CHECK(refused == tries);
+        for (const size_t n : {good.size() - 1, good.size() / 2, size_t(20)}) {
+            put(d / "bad.ghx", good.substr(0, n));
+            std::string sk;
+            StreamedNotes sn;
+            CHECK(!readGhxChart(str(d / "bad.ghx"), sk, sn, err) && !isGhxChart(str(d / "bad.ghx")));
+        }
+        put(d / "bad.ghx", good + "x");  // anything after its end
+        std::string sk;
+        StreamedNotes sn;
+        CHECK(!readGhxChart(str(d / "bad.ghx"), sk, sn, err));
+        fs::remove(d / "bad.ghx");
+    }
+    // A stop: nothing written, nothing left.
+    {
+        GhxProgress gp;
+        gp.cancel = true;
+        setGhxProgress(&gp);
+        const bool w = writeOwnChart(str(d / "stopped.ghx"), sj, nj, saved, err);
+        setGhxProgress(nullptr);
+        CHECK(!w && err == kGhxStopped && !fs::exists(d / "stopped.ghx") && !fs::exists(d / "stopped.ghx.part"));
+    }
+    // The converter and the old formats: from it and to it.
+    {
+        ChartConvertInfo info;
+        CHECK(convertChart(str(d / "song.json"), str(d / "conv.ghx"), err, &info) && info.notes == Count(expected) &&
+              isSplitGhxFile(str(d / "conv.ghx")));
+        CHECK(convertChart(str(d / "song.ghx"), str(d / "conv.ghx.zst"), err, &info) && info.notes == Count(expected) &&
+              isSplitGhxFile(str(d / "conv.ghx.zst")));
+        Chart a, b, c;
+        CHECK(convertChart(str(d / "song.ghx"), str(d / "conv.ghc"), err, &info) && loadChartFile(str(d / "conv.ghc"), "Normal", a, err) &&
+              loadChartFile(str(d / "conv.ghx.zst"), "Normal", b, err) && loadChartFile(str(d / "song.ghx"), "Normal", c, err));
+        CHECK(sameChart(b, c, why) && a.playerNotes + a.opponentNotes == Count(expected));
+    }
+    // Records, as up to 3.0.4: GHX's own layout, unchanged.
+    setGhxLayout(GhxLayout::Records);
+    {
+        CHECK(writeOwnChart(str(d / "records.ghx"), sj, nj, saved, err) && !isSplitGhxFile(str(d / "records.ghx")) &&
+              isGhxChart(str(d / "records.ghx")));
+        Chart a, b;
+        CHECK(loadChartFile(str(d / "records.ghx"), "Normal", a, err) && loadChartFile(str(d / "song.ghx"), "Normal", b, err) &&
+              sameChart(a, b, why));
+    }
+    setGhxLayout(was);
+}
 }  // namespace
 
 void runGhxTests() {
@@ -1585,6 +1926,7 @@ void runGhxTests() {
     testRepeatEnd(base);
     testPackedWrite(base);
     testPast64(base);
+    testSplit(base);
     fs::remove_all(base);
 }
 

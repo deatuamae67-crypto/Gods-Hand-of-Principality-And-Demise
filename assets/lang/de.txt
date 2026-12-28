@@ -1609,6 +1609,10 @@ How the FPS counter looks: the game's own, or as Psych Engine's ("FPS: 60", red 
 Decimals of the seconds in the audio visualizer's time, as Time text precision gives the time bar's.	Nachkommastellen der Sekunden in der Zeit des Audio-Visualisierers, wie die Genauigkeit der Zeit sie der Zeit der Zeitleiste gibt.
 GHX notes check	GHX-Notenprüfung
 A .ghx listing trillions of notes (every note) is checked note by note as it loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.	Eine .ghx mit Billionen Noten (every note) wird beim Laden Note für Note geprüft: der SHA-256 jeder Kopie, Minuten bei den größten. Beim ersten Mal: einmal, danach wird die Datei an ihren eigenen Bytes erkannt (ändert sie sich irgendwie, wird sie erneut geprüft). Jedes Mal: bei jedem Laden. Nie: nur ihre übrigen Prüfungen.
+GHX layout	GHX-Aufbau
+How the game writes .ghx and .ghx.zst charts (the chart editor, the converter, SNIFF). Split: the chart in files of its own inside it - one with the notes alone, each note a bit, and others with the song, its background (stage and characters), sections, events and note types - many times smaller, every note still one of its own. Records: GHX's own layout, a record for each note, as up to 3.0.4. Both are read.	Wie das Spiel .ghx- und .ghx.zst-Charts schreibt (der Chart-Editor, der Konverter, SNIFF). Getrennt: der Chart in eigenen Dateien darin - eine nur mit den Noten, jede Note ein Bit, und andere mit dem Song, seinem Hintergrund (Bühne und Figuren), Abschnitten, Events und Notentypen - um ein Vielfaches kleiner, jede Note weiterhin eine eigene. Datensätze: der eigene Aufbau von GHX, ein Datensatz pro Note, wie bis 3.0.4. Beide werden gelesen.
+Split	Getrennt
+Records	Datensätze
 First time	Beim ersten Mal
 Every time	Jedes Mal
 Pop-ups over notes	Pop-ups über den Noten

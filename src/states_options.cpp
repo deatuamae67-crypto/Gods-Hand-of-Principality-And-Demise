@@ -374,6 +374,11 @@ public:
              "loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own "
              "bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.",
              nullptr, nullptr, 0, 0, 0, &s.ghxCheck, {0, 1, 2}, {"First time", "Every time", "Never"}},
+            {Row::Choice, "GHX layout", "How the game writes .ghx and .ghx.zst charts (the chart editor, the converter, SNIFF). "
+             "Split: the chart in files of its own inside it - one with the notes alone, each note a bit, and others with the "
+             "song, its background (stage and characters), sections, events and note types - many times smaller, every note "
+             "still one of its own. Records: GHX's own layout, a record for each note, as up to 3.0.4. Both are read.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxLayout, {1, 0}, {"Split", "Records"}},
             {Row::Bool, "Mod window titles", "During a mod's songs, the window named as the mod asks, from its "
              "data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's "
              "own window name (JS Engine's windowName) goes first. OFF: the game's own name.", &s.modWindowTitle},

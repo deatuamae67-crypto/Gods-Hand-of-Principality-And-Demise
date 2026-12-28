@@ -41,6 +41,7 @@
 #include "common.hpp"
 #include "gfx.hpp"
 #include "hud_text.hpp"
+#include "ghx_split.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_listed.hpp"
 #include "platform.hpp"
@@ -212,8 +213,13 @@ void App::applyVolumes() {
     sfxSetVolume(settings.sfxVol);
 }
 
+namespace {
+int gGhxLayoutArg = -1;  // --ghx-layout records|split: for this run, over Options > GHX layout
+}
+
 void App::saveSettings() {
     applyCountFormat();
+    setGhxLayout(GhxLayout(gGhxLayoutArg >= 0 ? gGhxLayoutArg : settings.ghxLayout));
     settings.save(userDir + "settings.cfg");
 }
 
@@ -552,7 +558,16 @@ int App::run(int argc, char** argv) {
         } else if (!std::strcmp(a, "--title")) convertTitle = next();  // the converted chart's song title
         else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
         else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
-        else if (!std::strcmp(a, "--ppq")) setMidiPpq(std::atoi(next()));  // a .mid's ticks a quarter note, 96 to 15630 (issue #233)
+        else if (!std::strcmp(a, "--ppq")) setMidiPpq(std::atoi(next()));
+        else if (!std::strcmp(a, "--ghx-layout")) {  // records | split: how .ghx charts are written (3.0.5)
+            const std::string v = next();
+            if (v != "records" && v != "split") {
+                std::fprintf(stderr, "--ghx-layout: records (GHX's own, a record a note) or split (the notes a bit each)\n");
+                return 2;
+            }
+            gGhxLayoutArg = v == "split" ? 1 : 0;
+            setGhxLayout(GhxLayout(gGhxLayoutArg));
+        }  // a .mid's ticks a quarter note, 96 to 15630 (issue #233)
         else if (!std::strcmp(a, "--max-notes")) {  // <out> <from ms> <to ms> [bpm] [title]
             maxNotesOut = next();
             maxNotes.fromMs = std::atof(next());
@@ -747,6 +762,7 @@ int App::run(int argc, char** argv) {
     // Big charts read once load from here afterwards (chart_stream.hpp).
     setChartCacheDir(userDir + "cache/charts/");
     setGhxCheckMode(settings.ghxCheck);  // issue #228 (again at each song's start: Options may change it)
+    setGhxLayout(GhxLayout(gGhxLayoutArg >= 0 ? gGhxLayoutArg : settings.ghxLayout));  // Options > GHX layout (3.0.5)
     if (trainCli) {
         // godshand --train-autochart [--base dir]: AutoChart learns from every
         // charted song of the mods, without the window; the game uses the
