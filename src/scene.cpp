@@ -289,6 +289,7 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
     const std::string ck = "atlas:" + keys;
     if (auto it = cache_.find(ck); it != cache_.end()) return it->second;
     auto g = std::make_shared<Graphic>();
+    bool anyData = false;  // a key with an XML, JSON or packer text
     size_t p = 0;
     while (p <= keys.size()) {
         size_t c = keys.find(',', p);
@@ -312,6 +313,7 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
             const std::string txt = files_.find("images/" + key + ".txt");
             if (!txt.empty() && readFile(txt, text)) ok = a.parsePacker(text);
         }
+        anyData = anyData || ok;
         if (!ok) {  // plain image: one frame
             a.frames.clear();
             psych::AtlasFrame f;
@@ -329,6 +331,7 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
             g->frames.push_back(std::move(f));
         }
     }
+    g->noFrameData = !anyData;
     GraphicPtr out = g->frames.empty() ? nullptr : g;
     cache_[ck] = out;
     return out;
@@ -378,6 +381,7 @@ void Sprite::updateHitbox() {
     height = std::fabs(scaleY) * frameH;
     offsetX = -0.5f * (width - frameW);
     offsetY = -0.5f * (height - frameH);
+    hitboxOffset = true;
     centerOrigin();
 }
 
@@ -471,7 +475,11 @@ bool Sprite::play(const std::string& name, bool force, bool rev, int startFrame)
     if (rev) f = std::max(0, n - 1 - f);
     animFrame = f;
     if (n > 0) frame = a.frames[size_t(f)];
-    if (a.hasOffset) { offsetX = a.offX; offsetY = a.offY; }
+    if (a.hasOffset) {
+        offsetX = a.offX;
+        offsetY = a.offY;
+        hitboxOffset = false;
+    }
     return true;
 }
 
@@ -697,8 +705,8 @@ bool Sprite::set(std::string_view f, const Value& v) {
     if (f == "scale.y") { scaleY = float(d); return true; }
     if (f == "scrollFactor.x") { scrollX = float(d); return true; }
     if (f == "scrollFactor.y") { scrollY = float(d); return true; }
-    if (f == "offset.x") { offsetX = float(d); return true; }
-    if (f == "offset.y") { offsetY = float(d); return true; }
+    if (f == "offset.x") { offsetX = float(d); hitboxOffset = false; return true; }
+    if (f == "offset.y") { offsetY = float(d); hitboxOffset = false; return true; }
     if (f == "origin.x") { originX = float(d); return true; }
     if (f == "origin.y") { originY = float(d); return true; }
     if (f == "animation.curAnim.curFrame") {
@@ -1642,7 +1650,13 @@ GraphicPtr flixelDefaultGraphic() {
 }
 
 void checkEmptyFrame(Sprite& s) {
-    if (s.graphic || s.kind != Kind::Sprite || (!s.shader && s.moreShaders.empty())) return;
+    if (s.kind != Kind::Sprite || (!s.shader && s.moreShaders.empty())) return;
+    if (s.graphic) {
+        if (!s.graphic->noFrameData) return;
+        // Flixel's sprite never had a frame (issue #254): updateHitbox left
+        // its offset at 0 however big the picture the game showed.
+        if (s.hitboxOffset) s.offsetX = s.offsetY = 0;
+    }
     s.setGraphic(flixelDefaultGraphic());
 }
 

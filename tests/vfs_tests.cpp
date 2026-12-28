@@ -469,6 +469,12 @@ void testModPicturesInZip() {
     scene::GraphicCache cache(files);
     const scene::GraphicPtr bf = cache.atlas("characters/bf");
     VCHECK(bf && bf->sizes.size() == 1 && bf->sizes[0] == std::make_pair(300, 150) && bf->frames.size() == 1);
+    VCHECK(!bf->noFrameData);
+    // Issue #254: no XML beside it - one frame, the whole picture, marked as
+    // a picture Flixel would give no frames (checkEmptyFrame).
+    const scene::GraphicPtr plain = cache.atlas("stage/back");
+    VCHECK(plain && plain->frames.size() == 1 && plain->frames[0].fw == 300 && plain->noFrameData);
+    VCHECK(cache.image("stage/back") != plain && !cache.image("stage/back")->noFrameData);
     const scene::GraphicPtr icon = cache.image("icons/icon-bf", 150);
     VCHECK(icon && icon->frames.size() == 2 && icon->healthIcon);
     const scene::GraphicPtr back = cache.image("stage/back");
