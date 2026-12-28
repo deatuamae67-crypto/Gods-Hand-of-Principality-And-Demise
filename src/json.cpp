@@ -24,6 +24,8 @@ void appendUtf8(std::string& out, uint32_t cp) {
         out += char(0x80 | ((cp >> 6) & 0x3F)); out += char(0x80 | (cp & 0x3F));
     }
 }
+}  // namespace
+
 // Fast JSON number parser: up to 18 significant digits (Haxe writes chart
 // times with 17) and a power of ten up to 22, without strtod. Up to 15 digits
 // the result is exact; beyond, within one unit in the last place, far below
@@ -76,6 +78,8 @@ const char* parseNumber(const char* p, const char* end, double& out) {
     out = std::strtod(buf, nullptr);
     return s;
 }
+
+namespace {
 
 int hexv(char c) {
     if (c >= '0' && c <= '9') return c - '0';

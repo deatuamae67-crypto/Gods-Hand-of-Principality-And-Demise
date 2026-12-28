@@ -40,16 +40,22 @@ inline bool integerTriplet(std::string_view raw, GameplayNote& out) {
     return true;
 }
 
-inline GameplayNote parseRecord(std::string_view raw, json::Document& doc) {
-    GameplayNote out;
-    if (integerTriplet(raw, out)) return out;
-    if (!doc.parse(raw)) throw std::runtime_error("invalid GHX note JSON");
-    const auto& n = doc.root();
-    if (n.type != json::Type::Array || doc.size(n) < 3 || doc.size(n) > 4)
-        throw std::runtime_error("unsupported GHX note fields (gameplay supports three or four)");
-    for (std::size_t i = 0; i < 3; ++i)
-        if (doc.at(n, i).type != json::Type::Number) throw std::runtime_error("GHX numeric field expected");
-    const double t = doc.at(n, 0).num, d = doc.at(n, 1).num, l = doc.at(n, 2).num;
+// Three numbers and nothing else ("[1234.5678,3,0]", most charts' notes):
+// read with the engine parser's own number reader, so the same values as
+// below, without a document built for each note.
+inline bool numberTriplet(std::string_view raw, double (&v)[3]) {
+    if (raw.size() < 7 || raw.front() != '[' || raw.back() != ']') return false;
+    const char* p = raw.data() + 1;
+    const char* const end = raw.data() + raw.size();
+    for (int i = 0; i < 3; ++i) {
+        p = json::parseNumber(p, end, v[i]);
+        if (!p || p == end || *p != (i == 2 ? ']' : ',')) return false;
+        ++p;
+    }
+    return p == end;
+}
+
+inline void numericFields(GameplayNote& out, double t, double d, double l) {
     if (!std::isfinite(t) || !std::isfinite(d) || d < 0 || d >= kNoteDataValues || std::floor(d) != d)
         throw std::runtime_error("GHX note outside engine numeric range");
     // A sustain the game cannot hold is a tap: a negative one, which real
@@ -60,6 +66,22 @@ inline GameplayNote parseRecord(std::string_view raw, json::Document& doc) {
     out.time = t;
     out.length = holds ? l : 0;
     out.lane = int(d);
+}
+
+inline GameplayNote parseRecord(std::string_view raw, json::Document& doc) {
+    GameplayNote out;
+    if (integerTriplet(raw, out)) return out;
+    if (double v[3]; numberTriplet(raw, v)) {
+        numericFields(out, v[0], v[1], v[2]);
+        return out;
+    }
+    if (!doc.parse(raw)) throw std::runtime_error("invalid GHX note JSON");
+    const auto& n = doc.root();
+    if (n.type != json::Type::Array || doc.size(n) < 3 || doc.size(n) > 4)
+        throw std::runtime_error("unsupported GHX note fields (gameplay supports three or four)");
+    for (std::size_t i = 0; i < 3; ++i)
+        if (doc.at(n, i).type != json::Type::Number) throw std::runtime_error("GHX numeric field expected");
+    numericFields(out, doc.at(n, 0).num, doc.at(n, 1).num, doc.at(n, 2).num);
     if (doc.size(n) == 4) {
         const auto& v = doc.at(n, 3);
         if (v.type == json::Type::String) out.type = doc.str(v);

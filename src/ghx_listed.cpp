@@ -1091,6 +1091,10 @@ public:
         zst::ChartBytes f;
         std::string why;
         if (!f.open(path_, why)) throw std::runtime_error(why);
+        // Checked before (its file key the same): its frames' checksums not
+        // computed again. Either way each frame's repeats found as it is
+        // unpacked, for the long runs' blocks.
+        f.readAs(!hash_, true);
         uint64_t pos = 8;
         if (!f.seek(pos)) throw std::runtime_error(f.err());
         std::string frame, prev;
@@ -1134,21 +1138,36 @@ public:
             // Compared where it was unpacked (a .ghx.zst): copied only when it is new.
             const size_t len = size_t(stop - start);
             const char* in = nullptr;
+            bool again;
             if (f.next(len, in)) {
                 pos = stop;
-                if (i && len == prev.size() && std::memcmp(in, prev.data(), len) == 0) {  // the block before, again
-                    ++items_.back().times;
-                    continue;
-                }
-                frame.assign(in, len);
+                again = i && len == prev.size() && std::memcmp(in, prev.data(), len) == 0;
+                if (!again) frame.assign(in, len);
             } else {
                 frame.resize(len);
                 if (!f.read(frame.data(), frame.size())) throw std::runtime_error(f.err());
                 pos = stop;
-                if (i && frame == prev) {  // the block before, again
-                    ++items_.back().times;
-                    continue;
+                again = i && frame == prev;
+            }
+            if (again) {  // the block before, again
+                ++items_.back().times;
+                // And the ones after it where the bytes go on being the block
+                // before's (a long run's full blocks, millions in a row): each
+                // block the same bytes, so the same notes, each one counted -
+                // gone past at once, where they are in the index checked too.
+                uint64_t to = 0;
+                if (i + 1 < blocks && f.repeatEnd(uint32_t(len), to)) {
+                    const uint64_t more = std::min<uint64_t>((std::min(to, end) - pos) / len, blocks - 1 - i);
+                    if (more) {
+                        if (!byHeader && !r_.block_offsets_step(size_t(i + 1), size_t(more), pos, len))
+                            throw std::runtime_error("blocks that do not follow one another");
+                        items_.back().times += more;
+                        i += more;
+                        pos += more * len;
+                        if (!f.seek(pos)) throw std::runtime_error(f.err());
+                    }
                 }
+                continue;
             }
             // A codec 35 block after one of the same record but fewer copies
             // (a long run's lead, then its full blocks): hashed in one pass.
@@ -1165,8 +1184,13 @@ public:
             }
             items_.push_back({uint32_t(jobs_.size() - 1), uint32_t(jobs_.back().frames.size() - 1), 1});
             work_ += rawOf(frame);
+            held_ += frame.size();
             prev.swap(frame);
-            if (jobs_.size() >= 512 || work_ >= (512u << 20)) flush(sink);
+            // A first load (its hashes computed) in batches big enough for
+            // every core's lanes to stay busy (sha256_many.cpp).
+            if (jobs_.size() >= (hash_ ? 8192u : 512u) || work_ >= (hash_ ? uint64_t(16) << 30 : uint64_t(512) << 20) ||
+                held_ >= (128u << 20))
+                flush(sink);
         }
         flush(sink);
         if (pos != end) throw std::runtime_error("blocks that do not reach their end");
@@ -1183,7 +1207,9 @@ private:
     struct Job {
         std::vector<std::string> frames;
         std::vector<std::vector<Run>> runs;  // each frame's
+        std::vector<Sha256Message> msgs;     // its records to hash (checked after, many at once)
         std::string err;
+        uint32_t errAt = UINT32_MAX;  // the frame it is in
     };
     struct Item {
         uint32_t job, frame;  // job kLast: the last frame of the batch before
@@ -1210,12 +1236,16 @@ private:
         std::string rec;
         uint64_t fed = 0;
         Sha256 h;
+        size_t msg = SIZE_MAX;  // (hashed after) the message it goes on in
     };
     static void check(bool ok, const char* what) {
         if (!ok) throw std::runtime_error(what);
     }
     // hash false: a file checked before (issue #228), its records' hashes known right.
-    static void frameRuns(const std::string& f, std::vector<Run>& runs, Chain& chain, bool hash) {
+    // msgs: its records' hashes left to check after (many at once, every
+    // core), each tagged with the frame's number; else computed here.
+    static void frameRuns(const std::string& f, std::vector<Run>& runs, Chain& chain, bool hash,
+                          std::vector<Sha256Message>* msgs = nullptr, uint32_t frame = 0) {
         check(f.size() > 52 && f.compare(0, 4, "BLK1") == 0 && f[5] == 0 && f[6] == 0 && f[7] == 0, "invalid block header");
         const unsigned codec = uint8_t(f[4]);
         const uint32_t rows = le32(f.data() + 8), raw = le32(f.data() + 12), stored = le32(f.data() + 16);
@@ -1223,7 +1253,7 @@ private:
                   rows <= raw / 8,
               "invalid block sizes");
         const std::string_view sha(f.data() + 20, 32), payload(f.data() + 52, stored);
-        if (codec == 35) return dictionaryRuns(payload, rows, raw, sha, runs, chain, hash);
+        if (codec == 35) return dictionaryRuns(payload, rows, raw, sha, runs, chain, hash, msgs, frame);
         const std::string data = ghx::decode_block(codec, payload, raw);
         if (hash) {
             Sha256 h;
@@ -1246,14 +1276,58 @@ private:
         }
         check(found == rows, "actual block count differs from declaration");
     }
+    static bool allZero(std::string_view v) {
+        static const char zeros[4096] = {};
+        for (size_t i = 0; i < v.size(); i += sizeof zeros)
+            if (std::memcmp(v.data() + i, zeros, std::min(sizeof zeros, v.size() - i)) != 0) return false;
+        return true;
+    }
+    // A record dictionary's first bytes (stored, or the start of its DEFLATE
+    // stream unpacked): one record, its rows that record - true, its run
+    // added. False for any other (unpacked whole then).
+    static bool oneRecord(std::string_view stored, unsigned codec, uint32_t n, uint32_t rows, uint32_t expected,
+                          std::vector<Run>& runs) {
+        char head[4096];
+        size_t got = std::min<size_t>(sizeof head, n);
+        if (codec == 0) {
+            got = std::min(got, stored.size());
+            std::memcpy(head, stored.data(), got);
+        } else {
+            tinfl_decompressor inf;
+            tinfl_init(&inf);
+            size_t in = stored.size();
+            const tinfl_status st = tinfl_decompress(&inf, reinterpret_cast<const mz_uint8*>(stored.data()), &in,
+                                                     reinterpret_cast<mz_uint8*>(head), reinterpret_cast<mz_uint8*>(head), &got,
+                                                     TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+            if (st < TINFL_STATUS_DONE) return false;
+        }
+        if (got < 12) return false;
+        const uint32_t count = le32(head), distinct = le32(head + 4), len = le32(head + 8);
+        if (distinct != 1 || len <= 4 || len > ghx::max_note + 4 || 12 + uint64_t(len) > got) return false;
+        const uint64_t note = len - 4;
+        check(count == rows && count <= expected / 9 && uint64_t(count) * (8 + note) == expected &&
+                  n == 12 + uint64_t(len) + (uint64_t(count) + 7) / 8,
+              "invalid dictionary counters");
+        const std::string_view key(head + 12, len);
+        ghx::validate_note_json(key.substr(4));
+        addRun(runs, le32(key.data()), key.substr(4), count);
+        return true;
+    }
     // Codec 35 (ghx's record_dictionary, the same checks), its rows as runs.
     static void dictionaryRuns(std::string_view data, uint32_t rows, uint32_t expected, std::string_view sha,
-                               std::vector<Run>& runs, Chain& chain, bool hash) {
+                               std::vector<Run>& runs, Chain& chain, bool hash, std::vector<Sha256Message>* msgs,
+                               uint32_t frame) {
         check(data.size() > 6, "invalid record dictionary header");
         const unsigned mode = uint8_t(data[0]), codec = uint8_t(data[1]);
         const uint32_t n = le32(data.data() + 2);
         check(mode <= 1 && (codec == 0 || codec == 1 || codec == 21) && n >= 8 && n <= ghx::max_block,
               "invalid record dictionary header");
+        // A file checked before (or never to be): a block of one record told
+        // by what its dictionary starts with - its rows, the record - and not
+        // by the rest, unpacked no further (its rows' identifiers, every one
+        // 0, as the time it was checked showed: tens of kB a block, for the
+        // millions of blocks of a chart of every note).
+        if (!hash && mode == 0 && (codec == 0 || codec == 1) && oneRecord(data.substr(6), codec, n, rows, expected, runs)) return;
         const std::string stored = codec == 21 ? std::string(1, '\0') + std::string(data.substr(6)) : std::string(data.substr(6));
         const std::string body = ghx::decode_block(codec, stored, n);
         size_t at = 0;
@@ -1286,14 +1360,39 @@ private:
         size_t byte = 0;
         uint32_t next = 0;
         if (distinct == 1 && mode == 0) {  // one record: every bit 0
-            check(std::all_of(ids.begin(), ids.end(), [](char c) { return c == 0; }), "invalid dictionary identifier");
+            check(allZero(ids), "invalid dictionary identifier");
             idRuns.push_back({0, 0});
             next = 1;
             const uint64_t note = keys[0].size() - prefix;
             check(note <= expected && uint64_t(count) * (8 + note) == expected, "dictionary output limit");
             out = expected;
         } else {
+            // Sixty-four rows at a time where they are all the run's record:
+            // their identifiers 64 of the same w bits, the same 8w bytes (a
+            // run in a block of several records).
+            unsigned char group[8 * 32];
+            uint32_t groupId = UINT32_MAX;
             for (uint32_t i = 0; i < count; ++i) {
+                if (!(i & 63) && count - i >= 64 && !idRuns.empty()) {  // here no bits read ahead (used 0)
+                    const uint32_t id = idRuns.back().second;
+                    if (id != groupId) {
+                        std::memset(group, 0, 8 * w);
+                        for (unsigned j = 0; j < 64; ++j)
+                            for (unsigned b = 0; b < w; ++b)
+                                if ((id >> b) & 1) group[(j * w + b) / 8] |= uint8_t(1u << ((j * w + b) % 8));
+                        groupId = id;
+                    }
+                    const size_t at = size_t(i / 64) * 8 * w;
+                    if (std::memcmp(ids.data() + at, group, 8 * w) == 0 &&
+                        (mode == 0 || sections.compare(4 * size_t(i), 256, sections, 4 * size_t(i - 1), 256) == 0)) {
+                        const uint64_t note = keys[id].size() - prefix;
+                        check(out <= expected && 64 * (8 + note) <= expected - out, "dictionary output limit");
+                        out += 64 * (8 + note);
+                        byte = at + 8 * w;
+                        i += 63;
+                        continue;
+                    }
+                }
                 while (used < w) {
                     acc |= uint64_t(uint8_t(ids[byte++])) << used;
                     used += 8;
@@ -1318,6 +1417,15 @@ private:
         Sha256 own;
         const bool one = distinct == 1 && mode == 0;
         std::string rec, chunk;
+        // Hashed after (msgs): the block's records as parts - each run a
+        // record and its copies, each key's record once in its bytes.
+        Sha256Message* block = nullptr;
+        std::vector<uint32_t> recAt;
+        if (hash && msgs && !one) {
+            msgs->emplace_back();
+            block = &msgs->back();
+            if (mode == 0) recAt.assign(distinct, UINT32_MAX);
+        }
         for (size_t r = 0; r < idRuns.size(); ++r) {
             const uint32_t id = idRuns[r].second;
             const uint32_t copies = (r + 1 < idRuns.size() ? idRuns[r + 1].first : count) - idRuns[r].first;
@@ -1332,10 +1440,43 @@ private:
                 addRun(runs, le32(sec.data()), note, copies);
                 continue;
             }
+            if (block) {
+                uint32_t at = mode == 0 ? recAt[id] : UINT32_MAX;
+                if (at == UINT32_MAX) {
+                    at = uint32_t(block->bytes.size());
+                    block->bytes.append(sec);
+                    put32(block->bytes, uint32_t(note.size()));
+                    block->bytes.append(note);
+                    if (mode == 0) recAt[id] = at;
+                }
+                const uint32_t len = uint32_t(8 + note.size());
+                if (!block->parts.empty() && block->parts.back().at == at && block->parts.back().len == len)
+                    block->parts.back().copies += copies;
+                else
+                    block->parts.push_back({at, len, copies});
+                addRun(runs, le32(sec.data()), note, copies);
+                continue;
+            }
             rec.assign(sec);
             put32(rec, uint32_t(note.size()));
             rec.append(note);
-            if (one) {  // a long run: on from the lead's hash when it is the same record
+            if (one && msgs) {  // a long run: on in the lead's message when it is the same record
+                if (chain.msg == SIZE_MAX || chain.rec != rec || chain.fed > copies) {
+                    msgs->emplace_back();
+                    chain.msg = msgs->size() - 1;
+                    chain.rec = rec;
+                    msgs->back().bytes = rec;
+                    msgs->back().parts.push_back({0, uint32_t(rec.size()), 0});
+                }
+                Sha256Message& m = (*msgs)[chain.msg];
+                m.parts[0].copies = copies;
+                chain.fed = copies;
+                Sha256Check c;
+                c.length = uint64_t(copies) * rec.size();
+                std::memcpy(c.digest, sha.data(), 32);
+                c.tag = frame;
+                m.checks.push_back(c);
+            } else if (one) {  // a long run: on from the lead's hash when it is the same record
                 if (chain.rec != rec || chain.fed > copies) {
                     chain.rec = rec;
                     chain.fed = 0;
@@ -1350,7 +1491,15 @@ private:
             }
             addRun(runs, le32(sec.data()), note, copies);
         }
-        if (!one && hash) check(std::memcmp(own.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        if (block) {
+            Sha256Check c;
+            c.length = expected;
+            std::memcpy(c.digest, sha.data(), 32);
+            c.tag = frame;
+            block->checks.push_back(c);
+        } else if (!one && hash) {
+            check(std::memcmp(own.finish().data(), sha.data(), 32) == 0, "a block's SHA-256 is wrong");
+        }
     }
 
     // The batch's frames checked on every core, then their runs given in order.
@@ -1360,20 +1509,97 @@ private:
         auto work = [&] {
             for (size_t j; (j = nextJob++) < jobs_.size();) {
                 Job& job = jobs_[j];
+                size_t k = 0;
                 try {
                     Chain chain;
-                    for (size_t k = 0; k < job.frames.size(); ++k) frameRuns(job.frames[k], job.runs[k], chain, hash_);
+                    for (; k < job.frames.size(); ++k)
+                        frameRuns(job.frames[k], job.runs[k], chain, hash_, hash_ ? &job.msgs : nullptr, uint32_t(k));
                 } catch (const std::exception& e) {
                     job.err = e.what();
+                    job.errAt = uint32_t(k);
                 }
             }
         };
         const unsigned hw = std::thread::hardware_concurrency();
-        const size_t workers = std::min<size_t>(jobs_.size(), std::clamp(hw ? hw : 2u, 1u, 8u));
+        const size_t cores = std::clamp(hw ? hw : 2u, 1u, 16u);
+        const size_t workers = std::min<size_t>(jobs_.size(), cores);
         std::vector<std::thread> pool;
         for (size_t w = 1; w < workers; ++w) pool.emplace_back(work);
         work();
         for (auto& t : pool) t.join();
+        pool.clear();
+        // Then the records' hashes, every byte of every copy, many messages
+        // at once on every core (sha256_many.cpp), the longest first.
+        // A record's copies in several blocks of the batch (a long run's lead,
+        // full block and tail, each a frame of its own): one message, the
+        // most copies of it, each block's digest checked where its copies end
+        // - the same bytes hashed once, every byte of them still hashed.
+        std::vector<std::pair<uint64_t, Sha256Message*>> byLength;
+        std::unordered_map<std::string_view, size_t> byRecord;
+        std::vector<std::vector<Sha256Message*>> groups;
+        for (Job& job : jobs_)
+            for (Sha256Message& m : job.msgs) {
+                if (m.checks.empty()) continue;
+                if (m.parts.size() != 1 || m.parts[0].at != 0 || m.parts[0].len != m.bytes.size()) {
+                    byLength.push_back({m.length(), &m});
+                    continue;
+                }
+                const auto [it, added] = byRecord.try_emplace(std::string_view(m.bytes), groups.size());
+                if (added) groups.emplace_back();
+                groups[it->second].push_back(&m);
+            }
+        std::vector<Sha256Message> merged;
+        std::vector<Sha256Check*> origin;  // a merged check's own (by its tag)
+        merged.reserve(groups.size());
+        for (const auto& g : groups) {
+            if (g.size() == 1) {
+                byLength.push_back({g[0]->length(), g[0]});
+                continue;
+            }
+            Sha256Message& m = merged.emplace_back();
+            m.bytes = g[0]->bytes;
+            uint64_t most = 0;
+            for (Sha256Message* one : g) {
+                most = std::max(most, one->parts[0].copies);
+                for (Sha256Check& c : one->checks) {
+                    m.checks.push_back(c);
+                    m.checks.back().tag = uint32_t(origin.size());
+                    origin.push_back(&c);
+                }
+            }
+            m.parts.push_back({0, uint32_t(m.bytes.size()), most});
+            std::stable_sort(m.checks.begin(), m.checks.end(),
+                             [](const Sha256Check& a, const Sha256Check& b) { return a.length < b.length; });
+            byLength.push_back({m.length(), &m});
+        }
+        if (!byLength.empty()) {
+            std::sort(byLength.begin(), byLength.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            std::vector<Sha256Message*> msgs;
+            msgs.reserve(byLength.size());
+            for (const auto& lm : byLength) msgs.push_back(lm.second);
+            std::atomic<size_t> next{0};
+            std::atomic<bool> failed{false};
+            auto hashing = [&] {
+                try {
+                    sha256CheckMany(msgs.data(), msgs.size(), next);
+                } catch (...) {
+                    failed = true;
+                }
+            };
+            for (size_t w = 1; w < std::min(cores, msgs.size()); ++w) pool.emplace_back(hashing);
+            hashing();
+            for (auto& t : pool) t.join();
+            if (failed) throw std::runtime_error("out of memory checking the blocks");
+            for (const Sha256Message& m : merged)
+                for (const Sha256Check& c : m.checks) origin[c.tag]->ok = c.ok;
+            for (Job& job : jobs_)
+                for (const Sha256Message& m : job.msgs)
+                    for (const Sha256Check& c : m.checks)
+                        if (!c.ok && c.tag < job.errAt) {
+                            job.err = "a block's SHA-256 is wrong";
+                            job.errAt = c.tag;
+                        }
+        }
         for (const Job& job : jobs_)
             if (!job.err.empty()) throw std::runtime_error(job.err);
         for (const Item& it : items_) {
@@ -1394,6 +1620,7 @@ private:
         items_.clear();
         items_.push_back({kLast, 0, 0});  // the next batch's repeats of its last frame
         work_ = 0;
+        held_ = 0;
     }
     // A run on to the sink, joined to the one before when it is the same record.
     void give(const Sink& sink, uint32_t section, std::string_view note, const Count& copies) {
@@ -1419,7 +1646,7 @@ private:
     std::vector<Job> jobs_;
     std::vector<Item> items_;
     std::vector<Run> last_;
-    uint64_t work_ = 0;
+    uint64_t work_ = 0, held_ = 0;  // the batch's bytes to hash, and its frames' own
     Count count_, declared_;  // the notes read, and what it says it has: any number
     bool started_ = false;
     uint32_t section_ = 0;

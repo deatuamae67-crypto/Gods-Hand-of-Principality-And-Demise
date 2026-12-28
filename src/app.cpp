@@ -1751,6 +1751,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     }
     mixer.setOffline(true);
     mixer.setRawTracks(o.audio && o.limiter);  // the limiter alone brings the peaks down (issue #157)
+    VideoPlayer::setExactFrames(true);  // each video frame the picture at its time, waited for
     renderClock_ = now;
     renderT0_ = now;
     renderStartReal_ = nowSec();
@@ -1785,6 +1786,7 @@ void App::stopRender() {
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);
     mixer.setRawTracks(false);
+    VideoPlayer::setExactFrames(false);
     // The game's clock goes on from where the video ended - for the audio
     // thread, the keys and the touches too (issue #66).
     clockShift().store(clockShift().load() + (now - nowSec()));

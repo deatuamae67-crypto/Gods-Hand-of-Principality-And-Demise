@@ -5,6 +5,7 @@
 #include <csignal>
 #include <condition_variable>
 #include <cstring>
+#include <iterator>
 #include <deque>
 #include <filesystem>
 #include <future>
@@ -35,7 +36,21 @@
 
 #include "common.hpp"
 #include "vfs.hpp"
+#define ZSTD_STATIC_LINKING_ONLY  // a frame unpacked a block at a time (Shared::decode): the game's own zstd
 #include "zstd.h"
+
+// Sixteen bytes compared at once (findBlockMagic) where every processor of
+// the build has it: x86-64 (and 32-bit x86 built for SSE2), 64-bit ARM.
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define GH_ZST_SSE2 1
+#include <emmintrin.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+#elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#define GH_ZST_NEON 1
+#include <arm_neon.h>
+#endif
 
 namespace gh::zst {
 
@@ -116,11 +131,11 @@ constexpr uint64_t kMaxFrame = 1ull << 30;            // the seekable format's o
 constexpr uint64_t kMaxFrames = 1ull << 24;           // 16M frames: an exabyte of 64 MiB ones
 constexpr uint64_t kPlainMax = 256ull << 20;          // a .zst without seek table, read whole to find its frames
 // The threads that unpack frames ahead of a reader in order: one per core
-// besides the reader's, two at most (more were slower: memory, not the
+// besides the reader's, three at most (four were slower: memory, not the
 // cores, holds them back), each a frame ahead.
 unsigned aheadThreads() {
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    return std::clamp(hw > 1 ? hw - 1 : 1u, 1u, 2u);
+    return std::clamp(hw > 1 ? hw - 1 : 1u, 1u, 3u);
 }
 
 // Where each frame starts, packed and unpacked: frames + 1 entries, the last
@@ -295,6 +310,17 @@ ZSTD_DCtx* threadDecoder() {
     return h.d;
 }
 
+// Bytes [begin, end) of a frame, each the same as the one `period` before it.
+struct Repeat {
+    uint32_t begin, end, period;  // frames are 1 GiB at most (kMaxFrame)
+};
+
+// How a reader has its frames unpacked.
+struct How {
+    bool knownRight = false;  // a file checked before, the same bytes since: frames' checksums not computed again
+    bool repeats = false;     // each frame's repeats found as it is unpacked (findRepeats)
+};
+
 // The unpacked frames' memory, given again to the next frames of the same
 // file (issue #228): each frame of 64 MiB was a new mapping of the system's
 // otherwise, its pages faulted in one by one - for a chart of 85 GB
@@ -321,9 +347,120 @@ struct Buffers {
     }
 };
 
+// The first byte at which a and b differ, n when none of their first n does.
+size_t sameFor(const char* a, const char* b, size_t n) {
+    size_t i = 0;
+    for (constexpr size_t kStep = 4096; n - i >= kStep && std::memcmp(a + i, b + i, kStep) == 0;) i += kStep;
+    while (n - i >= 64 && std::memcmp(a + i, b + i, 64) == 0) i += 64;
+    while (i < n && a[i] == b[i]) ++i;
+    return i;
+}
+
+// Where the next "BLK1" (a GHX block's header) is in d[from, n), n when none:
+// sixteen bytes at a time where the processor compares so many at once.
+size_t findBlockMagic(const char* d, size_t from, size_t n) {
+    if (n < 4 || from > n - 4) return n;
+    const size_t last = n - 4;  // the last place it can start
+    size_t i = from;
+#if defined(GH_ZST_SSE2)
+    const __m128i b = _mm_set1_epi8('B'), l = _mm_set1_epi8('L'), k = _mm_set1_epi8('K'), one = _mm_set1_epi8('1');
+    for (; last - i >= 16 + 3; i += 16) {  // the 16 places i..i+15, each with its next 3 bytes there
+        const __m128i m = _mm_and_si128(
+            _mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i)), b),
+                          _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i + 1)), l)),
+            _mm_and_si128(_mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i + 2)), k),
+                          _mm_cmpeq_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i + 3)), one)));
+        if (const unsigned bits = unsigned(_mm_movemask_epi8(m))) {
+#if defined(_MSC_VER) && !defined(__clang__)
+            unsigned long at;
+            _BitScanForward(&at, bits);
+            return i + at;
+#else
+            return i + unsigned(__builtin_ctz(bits));
+#endif
+        }
+    }
+#elif defined(GH_ZST_NEON)
+    const uint8x16_t b = vdupq_n_u8('B'), l = vdupq_n_u8('L'), k = vdupq_n_u8('K'), one = vdupq_n_u8('1');
+    for (; last - i >= 16 + 3; i += 16) {
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(d + i);
+        const uint8x16_t m = vandq_u8(vandq_u8(vceqq_u8(vld1q_u8(p), b), vceqq_u8(vld1q_u8(p + 1), l)),
+                                      vandq_u8(vceqq_u8(vld1q_u8(p + 2), k), vceqq_u8(vld1q_u8(p + 3), one)));
+        if (vmaxvq_u8(m)) break;  // in these 16: found below
+    }
+#endif
+    for (; i <= last; ++i) {
+        const void* hit = std::memchr(d + i, 'B', last - i + 1);
+        if (!hit) return n;
+        i = size_t(static_cast<const char*>(hit) - d);
+        if (std::memcmp(d + i, "BLK1", 4) == 0) return i;
+    }
+    return n;
+}
+
+// Where a frame's bytes are those `period` bytes before them, for a GHX
+// block's length (its header found in the frame, its payload's size 16
+// bytes in): a long run of one record is the same block again and again,
+// which the reader of long runs (ghx_listed.cpp) goes past at once - each
+// block the same bytes as the one before it, so the same notes, each counted.
+// Fed the frame as it is unpacked, a zstd block (128 KiB) at a time: each
+// compared while it is in the core's cache still.
+class RepeatFinder {
+public:
+    RepeatFinder(const char* d, size_t n) : d_(d), n_(n) {}
+    void feed(size_t avail) {  // the frame's bytes [0, avail) are there
+        for (;;) {
+            if (period_) {  // in a repeat: on as far as the bytes go
+                pos_ += sameFor(d_ + pos_, d_ + (pos_ - period_), avail - pos_);
+                if (pos_ == avail && avail < n_) return;  // the next bytes may go on with it
+                if (pos_ - start_ >= 2 * period_ && pos_ - start_ >= kMin) {
+                    out_.push_back({uint32_t(start_), uint32_t(pos_), uint32_t(period_)});
+                    from_ = pos_ - period_ + 1;  // the next block starts in the last period's bytes
+                } else {
+                    from_ = start_ - period_ + 1;
+                }
+                period_ = 0;
+                continue;
+            }
+            const size_t x = findBlockMagic(d_, from_, avail);
+            if (avail - x < kHeader) {  // none, or its header not all there yet
+                from_ = x < avail ? x : std::max(from_, avail >= 3 ? avail - 3 : size_t(0));
+                return;
+            }
+            const uint64_t period = kHeader + le32(reinterpret_cast<const unsigned char*>(d_ + x + 16));
+            if (period > (n_ - x) / 2) {
+                from_ = x + 1;
+                continue;
+            }
+            if (x + period >= avail) {  // what it is compared with not there yet
+                from_ = x;
+                if (avail < n_) return;
+                from_ = x + 1;
+                continue;
+            }
+            period_ = size_t(period);
+            start_ = pos_ = x + period_;
+        }
+    }
+    std::vector<Repeat> finish() {
+        feed(n_);
+        return std::move(out_);
+    }
+
+private:
+    static constexpr size_t kHeader = 52, kMin = 1024;  // shorter ones are read block by block
+    const char* d_;
+    size_t n_, from_ = 0;            // the frame, where to look for the next header
+    size_t period_ = 0, start_ = 0, pos_ = 0;  // a repeat being followed: its period, start, how far it is so far
+    std::vector<Repeat> out_;
+};
+
+std::vector<Repeat> findRepeats(const char* d, size_t n) { return RepeatFinder(d, n).finish(); }
+
 struct Frame {
     std::unique_ptr<char[]> data;
     size_t size = 0, cap = 0;
+    bool checked = true;  // its checksum checked (false: unpacked for a reader that knows the file right)
     std::weak_ptr<Buffers> home;  // its file's, while it is open
     Frame() = default;
     Frame(const Frame&) = delete;
@@ -331,6 +468,19 @@ struct Frame {
     ~Frame() {
         if (auto b = home.lock(); b && data) b->give(std::move(data), cap);
     }
+    // Its repeats (findRepeats), found once: by the thread that unpacked it
+    // when its reader asked for them, else the first time they are asked for.
+    const std::vector<Repeat>& repeats() const {
+        std::call_once(repeatsOnce_, [this] { repeats_ = findRepeats(data.get(), size); });
+        return repeats_;
+    }
+    void setRepeats(std::vector<Repeat> r) const {  // found as it was unpacked
+        std::call_once(repeatsOnce_, [&] { repeats_ = std::move(r); });
+    }
+
+private:
+    mutable std::once_flag repeatsOnce_;
+    mutable std::vector<Repeat> repeats_;
 };
 using FramePtr = std::shared_ptr<const Frame>;
 
@@ -345,7 +495,11 @@ struct Shared : std::enable_shared_from_this<Shared> {
     std::mutex fileLock;
     std::unique_ptr<FILE, Closer> file;  // under fileLock
     std::mutex lock;
-    std::unordered_map<size_t, std::shared_future<FramePtr>> cache;  // under lock
+    struct Entry {
+        std::shared_future<FramePtr> frame;
+        bool unchecked = false;  // its checksum not checked: for readers that know the file right only
+    };
+    std::unordered_map<size_t, Entry> cache;  // under lock
     std::list<size_t> recent;                                        // most recent first
     std::unordered_map<size_t, std::list<size_t>::iterator> where;
     std::shared_ptr<Buffers> buffers = std::make_shared<Buffers>();  // the frames' memory, while it is open
@@ -372,7 +526,7 @@ struct Shared : std::enable_shared_from_this<Shared> {
         while (cache.size() > keep && !recent.empty()) forget(recent.back());
     }
 
-    FramePtr decode(size_t k) {
+    FramePtr decode(size_t k, How how) {
         const uint64_t packedBytes = table.packedAt[k + 1] - table.packedAt[k];
         const uint64_t rawBytes = table.rawAt[k + 1] - table.rawAt[k];
         thread_local std::vector<char> packed;  // each thread's, kept for its next frame
@@ -393,33 +547,101 @@ struct Shared : std::enable_shared_from_this<Shared> {
         fr->size = size_t(rawBytes);
         ZSTD_DCtx* d = threadDecoder();
         if (!d) throw std::runtime_error("out of memory");
-        const size_t got = ZSTD_decompressDCtx(d, fr->data.get(), fr->size, packed.data(), size_t(packedBytes));
-        if (ZSTD_isError(got))
-            throw std::runtime_error("frame " + std::to_string(k + 1) + " of it is damaged (" + ZSTD_getErrorName(got) + ")");
+        // A file known right: the frame's checksum (a third of the unpacking's
+        // time) not computed again - every byte the same as when it was checked.
+        ZSTD_DCtx_setParameter(d, ZSTD_d_forceIgnoreChecksum, how.knownRight ? ZSTD_d_ignoreChecksum : ZSTD_d_validateChecksum);
+        size_t got = 0;
+        std::string bad;  // why it cannot be unpacked
+        if (how.repeats) {  // a zstd block at a time, its repeats found as it comes
+            RepeatFinder finder(fr->data.get(), fr->size);
+            size_t r = ZSTD_decompressBegin(d), at = 0;
+            while (!ZSTD_isError(r)) {
+                const size_t want = ZSTD_nextSrcSizeToDecompress(d);
+                if (!want) break;
+                if (want > packedBytes - at) {
+                    bad = "cut short";
+                    break;
+                }
+                r = ZSTD_decompressContinue(d, fr->data.get() + got, fr->size - got, packed.data() + at, want);
+                if (ZSTD_isError(r)) break;
+                at += want;
+                got += r;
+                if (r) finder.feed(got);
+            }
+            if (ZSTD_isError(r)) bad = ZSTD_getErrorName(r);
+            else if (bad.empty() && at != packedBytes) bad = "bytes after its end";
+            if (bad.empty()) fr->setRepeats(finder.finish());
+        } else {
+            got = ZSTD_decompressDCtx(d, fr->data.get(), fr->size, packed.data(), size_t(packedBytes));
+            if (ZSTD_isError(got)) bad = ZSTD_getErrorName(got);
+        }
+        if (!bad.empty()) throw std::runtime_error("frame " + std::to_string(k + 1) + " of it is damaged (" + bad + ")");
         if (got != rawBytes)
             throw std::runtime_error("frame " + std::to_string(k + 1) + " of it unpacks to " + std::to_string(got) +
                                      " bytes, its seek table says " + std::to_string(rawBytes));
+        fr->checked = !how.knownRight;
         return fr;
     }
 
-    // Frame k, unpacked here or by whoever asked for it first.
-    std::shared_future<FramePtr> get(size_t k) {
+    bool has(size_t k) {  // frame k unpacked, or being unpacked
+        std::lock_guard<std::mutex> l(lock);
+        return cache.count(k) != 0;
+    }
+
+    // The first `want` bytes of frame k into out, unpacked a zstd block at a
+    // time as far as they go and no further (File::peekStart): false when
+    // they cannot be (damaged: decode() says why when it is asked).
+    bool decodeStart(size_t k, size_t want, std::vector<char>& out) {
+        const uint64_t packedBytes = table.packedAt[k + 1] - table.packedAt[k];
+        std::vector<char> in;
+        size_t have = 0;  // the frame's first `have` packed bytes in `in`
+        auto upTo = [&](size_t need) {
+            if (need <= have) return true;
+            if (need > packedBytes) return false;
+            const size_t to = size_t(std::min<uint64_t>(packedBytes, std::max(need, std::max(have * 2, size_t(64) << 10))));
+            in.resize(to);
+            std::lock_guard<std::mutex> l(fileLock);
+            if (!seekTo(file.get(), int64_t(base + table.packedAt[k] + have), SEEK_SET) ||
+                std::fread(in.data() + have, 1, to - have, file.get()) != to - have)
+                return false;
+            have = to;
+            return true;
+        };
+        out.resize(want + ZSTD_BLOCKSIZE_MAX);  // a block unpacks to ZSTD_BLOCKSIZE_MAX at most
+        ZSTD_DCtx* d = threadDecoder();
+        if (!d) return false;
+        size_t r = ZSTD_decompressBegin(d), at = 0, got = 0;
+        while (!ZSTD_isError(r) && got < want) {
+            const size_t next = ZSTD_nextSrcSizeToDecompress(d);
+            if (!next || !upTo(at + next)) return false;
+            r = ZSTD_decompressContinue(d, out.data() + got, out.size() - got, in.data() + at, next);
+            if (ZSTD_isError(r)) return false;
+            at += next;
+            got += r;
+        }
+        return !ZSTD_isError(r) && got >= want;
+    }
+
+    // Frame k, unpacked here or by whoever asked for it first (unpacked
+    // again with its checksum checked for a reader that does not know the
+    // file right, when it was not).
+    std::shared_future<FramePtr> get(size_t k, How how) {
         std::promise<FramePtr> mine;
         std::shared_future<FramePtr> fut;
         {
             std::lock_guard<std::mutex> l(lock);
             auto it = cache.find(k);
-            if (it != cache.end()) {
+            if (it != cache.end() && (how.knownRight || !it->second.unchecked)) {
                 touch(k);
-                return it->second;
+                return it->second.frame;
             }
             fut = mine.get_future().share();
-            cache.emplace(k, fut);
+            cache[k] = Entry{fut, how.knownRight};
             touch(k);
             trim();
         }
         try {
-            mine.set_value(decode(k));
+            mine.set_value(decode(k, how));
         } catch (...) {
             {
                 std::lock_guard<std::mutex> l(lock);
@@ -430,7 +652,7 @@ struct Shared : std::enable_shared_from_this<Shared> {
         return fut;
     }
 
-    void ahead(size_t k);
+    void ahead(size_t k, How how);
 };
 
 // The threads that unpack frames ahead of a reader (aheadThreads), for the
@@ -441,7 +663,7 @@ public:
         static Ahead a;
         return a;
     }
-    void post(std::weak_ptr<Shared> s, size_t k) {
+    void post(std::weak_ptr<Shared> s, size_t k, How how) {
         {
             std::lock_guard<std::mutex> l(m_);
             if (stop_ || q_.size() >= 8) return;
@@ -449,7 +671,7 @@ public:
                 const unsigned n = aheadThreads();
                 for (unsigned i = 0; i < n; ++i) threads_.emplace_back([this] { run(); });
             }
-            q_.push_back({std::move(s), k});
+            q_.push_back({std::move(s), k, how});
         }
         cv_.notify_one();
     }
@@ -467,6 +689,7 @@ private:
     struct Job {
         std::weak_ptr<Shared> s;
         size_t k;
+        How how;
     };
     void run() {
         for (;;) {
@@ -480,7 +703,7 @@ private:
             }
             if (auto s = j.s.lock()) {
                 try {
-                    s->get(j.k).wait();
+                    s->get(j.k, j.how).wait();
                 } catch (...) {
                 }
             }
@@ -493,13 +716,13 @@ private:
     bool stop_ = false;
 };
 
-void Shared::ahead(size_t k) {
+void Shared::ahead(size_t k, How how) {
     if (k >= frames()) return;
     {
         std::lock_guard<std::mutex> l(lock);
-        if (cache.count(k)) return;
+        if (auto it = cache.find(k); it != cache.end() && (how.knownRight || !it->second.unchecked)) return;
     }
-    Ahead::get().post(weak_from_this(), k);
+    Ahead::get().post(weak_from_this(), k, how);
 }
 
 // Every file open, by its name: what the Files on it share (while any is).
@@ -674,6 +897,8 @@ struct File::Impl {
     std::shared_ptr<Shared> s;
     FramePtr cur;  // the frame read last, held while it is
     size_t curK = SIZE_MAX;
+    size_t peekedK = SIZE_MAX;  // the frame peekStart unpacked the start of last
+    How how;
 };
 
 File::File() = default;
@@ -710,7 +935,7 @@ bool File::view(uint64_t at, const char*& data, size_t& len, std::string& err) {
         k = s.frameOf(at);
         const size_t was = p_->curK;
         try {
-            p_->cur = s.get(k).get();
+            p_->cur = s.get(k, p_->how).get();
         } catch (const std::exception& e) {
             err = e.what();
             p_->cur.reset();
@@ -721,11 +946,61 @@ bool File::view(uint64_t at, const char*& data, size_t& len, std::string& err) {
         // From one frame to the next: the next ones unpacked meanwhile - as
         // many as there are threads for them and frames kept beside this one.
         if (was != SIZE_MAX && k == was + 1)
-            for (size_t a = 1, n = std::min<size_t>(aheadThreads(), s.keep - 1); a <= n; ++a) s.ahead(k + a);
+            for (size_t a = 1, n = std::min<size_t>(aheadThreads(), s.keep - 1); a <= n; ++a) s.ahead(k + a, p_->how);
     }
     const uint64_t off = at - t.rawAt[k];
     data = p_->cur->data.get() + off;
     len = size_t(p_->cur->size - off);
+    return true;
+}
+
+void File::readAs(bool knownRight, bool findRepeats) {
+    if (!p_) return;
+    if (p_->how.knownRight != knownRight) {  // the frame at hand unpacked as asked now
+        p_->cur.reset();
+        p_->curK = SIZE_MAX;
+    }
+    p_->how = How{knownRight, findRepeats};
+}
+
+bool File::repeatEnd(uint64_t at, uint32_t period, uint64_t& end) {
+    if (!p_ || !p_->cur || !period) return false;
+    const Table& t = p_->s->table;
+    const size_t k = p_->curK;
+    if (at < t.rawAt[k] || at >= t.rawAt[k + 1]) return false;
+    const Frame& fr = *p_->cur;
+    const uint64_t off = at - t.rawAt[k];
+    if (off < period) return false;  // the bytes a period before are in the frame before
+    if (p_->how.repeats) {  // found as it was unpacked
+        const std::vector<Repeat>& r = fr.repeats();
+        auto it = std::upper_bound(r.begin(), r.end(), off, [](uint64_t v, const Repeat& x) { return v < x.begin; });
+        if (it != r.begin() && off < (--it)->end && it->period == period) {
+            end = t.rawAt[k] + it->end;
+            return true;
+        }
+    }
+    const size_t n = sameFor(fr.data.get() + off, fr.data.get() + (off - period), fr.size - size_t(off));  // compared here
+    end = at + n;
+    return n >= period;
+}
+
+bool File::peekStart(uint64_t at, void* dst, size_t n) {
+    constexpr uint64_t kNear = uint64_t(64) << 10;  // bytes this near a frame's start; frames this big at least
+    if (!p_ || !n || n > kNear) return false;
+    Shared& s = *p_->s;
+    const Table& t = s.table;
+    if (at >= t.rawAt.back() || n > t.rawAt.back() - at) return false;
+    const size_t k = s.frameOf(at);
+    const uint64_t off = at - t.rawAt[k], frameBytes = t.rawAt[k + 1] - t.rawAt[k];
+    // Not in a small frame (unpacked whole, kept), the one at hand, one
+    // unpacked already or the one whose start this File unpacked before: a
+    // second look there is a read of it (no start unpacked again and again).
+    if (off + n > kNear || frameBytes < 16 * kNear || k == p_->curK || k == p_->peekedK || s.has(k)) return false;
+    thread_local std::vector<char> start;
+    if (!s.decodeStart(k, size_t(off + n), start)) return false;
+    if (start.capacity() > (size_t(1) << 20)) start.shrink_to_fit();
+    std::memcpy(dst, start.data() + off, n);
+    p_->peekedK = k;
     return true;
 }
 
@@ -748,11 +1023,14 @@ bool File::read(uint64_t at, void* dst, size_t n, std::string& err) {
 
 namespace {
 
+thread_local int g_glances = 0;  // Glance's on this thread
+
 class Buf : public std::streambuf {
 public:
     bool open(const std::string& path, std::string& err) {
         if (!f_.open(path, err)) return false;
         size_ = f_.size();
+        if (g_glances) f_.readAs(true, false);  // a look at it: what it reads has its own hash (Glance)
         return true;
     }
 
@@ -771,6 +1049,15 @@ protected:
         return traits_type::to_int_type(*gptr());
     }
     std::streamsize xsgetn(char* s, std::streamsize n) override {
+        // A few bytes just after a seek (a chart's header): where no frame is
+        // unpacked yet, only as much of it as they need (File::peekStart).
+        if (!gptr() && n > 0) {
+            const uint64_t at = base_;
+            if (f_.peekStart(at, s, size_t(n))) {
+                base_ = at + uint64_t(n);
+                return n;
+            }
+        }
         std::streamsize done = 0;
         while (done < n) {
             if ((!gptr() || gptr() == egptr()) && traits_type::eq_int_type(underflow(), traits_type::eof())) break;
@@ -812,6 +1099,9 @@ private:
 };
 
 }  // namespace
+
+Glance::Glance() { ++g_glances; }
+Glance::~Glance() { --g_glances; }
 
 std::unique_ptr<std::streambuf> openStreambuf(const std::string& path) {
     auto b = std::make_unique<Buf>();
@@ -999,7 +1289,40 @@ bool Packer::write(const void* data, size_t n) {
     return true;
 }
 
+// Where the manifest of a GHX being packed starts in frame_, when frame_
+// ends with the GHX's footer (its tag, and where the manifest starts and its
+// length, meeting the end) and the manifest starts in it past its start; 0
+// when not so (another file; a manifest begun in a frame written before).
+size_t Packer::ghxManifestAt() const {
+    if (frame_.size() < 60) return 0;
+    const char* foot = frame_.data() + frame_.size() - 52;
+    static const char* const kTags[] = {"GHP3", "GHP4", "GHP5", "GHP6", "GHP7", "GHP8", "GHXE", "GHXZ", "GHXD"};
+    if (std::none_of(std::begin(kTags), std::end(kTags), [&](const char* t) { return std::memcmp(foot, t, 4) == 0; }))
+        return 0;
+    uint64_t at = 0, len = 0;
+    for (int i = 7; i >= 0; --i) {
+        at = at << 8 | uint8_t(foot[4 + i]);
+        len = len << 8 | uint8_t(foot[12 + i]);
+    }
+    const uint64_t start = in_ - frame_.size();  // where frame_ starts in the bytes packed
+    if (!len || at <= start || at >= in_ || len != in_ - 52 - at) return 0;
+    return size_t(at - start);
+}
+
 bool Packer::finish(std::string& err) {
+    // A GHX's manifest and footer a frame of their own: a look at the chart
+    // (a song list's, ghx::Reader::summary) unpacks them alone, not the tens
+    // of MB before them in the same frame.
+    if (const size_t cut = f_ ? ghxManifestAt() : 0) {
+        std::vector<char> tail(frame_.begin() + std::ptrdiff_t(cut), frame_.end());
+        frame_.resize(cut);
+        if (!flushFrame()) {
+            err = err_;
+            abort();
+            return false;
+        }
+        frame_ = std::move(tail);
+    }
     if (!f_ || !flushFrame()) {
         err = err_.empty() ? "not open" : err_;
         abort();

@@ -16,6 +16,7 @@
 #include <map>
 #include <random>
 #include <limits>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -57,7 +58,30 @@ public:
     }
 };
 class Parser {
-    std::istream& in;
+    // Pulseforge Rewrite (a local change, not upstream): the source read a
+    // block at a time. The stream's own get() and peek() for every character
+    // (a sentry each) were a good part of the time a chart took to pack;
+    // what is read, and every check on it, is the same.
+    class Input {
+        static constexpr std::size_t block=std::size_t(1)<<16;
+        std::istream& stream;
+        std::unique_ptr<char[]> buf{new char[block]};
+        std::size_t pos=0,len=0;
+        bool end=false;
+        bool fill(){
+            if(end)return false;
+            stream.read(buf.get(),static_cast<std::streamsize>(block));
+            len=static_cast<std::size_t>(stream.gcount());pos=0;
+            if(!len)end=true;
+            return len!=0;
+        }
+    public:
+        explicit Input(std::istream& s):stream(s){}
+        int peek(){return pos<len||fill()?static_cast<unsigned char>(buf[pos]):EOF;}
+        int get(){return pos<len||fill()?static_cast<unsigned char>(buf[pos++]):EOF;}
+        bool eof()const{return end;}
+        bool bad()const{return stream.bad();}
+    } in;
     const NoteVisitor& visitor;
     SectionVisitor sectionVisitor;
     U firstSection=0;
@@ -415,13 +439,20 @@ static U pack_json_impl(const std::filesystem::path& source,const std::filesyste
         };
         if(options.indexed){
             StreamingOptions o;o.max_notes=options.max_notes;o.index_bytes=verify_index_bytes;o.cache_bytes=verify_cache_bytes;o.workers=options.workers;
+            // Pulseforge Rewrite (a local change, not upstream): the blocks
+            // checked on the writer's workers (GHX's parallel admission, the
+            // records still visited here in order).
+            o.validation_workers=std::clamp(options.workers,1u,4u);
             TemporalReader reader(file,o,visit,{}, {},sections);
             check(reader.fully_verified()&&reader.notes()==total,"index verification failed");
             check(reader.manifest_json().starts_with(prefix),"import metadata mismatch");
         }else{
             Reader reader(file);
             check(reader.manifest_json().starts_with(prefix),"import metadata mismatch");
-            check(reader.visit_all_addressed([&](std::size_t,U,std::size_t,const NoteRecord& n){visit(n);},options.max_notes,sections)==total,"verification failed");
+            const AddressedVisitor each=[&](std::size_t,U,std::size_t,const NoteRecord& n){visit(n);};
+            const unsigned workers=std::clamp(options.workers,1u,4u);
+            check((reader.base_revision()>=3&&workers>1?reader.visit_all_addressed_parallel(each,options.max_notes,workers,64u<<20,sections):
+                   reader.visit_all_addressed(each,options.max_notes,sections))==total,"verification failed");
         }
         check(decoded.finish()==expected,"ordered source record digest mismatch");
         check(seenSections==sectionCount&&decodedSections.finish()==expectedSections,"ordered section metadata digest mismatch");

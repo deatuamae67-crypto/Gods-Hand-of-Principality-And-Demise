@@ -91,6 +91,10 @@ private:
     std::string err_;
 };
 
+// The number at p (no space before it), as Document::parse reads one: where
+// it ends, or null when no digits are there. Values come out as the parser's.
+const char* parseNumber(const char* p, const char* end, double& out);
+
 // What std::to_chars(general) without a precision writes - the shortest
 // digits that read back as the same double, scientific when its exponent is
 // below -4 or from 6 up - made with printf's %e and %f in the "C" locale, for

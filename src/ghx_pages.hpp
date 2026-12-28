@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <charconv>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 #include <functional>
 #include <string_view>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace gh {
@@ -37,6 +39,9 @@ inline uint64_t ghxParseAdmissionLimit(std::string_view text){
 }
 inline GhxPageOptions ghxDesktopAdmission(){
     GhxPageOptions o;
+    // A paged file's blocks checked on up to four threads as it opens (GHX's
+    // parallel admission: the same checks, the records still in order).
+    o.validationWorkers=std::clamp(std::thread::hardware_concurrency(),1u,4u);
     if(const char* limit=std::getenv("GHX_MAX_NOTES"))o.maxNotes=ghxParseAdmissionLimit(limit);
     if(const char* limit=std::getenv("GHX_SECTION_METADATA_BYTES")){
         uint64_t value=0;std::string_view text(limit);

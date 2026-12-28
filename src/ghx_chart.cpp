@@ -8,6 +8,9 @@
 #include <functional>
 #include <cctype>
 #include <atomic>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <filesystem>
 #include <stdexcept>
 #include "chart_binary.hpp"
@@ -86,34 +89,118 @@ void member(std::string& out,std::string_view name,bool& first) {
     first=false;json::Document::dumpString(name,out);out+=':';
 }
 }
+namespace {
+// Every record of a GHX in order, as Reader::visit_all gives them. A paged
+// file's blocks are unpacked and checked on up to four threads, a few
+// blocks ahead of the visitor (GHX's own parallel admission: each block's
+// hash, record framing, note shapes and temporal bounds on its thread, the
+// order, sections and counts here, as visit_all checks them); the visitor
+// still runs here, record by record. An older layout, or one block, is read
+// one block at a time.
+uint64_t visitAllRecords(ghx::Reader& reader,const std::function<void(const ghx::NoteRecord&)>& visit,uint64_t budget) {
+    const unsigned threads=std::thread::hardware_concurrency();
+    const unsigned workers=std::clamp(threads?threads:1u,1u,4u);
+    if(reader.base_revision()<3||reader.blocks()<2||workers<2)return reader.visit_all(visit,budget);
+    return reader.visit_all_addressed_parallel(
+        [&](std::size_t,uint64_t,std::size_t,const ghx::NoteRecord& r){visit(r);},budget,workers,size_t(64)<<20);
+}
+// What a GHX says it is (ghx::Reader::summary: its header, footer and
+// manifest, the manifest's hash checked), kept for the session: a song list
+// asks it of each file several times (a chart? its song's name? AutoChart's?)
+// and again on each visit, each a look at the frames of a .ghx.zst. A few
+// numbers and names; nothing of its notes.
+struct GhxLook {
+    bool ok=false;  // a GHX this build reads
+    unsigned revision=0,base=0;
+    uint64_t notes=0;
+    bool named=false,songOk=false;  // its song's names looked for, found
+    std::string song,player2,stage;
+    bool autochart=false;
+};
+// The same file as when it was looked at: in a zip, its size and CRC-32 (the
+// zip's directory says them); else its size, time and both ends (a GHX's
+// header and the footer with its manifest's hash; a .ghx.zst's seek table).
+bool lookKey(const std::string& path,std::string& key) {
+    uint64_t size=0;
+    if(vfs::inZip(path)) {
+        uint32_t crc=0;
+        if(!vfs::entryCrc(path,size,crc))return false;
+        key="z"+std::to_string(size)+':'+std::to_string(crc);
+        return true;
+    }
+    std::filesystem::file_time_type t;
+    std::string head,tail;
+    if(!vfs::fileSize(path,size)||!vfs::writeTime(path,t)||!vfs::readEnds(path,8,64,head,tail))return false;
+    // The clock's own count (libc++ keeps it in 128 bits, which to_string does not take).
+    key=std::to_string(size)+':'+std::to_string(static_cast<long long>(t.time_since_epoch().count()))+':'+head+tail;
+    return true;
+}
+GhxLook readLook(const std::string& path,bool names) {
+    GhxLook look;
+    try {
+        zst::Glance glance;  // what it reads has a hash of its own: the manifest's
+        PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
+        // Header, footer and manifest: the page directory, tens of MB in a
+        // huge chart, is checked when the chart loads.
+        auto sum=ghx::Reader::summary(source.path());
+        look.ok=true;look.revision=sum.revision;look.base=sum.base_revision;look.notes=sum.declared_notes;
+        // The names at once from a small manifest (a paged chart's: its notes
+        // elsewhere); from a big one (a GHX of before, every note in it) when asked.
+        if(names||sum.manifest.size()<=(size_t(1)<<20)) {
+            look.named=true;
+            json::Document doc;
+            if(doc.parse(sum.manifest)) {
+                const auto& song=songOf(doc);
+                look.song=doc.strOr(doc.get(song,"song"),doc.strOr(doc.get(song,"songName"),""));
+                look.player2=doc.strOr(doc.get(song,"player2"),"");
+                look.stage=doc.strOr(doc.get(song,"stage"),"");
+                look.autochart=json::Document::boolean(doc.get(song,"autochart"),false);
+                look.songOk=true;
+            }
+        }
+    } catch(...) {}
+    return look;
+}
+GhxLook ghxLook(const std::string& path,bool names) {
+    static std::mutex lock;
+    static std::unordered_map<std::string,std::pair<std::string,GhxLook>> seen;  // by path: its key, its look
+    std::string key;
+    const bool keyed=lookKey(path,key);
+    if(keyed) {
+        std::lock_guard<std::mutex> l(lock);
+        auto it=seen.find(path);
+        if(it!=seen.end() && it->second.first==key && (!names || it->second.second.named || !it->second.second.ok))
+            return it->second.second;
+    }
+    GhxLook look=readLook(path,names);
+    if(keyed) {
+        std::lock_guard<std::mutex> l(lock);
+        if(seen.size()>=4096)seen.clear();
+        seen[path]={std::move(key),look};
+    }
+    return look;
+}
+}
 bool isGhxChart(const std::string& path) {
     if(!hasGhxExtension(path))return false;
-    try{
-        PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
-        ghx::Reader reader(source.path());
+    const GhxLook look=ghxLook(path,false);
 #ifdef GH_GHX_PORTABLE_READER
-        // Do not hide a playable fallback chart with a file that needs paging:
-        // past the resident budget, only what the run reader plays.
-        return reader.base_revision()<6 && (reader.declared_notes()<=residentBudget || reader.revision()<=3);
+    // Do not hide a playable fallback chart with a file that needs paging:
+    // past the resident budget, only what the run reader plays.
+    return look.ok && look.base<6 && (look.notes<=residentBudget || look.revision<=3);
 #else
-        return true;
+    return look.ok;
 #endif
-    }catch(...){return false;}
 }
 uint64_t ghxDeclaredNotes(const std::string& path) {
     if(!hasGhxExtension(path)||isGhxsExtension(path))return 0;
-    try{ghx::Reader reader(utf8path(path));return reader.declared_notes();}catch(...){return 0;}
+    const GhxLook look=ghxLook(path,false);
+    return look.ok?look.notes:0;
 }
 bool isResidentGhxAutoChart(const std::string& path) {
     if(!hasGhxExtension(path))return false;
-    try {
-        PreparedGhxSource source(utf8path(path),residentBudget);
-        ghx::Reader reader(source.path());
-        if(reader.base_revision()>=6 || reader.declared_notes()>residentBudget)return false;
-        json::Document doc;
-        if(!doc.parse(reader.manifest_json()))return false;
-        return json::Document::boolean(doc.get(songOf(doc),"autochart"),false);
-    } catch(...) {return false;}
+    const GhxLook look=ghxLook(path,true);
+    return look.ok && look.base<6 && look.notes<=residentBudget && look.songOk && look.autochart;
 }
 bool isGhxAutoChart(const std::string& path) {
     std::string chart;
@@ -127,15 +214,10 @@ bool isGhxAutoChart(const std::string& path) {
 }
 ChartPeek peekGhxChart(const std::string& path) {
     ChartPeek pk;
-    try {
-        PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
-        ghx::Reader reader(source.path());json::Document doc;
-        require(doc.parse(reader.manifest_json()),"invalid GHX manifest");
-        const auto& song=songOf(doc);
-        pk.song=doc.strOr(doc.get(song,"song"),doc.strOr(doc.get(song,"songName"),""));
-        pk.player2=doc.strOr(doc.get(song,"player2"),"");
-        pk.stage=doc.strOr(doc.get(song,"stage"),"");pk.isChart=true;
-    } catch(...) {}
+    const GhxLook look=ghxLook(path,true);
+    if(look.ok && look.songOk) {
+        pk.song=look.song;pk.player2=look.player2;pk.stage=look.stage;pk.isChart=true;
+    }
     return pk;
 }
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
@@ -195,7 +277,7 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
         };
         sn.notes.reserve(static_cast<size_t>(reader.declared_notes()));
         json::Document noteDoc;
-        auto count=reader.visit_all([&](const ghx::NoteRecord& record) {
+        auto count=visitAllRecords(reader,[&](const ghx::NoteRecord& record) {
             advance(size_t(record.section)+1);
             const auto note=ghx_detail::parseRecord(record.json,noteDoc);
             if(!note.type.empty())require(sn.typeIndex(note.type)!=0,"too many GHX note types");
@@ -469,7 +551,7 @@ bool writeExplicitJsonGhx(const std::string& source,const std::string& path,std:
             if(p){p->phase=GhxExportPhase::verifying;p->written=0;p->total=count;}
             try{
                 ghx::Reader reader(to);json::Document doc;uint64_t seen=0;
-                reader.visit_all([&](const ghx::NoteRecord& r){
+                visitAllRecords(reader,[&](const ghx::NoteRecord& r){
                     (void)ghx_detail::parseRecord(r.json,doc);
                     if(!(++seen&4095)){progressCheck();if(p)p->written=seen;}
                 },count);

@@ -66,6 +66,16 @@ void set_source_opener(SourceOpener) noexcept;
 class Reader {
 public:
     explicit Reader(const std::filesystem::path& path,bool reuse_decoded_blocks=true);
+    // Pulseforge Rewrite (a local change, not upstream): what a file says it
+    // is, from its header, footer and manifest alone (the manifest's hash
+    // checked; the page directory not read): a song list's look at a file,
+    // without unpacking the directory of a huge .ghx.zst.
+    struct Summary {
+        unsigned revision=0,base_revision=0;
+        std::uint64_t declared_notes=0;
+        std::string manifest;  // as manifest_json()
+    };
+    static Summary summary(const std::filesystem::path& path);
     DecodedWindowStats decoded_window_stats() const noexcept {return decoded_stats_;}
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
@@ -80,6 +90,10 @@ public:
     // note_region_end() after the last, is where it ends. Pulseforge Rewrite
     // reads long runs of the same record frame by frame with it.
     std::uint64_t block_offset(std::size_t index);
+    // Whether blocks first .. first + count - 1 start at start, start + step,
+    // start + 2 step... as the index says (Pulseforge Rewrite: a long run's
+    // blocks of the same length, checked at once).
+    bool block_offsets_step(std::size_t first, std::size_t count, std::uint64_t start, std::uint64_t step);
     std::string chart_json() const;
     const ModelBank& model_bank() const noexcept {return models_;}
     struct StoredSectionPage {std::string bytes;std::size_t raw_size;};
@@ -122,6 +136,7 @@ public:
 private:
     friend class research::GhxoReader;
     Reader(const std::filesystem::path&,bool,std::uint64_t logical_size);
+    Reader(const std::filesystem::path&,bool,std::uint64_t logical_size,bool summary_only);
     struct Frame {
         unsigned codec;
         std::uint64_t count;

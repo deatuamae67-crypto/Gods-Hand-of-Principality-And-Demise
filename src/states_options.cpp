@@ -330,10 +330,10 @@ public:
              [](float v) { return v <= 0 ? std::string("No limit") : fmtCountLL((long long)v); }},
             {Row::Choice, "Note renderer", "What draws the notes. Auto: the graphics card, or the processor's assembly when "
              "OpenGL itself runs on the processor (llvmpipe, SwiftShader...), where that is faster. GPU: the graphics card. "
-             "CPU (ASM): the processor, with assembly (SSE2 on x86-64, NEON on ARM64 phones and Macs; other processors use "
-             "C++). CPU (C++): the processor, in C++. Turned notes and mines stay on the GPU. F3 in a song shows the time "
-             "it takes.", nullptr, nullptr, 0, 0, 0, &s.noteRenderer, {3, 0, 1, 2},
-             {"Auto", "GPU", std::string("CPU (") + (raster::haveAsm() ? (std::string(raster::asmName()).rfind("ARM", 0) == 0 ? "ARM64" : "x86") : "no") + " ASM)",
+             "CPU (ASM): the processor, with assembly (SSE2 on x86-64, NEON on ARM64 phones and Macs; the same instructions "
+             "from C++ in 32-bit and universal builds, C++ alone on other processors). CPU (C++): the processor, in C++. "
+             "Turned notes and mines stay on the GPU. F3 in a song shows the time it takes.", nullptr, nullptr, 0, 0, 0, &s.noteRenderer, {3, 0, 1, 2},
+             {"Auto", "GPU", std::string("CPU (") + (raster::haveAsm() ? (std::string(raster::asmName()).rfind("ARM64", 0) == 0 ? "ARM64" : std::string(raster::asmName()).rfind("ARM", 0) == 0 ? "ARM" : "x86") : "no") + " ASM)",
               "CPU (C++)"}},
             {Row::Header, "INTERFACE", ""},
             {Row::Choice, "Language", "The game's language. Auto: the device's own (English when the game does not speak it).",

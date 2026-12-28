@@ -24,13 +24,13 @@ namespace gh {
 
 class VideoPlayer {
 public:
-    VideoPlayer() = default;
+    VideoPlayer();
     ~VideoPlayer();
     VideoPlayer(const VideoPlayer&) = delete;
     VideoPlayer& operator=(const VideoPlayer&) = delete;
 
     bool open(const std::string& mpgPath, bool loop, bool withAudio = true);
-    void update(double dt);  // decodes up to the new time and uploads the frame
+    void update(double dt);  // the clock on by dt: the frame at the new time to the texture
     // Shows the frame at `seconds` (a song's clock): decodes up to it, or
     // seeks when the clock jumped (a restart, a seek, a long hitch).
     void syncTo(double seconds);
@@ -44,14 +44,28 @@ public:
     // The media player (issue #114): where it is, a jump, and a pause (the
     // sound stops with the picture; update() is not called meanwhile).
     double time() const;
+    // The picture in the texture: its time in the video (loops not counted).
+    double pictureTime() const;
     void seek(double seconds);
     void pause(bool on);
 
-    // pl_mpeg callbacks
-    void onVideo(void* frame);
-    void onAudio(const float* interleaved, unsigned frames);
+    // Render Mode: each frame shows the video's picture at that very time,
+    // waited for. Otherwise a picture that is not decoded yet in time is
+    // skipped past: the game does not wait for it.
+    static void setExactFrames(bool on);
 
 private:
+    // MPEG-1 (pl_mpeg) is decoded on a thread of its own, a few pictures
+    // ahead of the clock and already in RGBA: the game's thread only puts the
+    // one at its time into the texture.
+    struct Ahead;
+    std::unique_ptr<Ahead> ahead_;
+    double clock_ = 0, end_ = 0;          // the time shown; the video's length
+    double shownT_ = -1, shownRaw_ = 0;   // the picture in the texture: its time (loops added), its own
+    void aheadSeek(double t);             // the picture at t (waited for), the clock at t
+    void aheadShow(bool wait);            // the newest picture at or before the clock into the texture
+    void aheadSound();                    // decoded samples to the sound device
+
     // A video the system decodes (issue #219), pl_mpeg's place taken: its
     // next frame decoded ahead, the clock it plays by, its sound.
     bool openSystem(const std::string& path, bool loop, bool withAudio);

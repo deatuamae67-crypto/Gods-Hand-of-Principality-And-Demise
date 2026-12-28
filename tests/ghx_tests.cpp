@@ -10,6 +10,7 @@
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,7 +19,9 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "chart.hpp"
@@ -606,6 +609,98 @@ void testSha256() {
     std::printf("  SHA-256: %s\n", gh::sha256Accelerated() ? "the processor's instructions" : "portable");
 }
 
+// Many messages at once (a chart's first load): every way this processor
+// has gives each check what the portable code says - patterns short and
+// long, copies few and many (a pattern gone through again and again),
+// bytes as they are, digests after any length, wrong ones found wrong -
+// and two threads taking from the same messages.
+void testSha256Many() {
+    uint64_t x = 0x243f6a8885a308d3ull;
+    auto next = [&] {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        return x;
+    };
+    auto bytesOf = [](const gh::Sha256Message& m) {
+        std::string all;
+        for (const auto& p : m.parts)
+            for (uint64_t i = 0; i < p.copies; ++i) all.append(m.bytes, p.at, p.len);
+        return all;
+    };
+    auto make = [&](std::vector<gh::Sha256Message>& ms, size_t count) {
+        ms.assign(count, {});
+        for (size_t i = 0; i < count; ++i) {
+            gh::Sha256Message& m = ms[i];
+            const int parts = i == 0 ? 0 : 1 + int(next() % 5);
+            for (int k = 0; k < parts; ++k) {
+                gh::Sha256Part p;
+                p.len = uint32_t(1 + next() % (next() % 4 == 0 ? 2500 : 70));
+                p.at = uint32_t(m.bytes.size());
+                for (uint32_t b = 0; b < p.len; ++b) m.bytes.push_back(char(next()));
+                const uint64_t kind = next() % 6;
+                p.copies = kind == 0 ? 1 : kind == 1 ? 1500 + next() % 2000 : kind == 2 ? 0 : next() % 30;
+                m.parts.push_back(p);
+            }
+            const std::string all = bytesOf(m);
+            std::vector<uint64_t> at = {all.size()};
+            for (int k = int(next() % 4); k > 0; --k) at.push_back(all.empty() ? 0 : next() % (all.size() + 1));
+            if (all.size() > 130) at.insert(at.end(), {64, 119, 120, 127, 128});
+            std::sort(at.begin(), at.end());
+            for (uint64_t len : at) {
+                gh::Sha256Check c;
+                c.length = len;
+                gh::sha256Portable(all.data(), size_t(len), c.digest);
+                if (next() % 9 == 0) c.digest[next() % 32] ^= uint8_t(1 + next() % 255);
+                m.checks.push_back(c);
+            }
+        }
+    };
+    auto expected = [](const gh::Sha256Message& m, const gh::Sha256Check& c, const std::string& all) {
+        uint8_t d[32];
+        gh::sha256Portable(all.data(), size_t(c.length), d);
+        return std::memcmp(d, c.digest, 32) == 0;
+    };
+    const int ways = gh::sha256ManyWays();
+    CHECK(ways >= 1);
+    for (int way = 0; way < ways; ++way) {
+        std::vector<gh::Sha256Message> ms;
+        make(ms, 160);
+        std::vector<gh::Sha256Message*> ptrs;
+        for (auto& m : ms) ptrs.push_back(&m);
+        std::atomic<size_t> at{0};
+        gh::sha256CheckManyWith(way, ptrs.data(), ptrs.size(), at);
+        bool right = true, wrongFound = false;
+        for (const auto& m : ms) {
+            const std::string all = bytesOf(m);
+            for (const auto& c : m.checks) {
+                const bool e = expected(m, c, all);
+                right = right && c.ok == e;
+                wrongFound = wrongFound || !e;
+            }
+        }
+        CHECK(right);
+        CHECK(wrongFound);
+        if (!right) std::printf("  SHA-256 many: %s gives the wrong checks\n", gh::sha256ManyWayName(way).c_str());
+    }
+    // The fastest way, two threads taking from the same messages.
+    std::vector<gh::Sha256Message> ms;
+    make(ms, 120);
+    std::vector<gh::Sha256Message*> ptrs;
+    for (auto& m : ms) ptrs.push_back(&m);
+    std::atomic<size_t> at{0};
+    std::thread other([&] { gh::sha256CheckMany(ptrs.data(), ptrs.size(), at); });
+    gh::sha256CheckMany(ptrs.data(), ptrs.size(), at);
+    other.join();
+    bool right = true;
+    for (const auto& m : ms) {
+        const std::string all = bytesOf(m);
+        for (const auto& c : m.checks) right = right && c.ok == expected(m, c, all);
+    }
+    CHECK(right);
+    std::printf("  SHA-256 many at once: %d ways, %s the fastest\n", ways, gh::sha256ManyWay().c_str());
+}
+
 // Issue #120: the game's own chart is a .ghx while a .ghx lists it, else
 // the old .ghc beside it, every note counted; and a .ghx of spam - a great
 // many records stacking into few notes - comes back from the chart cache.
@@ -1018,6 +1113,29 @@ void testPacked(const fs::path& base) {
     CHECK(writeChartAsOwn(str(base / "big.ghx"), big, saved, err, &st) && st.listed);
     CHECK(writeChartAsOwn(str(base / "small.ghx"), small, saved, err, &st));
     const std::string bigPlain = slurp(base / "big.ghx"), smallPlain = slurp(base / "small.ghx");
+    // A song list's look at a GHX (Reader::summary): what its reader says,
+    // without the page directory read.
+    for (const char* name : {"big.ghx", "small.ghx"}) {
+        ghx::Reader r(base / name);
+        const ghx::Reader::Summary look = ghx::Reader::summary(base / name);
+        CHECK(look.revision == r.revision() && look.base_revision == r.base_revision() &&
+              look.declared_notes == r.declared_notes() && look.manifest == r.manifest_json());
+    }
+    // What a song list knows of a file is of the file as it is now: the same
+    // size again, a byte of the hash of its manifest wrong, it is no chart;
+    // put right, it is again.
+    {
+        const fs::path f = z / "look.ghx";
+        put(f, smallPlain);
+        CHECK(isGhxChart(str(f)) && peekChart(str(f)).isChart);
+        std::string wrong = smallPlain;
+        wrong[wrong.size() - 30] = char(wrong[wrong.size() - 30] ^ 0x55);
+        put(f, wrong);
+        CHECK(!isGhxChart(str(f)) && !peekChart(str(f)).isChart);
+        put(f, smallPlain);
+        CHECK(isGhxChart(str(f)) && ghxDeclaredNotes(str(f)) == ghxDeclaredNotes(str(base / "small.ghx")));
+        fs::remove(f);
+    }
     Chart bigBack, smallBack;
     CHECK(loadChartFile(str(base / "big.ghx"), "Normal", bigBack, err) && loadChartFile(str(base / "small.ghx"), "Normal", smallBack, err));
     CHECK(ghxDeclaredNotes(str(base / "big.ghx")) > 10000000ull);
@@ -1059,6 +1177,18 @@ void testPacked(const fs::path& base) {
         }
         std::string past(4, '\0');
         CHECK(reads && !zf.read(c.plain->size() - 2, past.data(), 4, err));
+        // A few bytes at a big frame's start, that frame unpacked only as far
+        // as they go (the header a song list reads): the same bytes; once a
+        // frame for a File, the next look a read; never in a small frame.
+        {
+            zst::File pf;
+            std::string head(8, '\0'), more(8, '\0'), all(c.plain->size(), '\0');
+            const bool big = std::min<uint64_t>(c.frame, c.plain->size()) >= (1u << 20);
+            CHECK(pf.open(str(f), err) && pf.peekStart(0, head.data(), 8) == big);
+            CHECK(!big || head == c.plain->substr(0, 8));
+            CHECK(!pf.peekStart(16, more.data(), 8));
+            CHECK(pf.read(0, all.data(), all.size(), err) && all == *c.plain);
+        }
         if (!reads)
             std::printf("    %s: %s (%llu bytes of %zu)\n", c.name, err.c_str(), (unsigned long long)zf.size(), c.plain->size());
         uint64_t size = 0;
@@ -1069,6 +1199,27 @@ void testPacked(const fs::path& base) {
         const bool loaded = loadChartFile(str(f), "Normal", got, err);
         if (!loaded) std::printf("    %s: %s\n", c.name, err.c_str());
         CHECK(loaded && same(*c.back, got, c.name));
+    }
+    // Packed by the game (zst::packFile, as every writer of a .ghx.zst):
+    // the GHX's manifest and footer a last frame of their own - a song
+    // list's look unpacks them alone - and every byte the same.
+    {
+        const fs::path f = z / "own.ghx.zst";
+        CHECK(zst::packFile(str(base / "big.ghx"), str(f), err));
+        const std::string packed = slurp(f);
+        auto le = [](const std::string& b, size_t at, int n) {
+            uint64_t v = 0;
+            for (int i = n - 1; i >= 0; --i) v = v << 8 | uint8_t(b[at + size_t(i)]);
+            return v;
+        };
+        const uint64_t manifestLen = le(bigPlain, bigPlain.size() - 52 + 12, 8);
+        const uint64_t frames = packed.size() > 21 ? le(packed, packed.size() - 9, 4) : 0;
+        CHECK(frames >= 2 && le(packed, packed.size() - 13, 4) == manifestLen + 52);
+        zst::File zf;
+        std::string all(bigPlain.size(), '\0');
+        CHECK(zf.open(str(f), err) && zf.frames() == frames && zf.read(0, all.data(), all.size(), err) && all == bigPlain);
+        CHECK(isGhxChart(str(f)) && ghxDeclaredNotes(str(f)) == ghxDeclaredNotes(str(base / "big.ghx")));
+        fs::remove(f);
     }
     // Options > GHX notes check (issue #228). First time: a file read before
     // is read again without its notes' hashes, each block found from its
@@ -1156,6 +1307,69 @@ void testPacked(const fs::path& base) {
 // writes one - the library's (written and checked beside it, then packed)
 // and the listed one (packed as it is written, never whole on the disk) -
 // the same chart as the .ghx, every note. A stop stops it, nothing kept.
+// zst::File::repeatEnd (a long run's blocks gone past at once, 3.0.4): how
+// far a frame's bytes are the ones `period` before them - found as each frame
+// is unpacked (findRepeats: a GHX block's header, the same block after it) or
+// compared there - the same as comparing byte by byte, in frames that cut
+// the runs anywhere; nothing claimed across a frame's start.
+void testRepeatEnd(const fs::path& base) {
+    std::mt19937 rng(228);
+    auto bytes = [&](size_t n) {
+        std::string s(n, '\0');
+        for (char& c : s) c = char(rng());
+        return s;
+    };
+    auto block = [&](uint32_t payload) {  // "BLK1", a header of 52 bytes (the payload's size 16 in), the payload
+        std::string b = "BLK1" + bytes(12);
+        for (int i = 0; i < 4; ++i) b += char((payload >> (8 * i)) & 0xFF);
+        return b + bytes(52 - 20) + bytes(payload);
+    };
+    const std::string a = block(4044), b = block(1000);  // periods 4096 and 1052
+    std::string raw = bytes(777);
+    for (int i = 0; i < 300; ++i) raw += a;
+    std::string changed = a;
+    changed[2000] = char(changed[2000] ^ 1);  // the run ends inside a block
+    raw += changed + bytes(5000);
+    const uint64_t second = raw.size();
+    for (int i = 0; i < 120; ++i) raw += b;
+    raw += bytes(3000);
+    const size_t frame = 200000;
+    put(base / "repeats.zst", zstSeekableRaw(raw, frame));
+    std::vector<std::pair<uint64_t, uint32_t>> asks;
+    for (uint64_t i = 0; i <= 301; ++i) asks.push_back({777 + i * 4096, 4096});
+    for (uint64_t i = 0; i <= 120; ++i) asks.push_back({second + i * 1052, 1052});
+    for (int i = 0; i < 2000; ++i) asks.push_back({rng() % raw.size(), (rng() & 1) ? 4096u : 1052u});
+    for (const bool repeats : {false, true})
+        for (const bool knownRight : {false, true}) {
+            zst::File f;
+            std::string err;
+            CHECK(f.open(str(base / "repeats.zst"), err));
+            f.readAs(knownRight, repeats);
+            int wrong = 0, runs = 0;
+            for (const auto& [at, period] : asks) {
+                const char* data = nullptr;
+                size_t len = 0;
+                const uint64_t start = at / frame * frame, end = std::min<uint64_t>(start + frame, raw.size());
+                if (!f.view(at, data, len, err) || at + len != end || std::memcmp(data, raw.data() + at, len) != 0) {
+                    ++wrong;
+                    continue;
+                }
+                uint64_t to = 0;
+                const bool got = f.repeatEnd(at, period, to);
+                if (at - start < period) {  // what it is compared with is in the frame before
+                    wrong += got;
+                    continue;
+                }
+                uint64_t same = at;
+                while (same < end && raw[size_t(same)] == raw[size_t(same - period)]) ++same;
+                if ((same - at >= period && !got) || (got && to != same)) ++wrong;
+                runs += same - at >= period;
+            }
+            CHECK(wrong == 0 && runs > 300);
+            if (wrong) std::printf("    repeatEnd (repeats %d, known right %d): %d wrong\n", repeats, knownRight, wrong);
+        }
+}
+
 void testPackedWrite(const fs::path& base) {
     std::string err;
     const fs::path z = base / "packed-write";
@@ -1358,6 +1572,7 @@ void runGhxTests() {
     testNoteShapes();
     testTemporalBounds();
     testSha256();
+    testSha256Many();
 #ifdef GH_ENABLE_GHX
     testReferenceFiles(base);
     testStrictExports(base);
@@ -1367,6 +1582,7 @@ void runGhxTests() {
     testOwnChartAndCache(base);
     testListed(base);
     testPacked(base);
+    testRepeatEnd(base);
     testPackedWrite(base);
     testPast64(base);
     fs::remove_all(base);

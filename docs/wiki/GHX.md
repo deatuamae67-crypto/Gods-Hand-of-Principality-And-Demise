@@ -78,14 +78,30 @@ game to override the compression search for new charts and conversions.
 The absolute search can make saving substantially slower.
 For predictive columns up to 256 KiB, max and absolute compare two extra
 raw LZMA2 settings. Each candidate uses the existing codec 21 framing.
-Both resident and paged playback read compact integer triples directly.
-Decimal times, exponents and note types use the game's JSON parser.
+Both resident and paged playback read compact integer triples directly,
+and (3.0.4) any note of three plain numbers - decimal times and exponents
+too - with the game's JSON number reader alone, no document built for it:
+the same values to the bit (the tests compare them). Notes with a type
+use the game's JSON parser.
 Reading still checks every block's SHA-256, framing, count, sections and
 time bounds. When a block's decoder built every number from checked
 coefficients (and its notes have no type, `null` or `0`), the second JSON
 check of each note is skipped (GHX 4cf43c6): about half the notes of large
 mod charts, a full read about 1.2 times faster.
-All saves do a full verification pass. For automated
+All saves do a full verification pass.
+
+Since 3.0.4 the blocks of a paged GHX (revision 3 and later) are checked on
+up to four cores wherever a whole file is read - Freeplay's paged
+admission, the GHX editor, a whole-chart load and the verification pass
+of every save - with GHX's ordered parallel admission: each block's
+decode, SHA-256, note shapes and time bounds on a worker, its records
+still visited in order and its order, sections and counts checked as
+before. A save encodes its blocks on up to four threads (the same bytes on
+any number of them) and its JSON source is read 64 KiB at a time. On a
+4-core Xeon at 2.1 GHz, a chart of 1.7 million notes: opened in Freeplay
+in 0.19 s (was 0.48), loaded whole in 0.23 s (was 0.50) and saved in
+0.87 s (was 1.74), the file byte for byte the one written before.
+For automated
 testing use `godshand --editor SONG Normal --editor-save-ghx` on a
 chart without a same-stem GHX.
 

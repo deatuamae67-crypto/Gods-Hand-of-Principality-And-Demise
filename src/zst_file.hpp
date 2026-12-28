@@ -43,8 +43,10 @@ std::string unpackedName(const std::string& name);
 // Packing (2.9.1: a .ghx.zst is one of the formats the game writes): bytes
 // into a seekable .zst as stream_zip.py --zst makes it - frames of 64 MiB,
 // each with its size and checksum (zstd level 3, 8 MiB back), then the seek
-// table - written as out.part and renamed when whole. Every build packs
-// (zstd's compressor is in each: CMakeLists.txt, GH_GHX_FULL).
+// table - written as out.part and renamed when whole. A GHX's manifest and
+// footer, at its end, are a last frame of their own (a song list reads them
+// alone). Every build packs (zstd's compressor is in each: CMakeLists.txt,
+// GH_GHX_FULL).
 class Packer {
 public:
     Packer();
@@ -62,6 +64,7 @@ public:
 
 private:
     bool flushFrame();
+    size_t ghxManifestAt() const;
     std::string path_, err_;
     FILE* f_ = nullptr;
     void* cctx_ = nullptr;
@@ -116,13 +119,40 @@ public:
     // n bytes at `at` into dst; false (err says why) past the end or for a
     // damaged frame.
     bool read(uint64_t at, void* dst, size_t n, std::string& err);
+    // n bytes (64 KiB at most) near the start of a big frame not unpacked
+    // yet - a .ghx.zst's header, read before anything else of a frame of
+    // 64 MiB: that frame unpacked only as far as they go, nothing kept, its
+    // checksum not checked (that is for when it is read). False (nothing
+    // done) when it is not so: read() them then. Once a frame, a File.
+    bool peekStart(uint64_t at, void* dst, size_t n);
     // What the frame holding `at` has from there to its end, unpacked: valid
     // until the next call on this File.
     bool view(uint64_t at, const char*& data, size_t& len, std::string& err);
+    // How its frames are unpacked for this File: knownRight, a file checked
+    // before and the same bytes since (its frames' checksums not computed
+    // again); findRepeats, each frame's repeated bytes found as it is
+    // unpacked, for repeatEnd.
+    void readAs(bool knownRight, bool findRepeats);
+    // From `at` (in the frame view() gave last) on, how far each byte is the
+    // same as the one `period` before it: end, and true when a whole period
+    // at least is (the blocks of a long run of one record, ghx_listed.cpp).
+    bool repeatEnd(uint64_t at, uint32_t period, uint64_t& end);
 
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;
+};
+
+// While one lives, the streambufs this thread opens (openStreambuf) are for
+// a look at a file (GHX's Reader::summary for a song list): their frames
+// unpacked without their checksums, what is read there checked by a hash of
+// its own (a GHX manifest's SHA-256).
+class Glance {
+public:
+    Glance();
+    ~Glance();
+    Glance(const Glance&) = delete;
+    Glance& operator=(const Glance&) = delete;
 };
 
 // A std::streambuf over a File, for GHX's reader (ghx::set_source_opener):
@@ -152,6 +182,11 @@ public:
     // The same, the position left where it is.
     bool peek(size_t n, const char*& data);
     bool packed() const { return packed_; }  // a .ghx.zst, read frame by frame
+    // A .ghx.zst's File::readAs, and its File::repeatEnd at the position.
+    void readAs(bool knownRight, bool findRepeats) {
+        if (packed_) z_.readAs(knownRight, findRepeats);
+    }
+    bool repeatEnd(uint32_t period, uint64_t& end) { return packed_ && z_.repeatEnd(pos_, period, end); }
     const std::string& err() const { return err_; }
 
 private:

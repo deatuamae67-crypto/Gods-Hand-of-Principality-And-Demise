@@ -4,6 +4,7 @@
 // The processor note renderer: the assembly blend (x86-64 or ARM64) gives exactly the
 // C++ one's pixels, and the layer clips, clears and reports its rows.
 // gh_tests --raster runs only these (the Windows CI does, for the MSVC assembly).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -54,6 +55,56 @@ void testBlendValues() {
     const uint32_t halfWhite = rgba(128, 128, 128, 128);
     blendRowC(&d, &halfWhite, 1, 256);
     CHECK(d == halfWhite);
+}
+
+// The blend before it did two channels a multiply: one channel at a time.
+// Every pixel the same, also sources that are not premultiplied (a colour
+// above its alpha: the min(255, ...) taken).
+void oneChannelAtATime(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256) {
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t s = src[i];
+        uint32_t c[4];
+        for (int k = 0; k < 4; ++k) c[k] = (((s >> (8 * k)) & 255u) * alpha256) >> 8;
+        const uint32_t inv = 255u - c[3];
+        const uint32_t d = dst[i];
+        uint32_t out = 0;
+        for (int k = 0; k < 4; ++k) {
+            uint32_t t = ((d >> (8 * k)) & 255u) * inv + 128u;
+            t = (t + (t >> 8)) >> 8;
+            out |= std::min(255u, c[k] + t) << (8 * k);
+        }
+        dst[i] = out;
+    }
+}
+
+void testBlendMatchesOneChannel() {
+    std::mt19937 rng(2026);
+    std::vector<uint32_t> src(64), a(64), b(64);
+    int mismatches = 0;
+    for (uint32_t alpha = 0; alpha <= 256; ++alpha) {
+        for (int round = 0; round < 24; ++round) {
+            for (uint32_t& p : src) p = (round & 1) ? randomPremultiplied(rng) : uint32_t(rng());
+            for (size_t i = 0; i < a.size(); ++i) a[i] = b[i] = rng();
+            oneChannelAtATime(a.data(), src.data(), src.size(), alpha);
+            raster::blendRowC(b.data(), src.data(), src.size(), alpha);
+            if (a != b) ++mismatches;
+            for (size_t i = 0; i < a.size(); ++i) a[i] = b[i] = rng();
+            oneChannelAtATime(a.data(), src.data(), src.size(), alpha);
+            raster::blendRowAsm(b.data(), src.data(), src.size(), alpha);
+            if (a != b) ++mismatches;
+        }
+    }
+    // The corners: every channel 0 or 255 over 0 or 255.
+    for (uint32_t s : {0u, 0xFFFFFFFFu, 0x00FFFFFFu, 0xFF000000u, 0x80FF00FFu})
+        for (uint32_t d : {0u, 0xFFFFFFFFu, 0x7F7F7F7Fu})
+            for (uint32_t alpha : {0u, 1u, 128u, 255u, 256u}) {
+                uint32_t x = d, y = d, z = d;
+                oneChannelAtATime(&x, &s, 1, alpha);
+                raster::blendRowC(&y, &s, 1, alpha);
+                raster::blendRowAsm(&z, &s, 1, alpha);
+                if (x != y || x != z) ++mismatches;
+            }
+    CHECK(mismatches == 0);
 }
 
 void testAsmMatchesC() {
@@ -196,6 +247,7 @@ void testYuv() {
 void runRasterTests(bool timings) {
     testYuv();
     testBlendValues();
+    testBlendMatchesOneChannel();
     testAsmMatchesC();
     testLayer();
     testSpans();

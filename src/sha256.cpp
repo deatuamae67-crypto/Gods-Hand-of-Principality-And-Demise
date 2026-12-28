@@ -203,6 +203,9 @@ BlocksFn blocksFn() {
 
 bool sha256Accelerated() { return blocksFn() != portableBlocks; }
 
+void sha256Blocks(uint32_t st[8], const uint8_t* p, size_t blocks) { blocksFn()(st, p, blocks); }
+void sha256BlocksPortable(uint32_t st[8], const uint8_t* p, size_t blocks) { portableBlocks(st, p, blocks); }
+
 void sha256Portable(const void* data, size_t bytes, uint8_t out[32]) {
     // The same digest without the processor's instructions (for the tests).
     uint32_t st[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};

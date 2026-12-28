@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <map>
+#include <vector>
 
 #include "common.hpp"
 #include "i18n.hpp"
@@ -50,34 +52,37 @@ Color lerpColor(Color a, Color b, float t) {
                  (unsigned char)(a.b + (b.b - a.b) * t), (unsigned char)(a.a + (b.a - a.a) * t)};
 }
 
-float segDist(float px, float py, float ax, float ay, float bx, float by) {
+// The squared distance from (px,py) to the segment from a to b.
+float segDist2(float px, float py, float ax, float ay, float bx, float by) {
     const float vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
     const float l2 = vx * vx + vy * vy;
     float t = l2 > 0 ? (wx * vx + wy * vy) / l2 : 0.0f;
     t = saturate(t);
     const float dx = wx - vx * t, dy = wy - vy * t;
-    return std::sqrt(dx * dx + dy * dy);
+    return dx * dx + dy * dy;
 }
 
-// Distance from (u,v) to the centre line of a note glyph (unit square [-1,1]).
+// Distance from (u,v) to the centre line of a note glyph (unit square
+// [-1,1]): its nearest stroke's, one square root for them all.
 float glyphDist(int shape, float u, float v) {
     if (shape == 0) {  // arrow pointing left
-        float d = segDist(u, v, -0.50f, 0.0f, 0.60f, 0.0f);
-        d = std::min(d, segDist(u, v, -0.60f, 0.0f, -0.02f, -0.58f));
-        d = std::min(d, segDist(u, v, -0.60f, 0.0f, -0.02f, 0.58f));
-        return d;
+        float d = segDist2(u, v, -0.50f, 0.0f, 0.60f, 0.0f);
+        d = std::min(d, segDist2(u, v, -0.60f, 0.0f, -0.02f, -0.58f));
+        d = std::min(d, segDist2(u, v, -0.60f, 0.0f, -0.02f, 0.58f));
+        return std::sqrt(d);
     }
     // diamond with a centre gem
     const float r = 0.6f;
-    float d = segDist(u, v, 0, -r, r, 0);
-    d = std::min(d, segDist(u, v, r, 0, 0, r));
-    d = std::min(d, segDist(u, v, 0, r, -r, 0));
-    d = std::min(d, segDist(u, v, -r, 0, 0, -r));
-    d = std::min(d, std::sqrt(u * u + v * v));
-    return d;
+    float d = segDist2(u, v, 0, -r, r, 0);
+    d = std::min(d, segDist2(u, v, r, 0, 0, r));
+    d = std::min(d, segDist2(u, v, 0, r, -r, 0));
+    d = std::min(d, segDist2(u, v, -r, 0, 0, -r));
+    d = std::min(d, u * u + v * v);
+    return std::sqrt(d);
 }
 
-Texture2D makeGlyph(int shape, Color base, bool receptor, int size) {
+// A note glyph's picture, worked out pixel by pixel (no graphics card: any thread).
+Image glyphImage(int shape, Color base, bool receptor, int size) {
     Image img = GenImageColor(size, size, BLANK);
     Color* px = static_cast<Color*>(img.data);
     const float pw = 2.0f / float(size);
@@ -91,18 +96,18 @@ Texture2D makeGlyph(int shape, Color base, bool receptor, int size) {
             const float d = glyphDist(shape, u, v);
             const float aOuter = saturate((r + o - d) / pw + 0.5f);
             const float aInner = saturate((r - d) / pw + 0.5f);
-            const float k = saturate(1.0f - d / r);
-            Color fill = lerpColor(dark, light, std::pow(k, 0.8f));
-            fill = lerpColor(fill, WHITE, (receptor ? 0.05f : 0.18f) * saturate(-v));
-            Color c = lerpColor(outline, fill, aInner);
+            Color c = outline;  // past the fill (most of the square): the outline's colour, as lerpColor gives at 0
+            if (aInner > 0.0f) {
+                const float k = saturate(1.0f - d / r);
+                Color fill = lerpColor(dark, light, std::pow(k, 0.8f));
+                fill = lerpColor(fill, WHITE, (receptor ? 0.05f : 0.18f) * saturate(-v));
+                c = lerpColor(outline, fill, aInner);
+            }
             c.a = (unsigned char)(aOuter * (receptor ? 235.0f : 255.0f));
             px[y * size + x] = c;
         }
     }
-    Texture2D t = LoadTextureFromImage(img);
-    UnloadImage(img);
-    smoothTexture(t);
-    return t;
+    return img;
 }
 
 Font loadFont(const std::string& path, int size, bool& owned) {
@@ -195,10 +200,33 @@ void init(const std::string& baseDir) {
     smoothTexture(g_glow);
     SetShapesTexture(g_glow, {224, 32, 1, 1});  // the middle of the white square (192-255, 0-63)
 
-    for (int d = 0; d < 5; ++d) g_note[d] = makeGlyph(d == kCenter ? 1 : 0, dirColor(d), false, 384);
-    for (int k = 0; k < 2; ++k) g_noteNeutral[k] = makeGlyph(k, WHITE, false, 384);
-    g_receptor[0] = makeGlyph(0, WHITE, true, 384);
-    g_receptor[1] = makeGlyph(1, WHITE, true, 384);
+    // The notes' own glyphs: nine pictures of 384 x 384 worked out at once
+    // on threads of their own (each pixel's distance to its strokes - a
+    // fifth of the time to the menu on one), then given to the card here.
+    struct Glyph {
+        int shape;
+        Color base;
+        bool receptor;
+        Texture2D* to;
+    };
+    std::vector<Glyph> glyphs;
+    for (int d = 0; d < 5; ++d) glyphs.push_back({d == kCenter ? 1 : 0, dirColor(d), false, &g_note[d]});
+    for (int k = 0; k < 2; ++k) glyphs.push_back({k, WHITE, false, &g_noteNeutral[k]});
+    for (int k = 0; k < 2; ++k) glyphs.push_back({k, WHITE, true, &g_receptor[k]});
+    std::vector<std::future<Image>> made;
+    for (const Glyph& g : glyphs) {
+        try {
+            made.push_back(std::async(std::launch::async, glyphImage, g.shape, g.base, g.receptor, 384));
+        } catch (const std::exception&) {  // no thread for it: here, in its turn
+            made.push_back(std::async(std::launch::deferred, glyphImage, g.shape, g.base, g.receptor, 384));
+        }
+    }
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        Image img = made[i].get();
+        *glyphs[i].to = LoadTextureFromImage(img);
+        UnloadImage(img);
+        smoothTexture(*glyphs[i].to);
+    }
 }
 
 void shutdown() {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -16,6 +17,7 @@ using AuthoredNoteSink = std::function<void(std::uint32_t, std::string_view)>;
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 #ifdef GH_ENABLE_GHX
 #include "ghx/writer.hpp"
 #include "ghx_pages.hpp"
@@ -52,7 +54,8 @@ inline ghx::WriterOptions optionsFor(const GhxPageOptions& admission, bool small
     ghx::WriterOptions options;
     options.indexed = true;
     options.max_notes = admission.maxNotes;
-    options.workers = admission.workers;
+    // Blocks encoded on up to four threads (the same bytes on any number).
+    options.workers = std::max(admission.workers, std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
     if (small) {
         // Avoid page and directory overhead on small charts.
         options.compressed_manifest = true;
