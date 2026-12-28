@@ -131,7 +131,8 @@ bool lookKey(const std::string& path,std::string& key) {
     std::filesystem::file_time_type t;
     std::string head,tail;
     if(!vfs::fileSize(path,size)||!vfs::writeTime(path,t)||!vfs::readEnds(path,8,64,head,tail))return false;
-    key=std::to_string(size)+':'+std::to_string(t.time_since_epoch().count())+':'+head+tail;
+    // The clock's own count (libc++ keeps it in 128 bits, which to_string does not take).
+    key=std::to_string(size)+':'+std::to_string(static_cast<long long>(t.time_since_epoch().count()))+':'+head+tail;
     return true;
 }
 GhxLook readLook(const std::string& path,bool names) {
