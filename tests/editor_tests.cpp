@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <set>
 
 #include "chart.hpp"
@@ -442,6 +443,13 @@ void testViews() {
         CHECK(huge.peak == 1e306 && std::fabs(huge.player[40] - 3) < 1e-9 && std::fabs(huge.peakMs - 550) < 1e-9);
         const NpsGraph plain = npsGraph(b, 4, 3000, 50);
         CHECK(plain.peak == 4294967296.0 + 3);
+        // Two stacks of 2^1024 notes and more in a second (each the largest
+        // double): the peak is held to the largest double, never infinity.
+        b.push_back(note(600, 0));
+        b.back().stack = 0;
+        const NpsGraph top = npsGraph(b, 4, 3000, 50, [](const EdNote&) { return std::numeric_limits<double>::max(); });
+        CHECK(top.peak == std::numeric_limits<double>::max() && std::isfinite(top.player[20]) && std::isfinite(top.opponent[20]));
+        CHECK(std::fabs(top.player[40] - 3) < 1e-9 && top.opponent[40] == 0);
     }
     // Peaks: each bin's lowest and highest sample.
     const int16_t pcm[] = {0, 0, 1000, -2000, 32767, -32768, 5, 5};  // 4 stereo frames

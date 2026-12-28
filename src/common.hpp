@@ -150,7 +150,10 @@ inline int64_t clockIndexHeld(double value){
 // one, though no double holds it. From kFarClock up a clock is that beat
 // modulo 2^60: it goes on by one a beat (the song's 505 BPM after its spam
 // as before it), and b % 4 - any power of two to 2^60 - is the beat's own.
-// Below kClockIndexLimit a clock is the plain floor, as it always was.
+// Past 2^53 beats since the tempo change (inside such a spam) a double's
+// beats go up by 2 and more at a time, so there the clock only goes up with
+// them (farLocal), every frame. Below kClockIndexLimit a clock is the plain
+// floor, as it always was.
 inline constexpr int64_t kFarClock=int64_t(1)<<62;
 inline constexpr uint64_t kFarClockMask=(uint64_t(1)<<60)-1;
 // x modulo 2^60 for a whole number x that a double holds (x < 0 too).
@@ -162,6 +165,21 @@ inline uint64_t foldWhole(double x){
     const uint64_t r=(sh<=-64||sh>=60?0:sh<=0?(M>>-sh):(M<<sh))&kFarClockMask;
     return x<0?(uint64_t(0)-r)&kFarClockMask:r;
 }
+// The share of a far clock of the beats since the tempo change (L = local
+// beats * mul): while a double holds them to the one (below 2^53), they
+// themselves, modulo 2^60. Past that they go up 2, 4 ... 2^970 at a time, and
+// modulo 2^60 they would jump about - each frame of 10^24 BPM is 2^68 beats,
+// so about every other frame the clock would seem to go back and give no
+// beat - and from 2^112 on stay 0, giving none at all (10^97 and 10^305 BPM):
+// there the share only goes up as they do - 2^53, then 2^50 for each
+// doubling, and their leading 50 bits - so the song beats on, at most 4
+// beats and 9 steps a frame, as at any tempo. Under 2^60 for every double.
+inline uint64_t farLocal(double L){
+    if(!(L>=9007199254740992.0))return foldWhole(std::floor(L));
+    int e=0;
+    const double m=std::frexp(L,&e);  // L = m 2^e, m in [0.5, 1), e from 54 to 1024
+    return (uint64_t(1)<<53)+uint64_t(e-54)*(uint64_t(1)<<50)+uint64_t(std::ldexp(m,50));
+}
 // The clock at base + local beats (mul 1: beats; mul 4: steps): base the
 // tempo change's beat, local the beats since it.
 inline int64_t songClock(double base,double local,double mul){
@@ -172,7 +190,7 @@ inline int64_t songClock(double base,double local,double mul){
     if(!std::isfinite(P)||!std::isfinite(L))return kFarClock;
     const double Pi=std::floor(P),Li=std::floor(L);
     const uint64_t carry=(P-Pi)+(L-Li)>=1.0?1:0;
-    return kFarClock+static_cast<int64_t>((foldWhole(Pi)+foldWhole(Li)+carry)&kFarClockMask);
+    return kFarClock+static_cast<int64_t>((foldWhole(Pi)+farLocal(L)+carry)&kFarClockMask);
 }
 inline int64_t clockPrev(int64_t c){
     return c>=kFarClock?kFarClock+static_cast<int64_t>((uint64_t(c-kFarClock)-1)&kFarClockMask):c-1;

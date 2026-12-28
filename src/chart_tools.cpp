@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <string>
@@ -1229,6 +1230,13 @@ void setSectionFlag(std::string& extras, std::string_view key, bool on) {
 }
 
 // ----------------------------------------------------------------- views --
+// Notes a second held to the largest double: two stacks of 2^1024 notes and
+// more (each the largest double, Count::toDouble) make no infinity, so the
+// graph's peak stays a number to draw the rest against.
+static double npsHeld(double v) {
+    constexpr double top = std::numeric_limits<double>::max();
+    return v < top ? v : top;
+}
 NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs, const std::function<double(const EdNote&)>& big) {
     NpsGraph g;
     if (!(endMs > 0)) return g;
@@ -1240,7 +1248,8 @@ NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs, con
     for (const EdNote& e : notes) {
         if (e.t < 0 || e.t > endMs) continue;
         const size_t i = std::min(n - 1, size_t(e.t / slotMs));
-        raw[e.col >= keys ? 1 : 0][i] += e.stack ? double(e.stack) : big ? big(e) : 4294967296.0;
+        double& r = raw[e.col >= keys ? 1 : 0][i];
+        r = npsHeld(r + (e.stack ? double(e.stack) : big ? big(e) : 4294967296.0));
     }
     const size_t w = std::max<size_t>(1, size_t(std::lround(1000.0 / slotMs)));
     const double perSec = 1000.0 / (double(w) * slotMs);
@@ -1253,20 +1262,20 @@ NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs, con
             // counts beside it, and take them away again when it left.
             for (size_t i = 0; i < n; ++i) {
                 double sum = 0;
-                for (size_t j = i + 1 > w ? i + 1 - w : 0; j <= i; ++j) sum += raw[s][j];
-                (*out[s])[i] = sum * perSec;
+                for (size_t j = i + 1 > w ? i + 1 - w : 0; j <= i; ++j) sum = npsHeld(sum + raw[s][j]);
+                (*out[s])[i] = npsHeld(sum * perSec);
             }
             continue;
         }
         double sum = 0;
         for (size_t i = 0; i < n; ++i) {
-            sum += raw[s][i];
+            sum = npsHeld(sum + raw[s][i]);
             if (i >= w) sum -= raw[s][i - w];
-            (*out[s])[i] = std::max(0.0, sum) * perSec;
+            (*out[s])[i] = npsHeld(std::max(0.0, sum) * perSec);
         }
     }
     for (size_t i = 0; i < n; ++i)
-        if (const double both = g.player[i] + g.opponent[i]; both > g.peak) {
+        if (const double both = npsHeld(g.player[i] + g.opponent[i]); both > g.peak) {
             g.peak = both;
             g.peakMs = double(i + 1) * slotMs;
         }

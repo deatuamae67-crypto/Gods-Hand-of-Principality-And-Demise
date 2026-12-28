@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -5399,11 +5400,13 @@ private:
         panelBg(box, 0.08f);
         const Rectangle g{box.x + 6, box.y + 20, box.width - 12, box.height - 26};
         {  // the peak as counts are written (issue #104), smaller when it is long
-            const std::string t = "Notes a second: peak " + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
+            // Held to the largest double (stacks of 2^1024 notes and more): "over" it.
+            const std::string head = nps_.peak >= std::numeric_limits<double>::max() ? "Notes a second: peak over " : "Notes a second: peak ";
+            const std::string t = head + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
             float size = 14;
             while (size > 9 && gfx::measure(FontId::Ui, t, size).x > box.width - 16) size -= 1;
             gfx::text(FontId::Ui, gfx::measure(FontId::Ui, t, size).x > box.width - 16
-                                      ? "Notes a second: peak " + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
+                                      ? head + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
                       box.x + 8, box.y + 3, size, kDim);
         }
         const size_t n = std::max(nps_.player.size(), nps_.opponent.size());

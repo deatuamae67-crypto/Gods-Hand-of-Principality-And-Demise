@@ -168,6 +168,24 @@ static void testFarClock() {
         beat = b;
         step = s;
     }
+    // In the spam, past 2^53 beats since its tempo change: the clocks go up
+    // every frame (60 a second), by more than the 4 beats and 9 steps a frame
+    // gives, never round - also from 2^112 beats on (10^97 and 10^305 BPM),
+    // where the beats modulo 2^60 stay 0.
+    for (const double bpm : {1e24, 1e97, 1e305}) {
+        int64_t lastB = songClock(8, beatsIn(1000, bpm), 1), lastS = songClock(8, beatsIn(1000, bpm), 4);
+        for (int f = 1; f <= 600; ++f) {
+            const double local = beatsIn(1000 + f * 1000.0 / 60.0, bpm);
+            const int64_t b = songClock(8, local, 1), s = songClock(8, local, 4);
+            CHECK(b >= kFarClock && s >= kFarClock && b - lastB >= 4 && s - lastS >= 9);
+            CHECK(clockFirstTick(lastB, b, 4) == b - 3 && clockFirstTick(lastS, s, 9) == s - 8);
+            lastB = b;
+            lastS = s;
+        }
+    }
+    CHECK(farLocal(0.0) == 0 && farLocal(12.5) == 12 && farLocal(9007199254740991.0) == 9007199254740991ull &&
+          farLocal(9007199254740992.0) > 9007199254740991ull && farLocal(std::numeric_limits<double>::max()) <= kFarClockMask &&
+          farLocal(std::nextafter(std::ldexp(1.0, 200), 0.0)) < farLocal(std::ldexp(1.0, 200)));
     // From the plain clock onto the far one: the latest ticks, all far.
     CHECK(clockFirstTick(400, kFarClock + 2, 4) == kFarClock && clockFirstTick(kFarClock + 9, kFarClock + 3, 4) == kFarClock + 10);
     CHECK(clockPrev(kFarClock) == kFarClock + int64_t(kFarClockMask) && clockPrev(7) == 6);
