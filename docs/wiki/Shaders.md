@@ -42,6 +42,8 @@ end
 
 `setSpriteShader` works on Lua sprites and texts, stage objects and characters (`'boyfriend'`, `'dad'`, `'gf'`). `removeSpriteShader(tag)` takes it off. For the HUD, put a shader on the `'hud'` camera instead.
 
+A shader on a sprite with no picture paints over HaxeFlixel's default one, 16 by 16 pixels (`openfl_TextureSize` is 16 x 16), as in Psych and JS Engine: a `makeLuaSprite` with no image, or a `makeAnimatedLuaSprite` of a picture with no `.xml`, `.json` or `.txt` beside it, which Flixel gives no frames (the game shows such a picture whole while it has no shader). Mods scale it up to cover the stage: `scaleObject('bg', 192, 192)` makes it 3072 pixels wide.
+
 ## Layers: several shaders on one sprite
 
 Pulseforge Rewrite can stack shaders on a sprite: each **layer** works on what the layer before it drew, as nested filters do.

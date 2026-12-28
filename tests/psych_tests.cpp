@@ -287,6 +287,40 @@ void testSceneModel() {
         t.shader = e.shader;
         scene::checkEmptyFrame(t);
         PCHECK(!t.graphic);
+
+        // Issue #254: a picture with no XML asked for as an atlas
+        // (makeAnimatedLuaSprite) is shown whole, but under a shader it is
+        // Flixel's frameless sprite: the 16x16 picture, updateHitbox's offset
+        // for no frame (0), the script's own offset kept.
+        auto plain = std::make_shared<scene::Graphic>(*fakeAtlas(1, 1280, 720));
+        plain->noFrameData = true;
+        scene::Sprite bg;
+        bg.setGraphic(plain);
+        bg.scaleX = bg.scaleY = 192;
+        bg.updateHitbox();
+        PCHECK(bg.hitboxOffset && pnear(bg.offsetX, -0.5f * (1280 * 192 - 1280)));
+        scene::checkEmptyFrame(bg);
+        PCHECK(bg.graphic == plain);  // no shader: the picture, as before
+        bg.shader = e.shader;
+        scene::checkEmptyFrame(bg);
+        PCHECK(bg.graphic && bg.graphic != plain && pnear(bg.frameW, 16) && pnear(bg.width, 16) && pnear(bg.originX, 8));
+        PCHECK(pnear(bg.offsetX, 0) && pnear(bg.offsetY, 0) && pnear(bg.scaleX, 192));
+        scene::checkEmptyFrame(bg);
+        PCHECK(pnear(bg.frameW, 16));
+        scene::Sprite own;
+        own.setGraphic(plain);
+        own.scaleX = own.scaleY = 4;
+        own.updateHitbox();
+        PCHECK(own.set("offset.x", scene::Value(30.0)) && !own.hitboxOffset);
+        own.moreShaders.push_back(e.shader);  // addSpriteShader's layers count too
+        scene::checkEmptyFrame(own);
+        PCHECK(pnear(own.frameW, 16) && pnear(own.offsetX, 30));
+        // A picture with its XML keeps its frames under a shader.
+        scene::Sprite anim;
+        anim.setGraphic(fakeAtlas(2, 100, 50));
+        anim.shader = e.shader;
+        scene::checkEmptyFrame(anim);
+        PCHECK(pnear(anim.frameW, 100) && anim.graphic->frames.size() == 2);
     }
     scene::Sprite s;
     s.setGraphic(fakeAtlas(4, 100, 50));

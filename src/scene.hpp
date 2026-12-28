@@ -70,6 +70,10 @@ struct Graphic {
     // A picture from images/icons/: a health icon a script added beside
     // iconP1 and iconP2 (issue #196), hidden with them by Showcase Mode.
     bool healthIcon = false;
+    // Asked for as an atlas (makeAnimatedLuaSprite, loadFrames) but with no
+    // XML, JSON or packer text beside it: the game shows the picture whole,
+    // where Flixel gives the sprite no frames at all (checkEmptyFrame).
+    bool noFrameData = false;
 };
 using GraphicPtr = std::shared_ptr<const Graphic>;
 
@@ -96,6 +100,11 @@ private:
 // paint over it (issue #121: Amphotercity Reformed's tunnel is a
 // makeLuaSprite with no image, scaled 250 times, with a shader); the game
 // draws nothing for the others, as before (Flixel shows its logo there).
+// A picture with no frame data, asked for as an atlas (Graphic::noFrameData),
+// gives no frames in Flixel either, so with a shader it is the same 16 by 16
+// picture, its offset updateHitbox's for no frame (issue #254: Broken Tool's
+// background is a makeAnimatedLuaSprite of a picture with no XML, scaled 192
+// times to 3072 pixels, under its Minecraft shader).
 extern const char* const kFlixelDefaultFile;  // the picture's name for readFile
 GraphicPtr flixelDefaultGraphic();
 class Sprite;
@@ -155,6 +164,9 @@ public:
     GraphicPtr graphic;
     float x = 0, y = 0, width = 0, height = 0, frameW = 0, frameH = 0;
     float offsetX = 0, offsetY = 0, originX = 0, originY = 0;
+    // The offset is updateHitbox's (not one a script or an animation set):
+    // checkEmptyFrame redoes it for a sprite Flixel gives no frames.
+    bool hitboxOffset = false;
     float scaleX = 1, scaleY = 1, scrollX = 1, scrollY = 1;
     float angle = 0, alpha = 1;
     uint32_t color = 0xFFFFFF;
