@@ -148,10 +148,24 @@ struct RenderOptions {
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
     int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
-    // Options > Render: Adjust Delay (issue #231): the video's sound this
-    // many milliseconds later than its picture (sooner when negative).
+    // Options > Render: Adjust Delay (issue #231): the audio offset, this
+    // many milliseconds (negative: sooner)...
     double audioDelayMs = 0;
+    // ...and what it moves (Adjust Delay moves): kRenderDelayNotes (issue
+    // #260), the notes, the events, the camera and the hit sounds as in a
+    // song played with that offset - the game's clock that much behind the
+    // song's sound, which is recorded as it is (the play state does it, the
+    // recording changes nothing); kRenderDelayPicture (issue #256), the whole
+    // video moved in sync - later: its first frame held (silence with it),
+    // sooner: its first frames left out with their sound; kRenderDelaySound,
+    // only the sound moves (3.0.2 to 3.0.4).
+    int delayMoves = 0;
 };
+constexpr int kRenderDelayNotes = 0, kRenderDelayPicture = 1, kRenderDelaySound = 2;
+// How far behind the song's sound the game's clock runs while recording:
+// Adjust Delay moving the notes, its offset (scaled by the song's speed, as
+// in a song played with it); anything else, nothing.
+double renderClockOffsetMs(const RenderOptions& o, double rate);
 
 // Options > Render: Adjust Delay (issue #231): the video's sound moved by
 // the audio offset, as many frames of it out in all as came in, so it ends
@@ -279,6 +293,11 @@ const std::vector<RenderEncoder>& renderEncoders();
 // Audio frames (44.1 kHz) that go with video frame `frame` at `fps`: a second
 // of video always gets exactly 44100.
 unsigned renderAudioFrames(long long frame, int fps);
+// Adjust Delay with the picture (issue #256): whole video frames the video
+// moves by (> 0 its first frame held so many more, < 0 so many left out),
+// and the sound of the first `frames` video frames (the silence held with it).
+long long renderShiftFrames(double delayMs, int fps);
+uint64_t renderSoundOfFrames(long long frames, int fps);
 
 // The ffmpeg arguments that encode raw RGBA frames read from standard input
 // (flipped: render textures are stored bottom row first) into `out`.
@@ -345,6 +364,13 @@ private:
     std::vector<float> limited_;
     AudioDelayLine delay_;          // Adjust Delay (issue #231)
     std::vector<float> delayed_;
+    // Adjust Delay with the picture (issue #256): frames still to hold or
+    // leave out at the start, the held frame's copies still to send, the
+    // silence that goes with them, and the sound of a frame left out.
+    long long holdFrames_ = 0, dropFrames_ = 0, repeat_ = 0;
+    uint64_t silence_ = 0;
+    bool dropAudio_ = false;
+    void limitAndEmit(const float* stereo, unsigned frames);
     void emitAudio(const float* stereo, unsigned frames);
     void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
@@ -355,6 +381,7 @@ private:
         std::vector<uint8_t> px;    // a frame, RGBA, bottom row first
         std::vector<int16_t> pcm;   // or stereo sound (Android)
     };
+    void postFrame(Job&& j);  // post(), the held first frame's copies before it
     static constexpr int kQueued = 3;
     static constexpr int kMaxSide = 8192;  // the widest or tallest video (a Custom size: 7680)
     std::thread worker_;

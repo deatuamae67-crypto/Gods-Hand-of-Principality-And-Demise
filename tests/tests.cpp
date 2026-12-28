@@ -26,6 +26,7 @@
 #endif
 
 #include "hud_text.hpp"
+#include "ghx_split.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
 #include "chart_stream.hpp"
@@ -2138,6 +2139,9 @@ static int benchCharts(int argc, char** argv, int first) {
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout,nullptr,_IONBF,0); // keep failure diagnostics if a test aborts
+    // The tests of GHX's own records layout as they were: the split layout
+    // (3.0.5, the game's default) has tests of its own (ghx_tests.cpp).
+    setGhxLayout(GhxLayout::Records);
 
     bool audio = false, skipScan = false;
     const char* wav = nullptr;

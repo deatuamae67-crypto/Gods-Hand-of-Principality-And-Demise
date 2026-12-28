@@ -1,6 +1,7 @@
 // Produce local reference files only, using the game's own composer and writers.
 #include "composer.hpp"
 #include "count_charts.hpp"
+#include "ghx_split.hpp"
 #include "json_merge.hpp"
 #include "thr_chart.hpp"
 
@@ -9,6 +10,9 @@
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
+    // The .ghx files go to GHX's own readers (strict_storage_research.py,
+    // ghx-edit, ghx-paged-play), which read the records layout alone.
+    gh::setGhxLayout(gh::GhxLayout::Records);
     if (argc != 2 || !fs::create_directory(argv[1])) {
         std::cerr << "Provide a fresh output directory\n";
         return 1;

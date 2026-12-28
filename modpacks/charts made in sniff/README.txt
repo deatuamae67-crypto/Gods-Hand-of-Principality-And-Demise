@@ -37,11 +37,16 @@ max-notes charts, each note placed.
 - GHC and GHN keep every one of them: each run (the notes on one lane less
   than 1 ms apart, which the game plays as one note) with all of its notes
   and its length, adding up to the totals given below, as 2.7.0 played
-  them. Their runs are notes the song lists, so WR mode counts every one
-  of them (issue #124). The max-notes charts count more notes than any
-  .ghx can list (a file of 8 EiB lists about 2.8 x 10^22): they are
-  compressed spam, and WR mode and Note multipliers OFF count each run
-  once.
+  them. Their runs are notes the song lists, so the game counts every one
+  of them (issue #124). But each run is saved as one note with how many,
+  not every note one by one, so WR mode and Note multipliers OFF count
+  each run once (3.0.5, as record lists count compressed spam), unless
+  Options > Counts saved in a file says Every note (as 2.8.0 to 3.0.4;
+  WR mode then says WR Mode (counts)). For a WR run, play the GHX: it
+  lists every note, and WR mode counts every one. The max-notes charts
+  count more notes than any .ghx can list (a file of 8 EiB lists about
+  2.8 x 10^22): they are compressed spam, and WR mode and Note
+  multipliers OFF count each run once whatever that option says.
 - FNC1 keeps the songs' totals without the holds: each cell a note worth
   all the notes of its time and lane (compressed spam, as the iutk
   engine's cells are).

@@ -41,6 +41,7 @@
 #include "editor_ui.hpp"
 #include "keys.hpp"
 #include "gfx.hpp"
+#include "ghx_split.hpp"
 #include "ghx_chart.hpp"
 #include "zst_file.hpp"
 #include "i18n.hpp"
@@ -553,7 +554,7 @@ public:
         if (ctrl && in.pressed(KEY_C)) copySelectionOrSection();
         if (ctrl && in.pressed(KEY_X)) cutSelectionOrSection();
         if (ctrl && in.pressed(KEY_V)) paste();
-        if (in.pressed(KEY_M) && !rustType()) mirror();  // the Rust Editor's M: the lanes wider (Section tab: Mirror lanes)
+        if (in.pressed(KEY_M) && !rustType()) mirror();  // the Rust Editor's M: the lanes wider (Section tab: Mirror notes)
         if (in.pressed(KEY_DELETE)) {
             if (anySelected()) deleteSelection();
             else clearSection(true, false);
@@ -1669,9 +1670,11 @@ private:
 #endif
     }
 
-    // Left becomes right within each side.
-    void mirror() {
-        const bool sel = anySelected();
+    // Left becomes right within each side: the selected notes (none: the
+    // section's), or the section's whatever is selected (wholeSection: the
+    // Section tab's Mirror notes, as JS Engine's - issue #259).
+    void mirror(bool wholeSection = false) {
+        const bool sel = !wholeSection && anySelected();
         snapshot();
         const int s = sectionAt(cur_);
         const double a = sectionStart(s), b = sectionStart(s + 1);
@@ -3971,12 +3974,14 @@ private:
                     y += 4;
                 }
                 if (ui_.button(half(0), "Clear the section")) clearSection(affectNotes_, affectEvents_);
-                if (ui_.button(half(1), "Duet (both sides)"))
+                if (ui_.button(half(1), "Swap sides")) swapSides();
+                y += 30 + gap;
+                // JS Engine's pair: the section's notes on both sides, and mirrored (issue #259).
+                if (ui_.button(half(0), "Duet notes"))
                     sectionTool("Duet", [&](double a, double b) { return edtools::duet(notes_, a - 0.5, b - 0.5, keys_); });
+                if (ui_.button(half(1), "Mirror notes")) mirror(true);
                 y += 30 + gap;
-                if (ui_.button(half(0), "Swap sides")) swapSides();
-                if (ui_.button(half(1), "Mirror lanes")) mirror();
-                y += 30 + gap;
+                note("Mirror notes: the section's notes, left becoming right on each side; M mirrors the selected notes.");
                 // Threadripper's section tools.
                 if (ui_.button(half(0), "Flip (end to start)"))
                     sectionTool("Flipped", [&](double a, double b) { return edtools::flip(notes_, a, b, 60000.0 / bpmAt(a + 0.5)); });
@@ -5481,7 +5486,7 @@ private:
             {"Ctrl+C / X / V", "copy / cut / paste"}, {"Ctrl+A", "select the section"},
             {"Section tab", "copy / cut / paste the section"},
             {"Ctrl+Z / Y, F3", "undo / redo (Ctrl+Shift+Z too)"}, {"DEL", "delete (the section with none)"},
-            {"M", "mirror lanes"},                   {"[ / ]", "section BPM"},
+            {"M", "mirror the selected notes"},       {"[ / ]", "section BPM"},
             {"- / =", "scroll speed"},               {"1 to 0", "Vortex: a note at the line"},
             {"Ctrl+S, F2", "save"},                  {"F6", "advanced event editor"},
             {"F1, ESC", "close this"}};
@@ -7837,7 +7842,7 @@ std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::str
     // charts made in SNIFF list trillions of notes: this editor, run by run).
     if (const auto* song = app().library.find(songId))
         for (size_t i = 0; i < song->diffs.size() && i < song->chartPaths.size(); ++i)
-            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) &&
+            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) && !isSplitGhxFile(song->chartPaths[i]) &&
                 ghxDeclaredNotes(song->chartPaths[i]) <= ghxDesktopAdmission().maxNotes)
                 return makeGhxEditor(song->chartPaths[i], *song);
 #endif

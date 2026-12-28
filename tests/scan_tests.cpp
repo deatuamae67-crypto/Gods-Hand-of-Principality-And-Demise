@@ -1995,6 +1995,26 @@ void testIutkCharts() {
     // WR mode (and Note multipliers OFF, issues #58 and #68) plays it with
     // each of its notes counted once.
     SCHECK(v3.compressedSpam && wrModeRefusal(v3) == WrRefusal::kCompressedSpam);
+    // Compressed spam counts once whatever Counts saved in a file says, and
+    // WR mode's tags stay "WR Mode" (3.0.5).
+    SCHECK(countsEachOnce(v3, kWrCountsOnce) && countsEachOnce(v3, kWrCountsEvery) && !wrCountsTagged(v3, kWrCountsEvery));
+    // The runs a .ghc or .ghn of 2.5.0 to 2.8.x saves as counts (3.0.5, the
+    // record lists' rule): Fast boot's light charts, each run one note with
+    // how many of it. The game took them as notes listed apart (issue #124),
+    // but the file does not save every note one by one: WR mode and Note
+    // multipliers OFF count each once, unless Counts saved in a file says
+    // Every note (2.8.0 to 3.0.4's way, and WR mode says "WR Mode (counts)").
+    for (const char* light : {"fast-boot-GHC.ghc", "fast-boot-GHN.ghn"}) {
+        Chart c;
+        SCHECK(loadChartFile(std::string(GH_SOURCE_DIR) + "/modpacks/charts made in sniff/data/fast-boot/" + light, "Normal", c, err));
+        SCHECK(c.fileCounts && !c.compressedSpam && wrModeRefusal(c) == WrRefusal::kWrPlayable && c.notes.size() > 1000000);
+        SCHECK(c.playerNotes + c.opponentNotes > Count(uint64_t(c.notes.size()) * 1000000));
+        SCHECK(countsEachOnce(c, kWrCountsOnce) && !countsEachOnce(c, kWrCountsEvery));
+        SCHECK(wrCountsTagged(c, kWrCountsEvery) && !wrCountsTagged(c, kWrCountsOnce));
+        Chart once = c;
+        once.countEachOnce();
+        SCHECK(once.playerNotes + once.opponentNotes == Count(uint64_t(once.notes.size())) && once.notes.size() == c.notes.size());
+    }
     {
         Chart once = v3;
         once.countEachOnce();
@@ -2040,6 +2060,8 @@ void testIutkCharts() {
         SCHECK(convertChart(str(base / "few.bin"), str(out), err, &ci) && fs::exists(out) && ci.notes == Count(611) &&
                loadChartFile(str(out), "Normal", back, err) && back.notes.size() == (isGhxExt(ext) ? 611u : 4u));
         back = stacked(back);
+        // Every note listed (2.9.0 on): the game's own stacks, no counts saved (3.0.5).
+        SCHECK(!back.fileCounts && !countsEachOnce(back, kWrCountsOnce));
         SCHECK(back.playerNotes == few.playerNotes && back.opponentNotes == few.opponentNotes && !back.compressedSpam &&
                wrModeRefusal(back) == WrRefusal::kWrPlayable && back.notes.size() == 4 && back.countOf(back.notes[2]) == Count(600) &&
                back.notes[0].time == -40);

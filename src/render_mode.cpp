@@ -262,7 +262,16 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     failed_ = false;
     limiter_.reset();
     if (opt_.audio && opt_.limiter) limiter_ = std::make_unique<AudioLimiter>(opt_.limit);
-    delay_.reset(opt_.audio ? std::llround(std::clamp(opt_.audioDelayMs, -10000.0, 10000.0) * 44.1) : 0);
+    const double delayMs = std::clamp(opt_.audioDelayMs, -10000.0, 10000.0);
+    // Adjust Delay with the picture (issue #256): whole frames, sound and picture together.
+    const long long shift = opt_.delayMoves == kRenderDelayPicture ? renderShiftFrames(delayMs, opt_.fps) : 0;
+    holdFrames_ = shift > 0 ? shift : 0;
+    dropFrames_ = shift < 0 ? -shift : 0;
+    repeat_ = 0;
+    silence_ = 0;
+    dropAudio_ = false;
+    // ...or the sound alone (issue #231); moving the notes (issue #260) is the game's clock's.
+    delay_.reset(opt_.audio && opt_.delayMoves == kRenderDelaySound ? std::llround(delayMs * 44.1) : 0);
     if (platform::kAndroid) {
         // Straight into the finished .mp4, sound included.
         android_ = std::make_unique<AndroidEncoder>();
@@ -484,6 +493,17 @@ void VideoRenderer::post(Job&& j) {
     qcv_.notify_all();
 }
 
+void VideoRenderer::postFrame(Job&& j) {
+    for (; repeat_ > 0 && !failed_; --repeat_) {  // Adjust Delay, later (issue #256): the first frame held
+        Job c;
+        c.px = takeBuffer(j.px.size());
+        std::memcpy(c.px.data(), j.px.data(), j.px.size());
+        post(std::move(c));
+    }
+    repeat_ = 0;
+    post(std::move(j));
+}
+
 std::vector<uint8_t> VideoRenderer::takeBuffer(size_t bytes) {
     std::vector<uint8_t> b;
     {
@@ -546,7 +566,7 @@ void VideoRenderer::collectPbo() {
         failed_ = true;
     }
     gl.BindBuffer(kPixelPackBuffer, 0);
-    if (!j.px.empty()) post(std::move(j));
+    if (!j.px.empty()) postFrame(std::move(j));
 #endif
 }
 
@@ -565,10 +585,35 @@ unsigned renderAudioFrames(long long frame, int fps) {
     return unsigned(b - a);
 }
 
+double renderClockOffsetMs(const RenderOptions& o, double rate) {
+    if (o.delayMoves != kRenderDelayNotes || !std::isfinite(o.audioDelayMs) || !std::isfinite(rate)) return 0.0;
+    return std::clamp(o.audioDelayMs, -10000.0, 10000.0) * rate;
+}
+
+long long renderShiftFrames(double delayMs, int fps) {
+    if (!std::isfinite(delayMs)) return 0;
+    return std::llround(std::clamp(delayMs, -10000.0, 10000.0) * double(std::max(1, fps)) / 1000.0);
+}
+
+uint64_t renderSoundOfFrames(long long frames, int fps) {
+    return frames > 0 ? uint64_t(frames) * 44100 / uint64_t(std::max(1, fps)) : 0;
+}
+
 unsigned VideoRenderer::audioFramesFor(long long frame) const { return renderAudioFrames(frame, opt_.fps); }
 
 bool VideoRenderer::captureFrame() {
     if (!active_ || !rt_.id || failed_) return false;
+    if (dropFrames_ > 0) {  // Adjust Delay, sooner (issue #256): this frame left out, its sound too
+        --dropFrames_;
+        dropAudio_ = true;
+        return true;
+    }
+    if (holdFrames_ > 0) {  // later: the first frame held so long, silence with it
+        repeat_ = holdFrames_;
+        silence_ = renderSoundOfFrames(holdFrames_, opt_.fps);  // (frames_ is 0: the first frame)
+        frames_ += holdFrames_;
+        holdFrames_ = 0;
+    }
     if (usePbo_) {
         // This frame goes into a pixel buffer; the one from two frames ago,
         // long since copied by the graphics card, goes to the encoder.
@@ -583,7 +628,7 @@ bool VideoRenderer::captureFrame() {
         j.px = takeBuffer(bytes);
         std::memcpy(j.px.data(), px, bytes);
         MemFree(px);
-        post(std::move(j));
+        postFrame(std::move(j));
     }
     ++frames_;
     return !failed_;
@@ -878,7 +923,20 @@ void AudioLimiter::flush(std::vector<float>& out) {
 }
 
 void VideoRenderer::addAudio(const float* stereo, unsigned frames) {
+    if (dropAudio_) {  // the sound of a frame left out (Adjust Delay, sooner: issue #256)
+        dropAudio_ = false;
+        return;
+    }
     if (!active_ || frames == 0 || !(wav_ || (android_ && opt_.audio))) return;
+    if (silence_ > 0) {  // the held first frame's silence (Adjust Delay, later)
+        const std::vector<float> quiet(size_t(silence_) * 2, 0.0f);
+        silence_ = 0;
+        limitAndEmit(quiet.data(), unsigned(quiet.size() / 2));
+    }
+    limitAndEmit(stereo, frames);
+}
+
+void VideoRenderer::limitAndEmit(const float* stereo, unsigned frames) {
     if (limiter_) {
         limiter_->process(stereo, frames, limited_);
         if (limited_.empty()) return;

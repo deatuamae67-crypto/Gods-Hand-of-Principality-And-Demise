@@ -56,7 +56,7 @@ def main(build):
         return p.stdout
 
     for case in ("json", "ghc", "ghb", "failure", "conflict", "ghac", "precision",
-                 "blank", "author", "block", "collision", "multiplier"):
+                 "blank", "author", "block", "author-records", "block-records", "collision", "multiplier"):
         with tempfile.TemporaryDirectory(prefix="legacy-", dir=songs) as tmp:
             folder = Path(tmp)
             shutil.copyfile(songs / "ghx-fixture" / "Inst.wav", folder / "Inst.wav")
@@ -85,9 +85,13 @@ def main(build):
                     assert diagnostic in log and sidecar.read_bytes() == raw, log
                     assert not list(folder.glob("*.ghx")) and not list(folder.glob("*.bak*"))
                 continue
-            if case in ("author", "block", "collision", "multiplier"):
+            if case in ("author", "block", "author-records", "block-records", "collision", "multiplier"):
+                # "-records": Options > GHX layout's Records (GHX's own layout,
+                # --ghx-layout records); otherwise the default, Split (3.0.5).
+                records = case.endswith("-records")
+                kind = case.removesuffix("-records")
                 chart = json.loads(json.dumps(CHART))
-                if case == "block":
+                if kind == "block":
                     chart["song"]["notes"][0]["sectionNotes"].append([100, 0, 0])
                 if case == "multiplier":
                     chart["song"]["events"] = [[0, [["Change Note Multiplier", "3", ""]]]]
@@ -96,7 +100,8 @@ def main(build):
                 ghx = folder / "chart.ghx"
                 if case == "collision":
                     ghx.write_bytes(b"existing file")
-                log = run(*args, "--editor-save-ghx")
+                layout = ("--ghx-layout", "records") if records else ()
+                log = run(*args, *layout, "--editor-save-ghx")
                 assert dest.read_bytes() == raw and not list(folder.glob(".gh-save-*"))
                 if case == "collision":
                     assert "already exists" in log and ghx.read_bytes() == b"existing file", log
@@ -107,16 +112,27 @@ def main(build):
                     # Every note a record of its own (2.9.0: "every single note
                     # individually processed and saved"), the two at 100 ms of
                     # "block" too - never one note counting for both.
-                    repeated = [[100, 0, 0]] if case == "block" else []
-                    assert "Saved chart.ghx" in log and ghx.read_bytes()[:4] == b"GHX1", log
-                    with tempfile.TemporaryDirectory() as output:
-                        exported = Path(output) / "restored.json"
-                        subprocess.run([build / "ghx-edit", ghx, "export-json", exported], check=True, timeout=30)
-                        check_chart(exported, repeated)
-                    play = json.loads(subprocess.check_output([build / "ghx-paged-play", ghx,
-                                      "--stream-events", "--event-digest"], timeout=30))
-                    assert int(play["verified_notes"]) == int(play["loaded_notes"]) == 2 + len(repeated), play
-                    assert int(play["misses"]) == int(play["skipped_notes"]) == 0, play
+                    repeated = [[100, 0, 0]] if kind == "block" else []
+                    assert "Saved chart.ghx" in log, log
+                    if records:
+                        assert ghx.read_bytes()[:4] == b"GHX1", log
+                        with tempfile.TemporaryDirectory() as output:
+                            exported = Path(output) / "restored.json"
+                            subprocess.run([build / "ghx-edit", ghx, "export-json", exported], check=True, timeout=30)
+                            check_chart(exported, repeated)
+                        play = json.loads(subprocess.check_output([build / "ghx-paged-play", ghx,
+                                          "--stream-events", "--event-digest"], timeout=30))
+                        assert int(play["verified_notes"]) == int(play["loaded_notes"]) == 2 + len(repeated), play
+                        assert int(play["misses"]) == int(play["skipped_notes"]) == 0, play
+                    else:
+                        # The split layout: the notes in a file of their own, a
+                        # bit each. GHX's own tools read records alone, so the
+                        # game reads it back, every note one of its own.
+                        assert ghx.read_bytes()[:4] == b"GHXB", log
+                        with tempfile.TemporaryDirectory() as output:
+                            exported = Path(output) / "restored.json"
+                            run("--convert", ghx, exported)
+                            check_chart(exported, repeated)
                 continue
             if case == "ghac":
                 auto = folder / "Chart.GHAC"

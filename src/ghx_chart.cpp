@@ -3,6 +3,7 @@
 #include "ghxs_source.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_listed.hpp"
+#include "ghx_split.hpp"
 #include "json.hpp"
 #include <algorithm>
 #include <functional>
@@ -50,6 +51,37 @@ bool hasGhxExtension(const std::string& path) {
     return endsWithI(path,".ghx") || zst::isPackedChart(path);
 }
 bool isWritableGhxName(const std::string& path) {return endsWithI(path,".ghx")||zst::isPackedChart(path);}
+namespace {
+// A split .ghx (3.0.5, ghx_split.hpp) is read by the engine's own reader in
+// every build: up to ten million notes each one of its own, past them each
+// place one note counting all of its notes, 64 million places at most (as a
+// records .ghx: ten million records, then 64 million runs).
+constexpr uint64_t kSplitEach=10000000,kSplitPlaces=64000000;
+struct SplitNames {
+    bool ok=false,autochart=false;
+    uint64_t notes=0;
+    std::string song,player2,stage;
+};
+SplitNames splitNames(const std::string& path) {
+    SplitNames n;
+    SplitGhxInfo info;std::string err;
+    if(!readSplitGhxInfo(path,info,err))return n;
+    n.ok=true;n.notes=info.notes.sat64();
+    json::Document song,stage;
+    if(song.parse(info.song)&&song.root().type==json::Type::Object) {
+        n.song=song.strOr(song.get(song.root(),"song"),song.strOr(song.get(song.root(),"songName"),""));
+        n.autochart=json::Document::boolean(song.get(song.root(),"autochart"),false);
+    }
+    if(stage.parse(info.stage)&&stage.root().type==json::Type::Object) {
+        n.player2=stage.strOr(stage.get(stage.root(),"player2"),"");
+        n.stage=stage.strOr(stage.get(stage.root(),"stage"),"");
+    }
+    return n;
+}
+bool readSplit(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
+    return readSplitGhx(path,skeleton,sn,err,autoChart,listed,kSplitEach,kSplitPlaces);
+}
+}
 #if defined(GH_ENABLE_GHX) || defined(GH_GHX_PORTABLE_READER)
 namespace {
 // Every GHX reader the game opens takes a chart packed with Zstandard from
@@ -116,6 +148,7 @@ struct GhxLook {
     bool named=false,songOk=false;  // its song's names looked for, found
     std::string song,player2,stage;
     bool autochart=false;
+    bool split=false;  // the split layout (ghx_split.hpp)
 };
 // The same file as when it was looked at: in a zip, its size and CRC-32 (the
 // zip's directory says them); else its size, time and both ends (a GHX's
@@ -137,6 +170,12 @@ bool lookKey(const std::string& path,std::string& key) {
 }
 GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
+    if(isSplitGhxFile(path)) {  // its directory and its song's two small files: the names at once
+        const SplitNames n=splitNames(path);
+        look.ok=look.named=look.songOk=n.ok;look.split=true;look.notes=n.notes;
+        look.song=n.song;look.player2=n.player2;look.stage=n.stage;look.autochart=n.autochart;
+        return look;
+    }
     try {
         zst::Glance glance;  // what it reads has a hash of its own: the manifest's
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
@@ -187,7 +226,7 @@ bool isGhxChart(const std::string& path) {
 #ifdef GH_GHX_PORTABLE_READER
     // Do not hide a playable fallback chart with a file that needs paging:
     // past the resident budget, only what the run reader plays.
-    return look.ok && look.base<6 && (look.notes<=residentBudget || look.revision<=3);
+    return look.ok && (look.split || (look.base<6 && (look.notes<=residentBudget || look.revision<=3)));
 #else
     return look.ok;
 #endif
@@ -222,6 +261,7 @@ ChartPeek peekGhxChart(const std::string& path) {
 }
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
     if(listed)*listed=false;
+    if(isSplitGhxFile(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());
@@ -290,9 +330,41 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
     } catch(const std::exception& e){err=std::string("GHX: ")+e.what();return false;}
 }
 bool readGhxChartJson(const std::string& path,std::string& out){
+    if(isSplitGhxFile(path)){std::string err;return readSplitGhxChartJson(path,out,err);}
     try{PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());out=reader.chart_json();return true;}catch(...){return false;}
 }
+#else
+// No GHX library in this build: split .ghx files alone (ghx_split.hpp).
+bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed){
+    if(listed)*listed=false;
+    if(hasGhxExtension(path)&&isSplitGhxFile(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
+    err="GHX support is disabled in this build";return false;
+}
+bool readGhxChartJson(const std::string& path,std::string& out){
+    std::string err;return hasGhxExtension(path)&&isSplitGhxFile(path)&&readSplitGhxChartJson(path,out,err);
+}
+bool isGhxChart(const std::string& path){return hasGhxExtension(path)&&isSplitGhxFile(path)&&splitNames(path).ok;}
+bool isResidentGhxAutoChart(const std::string& path){
+    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return false;
+    const SplitNames n=splitNames(path);return n.ok&&n.notes<=kSplitEach&&n.autochart;
+}
+bool isGhxAutoChart(const std::string& path){
+    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return false;
+    return splitNames(path).autochart;
+}
+uint64_t ghxDeclaredNotes(const std::string& path){
+    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return 0;
+    return splitNames(path).notes;
+}
+ChartPeek peekGhxChart(const std::string& path){
+    ChartPeek pk;
+    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return pk;
+    const SplitNames n=splitNames(path);
+    if(n.ok){pk.song=n.song;pk.player2=n.player2;pk.stage=n.stage;pk.isChart=true;}
+    return pk;
+}
+#endif
 bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& out,std::string& err,bool extraKeys){
     std::string skeleton;StreamedNotes sn;bool autoChart=false,listed=false;
     if(!readGhxChart(path,skeleton,sn,err,&autoChart,&listed))return false;
@@ -314,18 +386,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     }
     result.autoCharted=autoChart;out=std::move(result);return true;
 }
-#else
-bool readGhxChart(const std::string&,std::string&,StreamedNotes&,std::string& err,bool*,bool*){err="GHX support is disabled in this build";return false;}
-bool readGhxChartJson(const std::string&,std::string&){return false;}
-bool isGhxChart(const std::string&){return false;}
-bool isResidentGhxAutoChart(const std::string&){return false;}
-bool isGhxAutoChart(const std::string&){return false;}
-uint64_t ghxDeclaredNotes(const std::string&){return 0;}
-ChartPeek peekGhxChart(const std::string&){return {};}
-bool loadGhxChart(const std::string&,const std::string&,Chart&,std::string& err,bool) {
-    err="GHX support is disabled in this build (GH_ENABLE_GHX)";return false;
-}
-#endif
+
 namespace {
 std::atomic<uint64_t> listedThreshold{kGhxMaxNotes};
 thread_local GhxProgress* activeProgress=nullptr;
@@ -471,7 +532,7 @@ bool packGhxFile(const std::string& in,const std::string& out,std::string& err){
 }
 OwnChartPlan planOwnChart(const std::string& path,const StreamedNotes& sn){
     OwnChartPlan plan;plan.total=streamedTotal(sn);plan.pastBillion=plan.total>Count(ghxListedPast());
-    if(!plan.pastBillion)return plan;
+    if(!plan.pastBillion||ghxLayout()==GhxLayout::Split)return plan;  // split: the disk checked as it is written
     // Every note listed all the same (issue #124), when it can be.
     double need=0;
     plan.tooBig=!planListedGhx(path,sn,plan.total,plan.blockTarget,need,plan.whyTooBig);
@@ -596,6 +657,8 @@ bool unitStageable(const std::string& skeleton,const StreamedNotes& sn){
 bool writeGhx(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& err,GhxWriteStats* stats,bool countEachOnce){
     // Each stack once would leave notes out: no file the game writes does.
     if(countEachOnce){err="GHX refuses count expansion or count reduction";return false;}
+    // Options > GHX layout (3.0.5): the notes in a file of their own, a record each.
+    if(ghxLayout()==GhxLayout::Split)return writeSplitGhx(path,skeleton,sn,err,stats);
 #ifdef GH_ENABLE_GHX
     if(sn.notes.size()<=ghxListedPast()&&unitStageable(skeleton,sn)){
         try{
@@ -619,6 +682,7 @@ bool writeChartAsGhx(const std::string& path,const Chart& chart,std::string& err
 }
 bool writeOwnChart(const std::string& path,const std::string& skeleton,const StreamedNotes& sn,std::string& saved,std::string& err,GhxWriteStats* stats){
     saved=path;
+    if(ghxLayout()==GhxLayout::Split)return writeSplitGhx(path,skeleton,sn,err,stats);  // any number of notes, a record each
     if(!(streamedTotal(sn)>Count(ghxListedPast())))return writeGhx(path,skeleton,sn,err,stats);
     // Past a billion (issue #124): every note listed all the same, whatever
     // the file's size and their number (2.9.1: past 2^64 too) - when the disk

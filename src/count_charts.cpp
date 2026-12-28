@@ -27,6 +27,7 @@
 #include "common.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
+#include "ghx_split.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_physical.hpp"
 #include "json.hpp"
@@ -1390,6 +1391,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
                 lastDec = d;
                 if (copied[i]) dec[i] = d;
                 if (version < 3 && d->counted) out.compressedSpam = true;  // a count chart's cells (issue #51)
+                if (d->counted) out.fileCounts = true;  // runs saved as counts, not every note apart (any version)
                 std::vector<uint32_t> remap(d->big.size(), UINT32_MAX);  // the block's counts in the chart's table
                 for (Note n : d->notes) {
                     if ((n.flags & kFlagBigCount) && n.count32() < d->big.size()) {
@@ -2046,6 +2048,26 @@ WrRefusal wrModeRefusal(const Chart& c) {
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
 }
 
+bool countsEachOnce(const Chart& c, int wrCounts) {
+    return c.compressedSpam || (c.fileCounts && wrCounts != kWrCountsEvery);
+}
+
+bool wrCountsTagged(const Chart& c, int wrCounts) {
+    return c.fileCounts && !c.compressedSpam && wrCounts == kWrCountsEvery;
+}
+
+// A split .ghx is copied as it is (packed into a .ghx.zst, or unpacked
+// from one) only when it is what Options > GHX compression and GHX notes
+// write (version 3 for Maximum; for Zstandard or None, 1 with Bits and 2
+// with Records): otherwise written again so.
+static bool splitGhxToRewrite(const std::string& path) {
+    if (!isSplitGhxFile(path)) return false;
+    SplitGhxInfo info;
+    std::string why;
+    const unsigned want = ghxSplitCodec() == GhxSplitCodec::Max ? 3u : ghxSplitNotes() == GhxSplitNotes::Bits ? 1u : 2u;
+    return readSplitGhxInfo(path, info, why) && info.version != want;
+}
+
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
                   double offsetMs, double bpm) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -2067,9 +2089,11 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
                toGhb = endsWithI(out, kBigitChartExt);
     const bool toGhac = endsWithI(out, kAutoChartExt);
     // A .ghx into x.ghx.zst, the chart unchanged: its bytes packed as they are.
-    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0) {
+    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0 && !splitGhxToRewrite(in)) {
         if (!packGhxFile(in, out, err)) return false;
-        return done(Count(ghxDeclaredNotes(in)), "(.ghx.zst: the .ghx packed as it is, seekable)");
+        Count notes(ghxDeclaredNotes(in));
+        if (SplitGhxInfo si; isSplitGhxFile(in) && readSplitGhxInfo(in, si, err)) notes = si.notes;  // past 2^64 too
+        return done(notes, "(.ghx.zst: the .ghx packed as it is, seekable)");
     }
     // A .thr into x.thr.zst (issue #246) likewise: the archive packed as it is,
     // every chart of a bundle (a song's difficulties) and every record kept.
@@ -2111,8 +2135,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     // is (its numbers' digits kept). An FNC1 of cells counting more, and a
     // JSON this importer turns away (a Haxe extra, another layout), are
     // listed below, note by note; a .thr or an FNC1 of single notes it turns
-    // away is damaged: refused, nothing written.
-    if (toGhx && !fromFlp && !edit) {
+    // away is damaged: refused, nothing written. (With Options > GHX layout
+    // on Split, 3.0.5, the notes are read and written split, below.)
+    if (toGhx && !fromFlp && !edit && ghxLayout() == GhxLayout::Records) {
         const auto kind = countChartKind(in);
         GhxWriteStats st;
         std::string why;
@@ -2161,6 +2186,16 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         // them (2.9.1); what the disk cannot hold listed (or a file could
         // not, past 8 EiB) is not written.
         if (!writeOwnChart(out, skeleton, sn, written, err, &st)) return false;
+        if (isSplitGhxFile(written)) {  // Options > GHX layout: Split, and GHX compression (3.0.5)
+            const GhxSplitCodec c = ghxSplitCodec();
+            return done(st.total, std::string("(.ghx split, ") +
+                                      (c == GhxSplitCodec::Max    ? "Maximum: the engine's own context mixing"
+                                       : c == GhxSplitCodec::Zstd ? "Zstandard: " + std::to_string(st.blocks) + " frames"
+                                                                  : "None: " + std::to_string(st.blocks) + " frames, nothing packed") +
+                                      (c == GhxSplitCodec::Max                     ? ", every note one of its own)"
+                                       : ghxSplitNotes() == GhxSplitNotes::Bits ? ", each note a bit of its own)"
+                                                                                : ", each note a record of its own)"));
+        }
         return done(st.total, "(.ghx: " + std::to_string(st.blocks) + (st.blocks == 1 ? " block" : " blocks") +
                                   (st.listed ? ", every note listed (revision 3)" : std::string()) +
                                   (st.eventsMoved ? ", " + std::to_string(st.eventsMoved) + " events moved to the song's" : std::string()) +
@@ -2276,13 +2311,14 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     // A .thr.zst (issue #246) likewise: unpacked only into the archive it holds (x.thr).
     const std::string thrInner = thrPackedName(in) ? zst::unpackedName(in) : std::string();
     const bool thrPacked = !thrInner.empty() && !endsWithI(out, thrInner.substr(thrInner.size() - 4));
+    const bool oldSplit = splitGhxToRewrite(in);
     if (endsWithI(in, ".zst") && !(zst::isPackedChart(in) && !endsWithI(out, ".ghx")) && !(adrPacked && !endsWithI(out, ".bin")) &&
-        !thrPacked)
+        !thrPacked && !oldSplit)
         return unpackChartFile(in, out);
     // A .thr into x.thr.zst, or a .ghx into x.ghx.zst, the chart unchanged: packed byte for byte.
     const bool thrToPacked = thrPackedName(out) && thrBundleName(in) && !thrPackedName(in) && in.find('#') == std::string::npos &&
                              endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4));
-    if (((zst::isPackedChart(out) && endsWithI(in, kGhxExt)) || thrToPacked) && title.empty() && offsetMs == 0 && bpm <= 0) {
+    if (((zst::isPackedChart(out) && endsWithI(in, kGhxExt)) || thrToPacked) && title.empty() && offsetMs == 0 && bpm <= 0 && !oldSplit) {
         // A .ghx into x.ghx.zst (2.9.1): packed byte for byte, as it is.
         namespace fs = std::filesystem;
         auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };

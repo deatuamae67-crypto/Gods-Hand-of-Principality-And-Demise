@@ -36,6 +36,17 @@ STATE = 'mod-packs-state.txt'  # folder -> what it was built from (the source fo
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def packed_ghx(path):
+    """A split .ghx packed with the engine's own context mixing (3.0.5: "GHXB",
+    version 3) packs no smaller: stored, read where it is."""
+    if not path.lower().endswith('.ghx'):
+        return False
+    try:
+        with open(path, 'rb') as f:
+            return f.read(5) == b'GHXB\x03'
+    except OSError:
+        return False
+
 def run(*cmd, check=True, capture=False, cwd=None, env=None):
     print('+', ' '.join(cmd), flush=True)
     r = subprocess.run(cmd, check=check, cwd=cwd, env=env, text=True,
@@ -125,7 +136,7 @@ def pack(folder_path, folder_name, out_dir):
     for p in files:
         size = os.path.getsize(p)
         ext = os.path.splitext(p)[1].lower()
-        stored = ext in STORED
+        stored = ext in STORED or packed_ghx(p)
         estimate = size if stored else size // 4
         if count and fh.tell() + estimate > LIMIT and not stored:
             estimate = deflated_size(p)  # only a file that would start a part is measured

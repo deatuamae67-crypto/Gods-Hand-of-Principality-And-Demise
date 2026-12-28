@@ -112,10 +112,14 @@ private:
         if (r_.newBest && std::fmod(t * 2.0f, 2.0f) < 1.5f) { pf::text("NEW BEST!", 290, ly, 1.6f, pf::kGood, Align::Center); ly += 28; }
         if (r_.botplay) pf::text("Botplay - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
         else if (r_.practice) pf::text("Practice - not saved", 290, ly, 1.0f, p.muted, Align::Center), ly += 24;
-        else if (r_.cpu || r_.spamAll)  // issues #243 and #245: saved, with bests of their own
-            pf::text(r_.cpu && r_.spamAll ? "CPU control and Spam all keys - bests of their own"
-                     : r_.cpu             ? "CPU control - bests of its own"
-                                          : "Spam all keys - bests of its own",
+        else if (r_.cpu || r_.spamAll)  // issues #243, #245 and #262: saved, as the song's score or apart
+            pf::text((r_.cpu && r_.cpuOwn) || (r_.spamAll && r_.spamOwn)
+                         ? (r_.cpu && r_.spamAll ? "CPU control and Spam all keys - bests of their own"
+                            : r_.cpu             ? "CPU control - bests of its own"
+                                                 : "Spam all keys - bests of its own")
+                         : (r_.cpu && r_.spamAll ? "CPU control and Spam all keys - the song's score"
+                            : r_.cpu             ? "CPU control - the song's score"
+                                                 : "Spam all keys - the song's score"),
                      290, ly, 1.0f, p.muted, Align::Center),
                 ly += 24;
         if (r_.renderSeconds >= 0) {  // Render Mode: how long recording the song took

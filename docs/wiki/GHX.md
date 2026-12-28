@@ -32,6 +32,106 @@ ZLIB, BZip2, LibLZMA, OpenSSL and RapidJSON packages are required. The full
 build exports individual records. It rejects implicit multipliers and
 keeps the original source intact.
 
+## The split layout (3.0.5)
+
+**Options → GHX layout** chooses how the game writes `.ghx` and `.ghx.zst`
+charts - the chart editor, the converter, SNIFF, merging, AutoChart:
+**Split** (the default) or **Records** (GHX's own layout, a record for each
+note, as up to 3.0.4, byte for byte). Every build reads both, whatever the
+option says. On the command line `--ghx-layout split` or `--ghx-layout
+records` chooses for that run (`godshand --ghx-layout records --convert
+song.json song.ghx`).
+
+A split `.ghx` holds the chart in files of its own:
+
+| File | What it holds |
+|---|---|
+| `song.json` | the song's own fields: name, BPM, speed, needsVoices... |
+| `stage.json` | its background: stage, player1, player2, player3, gfVersion |
+| `sections.json` | the sections (mustHitSection, lengthInSteps, BPM changes...), each sectionNotes array's place in the notes, and what in it is not a note, as it was |
+| `events.json` | the song's events, when it has them |
+| `chart.json` | the chart's keys outside `song`, when it has them |
+| `types.json` | the note types' names |
+| `channels.bin` | the kinds of note: lane, hold length (to the bit, an endless one too), type, alt animation |
+| `rows.bin` | the times the notes are at, to the bit (-0 apart from 0): the second differences of their keys, zeros for notes on a grid |
+| `notes.bin` | the notes alone: each note a bit (**GHX notes → Bits**) or a record (**Records**) of its own |
+
+### Every note its own entry
+
+The Biggest FNF Charts List's rules (and the leaderboards' before them) ask
+that every note counted has its own entry in the chart data, with at least
+its own time and lane; that no count, multiplier, stack value or repeat
+counter makes one note stand for more than one; and they allow lossless
+compression (zip, zstd, LZMA...) only if unpacking gives back every note's
+entry. A split `.ghx` keeps to all of it, with its notes in either form of
+**Options → GHX notes** (`--ghx-notes bits|records`):
+
+- **Bits** (the default; version 1): `notes.bin` is the notes as a matrix
+  of 0s and 1s - its rows the times of `rows.bin`, its columns the kinds of
+  note (`channels.bin`: lane, hold, type, alt) - and each note is a 1 of its
+  own at its time and lane. A bitmap frame gives each place one bit (1, a
+  note; 0, none); where notes stack, a unary frame gives a place a 1 for
+  each of its notes and a 0 to end it, so a stack of 700 notes is 700 1s;
+  where a chart is sparse, a list frame names each note's kind instead (a
+  byte each, a 0 to end a time). About a bit a note on a dense chart.
+- **Records** (version 2): each note is one record, `varint(kind × 2 +
+  next)`: its kind of note and its time - `next` 1 when the note is at the
+  next time of `rows.bin` (the chart's first note too), 0 when at the same
+  time as the note before it. About a byte a note. A time's notes go kind
+  by kind, a kind's notes together.
+- No field anywhere says how many notes there are at a place: a stack of
+  700 notes at one time and lane is 700 1s, or 700 records. The note count
+  at the start is a header (what the list calls metadata), checked against
+  the notes.
+- What makes a chart small is lossless compression of those bytes, chosen
+  in **Options → GHX compression** (`--ghx-compression max|zstd|none`):
+
+| GHX compression | Version | What is written |
+|---|---|---|
+| **Maximum** (default) | 3 | the whole chart, the same files and the same notes, as one stream of the engine's own context mixing (`ghx_cm.hpp`): each bit predicted from many contexts, mixed by weights it learns as it goes, then arithmetic-coded; a CRC-32 at its end. A run of the same note codes as its length, as any compressor codes a run (Zstandard's RLE blocks, LZMA's matches), so a place of 2^80 notes costs about 80 bits. Either form of GHX notes packs into the same file. Read in full, never past 2 GiB. |
+| **Zstandard** | 1 (Bits) or 2 (Records) | each file in frames, each frame packed as `zstd -19` packs it (or stored, when that is smaller), with its own SHA-256; each file with the chain of them; a directory and an end holding the directory's SHA-256. A place of a million notes or more goes on in frames of its own notes alone: 0xFF again and again (eight notes a byte), or one record again and again, which Zstandard packs as runs of the same byte (4 bytes for each 1,048,576 notes as bits, each 131,072 as records). |
+| **None** | 1 or 2 | as Zstandard, nothing packed: every note's bit or record as it is, to check a chart by. |
+
+`godshand --ghx-unpack chart.ghx unpacked.ghx` writes any split `.ghx` (of
+any version, `.ghx.zst` too) with nothing packed - every note's bit or
+record, as GHX notes (or `--ghx-notes`) says - and converting that back as
+the first file was written gives the first file again, byte for byte (the
+engine's tests check each of the 25 ways between the five: Maximum, and
+Zstandard and None with bits and with records). Version 1 is also what the
+first 3.0.5 pull-request builds wrote: the bits' writer of now writes the
+same bytes.
+
+A file is written beside its place (`.part`), read back in full - every
+frame's SHA-256 or the CRC-32, every note against what was meant - and only
+then put in place. A file changed in any byte is turned away.
+
+The game reads up to ten million notes each one of its own; past them each
+place is one note counting all of its notes, 64 million places at most, as a
+records `.ghx` reads its runs. Paged playback and the GHX editor are for
+records files: a split `.ghx` is read whole.
+
+Sizes (the engine's tests; bytes):
+
+| Chart | Notes | Maximum | Zstandard, bits | Zstandard, records | None, bits | None, records |
+|---|---|---|---|---|---|---|
+| a full 8-lane grid | 800,000 | 114 | 1,340 | 1,407 | 201,360 | 901,351 |
+| the tests' song (holds, types, a stack of 700) | 1,024 | 452 | 2,016 | 1,972 | 3,786 | 3,851 |
+| a trillion in one place (Zstandard: 300 billion) | 1,000,006,147,248 | 138 | 1,146,381 | 9,157,590 | - | - |
+| 2^80 + 5 in a place, twice, and 3 more | 2,417,851,639,229,258,349,412,365 | 70 | - | - | - | - |
+
+The every-note packs' charts (the same notes, side by side; bits a note: the
+file's bits over its notes):
+
+| Chart | Notes | Records (3.0.4) | Split, Maximum | Bits a note | Split, Zstandard, bits (`.ghx.zst`) | Split, Zstandard, records |
+|---|---|---|---|---|---|---|
+| Abode of the Dead | 1,038,194,295,406,872 | 67.9 MB | 28,006 bytes | 2.16 × 10^-10 | 3,021,163 bytes (2.33 × 10^-8 bits a note) | 5,618,782 bytes |
+| Fast boot | 463,205,366,907,408 | 130.4 MB | 414,507 bytes | 7.16 × 10^-9 | 30,474,163 bytes | 32,480,306 bytes |
+
+With Maximum, Abode of the Dead loads and is written again in 0.8 s.
+Zstandard writes it in 16 s with the notes as bits (Fast boot in 21 s) -
+the same bytes as the first 3.0.5 pull-request builds wrote - and in some
+90 s as records.
+
 ## Creating a GHX in the chart editor
 
 Open a song in Freeplay and press **7**. For a song without a chart,

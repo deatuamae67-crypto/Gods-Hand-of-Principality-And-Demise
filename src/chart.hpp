@@ -116,11 +116,20 @@ struct Chart {
     bool autoCharted = false;
     // Compressed spam (issues #51 and #36): a note of the file stood for more
     // notes than itself - iutk's counts, .raid's stacks, or the counts of a
-    // .ghn/.ghc/.ghb made before 2.5.0. WR mode does not play such a chart;
+    // .ghn/.ghc/.ghb made before 2.5.0. WR mode counts each such note once;
     // .ghx and .thr list every note.
     // The game's own stacking of notes listed apart (one lane within 1 ms)
     // leaves it false.
     bool compressedSpam = false;
+    // Counts the file saves (3.0.5, the record lists' rule): a note of the
+    // file standing for a run of the same note - one note with how many, as
+    // the .ghc, .ghn and .ghb of 2.5.0 to 2.8.x and Fast boot's and Abode of
+    // the Dead's light charts keep their runs - so not every note saved one
+    // by one, whatever the file's version. WR mode and Note multipliers OFF
+    // count each such note once unless Options > Counts saved in a file says
+    // Every note (as 2.8.0 to 3.0.4 counted them, issue #124). Notes a file
+    // lists apart, which the game stacks as they come, leave it false.
+    bool fileCounts = false;
     bool preserveIndividualNotes = false; // GHX: never merge distinct physical records
     std::vector<Note> notes;   // sorted by time
     std::vector<TempoPoint> tempo;

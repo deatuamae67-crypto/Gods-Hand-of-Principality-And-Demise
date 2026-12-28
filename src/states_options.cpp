@@ -111,12 +111,18 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Choice, "Hold auto hits", "Hold all arrows: while every one of your keys is held, each note is hit as it "
              "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
-             "hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.", nullptr, nullptr, 0, 0, 0,
-             &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+             "hits; mines pass. Hold auto hits scores says where its runs are saved. Off: every note is pressed.", nullptr,
+             nullptr, 0, 0, 0, &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+            {Row::Choice, "  Hold auto hits scores", "Where a run with Hold auto hits is saved. The song's: as the song's "
+             "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.2 to 3.0.4.",
+             nullptr, nullptr, 0, 0, 0, &s.holdAutoScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "CPU control", "A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays "
-             "hidden and the run is saved, with bests of its own (as Hold auto hits) and its replay. Key: the CPU key (the CPU "
+             "hidden and the run is saved, with its replay (CPU control scores says where). Key: the CPU key (the CPU "
              "button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or "
              "multiplayer rooms.", nullptr, nullptr, 0, 0, 0, &s.cpuControl, {0, 1, 2}, {"Off", "Key", "Always"}},
+            {Row::Choice, "  CPU control scores", "Where a run the CPU played in is saved. The song's: as the song's score, the "
+             "best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.3 and 3.0.4.", nullptr,
+             nullptr, 0, 0, 0, &s.cpuScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "  CPU key", "The key that turns CPU control on and off during a song (a key your lanes use stays "
              "a lane).", nullptr, nullptr, 0, 0, 0, &s.cpuKey, extraKeyCodes(), extraKeyNames()},
             {Row::Choice, "  CPU text", "What shows while the CPU plays: nothing (Silent), CPU, or BOTPLAY in its place.", nullptr,
@@ -125,9 +131,12 @@ public:
              "note a Sick!). Each note is hit the same way every play.", nullptr, nullptr, 0, 0, 0, &s.cpuSpread,
              stepChoices(0, 160, 5), unitNames(0, 160, 5, " ms")},
             {Row::Choice, "Spam all keys", "Press: the spam key (the ALL button on a touchscreen) presses every one of your lanes "
-             "while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Runs "
-             "with it keep bests of their own.", nullptr, nullptr, 0, 0, 0, &s.spamAll, {0, 1, 2},
+             "while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Spam "
+             "all keys scores says where its runs are saved.", nullptr, nullptr, 0, 0, 0, &s.spamAll, {0, 1, 2},
              {"Off", "Press", "Hold to spam"}},
+            {Row::Choice, "  Spam all keys scores", "Where a run the spam key was used in is saved. The song's: as the song's "
+             "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.3 and 3.0.4.",
+             nullptr, nullptr, 0, 0, 0, &s.spamScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "  Spam key", "The key that presses every lane (a key your lanes use stays a lane).", nullptr, nullptr, 0,
              0, 0, &s.spamKey, extraKeyCodes(), extraKeyNames()},
             {Row::Choice, "  Spam speed", "Hold to spam: the presses a second while the spam key is held.", nullptr, nullptr, 0, 0,
@@ -371,6 +380,21 @@ public:
              "loads: the SHA-256 of each copy, minutes for the biggest. First time: once, then the file is known by its own "
              "bytes (changed in any way, it is checked again). Every time: at each load. Never: only the rest of its checks.",
              nullptr, nullptr, 0, 0, 0, &s.ghxCheck, {0, 1, 2}, {"First time", "Every time", "Never"}},
+            {Row::Choice, "GHX layout", "How the game writes .ghx and .ghx.zst charts (the chart editor, the converter, SNIFF). "
+             "Split: the chart in files of its own inside it - one with the notes alone, each note a bit or a record of its "
+             "own (GHX notes), and others with the song, its background (stage and characters), sections, events and note "
+             "types. Records: GHX's own layout, as up to 3.0.4. Both are read.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxLayout, {1, 0}, {"Split", "Records"}},
+            {Row::Choice, "GHX compression", "How a split .ghx is packed; every note stays a bit or a record of its own, and "
+             "unpacking gives each one back (lossless, as the charts lists allow). Maximum: the engine's own context mixing, "
+             "the smallest. Zstandard: each part packed as zstd -19 packs it. None: nothing packed, every note's bit or "
+             "record as it is (to check a chart by). All are read.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxCompression, {1, 0, 2}, {"Maximum", "Zstandard", "None"}},
+            {Row::Choice, "GHX notes", "How a split .ghx keeps its notes, each one an entry of its own at its time and lane. "
+             "Bits: the notes as a matrix of 0s and 1s - the times by the kinds of note, a 1 for each note (each note of a "
+             "stack a 1 of its own) - about a bit a note. Records: each note a record with its kind and its time, about a "
+             "byte. Maximum packs either into the same file; Zstandard and None keep the form chosen. Both are read.",
+             nullptr, nullptr, 0, 0, 0, &s.ghxNotes, {0, 1}, {"Bits", "Records"}},
             {Row::Bool, "Mod window titles", "During a mod's songs, the window named as the mod asks, from its "
              "data/windowTitleBase.txt (as Threadripper Lite and Table Engine read it), with the song's name after it. A chart's "
              "own window name (JS Engine's windowName) goes first. OFF: the game's own name.", &s.modWindowTitle},
@@ -565,10 +589,16 @@ public:
                                           "and Psych Engine show it).",
              &s.discord},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
-                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and "
-                                   ".raid can hold) counts once - and More spammable inputs is off. WR "
-                                   "shows by the watermark.",
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (iutk .bin's cells, "
+                                   ".raid's stacks, the runs a .ghc, .ghn or .ghb of 2.5.0 to 2.8.x saves as counts: Counts saved "
+                                   "in a file) counts once - and More spammable inputs is off. WR shows by the watermark.",
              &s.wrMode},
+            {Row::Choice, "  Counts saved in a file", "How WR mode and Note multipliers OFF count a run of the same note that "
+             "a file saves as one note with how many (the .ghc, .ghn and .ghb of 2.5.0 to 2.8.x, and the light charts of Fast "
+             "boot and Abode of the Dead): not every note saved one by one, which record lists take as compressed spam. Each "
+             "once: each such note counts once (a .ghx of the chart lists every note, and counts every one). Every note: all "
+             "the notes of the run, as in 2.8.0 to 3.0.4; WR mode then says WR Mode (counts).", nullptr, nullptr,
+             0, 0, 0, &s.wrCounts, {0, 1}, {"Each once", "Every note"}},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Choice, "  Combo stack method", "With Combo stacking. BPM Based: hits less than 30 ms apart share one "
@@ -644,9 +674,15 @@ public:
              "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
              "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
-            {Row::Bool, "  Adjust Delay", "The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms "
-             "it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the "
-             "game records it.", &s.renderAdjustDelay},
+            {Row::Bool, "  Adjust Delay", "The audio offset of Adjust Delay and Combo in the video, as Adjust Delay "
+             "moves says: at +200 ms, the notes 200 ms after the song's sound, as in a song you play with it. OFF: as the "
+             "game records it, the notes in time with the song's sound.", &s.renderAdjustDelay},
+            {Row::Choice, "    Adjust Delay moves", "The notes: as in a song you play with that offset - the notes, the "
+             "events, the camera and the hit sounds at +200 ms 200 ms after the song's sound, at -100 ms 100 ms before it; the "
+             "sound and the video's length as they are. Picture and sound: the whole video moved, in sync as without Adjust "
+             "Delay - at +200 ms its first frame held 200 ms (silence with it), at -100 ms its first 100 ms left out. The "
+             "sound: only the sound moves, heard 200 ms after the picture at +200 ms, as in 3.0.2 to 3.0.4.", nullptr, nullptr,
+             0, 0, 0, &s.renderDelayMoves, {0, 1, 2}, {"The notes", "Picture and sound", "The sound"}},
             {Row::Bool, "Pause when the app returns", "Android: back from the background (another app, the notifications) "
              "while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by "
              "frame, while the game was away.", &s.renderPauseOnResume},

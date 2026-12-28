@@ -230,18 +230,28 @@ struct Settings {
     std::string rustEditorPath;
     // Options > Hold auto hits (issue #242): 0 off, 1 Hold all arrows (every
     // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
-    // its lane's notes are). Their runs keep bests of their own.
+    // its lane's notes are).
     int holdAutoHits = 0;
+    // Options > Hold auto hits scores (issue #257): where their runs are
+    // saved - 0 the song's own score (the best Freeplay shows), 1 bests of
+    // their own apart from the song's (3.0.2 to 3.0.4).
+    int holdAutoScores = 0;
     // Options > CPU control (issue #243): a silent botplay whose run keeps
-    // its score (with bests of its own). 0 off; 1 cpuKey (a CPU button on a
-    // touchscreen) turns it on and off during a song; 2 on from the start.
-    // cpuText: 0 nothing shown, 1 "CPU", 2 "BOTPLAY"; cpuSpread: how far, at
-    // most, it hits early or late (ms, 0: always on time). Key codes are raylib's.
+    // its score. 0 off; 1 cpuKey (a CPU button on a touchscreen) turns it on
+    // and off during a song; 2 on from the start. cpuText: 0 nothing shown,
+    // 1 "CPU", 2 "BOTPLAY"; cpuSpread: how far, at most, it hits early or
+    // late (ms, 0: always on time). Key codes are raylib's.
     int cpuControl = 0, cpuKey = 290 /* F1 */, cpuText = 0, cpuSpread = 0;
+    // Options > CPU control scores (issue #262): where its runs are saved -
+    // 0 the song's own score (the best Freeplay shows), 1 bests of their own
+    // apart from the song's (3.0.3 to 3.0.4).
+    int cpuScores = 0;
     // Options > Spam all keys (issue #245): 0 off; 1 spamKey (an ALL button
     // on a touchscreen) presses every lane while it is held; 2 the same,
     // pressed again spamRate times a second while held (a held note stays held).
     int spamAll = 0, spamKey = 66 /* B */, spamRate = 20;
+    // Options > Spam all keys scores (issue #262): as cpuScores, for its runs.
+    int spamScores = 0;
     // SNIFF's OPTIONS (issue #235, after MegaOllz's MIDI-to-chart converter),
     // each 0 SNIFF's own way: instrument lanes (1 balanced), lanes a side,
     // instrument holds (1 each note its length, 2 none), stacks (1 spread
@@ -396,9 +406,14 @@ struct Settings {
     // limiter (off: what goes past it is cut off), and the countdown's sounds
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
-    // Render: Adjust Delay (issue #231): the video's sound moved by the audio
-    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner).
+    // Render: Adjust Delay (issue #231): the audio offset in the video...
     bool renderAdjustDelay = false;
+    // ...and what it moves (kRenderDelayNotes...): 0 the notes, as in a song
+    // played with it (issue #260: at +200 the notes, the events and the hit
+    // sounds 200 ms after the song's sound); 1 the picture with the sound,
+    // the whole video moved in sync (issue #256); 2 only the sound, 200 ms
+    // later than the picture at +200 (3.0.2 to 3.0.4).
+    int renderDelayMoves = 0;
     // Android (issue #223): back from the background mid-recording, the
     // pause menu (as before) - off, the recording goes on by itself.
     bool renderPauseOnResume = false;
@@ -534,6 +549,22 @@ struct Settings {
     // a chart listing trillions of them (minutes to work out). 0 the first
     // time a file is read (then known by its own bytes), 1 every time, 2 never.
     int ghxCheck = 0;
+    // GHX layout (3.0.5, the owner's design): how .ghx and .ghx.zst charts
+    // are written. 1 split (ghx_split.hpp: the notes in a file of their own,
+    // a bit or a record each, beside the song's, background's, sections' and
+    // events' files), 0 records (GHX's own, as up to 3.0.4). Both read.
+    int ghxLayout = 1;
+    // GHX compression (3.0.5): how a split .ghx is packed (ghx_split.hpp,
+    // GhxSplitCodec). 1 Maximum (version 3: the engine's own context
+    // mixing), 0 Zstandard (version 1 or 2: each file's frames packed with
+    // Zstandard), 2 None (version 1 or 2 unpacked: every note's bit or record
+    // as it is). All read; every note a bit or a record of its own in each.
+    int ghxCompression = 1;
+    // GHX notes (3.0.5): how a split .ghx keeps its notes (GhxSplitNotes).
+    // 0 Bits (version 1: the notes as a matrix of 0s and 1s, a bit a note),
+    // 1 Records (version 2: a record a note). Both read; Maximum packs either
+    // into the same file.
+    int ghxNotes = 0;
     bool modWindowTitle = true;
     bool sniffMenu = true;      // SNIFF on the main menu: charts from FL Studio projects and MIDI files, as SNIFF makes them
     bool autoUpdate = true;     // looks for a newer release and for mod pack changes at start (updater.hpp, mod_sync.hpp)
@@ -572,6 +603,11 @@ struct Settings {
     // Multiplier events do nothing, and a note of the file worth more than
     // itself counts once.
     bool wrMode = false;
+    // Counts saved in a file (3.0.5): how WR mode and Note multipliers OFF
+    // count the runs a .ghc, .ghn or .ghb of 2.5.0 to 2.8.x saves as counts -
+    // 0 each once (compressed spam to record lists), 1 every note of them
+    // (as 2.8.0 to 3.0.4, issue #124; WR mode then says "WR Mode (counts)").
+    int wrCounts = 0;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string language = "auto";  // "auto": the device's; else "en", "pt", "es", "fr", "de", "it"
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
@@ -857,13 +893,17 @@ struct Settings {
         f("cameraMovement", cameraMovement, 0, 1);
         f("editorType", editorType, 0, 1);
         f("holdAutoHits", holdAutoHits, 0, 2);
+        f("holdAutoScores", holdAutoScores, 0, 1);
         f("cpuControl", cpuControl, 0, 2);
         f("cpuKey", cpuKey, 1, 511);
         f("cpuText", cpuText, 0, 2);
         f("cpuSpread", cpuSpread, 0, 160);
+        f("cpuScores", cpuScores, 0, 1);
+        f("wrCounts", wrCounts, 0, 1);
         f("spamAll", spamAll, 0, 2);
         f("spamKey", spamKey, 1, 511);
         f("spamRate", spamRate, 2, 60);
+        f("spamScores", spamScores, 0, 1);
         f("sniffLanes", sniffLanes, 0, 1);
         f("sniffKeys", sniffKeys, 1, 1024);
         f("sniffHolds", sniffHolds, 0, 2);
@@ -900,6 +940,7 @@ struct Settings {
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
         f("renderAdjustDelay", renderAdjustDelay);
+        f("renderDelayMoves", renderDelayMoves, 0, 2);
         f("renderPauseOnResume", renderPauseOnResume);
         f("songLimiter", songLimiter, 0, 2);
         f("splitCharts", splitCharts);
@@ -907,6 +948,9 @@ struct Settings {
         f("ratingNames", ratingNames);
         f("loadingTips", loadingTips, 0, 2);
         f("ghxCheck", ghxCheck, 0, 2);
+        f("ghxLayout", ghxLayout, 0, 1);
+        f("ghxCompression", ghxCompression, 0, 2);
+        f("ghxNotes", ghxNotes, 0, 1);
         f("modWindowTitle", modWindowTitle);
         f("renderLimitCeiling", renderLimitCeiling, -12.0f, 0.0f);
         f("renderLimitGain", renderLimitGain, -12.0f, 24.0f);

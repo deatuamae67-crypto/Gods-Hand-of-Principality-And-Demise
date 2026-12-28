@@ -40,6 +40,10 @@ struct Replay {
     // #58 and #68): 1 off, 0 on; -1 in older replays, which play with the
     // options of the time.
     int8_t noMultipliers = -1;
+    // How the counts a file saves were counted with them off (Options >
+    // Counts saved in a file, 3.0.5: 0 each once, 1 every note); -1 in older
+    // replays, which counted every note.
+    int8_t wrCounts = -1;
     // The Game Modifiers of issue #104 that change the run: Health Gain and
     // Health Loss, Instakill on Miss, Play Both Sides and Jack Amount (older
     // replays: none of them).
@@ -62,5 +66,21 @@ struct Replay {
 
 // File name for a song's replay ("<id>-<diff>-last.ghr" / "-best.ghr").
 std::string replayFileName(const std::string& songId, const std::string& diff, const char* kind);
+
+// What a run was played with, for the name its best is kept under: the
+// modifiers that change the chart always keep bests of their own; Hold auto
+// hits (issue #257), CPU control and Spam all keys (issue #262) only when
+// their "... scores" option says Their own (the default: the song's own, the
+// best Freeplay shows).
+struct RunScoreTags {
+    bool opponent = false, autoChart = false, bothSides = false, split = false;
+    int jacks = 0, notesPerHit = 1;
+    int holdAutoHits = 0;  // Options > Hold auto hits as played (0 off)
+    bool holdAutoOwn = false;
+    bool cpu = false, cpuOwn = false;    // CPU control used, and its bests apart
+    bool spam = false, spamOwn = false;  // Spam all keys used, and its bests apart
+};
+// The song id with the tags its best is kept under ("<id>#opponent#cpu"...).
+std::string runScoreId(const std::string& songId, const RunScoreTags& t);
 
 }  // namespace gh

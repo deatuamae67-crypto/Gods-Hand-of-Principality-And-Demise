@@ -56,7 +56,12 @@ after that it knows the file by its bytes (Options > GHX notes check, 3.0.2).
 GHC and GHN keep every note too: each run (the notes on one lane less than
 1 ms apart, which the game plays as one note) with all of its notes and its
 length, adding up to the totals above, as 2.7.0 played them. Their runs are
-notes the song lists, so WR mode counts every one of them (issue #124).
+notes the song lists, so the game counts every one of them (issue #124).
+But each run is saved as one note with how many, not every note one by one,
+so WR mode and Note multipliers OFF count each run once (3.0.5, as record
+lists count compressed spam), unless Options > Counts saved in a file says
+Every note (as 2.8.0 to 3.0.4; WR mode then says WR Mode (counts)). For a
+WR run, play the GHX: it lists every note, and WR mode counts every one.
 
 The chart: Abode of the Dead in "JS Bambi Fansong Charts" (one of the game's
 mod packs: Freeplay M), 505 BPM, 666,283 notes, with its two parts of spam

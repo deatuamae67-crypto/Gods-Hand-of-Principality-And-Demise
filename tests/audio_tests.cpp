@@ -1291,6 +1291,44 @@ void testSystemFigures() {
 
 // Options > Render: Adjust Delay (issue #231): the sound moved by whole
 // frames, as many out in all as came in (it ends with the picture).
+// Adjust Delay with the picture (issue #256): the video moved by whole
+// frames, the held frame's silence exactly as long as those frames' sound.
+void testRenderShift() {
+    ACHECK(renderShiftFrames(200, 60) == 12 && renderShiftFrames(-100, 60) == -6 && renderShiftFrames(0, 60) == 0);
+    ACHECK(renderShiftFrames(200, 24) == 5 && renderShiftFrames(-200, 24) == -5);  // 4.8 frames: the nearest whole one
+    ACHECK(renderShiftFrames(1e9, 60) == 600 && renderShiftFrames(-1e9, 60) == -600);  // as far as Adjust Delay goes (10 s)
+    ACHECK(renderShiftFrames(std::nan(""), 60) == 0);
+    for (const int fps : {24, 30, 60, 120, 144, 240}) {
+        for (const long long n : {0LL, 1LL, 5LL, 12LL, 600LL}) {
+            uint64_t sum = 0;
+            for (long long k = 0; k < n; ++k) sum += renderAudioFrames(k, fps);
+            ACHECK(renderSoundOfFrames(n, fps) == sum);
+        }
+    }
+    ACHECK(renderSoundOfFrames(-3, 60) == 0);
+    // Adjust Delay moving the notes (issue #260): the game's clock the offset
+    // behind the song's sound, as in a song played with it (by the song's
+    // speed); the other two leave the clock alone, the recording moves.
+    RenderOptions o;
+    o.audioDelayMs = 200;
+    ACHECK(o.delayMoves == kRenderDelayNotes && renderClockOffsetMs(o, 1.0) == 200.0);
+    ACHECK(renderClockOffsetMs(o, 1.5) == 300.0);
+    o.audioDelayMs = -100;
+    ACHECK(renderClockOffsetMs(o, 1.0) == -100.0);
+    o.audioDelayMs = 1e9;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 10000.0);  // as far as Adjust Delay goes (10 s)
+    o.audioDelayMs = std::nan("");
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.audioDelayMs = 200;
+    o.delayMoves = kRenderDelayPicture;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.delayMoves = kRenderDelaySound;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.delayMoves = kRenderDelayNotes;
+    o.audioDelayMs = 0;  // Adjust Delay off
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+}
+
 void testAudioDelayLine() {
     auto ramp = [](unsigned from, unsigned n) {
         std::vector<float> v;
@@ -1542,6 +1580,7 @@ void runAudioTests() {
     testNotAudio(d);
     testRenderMode(d);
     testAudioDelayLine();
+    testRenderShift();
     testHitsounds();
     testHitBatch();
     testAudioLimiter();

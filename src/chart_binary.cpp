@@ -485,6 +485,7 @@ bool readBinaryChart(const std::string& path, std::string& skeleton, StreamedNot
     // them): stacked again as they come, as a chart's JSON is. Else the
     // file's stacks are the game's own, read as they are.
     const bool listed = ok && h.notes == h.rawCount;
+    if (ok && !listed) sn.fileCounts = true;  // runs saved as counts (2.5.0 to 2.8.x), not every note apart
     if (ok && !listed) {
         sn.rangeStart.assign(h.ranges.size(), 0);
         for (size_t i = 0; i < h.ranges.size(); ++i) sn.rangeStart[i] = uint32_t(h.ranges[i]);
