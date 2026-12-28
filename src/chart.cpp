@@ -49,21 +49,28 @@ double Chart::bpmAt(double ms) const {
 }
 
 double Chart::beatAt(double ms) const {
-    if(sectionTimeline){auto p=sectionTimeline->tempoAt(ms);return p.beat+(ms-p.timeMs)*p.bpm/60000.0;}
+    if(sectionTimeline){auto p=sectionTimeline->tempoAt(ms);return p.beat+beatsIn(ms-p.timeMs,p.bpm);}
     if (tempo.empty()) return ms * 120.0 / 60000.0;
     const TempoPoint& p = tempo[tempoIndexAtMs(tempo, ms)];
-    return p.beat + (ms - p.timeMs) * p.bpm / 60000.0;
+    return p.beat + beatsIn(ms - p.timeMs, p.bpm);
 }
 
 double Chart::beatsSinceTempoChange(double ms) const {
-    if(sectionTimeline){auto p=sectionTimeline->tempoAt(ms);return (ms-p.timeMs)*p.bpm/60000.0;}
+    if(sectionTimeline){auto p=sectionTimeline->tempoAt(ms);return beatsIn(ms-p.timeMs,p.bpm);}
     if (tempo.empty()) return ms * 120.0 / 60000.0;
     const TempoPoint& p = tempo[tempoIndexAtMs(tempo, ms)];
-    return (ms - p.timeMs) * p.bpm / 60000.0;
+    return beatsIn(ms - p.timeMs, p.bpm);
+}
+
+int64_t Chart::clockAt(double ms, double mul) const {
+    if(sectionTimeline){auto p=sectionTimeline->tempoAt(ms);return songClock(p.beat,beatsIn(ms-p.timeMs,p.bpm),mul);}
+    if (tempo.empty()) return songClock(0.0, ms * 120.0 / 60000.0, mul);
+    const TempoPoint& p = tempo[tempoIndexAtMs(tempo, ms)];
+    return songClock(p.beat, beatsIn(ms - p.timeMs, p.bpm), mul);
 }
 
 double Chart::msAtBeat(double beat) const {
-    if(sectionTimeline){auto p=sectionTimeline->tempoAtBeat(beat);return p.timeMs+(beat-p.beat)*60000.0/p.bpm;}
+    if(sectionTimeline){auto p=sectionTimeline->tempoAtBeat(beat);return p.timeMs+msIn(beat-p.beat,p.bpm);}
     if (tempo.empty()) return beat * 60000.0 / 120.0;
     size_t lo = 0, hi = tempo.size();
     while (hi - lo > 1) {
@@ -71,7 +78,7 @@ double Chart::msAtBeat(double beat) const {
         if (tempo[mid].beat <= beat) lo = mid; else hi = mid;
     }
     const TempoPoint& p = tempo[lo];
-    return p.timeMs + (beat - p.beat) * 60000.0 / p.bpm;
+    return p.timeMs + msIn(beat - p.beat, p.bpm);
 }
 
 int Chart::focusAt(double ms) const {
@@ -155,10 +162,10 @@ void Chart::finalize(double baseBpm) {
     if (tempo.empty()) tempo.push_back({0, baseBpm, 0});
     std::stable_sort(tempo.begin(), tempo.end(), [](const TempoPoint& a, const TempoPoint& b) { return a.timeMs < b.timeMs; });
     if (tempo[0].timeMs > 0) tempo.insert(tempo.begin(), TempoPoint{0, tempo[0].bpm, 0});
-    tempo[0].beat = tempo[0].timeMs * tempo[0].bpm / 60000.0;
+    tempo[0].beat = beatsIn(tempo[0].timeMs, tempo[0].bpm);
     for (size_t i = 1; i < tempo.size(); ++i) {
         if (!(tempo[i].bpm > 0)) tempo[i].bpm = tempo[i - 1].bpm;
-        tempo[i].beat = tempo[i - 1].beat + (tempo[i].timeMs - tempo[i - 1].timeMs) * tempo[i - 1].bpm / 60000.0;
+        tempo[i].beat = tempo[i - 1].beat + beatsIn(tempo[i].timeMs - tempo[i - 1].timeMs, tempo[i - 1].bpm);
     }
 
     keys = clampv(keys, 1, kMaxKeys);
@@ -432,7 +439,7 @@ void appendPsychSectionMetadata(const json::Document& doc,const json::Value& sec
         doc.dump(doc.valAt(sec, k), ex);
     }
 
-    secStart += beats * 60000.0 / curBpm;
+    secStart += msIn(beats, curBpm);
 }
 static bool parsePsych(const json::Document& doc, Chart& out, std::string& err, const StreamedNotes* sn = nullptr,
                        bool extraKeys = true) {

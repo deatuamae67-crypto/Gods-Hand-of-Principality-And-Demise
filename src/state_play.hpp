@@ -320,7 +320,7 @@ private:
     // `side` sings; the note's lanes are laneSide's (-1: the same side).
     void fileCharSing(int side, const GameEvent& ev, int laneSide = -1);
     void fileCharMiss(const GameEvent& ev);
-    void fileCharsBeat(int b);
+    void fileCharsBeat(int64_t b);
     void fileCharsUpdate(double dt);
     void updateSounds(double dt);
     void releaseAudio();

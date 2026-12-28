@@ -124,10 +124,19 @@ file's bits over its notes):
 
 | Chart | Notes | Records (3.0.4) | Split, Maximum | Bits a note | Split, Zstandard, bits (`.ghx.zst`) | Split, Zstandard, records |
 |---|---|---|---|---|---|---|
-| Abode of the Dead | 1,038,194,295,406,872 | 67.9 MB | 28,006 bytes | 2.16 × 10^-10 | 3,021,163 bytes (2.33 × 10^-8 bits a note) | 5,618,782 bytes |
+| Abode of the Dead (3.0.5's: 1,000,000 and 10^12 BPM) | 1,038,194,295,406,872 | 67.9 MB | 28,006 bytes | 2.16 × 10^-10 | 3,021,163 bytes (2.33 × 10^-8 bits a note) | 5,618,782 bytes |
 | Fast boot | 463,205,366,907,408 | 130.4 MB | 414,507 bytes | 7.16 × 10^-9 | 30,474,163 bytes | 32,480,306 bytes |
+| Abode of the Dead (3.0.6: 10^12 and 10^24 BPM) | 1,038,194,059,406,176,570,297,028,926 | - | 93,016 bytes | 7.17 × 10^-22 | - | - |
+| Abode of the Dead, Googol (10^12 and 10^97 BPM) | 1.04 × 10^100 | - | 345,748 bytes | 2.66 × 10^-94 | - | - |
+| Abode of the Dead, Max (10^305 BPM) | 1.27 × 10^308 | - | 1,178,033 bytes | 7.40 × 10^-302 | - | - |
 
-With Maximum, Abode of the Dead loads and is written again in 0.8 s.
+The charts of 3.0.6 are made with Maximum alone: as records, or as bits packed
+by Zstandard (at the 2.33 × 10^-8 bits a note it gets for 3.0.5's chart,
+about 3 EB for 10^27 notes), they would take more than any disk and far
+longer than a lifetime to write. With Maximum they are written in 0.3 s,
+0.5 s and 0.9 s and read in 0.2 s, 0.2 s and 0.3 s.
+
+With Maximum, 3.0.5's Abode of the Dead loads and is written again in 0.8 s.
 Zstandard writes it in 16 s with the notes as bits (Fast boot in 21 s) -
 the same bytes as the first 3.0.5 pull-request builds wrote - and in some
 90 s as records.

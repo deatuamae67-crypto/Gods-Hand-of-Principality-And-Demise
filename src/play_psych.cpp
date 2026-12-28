@@ -358,11 +358,11 @@ void PlayState::fileCharMiss(const GameEvent& ev) {
     }
 }
 
-void PlayState::fileCharsBeat(int b) {
+void PlayState::fileCharsBeat(int64_t b) {
     for (const CharacterPtr& p : fileChar_) {
         Character* c = p.get();
         if (!c) continue;
-        const int every = std::max(1, c->danceEvery);
+        const int64_t every = std::max(1, c->danceEvery);
         if (((b % every) + every) % every == 0 && c->curAnimName().rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
 }
@@ -1116,7 +1116,12 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
     // JS Engine's rows: a 48th of a beat (Conductor.secsToRow); a chord is
     // two notes or more of the side in one (a stack counts each of its notes).
     const double t = ev.time;
-    const long long row = std::llround(chart_.beatAt(t) * 48.0);
+    // Past 2^53 a 48th's number is no whole number a double holds: the beat itself then.
+    const auto rowOf = [&](double ms) {
+        const double r = chart_.beatAt(ms) * 48.0;
+        return std::fabs(r) < 9e15 ? double(std::llround(r)) : r;
+    };
+    const double row = rowOf(t);
     const double rowMs = 60000.0 / std::max(1.0, chart_.bpmAt(t)) / 48.0;
     int first = -1;
     uint64_t notes = 0;
@@ -1124,7 +1129,7 @@ bool PlayState::doubleGhostHit(const GameEvent& ev, int side, scene::Character& 
         const std::vector<LaneNote>& v = session_.lane(side, l);
         auto it = std::lower_bound(v.begin(), v.end(), t - rowMs, [](const LaneNote& n, double x) { return n.t < x; });
         for (; it != v.end() && it->t <= t + rowMs; ++it)
-            if (std::llround(chart_.beatAt(it->t) * 48.0) == row) {
+            if (rowOf(it->t) == row) {
                 if (first < 0) first = l;
                 notes += (it->flags & kFlagBigCount) ? 2 : std::max<uint32_t>(1, it->stack);
                 break;
@@ -1244,23 +1249,25 @@ void PlayState::psychBeat(int64_t b) {
             if (const scene::Sprite* o = hudObject(n)) shown |= o->visible;
         if (shown) bopIcons(b);
     }
-    scripts_->setGlobal("curBeat", double(b));
-    scripts_->setGlobal("curDecBeat", chart_.beatAt(songMs_));
+    const double decBeat = chart_.beatAt(songMs_);
+    const double shown = clockShown(b, decBeat);
+    scripts_->setGlobal("curBeat", shown);
+    scripts_->setGlobal("curDecBeat", decBeat);
     for (Character* c : {sc.bf.get(), sc.dad.get(), sc.gf.get()}) {
         if (!c) continue;
         const int every = c == sc.gf.get() ? std::max(1, int(std::lround(sc.gfSpeed * c->danceEvery))) : std::max(1, c->danceEvery);
         const std::string an = c->builtin ? c->lastAnim : c->curAnimName();
         if (((b % every) + every) % every == 0 && an.rfind("sing", 0) != 0 && !c->stunned) c->dance();
     }
-    if (b >= 0 && sc.camBopInterval > 0 && std::fmod(double(b), sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
+    if (b >= 0 && sc.camBopInterval > 0 && clockMod(b, sc.camBopInterval) == 0 && sc.camZooming && sc.camGame.zoom < 1.35f &&
         beatBops()) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
     }
     const int gfSpeed = std::max(1, int(std::lround(sc.gfSpeed)));
     if (camTwist_ && b >= 0 && b % gfSpeed == 0) doTwist();
-    scripts_->call("onBeatHit", {Value(double(b))});  // the beat argument is a PulseForge extension
-    if (scripts_->kadeMode) scripts_->call("beatHit", {Value(double(b))});
+    scripts_->call("onBeatHit", {Value(shown)});  // the beat argument is a PulseForge extension
+    if (scripts_->kadeMode) scripts_->call("beatHit", {Value(shown)});
 }
 
 // FlxTween.cancelTweensOf(camera): every tween of it, whatever its tag
@@ -1822,8 +1829,8 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
     }
     if (n == "Rainbow Eyesore") {
         const double speed = numOr(v2, 1) <= 0 ? 1.0 : numOr(v2, 1);
-        if (!sc || !a.settings.flashing || !a.settings.shaders || lastStep_ >= clockIndex(std::trunc(numOr(v1, 0)))) return true;
-        rainbowEndStep_ = clockIndex(std::trunc(numOr(v1, 0)));
+        if (!sc || !a.settings.flashing || !a.settings.shaders || lastStep_ >= clockIndexHeld(std::trunc(numOr(v1, 0)))) return true;
+        rainbowEndStep_ = clockIndexHeld(std::trunc(numOr(v1, 0)));
         if (!rainbow_) {
             rainbow_ = fx::make(*sc, "__fx_pulse", true);
             if (rainbow_) sc->camGame.filters.push_back(rainbow_);
@@ -2749,8 +2756,8 @@ bool PlayState::getGameProp(std::string_view path, Value& out) {
     if (path == "endingSong") return flag(phase_ == Phase::Ending);
     if (path == "generatedMusic") return flag(true);
     if (path == "songLength") return num(songEndMs());
-    if (path == "curBeat") return num(lastBeat_);
-    if (path == "curStep") return num(lastStep_);
+    if (path == "curBeat") return num(clockShown(lastBeat_, chart_.beatAt(songMs_)));  // past the far clock: the beat it is near
+    if (path == "curStep") return num(clockShown(lastStep_, chart_.beatAt(songMs_) * 4.0));
     if (path == "curSection") return num(std::max<int64_t>(0, lastSection_));
     if (path == "isStoryMode") return flag(req_.story);
     if (path == "notes.length") return num(noteCount("notes"));
@@ -3373,13 +3380,13 @@ void PlayState::loopSong(double ms) {
     ms = clampv(ms, 0.0, std::max(0.0, chart_.lengthMs));
     mixer().play((ms - chart_.songOffsetMs) / 1000.0);  // the audio's time
     songMs_ = ms;
-    lastCount_ = clockIndex(chart_.beatAt(ms - countdownToMs()));
+    lastCount_ = chart_.clockAt(ms - countdownToMs(), 1.0);
     session_.rewindTo(ms);
     eventIdx_ = size_t(std::lower_bound(chart_.events.begin(), chart_.events.end(), ms,
                                         [](const psych::ChartEvent& e, double t) { return e.timeMs < t; }) -
                        chart_.events.begin());
-    lastBeat_ = clockIndex(chart_.beatAt(ms)) - 1;
-    lastStep_ = clockIndex(chart_.beatAt(ms) * 4.0) - 1;
+    lastBeat_ = clockPrev(chart_.clockAt(ms, 1.0));
+    lastStep_ = clockPrev(chart_.clockAt(ms, 4.0));
     if (chart_.hasSections()) lastSection_ = std::max<int64_t>(0, chart_.sectionAt(ms) - 1);
     if (phase_ == Phase::Ending) phase_ = Phase::Playing;
     finished_ = endRequested_ = false;

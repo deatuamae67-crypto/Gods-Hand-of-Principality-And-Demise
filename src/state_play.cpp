@@ -435,16 +435,16 @@ void PlayState::update(double dt) {
     if (scripts_) updateChartGlobals();
 
     // Psych order: onBeatHit, then onStepHit, then onSectionHit.
-    const double beatF = chart_.beatAt(songMs_);
-    const int64_t beat = clockIndex(beatF);
+    // The clocks go past 2^53 at 10^24 BPM: the far clock then (common.hpp).
+    const int64_t beat = chart_.clockAt(songMs_, 1.0);
     if (beat != lastBeat_) {
-        for (int64_t b = std::max(lastBeat_ + 1, beat - 3); b <= beat; ++b) onBeat(b);
+        for (int64_t b = clockFirstTick(lastBeat_, beat, 4); b <= beat; ++b) onBeat(b);
         lastBeat_ = beat;
     }
     // The countdown counts to the music's start (the song's offset away), or
     // the chart's when the music comes after it.
-    if (const int64_t cb = clockIndex(chart_.beatAt(songMs_ - countdownToMs())); cb != lastCount_) {
-        for (int64_t b = std::max(lastCount_ + 1, cb - 3); b <= cb; ++b)
+    if (const int64_t cb = chart_.clockAt(songMs_ - countdownToMs(), 1.0); cb != lastCount_) {
+        for (int64_t b = clockFirstTick(lastCount_, cb, 4); b <= cb; ++b)
             if (b >= -4 && b <= -1) {
                 const Sfx tick = Sfx(int(Sfx::Count3) + int(b + 4));
                 sfxPlay(tick);
@@ -458,9 +458,9 @@ void PlayState::update(double dt) {
             }
         lastCount_ = cb;
     }
-    const int64_t step = clockIndex(beatF * 4.0);
+    const int64_t step = chart_.clockAt(songMs_, 4.0);
     if (step != lastStep_) {
-        for (int64_t s = std::max(lastStep_ + 1, step - 8); s <= step; ++s) onStep(s);
+        for (int64_t s = clockFirstTick(lastStep_, step, 9); s <= step; ++s) onStep(s);
         lastStep_ = step;
     }
     if (chart_.hasSections()) {  // the chart's own sections (any length)
@@ -1060,9 +1060,9 @@ void PlayState::restart() {
     cpuUsed_ = spamUsed_ = spamDown_ = false;
     if (!replaying_ && cpuAllowed_ && a.settings.cpuControl == 2) setCpu(true, kCpuFromStart);
     leadMs_ = 60000.0 / chart_.bpmAt(0) * 5.0;
-    lastBeat_ = clockIndex(chart_.beatAt(countdownToMs() - leadMs_)) - 1;  // where the clock starts (beginCountdown)
-    lastStep_ = clockIndex(double(lastBeat_)*4.0+3.0);
-    lastCount_ = clockIndex(chart_.beatAt(-leadMs_)) - 1;
+    lastBeat_ = clockPrev(chart_.clockAt(countdownToMs() - leadMs_, 1.0));  // where the clock starts (beginCountdown)
+    lastStep_ = clockLastStepOfBeat(lastBeat_);
+    lastCount_ = clockPrev(chart_.clockAt(-leadMs_, 1.0));
     lastSection_ = !chart_.hasSections() ? -100000 : 0;  // Psych: sectionHit from section 1 on
     lastFocus_ = -1;
     eventIdx_ = 0;
@@ -1126,10 +1126,9 @@ void PlayState::startPreview() {
     countdownStarted_ = true;
     songMs_ = previewMs_ = req_.previewFromMs;
     session_.skipTo(req_.previewFromMs);
-    const double beatF = chart_.beatAt(std::max(0.0, req_.previewFromMs));
-    lastBeat_ = clockIndex(beatF) - 1;
+    lastBeat_ = clockPrev(chart_.clockAt(std::max(0.0, req_.previewFromMs), 1.0));
     lastCount_ = 0;  // no countdown
-    lastStep_ = clockIndex(beatF * 4.0) - 1;
+    lastStep_ = clockPrev(chart_.clockAt(std::max(0.0, req_.previewFromMs), 4.0));
     phase_ = Phase::Playing;
     if (scripts_) {
         scripts_->setGlobal("startedCountdown", true);
@@ -1151,10 +1150,9 @@ void PlayState::beginCountdown() {
         const double at = countdownToMs();
         mixer().play((at - chart_.songOffsetMs) / 1000.0);
         songMs_ = at;
-        const double beatF = chart_.beatAt(std::max(0.0, at));
-        lastBeat_ = clockIndex(beatF) - 1;
-        lastCount_ = clockIndex(chart_.beatAt(0.0));  // no ticks left
-        lastStep_ = clockIndex(beatF * 4.0) - 1;
+        lastBeat_ = clockPrev(chart_.clockAt(std::max(0.0, at), 1.0));
+        lastCount_ = chart_.clockAt(0.0, 1.0);  // no ticks left
+        lastStep_ = clockPrev(chart_.clockAt(std::max(0.0, at), 4.0));
         phase_ = Phase::Playing;
         if (scripts_) {
             scripts_->setGlobal("startedCountdown", true);
@@ -1187,10 +1185,9 @@ void PlayState::startOnTime() {
     const double from = at - 350.0;
     mixer().play((from - chart_.songOffsetMs) / 1000.0);
     songMs_ = from;
-    const double beatF = chart_.beatAt(std::max(0.0, from));
-    lastBeat_ = clockIndex(beatF) - 1;
+    lastBeat_ = clockPrev(chart_.clockAt(std::max(0.0, from), 1.0));
     lastCount_ = 0;  // no countdown
-    lastStep_ = clockIndex(beatF * 4.0) - 1;
+    lastStep_ = clockPrev(chart_.clockAt(std::max(0.0, from), 4.0));
     phase_ = Phase::Playing;
     if (scripts_) {
         scripts_->setGlobal("startedCountdown", true);
@@ -1843,11 +1840,13 @@ void PlayState::onBeat(int64_t b) {
 
 void PlayState::onStep(int64_t s) {
     if (!scripts_) return;
-    scripts_->setGlobal("curStep", double(s));
-    scripts_->setGlobal("curDecStep", chart_.beatAt(songMs_) * 4.0);
-    scripts_->call("onStepHit", {scene::Value(double(s))});
-    if (scripts_->kadeMode) scripts_->call("stepHit", {scene::Value(double(s))});
-    if (!chart_.hasSections() && s >= 0 && s % 16 == 0) onSection(s / 16);
+    const double decStep = chart_.beatAt(songMs_) * 4.0;
+    const double shown = clockShown(s, decStep);
+    scripts_->setGlobal("curStep", shown);
+    scripts_->setGlobal("curDecStep", decStep);
+    scripts_->call("onStepHit", {scene::Value(shown)});
+    if (scripts_->kadeMode) scripts_->call("stepHit", {scene::Value(shown)});
+    if (!chart_.hasSections() && s >= 0 && s < kFarClock && s % 16 == 0) onSection(s / 16);
 }
 
 // Psych's sectionHit: a change of tempo reaches the scripts' curBpm, crochet
@@ -2042,9 +2041,9 @@ void PlayState::seekPagedPractice(double deltaMs) {
         paged_->seekPractice(target,cfg_);
         songMs_=pagedClock_=target;
         pagedScriptRefs_.clear();pagedScriptDirty_=true;
-        lastBeat_=clockIndex(chart_.beatAt(target))-1;
-        lastStep_=clockIndex(chart_.beatAt(target)*4)-1;
-        lastCount_=clockIndex(chart_.beatAt(target-countdownToMs()));
+        lastBeat_=clockPrev(chart_.clockAt(target,1.0));
+        lastStep_=clockPrev(chart_.clockAt(target,4.0));
+        lastCount_=chart_.clockAt(target-countdownToMs(),1.0);
         lastSection_=chart_.sectionAt(target)-1;lastFocus_=-1;
         songStarted_=countdownStarted_=true;songStartAt_=a.now;
         mixer().play((target-offset)/1000.0);
@@ -4864,7 +4863,7 @@ void PlayState::drawUnderNotes() {
     // countdown (to the music's start, or the chart's: countdownToMs())
     if (songMs_ - countdownToMs() < 0 && phase_ == Phase::Playing) {
         const double bf = chart_.beatAt(songMs_ - countdownToMs());
-        const int b = int(std::floor(bf));
+        const int b = int(std::clamp(std::floor(bf), -1e9, 1e9));
         const float frac = float(bf - b);
         static const char* words[4] = {"3", "2", "1", "GO!"};
         if (b >= -4 && b <= -1) {
@@ -5323,6 +5322,7 @@ std::vector<std::string> PlayState::showInfoLines(int mode) const {
     App& a = app();
     std::vector<std::string> out;
     auto num = [](double v, int decimals) {
+        if (std::fabs(v) >= 1e15) return std::string(TextFormat("%.6g", v));  // 10^24 BPM: 1e+24, not 25 digits
         std::string t = TextFormat("%.*f", decimals, v);
         const size_t dot = t.find('.'), end = dot == std::string::npos ? t.size() : dot;
         for (int i = int(end) - 3; i > (t[0] == '-' ? 1 : 0); i -= 3) t.insert(size_t(i), ",");
@@ -5381,10 +5381,16 @@ std::vector<std::string> PlayState::showInfoLines(int mode) const {
             break;
         case kShowInfoSong: {
             const double beat = chart_.beatAt(songMs_);
-            const long long section = chart_.hasSections() ? (long long)std::max<int64_t>(-1, lastSection_) : (long long)std::floor(beat / 4.0);
+            // A chart without sections past 2^63 beats (10^24 BPM): the cast held in range.
+            const long long section = chart_.hasSections() ? (long long)std::max<int64_t>(-1, lastSection_)
+                                                           : (long long)std::clamp(std::floor(beat / 4.0), -1.0, 9.0e18);
+            // Past 2^53 (the far clock) the beat as near as a double holds it.
+            const auto tick = [](int64_t c, double at) {
+                return c < kFarClock ? std::to_string((long long)c + 1) : std::string(TextFormat("%.15g", std::floor(at) + 1));
+            };
             out.push_back("BPM: " + num(chart_.bpmAt(ms), 2) + " / Section: " + std::to_string(section + 1) + " / Beat: " +
-                          std::to_string((long long)lastBeat_ + 1) + " / Step: " + std::to_string((long long)lastStep_ + 1));
-            out.push_back("Beat: " + std::string(TextFormat("%.6f", beat)) + " / In the beat: " +
+                          tick(lastBeat_, beat) + " / Step: " + tick(lastStep_, beat * 4.0));
+            out.push_back("Beat: " + std::string(TextFormat(std::fabs(beat) >= 1e15 ? "%.6g" : "%.6f", beat)) + " / In the beat: " +
                           std::string(TextFormat("%.6f", beat - std::floor(beat))));
             break;
         }
@@ -5478,12 +5484,15 @@ void PlayState::drawDebugOverlay() {
         for (int i = int(s.size()) - 3; i > (s[0] == '-' ? 1 : 0); i -= 3) s.insert(size_t(i), ",");
         return s;
     };
-    rows.push_back({"CHART", chart_.title + " - " + chart_.difficulty + TextFormat("  |  %dK  |  speed %.2f  |  BPM %.1f", chart_.keys,
-                                                                                    scrollSpeed(), chart_.bpmAt(std::max(0.0, songMs_)))});
+    const double bpmNow = chart_.bpmAt(std::max(0.0, songMs_)), beatNow = chart_.beatAt(songMs_);
+    const auto big = [](double v, const char* small) { return std::string(TextFormat(std::fabs(v) >= 1e15 ? "%.6g" : small, v)); };
+    rows.push_back({"CHART", chart_.title + " - " + chart_.difficulty + TextFormat("  |  %dK  |  speed %.2f  |  BPM ", chart_.keys, scrollSpeed()) +
+                                 big(bpmNow, "%.1f")});
     rows.push_back({"", "notes P " + chart_.playerNotes.shown() + "  O " + chart_.opponentNotes.shown() + "  (in the file " +
                             chart_.rawNoteCount.shown() + ")  sections " + num(double(chart_.sectionCount()))});
-    rows.push_back({"CLOCK", TextFormat("%.3f s / %.1f s  |  beat %.2f  |  step %lld  |  section %lld  |  rate %.2fx", songMs_ / 1000.0,
-                                        chart_.lengthMs / 1000.0, chart_.beatAt(songMs_), static_cast<long long>(lastStep_), static_cast<long long>(lastSection_), rate_)});
+    rows.push_back({"CLOCK", TextFormat("%.3f s / %.1f s  |  beat ", songMs_ / 1000.0, chart_.lengthMs / 1000.0) + big(beatNow, "%.2f") + "  |  step " +
+                                 big(clockShown(lastStep_, beatNow * 4.0), "%.0f") +
+                                 TextFormat("  |  section %lld  |  rate %.2fx", static_cast<long long>(lastSection_), rate_)});
     auto track = [](const char* name, const PcmPtr& p) -> std::string {
         if (!p) return "";
         if (!p->stream) return std::string(name) + TextFormat(" whole %.0f MB", double(p->data.size()) * 2 / 1048576.0);

@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -275,14 +276,18 @@ void setSectionFlag(std::string& extras, std::string_view key, bool on);
 
 // ----------------------------------------------------------------- views --
 // Threadripper's NPS graph: each side's notes a second (stacks count whole)
-// over the second up to the end of each `slotMs` slot, from 0 to endMs.
+// over the second up to the end of each `slotMs` slot, from 0 to endMs. A
+// stack past 4,294,967,295 notes (EdNote::stack 0) counts as `big` says - the
+// editor's bigStacks_ (issue #251: 10^305 BPM, 10^306 notes a second) - or,
+// with none, as 2^32.
 struct NpsGraph {
     double slotMs = 50;
-    std::vector<float> player, opponent;
-    float peak = 0;      // both sides together
+    std::vector<double> player, opponent;
+    double peak = 0;     // both sides together
     double peakMs = 0;
 };
-NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs = 50);
+NpsGraph npsGraph(const Notes& notes, int keys, double endMs, double slotMs = 50,
+                  const std::function<double(const EdNote&)>& big = {});
 
 // The chart editor's grid (issue #113): the note of column `col` drawn under
 // a point at time tm, or -1. In Psych's grid (cells) a note is a square

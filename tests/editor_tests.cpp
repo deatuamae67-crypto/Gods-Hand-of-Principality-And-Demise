@@ -430,6 +430,19 @@ void testViews() {
     const NpsGraph g = npsGraph(n, 4, 3000, 50);
     CHECK(g.player.size() == 61 && std::fabs(g.player[19] - 10) < 1e-3 && std::fabs(g.opponent[19] - 5) < 1e-3);
     CHECK(std::fabs(g.player[60]) < 1e-3 && std::fabs(g.peak - 15) < 1e-3);
+    // A stack past 4,294,967,295 notes (stack 0) counts as `big` says, else as
+    // 2^32 (issue #251: 10^306 notes a second), and the notes after it count
+    // as they are once it is out of the second (3 from 1,050 to 2,050 ms).
+    {
+        Notes b;
+        b.push_back(note(500, 4));
+        b.back().stack = 0;
+        for (int i = 0; i < 3; ++i) b.push_back(note(1100 + i * 100.0, 4));
+        const NpsGraph huge = npsGraph(b, 4, 3000, 50, [](const EdNote&) { return 1e306; });
+        CHECK(huge.peak == 1e306 && std::fabs(huge.player[40] - 3) < 1e-9 && std::fabs(huge.peakMs - 550) < 1e-9);
+        const NpsGraph plain = npsGraph(b, 4, 3000, 50);
+        CHECK(plain.peak == 4294967296.0 + 3);
+    }
     // Peaks: each bin's lowest and highest sample.
     const int16_t pcm[] = {0, 0, 1000, -2000, 32767, -32768, 5, 5};  // 4 stereo frames
     const Peaks p = makePeaks(pcm, 4, 2, 2);
