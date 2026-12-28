@@ -165,3 +165,26 @@ took 2,225 ms instead of 2,699 (up to 1.83 times faster). Tests:
 `tests/ghx_editor_test.cpp` (the proof per codec, a fractional lane still
 validated; integer, fractional and exponent windows through `query` and
 `page` against a count in quarter milliseconds).
+
+## Local speed changes (Pulseforge Rewrite 3.0.4)
+
+Not upstream; each is marked "Pulseforge Rewrite (a local change, not
+upstream)" where it is. The bytes a writer makes are the same as before
+(compared with `cmp` on a chart of 1.7 million notes and in the tests),
+and every check a reader makes is still made.
+
+- `include/ghx/reader.hpp`, `src/reader.cpp`: `Reader::summary(path)` - a
+  file's revision, declared count and manifest from its header, footer and
+  manifest alone (the manifest's hash checked, the page directory not
+  read), for a song list's look at a huge `.ghx.zst`; and
+  `block_offsets_step`, whether a run of blocks starts at evenly spaced
+  offsets as the index says, checked page by page.
+- `src/import.cpp`: the JSON source is read 64 KiB at a time (the parser
+  took it a byte at a time through `std::istream`), and the writer's own
+  verification of what it wrote checks the blocks on its workers (the
+  temporal reader's `validation_workers`, or `visit_all_addressed_parallel`
+  for an unindexed file of revision 3 and later), its records still visited
+  in order.
+- `src/temporal.cpp`: `validation_workers` above one on a file without a
+  paged directory is admitted as before, one block at a time, instead of
+  refused.

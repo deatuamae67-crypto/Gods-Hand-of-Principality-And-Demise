@@ -18,9 +18,12 @@ namespace gh::raster {
 //   s = src * alpha256 / 256;  dst = s + dst * (255 - s.a) / 255
 // Both versions give exactly the same pixels.
 void blendRowC(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256);
-void blendRowAsm(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256);  // blendRowC where there is no assembly
-bool haveAsm();  // this build has an assembly routine (x86-64 SSE2 or ARM64 NEON)
-const char* asmName();  // "x86-64 SSE2", "ARM64 NEON" or "" (none)
+// The assembly routine (x86-64 SSE2, ARM64 NEON) or, in builds without one,
+// the same in SSE2 or NEON intrinsics (32-bit Windows and Android, universal
+// macOS); blendRowC where there is neither.
+void blendRowAsm(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256);
+bool haveAsm();  // this build (and processor) has one of them
+const char* asmName();  // "x86-64 SSE2", "ARM64 NEON", "x86 SSE2", "ARM NEON" or "" (none)
 // Compares the assembly routine with the C++ one on random pixels; false
 // when they differ (the game then uses the C++ one).
 bool selfTest();

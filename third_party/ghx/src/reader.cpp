@@ -461,7 +461,12 @@ void validate_events_json(V data) {
 namespace {std::atomic<SourceOpener> source_opener{nullptr};}
 void set_source_opener(SourceOpener opener) noexcept {source_opener.store(opener);}
 Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks):Reader(path,reuse_decoded_blocks,0){}
-Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size):reuse_decoded_blocks_(reuse_decoded_blocks) {
+Reader::Summary Reader::summary(const std::filesystem::path& path){
+    Reader r(path,false,0,true);
+    return Summary{r.wire_revision_,r.revision_,r.total_,std::move(r.manifest_)};
+}
+Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size):Reader(path,reuse_decoded_blocks,logical_size,false){}
+Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U logical_size,bool summary_only):reuse_decoded_blocks_(reuse_decoded_blocks) {
     if(auto open=source_opener.load())source_=open(path);
     if(source_){file_.std::basic_ios<char>::rdbuf(source_.get());file_.exceptions(std::ios::badbit);}
     else file_.open(path,std::ios::binary);
@@ -561,6 +566,7 @@ Reader::Reader(const std::filesystem::path& path,bool reuse_decoded_blocks,U log
             total_=std::numeric_limits<U>::max();total_text_=n.text;
         } else total_=unsigned_number(n);
     }
+    if(summary_only)return;  // Reader::summary: what the manifest says is all it wants
     if(revision_==5||revision_==7){
         const auto& bank=root.at("models");
         check(bank.type==Node::Array&&bank.array.size()==5,"invalid model bank");
@@ -848,6 +854,20 @@ U Reader::block_offset(std::size_t i) {
     check(i<blocks(),"block index out of range");
     if(revision_<3)return offsets_[i];
     load_page(i/page_rows_);return page_cache_[i%page_rows_].offset;
+}
+bool Reader::block_offsets_step(std::size_t first,std::size_t count,U start,U step) {
+    check(count<=blocks() && first<=blocks()-count,"block index out of range");
+    for(std::size_t i=first,end=first+count;i<end;) {
+        if(revision_<3) {
+            for(;i<end;++i,start+=step)if(offsets_[i]!=start)return false;
+            return true;
+        }
+        load_page(i/page_rows_);
+        const std::size_t row=i%page_rows_,rows=std::min<std::size_t>(page_cache_.size()-row,end-i);
+        for(std::size_t r=0;r<rows;++r,start+=step)if(page_cache_[row+r].offset!=start)return false;
+        i+=rows;
+    }
+    return true;
 }
 std::array<std::string,3> Reader::block_bounds(std::size_t i) {
     check(indexed() && i<blocks(),"no bounds for block");

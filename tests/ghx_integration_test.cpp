@@ -3,10 +3,14 @@
 #include "count_charts.hpp"
 #include "session.hpp"
 #include "song_scan.hpp"
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace gh;
 static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
@@ -33,11 +37,48 @@ static void checkGameplayNotes() {
         const auto tap = parseRecord(value, scratch);
         check(tap.time == 1 && tap.lane == 1 && tap.length == 0 && tap.type.empty() && !tap.alt, "a tap of the JSON's changed");
     }
-    for (const char* value : {"[1,2048,0]", "[1,-1,0]", "[1,1,0,{}]", "[1,1,0,[]]", "[1,1,0,true,null]"}) {
+    for (const char* value : {"[1,2048,0]", "[1,-1,0]", "[1,1,0,{}]", "[1,1,0,[]]", "[1,1,0,true,null]",
+                              "[1.5,2048,0]", "[1.5,-1,0]", "[1.5,1.5,0]", "[1e400,1,0]"}) {
         bool refused=false;
         try { (void)parseRecord(value, scratch); }
         catch (const std::runtime_error&) { refused=true; }
         check(refused, "invalid gameplay record admitted");
+    }
+    // Three plain numbers skip the document: the values must be the
+    // document's to the bit (the parser's own number reader on both sides).
+    const auto viaDocument = [&](const std::string& raw) {
+        check(scratch.parse(raw), "triplet fixture is not JSON");
+        const auto& n = scratch.root();
+        GameplayNote out;
+        numericFields(out, scratch.at(n, 0).num, scratch.at(n, 1).num, scratch.at(n, 2).num);
+        return out;
+    };
+    std::vector<std::string> triplets{"[0.0,0,0]", "[-0.0,3,0.5]", "[1234.5678,3,0]", "[1e3,1,2.5e2]", "[1E3,1,2.5E+2]",
+                                      "[12345678901234567.5,1,0]", "[0.12345678901234567890123,2,1e-400]", "[1e300,1,1e39]",
+                                      "[5.,1,.5]", "[-12.75,0,-1]", "[3.0,7.0,100.25]", "[123456789012345678901234,4,7.25]",
+                                      "[0.000000000000000000000000001,5,1e-30]", "[9007199254740993.0,6,0.1]"};
+    std::mt19937_64 rng(251);
+    char text[160];
+    for (int i = 0; i < 20000; ++i) {
+        const double t = std::ldexp(double(rng() >> 11), -int(rng() % 40));
+        const double l = (rng() & 3) ? 0.0 : std::ldexp(double(rng() >> 11), -int(rng() % 50));
+        const int digits = int(rng() % 18), lane = int(rng() % kNoteDataValues);
+        if (i & 1) std::snprintf(text, sizeof text, "[%.*f,%d,%.*f]", digits, t, lane, digits, l);
+        else std::snprintf(text, sizeof text, "[%.17g,%d,%.17g]", t, lane, l);
+        triplets.emplace_back(text);
+    }
+    for (const auto& raw : triplets) {
+        double v[3];
+        check(numberTriplet(raw, v), "a plain triplet missed its path");
+        const auto fast = parseRecord(raw, scratch), slow = viaDocument(raw);
+        check(std::memcmp(&fast.time, &slow.time, sizeof(double)) == 0 &&
+              std::memcmp(&fast.length, &slow.length, sizeof(double)) == 0 && fast.lane == slow.lane &&
+              fast.type.empty() && !fast.alt, "a plain triplet read otherwise than the JSON parser reads it");
+    }
+    for (const char* value : {"[1,2,0,true]", "[1, 2,0]", "[1,2,0] ", "[1,2]", "[1,2,0,]", "[NaN,1,0]", "[1,true,0]",
+                              "[[1],2,0]", "[1,2,0]]", "[1,2,\"x\"]", "[-Infinity,1,0]", "[1.5e,1,0]"}) {
+        double v[3];
+        check(!numberTriplet(value, v), "unexpected plain triplet path");
     }
 }
 int main(int argc,char** argv) {

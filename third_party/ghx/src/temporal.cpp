@@ -390,7 +390,9 @@ struct TemporalReader::Impl {
             }
             return;
         }
-        check(o.validation_workers==1,"parallel temporal admission requires paged GHX");
+        // Pulseforge Rewrite (a local change, not upstream): validation
+        // workers are where they can be, a paged file's admission; an older
+        // layout is admitted as before, one block at a time, not refused.
         constexpr auto entry=sizeof(Bounds)+3*sizeof(std::size_t);
         check(count<=o.index_bytes/entry,"temporal index exceeds budget");
         bounds.reserve(count); order.reserve(count); prefix_max.reserve(count); prefix_end.reserve(count);

@@ -237,6 +237,7 @@ add_library(gh_core STATIC
   src/mods_list.cpp
   src/char_files.cpp
   src/sha256.cpp
+  src/sha256_many.cpp
   src/updater.cpp
   src/discord_rpc.cpp
   src/forge_music.cpp
@@ -1058,4 +1059,28 @@ if(GH_BUILD_TESTS AND TARGET raylib)
     target_link_libraries(gh_tests PRIVATE "-framework Cocoa" "-framework IOKit" "-framework CoreFoundation")  # sysinfo.cpp
   endif()
   target_compile_definitions(gh_tests PRIVATE GH_AUDIO_TESTS=1)
+endif()
+
+# Link-time optimisation (-DGH_LTO=ON): the game's code and its libraries'
+# optimised as one program (calls across files inlined), in builds for
+# playing (Release, RelWithDebInfo, MinSizeRel) where the compiler can. Off
+# by default: measured on GCC 13 it made a smaller game (15.6 MB, not 17.9)
+# but no faster one - chart loads and gameplay the same within their noise,
+# their time in zstd, SHA-256 and the graphics driver - and links far slower.
+option(GH_LTO "Link-time optimisation of the game in release builds" OFF)
+if(GH_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT GH_IPO_OK OUTPUT GH_IPO_WHY LANGUAGES C CXX)
+  if(GH_IPO_OK)
+    foreach(t IN ITEMS gh_core gh_lua gh_miniz gh_7z gh_zstd raylib godshand gh_tests)
+      if(TARGET ${t})
+        foreach(cfg IN ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
+          set_property(TARGET ${t} PROPERTY INTERPROCEDURAL_OPTIMIZATION_${cfg} ON)
+        endforeach()
+      endif()
+    endforeach()
+    message(STATUS "Link-time optimisation: on")
+  else()
+    message(STATUS "Link-time optimisation: not with this compiler (${GH_IPO_WHY})")
+  endif()
 endif()

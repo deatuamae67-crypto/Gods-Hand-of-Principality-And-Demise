@@ -820,7 +820,8 @@ GhxEditReport GhxEditor::save(const fs::path& dest,ghx::WriterOptions options,bo
                 recordHash(actualSections,{uint32_t(seenSections),canonical});++seenSections;
             }
         };
-        ghx::TemporalReader temporal(file,{options.max_notes,p.opts.reader.cacheBytes,p.opts.reader.indexBytes,false,p.opts.reader.workers},
+        ghx::TemporalReader temporal(file,{options.max_notes,p.opts.reader.cacheBytes,p.opts.reader.indexBytes,false,p.opts.reader.workers,
+                                           true,p.opts.reader.validationWorkers,p.opts.reader.validationBufferBytes},
             [&](const ghx::NoteRecord& n){recordHash(actual,n);saveTick(control,++seenNotes);},{},{},sections);
         require(temporal.fully_verified()&&temporal.notes()==report.written,"candidate index or count mismatch");
         require(skeleton(temporal.manifest_json())==outputChart,"candidate metadata mismatch");

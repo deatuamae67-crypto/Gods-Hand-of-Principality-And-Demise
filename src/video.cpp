@@ -5,9 +5,12 @@
 #include "vfs.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -76,12 +79,132 @@ void sliceSeek(plm_buffer_t*, size_t offset, void* user) {
 }
 size_t sliceTell(plm_buffer_t*, void* user) { return size_t(static_cast<ZipSlice*>(user)->pos); }
 
-void videoCb(plm_t*, plm_frame_t* frame, void* user) { static_cast<VideoPlayer*>(user)->onVideo(frame); }
-void audioCb(plm_t*, plm_samples_t* s, void* user) { static_cast<VideoPlayer*>(user)->onAudio(s->interleaved, s->count); }
-
 constexpr int kAudioBuffer = 2048;  // frames per device buffer
+std::atomic<bool> g_exactFrames{false};
 }  // namespace
 
+void VideoPlayer::setExactFrames(bool on) { g_exactFrames.store(on, std::memory_order_relaxed); }
+
+// pl_mpeg's thread: once it starts, it alone uses plm. Pictures are put in
+// RGBA and queued in order, a few ahead of the player's clock; what is
+// already behind the clock is decoded (the next pictures need it) but not
+// converted, except the last one. Samples wait for the sound device.
+struct VideoPlayer::Ahead {
+    struct Picture {
+        double t = 0, raw = 0;  // its time with the loops before it added; pl_mpeg's own
+        bool sought = false;    // a seek's: shown whatever the clock says
+        std::vector<uint8_t> rgba;
+    };
+    plm_t* plm = nullptr;
+    int w = 0, h = 0;
+    double frameDur = 1.0 / 30.0;
+    size_t keep = 3;  // pictures decoded ahead at most
+
+    std::mutex m;
+    std::condition_variable wake;  // to the thread: room in the queue, a seek, stop
+    std::condition_variable got;   // to the player: a picture, a seek done, the end
+    std::deque<Picture> ready;
+    std::vector<std::vector<uint8_t>> spare;
+    std::vector<float> sound;  // decoded samples (stereo) not taken yet
+    bool stop = false, ended = false, failed = false, seekWanted = false;
+    double seekT = 0;
+    uint64_t seeksAsked = 0, seeksDone = 0;
+    std::atomic<double> want{0.0};  // the player's clock
+    std::thread th;
+
+    // The thread's own.
+    double base = 0, lastRaw = -1;  // loops: how long the passes before this one lasted
+    plm_frame_t* held = nullptr;    // the newest picture, behind the clock: converted only if it is the last
+    double heldT = 0, heldRaw = 0;
+    bool seeking = false;
+
+    static void videoCb(plm_t*, plm_frame_t* f, void* user) { static_cast<Ahead*>(user)->onPicture(f); }
+    static void audioCb(plm_t*, plm_samples_t* s, void* user) {
+        Ahead* a = static_cast<Ahead*>(user);
+        std::lock_guard<std::mutex> lk(a->m);
+        a->sound.insert(a->sound.end(), s->interleaved, s->interleaved + size_t(s->count) * 2);
+        const size_t most = size_t(kAudioBuffer) * 2 * 32;  // nobody takes them: the newest kept
+        if (a->sound.size() > most) a->sound.erase(a->sound.begin(), a->sound.end() - std::ptrdiff_t(most / 4));
+    }
+
+    void onPicture(plm_frame_t* f) {
+        const double raw = f->time;
+        if (lastRaw >= 0 && raw + 1e-6 < lastRaw) base += lastRaw + frameDur;  // looped to the start
+        lastRaw = raw;
+        held = nullptr;  // a newer one is here: the held one is not shown
+        const double t = base + raw;
+        if (!seeking && t + frameDur <= want.load(std::memory_order_relaxed) - 1e-9) {
+            held = f;  // pl_mpeg's until the next picture is decoded
+            heldT = t;
+            heldRaw = raw;
+            return;
+        }
+        push(f, t, raw, seeking);
+    }
+
+    void push(plm_frame_t* f, double t, double raw, bool sought) {
+        std::vector<uint8_t> px;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (!spare.empty()) {
+                px = std::move(spare.back());
+                spare.pop_back();
+            }
+        }
+        const size_t bytes = size_t(w) * size_t(h) * 4;
+        if (px.size() != bytes) px.assign(bytes, 255);  // plm_frame_to_rgba writes R, G and B: alpha stays opaque
+        plm_frame_to_rgba(f, px.data(), w * 4);
+        std::lock_guard<std::mutex> lk(m);
+        ready.push_back({t, raw, sought, std::move(px)});
+        got.notify_all();
+    }
+
+    void run() {
+        try {
+            std::unique_lock<std::mutex> lk(m);
+            for (;;) {
+                wake.wait(lk, [&] { return stop || seekWanted || (!ended && ready.size() < keep); });
+                if (stop) return;
+                if (seekWanted) {
+                    seekWanted = false;
+                    const double t = seekT;
+                    const uint64_t ask = seeksAsked;
+                    for (Picture& p : ready) spare.push_back(std::move(p.rgba));
+                    ready.clear();
+                    sound.clear();
+                    ended = false;
+                    lk.unlock();
+                    base = 0;
+                    lastRaw = -1;
+                    held = nullptr;
+                    seeking = true;
+                    plm_seek(plm, t, 1);
+                    seeking = false;
+                    lk.lock();
+                    seeksDone = ask;
+                    got.notify_all();
+                    continue;
+                }
+                lk.unlock();
+                plm_decode(plm, frameDur);
+                const bool over = plm_has_ended(plm) != 0;
+                if (over && held) push(held, heldT, heldRaw, false);  // the last picture
+                if (over) held = nullptr;
+                lk.lock();
+                if (over) {
+                    ended = true;
+                    got.notify_all();
+                }
+            }
+        } catch (...) {  // out of memory for a picture: the video stops there
+            std::lock_guard<std::mutex> lk(m);
+            failed = ended = true;
+            got.notify_all();
+        }
+    }
+};
+
+VideoPlayer::VideoPlayer() = default;
 VideoPlayer::~VideoPlayer() { close(); }
 
 bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
@@ -142,18 +265,28 @@ bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
         return false;
     }
     plm_set_loop(plm_, loop);
-    plm_set_video_decode_callback(plm_, videoCb, this);
-    // plm_frame_to_rgba writes only R, G and B: alpha stays opaque.
-    rgba_.assign(size_t(w_) * size_t(h_) * 4, 255);
-    Image img{rgba_.data(), w_, h_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    tex_ = LoadTextureFromImage(img);
+    end_ = plm_get_duration(plm_);  // before the thread starts: it reads the file
+    auto ahead = std::make_unique<Ahead>();
+    ahead->plm = plm_;
+    ahead->w = w_;
+    ahead->h = h_;
+    const double rateV = plm_get_framerate(plm_);
+    ahead->frameDur = rateV > 0 ? 1.0 / rateV : 1.0 / 30.0;
+    const size_t bytes = size_t(w_) * size_t(h_) * 4;
+    ahead->keep = std::clamp<size_t>((size_t(48) << 20) / std::max<size_t>(bytes, 1), 1, 3);  // 3, fewer for huge pictures
+    plm_set_video_decode_callback(plm_, &Ahead::videoCb, ahead.get());
+    {
+        std::vector<uint8_t> blank(bytes, 255);
+        Image img{blank.data(), w_, h_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        tex_ = LoadTextureFromImage(img);
+    }
     SetTextureFilter(tex_, TEXTURE_FILTER_BILINEAR);
     const int rate = plm_get_samplerate(plm_);
     audio_ = withAudio && IsAudioDeviceReady() && plm_get_num_audio_streams(plm_) > 0 && rate > 0;
     if (audio_) {
         plm_set_audio_enabled(plm_, 1);
         plm_set_audio_stream(plm_, 0);
-        plm_set_audio_decode_callback(plm_, audioCb, this);
+        plm_set_audio_decode_callback(plm_, &Ahead::audioCb, ahead.get());
         plm_set_audio_lead_time(plm_, double(kAudioBuffer) / rate);
         SetAudioStreamBufferSizeDefault(kAudioBuffer);
         stream_ = LoadAudioStream(unsigned(rate), 32, 2);
@@ -163,10 +296,33 @@ bool VideoPlayer::open(const std::string& path, bool loop, bool withAudio) {
     } else {
         plm_set_audio_enabled(plm_, 0);
     }
+    clock_ = 0;
+    shownT_ = -1;
+    shownRaw_ = 0;
+    try {
+        Ahead* a = ahead.get();
+        ahead->th = std::thread([a] { a->run(); });
+    } catch (...) {
+        close();
+        return false;
+    }
+    ahead_ = std::move(ahead);
     return true;
 }
 
 void VideoPlayer::close() {
+    if (ahead_) {  // the thread first: it uses plm
+        {
+            std::lock_guard<std::mutex> lk(ahead_->m);
+            ahead_->stop = true;
+        }
+        ahead_->wake.notify_all();
+        if (ahead_->th.joinable()) ahead_->th.join();
+        ahead_.reset();
+    }
+    clock_ = end_ = 0;
+    shownT_ = -1;
+    shownRaw_ = 0;
     sys_.reset();
     sysAudio_.reset();
     sysNext_.clear();
@@ -188,13 +344,73 @@ void VideoPlayer::close() {
     pending_.clear();
 }
 
-void VideoPlayer::onVideo(void* frame) {
-    plm_frame_to_rgba(static_cast<plm_frame_t*>(frame), rgba_.data(), w_ * 4);
-    frameDirty_ = true;
+void VideoPlayer::aheadShow(bool wait) {
+    Ahead& a = *ahead_;
+    const bool exact = wait || g_exactFrames.load(std::memory_order_relaxed);
+    a.want.store(clock_, std::memory_order_relaxed);
+    const double at = clock_ + 1e-9;
+    std::unique_lock<std::mutex> lk(a.m);
+    for (;;) {
+        // Older than the newest picture at or before the clock: not shown.
+        while (a.ready.size() >= 2 && a.ready[1].t <= at) {
+            a.spare.push_back(std::move(a.ready.front().rgba));
+            a.ready.pop_front();
+        }
+        if (!a.ready.empty() && (a.ready.front().sought || a.ready.front().t <= at)) {
+            Ahead::Picture p = std::move(a.ready.front());
+            a.ready.pop_front();
+            a.wake.notify_one();
+            lk.unlock();
+            if (tex_.id) UpdateTexture(tex_, p.rgba.data());
+            shownT_ = p.t;
+            shownRaw_ = p.raw;
+            primed_ = true;
+            lk.lock();
+            a.spare.push_back(std::move(p.rgba));
+            continue;  // a newer one may have come meanwhile
+        }
+        // Waiting: until the picture shown is the one at the clock.
+        if (!exact || a.failed || (a.ended && a.ready.empty())) break;
+        if (shownT_ >= 0 && clock_ < shownT_ + a.frameDur - 1e-9) break;
+        a.wake.notify_one();
+        a.got.wait(lk);
+    }
 }
 
-void VideoPlayer::onAudio(const float* interleaved, unsigned frames) {
-    pending_.insert(pending_.end(), interleaved, interleaved + size_t(frames) * 2);
+void VideoPlayer::aheadSeek(double t) {
+    Ahead& a = *ahead_;
+    clock_ = t;
+    a.want.store(t, std::memory_order_relaxed);
+    {
+        std::unique_lock<std::mutex> lk(a.m);
+        a.seekWanted = true;
+        a.seekT = t;
+        const uint64_t ask = ++a.seeksAsked;
+        a.wake.notify_one();
+        a.got.wait(lk, [&] { return a.seeksDone >= ask || a.failed; });
+    }
+    pending_.clear();
+    shownT_ = -1;
+    aheadShow(false);  // the seek's picture
+    if (shownT_ > clock_) clock_ = shownT_;  // as pl_mpeg's: the clock where the picture found is
+}
+
+void VideoPlayer::aheadSound() {
+    if (!audio_) return;
+    {
+        std::lock_guard<std::mutex> lk(ahead_->m);
+        pending_.insert(pending_.end(), ahead_->sound.begin(), ahead_->sound.end());
+        ahead_->sound.clear();
+    }
+    std::vector<float> chunk;
+    while (IsAudioStreamProcessed(stream_)) {
+        chunk.assign(size_t(kAudioBuffer) * 2, 0.0f);
+        const size_t n = std::min(chunk.size(), pending_.size());
+        std::copy(pending_.begin(), pending_.begin() + std::ptrdiff_t(n), chunk.begin());
+        pending_.erase(pending_.begin(), pending_.begin() + std::ptrdiff_t(n));
+        UpdateAudioStream(stream_, chunk.data(), kAudioBuffer);
+    }
+    if (pending_.size() > size_t(kAudioBuffer) * 16) pending_.erase(pending_.begin(), pending_.end() - kAudioBuffer * 4);
 }
 
 bool VideoPlayer::openSystem(const std::string& path, bool loop, bool withAudio) {
@@ -289,23 +505,11 @@ void VideoPlayer::update(double dt) {
         sysSound();
         return;
     }
-    if (!plm_) return;
-    // Long frames (loading hitches) would decode a burst of frames: cap them.
-    plm_decode(plm_, std::min(dt, 0.1));
-    if (frameDirty_ && tex_.id) {
-        UpdateTexture(tex_, rgba_.data());
-        frameDirty_ = false;
-    }
-    if (audio_) {
-        while (IsAudioStreamProcessed(stream_)) {
-            std::vector<float> chunk(size_t(kAudioBuffer) * 2, 0.0f);
-            const size_t n = std::min(chunk.size(), pending_.size());
-            std::copy(pending_.begin(), pending_.begin() + std::ptrdiff_t(n), chunk.begin());
-            pending_.erase(pending_.begin(), pending_.begin() + std::ptrdiff_t(n));
-            UpdateAudioStream(stream_, chunk.data(), kAudioBuffer);
-        }
-        if (pending_.size() > size_t(kAudioBuffer) * 16) pending_.erase(pending_.begin(), pending_.end() - kAudioBuffer * 4);
-    }
+    if (!ahead_) return;
+    // Long frames (loading hitches) would skip a burst of pictures: capped.
+    clock_ += std::min(std::max(dt, 0.0), 0.1);
+    aheadShow(!primed_);
+    aheadSound();
 }
 
 void VideoPlayer::syncTo(double t) {
@@ -318,26 +522,33 @@ void VideoPlayer::syncTo(double t) {
         sysShow();
         return;
     }
-    if (!plm_) return;
-    const double end = plm_get_duration(plm_);
-    t = std::max(0.0, end > 0 ? std::min(t, end) : t);
-    const double now = plm_get_time(plm_);
-    if (!primed_ || t < now - 0.05 || t > now + 2.0) plm_seek(plm_, t, 1);
-    else if (t > now) plm_decode(plm_, t - now);
-    primed_ = true;
-    if (frameDirty_ && tex_.id) {
-        UpdateTexture(tex_, rgba_.data());
-        frameDirty_ = false;
+    if (!ahead_) return;
+    t = std::max(0.0, end_ > 0 ? std::min(t, end_) : t);
+    // A jump (a restart, a seek, a long hitch): a seek. From the start, the
+    // pictures the thread decodes from the start come.
+    const double shown = std::max(shownT_, 0.0);
+    if ((primed_ && t < shownT_ - 0.05) || t > shown + 2.0) {
+        aheadSeek(t);
+        return;
     }
+    clock_ = t;
+    aheadShow(!primed_);
 }
 
 bool VideoPlayer::ended() const {
     if (sys_) return sysEnded_ && sysNextT_ < 0 && !sysLoop_;
-    return !plm_ || plm_has_ended(plm_);
+    if (!ahead_) return true;
+    std::lock_guard<std::mutex> lk(ahead_->m);
+    return ahead_->failed || (ahead_->ended && ahead_->ready.empty() && clock_ >= shownT_ + ahead_->frameDur - 1e-9);
 }
 double VideoPlayer::time() const {
     if (sys_) return sysClock_;
-    return plm_ ? plm_get_time(plm_) : 0.0;
+    if (!ahead_) return 0.0;
+    return shownT_ < 0 ? clock_ : std::max(0.0, shownRaw_ + (clock_ - shownT_));
+}
+double VideoPlayer::pictureTime() const {
+    if (sys_) return sysShownT_;
+    return shownT_ < 0 ? 0.0 : shownRaw_;
 }
 void VideoPlayer::seek(double t) {
     if (sys_) {
@@ -353,14 +564,8 @@ void VideoPlayer::seek(double t) {
         if (sysAudio_) sysAudio_->seek(uint64_t(t * double(sysAudio_->rate)));
         return;
     }
-    if (!plm_) return;
-    const double end = plm_get_duration(plm_);
-    plm_seek(plm_, std::max(0.0, end > 0 ? std::min(t, end) : t), 1);
-    pending_.clear();
-    if (frameDirty_ && tex_.id) {
-        UpdateTexture(tex_, rgba_.data());
-        frameDirty_ = false;
-    }
+    if (!ahead_) return;
+    aheadSeek(std::max(0.0, end_ > 0 ? std::min(t, end_) : t));
 }
 void VideoPlayer::pause(bool on) {
     if (!audio_ || !IsAudioStreamValid(stream_)) return;
@@ -369,7 +574,7 @@ void VideoPlayer::pause(bool on) {
 }
 double VideoPlayer::duration() const {
     if (sys_) return sys_->duration;
-    return plm_ ? plm_get_duration(plm_) : 0.0;
+    return ahead_ ? end_ : 0.0;
 }
 
 void VideoPlayer::setVolume(float v) {

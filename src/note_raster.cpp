@@ -18,46 +18,141 @@ extern "C" void gh_blend_row_sse2(uint32_t* dst, const uint32_t* src, size_t n, 
 extern "C" void gh_blend_row_neon(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256);
 #define GH_ASM_ROW gh_blend_row_neon
 #define GH_ASM_NAME "ARM64 NEON"
+// Builds without those files (32-bit Windows and Android, a universal
+// macOS build): the same sums in the compiler's SIMD intrinsics, where it has them.
+#elif defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define GH_SIMD_SSE2 1
+#define GH_SSE2_FN
+#define GH_SSE2_INLINE inline
+#define GH_ASM_NAME "x86 SSE2"
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
+#include <cpuid.h>
+#include <emmintrin.h>  // a processor of before SSE2 (32-bit Windows): asked when it runs
+#define GH_SIMD_SSE2 1
+#define GH_SSE2_DISPATCH 1
+#define GH_SSE2_FN __attribute__((target("sse2")))
+#define GH_SSE2_INLINE __attribute__((target("sse2"), always_inline)) inline
+#define GH_ASM_NAME "x86 SSE2"
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define GH_SIMD_NEON 1
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define GH_ASM_NAME "ARM64 NEON"
+#else
+#define GH_ASM_NAME "ARM NEON"
+#endif
 #endif
 
 namespace gh::raster {
 
+// Two channels a multiply (each 16 bits wide: 255 * 256 fits), the same sum
+// as one channel at a time - every pixel the same - in about two thirds of
+// the time.
 void blendRowC(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256) {
+    constexpr uint32_t kLo = 0x00FF00FFu;  // channels 0 and 2 (R, B); shifted by 8, 1 and 3 (G, A)
     for (size_t i = 0; i < n; ++i) {
-        const uint32_t s = src[i];
-        uint32_t c[4];
-        for (int k = 0; k < 4; ++k) c[k] = (((s >> (8 * k)) & 255u) * alpha256) >> 8;
-        const uint32_t inv = 255u - c[3];
-        const uint32_t d = dst[i];
-        uint32_t out = 0;
-        for (int k = 0; k < 4; ++k) {
-            uint32_t t = ((d >> (8 * k)) & 255u) * inv + 128u;  // x / 255, rounded: (t + (t >> 8)) >> 8
-            t = (t + (t >> 8)) >> 8;
-            out |= std::min(255u, c[k] + t) << (8 * k);
-        }
-        dst[i] = out;
+        const uint32_t s = src[i], d = dst[i];
+        const uint32_t rb = ((s & kLo) * alpha256 >> 8) & kLo;  // s * alpha256 / 256
+        const uint32_t ga = (((s >> 8) & kLo) * alpha256 >> 8) & kLo;
+        const uint32_t inv = 255u - (ga >> 16);
+        uint32_t drb = (d & kLo) * inv + 0x00800080u;  // x / 255, rounded: (t + (t >> 8)) >> 8
+        uint32_t dga = ((d >> 8) & kLo) * inv + 0x00800080u;
+        drb = ((drb + ((drb >> 8) & kLo)) >> 8) & kLo;
+        dga = ((dga + ((dga >> 8) & kLo)) >> 8) & kLo;
+        uint32_t orb = rb + drb, oga = ga + dga;  // 510 a channel at most: past 255, 255
+        orb = (orb | (((orb >> 8) & 0x00010001u) * 255u)) & kLo;
+        oga = (oga | (((oga >> 8) & 0x00010001u) * 255u)) & kLo;
+        dst[i] = orb | oga << 8;
     }
 }
+
+namespace {
+#if defined(GH_SIMD_SSE2)
+// Two pixels' channels, 16 bits each: blendRowC's sums (255 * 256 and
+// 255 * 255 + 128 fit), packus's saturation its min(255, ...).
+GH_SSE2_INLINE __m128i blend2(__m128i s, __m128i d, __m128i a, __m128i k255, __m128i k128) {
+    const __m128i c = _mm_srli_epi16(_mm_mullo_epi16(s, a), 8);
+    const __m128i al = _mm_shufflehi_epi16(_mm_shufflelo_epi16(c, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+    __m128i t = _mm_add_epi16(_mm_mullo_epi16(d, _mm_sub_epi16(k255, al)), k128);
+    t = _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8);
+    return _mm_add_epi16(c, t);
+}
+GH_SSE2_FN void blendRowSse2(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256) {
+    const __m128i zero = _mm_setzero_si128(), a = _mm_set1_epi16(short(alpha256));
+    const __m128i k255 = _mm_set1_epi16(255), k128 = _mm_set1_epi16(128);
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {  // four pixels at a time
+        const __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i));
+        const __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + i));
+        const __m128i lo = blend2(_mm_unpacklo_epi8(s, zero), _mm_unpacklo_epi8(d, zero), a, k255, k128);
+        const __m128i hi = blend2(_mm_unpackhi_epi8(s, zero), _mm_unpackhi_epi8(d, zero), a, k255, k128);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), _mm_packus_epi16(lo, hi));
+    }
+    if (i < n) blendRowC(dst + i, src + i, n - i, alpha256);
+}
+bool sse2Here() {
+#if defined(GH_SSE2_DISPATCH)
+    static const bool has = [] {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        return __get_cpuid(1, &a, &b, &c, &d) && (d & bit_SSE2) != 0;
+    }();
+    return has;
+#else
+    return true;
+#endif
+}
+#elif defined(GH_SIMD_NEON)
+// Eight pixels at a time, a channel a register (vld4 parts them, vst4 puts
+// them back): blendRowC's sums, vqmovn's saturation its min(255, ...).
+void blendRowNeon(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256) {
+    const uint16x8_t k255 = vdupq_n_u16(255), k128 = vdupq_n_u16(128);
+    const uint16_t a = uint16_t(alpha256);
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        const uint8x8x4_t s = vld4_u8(reinterpret_cast<const uint8_t*>(src + i));
+        uint8x8x4_t d = vld4_u8(reinterpret_cast<const uint8_t*>(dst + i));
+        uint16x8_t c[4];
+        for (int k = 0; k < 4; ++k) c[k] = vshrq_n_u16(vmulq_n_u16(vmovl_u8(s.val[k]), a), 8);
+        const uint16x8_t inv = vsubq_u16(k255, c[3]);
+        for (int k = 0; k < 4; ++k) {
+            uint16x8_t t = vmlaq_u16(k128, vmovl_u8(d.val[k]), inv);
+            t = vshrq_n_u16(vsraq_n_u16(t, t, 8), 8);
+            d.val[k] = vqmovn_u16(vaddq_u16(c[k], t));
+        }
+        vst4_u8(reinterpret_cast<uint8_t*>(dst + i), d);
+    }
+    if (i < n) blendRowC(dst + i, src + i, n - i, alpha256);
+}
+#endif
+}  // namespace
 
 void blendRowAsm(uint32_t* dst, const uint32_t* src, size_t n, uint32_t alpha256) {
 #if defined(GH_ASM_ROW)
     GH_ASM_ROW(dst, src, n, alpha256);
+#elif defined(GH_SIMD_SSE2)
+    if (sse2Here()) blendRowSse2(dst, src, n, alpha256);
+    else blendRowC(dst, src, n, alpha256);
+#elif defined(GH_SIMD_NEON)
+    blendRowNeon(dst, src, n, alpha256);
 #else
     blendRowC(dst, src, n, alpha256);
 #endif
 }
 
 bool haveAsm() {
-#if defined(GH_ASM_ROW)
+#if defined(GH_ASM_ROW) || defined(GH_SIMD_NEON)
     return true;
+#elif defined(GH_SIMD_SSE2)
+    return sse2Here();
 #else
     return false;
 #endif
 }
 
 const char* asmName() {
-#if defined(GH_ASM_ROW)
-    return GH_ASM_NAME;
+#if defined(GH_ASM_NAME)
+    return haveAsm() ? GH_ASM_NAME : "";
 #else
     return "";
 #endif
