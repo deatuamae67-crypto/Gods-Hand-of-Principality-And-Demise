@@ -1391,6 +1391,7 @@ bool loadGhn(const std::string& path, Chart& out, std::string& err) {
                 lastDec = d;
                 if (copied[i]) dec[i] = d;
                 if (version < 3 && d->counted) out.compressedSpam = true;  // a count chart's cells (issue #51)
+                if (d->counted) out.fileCounts = true;  // runs saved as counts, not every note apart (any version)
                 std::vector<uint32_t> remap(d->big.size(), UINT32_MAX);  // the block's counts in the chart's table
                 for (Note n : d->notes) {
                     if ((n.flags & kFlagBigCount) && n.count32() < d->big.size()) {
@@ -2045,6 +2046,14 @@ WrRefusal wrModeRefusal(const Chart& c) {
     for (const psych::ChartEvent& e : c.events)
         if (toLower(e.name) == "change note multiplier") return WrRefusal::kMultipliers;
     return c.compressedSpam ? WrRefusal::kCompressedSpam : WrRefusal::kWrPlayable;
+}
+
+bool countsEachOnce(const Chart& c, int wrCounts) {
+    return c.compressedSpam || (c.fileCounts && wrCounts != kWrCountsEvery);
+}
+
+bool wrCountsTagged(const Chart& c, int wrCounts) {
+    return c.fileCounts && !c.compressedSpam && wrCounts == kWrCountsEvery;
 }
 
 // A split .ghx is copied as it is (packed into a .ghx.zst, or unpacked

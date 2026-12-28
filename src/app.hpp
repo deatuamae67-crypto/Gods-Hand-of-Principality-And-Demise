@@ -156,7 +156,8 @@ struct ResultData {
     std::vector<Session::HitError> errors;
     double lengthMs = 1;
     bool newBest = false, botplay = false, practice = false, replay = false;
-    bool cpu = false, spamAll = false;  // CPU control / Spam all keys played a part (issues #243 and #245): bests of their own
+    bool cpu = false, spamAll = false;  // CPU control / Spam all keys played a part (issues #243 and #245)
+    bool cpuOwn = false, spamOwn = false;  // ...and their runs keep bests of their own (issue #262)
     double renderSeconds = -1, renderVideoSeconds = 0;  // Render Mode: how long recording it took (-1: not recorded)
     std::string replayPath;  // replay saved for this run ("" if none)
     double rate = 1.0;
@@ -239,6 +240,10 @@ public:
     Input input;
     TouchUi touch;
     bool touchMode = false;  // on-screen buttons (Android, or --touch)
+    // The song playing counts the runs its file saves as counts as every
+    // note (Options > Counts saved in a file: Every note) in WR mode: its
+    // tags, the frame rate's too, say "WR Mode (counts)" (3.0.5).
+    bool wrCountsTag = false;
     Modifiers mods;
     double now = 0, dt = 0, startTime = 0;
     // os.clock in scripts (issue #127): -1 (the real time) except in

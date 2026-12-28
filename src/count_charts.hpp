@@ -89,6 +89,22 @@ bool loadCountChart(const std::string& path, Chart& out, std::string& err);
 enum class WrRefusal { kWrPlayable = 0, kMultipliers, kCompressedSpam };
 WrRefusal wrModeRefusal(const Chart& c);
 
+// Options > Counts saved in a file (3.0.5): how WR mode and Note multipliers
+// OFF count the runs a file saves as counts (Chart::fileCounts: the .ghc,
+// .ghn and .ghb of 2.5.0 to 2.8.x, Fast boot's and Abode of the Dead's light
+// charts), which record lists take as compressed spam - not every note of
+// them saved one by one.
+constexpr int kWrCountsOnce = 0;   // each such note once, as compressed spam
+constexpr int kWrCountsEvery = 1;  // every note of its run, as 2.8.0 to 3.0.4 (issue #124)
+// Whether WR mode or Note multipliers OFF count each note of the chart once:
+// with compressed spam, and with counts the file saves unless wrCounts is
+// kWrCountsEvery.
+bool countsEachOnce(const Chart& c, int wrCounts);
+// Whether WR mode's tags say "WR Mode (counts)": the counts this chart's
+// file saves counted as every note of their runs (kWrCountsEvery), which a
+// record list would not take.
+bool wrCountsTagged(const Chart& c, int wrCounts);
+
 // The iutk engine's FNC1 version 3 (its converter's): for handing a chart
 // to iutk. Lanes past 4 a side and lengths are not kept. Every note a cell
 // of its own counting one (2.9.0: no file the game writes keeps notes

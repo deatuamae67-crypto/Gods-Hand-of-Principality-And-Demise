@@ -35,9 +35,13 @@ struct UniformDefault {
 };
 
 // explicitTypes: for GLSL ES, write out the int-to-float conversions desktop
-// compilers make by themselves (explicitConversions below).
+// compilers make by themselves (explicitConversions below). turnTrig: for
+// GLSL ES, sin and cos with the argument's turn taken in full precision first,
+// as computers' GPUs do (issue #261: phones' lose a big argument's precision -
+// a hash's, fract(sin(n) * 43758.5453)); without, for a shader that then does
+// not compile (a macro with sin in a const's value).
 std::string translateShader(std::string_view openflFragment, Glsl target, std::vector<UniformDefault>* defaults = nullptr,
-                            bool explicitTypes = true);
+                            bool explicitTypes = true, bool turnTrig = true);
 
 // Desktop GLSL turns ints into floats where a float is wanted ("float a = 1;",
 // "uv * 2", "pow(x, 2)"); GLSL ES does not. Writes those conversions out

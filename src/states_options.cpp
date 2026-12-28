@@ -117,9 +117,12 @@ public:
              "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.2 to 3.0.4.",
              nullptr, nullptr, 0, 0, 0, &s.holdAutoScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "CPU control", "A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays "
-             "hidden and the run is saved, with bests of its own and its replay. Key: the CPU key (the CPU "
+             "hidden and the run is saved, with its replay (CPU control scores says where). Key: the CPU key (the CPU "
              "button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or "
              "multiplayer rooms.", nullptr, nullptr, 0, 0, 0, &s.cpuControl, {0, 1, 2}, {"Off", "Key", "Always"}},
+            {Row::Choice, "  CPU control scores", "Where a run the CPU played in is saved. The song's: as the song's score, the "
+             "best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.3 and 3.0.4.", nullptr,
+             nullptr, 0, 0, 0, &s.cpuScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "  CPU key", "The key that turns CPU control on and off during a song (a key your lanes use stays "
              "a lane).", nullptr, nullptr, 0, 0, 0, &s.cpuKey, extraKeyCodes(), extraKeyNames()},
             {Row::Choice, "  CPU text", "What shows while the CPU plays: nothing (Silent), CPU, or BOTPLAY in its place.", nullptr,
@@ -128,9 +131,12 @@ public:
              "note a Sick!). Each note is hit the same way every play.", nullptr, nullptr, 0, 0, 0, &s.cpuSpread,
              stepChoices(0, 160, 5), unitNames(0, 160, 5, " ms")},
             {Row::Choice, "Spam all keys", "Press: the spam key (the ALL button on a touchscreen) presses every one of your lanes "
-             "while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Runs "
-             "with it keep bests of their own.", nullptr, nullptr, 0, 0, 0, &s.spamAll, {0, 1, 2},
+             "while it is held. Hold to spam: the same, pressed again and again while it is held (a held note stays held). Spam "
+             "all keys scores says where its runs are saved.", nullptr, nullptr, 0, 0, 0, &s.spamAll, {0, 1, 2},
              {"Off", "Press", "Hold to spam"}},
+            {Row::Choice, "  Spam all keys scores", "Where a run the spam key was used in is saved. The song's: as the song's "
+             "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.3 and 3.0.4.",
+             nullptr, nullptr, 0, 0, 0, &s.spamScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "  Spam key", "The key that presses every lane (a key your lanes use stays a lane).", nullptr, nullptr, 0,
              0, 0, &s.spamKey, extraKeyCodes(), extraKeyNames()},
             {Row::Choice, "  Spam speed", "Hold to spam: the presses a second while the spam key is held.", nullptr, nullptr, 0, 0,
@@ -583,10 +589,16 @@ public:
                                           "and Psych Engine show it).",
              &s.discord},
             {Row::Bool, "WR mode", "For world-record runs: every chart plays as if it had no note multipliers or compressed spam - "
-                                   "Change Note Multiplier events do nothing, and a note worth more than one (which iutk .bin and "
-                                   ".raid can hold) counts once - and More spammable inputs is off. WR "
-                                   "shows by the watermark.",
+                                   "Change Note Multiplier events do nothing, and a note worth more than one (iutk .bin's cells, "
+                                   ".raid's stacks, the runs a .ghc, .ghn or .ghb of 2.5.0 to 2.8.x saves as counts: Counts saved "
+                                   "in a file) counts once - and More spammable inputs is off. WR shows by the watermark.",
              &s.wrMode},
+            {Row::Choice, "  Counts saved in a file", "How WR mode and Note multipliers OFF count a run of the same note that "
+             "a file saves as one note with how many (the .ghc, .ghn and .ghb of 2.5.0 to 2.8.x, and the light charts of Fast "
+             "boot and Abode of the Dead): not every note saved one by one, which record lists take as compressed spam. Each "
+             "once: each such note counts once (a .ghx of the chart lists every note, and counts every one). Every note: all "
+             "the notes of the run, as in 2.8.0 to 3.0.4; WR mode then says WR Mode (counts).", nullptr, nullptr,
+             0, 0, 0, &s.wrCounts, {0, 1}, {"Each once", "Every note"}},
             {Row::Bool, "Combo stacking", "Ratings and combo numbers pile up. OFF: only the latest one, easier to read.",
              &s.comboStacking},
             {Row::Choice, "  Combo stack method", "With Combo stacking. BPM Based: hits less than 30 ms apart share one "
@@ -662,13 +674,15 @@ public:
              "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
              "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
-            {Row::Bool, "  Adjust Delay", "The video moved by the audio offset of Adjust Delay and Combo: at +200 ms "
-             "200 ms later, at -100 ms 100 ms sooner (Picture with the sound says what moves). OFF: as the game records "
-             "it.", &s.renderAdjustDelay},
-            {Row::Bool, "    Picture with the sound", "ON: the picture moves with the sound, so the notes, the events, the "
-             "camera and the hit sounds stay in sync with the song: at +200 ms the video's first frame is held 200 ms "
-             "(silence with it), at -100 ms its first 100 ms are left out. OFF: only the sound moves, heard 200 ms later "
-             "than the picture at +200 ms, as in 3.0.2 to 3.0.4.", &s.renderDelayPicture},
+            {Row::Bool, "  Adjust Delay", "The audio offset of Adjust Delay and Combo in the video, as Adjust Delay "
+             "moves says: at +200 ms, the notes 200 ms after the song's sound, as in a song you play with it. OFF: as the "
+             "game records it, the notes in time with the song's sound.", &s.renderAdjustDelay},
+            {Row::Choice, "    Adjust Delay moves", "The notes: as in a song you play with that offset - the notes, the "
+             "events, the camera and the hit sounds at +200 ms 200 ms after the song's sound, at -100 ms 100 ms before it; the "
+             "sound and the video's length as they are. Picture and sound: the whole video moved, in sync as without Adjust "
+             "Delay - at +200 ms its first frame held 200 ms (silence with it), at -100 ms its first 100 ms left out. The "
+             "sound: only the sound moves, heard 200 ms after the picture at +200 ms, as in 3.0.2 to 3.0.4.", nullptr, nullptr,
+             0, 0, 0, &s.renderDelayMoves, {0, 1, 2}, {"The notes", "Picture and sound", "The sound"}},
             {Row::Bool, "Pause when the app returns", "Android: back from the background (another app, the notifications) "
              "while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by "
              "frame, while the game was away.", &s.renderPauseOnResume},

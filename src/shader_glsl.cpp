@@ -124,6 +124,61 @@ vec4 flixel_texture2D(sampler2D s, vec2 uv) {
 
 bool identChar(char c) { return std::isalnum((unsigned char)c) || c == '_'; }
 
+// Phones' GPUs (issue #261): sin and cos of a big argument - a hash's, as
+// fract(sin(n) * 43758.5453) with n in the tens of thousands to millions
+// (Minecraft Blocks picks its blocks and their texels so) - lose most of
+// their precision there, the argument cut to a turn in less than a float's
+// precision, so what is made of them comes out as stripes or a few values
+// over and over. GLSL ES calls go through these, which take the turn as
+// computers' GPUs do (the argument times 1 / 2 pi in full precision, its
+// fraction, then the sine of that turn): a hash then comes out as there,
+// and a smooth sin(iTime) as it was (the same angle within 2e-4).
+constexpr const char* kTurnTrig = R"GLSL(float gh_sinTurn(float x) { return sin(fract(x * 0.15915494) * 6.2831853); }
+vec2 gh_sinTurn(vec2 x) { return sin(fract(x * 0.15915494) * 6.2831853); }
+vec3 gh_sinTurn(vec3 x) { return sin(fract(x * 0.15915494) * 6.2831853); }
+vec4 gh_sinTurn(vec4 x) { return sin(fract(x * 0.15915494) * 6.2831853); }
+float gh_cosTurn(float x) { return cos(fract(x * 0.15915494) * 6.2831853); }
+vec2 gh_cosTurn(vec2 x) { return cos(fract(x * 0.15915494) * 6.2831853); }
+vec3 gh_cosTurn(vec3 x) { return cos(fract(x * 0.15915494) * 6.2831853); }
+vec4 gh_cosTurn(vec4 x) { return cos(fract(x * 0.15915494) * 6.2831853); }
+)GLSL";
+
+// The shader's sin( and cos( calls as gh_sinTurn( and gh_cosTurn( (kTurnTrig),
+// but in a const declaration's initial value, where only built-in functions
+// may be called (a ';' or a '{' ends it). Whether any was changed: `used`.
+std::string turnTrig(const std::string& body, bool& used) {
+    std::string out;
+    out.reserve(body.size() + 64);
+    bool inConst = false;
+    size_t i = 0;
+    while (i < body.size()) {
+        const char c = body[i];
+        if (identChar(c)) {
+            size_t e = i;
+            while (e < body.size() && identChar(body[e])) ++e;
+            const std::string_view w(body.data() + i, e - i);
+            if (w == "const") inConst = true;
+            else if (!inConst && (w == "sin" || w == "cos")) {
+                size_t k = e;
+                while (k < body.size() && std::isspace((unsigned char)body[k])) ++k;
+                if (k < body.size() && body[k] == '(') {
+                    out += w == "sin" ? "gh_sinTurn" : "gh_cosTurn";
+                    used = true;
+                    i = e;
+                    continue;
+                }
+            }
+            out.append(w);
+            i = e;
+            continue;
+        }
+        if (c == ';' || c == '{') inConst = false;
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
 // inverse() of GLSL 1.40, for GLSL 1.20 and GLSL ES 1.0 (the cofactor formulas).
 constexpr const char* kInverse = R"GLSL(mat2 inverse(mat2 m) {
     return mat2(m[1][1], -m[0][1], -m[1][0], m[0][0]) / (m[0][0] * m[1][1] - m[1][0] * m[0][1]);
@@ -483,7 +538,7 @@ std::string fixMainWithParameters(std::string body) {
 
 }  // namespace
 
-std::string translateShader(std::string_view src, Glsl target, std::vector<UniformDefault>* defaults, bool explicitTypes) {
+std::string translateShader(std::string_view src, Glsl target, std::vector<UniformDefault>* defaults, bool explicitTypes, bool turnTrigs) {
     const bool gles = target == Glsl::Es100 || target == Glsl::Es300;  // no uniform or global initial values
     // Line pass: drop directives and declarations the prelude provides.
     std::string body;
@@ -575,8 +630,15 @@ std::string translateShader(std::string_view src, Glsl target, std::vector<Unifo
     if (uses("iTime") && !declaresName(body, "iTime")) extra += "uniform float iTime;\n";
     if ((target == Glsl::Es100 || target == Glsl::Legacy120) && uses("inverse") && !declaresName(body, "inverse") && !definesFunction(body, "inverse"))
         extra += kInverse;
-    if (!extra.empty()) extra += "#line 1\n";
     if (gles && explicitTypes) body = explicitConversions(body, target == Glsl::Es100);
+    // sin and cos in full precision on phones (issue #261), unless the shader
+    // has functions of those names.
+    if (gles && turnTrigs && !definesFunction(body, "sin") && !definesFunction(body, "cos")) {
+        bool used = false;
+        body = turnTrig(body, used);
+        if (used) extra += kTurnTrig;
+    }
+    if (!extra.empty()) extra += "#line 1\n";
     const char* prelude = target == Glsl::Es100       ? kPreludeEs
                            : target == Glsl::Es300     ? kPreludeEs3
                            : target == Glsl::Legacy120 ? kPreludeGl120

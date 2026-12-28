@@ -158,18 +158,22 @@ Shader loadOpenflShader(const std::string& frag, std::vector<UniformDefault>* de
     }
     Shader sh{};
     std::string first;
-    for (const Try& t : tries) {
-        std::vector<UniformDefault> defs;
-        const std::string glsl = translateShader(frag, t.target, &defs, t.types);
-        std::string msg;
-        sh = loadQuiet(t.target == Glsl::Es300 ? kVertexEs3 : nullptr, glsl.c_str(), msg);
-        if (compiled(sh)) {
-            if (defaults) *defaults = std::move(defs);
-            if (log) log->clear();
-            return sh;
+    for (const Try& t : tries)
+        for (const bool turnTrig : {true, false}) {
+            std::vector<UniformDefault> defs;
+            const std::string glsl = translateShader(frag, t.target, &defs, t.types, turnTrig);
+            std::string msg;
+            sh = loadQuiet(t.target == Glsl::Es300 ? kVertexEs3 : nullptr, glsl.c_str(), msg);
+            if (compiled(sh)) {
+                if (defaults) *defaults = std::move(defs);
+                if (log) log->clear();
+                return sh;
+            }
+            if (first.empty()) first = std::move(msg);
+            // Issue #261's full-precision sin and cos: tried without only where
+            // the shader has them (a macro with sin in a const's value).
+            if (glsl.find("gh_sinTurn") == std::string::npos && glsl.find("gh_cosTurn") == std::string::npos) break;
         }
-        if (first.empty()) first = std::move(msg);
-    }
     if (log) *log = std::move(first);
     return sh;
 }

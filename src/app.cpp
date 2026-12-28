@@ -1598,12 +1598,15 @@ void App::refreshFpsPanel() {
         // #234: "FPS: 240 - No VSync").
         const int vs = clampv(s.fpsVsync, 0, 2);
         const bool sayVsync = vs == 2 || (vs == 1 && !s.vsync);
-        std::string tag = s.wrMode ? "WR Mode" : "";
+        // "WR Mode (counts)": the song counts the runs its file saves as
+        // counts as every note (Options > Counts saved in a file, 3.0.5).
+        std::string tag = s.wrMode ? (wrCountsTag ? "WR Mode (counts)" : "WR Mode") : "";
         if (look != kFpsLookHSlice && sayVsync) tag += std::string(tag.empty() ? "" : ", ") + (s.vsync ? "V-Sync" : "No V-Sync");
         std::string l;
         if (own) l = std::string(TextFormat("%d FPS", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
         else if (look == kFpsLookHSlice)
-            l = std::string(TextFormat("FPS: %d", f)) + (sayVsync ? (s.vsync ? " - VSync" : " - No VSync") : "") + (s.wrMode ? " - WR Mode" : "");
+            l = std::string(TextFormat("FPS: %d", f)) + (sayVsync ? (s.vsync ? " - VSync" : " - No VSync") : "") +
+                (s.wrMode ? (wrCountsTag ? " - WR Mode (counts)" : " - WR Mode") : "");
         else l = std::string(TextFormat("FPS: %d", f)) + (tag.empty() ? std::string() : " (" + tag + ")");
         lines.push_back({l, fpsCol});
     }
@@ -1784,7 +1787,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
     o.audioDelayMs = settings.renderAdjustDelay ? double(settings.offsetMs) : 0.0;  // issue #231
-    o.delayPicture = settings.renderDelayPicture;                                    // issue #256
+    o.delayMoves = settings.renderDelayMoves;                                        // issues #256 and #260
     o.limit = limiterSettings();
     // The game's own sound limited already (issue #209), with these very
     // settings: the video's limiter adds no gain of its own (it would be the

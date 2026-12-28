@@ -1306,6 +1306,27 @@ void testRenderShift() {
         }
     }
     ACHECK(renderSoundOfFrames(-3, 60) == 0);
+    // Adjust Delay moving the notes (issue #260): the game's clock the offset
+    // behind the song's sound, as in a song played with it (by the song's
+    // speed); the other two leave the clock alone, the recording moves.
+    RenderOptions o;
+    o.audioDelayMs = 200;
+    ACHECK(o.delayMoves == kRenderDelayNotes && renderClockOffsetMs(o, 1.0) == 200.0);
+    ACHECK(renderClockOffsetMs(o, 1.5) == 300.0);
+    o.audioDelayMs = -100;
+    ACHECK(renderClockOffsetMs(o, 1.0) == -100.0);
+    o.audioDelayMs = 1e9;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 10000.0);  // as far as Adjust Delay goes (10 s)
+    o.audioDelayMs = std::nan("");
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.audioDelayMs = 200;
+    o.delayMoves = kRenderDelayPicture;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.delayMoves = kRenderDelaySound;
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
+    o.delayMoves = kRenderDelayNotes;
+    o.audioDelayMs = 0;  // Adjust Delay off
+    ACHECK(renderClockOffsetMs(o, 1.0) == 0.0);
 }
 
 void testAudioDelayLine() {

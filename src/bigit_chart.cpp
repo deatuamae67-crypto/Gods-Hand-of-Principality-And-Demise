@@ -1175,6 +1175,7 @@ bool readBigitChart(const std::string& path, std::string& skeleton, StreamedNote
     // them): stacked again as they come, as a chart's JSON is. Else the
     // file's stacks are the game's own, read as they are.
     const bool listed = ok && h.notes == h.rawCount;
+    if (ok && !listed) sn.fileCounts = true;  // runs saved as counts (2.5.0 to 2.8.x), not every note apart
     if (ok && !listed) {
         sn.notes.resize(size_t(h.notes));
         // Read in order, each block's number taken apart on a core of its own.

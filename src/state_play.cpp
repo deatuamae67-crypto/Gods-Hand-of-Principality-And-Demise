@@ -152,6 +152,7 @@ PlayState::PlayState(PlayRequest r) : req_(std::move(r)) {
 }
 
 PlayState::~PlayState() {
+    if (wrCountsTag_) app().wrCountsTag = false;
     scene::Character::setPoseLengths(0, 0);  // menus' characters keep Psych's
     if (pixelNotes_) psychUi().usePixelNotes(false, "");
     stopRendering();
@@ -357,12 +358,17 @@ void PlayState::update(double dt) {
     }
 
     // The audio offset is for the player's ears; a recording is in sync by
-    // itself; the editor's preview follows the editor's clock.
+    // itself, unless Adjust Delay moves its notes as the offset does here
+    // (issue #260); the editor's preview follows the editor's clock.
     // A jump ahead in the editor: the notes in between pass by, unjudged.
     // Psych 1.0: the chart's time is the audio's plus the song's offset.
     if (req_.preview && previewMs_ - songMs_ > 1500.0) session_.skipTo(previewMs_);
     const double songOff = chart_.songOffsetMs;
-    songMs_ = req_.preview ? previewMs_ : mixer().time(now) * 1000.0 + songOff - (rendering_ ? 0.0 : a.settings.offsetMs * rate_);
+    // Recording, the offset only when Adjust Delay moves the notes (issue #260),
+    // as in a song played with it.
+    songMs_ = req_.preview ? previewMs_
+                           : mixer().time(now) * 1000.0 + songOff -
+                                 (rendering_ ? renderClockOffsetMs(a.renderer.options(), rate_) : a.settings.offsetMs * rate_);
     // The mixer clock can jitter backwards slightly: the paged simulation is forward-only.
 #ifdef GH_ENABLE_GHX
     if(paged_) songMs_=std::max(songMs_,pagedClock_);
@@ -712,10 +718,19 @@ void PlayState::setup() {
     // Note multipliers and compressed spam (issues #58 and #68): with WR mode
     // or Note multipliers OFF the chart plays as if it had neither -
     // Change Note Multiplier events do nothing (event()), and each note of a
-    // file that packs notes into counts counts once.
+    // file that packs notes into counts counts once: compressed spam, and
+    // the runs a .ghc, .ghn or .ghb of 2.5.0 to 2.8.x saves as counts, as
+    // record lists count them (3.0.5) - unless Options > Counts saved in a
+    // file says Every note (2.8.0 to 3.0.4's way, issue #124), which WR mode's
+    // tags then say ("WR Mode (counts)"). A replay counts as it was played.
     chartNmEvents_ = wrModeRefusal(chart_) == WrRefusal::kMultipliers;
-    chartHasMultipliers_ = chart_.compressedSpam || chartNmEvents_;
-    if (noMultipliers() && chart_.compressedSpam) chart_.countEachOnce();
+    const int wrCounts = replaying_ ? (playback_.wrCounts >= 0 ? int(playback_.wrCounts) : kWrCountsEvery)
+                                    : a.settings.wrCounts;
+    wrCounts_ = wrCounts;
+    chartHasMultipliers_ = countsEachOnce(chart_, wrCounts) || chartNmEvents_;
+    if (noMultipliers() && countsEachOnce(chart_, wrCounts)) chart_.countEachOnce();
+    wrCountsTag_ = !req_.preview && a.settings.wrMode && noMultipliers() && wrCountsTagged(chart_, wrCounts);
+    a.wrCountsTag = wrCountsTag_;
     // Game Modifiers that change the chart (issue #104), as Freeplay's other
     // modifiers (not in story mode or the editor's preview; a WR run plays
     // the chart as it is); a replay: as it was played. Jack Amount stops
@@ -1406,8 +1421,9 @@ void PlayState::laneUp(int lane, double t) {
 }
 
 // Options > CPU control (issue #243): the CPU plays the player's lanes from
-// t on, or stops; the run keeps its score (with bests of its own) and its
-// replay turns it on and off at the same times.
+// t on, or stops; the run keeps its score (the song's, or with bests of its
+// own: CPU control scores, issue #262) and its replay turns it on and off at
+// the same times.
 void PlayState::setCpu(bool on, double t) {
     if (on == session_.cpu()) return;
     session_.setCpu(on, t);
@@ -1687,6 +1703,9 @@ void PlayState::handleNoteEvents() {
     auto flushHits=[&]{
         if(hitCount){mixer().hitAtBatch(hitRequests.data(),hitCount);hitCount=0;}
     };
+    // Recording with Adjust Delay moving the notes (issue #260): a hit's sound
+    // where the note is hit in the picture, that much after its song sample.
+    const double hitShiftMs = rendering_ ? renderClockOffsetMs(a.renderer.options(), rate_) : 0.0;
     for (const GameEvent& ev : evs) {
         const int dir = singDir(chart_.keysOf(ev.type == GameEvent::OpponentHit ? 0 : 1), ev.lane);
         if (ev.type == GameEvent::PlayerHit || ev.type == GameEvent::OpponentHit) zoomingOn_ = true;
@@ -1716,7 +1735,7 @@ void PlayState::handleNoteEvents() {
                 // Every note its own hitsound, on its sample of the song
                 // (the moment of the press; the note's own time for bots).
                 if (a.settings.hitsoundVol > 0 && !req_.preview){
-                    const double time=(ev.time-chart_.songOffsetMs+ev.errMs*rate_)/1000.0;
+                    const double time=(ev.time-chart_.songOffsetMs+ev.errMs*rate_+hitShiftMs)/1000.0;
                     if(batchHits){
                         hitRequests[hitCount++]={time,0,a.settings.hitsoundVol,double(ev.stack)};
                         if(hitCount==hitRequests.size())flushHits();
@@ -2397,6 +2416,8 @@ void PlayState::finish() {
     r.botplay = cfg_.botplay;
     r.cpu = cpuUsed_;
     r.spamAll = spamUsed_;
+    r.cpuOwn = a.settings.cpuScores == 1;
+    r.spamOwn = a.settings.spamScores == 1;
     r.practice = cfg_.practice && !replaying_;
     r.replay = replaying_;
     r.rate = rate_;
@@ -2409,17 +2430,22 @@ void PlayState::finish() {
     if (saveable) {
         ScoreEntry e{r.score.satLL(), r.acc, r.misses.satLL(), r.rank, r.clear};
         // Charts the modifiers changed keep their own bests (Play Both Sides, Jack Amount).
-        r.newBest = a.scores.submit(Scores::key(entry_->id + (playerLeft_ ? "#opponent" : "") + (req_.autoChart ? "#autochart" : "") +
-                                                    (bothSides_ ? "#bothsides" : "") + (layered_ ? "#split" : "") +
-                                                    (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
-                                                    (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : "") +
-                                                    // Hold auto hits (issue #257): the song's own score, unless
-                                                    // its runs keep bests of their own.
-                                                    (cfg_.holdAutoHits && a.settings.holdAutoScores == 1
-                                                         ? "#holdauto" + std::to_string(cfg_.holdAutoHits)
-                                                         : "") +
-                                                    (cpuUsed_ ? "#cpu" : "") + (spamUsed_ ? "#spamall" : ""),
-                                                req_.diff), e);
+        // Hold auto hits (issue #257), CPU control and Spam all keys (issue
+        // #262): the song's own score, unless their runs keep bests of their own.
+        RunScoreTags t;
+        t.opponent = playerLeft_;
+        t.autoChart = req_.autoChart;
+        t.bothSides = bothSides_;
+        t.split = layered_;
+        t.jacks = jacks_;
+        t.notesPerHit = notesPerHit_;
+        t.holdAutoHits = cfg_.holdAutoHits;
+        t.holdAutoOwn = a.settings.holdAutoScores == 1;
+        t.cpu = cpuUsed_;
+        t.cpuOwn = a.settings.cpuScores == 1;
+        t.spam = spamUsed_;
+        t.spamOwn = a.settings.spamScores == 1;
+        r.newBest = a.scores.submit(Scores::key(runScoreId(entry_->id, t), req_.diff), e);
     }
     if (!pagedMode() && !replaying_ && !cfg_.botplay && !ownChart && !layered_ && !record_.events.empty() && req_.startOnMs < 0 &&
         !modsChangedLive_) {
@@ -2438,6 +2464,7 @@ void PlayState::finish() {
         record_.denpaBug = record_.opponentDrain && a.mods.denpaBug;
         record_.practice = cfg_.practice;
         record_.noMultipliers = noMultipliers() ? 1 : 0;
+        record_.wrCounts = int8_t(wrCounts_ ? 1 : 0);
         record_.healthGain = cfg_.healthGain;
         record_.healthLoss = cfg_.healthLoss;
         record_.instakill = cfg_.instakill;
@@ -3414,7 +3441,7 @@ std::string PlayState::renderedTail(const char* sep) const {
         const std::string m[2] = {fmtThousands(session_.noteMultiplier(0)), fmtThousands(session_.noteMultiplier(1))};
         t += sep + std::string("NM: ") + totalMultiplierText(m[L], m[R], " / ");
     }
-    if (!req_.preview && app().settings.wrMode) t += " [WR Mode]";
+    if (!req_.preview && app().settings.wrMode) t += wrCountsTag_ ? " [WR Mode (counts)]" : " [WR Mode]";
     return t;
 }
 
@@ -5206,7 +5233,7 @@ void PlayState::drawWatermark() {
     // As the issue asked: "Gods Hand engine v.(version) (platform) edition", under
     // the engine's new name (issue #114).
     static const std::string plain = std::string("Pulseforge Rewrite Engine v." GH_DISPLAY_VERSION " ") + platform::kName + " Edition";
-    const std::string text = s.wrMode ? plain + "  |  WR mode" : plain;
+    const std::string text = s.wrMode ? plain + (wrCountsTag_ ? "  |  WR mode (counts)" : "  |  WR mode") : plain;
     const PsychUi& ui = psychUi();
     if (psych_ && ui.active() && ui.font()) ui.text(text, 2, gfx::H - 22, 16, fade(WHITE, 0.85f), -1, 1.0f);
     else gfx::text(FontId::Ui, text, 8, gfx::H - 26, 18, fade(kIvory, 0.75f), Align::Left, 1.2f);

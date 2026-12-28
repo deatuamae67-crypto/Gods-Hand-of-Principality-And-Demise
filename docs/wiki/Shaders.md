@@ -8,6 +8,8 @@ A shader is `shaders/<name>.frag` in the mod, written as for Psych Engine: OpenF
 
 On phones the shader is made as GLSL ES 3.00 where the device has OpenGL ES 3 (nearly every phone): it has the bit operations, `uint`, `round` and the integer `min`/`max` that newer shaders use. GLSL ES is stricter than the GLSL of computers: it never turns an int into a float by itself, so `float a = 1;`, `uv * 2`, `pow(x, 2)` or `time * i` fail there while a computer runs them. The game writes those conversions out before the phone sees the shader (`1.0`, `2.0`, `float(i)`), so a mod's shader that works on a computer works on a phone too. If a device cannot make it as 3.00, it tries GLSL ES 1.0 (with the same conversions, then as it was).
 
+A phone's GPU also loses most of the precision of `sin` and `cos` of a big argument, which a computer's keeps: a hash such as `fract(sin(n) * 43758.5453)` with `n` in the tens of thousands or more (Broken Tool's Minecraft blocks pick their blocks and texels so) then comes out with stripes or the same few values over and over (issue #261). On phones the game takes the argument's turn first, in full precision, as computers' GPUs do (`sin(fract(x / 2π) · 2π)`), so such a hash comes out as on a computer, and a smooth `sin(iTime)` as it was. A shader with a `sin` or `cos` of its own keeps it; one that does not compile so (a macro with `sin` in a `const`'s value) is made as it was.
+
 ```glsl
 #pragma header
 uniform float iTime;

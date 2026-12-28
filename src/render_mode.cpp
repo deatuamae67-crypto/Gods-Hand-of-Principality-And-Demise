@@ -264,13 +264,14 @@ bool VideoRenderer::start(const std::string& ffmpeg, const std::string& outBase,
     if (opt_.audio && opt_.limiter) limiter_ = std::make_unique<AudioLimiter>(opt_.limit);
     const double delayMs = std::clamp(opt_.audioDelayMs, -10000.0, 10000.0);
     // Adjust Delay with the picture (issue #256): whole frames, sound and picture together.
-    const long long shift = opt_.delayPicture ? renderShiftFrames(delayMs, opt_.fps) : 0;
+    const long long shift = opt_.delayMoves == kRenderDelayPicture ? renderShiftFrames(delayMs, opt_.fps) : 0;
     holdFrames_ = shift > 0 ? shift : 0;
     dropFrames_ = shift < 0 ? -shift : 0;
     repeat_ = 0;
     silence_ = 0;
     dropAudio_ = false;
-    delay_.reset(opt_.audio && !opt_.delayPicture ? std::llround(delayMs * 44.1) : 0);
+    // ...or the sound alone (issue #231); moving the notes (issue #260) is the game's clock's.
+    delay_.reset(opt_.audio && opt_.delayMoves == kRenderDelaySound ? std::llround(delayMs * 44.1) : 0);
     if (platform::kAndroid) {
         // Straight into the finished .mp4, sound included.
         android_ = std::make_unique<AndroidEncoder>();
@@ -582,6 +583,11 @@ unsigned renderAudioFrames(long long frame, int fps) {
     const uint64_t f = uint64_t(std::max(1, fps));
     const uint64_t a = uint64_t(frame) * 44100 / f, b = uint64_t(frame + 1) * 44100 / f;
     return unsigned(b - a);
+}
+
+double renderClockOffsetMs(const RenderOptions& o, double rate) {
+    if (o.delayMoves != kRenderDelayNotes || !std::isfinite(o.audioDelayMs) || !std::isfinite(rate)) return 0.0;
+    return std::clamp(o.audioDelayMs, -10000.0, 10000.0) * rate;
 }
 
 long long renderShiftFrames(double delayMs, int fps) {

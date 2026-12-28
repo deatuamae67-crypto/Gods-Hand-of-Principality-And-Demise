@@ -237,15 +237,21 @@ struct Settings {
     // their own apart from the song's (3.0.2 to 3.0.4).
     int holdAutoScores = 0;
     // Options > CPU control (issue #243): a silent botplay whose run keeps
-    // its score (with bests of its own). 0 off; 1 cpuKey (a CPU button on a
-    // touchscreen) turns it on and off during a song; 2 on from the start.
-    // cpuText: 0 nothing shown, 1 "CPU", 2 "BOTPLAY"; cpuSpread: how far, at
-    // most, it hits early or late (ms, 0: always on time). Key codes are raylib's.
+    // its score. 0 off; 1 cpuKey (a CPU button on a touchscreen) turns it on
+    // and off during a song; 2 on from the start. cpuText: 0 nothing shown,
+    // 1 "CPU", 2 "BOTPLAY"; cpuSpread: how far, at most, it hits early or
+    // late (ms, 0: always on time). Key codes are raylib's.
     int cpuControl = 0, cpuKey = 290 /* F1 */, cpuText = 0, cpuSpread = 0;
+    // Options > CPU control scores (issue #262): where its runs are saved -
+    // 0 the song's own score (the best Freeplay shows), 1 bests of their own
+    // apart from the song's (3.0.3 to 3.0.4).
+    int cpuScores = 0;
     // Options > Spam all keys (issue #245): 0 off; 1 spamKey (an ALL button
     // on a touchscreen) presses every lane while it is held; 2 the same,
     // pressed again spamRate times a second while held (a held note stays held).
     int spamAll = 0, spamKey = 66 /* B */, spamRate = 20;
+    // Options > Spam all keys scores (issue #262): as cpuScores, for its runs.
+    int spamScores = 0;
     // SNIFF's OPTIONS (issue #235, after MegaOllz's MIDI-to-chart converter),
     // each 0 SNIFF's own way: instrument lanes (1 balanced), lanes a side,
     // instrument holds (1 each note its length, 2 none), stacks (1 spread
@@ -400,12 +406,14 @@ struct Settings {
     // limiter (off: what goes past it is cut off), and the countdown's sounds
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
-    // Render: Adjust Delay (issue #231): the video's sound moved by the audio
-    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner)...
+    // Render: Adjust Delay (issue #231): the audio offset in the video...
     bool renderAdjustDelay = false;
-    // ...and the picture with it (issue #256): the notes and the events stay
-    // in sync with the song. Off: only the sound moves (3.0.2 to 3.0.4).
-    bool renderDelayPicture = true;
+    // ...and what it moves (kRenderDelayNotes...): 0 the notes, as in a song
+    // played with it (issue #260: at +200 the notes, the events and the hit
+    // sounds 200 ms after the song's sound); 1 the picture with the sound,
+    // the whole video moved in sync (issue #256); 2 only the sound, 200 ms
+    // later than the picture at +200 (3.0.2 to 3.0.4).
+    int renderDelayMoves = 0;
     // Android (issue #223): back from the background mid-recording, the
     // pause menu (as before) - off, the recording goes on by itself.
     bool renderPauseOnResume = false;
@@ -595,6 +603,11 @@ struct Settings {
     // Multiplier events do nothing, and a note of the file worth more than
     // itself counts once.
     bool wrMode = false;
+    // Counts saved in a file (3.0.5): how WR mode and Note multipliers OFF
+    // count the runs a .ghc, .ghn or .ghb of 2.5.0 to 2.8.x saves as counts -
+    // 0 each once (compressed spam to record lists), 1 every note of them
+    // (as 2.8.0 to 3.0.4, issue #124; WR mode then says "WR Mode (counts)").
+    int wrCounts = 0;
     bool discord = true;        // Discord status: what you play, on your Discord profile (computers)
     std::string language = "auto";  // "auto": the device's; else "en", "pt", "es", "fr", "de", "it"
     bool comboStacking = true;  // ratings and combo numbers pile up (OFF: only the latest)
@@ -885,9 +898,12 @@ struct Settings {
         f("cpuKey", cpuKey, 1, 511);
         f("cpuText", cpuText, 0, 2);
         f("cpuSpread", cpuSpread, 0, 160);
+        f("cpuScores", cpuScores, 0, 1);
+        f("wrCounts", wrCounts, 0, 1);
         f("spamAll", spamAll, 0, 2);
         f("spamKey", spamKey, 1, 511);
         f("spamRate", spamRate, 2, 60);
+        f("spamScores", spamScores, 0, 1);
         f("sniffLanes", sniffLanes, 0, 1);
         f("sniffKeys", sniffKeys, 1, 1024);
         f("sniffHolds", sniffHolds, 0, 2);
@@ -924,7 +940,7 @@ struct Settings {
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
         f("renderAdjustDelay", renderAdjustDelay);
-        f("renderDelayPicture", renderDelayPicture);
+        f("renderDelayMoves", renderDelayMoves, 0, 2);
         f("renderPauseOnResume", renderPauseOnResume);
         f("songLimiter", songLimiter, 0, 2);
         f("splitCharts", splitCharts);

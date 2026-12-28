@@ -148,15 +148,24 @@ struct RenderOptions {
     bool limiter = true;   // the sound under full scale by AudioLimiter (off: past it, cut off)
     LimiterSettings limit;
     int fit = 0;  // a video of another shape than 16:9 (issue #188): gfx::FrameFit
-    // Options > Render: Adjust Delay (issue #231): the video's sound this
-    // many milliseconds later than its picture (sooner when negative).
+    // Options > Render: Adjust Delay (issue #231): the audio offset, this
+    // many milliseconds (negative: sooner)...
     double audioDelayMs = 0;
-    // ...and its picture with it (issue #256): the notes, the events and the
-    // hit sounds stay in sync with the song, the whole video moved - later:
-    // its first frame held (silence with it), sooner: its first frames left
-    // out with their sound. Off: only the sound moves (3.0.2 to 3.0.4).
-    bool delayPicture = false;
+    // ...and what it moves (Adjust Delay moves): kRenderDelayNotes (issue
+    // #260), the notes, the events, the camera and the hit sounds as in a
+    // song played with that offset - the game's clock that much behind the
+    // song's sound, which is recorded as it is (the play state does it, the
+    // recording changes nothing); kRenderDelayPicture (issue #256), the whole
+    // video moved in sync - later: its first frame held (silence with it),
+    // sooner: its first frames left out with their sound; kRenderDelaySound,
+    // only the sound moves (3.0.2 to 3.0.4).
+    int delayMoves = 0;
 };
+constexpr int kRenderDelayNotes = 0, kRenderDelayPicture = 1, kRenderDelaySound = 2;
+// How far behind the song's sound the game's clock runs while recording:
+// Adjust Delay moving the notes, its offset (scaled by the song's speed, as
+// in a song played with it); anything else, nothing.
+double renderClockOffsetMs(const RenderOptions& o, double rate);
 
 // Options > Render: Adjust Delay (issue #231): the video's sound moved by
 // the audio offset, as many frames of it out in all as came in, so it ends

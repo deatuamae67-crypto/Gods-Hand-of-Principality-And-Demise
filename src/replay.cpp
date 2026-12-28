@@ -24,6 +24,20 @@ std::string replayFileName(const std::string& songId, const std::string& diff, c
     return n + "-" + kind + ".ghr";
 }
 
+std::string runScoreId(const std::string& songId, const RunScoreTags& t) {
+    std::string id = songId;
+    if (t.opponent) id += "#opponent";
+    if (t.autoChart) id += "#autochart";
+    if (t.bothSides) id += "#bothsides";
+    if (t.split) id += "#split";
+    if (t.jacks > 0) id += "#jacks" + std::to_string(t.jacks);
+    if (t.notesPerHit > 1) id += "#perhit" + std::to_string(t.notesPerHit);
+    if (t.holdAutoHits > 0 && t.holdAutoOwn) id += "#holdauto" + std::to_string(t.holdAutoHits);
+    if (t.cpu && t.cpuOwn) id += "#cpu";
+    if (t.spam && t.spamOwn) id += "#spamall";
+    return id;
+}
+
 bool Replay::save(const std::string& path) const {
     std::error_code ec;
     std::filesystem::create_directories(toPath(path).parent_path(), ec);
@@ -41,6 +55,7 @@ bool Replay::save(const std::string& path) const {
                       practice ? 1 : 0);
         f << w;
         if (noMultipliers >= 0) f << "nomult=" << (noMultipliers ? 1 : 0) << "\n";
+        if (wrCounts >= 0) f << "wrcounts=" << (wrCounts ? 1 : 0) << "\n";
         if (denpaBug) f << "denpa=1\n";
         std::snprintf(w, sizeof w, "health=%.4f,%.4f\ninstakill=%d\nbothsides=%d\njacks=%d\nperhit=%d\noverhealth=%d\nholdonehit=%d\n",
                       healthGain, healthLoss, instakill ? 1 : 0, bothSides ? 1 : 0, jacks, notesPerHit, overHealth, holdsOneHit ? 1 : 0);
@@ -81,6 +96,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "ezspam") ezSpam = v == "1";
         else if (k == "practice") practice = v == "1";
         else if (k == "nomult") noMultipliers = v == "1" ? 1 : 0;
+        else if (k == "wrcounts") wrCounts = v == "1" ? 1 : 0;
         else if (k == "health") {
             if (std::sscanf(v.c_str(), "%lf,%lf", &healthGain, &healthLoss) != 2 || !(healthGain > 0) || !(healthLoss > 0))
                 healthGain = healthLoss = 1.0;

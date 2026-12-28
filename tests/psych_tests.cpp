@@ -1474,6 +1474,34 @@ void testReplayDeterminism() {
     run(b, back.events);
     PCHECK(a.score == b.score && a.misses == b.misses && a.counts == b.counts && a.maxCombo == b.maxCombo);
     PCHECK(replayFileName("custom:My Mod/song", "Hard", "best") == "custom_my_mod_song-hard-best.ghr");
+    {
+        // Where a run's best is kept (issues #257 and #262): Hold auto hits,
+        // CPU control and Spam all keys as the song's own best unless their
+        // "... scores" option says Their own; chart modifiers always apart.
+        RunScoreTags t;
+        PCHECK(runScoreId("song", t) == "song");
+        t.holdAutoHits = 2;
+        t.cpu = true;
+        t.spam = true;
+        PCHECK(runScoreId("song", t) == "song");  // the defaults: the score Freeplay shows
+        t.cpuOwn = true;
+        PCHECK(runScoreId("song", t) == "song#cpu");
+        t.spamOwn = true;
+        PCHECK(runScoreId("song", t) == "song#cpu#spamall");
+        t.holdAutoOwn = true;
+        PCHECK(runScoreId("song", t) == "song#holdauto2#cpu#spamall");  // as 3.0.3 and 3.0.4 kept them
+        t.cpu = t.spam = false;  // Their own, but not used: the run is the song's
+        t.holdAutoHits = 0;
+        PCHECK(runScoreId("song", t) == "song");
+        RunScoreTags m;
+        m.opponent = m.autoChart = m.bothSides = m.split = true;
+        m.jacks = 3;
+        m.notesPerHit = 2;
+        m.cpu = m.spam = true;
+        PCHECK(runScoreId("song", m) == "song#opponent#autochart#bothsides#split#jacks3#perhit2");
+        m.notesPerHit = 1;
+        PCHECK(runScoreId("song", m) == "song#opponent#autochart#bothsides#split#jacks3");
+    }
     // The judgement it was played with (Psych's windows, Rating Offset) goes with it.
     rec.windows[0] = 20;
     rec.windows[3] = 100;
@@ -1500,6 +1528,16 @@ void testReplayDeterminism() {
         Replay moded;
         PCHECK(moded.load(path) && moded.noMultipliers == mode);
     }
+    // And how the counts a file saves were counted (Counts saved in a file,
+    // 3.0.5): older replays (-1) counted every note of them.
+    PCHECK(drained.wrCounts == -1);
+    for (int8_t mode : {int8_t(0), int8_t(1)}) {
+        rec.wrCounts = mode;
+        PCHECK(rec.save(path));
+        Replay counted;
+        PCHECK(counted.load(path) && counted.wrCounts == mode);
+    }
+    rec.wrCounts = -1;
     // The Game Modifiers of issue #104 and Over Health, as they were played.
     rec.healthGain = 3;
     rec.healthLoss = 0.5;
@@ -1895,6 +1933,35 @@ void testShaderTranslation() {
         "#pragma header\nmat2 inverse(mat2 m) { return m; }\nvoid main() { gl_FragColor = vec4(inverse(mat2(1.0))[0], 0.0, 1.0); }\n",
         Glsl::Legacy120);
     PCHECK(ownInv.find("mat3 inverse(mat3 m)") == std::string::npos);
+    // Phones (issue #261): sin and cos with the argument's turn taken in full
+    // precision first, as computers' GPUs do (a hash's fract(sin(n) *
+    // 43758.5453) with n in the millions), but in const declarations;
+    // computers' as they are.
+    {
+        const char* hashy =
+            "#pragma header\nconst float K = sin(0.5) + cos (0.25);\nfloat hash(float n) { return fract(sin(n) * 43758.5453); }\n"
+            "void main() { vec2 w = cos(openfl_TextureCoordv * 1000.0); float asinx = asin(0.5); const vec2 C = vec2(cos(1.0));\n"
+            "  gl_FragColor = vec4(hash(openfl_TextureCoordv.x * 3.0e6), w, K + asinx + C.x + sin (iTime)); }\n";
+        for (Glsl t : {Glsl::Es100, Glsl::Es300}) {
+            const std::string s = translateShader(hashy, t);
+            PCHECK(s.find("float gh_sinTurn(float x) { return sin(fract(x * 0.15915494) * 6.2831853); }") != std::string::npos);
+            PCHECK(s.find("vec2 gh_cosTurn(vec2 x) { return cos(fract(x * 0.15915494) * 6.2831853); }") != std::string::npos);
+            PCHECK(s.find("return fract(gh_sinTurn(n) * 43758.5453)") != std::string::npos);
+            PCHECK(s.find("vec2 w = gh_cosTurn(openfl_TextureCoordv * 1000.0)") != std::string::npos);
+            PCHECK(s.find("gh_sinTurn (iTime)") != std::string::npos);
+            PCHECK(s.find("const float K = sin(0.5) + cos (0.25);") != std::string::npos);
+            PCHECK(s.find("const vec2 C = vec2(cos(1.0));") != std::string::npos && s.find("asin(0.5)") != std::string::npos);
+        }
+        const std::string desk = translateShader(hashy, Glsl::Core330);
+        PCHECK(desk.find("gh_sinTurn") == std::string::npos && desk.find("return fract(sin(n) * 43758.5453)") != std::string::npos);
+        // Left out on demand (a macro with sin in a const's value does not
+        // compile with it: the engine then tries without).
+        PCHECK(translateShader(hashy, Glsl::Es300, nullptr, true, false).find("gh_sinTurn") == std::string::npos);
+        // A shader with a sin of its own keeps it.
+        const std::string own = translateShader(
+            "#pragma header\nfloat sin(float x) { return x; }\nvoid main() { gl_FragColor = vec4(sin(1.0)); }\n", Glsl::Es300);
+        PCHECK(own.find("gh_sinTurn") == std::string::npos);
+    }
     // GLSL ES 1.0 (Android): uniforms lose their initial values to the game,
     // globals set from non-constants get their values in main().
     std::vector<UniformDefault> defs;

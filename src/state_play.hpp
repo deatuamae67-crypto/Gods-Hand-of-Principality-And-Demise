@@ -647,6 +647,8 @@ private:
     gfx::Particles fx_;
     int pauseSel_ = 0, deadSel_ = 0;
     bool chartHasMultipliers_ = false;  // Change Note Multiplier events or compressed spam
+    bool wrCountsTag_ = false;  // WR mode counting the counts the file saves as every note ("WR Mode (counts)")
+    int wrCounts_ = 0;          // Counts saved in a file, as this run counts them (the replay's own when replaying)
     bool chartNmEvents_ = false;        // Change Note Multiplier events
     float pauseScroll_ = 0;  // the Psych pause menu's items glide to the selection
     double pausedAt_ = 0;
@@ -914,7 +916,7 @@ private:
     bool popupHold_ = false;  // "Popup": the song waits until it is closed
     bool botEnergyOn_ = false, noEnergy_ = false, usingBotEnergy_ = false;
     // Options > CPU control (issue #243): the CPU plays your notes (a silent
-    // botplay) and the run keeps its score, with bests of its own (cpuUsed_).
+    // botplay) and the run keeps its score (cpuUsed_), as CPU control scores says.
     bool cpuAllowed_ = false, cpuUsed_ = false;
     int cpuKey_ = 0;  // the key that turns it on and off (0: Always, or off)
     void setCpu(bool on, double t);
