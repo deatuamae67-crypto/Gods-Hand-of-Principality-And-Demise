@@ -230,8 +230,12 @@ struct Settings {
     std::string rustEditorPath;
     // Options > Hold auto hits (issue #242): 0 off, 1 Hold all arrows (every
     // key held: each note is hit as it comes), 2 Hold 1 arrow (a key held:
-    // its lane's notes are). Their runs keep bests of their own.
+    // its lane's notes are).
     int holdAutoHits = 0;
+    // Options > Hold auto hits scores (issue #257): where their runs are
+    // saved - 0 the song's own score (the best Freeplay shows), 1 bests of
+    // their own apart from the song's (3.0.2 to 3.0.4).
+    int holdAutoScores = 0;
     // Options > CPU control (issue #243): a silent botplay whose run keeps
     // its score (with bests of its own). 0 off; 1 cpuKey (a CPU button on a
     // touchscreen) turns it on and off during a song; 2 on from the start.
@@ -397,8 +401,11 @@ struct Settings {
     // (the mod's or the Psych copy's own when it has them) in it.
     bool renderLimiter = true;
     // Render: Adjust Delay (issue #231): the video's sound moved by the audio
-    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner).
+    // offset (+200: 200 ms later than the picture, -100: 100 ms sooner)...
     bool renderAdjustDelay = false;
+    // ...and the picture with it (issue #256): the notes and the events stay
+    // in sync with the song. Off: only the sound moves (3.0.2 to 3.0.4).
+    bool renderDelayPicture = true;
     // Android (issue #223): back from the background mid-recording, the
     // pause menu (as before) - off, the recording goes on by itself.
     bool renderPauseOnResume = false;
@@ -857,6 +864,7 @@ struct Settings {
         f("cameraMovement", cameraMovement, 0, 1);
         f("editorType", editorType, 0, 1);
         f("holdAutoHits", holdAutoHits, 0, 2);
+        f("holdAutoScores", holdAutoScores, 0, 1);
         f("cpuControl", cpuControl, 0, 2);
         f("cpuKey", cpuKey, 1, 511);
         f("cpuText", cpuText, 0, 2);
@@ -900,6 +908,7 @@ struct Settings {
         f("maxNotesShown", maxNotesShown, 0, 20000);
         f("renderLimiter", renderLimiter);
         f("renderAdjustDelay", renderAdjustDelay);
+        f("renderDelayPicture", renderDelayPicture);
         f("renderPauseOnResume", renderPauseOnResume);
         f("songLimiter", songLimiter, 0, 2);
         f("splitCharts", splitCharts);

@@ -111,10 +111,13 @@ public:
             {Row::Bool, "Ghost tapping", "When ON, pressing with no note to hit is not punished.", &s.ghostTapping},
             {Row::Choice, "Hold auto hits", "Hold all arrows: while every one of your keys is held, each note is hit as it "
              "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
-             "hits; mines pass. Runs with it keep bests of their own. Off: every note is pressed.", nullptr, nullptr, 0, 0, 0,
-             &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+             "hits; mines pass. Hold auto hits scores says where its runs are saved. Off: every note is pressed.", nullptr,
+             nullptr, 0, 0, 0, &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+            {Row::Choice, "  Hold auto hits scores", "Where a run with Hold auto hits is saved. The song's: as the song's "
+             "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.2 to 3.0.4.",
+             nullptr, nullptr, 0, 0, 0, &s.holdAutoScores, {0, 1}, {"The song's", "Their own"}},
             {Row::Choice, "CPU control", "A silent botplay that keeps your score: the CPU plays your notes, BOTPLAY stays "
-             "hidden and the run is saved, with bests of its own (as Hold auto hits) and its replay. Key: the CPU key (the CPU "
+             "hidden and the run is saved, with bests of its own and its replay. Key: the CPU key (the CPU "
              "button on a touchscreen) turns it on and off during a song; Always: on from the start. Not in Story Mode or "
              "multiplayer rooms.", nullptr, nullptr, 0, 0, 0, &s.cpuControl, {0, 1, 2}, {"Off", "Key", "Always"}},
             {Row::Choice, "  CPU key", "The key that turns CPU control on and off during a song (a key your lanes use stays "
@@ -644,9 +647,13 @@ public:
              "sharper for its size (a lossless video comes out smaller). Balanced: in between, as before. Android's encoder "
              "has no such choice.", nullptr, nullptr, 0, 0, 0, &s.renderSpeed, {0, 1, 2}, {"Faster", "Balanced", "Smaller files"}},
             {Row::Bool, "Video audio", "The song (instrumental and voices) in the video.", &s.renderAudio},
-            {Row::Bool, "  Adjust Delay", "The video's sound moved by the audio offset of Adjust Delay and Combo: at +200 ms "
-             "it is heard 200 ms later than the picture, at -100 ms 100 ms sooner. OFF: in sync with the picture, as the "
-             "game records it.", &s.renderAdjustDelay},
+            {Row::Bool, "  Adjust Delay", "The video moved by the audio offset of Adjust Delay and Combo: at +200 ms "
+             "200 ms later, at -100 ms 100 ms sooner (Picture with the sound says what moves). OFF: as the game records "
+             "it.", &s.renderAdjustDelay},
+            {Row::Bool, "    Picture with the sound", "ON: the picture moves with the sound, so the notes, the events, the "
+             "camera and the hit sounds stay in sync with the song: at +200 ms the video's first frame is held 200 ms "
+             "(silence with it), at -100 ms its first 100 ms are left out. OFF: only the sound moves, heard 200 ms later "
+             "than the picture at +200 ms, as in 3.0.2 to 3.0.4.", &s.renderDelayPicture},
             {Row::Bool, "Pause when the app returns", "Android: back from the background (another app, the notifications) "
              "while recording, the pause menu opens, as before. OFF: the recording goes on by itself - it waited, frame by "
              "frame, while the game was away.", &s.renderPauseOnResume},

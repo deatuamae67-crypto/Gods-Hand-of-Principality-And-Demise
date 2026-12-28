@@ -2413,7 +2413,11 @@ void PlayState::finish() {
                                                     (bothSides_ ? "#bothsides" : "") + (layered_ ? "#split" : "") +
                                                     (jacks_ > 0 ? "#jacks" + std::to_string(jacks_) : "") +
                                                     (notesPerHit_ > 1 ? "#perhit" + std::to_string(notesPerHit_) : "") +
-                                                    (cfg_.holdAutoHits ? "#holdauto" + std::to_string(cfg_.holdAutoHits) : "") +
+                                                    // Hold auto hits (issue #257): the song's own score, unless
+                                                    // its runs keep bests of their own.
+                                                    (cfg_.holdAutoHits && a.settings.holdAutoScores == 1
+                                                         ? "#holdauto" + std::to_string(cfg_.holdAutoHits)
+                                                         : "") +
                                                     (cpuUsed_ ? "#cpu" : "") + (spamUsed_ ? "#spamall" : ""),
                                                 req_.diff), e);
     }

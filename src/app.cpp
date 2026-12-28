@@ -1731,6 +1731,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     o.audio = settings.renderAudio;
     o.limiter = settings.renderLimiter;
     o.audioDelayMs = settings.renderAdjustDelay ? double(settings.offsetMs) : 0.0;  // issue #231
+    o.delayPicture = settings.renderDelayPicture;                                    // issue #256
     o.limit = limiterSettings();
     // The game's own sound limited already (issue #209), with these very
     // settings: the video's limiter adds no gain of its own (it would be the

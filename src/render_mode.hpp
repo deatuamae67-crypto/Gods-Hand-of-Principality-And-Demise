@@ -151,6 +151,11 @@ struct RenderOptions {
     // Options > Render: Adjust Delay (issue #231): the video's sound this
     // many milliseconds later than its picture (sooner when negative).
     double audioDelayMs = 0;
+    // ...and its picture with it (issue #256): the notes, the events and the
+    // hit sounds stay in sync with the song, the whole video moved - later:
+    // its first frame held (silence with it), sooner: its first frames left
+    // out with their sound. Off: only the sound moves (3.0.2 to 3.0.4).
+    bool delayPicture = false;
 };
 
 // Options > Render: Adjust Delay (issue #231): the video's sound moved by
@@ -279,6 +284,11 @@ const std::vector<RenderEncoder>& renderEncoders();
 // Audio frames (44.1 kHz) that go with video frame `frame` at `fps`: a second
 // of video always gets exactly 44100.
 unsigned renderAudioFrames(long long frame, int fps);
+// Adjust Delay with the picture (issue #256): whole video frames the video
+// moves by (> 0 its first frame held so many more, < 0 so many left out),
+// and the sound of the first `frames` video frames (the silence held with it).
+long long renderShiftFrames(double delayMs, int fps);
+uint64_t renderSoundOfFrames(long long frames, int fps);
 
 // The ffmpeg arguments that encode raw RGBA frames read from standard input
 // (flipped: render textures are stored bottom row first) into `out`.
@@ -345,6 +355,13 @@ private:
     std::vector<float> limited_;
     AudioDelayLine delay_;          // Adjust Delay (issue #231)
     std::vector<float> delayed_;
+    // Adjust Delay with the picture (issue #256): frames still to hold or
+    // leave out at the start, the held frame's copies still to send, the
+    // silence that goes with them, and the sound of a frame left out.
+    long long holdFrames_ = 0, dropFrames_ = 0, repeat_ = 0;
+    uint64_t silence_ = 0;
+    bool dropAudio_ = false;
+    void limitAndEmit(const float* stereo, unsigned frames);
     void emitAudio(const float* stereo, unsigned frames);
     void writeAudio(const float* stereo, unsigned frames);
     void closeWav();
@@ -355,6 +372,7 @@ private:
         std::vector<uint8_t> px;    // a frame, RGBA, bottom row first
         std::vector<int16_t> pcm;   // or stereo sound (Android)
     };
+    void postFrame(Job&& j);  // post(), the held first frame's copies before it
     static constexpr int kQueued = 3;
     static constexpr int kMaxSide = 8192;  // the widest or tallest video (a Custom size: 7680)
     std::thread worker_;
