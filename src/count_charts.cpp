@@ -2036,7 +2036,7 @@ void shiftChart(Chart& c, double ms) {
         }
     }
     for (size_t i = 1; i < c.tempo.size(); ++i)  // beats again from the moved changes
-        c.tempo[i].beat = c.tempo[i - 1].beat + (c.tempo[i].timeMs - c.tempo[i - 1].timeMs) * c.tempo[i - 1].bpm / 60000.0;
+        c.tempo[i].beat = c.tempo[i - 1].beat + beatsIn(c.tempo[i].timeMs - c.tempo[i - 1].timeMs, c.tempo[i - 1].bpm);
     c.lengthMs += ms;
 }
 

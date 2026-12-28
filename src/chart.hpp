@@ -171,6 +171,10 @@ struct Chart {
     // Beats since the tempo change in force at `ms` (where JS Engine counts a
     // note's beat division from).
     double beatsSinceTempoChange(double ms) const;
+    // The song's clock at `ms`: its beat (mul 1) or step (mul 4) as a whole
+    // number, the floor of beatAt(ms) * mul; past 2^53 the far clock
+    // (common.hpp: songClock), at 10^24 BPM and more.
+    int64_t clockAt(double ms, double mul) const;
     double stepMs(double ms) const { return 15000.0 / bpmAt(ms); }
     int focusAt(double ms) const;  // side the camera should follow
     int64_t sectionAt(double ms) const;  // index into sections (-1: before the first, or none)

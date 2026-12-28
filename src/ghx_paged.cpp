@@ -6,6 +6,7 @@
 #include "ghx_psych_policy.hpp"
 #include <mutex>
 #include "chart_stream.hpp"
+#include "common.hpp"
 #include "json.hpp"
 #include "sha256.hpp"
 #include <algorithm>
@@ -57,7 +58,7 @@ public:
     void append(const SectionInfo& s,bool tempoChanged,bool crossFade){
         require(!sealed_,"sealed GHX section timeline");
         if(tempoChanged){
-            TempoPoint next{s.timeMs,s.bpm,last_.beat+(s.timeMs-last_.timeMs)*last_.bpm/60000.0};
+            TempoPoint next{s.timeMs,s.bpm,last_.beat+beatsIn(s.timeMs-last_.timeMs,last_.bpm)};
             require(std::isfinite(next.beat)&&next.beat>=last_.beat,"GHX tempo clock overflow");
             tempo_.append(next);last_=next;
         }

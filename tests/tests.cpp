@@ -141,6 +141,81 @@ static void testLegacyChart() {
     CHECK(c.focusAt(100) == 1 && c.focusAt(2500) == 0);
 }
 
+// The song's clocks past 2^53 (issue #251: spam at 10^24 BPM): the far
+// clock goes on by one a beat after the spam, at the song's 505 BPM.
+static void testFarClock() {
+    CHECK(foldWhole(0.0) == 0 && foldWhole(3.0) == 3 && foldWhole(-1.0) == kFarClockMask &&
+          foldWhole(std::ldexp(1.0, 60)) == 0 && foldWhole(std::ldexp(1.0, 61) + 1024.0) == 1024 &&
+          foldWhole(1e24) == 850842700583272448ull && foldWhole(std::ldexp(1.0, 300)) == 0);
+    Chart c;
+    const double crochet = 60000.0 / 505.0;
+    c.tempo = {{0, 505, 0}, {1000, 1e24, 1000 * 505 / 60000.0}, {2000, 505, 0}};
+    c.tempo[2].beat = c.tempo[1].beat + 1000 * 1e24 / 60000.0;
+    // Below 2^53: the floor of beatAt, as ever.
+    for (const double ms : {-500.0, 0.0, 500.0, 999.0})
+        CHECK(c.clockAt(ms, 1.0) == int64_t(std::floor(c.beatAt(ms))) && c.clockAt(ms, 4.0) == int64_t(std::floor(c.beatAt(ms) * 4.0)));
+    CHECK(c.clockAt(1500, 1.0) >= kFarClock && c.clockAt(1500, 4.0) >= kFarClock);
+    // After the spam, one a beat (four steps a beat), though beatAt stays put.
+    int64_t beat = c.clockAt(2000 + 0.375 * crochet, 1.0), step = c.clockAt(2000 + 0.375 * crochet, 4.0);  // mid-step
+    CHECK(beat >= kFarClock && step >= kFarClock && c.beatAt(2000 + 5 * crochet) == c.beatAt(2000 + 0.375 * crochet));
+    for (int k = 1; k <= 40; ++k) {
+        const double ms = 2000 + (k + 0.375) * crochet;
+        const int64_t b = c.clockAt(ms, 1.0), s = c.clockAt(ms, 4.0);
+        CHECK(b == kFarClock + int64_t((uint64_t(beat - kFarClock) + 1) & kFarClockMask));
+        CHECK(s == kFarClock + int64_t((uint64_t(step - kFarClock) + 4) & kFarClockMask));
+        CHECK(clockFirstTick(beat, b, 4) == b && clockMod(b, 4) == double(uint64_t(b - kFarClock) % 4));
+        CHECK(clockLastStepOfBeat(clockPrev(b)) == clockPrev(c.clockAt(2000 + k * crochet + 1e-6, 4.0)));
+        beat = b;
+        step = s;
+    }
+    // In the spam, past 2^53 beats since its tempo change: the clocks go up
+    // every frame (60 a second), by more than the 4 beats and 9 steps a frame
+    // gives, never round - also from 2^112 beats on (10^97 and 10^305 BPM),
+    // where the beats modulo 2^60 stay 0.
+    for (const double bpm : {1e24, 1e97, 1e305}) {
+        int64_t lastB = songClock(8, beatsIn(1000, bpm), 1), lastS = songClock(8, beatsIn(1000, bpm), 4);
+        for (int f = 1; f <= 600; ++f) {
+            const double local = beatsIn(1000 + f * 1000.0 / 60.0, bpm);
+            const int64_t b = songClock(8, local, 1), s = songClock(8, local, 4);
+            CHECK(b >= kFarClock && s >= kFarClock && b - lastB >= 4 && s - lastS >= 9);
+            CHECK(clockFirstTick(lastB, b, 4) == b - 3 && clockFirstTick(lastS, s, 9) == s - 8);
+            lastB = b;
+            lastS = s;
+        }
+    }
+    CHECK(farLocal(0.0) == 0 && farLocal(12.5) == 12 && farLocal(9007199254740991.0) == 9007199254740991ull &&
+          farLocal(9007199254740992.0) > 9007199254740991ull && farLocal(std::numeric_limits<double>::max()) <= kFarClockMask &&
+          farLocal(std::nextafter(std::ldexp(1.0, 200), 0.0)) < farLocal(std::ldexp(1.0, 200)));
+    // From the plain clock onto the far one: the latest ticks, all far.
+    CHECK(clockFirstTick(400, kFarClock + 2, 4) == kFarClock && clockFirstTick(kFarClock + 9, kFarClock + 3, 4) == kFarClock + 10);
+    CHECK(clockPrev(kFarClock) == kFarClock + int64_t(kFarClockMask) && clockPrev(7) == 6);
+    CHECK(clockLastStepOfBeat(5) == 23 && clockLastStepOfBeat(int64_t(1) << 52) >= kFarClock);
+    CHECK(songClock(-1e30, 0, 1) == -int64_t(kClockIndexLimit) && songClock(std::nan(""), 0, 4) == -int64_t(kClockIndexLimit));
+    CHECK(songClock(1e308, 1e308, 4) == kFarClock && clockShown(kFarClock + 3, 1.5e23) == 1.5e23 && clockShown(12, 99) == 12);
+    CHECK(clockIndexHeld(1e30) == int64_t(kClockIndexLimit) && clockIndexHeld(-1e30) == -int64_t(kClockIndexLimit) &&
+          clockIndexHeld(std::nan("")) == 0 && clockIndexHeld(12.5) == 12);
+    CHECK(clockMod(10, 4) == 2 && clockMod(kFarClock + 6, 4) == 2 && clockMod(kFarClock + 7, 2.5) == std::fmod(7.0, 2.5));
+    // Tempos past 10^303 BPM for seconds: beats the other way round, only
+    // where dt * bpm passes a double's range (the same bits below it).
+    for (const double dt : {0.0, 1.5, 475.2475247524752, 45623.762376237624, -12.25})
+        for (const double bpm : {100.0, 505.0, 1e12, 1e24, 1e97})
+            CHECK(beatsIn(dt, bpm) == dt * bpm / 60000.0 && msIn(dt, bpm) == dt * 60000.0 / bpm);
+    CHECK(beatsIn(45623.762376237624, 1e305) == 45623.762376237624 / 60000.0 * 1e305 && std::isfinite(beatsIn(45623.76, 1e305)));
+    CHECK(std::isfinite(msIn(7.6e304, 1e305)) && std::fabs(msIn(7.6e304, 1e305) - 45600.0) < 1e-6);
+    CHECK(std::isinf(beatsIn(1e300, 1e300)) && std::isnan(beatsIn(std::nan(""), 505)));
+    Chart m;  // Abode of the Dead's Max: 96 sections at 10^305 BPM, then 505 again
+    m.tempo = {{0, 505, 0}, {60831.68316831683, 1e305, 0}, {106455.44554455446, 505, 0}};
+    m.finalize(505);
+    CHECK(std::isfinite(m.tempo[2].beat) && m.tempo[2].beat > 7e304 && std::isfinite(m.beatAt(100000)) && std::isfinite(m.beatAt(200000)));
+    CHECK(std::fabs(m.msAtBeat(m.beatAt(80000)) - 80000) < 1e-3 && m.beatAt(1000) == 1000 * 505 / 60000.0);  // in the spam: there and back
+    int64_t last = m.clockAt(106455.44554455446 + 0.375 * crochet, 1.0);
+    for (int k = 1; k <= 8; ++k) {  // back at 505 BPM: one a beat again
+        const int64_t b = m.clockAt(106455.44554455446 + (k + 0.375) * crochet, 1.0);
+        CHECK(b >= kFarClock && b == kFarClock + int64_t((uint64_t(last - kFarClock) + 1) & kFarClockMask));
+        last = b;
+    }
+}
+
 static void testPsychV1AndExtraKeys() {
     const char* v1 = R"({"song": {"song": "V1", "bpm": 100, "speed": 1, "format": "psych_v1",
       "notes": [{"mustHitSection": false, "sectionNotes": [[0, 1, 0], [10, 6, 0]]}]}})";
@@ -2187,6 +2262,7 @@ int main(int argc, char** argv) {
     }
     testJson();
     testLegacyChart();
+    testFarClock();
     testPsychV1AndExtraKeys();
     testExtraKeys18();
     testSpectrum();

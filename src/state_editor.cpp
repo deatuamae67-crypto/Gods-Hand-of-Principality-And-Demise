@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -167,6 +168,9 @@ const EventInfo kEvents[] = {
 // The editor's values have no top (issue #36: spam, scroll speed, BPM...): only
 // what keeps them a number the chart can hold.
 constexpr double kNoTop = 1e15;
+// A tempo's: as fast as the game plays one (issue #251: 10^305 BPM, the
+// beats of a section then just inside a double).
+constexpr double kBpmTop = 1e305;
 
 bool writeWav(const std::string& path, const Pcm& p) { return writeWavFile(path, p); }
 
@@ -858,7 +862,7 @@ private:
         starts_.assign(sections_.size() + 1, 0.0);
         beatStarts_.assign(sections_.size() + 1, 0.0);
         for (size_t i = 0; i < sections_.size(); ++i) {
-            starts_[i + 1] = starts_[i] + sections_[i].beats * 60000.0 / sections_[i].bpm;
+            starts_[i + 1] = starts_[i] + msIn(sections_[i].beats, sections_[i].bpm);
             beatStarts_[i + 1] = beatStarts_[i] + sections_[i].beats;
         }
     }
@@ -900,7 +904,7 @@ private:
     }
     double beatAt(double ms) {
         const int s = sectionAt(ms);
-        return sectionBeatStart(s) + (ms - sectionStart(s)) * bpmAt(ms) / 60000.0;
+        return sectionBeatStart(s) + beatsIn(ms - sectionStart(s), bpmAt(ms));
     }
     double msAtBeat(double beat) {
         if (beat <= 0) return beat * 60000.0 / bpmAt(0);
@@ -908,10 +912,61 @@ private:
         if (beat < beatStarts_.back()) s = int(std::upper_bound(beatStarts_.begin(), beatStarts_.end(), beat) - beatStarts_.begin()) - 1;
         else s = int(sections_.size()) + int((beat - beatStarts_.back()) / lastBeats());
         const double bpm = s < int(sections_.size()) ? sections_[size_t(s)].bpm : lastBpm();
-        return sectionStart(s) + (beat - sectionBeatStart(s)) * 60000.0 / bpm;
+        return sectionStart(s) + msIn(beat - sectionBeatStart(s), bpm);
     }
     double snapBeats() const { return 4.0 / kSnaps[snapIdx_]; }
     double snapBeat(double b) const { return std::round(b / snapBeats()) * snapBeats(); }
+    // Past 2^40 beats (issue #251: 10^24 BPM puts a song past 10^23 of them)
+    // the song's count of beats no longer holds a snap - a double's step is
+    // 10^7 beats there - so a section there snaps, steps and draws its lines
+    // in its own beats, from its start's time (as Psych's grid draws every
+    // section), and the beats between two times are added up section by
+    // section. Below that, everything goes by the song's beats as it did.
+    static constexpr double kFarBeat = 1099511627776.0;  // 2^40
+    static bool farBeat(double b) { return !(std::fabs(b) < kFarBeat); }
+    double secBpm(int s) const { return s >= 0 && s < int(sections_.size()) ? sections_[size_t(s)].bpm : lastBpm(); }
+    double secBeats(int s) const { return s >= 0 && s < int(sections_.size()) ? sections_[size_t(s)].beats : lastBeats(); }
+    // The time `beats` beats into section s: past its end in the next ones,
+    // before its start (negative) in the ones before.
+    double msFromSection(int s, double beats) {
+        s = std::max(0, s);
+        for (int i = 0; beats < 0 && s > 0 && i < (1 << 20); ++i) beats += secBeats(--s);
+        for (int i = 0; i < (1 << 20); ++i) {
+            const double n = secBeats(s);
+            if (!(n > 0) || !(beats >= n)) break;
+            beats -= n;
+            ++s;
+        }
+        return sectionStart(s) + msIn(beats, secBpm(s));
+    }
+    // The snap at ms (the nearest; `cell`: the one it is in, Psych's grid's
+    // cell), `steps` snaps on (back, when negative).
+    double snapMs(double ms, double steps = 0, bool cell = false) {
+        const double b = beatAt(ms);
+        if (!farBeat(b)) return msAtBeat((cell ? cellBeat(b) : snapBeat(b)) + steps * snapBeats());
+        const int s = sectionAt(ms);
+        const double lb = beatsIn(ms - sectionStart(s), secBpm(s));
+        return msFromSection(s, (cell ? cellBeat(lb) : snapBeat(lb)) + steps * snapBeats());
+    }
+    // The beats from one time to another (negative: back).
+    double beatsBetween(double from, double to) {
+        const double bf = beatAt(from), bt = beatAt(to);
+        if (!farBeat(bf) && !farBeat(bt)) return bt - bf;
+        if (to < from) return -beatsBetween(to, from);
+        int s = sectionAt(from);
+        const int e = sectionAt(to);
+        if (s >= e) return beatsIn(to - from, secBpm(s));
+        double sum = beatsIn(sectionStart(s + 1) - from, secBpm(s));
+        for (++s; s < e; ++s) sum += secBeats(s);
+        return sum + beatsIn(to - sectionStart(e), secBpm(e));
+    }
+    // The time `beats` beats on from `from` (back, when negative).
+    double msAfterBeats(double from, double beats) {
+        const double bf = beatAt(from);
+        if (!farBeat(bf) && !farBeat(bf + beats)) return msAtBeat(bf + beats);
+        const int s = sectionAt(from);
+        return msFromSection(s, beatsIn(from - sectionStart(s), secBpm(s)) + beats);
+    }
     double songLength() {
         double l = inst_ ? double(inst_->frames()) * 1000.0 / Mixer::kRate : 0.0;
         if (!notes_.empty()) l = std::max(l, notes_.back().t + notes_.back().len);
@@ -923,7 +978,7 @@ private:
     }
     // A section's tempo; the following sections that shared the old one follow.
     void setSectionBpm(int s, double bpm) {
-        bpm = clampv(bpm, 0.01, kNoTop);
+        bpm = clampv(bpm, 0.01, kBpmTop);
         snapshot();
         const double old = section(s).bpm;
         for (size_t i = size_t(s); i < sections_.size() && std::fabs(sections_[i].bpm - old) < 1e-9; ++i) sections_[i].bpm = bpm;
@@ -1238,17 +1293,16 @@ private:
     // The clipboard holds beats from where the copy starts (JS Engine's), so
     // what is copied under one BPM pastes as the same rhythm under another.
     // clipWhole_: it holds whole sections, pasted at a section's start.
-    void clipNote(const EdNote& n, double baseBeat) {
+    void clipNote(const EdNote& n, double baseMs) {
         EdNote c = n;
-        const double b = beatAt(n.t);
-        c.t = b - baseBeat;
-        c.len = n.len > 0 ? beatAt(n.t + n.len) - b : 0;
+        c.t = beatsBetween(baseMs, n.t);
+        c.len = n.len > 0 ? beatsBetween(n.t, n.t + n.len) : 0;
         c.sel = false;
         clipboard_.push_back(c);
     }
-    void clipEvent(const psych::ChartEvent& e, double baseBeat) {
+    void clipEvent(const psych::ChartEvent& e, double baseMs) {
         psych::ChartEvent c = e;
-        c.timeMs = beatAt(e.timeMs) - baseBeat;
+        c.timeMs = beatsBetween(baseMs, e.timeMs);
         clipEvents_.push_back(c);
     }
     // Copy (CTRL + C) takes the selection when it was made on purpose and
@@ -1271,7 +1325,7 @@ private:
         if (!first) return;
         clipboard_.clear();
         clipEvents_.clear();
-        const double b = beatAt(first->t), base = cells() ? cellBeat(b) : snapBeat(b);
+        const double base = snapMs(first->t, 0, cells());
         for (const EdNote& n : notes_)
             if (n.sel) clipNote(n, base);
         clipWhole_ = false;
@@ -1284,7 +1338,7 @@ private:
         clipboard_.clear();
         clipEvents_.clear();
         const int s = sectionAt(cur_);
-        const double a = sectionStart(s), b = sectionStart(s + 1), base = beatAt(a);
+        const double a = sectionStart(s), b = sectionStart(s + 1), base = a;
         if (affectNotes_)
             for (auto r = notesIn(a - 0.5, b - 0.5); r.first != r.second; ++r.first)
                 if (r.first->t < b - 0.5) clipNote(*r.first, base);
@@ -1309,7 +1363,7 @@ private:
         if (to < from) return;
         clipboard_.clear();
         clipEvents_.clear();
-        const double a = sectionStart(from), end = sectionStart(to + 1), base = beatAt(a);
+        const double a = sectionStart(from), end = sectionStart(to + 1), base = a;
         for (auto r = notesIn(a - 0.5, end - 0.5); affectNotes_ && r.first != r.second; ++r.first)
             if (r.first->t < end - 0.5) clipNote(*r.first, base);
         for (const psych::ChartEvent& e : events_)
@@ -1405,15 +1459,14 @@ private:
     // Paste (CTRL + V): sections at the start of the section under the line,
     // notes at the line (its cell).
     void paste() {
-        const double b = beatAt(cur_);
         if (clipWhole_) pasteSection();
-        else pasteAt(cells() ? cellBeat(b) : snapBeat(b), "at the line");
+        else pasteAt(snapMs(cur_, 0, cells()), "at the line");
     }
     void pasteSection() {
         const int s = sectionAt(cur_);
-        pasteAt(beatAt(sectionStart(s)), ("on section " + std::to_string(s)).c_str());
+        pasteAt(sectionStart(s), ("on section " + std::to_string(s)).c_str());
     }
-    // The clipboard at beat `at`: the notes pasted are selected (DEL removes
+    // The clipboard at the time `at`: the notes pasted are selected (DEL removes
     // them again); a note where one already is is not doubled, nor an event.
     void pasteAt(double at, const char* where, bool snap = true) {
         if (clipboard_.empty() && clipEvents_.empty()) {
@@ -1432,9 +1485,9 @@ private:
         };
         long long added = 0;
         for (EdNote c : clipboard_) {
-            const double b = at + c.t;
-            c.t = msAtBeat(b);
-            c.len = c.len > 0 ? msAtBeat(b + c.len) - c.t : 0;
+            const double b = c.t;
+            c.t = msAfterBeats(at, b);
+            c.len = c.len > 0 ? msAfterBeats(at, b + c.len) - c.t : 0;
             c.sel = true;
             if (c.col >= 2 * keys_ || taken(c.t, c.col)) continue;
             notes_.push_back(c);
@@ -1442,7 +1495,7 @@ private:
         }
         const size_t e0 = events_.size();
         for (psych::ChartEvent e : clipEvents_) {
-            e.timeMs = msAtBeat(at + e.timeMs);
+            e.timeMs = msAfterBeats(at, e.timeMs);
             bool dup = false;
             for (size_t i = 0; i < e0 && !dup; ++i)
                 dup = std::fabs(events_[i].timeMs - e.timeMs) < 0.5 && events_[i].name == e.name && events_[i].v1 == e.v1 && events_[i].v2 == e.v2;
@@ -1520,7 +1573,7 @@ private:
         const int b = std::clamp(int(std::max(rustLaneFrom_, rustLaneTo_)) - 1, 0, 2 * keys_ - 1);
         snapshot();
         clearSelection();
-        const Count c = rustSpam(a, b, msAtBeat(snapBeat(beatAt(cur_))));
+        const Count c = rustSpam(a, b, snapMs(cur_));
         flash(TextFormat(i18n::trf("Spammed %s notes over lanes %d to %d"), fmtCount(c).c_str(), a + 1, b + 1));
     }
     // Its quick tools on the section at the line: 0 holds twice as long, 1
@@ -1597,10 +1650,10 @@ private:
             return;
         }
         const int s = sectionAt(cur_) + (next ? 1 : 0);
-        const double at = beatAt(sectionStart(s));
+        const double at = sectionStart(s);
         double span = 0;
         for (const EdNote& c : clipboard_) span = std::max(span, c.t);
-        const double a = sectionStart(s), b = msAtBeat(at + span);
+        const double a = at, b = msAfterBeats(at, span);
         snapshot();
         if (!clipboard_.empty())
             notes_.erase(std::remove_if(notes_.begin(), notes_.end(), [&](const EdNote& n) { return n.t >= a - 0.5 && n.t <= b + 0.5; }),
@@ -1692,14 +1745,13 @@ private:
         const int s = sectionAt(cur_), from = s - back;
         if (from < 0) return;
         snapshot();
-        const double fa = sectionStart(from), fb = sectionStart(from + 1), shift = beatAt(sectionStart(s)) - beatAt(fa);
+        const double fa = sectionStart(from), fb = sectionStart(from + 1), to = sectionStart(s);
         std::vector<EdNote> add;
         for (const EdNote& n : notes_)
             if (n.t >= fa - 0.5 && n.t < fb - 0.5) {  // in beats: the same rhythm under another BPM
                 EdNote c = n;
-                const double b = beatAt(n.t) + shift;
-                c.t = msAtBeat(b);
-                c.len = n.len > 0 ? msAtBeat(beatAt(n.t + n.len) + shift) - c.t : 0;
+                c.t = msAfterBeats(to, beatsBetween(fa, n.t));
+                c.len = n.len > 0 ? msAfterBeats(to, beatsBetween(fa, n.t + n.len)) - c.t : 0;
                 c.sel = false;
                 add.push_back(c);
             }
@@ -1712,7 +1764,10 @@ private:
     // JS Engine style spam tools: a note on every snap of the section.
     void fillSection(int pattern, int side) {
         const int s = sectionAt(cur_);
-        const double b0 = sectionBeatStart(s), b1 = sectionBeatStart(s + 1);
+        // Past 2^40 beats the section's own (from 0 to its beats).
+        const bool far = farBeat(sectionBeatStart(s + 1));
+        const double b0 = far ? 0.0 : sectionBeatStart(s), b1 = far ? secBeats(s) : sectionBeatStart(s + 1);
+        const double sa = sectionStart(s), bpm = secBpm(s);
         // A section of billions of beats (issue #251: 10^12 BPM) would take
         // billions of notes, one a snap: more than a million, not filled.
         if ((b1 - b0) / snapBeats() > 1e6) {
@@ -1723,7 +1778,7 @@ private:
         std::mt19937 r(unsigned(s * 7919 + snapIdx_));
         int k = 0;
         for (double b = b0; b < b1 - 1e-6; b += snapBeats(), ++k) {
-            const double t = msAtBeat(b);
+            const double t = far ? sa + msIn(b, bpm) : msAtBeat(b);
             int lane = 0;
             if (pattern == 0) lane = fillLane_ % keys_;                       // one lane
             else if (pattern == 1) lane = k % keys_;                          // stairs
@@ -1801,10 +1856,7 @@ private:
     float noteDrop() const { return cells() ? laneW() * 0.5f : 0.0f; }
     double cellBeat(double b) const { return std::floor(b / snapBeats() + 1e-9) * snapBeats(); }
     double timeAtY(float y) const { return cur_ + (y - lineY()) / pxPerMs(); }
-    double snappedTimeAtY(float y) {
-        const double b = beatAt(std::max(0.0, timeAtY(y)));
-        return msAtBeat(cells() ? cellBeat(b) : snapBeat(b));
-    }
+    double snappedTimeAtY(float y) { return snapMs(std::max(0.0, timeAtY(y)), 0, cells()); }
     // The note of column `col` drawn under the point at y (-1: none): in
     // Psych's grid the one whose square, from its time down, holds it (the
     // latest: it is drawn over the others), on lines the nearest one within
@@ -1813,9 +1865,9 @@ private:
     long noteAtY(int col, float y) {
         const double tm = timeAtY(y), box = laneW() / pxPerMs();
         if (!exactPlace_) return edtools::noteAt(notes_, col, tm, box, cells());
-        const double b = beatAt(std::max(0.0, tm));
-        const double cb = cells() ? cellBeat(b) : snapBeat(b) - snapBeats() * 0.5;
-        return edtools::noteAt(notes_, col, tm, box, cells(), msAtBeat(cb) - 1e-6, msAtBeat(cb + snapBeats()) - 1e-6);
+        const double at = std::max(0.0, tm);
+        const double lo = cells() ? snapMs(at, 0, true) : snapMs(at, -0.5), hi = cells() ? snapMs(at, 1, true) : snapMs(at, 0.5);
+        return edtools::noteAt(notes_, col, tm, box, cells(), lo - 1e-6, hi - 1e-6);
     }
     // The event drawn under the point at y (-1: none), as noteAtY.
     long eventAtY(float y) {
@@ -2060,8 +2112,17 @@ private:
         }
         schedUpTo_ = std::max(schedUpTo_, ahead);
         // The metronome (its volume and offset in the Charting tab): a beat's click metroOffset_ ms after it.
-        if (metronome_ && std::floor(beatAt(to - metroOffset_)) != std::floor(beatAt(from - metroOffset_)))
-            sfxPlay(Sfx::Scroll, float(metroVol_), int(std::floor(beatAt(to - metroOffset_))) % 4 == 0 ? 1.4f : 1.0f);
+        if (metronome_) {
+            // Past 2^40 beats: the beats of the section it is in, from its start.
+            const double ta = from - metroOffset_, tb = to - metroOffset_;
+            double ba = std::floor(beatAt(ta)), bb = std::floor(beatAt(tb));
+            if (farBeat(bb)) {
+                const int sb = sectionAt(tb), sa = sectionAt(ta);
+                bb = std::floor(beatsIn(tb - sectionStart(sb), secBpm(sb)));
+                ba = sa == sb ? std::floor(beatsIn(ta - sectionStart(sb), secBpm(sb))) : bb - 1;
+            }
+            if (bb != ba) sfxPlay(Sfx::Scroll, float(metroVol_), std::fmod(bb, 4.0) == 0 ? 1.4f : 1.0f);
+        }
     }
 
     // ------------------------------------------------------------- saving --
@@ -3011,19 +3072,33 @@ private:
             // is a snap; one too thin to see (far out, a fine snap) is
             // joined with the next ones.
             const double bt0 = beatAt(std::max(0.0, tTop)), bb = beatAt(std::max(0.0, tBot));
-            const double pxPerBeat = 60000.0 / std::max(1e-6, bpmAt(cur_)) * pp;
-            double rb = snapBeats();
-            while ((rb * pxPerBeat < 8 || (bb - bt0) / rb > 300) && rb < 1e9) rb *= 2;
-            const double bt = std::floor(bt0 / rb) * rb;
-            for (double b = bt; b < bb; b += rb) {
-                const float y = ly + float((msAtBeat(b) - cur_) * pp), y2 = ly + float((msAtBeat(b + rb) - cur_) * pp);
-                const float ya = std::max(40.0f, y), yb = std::min(float(gfx::H), y2);
-                if (yb <= ya) continue;
-                const long long k = (long long)std::llround(b / rb);
+            const auto cell = [&](double ta, double tz, long long k) {
+                const float ya = std::max(40.0f, ly + float((ta - cur_) * pp)), yb = std::min(float(gfx::H), ly + float((tz - cur_) * pp));
+                if (yb <= ya) return;
                 if ((k - 1) & 1) DrawRectangleRec({ex, ya, lw, yb - ya}, th.cell);  // the events lane too
                 clipLanes(true);
                 for (int c = c0 + int((k + c0 + 1) & 1); c < c1; c += 2) DrawRectangleRec({x0 + c * lw, ya, lw, yb - ya}, th.cell);
                 clipLanes(false);
+            };
+            // A cell of so many snaps that it is 8 pixels at least, 300 on screen
+            // at most (at 10^24 BPM a cell of 10^19 beats and more).
+            const auto cellBeats = [&](double span, double bpm) {
+                const double pxPerBeat = 60000.0 / std::max(1e-300, bpm) * pp;
+                double rb = snapBeats();
+                while ((rb * pxPerBeat < 8 || span / rb > 300) && rb < 1e307) rb *= 2;  // 10^305 BPM: cells of 10^301 beats
+                return rb;
+            };
+            if (!farBeat(bb)) {
+                const double rb = cellBeats(bb - bt0, bpmAt(cur_)), bt = std::floor(bt0 / rb) * rb;
+                for (double b = bt; b < bb && b + rb > b; b += rb) cell(msAtBeat(b), msAtBeat(b + rb), (long long)std::llround(b / rb));
+            } else {
+                for (int s = s0; s <= s1; ++s) {  // past 2^40 beats: each section's own, from its start
+                    const double a = sectionStart(s), bpm = secBpm(s), n = secBeats(s);
+                    const double la = beatsIn(std::max(a, tTop) - a, bpm), lz = std::min(n, beatsIn(tBot - a, bpm));
+                    const double rb = cellBeats(lz - la, bpm);
+                    for (double b = std::floor(la / rb) * rb; b < lz && b + rb > b; b += rb)
+                        cell(a + msIn(b, bpm), a + msIn(std::min(n, b + rb), bpm), std::fmod(std::round(b / rb), 2.0) != 0 ? 1 : 0);
+                }
             }
         }
         if (wave_ > 0 && !lowLatency) {  // the waveform, behind the lines and notes
@@ -3034,15 +3109,30 @@ private:
         // Beat / snap lines. At millions of BPM and more (issue #251: 10^12)
         // the screen spans billions of beats: a line every so many of them
         // then, a few thousand lines at most.
-        const double b0 = std::floor(beatAt(std::max(0.0, tTop))), b1 = std::ceil(beatAt(std::max(0.0, tBot)));
-        double lb = snapBeats();
-        while ((b1 - b0) / lb > 4096 && lb < 1e300) lb *= 2;
-        for (double b = lb == snapBeats() ? b0 : std::floor(b0 / lb) * lb; b <= b1; b += lb) {
-            const float y = ly + float((msAtBeat(b) - cur_) * pp);
-            if (y < 40 || y > gfx::H) continue;
+        const auto gridLine = [&](double t, double b) {
+            const float y = ly + float((t - cur_) * pp);
+            if (y < 40 || y > gfx::H) return;
             const bool beat = std::fabs(b - std::round(b)) < 1e-6;
-            if (!beat && !(view_ & kViewLines)) continue;  // View: snap lines off, the beats stay
+            if (!beat && !(view_ & kViewLines)) return;  // View: snap lines off, the beats stay
             DrawRectangleRec({ex, y - 0.5f, gridR - ex, 1.0f}, beat ? th.beat : th.snap);
+        };
+        const auto lineBeats = [&](double span) {
+            double lb = snapBeats();
+            while (span / lb > 4096 && lb < 1e307) lb *= 2;
+            return lb;
+        };
+        const double b0 = std::floor(beatAt(std::max(0.0, tTop))), b1 = std::ceil(beatAt(std::max(0.0, tBot)));
+        if (!farBeat(b1)) {
+            const double lb = lineBeats(b1 - b0);
+            for (double b = lb == snapBeats() ? b0 : std::floor(b0 / lb) * lb; b <= b1 && b + lb > b; b += lb) gridLine(msAtBeat(b), b);
+        } else {
+            for (int s = s0; s <= s1; ++s) {  // past 2^40 beats: each section's own, from its start
+                const double a = sectionStart(s), bpm = secBpm(s), n = secBeats(s);
+                const double la = std::floor(beatsIn(std::max(a, tTop) - a, bpm)), lz = std::min(n, std::ceil(beatsIn(tBot - a, bpm)));
+                const double lb = lineBeats(lz - la);
+                for (double b = lb == snapBeats() ? la : std::floor(la / lb) * lb; b <= lz && b < n && b + lb > b; b += lb)
+                    gridLine(a + msIn(b, bpm), b);
+            }
         }
         for (int s = s0; s <= s1 + 1; ++s) {  // section starts, numbered
             const float y = ly + float((sectionStart(s) - cur_) * pp);
@@ -3192,7 +3282,7 @@ private:
                 DrawRectangleLinesEx({cx - lw * 0.5f, ny - lw * 0.5f, lw, lw}, 2, Color{230, 60, 70, 220});
             } else if (cells()) {
                 // The cell a click fills, the note to come faint at its top.
-                const float y2 = ly + float((msAtBeat(beatAt(t) + snapBeats()) - cur_) * pp);
+                const float y2 = ly + float((snapMs(t, 1, true) - cur_) * pp);
                 DrawRectangleRec({x0 + col * lw, y, lw, std::max(2.0f, y2 - y)}, hi);
                 gfx::drawNote(gfx::laneDir(keys_, col % keys_), {x0 + (col + 0.5f) * lw, y + drop}, lw * 0.82f, 0.35f);
             } else {
@@ -3549,7 +3639,7 @@ private:
     // The chart a number of snaps further on (back, when negative).
     // Vortex: a note in this lane at the line, or the one there taken away.
     void vortexToggle(int col) {
-        const double t = msAtBeat(snapBeat(beatAt(cur_)));
+        const double t = snapMs(cur_);
         snapshotRange(t, t);
         if (const long hit = findNote(t, col, 0.5); hit >= 0) {
             notes_.erase(notes_.begin() + hit);
@@ -3564,8 +3654,7 @@ private:
     }
     void stepBy(int steps) {
         if (playing_) stopPlay();
-        const double b = snapBeat(beatAt(cur_)) + steps * snapBeats();
-        cur_ = std::max(0.0, msAtBeat(b));
+        cur_ = std::max(0.0, snapMs(cur_, steps));
     }
 
     void drawInfo() {
@@ -3581,9 +3670,10 @@ private:
         line(diff_ + (dirty_ ? "  (unsaved)" : ""), gfx::fade(WHITE, 0.7f));
         const int sec = sectionAt(cur_);
         const double beat = beatAt(cur_);
+        const double step = std::floor(beat * 4);  // past 2^53 (10^24 BPM): as near as a double holds it
         line(fmtTime(cur_ / 1000.0) + TextFormat(".%03d  Step ", int(std::fmod(std::max(0.0, cur_), 1000.0))) +
-             fmtInt((long long)std::floor(beat * 4)));
-        line("Section " + fmtInt(sec) + TextFormat("  BPM %.2f", bpmAt(cur_)));
+             (std::fabs(step) < 9.0e15 ? fmtInt((long long)step) : std::string(TextFormat("%.6g", step))));
+        line("Section " + fmtInt(sec) + TextFormat(bpmAt(cur_) >= 1e15 ? "  BPM %.6g" : "  BPM %.2f", bpmAt(cur_)));  // 10^24 BPM: 1e+24
         line(TextFormat("Snap 1/%d  Zoom %.2fx", kSnaps[snapIdx_], zoom_));
         const Stats& st = stats();
         // The chart's notes as the options write counts (issue #104: every
@@ -3766,7 +3856,7 @@ private:
                 if (ui_.text("gf", row(), "Girlfriend", gf_)) dataEdited();
                 if (ui_.text("stage", row(), "Stage", stage_)) dataEdited();
                 double bpm = sections_.empty() ? 120 : sections_[0].bpm;
-                if (ui_.stepper(row(), "BPM", bpm, 1, 0.01, kNoTop, "%.2f")) setSectionBpm(0, bpm);
+                if (ui_.stepper(row(), "BPM", bpm, 1, 0.01, kBpmTop, bpm >= 1e15 ? "%.6g" : "%.2f")) setSectionBpm(0, bpm);
                 if (ui_.stepper(row(), "Scroll speed", speed_, 0.1, 0.01, kNoTop, "%.2f")) dataEdited();  // the preview scrolls at it
                 double k = keys_;
                 if (ui_.stepper(row(), "Keys", k, 1, 1, kMaxKeys, "%.0f")) setKeys(int(k));  // 1 to 1024 a side
@@ -3890,7 +3980,7 @@ private:
                     dirty_ = statsDirty_ = true;
                 }
                 double beats = section(s).beats;
-                if (ui_.stepper(row(), "Beats", beats, 0.25, 0.125, kNoTop, "%.3g")) {
+                if (ui_.stepper(row(), "Beats", beats, 0.25, 0.125, kBpmTop, "%.3g")) {  // 10^305 BPM: 7.92e+302 a section
                     snapshot();
                     section(s).beats = beats;
                     rebuildStarts();
@@ -3926,7 +4016,7 @@ private:
                     dirty_ = statsDirty_ = true;
                 }
                 double sbpm = section(s).bpm;
-                if (ui_.stepper(row(), "Section BPM", sbpm, 1, 0.01, kNoTop, "%.2f")) setSectionBpm(s, sbpm);
+                if (ui_.stepper(row(), "Section BPM", sbpm, 1, 0.01, kBpmTop, sbpm >= 1e15 ? "%.6g" : "%.2f")) setSectionBpm(s, sbpm);
                 y += 4;
                 // Psych 1.0: copying, pasting and clearing take the notes, the events or both.
                 {
@@ -4173,7 +4263,7 @@ private:
                     if (ui_.button(row(), "Add at the line")) {
                         snapshot();
                         psych::ChartEvent c;
-                        c.timeMs = msAtBeat(snapBeat(beatAt(cur_)));
+                        c.timeMs = snapMs(cur_);
                         c.name = name;
                         c.v1 = eventV1_;
                         c.v2 = eventV2_;
@@ -5304,28 +5394,31 @@ private:
             npsGen_ = editGen_;
             npsCount_ = notes_.size();
             npsEnd_ = std::max(1000.0, songLength());
-            nps_ = edtools::npsGraph(notes_, keys_, npsEnd_, std::max(50.0, npsEnd_ / 460.0));
+            nps_ = edtools::npsGraph(notes_, keys_, npsEnd_, std::max(50.0, npsEnd_ / 460.0),
+                                     [this](const EdNote& e) { return stackOf(e).toDouble(); });
         }
         panelBg(box, 0.08f);
         const Rectangle g{box.x + 6, box.y + 20, box.width - 12, box.height - 26};
         {  // the peak as counts are written (issue #104), smaller when it is long
-            const std::string t = "Notes a second: peak " + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
+            // Held to the largest double (stacks of 2^1024 notes and more): "over" it.
+            const std::string head = nps_.peak >= std::numeric_limits<double>::max() ? "Notes a second: peak over " : "Notes a second: peak ";
+            const std::string t = head + fmtCount(Count::fromDouble(std::floor(nps_.peak)));
             float size = 14;
             while (size > 9 && gfx::measure(FontId::Ui, t, size).x > box.width - 16) size -= 1;
             gfx::text(FontId::Ui, gfx::measure(FontId::Ui, t, size).x > box.width - 16
-                                      ? "Notes a second: peak " + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
+                                      ? head + shortCount(Count::fromDouble(std::floor(nps_.peak))) : t,
                       box.x + 8, box.y + 3, size, kDim);
         }
         const size_t n = std::max(nps_.player.size(), nps_.opponent.size());
         if (n > 0 && nps_.peak > 0) {
-            const float peak = nps_.peak;
-            auto curve = [&](const std::vector<float>& v, Color c) {
+            const double peak = nps_.peak;
+            auto curve = [&](const std::vector<double>& v, Color c) {
                 const int cols = int(g.width);
                 for (int x = 0; x < cols; ++x) {
                     const size_t a = size_t(double(x) / cols * double(v.size())), b = std::max(a + 1, size_t(double(x + 1) / cols * double(v.size())));
-                    float m = 0;
+                    double m = 0;
                     for (size_t i = a; i < b && i < v.size(); ++i) m = std::max(m, v[i]);
-                    const float h = g.height * std::min(1.0f, m / peak);
+                    const float h = g.height * float(std::min(1.0, m / peak));
                     if (h > 0.5f) DrawRectangleRec({g.x + float(x), g.y + g.height - h, 1, h}, c);
                 }
             };
@@ -5626,7 +5719,7 @@ private:
         if (alt) return ms;
         if (std::fabs((ms - cur_) * tlPpm_) < 6) return cur_;
         if (!advSnap_) return ms;
-        return msAtBeat(snapBeat(beatAt(ms)));
+        return snapMs(ms);
     }
     // m:ss and as many decimals as wanted (up to the microsecond).
     static std::string fmtClock(double ms, int dec) {
@@ -5689,7 +5782,7 @@ private:
         static const Color pal[] = {{255, 140, 170, 255}, {120, 200, 255, 255}, {140, 230, 160, 255}, {255, 200, 110, 255},
                                     {190, 150, 255, 255}, {255, 160, 90, 255},  {110, 230, 220, 255}, {240, 120, 230, 255},
                                     {200, 220, 120, 255}, {150, 170, 255, 255}};
-        size_t h = 1469598103934665603ull;  // FNV-1a: the same colour for a name every time
+        uint64_t h = 1469598103934665603ull;  // FNV-1a: the same colour for a name every time (and on 32-bit builds)
         for (unsigned char c : name) h = (h ^ c) * 1099511628211ull;
         return pal[h % std::size(pal)];
     }
@@ -5881,7 +5974,7 @@ private:
     }
     // Events at the line (on the snap), as they were apart.
     void putAtLine(std::vector<psych::ChartEvent> evs) {
-        const double at = advSnap_ ? msAtBeat(snapBeat(beatAt(cur_))) : cur_;
+        const double at = advSnap_ ? snapMs(cur_) : cur_;
         for (psych::ChartEvent& e : evs) e.timeMs += at;
         advInsert(std::move(evs));
     }
@@ -6775,7 +6868,7 @@ private:
             gfx::text(FontId::Ui, shortCount(Count(tlCounts_[size_t(r)])), kTlLabelW - 24, y + 6, 12, kDim, Align::Right);
             const Rectangle plus{kTlLabelW - 18, y + 3, 18, tlRowH() - 6};
             if (live && ui_.button(plus, "+")) {  // one more at the line, like the last one before it
-                const double at = advSnap_ ? msAtBeat(snapBeat(beatAt(cur_))) : cur_;
+                const double at = advSnap_ ? snapMs(cur_) : cur_;
                 advInsert({likeNeighbour(tlNames_[size_t(r)], at)});
                 EndScissorMode();
                 return;  // the events changed: drawn again next frame
@@ -7153,14 +7246,24 @@ private:
     void drawTimelineGrid(float y, float h, double t0, double t1) {
         const double beatPx = 60000.0 / bpmAt(std::max(0.0, t0)) * tlPpm_;
         const double b0 = std::floor(beatAt(std::max(0.0, t0))), b1 = std::ceil(beatAt(std::max(0.0, t1)));
-        if (beatPx >= 5 && b1 - b0 < 3000) {
-            const double sub = snapBeats();
-            const bool snaps = beatPx * sub >= 8;
-            for (double b = b0; b <= b1; b += 1) {
-                const float x = tlX(msAtBeat(b));
-                DrawRectangleRec({x, y, 1, h}, Color{255, 255, 255, 22});
-                if (snaps)
-                    for (double s = sub; s < 1 - 1e-9; s += sub) DrawRectangleRec({tlX(msAtBeat(b + s)), y, 1, h}, Color{255, 255, 255, 9});
+        const double sub = snapBeats();
+        const bool snaps = beatPx * sub >= 8;
+        // A beat's line at time `at`, and its snaps' after it (`snapAt`: the time of one).
+        const auto beatLine = [&](double at, const auto& snapAt) {
+            DrawRectangleRec({tlX(at), y, 1, h}, Color{255, 255, 255, 22});
+            if (snaps)
+                for (double s = sub; s < 1 - 1e-9; s += sub) DrawRectangleRec({tlX(snapAt(s)), y, 1, h}, Color{255, 255, 255, 9});
+        };
+        if (!farBeat(b1)) {
+            if (beatPx >= 5 && b1 - b0 < 3000)
+                for (double b = b0; b <= b1; b += 1) beatLine(msAtBeat(b), [&](double s) { return msAtBeat(b + s); });
+        } else if (beatPx >= 5) {
+            for (int s = sectionAt(std::max(0.0, t0)), e = sectionAt(std::max(0.0, t1)); s <= e; ++s) {  // past 2^40 beats: each section's own
+                const double a = sectionStart(s), bpm = secBpm(s), n = secBeats(s);
+                const double la = std::ceil(beatsIn(std::max(a, t0) - a, bpm)), lz = std::min(n, beatsIn(t1 - a, bpm));
+                if (lz - la < 3000)
+                    for (double b = la; b <= lz && b < n && b + 1 > b; b += 1)
+                        beatLine(a + msIn(b, bpm), [&](double s) { return a + msIn(b + s, bpm); });
             }
         }
         const int s0 = sectionAt(std::max(0.0, t0)), s1 = sectionAt(std::max(0.0, t1)) + 1;

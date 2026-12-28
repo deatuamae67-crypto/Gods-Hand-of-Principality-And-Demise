@@ -281,12 +281,19 @@ Measured with the engine (`--ghx-compression max --convert`), whole files:
 | Chart | Notes | Maximum | Compared with |
 |---|---|---|---|
 | nine of the game's own charts | 4,110 | 3,497 bytes | paq8px -9LT on their JSON (minified): 8,069 bytes |
-| Abode of the Dead | 1,038,194,295,406,872 | 28,006 bytes (2.16 × 10^-10 bits a note) | Zstandard with the notes as bits (GHX notes → Bits, a bit a note; the first split layout, byte for byte): 3,021,163 bytes as `.ghx.zst` (2.33 × 10^-8) |
+| Abode of the Dead (3.0.5's chart) | 1,038,194,295,406,872 | 28,006 bytes (2.16 × 10^-10 bits a note) | Zstandard with the notes as bits (GHX notes → Bits, a bit a note; the first split layout, byte for byte): 3,021,163 bytes as `.ghx.zst` (2.33 × 10^-8) |
 | Fast boot | 463,205,366,907,408 | 414,507 bytes | Zstandard with the notes as bits: 30,474,163 bytes as `.ghx.zst` (5.26 × 10^-7) |
 | a place of 2^80 + 5 notes, twice | 2.4 × 10^24 | 70 bytes | - |
+| Abode of the Dead (3.0.6: 10^12 and 10^24 BPM) | 1,038,194,059,406,176,570,297,028,926 | 93,016 bytes (7.17 × 10^-22 bits a note) | - (Zstandard: about 3 EB at its 2.33 × 10^-8) |
+| Abode of the Dead, Googol (10^12 and 10^97 BPM) | 1.04 × 10^100 | 345,748 bytes (2.66 × 10^-94) | - |
+| Abode of the Dead, Max (10^305 BPM) | 1.27 × 10^308 | 1,178,033 bytes (7.40 × 10^-302) | - |
 
-Writing it is one pass over the places (not the notes): Abode of the Dead is
-read and written again, checked, in 0.8 s. A file's size grows with its
-places and times, not with how many notes stack at one place; it can never be
-smaller than what tells its places and times apart, which is why a chart of
-many different times costs more than one spam of the same size.
+Writing it is one pass over the places (not the notes): 3.0.5's Abode of the
+Dead is read and written again, checked, in 0.8 s; 3.0.6's (10^27 notes) is
+written in 0.3 s and read in 0.2 s, and its Max (1.27 × 10^308 notes) in 0.9 s
+and 0.3 s. A file's size grows with its places and times and with the digits
+of how many notes stack at one place, not with the notes themselves (a stack's
+run of 1s is coded by its length: Max's stacks have about 300 digits where
+3.0.6's chart's have 10 to 23, so it takes 1.18 MB where that takes 93 KB); it
+can never be smaller than what tells its places and times apart, which is why
+a chart of many different times costs more than one spam of the same size.
