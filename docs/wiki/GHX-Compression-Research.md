@@ -254,7 +254,7 @@ The paged editor's GHX and JSON exports report preparing, writing, independent v
 
 In every build (with `GH_ENABLE_GHX` or the default `GH_GHX_PORTABLE_FULL`), the regular editor offers **Export GHX copy** and SNIFF offers a GHX target. Both refuse grouped counts, AutoChart and compressed-spam sources instead of expanding a cell into artificial note records. Their current UI implementations stage an edited/generated Psych JSON file (maximum one million unit records), then verify the exact occurrence count and publish a fresh `-ghx-export.ghx` copy; they do not overwrite existing charts. The streaming converter (including `--convert in.json out.ghx`) accepts only a physical Psych JSON source with no transformations and preserves the exact ordered records and metadata with the existing native verifier. It uses the explicit admission budget and destination free-space preflight. Existing destination files are refused. These exports use indexed GHX1 revision 4, not the experimental GHXS v10 transport. The editor/SNIFF copy actions are synchronous in this initial integration; large sources should use the streaming converter or the existing paged editor. Structural and source-count verification is not a blanket WR approval for metadata/events or provenance.
 
-## The split layout's own context mixing (Pulseforge 3.0.5)
+## The split layout's own context mixing (Pulseforge 3.0.5, blocks since 3.0.7)
 
 Not GHX research: the engine's split `.ghx` (see [GHX](GHX.md#the-split-layout-305)).
 Unpacked, its notes are one record per note (`varint(kind × 2 + next)`, about
@@ -271,29 +271,43 @@ no code taken from PAQ, lpaq or zpaq):
 - JSON as text with the key, the value the same key had before and numbers
   that count up; the times on the song's BPM grids (binary and decimal grids
   tried, the cheapest kept), off-grid times as residuals; each row's places
-  from what each lane had in the rows before; a place's length (how many
-  records of one kind follow one another at one time: a run, as Zstandard
-  codes runs in RLE blocks and LZMA in its matches) from the same lane's last
-  two lengths and how it changed.
+  from what each lane had in the rows before; a place's notes (how many
+  records of one kind follow one another at one time: a run) in blocks of
+  2^20 at most, as Zstandard's RLE blocks hold 128 KiB at most (version 4,
+  3.0.7): the first block's notes from the same lane's last two places and
+  how they changed, then one decision for each further block, so the stream
+  grows with the notes and reading it goes through every block. Version 3
+  (3.0.5 and 3.0.6) coded a place's whole length as one number - a count in
+  effect (issue #266); it is read as it was.
 
 Measured with the engine (`--ghx-compression max --convert`), whole files:
 
 | Chart | Notes | Maximum | Compared with |
 |---|---|---|---|
 | nine of the game's own charts | 4,110 | 3,497 bytes | paq8px -9LT on their JSON (minified): 8,069 bytes |
-| Abode of the Dead (3.0.5's chart) | 1,038,194,295,406,872 | 28,006 bytes (2.16 × 10^-10 bits a note) | Zstandard with the notes as bits (GHX notes → Bits, a bit a note; the first split layout, byte for byte): 3,021,163 bytes as `.ghx.zst` (2.33 × 10^-8) |
-| Fast boot | 463,205,366,907,408 | 414,507 bytes | Zstandard with the notes as bits: 30,474,163 bytes as `.ghx.zst` (5.26 × 10^-7) |
-| a place of 2^80 + 5 notes, twice | 2.4 × 10^24 | 70 bytes | - |
-| Abode of the Dead (3.0.6: 10^12 and 10^24 BPM) | 1,038,194,059,406,176,570,297,028,926 | 93,016 bytes (7.17 × 10^-22 bits a note) | - (Zstandard: about 3 EB at its 2.33 × 10^-8) |
-| Abode of the Dead, Googol (10^12 and 10^97 BPM) | 1.04 × 10^100 | 345,748 bytes (2.66 × 10^-94) | - |
-| Abode of the Dead, Max (10^305 BPM) | 1.27 × 10^308 | 1,178,033 bytes (7.40 × 10^-302) | - |
+| Abode of the Dead (3.0.5's chart) | 1,038,194,295,406,872 | 50,812 bytes (3.92 × 10^-10 bits a note; version 3: 28,006) | Zstandard with the notes as bits (GHX notes → Bits, a bit a note; the first split layout, byte for byte): 3,021,163 bytes as `.ghx.zst` (2.33 × 10^-8) |
+| Fast boot | 463,205,366,907,408 | 415,908 bytes (version 3: 414,507) | Zstandard with the notes as bits: 30,474,163 bytes as `.ghx.zst` (5.26 × 10^-7) |
+| a place of 2^44 + 12,345 notes, twice | 3.5 × 10^13 | 179 bytes (2^40: 89) | - |
+| a place of 2^80 + 5 notes, twice | 2.4 × 10^24 | not written (version 3: 70 bytes, a count) | - |
+| Abode of the Dead, Every Note (3.0.7: 10^12 and 10^13 BPM) | 10,617,916,831,682,878 | 79,266 bytes (5.97 × 10^-11 bits a note) | - (Zstandard: about 31 MB at its 2.33 × 10^-8) |
+| Abode of the Dead, Every Note Max (10^12 and 10^15 BPM) | 1,038,430,035,643,584,830 | 2,778,532 bytes (2.14 × 10^-11 bits a note) | - (Zstandard: about 3 GB) |
+| Abode of the Dead (3.0.6: 10^12 and 10^24 BPM; version 3, counts) | 1,038,194,059,406,176,570,297,028,926 | 93,016 bytes | - (Zstandard: about 3 EB at its 2.33 × 10^-8) |
+| Abode of the Dead, Googol (10^12 and 10^97 BPM; version 3, counts) | 1.04 × 10^100 | 345,748 bytes | - |
+| Abode of the Dead, Max (10^305 BPM; version 3, counts) | 1.27 × 10^308 | 1,178,033 bytes | - |
 
-Writing it is one pass over the places (not the notes): 3.0.5's Abode of the
-Dead is read and written again, checked, in 0.8 s; 3.0.6's (10^27 notes) is
-written in 0.3 s and read in 0.2 s, and its Max (1.27 × 10^308 notes) in 0.9 s
-and 0.3 s. A file's size grows with its places and times and with the digits
-of how many notes stack at one place, not with the notes themselves (a stack's
-run of 1s is coded by its length: Max's stacks have about 300 digits where
-3.0.6's chart's have 10 to 23, so it takes 1.18 MB where that takes 93 KB); it
-can never be smaller than what tells its places and times apart, which is why
-a chart of many different times costs more than one spam of the same size.
+Writing and reading go through every block of 2^20 notes (version 4, about
+1.8 ns a block to read): 3.0.5's Abode of the Dead is read and written again,
+checked, in 4.2 s; Every Note (10^16 notes) is written in 43 s with its check
+and read in about 20 s; Every Note Max (10^18) is written in 59 minutes with its check and read in about half an hour (29 minutes).
+A file's size grows with its places and times and with its blocks - at least
+1/45,426 of a bit each, the coder's surest odds - so with its notes, as
+Zstandard's does at 4 bytes a block. At those odds the coder's output
+repeats itself, so a general packer still finds something: Deflate, in
+the pack's zip, takes Every Note Max from 2,778,532 bytes to 236,368 -
+still growing with the blocks. Version 3 (3.0.5 and 3.0.6) went over
+the places, not the notes: it coded a stack's run of 1s by its length, one
+number, so its files grew with the digits of each stack's count (3.0.6's
+10^27 chart in 93 KB, read in 0.2 s; Max, 1.27 × 10^308 notes, in 1.18 MB) -
+counts, not every note on its own (issue #266). A file can never be smaller
+than what tells its places and times apart, which is why a chart of many
+different times costs more than one spam of the same size.

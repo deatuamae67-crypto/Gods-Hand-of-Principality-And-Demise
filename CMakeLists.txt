@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 3.0.6 LANGUAGES C CXX)
+project(GodsHand VERSION 3.0.7 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -218,6 +218,7 @@ add_library(gh_core STATIC
   src/synth.cpp
   src/composer.cpp
   src/psych.cpp
+  src/animate_atlas.cpp
   src/scene.cpp
   src/song_scan.cpp
   src/flp_import.cpp

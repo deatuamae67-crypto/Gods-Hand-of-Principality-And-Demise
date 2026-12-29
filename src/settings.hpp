@@ -164,6 +164,17 @@ enum OverHealth : int { kOverHealthOff, kOverHealthBf, kOverHealthOpp, kOverHeal
 inline constexpr const char* kOverHealthNames[4] = {"Off", "BF Only", "Opponent Only", "Both"};
 enum FpsLook : int { kFpsLookOwn, kFpsLookPsych, kFpsLookHSlice, kFpsLookJs };
 inline constexpr const char* kFpsLookNames[4] = {"Pulseforge", "Psych", "H-Slice", "JS Engine"};
+// Rendering Mode's text in the FPS counter (issue #263): the video's frame
+// rate (Render FPS Show: 60, 120... as the video has it) and the frames made
+// each real second (Real Time FPS Show), put as each of these puts them.
+enum RenderFpsText : int { kRenderFpsParen, kRenderFpsRealTime, kRenderFpsRealFps, kRenderFpsBar, kRenderFpsVideo, kRenderFpsCaps,
+                           kRenderFpsTextCount };
+inline constexpr const char* kRenderFpsTextNames[kRenderFpsTextCount] = {
+    "FPS: 60 (43) - Rendering Mode - No GC", "FPS: 60 (43 Real Time) - Rendering Mode - No GC",
+    "FPS: 60 - Rendering Mode - Real FPS: 43", "FPS: 60 (43|RENDER)", "FPS: 60 | 43 - Video", "RENDER FPS: 60 (43)"};
+// That text with these frame rates, either left out when its Show is off
+// (both off: the words alone).
+std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal);
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "AMZ",
                                                                "JS (V1)",
@@ -355,6 +366,24 @@ struct Settings {
     // each real second; 2 the counter in its look with that speed. 1 and 2
     // show whether Show FPS is on or not.
     int fpsRender = 1;
+    // What Rendering Mode's text and Render speed show (issue #263): the
+    // video's frame rate, constant (Render FPS Show), and the frames made
+    // each real second (Real Time FPS Show) - while the song loads, the
+    // game's own frame rate - put as kRenderFpsTextNames says.
+    bool renderFpsShow = true;
+    bool realFpsShow = true;
+    int renderFpsText = kRenderFpsParen;
+    // Options > RENDER MODE VIDEOS (issue #263): Rendering Mode records every
+    // song started from Freeplay or Story Mode to a video, as RENDER MODE on
+    // the main menu does (not the chart editor's tries, a room's songs or
+    // replays); Render Mode on the main menu shows that entry or not.
+    bool renderingMode = false;
+    bool renderMenu = true;
+    // GODS HAND OPTIMIZATION > Pre-draw notes (issue #263): while a song
+    // loads, every picture its notes use - the notes, holds, hold ends and
+    // strums of each lane - is drawn once out of sight, so the graphics card
+    // has each of them in its memory, ready, before the first note comes.
+    bool preDrawNotes = true;
     // The audio visualizer's decibels (issue #201): 0 none, 1 the peak, 2 the
     // RMS level (as a VU meter), 3 both - of the song as it is mixed, dBFS.
     int visualizerDb = 1;
@@ -842,6 +871,12 @@ struct Settings {
         f("fpsVsync", fpsVsync, 0, 2);
         f("fpsLook", fpsLook, 0, 3);
         f("fpsRender", fpsRender, 0, 2);
+        f("renderFpsShow", renderFpsShow);
+        f("realFpsShow", realFpsShow);
+        f("renderFpsText", renderFpsText, 0, kRenderFpsTextCount - 1);
+        f("renderingMode", renderingMode);
+        f("renderMenu", renderMenu);
+        f("preDrawNotes", preDrawNotes);
         f("visualizerDb", visualizerDb, 0, 3);
         f("systemTextBox", systemTextBox);
         f("hideCursor", hideCursor, 0, 2);

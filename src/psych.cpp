@@ -98,6 +98,61 @@ void forEachElement(std::string_view x, F&& fn) {
     }
 }
 
+// Every tag of a document, in order: fn(name, attrs, kind) with kind 0 for
+// an opening tag, 1 for one that closes itself (<a/>), 2 for a closing one.
+template <class F>
+void forEachTag(std::string_view x, F&& fn) {
+    size_t i = 0;
+    while ((i = x.find('<', i)) != std::string_view::npos) {
+        if (x.compare(i, 4, "<!--") == 0) {
+            const size_t e = x.find("-->", i + 4);
+            if (e == std::string_view::npos) return;
+            i = e + 3;
+            continue;
+        }
+        if (x.compare(i, 9, "<![CDATA[") == 0) {
+            const size_t e = x.find("]]>", i + 9);
+            if (e == std::string_view::npos) return;
+            i = e + 3;
+            continue;
+        }
+        if (i + 1 < x.size() && (x[i + 1] == '?' || x[i + 1] == '!')) {
+            const size_t e = x.find('>', i + 1);
+            if (e == std::string_view::npos) return;
+            i = e + 1;
+            continue;
+        }
+        const bool closing = i + 1 < x.size() && x[i + 1] == '/';
+        size_t p = i + (closing ? 2 : 1);
+        const size_t n0 = p;
+        while (p < x.size() && !std::isspace((unsigned char)x[p]) && x[p] != '>' && x[p] != '/') ++p;
+        const std::string_view name = x.substr(n0, p - n0);
+        Attrs attrs;
+        while (!closing && p < x.size()) {
+            while (p < x.size() && std::isspace((unsigned char)x[p])) ++p;
+            if (p >= x.size() || x[p] == '>' || x[p] == '/') break;
+            size_t k = p;
+            while (k < x.size() && x[k] != '=' && !std::isspace((unsigned char)x[k]) && x[k] != '>') ++k;
+            std::string key(x.substr(p, k - p));
+            while (k < x.size() && std::isspace((unsigned char)x[k])) ++k;
+            if (k >= x.size() || x[k] != '=') { p = k; continue; }
+            ++k;
+            while (k < x.size() && std::isspace((unsigned char)x[k])) ++k;
+            if (k >= x.size()) break;
+            const char q = x[k];
+            if (q != '"' && q != '\'') { p = k; continue; }
+            const size_t e = x.find(q, k + 1);
+            if (e == std::string_view::npos) return;
+            attrs.emplace_back(std::move(key), decodeEntities(x.substr(k + 1, e - k - 1)));
+            p = e + 1;
+        }
+        const size_t e = x.find('>', p);
+        if (e == std::string_view::npos) return;
+        fn(name, attrs, closing ? 2 : (e > i && x[e - 1] == '/') ? 1 : 0);
+        i = e + 1;
+    }
+}
+
 const std::string* attr(const Attrs& a, std::string_view key) {
     for (const auto& kv : a)
         if (kv.first == key) return &kv.second;
@@ -459,8 +514,9 @@ bool parseCharacter(std::string_view text, CharacterDef& out, std::string& err) 
     if (r.type != Type::Object) { err = "character is not an object"; return false; }
 
     if (const Value* asset = d.get(r, "assetPath")) {  // V-Slice character
-        const std::string render = toLower(strOf(d, d.get(r, "renderType"), "sparrow"));
-        if (render.find("animate") != std::string::npos) { err = "Adobe Animate atlases are not supported"; return false; }
+        // renderType "animateatlas": assetPath is the folder with Animation.json,
+        // whose frame labels the animations' prefixes name.
+        out.animateLabels = true;
         out.images.push_back(strOf(d, asset));
         out.scale = Document::num(d.get(r, "scale"), 1.0);
         const Value* off = d.get(r, "offsets");
@@ -588,6 +644,241 @@ bool parseStage(std::string_view text, StageDef& out, std::string& err) {
             so.firstAnim = strOf(d, d.get(o, "firstAnimation"));
             out.objects.push_back(std::move(so));
         }
+    }
+    return true;
+}
+
+// ------------------------------------------------ Codename Engine's XML --
+
+namespace {
+
+const std::string* attrI(const Attrs& a, std::string_view key) {
+    for (const auto& kv : a)
+        if (equalsI(kv.first, key)) return &kv.second;
+    return nullptr;
+}
+
+float attrNumI(const Attrs& a, std::string_view key, float def) {
+    const std::string* v = attrI(a, key);
+    if (!v || v->empty()) return def;
+    char* end = nullptr;
+    const double d = std::strtod(v->c_str(), &end);
+    return end == v->c_str() || !std::isfinite(d) ? def : float(d);
+}
+
+bool attrBoolI(const Attrs& a, std::string_view key, bool def) {
+    const std::string* v = attrI(a, key);
+    if (!v) return def;
+    const std::string t = toLower(trim(*v));
+    if (t == "true" || t == "1") return true;
+    if (t == "false" || t == "0") return false;
+    return def;
+}
+
+// Codename's number ranges: "0..9", "4,5,6", "0..3, 7, 9..8" (going down).
+std::vector<int> numberRange(std::string_view s) {
+    std::vector<int> out;
+    size_t p = 0;
+    while (p <= s.size() && out.size() < 100000) {
+        size_t c = s.find(',', p);
+        if (c == std::string_view::npos) c = s.size();
+        const std::string part = trim(s.substr(p, c - p));
+        p = c + 1;
+        long long a = 0, b = 0;
+        const size_t dots = part.find("..");
+        if (dots == std::string::npos) {
+            if (leadingInt(part, a)) out.push_back(int(a));
+            continue;
+        }
+        if (!leadingInt(trim(std::string_view(part).substr(0, dots)), a) || !leadingInt(trim(std::string_view(part).substr(dots + 2)), b))
+            continue;
+        const long long step = a <= b ? 1 : -1;
+        for (long long v = a;; v += step) {
+            out.push_back(int(v));
+            if (v == b || out.size() >= 100000) break;
+        }
+    }
+    return out;
+}
+
+AnimDef codenameAnim(const Attrs& a, double fps) {
+    AnimDef ad;
+    if (const std::string* v = attrI(a, "name")) ad.anim = *v;
+    const std::string* an = attrI(a, "anim");
+    ad.prefix = an ? *an : ad.anim;
+    ad.fps = attrNumI(a, "fps", float(fps));
+    if (!(ad.fps > 0)) ad.fps = fps;
+    ad.loop = attrBoolI(a, "loop", false);
+    ad.offX = attrNumI(a, "x", 0);
+    ad.offY = attrNumI(a, "y", 0);
+    if (const std::string* v = attrI(a, "indices"); v && !trim(*v).empty()) ad.indices = numberRange(*v);
+    return ad;
+}
+
+}  // namespace
+
+bool parseCodenameCharacter(std::string_view xml, std::string_view name, CharacterDef& out, std::string& err) {
+    out = CharacterDef();
+    out.codename = true;
+    out.animateLabels = false;  // Codename plays an atlas's symbols
+    out.icon = std::string(name);
+    std::string sprite(name);
+    bool seen = false;
+    double fps = 24;
+    forEachTag(xml, [&](std::string_view tag, const Attrs& a, int kind) {
+        if (kind == 2) return;
+        if (equalsI(tag, "character")) {
+            if (seen) return;
+            seen = true;
+            if (const std::string* v = attrI(a, "sprite"); v && !trim(*v).empty()) sprite = trim(*v);
+            out.posX = attrNumI(a, "x", 0);
+            out.posY = attrNumI(a, "y", 0);
+            out.camX = attrNumI(a, "camx", 0);
+            out.camY = attrNumI(a, "camy", 0);
+            out.flipX = attrBoolI(a, "flipX", false);
+            out.codenamePlayer = attrBoolI(a, "isPlayer", false);
+            if (const std::string* v = attrI(a, "icon"); v && !trim(*v).empty()) out.icon = trim(*v);
+            if (const std::string* v = attrI(a, "color"); v && !trim(*v).empty())
+                out.barColor = parseColor(trim(*v), 0xFF000000u | out.barColor) & 0xFFFFFF;
+            out.singDuration = attrNumI(a, "holdTime", 4);
+            if (!(out.singDuration > 0)) out.singDuration = 4;
+            const double sc = attrNumI(a, "scale", 1);
+            if (sc > 0 && std::isfinite(sc)) out.scale = sc;
+            out.antialiasing = attrBoolI(a, "antialiasing", true);
+            out.stageMatrix = attrBoolI(a, "applyStageMatrix", false);
+            if (const float f = attrNumI(a, "defFps", 24); f > 0) fps = f;
+        } else if (seen && equalsI(tag, "anim")) {
+            AnimDef ad = codenameAnim(a, fps);
+            if (!ad.anim.empty()) out.anims.push_back(std::move(ad));
+        }
+    });
+    if (!seen) {
+        err = "no <character> element";
+        return false;
+    }
+    out.images.push_back("characters/" + sprite);
+    // Codename's animation offsets are in the frame's pixels: they grow with
+    // the character's scale (Psych's, which the game uses, do not).
+    for (AnimDef& ad : out.anims) {
+        ad.offX *= float(out.scale);
+        ad.offY *= float(out.scale);
+    }
+    return true;
+}
+
+bool parseCodenameStage(std::string_view xml, StageDef& out, std::string& err) {
+    out = StageDef();
+    out.zoom = 1.05;  // Codename's PlayState.defaultCamZoom
+    std::string folder;
+    bool seen = false;
+    int lowMemory = 0;  // inside <low-memory>: left out (the game keeps the full stage)
+    int cur = -1;       // the sprite whose <anim>s these are
+    std::vector<std::string> types;  // each object's type="..." (loop, beat, none)
+    forEachTag(xml, [&](std::string_view tag, const Attrs& a, int kind) {
+        if (equalsI(tag, "low-memory")) {
+            if (kind == 0) ++lowMemory;
+            else if (kind == 2 && lowMemory > 0) --lowMemory;
+            return;
+        }
+        if (lowMemory > 0) return;
+        if (kind == 2) {
+            if (equalsI(tag, "sprite") || equalsI(tag, "spr") || equalsI(tag, "sparrow")) cur = -1;
+            return;
+        }
+        if (equalsI(tag, "stage")) {
+            seen = true;
+            const float z = attrNumI(a, "zoom", 1.05f);
+            if (z > 0.01f) out.zoom = z;
+            if (const std::string* v = attrI(a, "folder")) folder = trim(*v);
+            if (!folder.empty() && folder.back() != '/') folder += '/';
+            return;
+        }
+        if (!seen) return;
+        if (equalsI(tag, "sprite") || equalsI(tag, "spr") || equalsI(tag, "sparrow")) {
+            StageObject o;
+            o.type = "animatedSprite";  // read as an atlas: Codename gives a sprite its XML's frames
+            if (const std::string* v = attrI(a, "name")) o.name = *v;
+            const std::string* sp = attrI(a, "sprite");
+            o.image = folder + (sp ? trim(*sp) : o.name);
+            o.x = attrNumI(a, "x", 0);
+            o.y = attrNumI(a, "y", 0);
+            o.scaleX = o.scaleY = attrNumI(a, "scale", 1);
+            o.scaleX = attrNumI(a, "scalex", o.scaleX);
+            o.scaleY = attrNumI(a, "scaley", o.scaleY);
+            o.scrollX = o.scrollY = attrNumI(a, "scroll", 1);
+            o.scrollX = attrNumI(a, "scrollx", o.scrollX);
+            o.scrollY = attrNumI(a, "scrolly", o.scrollY);
+            o.alpha = attrNumI(a, "alpha", 1);
+            o.angle = attrNumI(a, "angle", 0);
+            o.antialiasing = attrBoolI(a, "antialiasing", true);
+            o.flipX = attrBoolI(a, "flipX", false);
+            o.flipY = attrBoolI(a, "flipY", false);
+            if (const std::string* v = attrI(a, "color"); v && !trim(*v).empty()) o.color = parseColor(trim(*v)) & 0xFFFFFF;
+            o.zoomFactor = attrNumI(a, "zoomfactor", 1);
+            o.animateLabels = false;
+            const std::string type = attrI(a, "type") ? toLower(trim(*attrI(a, "type"))) : std::string("loop");
+            if (type == "beat" || type == "onbeat") {
+                const float every = attrNumI(a, "beatInterval", attrNumI(a, "interval", 2));
+                o.beatEvery = std::max(1, int(std::lround(every)));
+            }
+            out.objects.push_back(std::move(o));
+            types.push_back(type);
+            cur = kind == 0 ? int(out.objects.size()) - 1 : -1;
+        } else if (equalsI(tag, "anim") && cur >= 0) {
+            AnimDef ad = codenameAnim(a, 24);
+            if (ad.anim.empty()) return;
+            StageObject& o = out.objects[size_t(cur)];
+            if (o.firstAnim.empty()) o.firstAnim = ad.anim;
+            o.anims.push_back(std::move(ad));
+        } else if (equalsI(tag, "solid") || equalsI(tag, "box")) {
+            StageObject o;
+            o.type = "square";
+            if (const std::string* v = attrI(a, "name")) o.name = *v;
+            o.x = attrNumI(a, "x", 0);
+            o.y = attrNumI(a, "y", 0);
+            o.scaleX = std::max(1.0f, attrNumI(a, "width", 1));  // the square's size, as Psych's stage objects give it
+            o.scaleY = std::max(1.0f, attrNumI(a, "height", 1));
+            o.scrollX = o.scrollY = attrNumI(a, "scroll", 1);
+            o.scrollX = attrNumI(a, "scrollx", o.scrollX);
+            o.scrollY = attrNumI(a, "scrolly", o.scrollY);
+            o.alpha = attrNumI(a, "alpha", 1);
+            o.angle = attrNumI(a, "angle", 0);
+            if (const std::string* v = attrI(a, "color"); v && !trim(*v).empty()) o.color = parseColor(trim(*v)) & 0xFFFFFF;
+            out.objects.push_back(std::move(o));
+            types.push_back("none");
+        } else {
+            int who = -1;  // 0 boyfriend, 1 opponent, 2 girlfriend
+            if (equalsI(tag, "boyfriend") || equalsI(tag, "bf") || equalsI(tag, "player")) who = 0;
+            else if (equalsI(tag, "dad") || equalsI(tag, "opponent")) who = 1;
+            else if (equalsI(tag, "girlfriend") || equalsI(tag, "gf")) who = 2;
+            if (who < 0) return;
+            float* pos = who == 0 ? out.bf : who == 1 ? out.dad : out.gf;
+            float* cam = who == 0 ? out.camBf : who == 1 ? out.camDad : out.camGf;
+            pos[0] = attrNumI(a, "x", pos[0]);
+            pos[1] = attrNumI(a, "y", pos[1]);
+            cam[0] = attrNumI(a, "camxoffset", cam[0]);
+            cam[1] = attrNumI(a, "camyoffset", cam[1]);
+            out.charScroll[who] = attrNumI(a, "scroll", out.charScroll[who]);
+            StageObject o;
+            o.type = who == 0 ? "boyfriend" : who == 1 ? "dad" : "gf";
+            out.objects.push_back(std::move(o));
+            types.push_back("none");
+        }
+    });
+    if (!seen) {
+        err = "no <stage> element";
+        return false;
+    }
+    // A sprite that loops or plays on the beat with no <anim> of its own
+    // plays all its frames.
+    for (size_t i = 0; i < out.objects.size(); ++i) {
+        StageObject& o = out.objects[i];
+        if (o.type != "animatedSprite" || !o.anims.empty() || types[i] == "none") continue;
+        AnimDef ad;
+        ad.anim = "idle";
+        ad.loop = o.beatEvery == 0;
+        o.anims.push_back(ad);
+        o.firstAnim = ad.anim;
     }
     return true;
 }

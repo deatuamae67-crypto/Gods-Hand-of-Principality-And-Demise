@@ -62,9 +62,11 @@ constexpr char kFrameTag[4] = {'G', 'X', 'F', '1'};
 constexpr char kDirTag[4] = {'D', 'I', 'R', '1'};
 constexpr uint8_t kVersion = 1;         // each note a bit (GHX notes > Bits); the files in frames, stored or Zstandard
 constexpr uint8_t kVersionRecords = 2;  // each note a record of its own (GHX notes > Records); the same frames
-constexpr uint8_t kVersionCm = 3;       // the chart as one stream of the engine's own context mixing (ghx_cm.hpp)
+constexpr uint8_t kVersionCm = 3;       // the chart as one stream of the engine's own context mixing (ghx_cm.hpp), each place's notes one number (read only)
+constexpr uint8_t kVersionBlocks = 4;   // the same, each place's notes in blocks of 2^20 at most, each block coded (3.0.7, issue #266)
+bool isCmVersion(unsigned v) { return v == kVersionCm || v == kVersionBlocks; }
 constexpr size_t kCmHead = 5, kCmTail = 4;            // "GHXB" and the version; the CRC-32 of all before it
-constexpr uint64_t kCmMaxBytes = uint64_t(1) << 31;  // a version 3 file at most
+constexpr uint64_t kCmMaxBytes = uint64_t(1) << 31;  // a version 3 or 4 file at most
 constexpr size_t kHeaderBytes = 16, kFooterBytes = 56;
 constexpr size_t kDataHead = 24, kNotesHead = 64;  // a frame's header (with its tag), then its payload, then its SHA-256
 
@@ -1737,7 +1739,7 @@ unsigned versionOf(Source& src) {
     unsigned char h[kCmHead];
     src.read(0, h, kCmHead);
     if (std::memcmp(h, kMagic, 4) != 0) bad("not a split .ghx");
-    if (h[4] != kVersion && h[4] != kVersionRecords && h[4] != kVersionCm) bad("a split .ghx of a later version");
+    if (h[4] != kVersion && h[4] != kVersionRecords && !isCmVersion(h[4])) bad("a split .ghx of a later version");
     return h[4];
 }
 
@@ -1758,16 +1760,41 @@ uint64_t markersIn(const json::Document& sections);
 // song list's), every JSON file (the chart without notes), or all of it.
 enum class CmUpTo { info, json, all };
 
-// Version 3: the whole file in memory (its CRC-32 checked), then its one
-// stream in order - counts, files, kinds of note, rows - each place to the
-// sink as it comes.
+// The notes of a big place's blocks as they are read or written (the
+// codec's onBlocks), so far: progress within a place (frameNotes counts
+// them once, with the rows they are in).
+struct BlockTicks {
+    const ReadHooks* hooks = nullptr;
+    GhxProgress* prog = nullptr;
+    uint64_t notes = 0;
+    static void tick(void* self, uint64_t n) {
+        BlockTicks& t = *static_cast<BlockTicks*>(self);
+        t.notes += n;
+        if (t.hooks && t.hooks->frameNotes) t.hooks->frameNotes(n);
+        if (t.prog && !ghxProgressWritten(n)) bad(kGhxStopped);
+    }
+    // A frame's notes, less what the ticks said of them.
+    uint64_t rest(uint64_t frame) {
+        const uint64_t r = frame > notes ? frame - notes : 0;
+        notes = 0;
+        return r;
+    }
+};
+
+// Versions 3 and 4: the whole file in memory (its CRC-32 checked), then its
+// one stream in order - counts, files, kinds of note, rows - each place to
+// the sink as it comes.
 void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink, CmUpTo upTo) {
     if (src.size() < kCmHead + kCmTail + 1 || src.size() > kCmMaxBytes) bad("cut short");
     const std::string all = src.read(0, size_t(src.size()));
     const auto* b = reinterpret_cast<const unsigned char*>(all.data());
     if (uint32_t(mz_crc32(MZ_CRC32_INIT, b, all.size() - kCmTail)) != get32(b + all.size() - kCmTail)) bad("it is damaged");
-    w.version = kVersionCm;
-    cm::ChartReader r(std::string_view(all).substr(kCmHead, all.size() - kCmHead - kCmTail));
+    w.version = b[4];
+    cm::ChartReader r(std::string_view(all).substr(kCmHead, all.size() - kCmHead - kCmTail),
+                      w.version == kVersionBlocks ? cm::Form::blocks : cm::Form::counts);
+    BlockTicks ticks;
+    ticks.hooks = hooks;
+    r.onBlocks(&BlockTicks::tick, &ticks);
     Directory& d = w.dir;
     r.counts(d.notes, d.cells);
     if (Count(d.cells) > d.notes || (d.cells == 0) != d.notes.isZero()) bad("its counts are damaged");
@@ -1816,7 +1843,7 @@ void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink
             (*sink)(pr);
         }
         if (hooks && hooks->frameNotes && (row % 4096 == 4095 || row + 1 == d.rows)) {
-            hooks->frameNotes(notes);
+            hooks->frameNotes(ticks.rest(notes));
             notes = 0;
         }
     }
@@ -1825,7 +1852,7 @@ void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink
 
 void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const PlaceSink& sink) {
     Source src(path);
-    if (versionOf(src) == kVersionCm) return readCm(src, w, &hooks, &sink, CmUpTo::all);
+    if (isCmVersion(versionOf(src))) return readCm(src, w, &hooks, &sink, CmUpTo::all);
     w.dir = readDirectory(src);
     if (hooks.directory) hooks.directory(w.dir);
     const Directory& d = w.dir;
@@ -1957,13 +1984,13 @@ bool isSplitGhxFile(const std::string& path) {
 bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& err) {
     try {
         Source src(path);
-        if (versionOf(src) == kVersionCm) {
+        if (isCmVersion(versionOf(src))) {
             Whole w;
             readCm(src, w, nullptr, nullptr, CmUpTo::info);
             out = SplitGhxInfo{};
             out.notes = w.dir.notes;
             out.cells = w.dir.cells;
-            out.version = kVersionCm;
+            out.version = w.version;
             out.parts.push_back({"stream", src.size(), 0, 1});
             out.song = std::move(w.song);
             out.stage = std::move(w.stage);
@@ -1994,7 +2021,7 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
         Whole w;
         StreamedNotes out;
         std::unique_ptr<StreamedNotesBuilder> b;
-        bool each = false;
+        bool each = false, counts = false;  // counts: a version 3 place read as one note with how many
         uint64_t array = 0;
         ReadHooks hooks;
         hooks.directory = [&](const Directory& d) {
@@ -2016,11 +2043,18 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
             const Channel& c = w.channels[p.ch];
             const double t = timeOf(p.key);
             const float len = bitsFloat(c.lengthBits);
-            if (each && !p.n.fits64()) bad("notes.bin is damaged");
-            const uint64_t times = each ? p.n.w[0] : 1;
+            // A version 3 place of more than 2^20 notes: one number for them
+            // all, how long the run is - a count the file saves, not each
+            // note coded (issue #266) - is one note with how many, as a .ghc's
+            // run, and WR mode counts it once (Chart::fileCounts).
+            const bool counted = w.version == kVersionCm && p.n > Count(cm::kBlockNotes);
+            if (counted) out.fileCounts = counts = true;
+            const bool apart = each && !counted;
+            if (apart && !p.n.fits64()) bad("notes.bin is damaged");
+            const uint64_t times = apart ? p.n.w[0] : 1;
             for (uint64_t k = 0; k < times; ++k) {
                 const size_t had = out.notes.size();
-                b->addCount(t, c.data, double(len), none, each ? Count(1) : p.n, c.alt);
+                b->addCount(t, c.data, double(len), none, apart ? Count(1) : p.n, c.alt);
                 if (out.notes.size() != had + 1) bad("a note the game does not take");
                 StreamedNote& one = out.notes.back();
                 one.length = len;  // to the bit (an endless hold too)
@@ -2039,7 +2073,7 @@ bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes&
             *autoChart = song.parse(w.song) && json::Document::boolean(song.get(song.root(), "autochart"), false);
         }
         sn = std::move(out);
-        if (listed) *listed = !each;
+        if (listed) *listed = !each || counts;
         return true;
     } catch (const std::exception& e) {
         err = std::string_view(e.what()) == kGhxTooManyRuns ? std::string(kGhxTooManyRuns) : readError(e);
@@ -2051,7 +2085,7 @@ bool readSplitGhxChartJson(const std::string& path, std::string& out, std::strin
     try {
         Source src(path);
         Whole w;
-        if (versionOf(src) == kVersionCm) {
+        if (isCmVersion(versionOf(src))) {
             readCm(src, w, nullptr, nullptr, CmUpTo::json);
         } else {
             w.dir = readDirectory(src);
@@ -2126,12 +2160,15 @@ std::vector<double> bpmSteps(const Parts& parts) {
     return out;
 }
 
-// Version 3: "GHXB", 3, the chart as one stream (ghx_cm.hpp: its counts,
-// files, kinds of note, then row by row its times and places), and the
-// CRC-32 of all before it.
+// Version 4: "GHXB", 4, the chart as one stream (ghx_cm.hpp: its counts,
+// files, kinds of note, then row by row its times and places, each place's
+// notes in blocks of 2^20 at most), and the CRC-32 of all before it.
 std::string packCm(const Parts& parts, const NotesPlan& plan, const std::string& types, const std::string& channels,
                    const std::string& rows, GhxProgress* prog) {
     cm::ChartWriter w;
+    BlockTicks ticks;
+    ticks.prog = prog;
+    if (prog) w.onBlocks(&BlockTicks::tick, &ticks);
     w.counts(plan.total, plan.cells);
     w.part(cm::Part::song, parts.song);
     w.part(cm::Part::stage, parts.stage);
@@ -2150,16 +2187,16 @@ std::string packCm(const Parts& parts, const NotesPlan& plan, const std::string&
             if (!prog) continue;
             for (const cm::Place& c : places) notes = c.n.fits64() && UINT64_MAX - notes > c.n.w[0] ? notes + c.n.w[0] : UINT64_MAX;
             if (++since == 4096) {
-                if (!ghxProgressWritten(notes)) bad(kGhxStopped);
+                if (!ghxProgressWritten(ticks.rest(notes))) bad(kGhxStopped);
                 notes = since = 0;
             }
         }
-    if (prog && !ghxProgressWritten(notes)) bad(kGhxStopped);
+    if (prog && !ghxProgressWritten(ticks.rest(notes))) bad(kGhxStopped);
     std::string file(kMagic, 4);
-    put8(file, kVersionCm);
+    put8(file, kVersionBlocks);
     file += w.finish();
     put32(file, uint32_t(mz_crc32(MZ_CRC32_INIT, reinterpret_cast<const unsigned char*>(file.data()), file.size())));
-    if (file.size() > kCmMaxBytes) bad("more than a version 3 file holds (Options > GHX compression > Zstandard)");
+    if (file.size() > kCmMaxBytes) bad("more than a version 4 file holds (Options > GHX compression > Zstandard)");
     return file;
 }
 
@@ -2183,7 +2220,7 @@ bool writeSplit(const std::string& path, const std::string& skeleton, const Stre
     const GhxSplitCodec codec = ghxSplitCodec();
     const bool cmCodec = codec == GhxSplitCodec::Max;
     const bool bits = ghxSplitNotes() == GhxSplitNotes::Bits;
-    const uint8_t version = cmCodec ? kVersionCm : bits ? kVersion : kVersionRecords;
+    const uint8_t version = cmCodec ? kVersionBlocks : bits ? kVersion : kVersionRecords;
     NotesPlan plan;
     try {
         planNotes(sn, parts.arrays, plan, cmCodec);

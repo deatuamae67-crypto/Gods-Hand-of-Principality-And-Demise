@@ -740,7 +740,7 @@ int l_addAnimationByPrefix(lua_State* L) {
     if (!s || !s->graphic) return 0;
     scene::Anim a;
     a.name = str(L, 2);
-    a.frames = psych::framesByPrefix(s->graphic->frames, str(L, 3));
+    a.frames = scene::animFrames(*s->graphic, str(L, 3));
     a.fps = num(L, 4, 24);
     a.loop = boolean(L, 5, true);
     addAnimFrames(L, s, std::move(a));
@@ -752,7 +752,8 @@ int l_addAnimationByIndices(lua_State* L) {
     if (!s || !s->graphic) return 0;
     scene::Anim a;
     a.name = str(L, 2);
-    a.frames = psych::framesByIndices(s->graphic->frames, str(L, 3), intListArg(L, 4));
+    a.frames = s->graphic->animate ? scene::animFrames(*s->graphic, str(L, 3), intListArg(L, 4))
+                                   : psych::framesByIndices(s->graphic->frames, str(L, 3), intListArg(L, 4));
     a.fps = num(L, 5, 24);
     a.loop = boolean(L, 6, false);
     addAnimFrames(L, s, std::move(a));
@@ -764,7 +765,8 @@ int l_addAnimationByIndicesLoop(lua_State* L) {
     if (!s || !s->graphic) return 0;
     scene::Anim a;
     a.name = str(L, 2);
-    a.frames = psych::framesByIndices(s->graphic->frames, str(L, 3), intListArg(L, 4));
+    a.frames = s->graphic->animate ? scene::animFrames(*s->graphic, str(L, 3), intListArg(L, 4))
+                                   : psych::framesByIndices(s->graphic->frames, str(L, 3), intListArg(L, 4));
     a.fps = num(L, 5, 24);
     a.loop = true;
     addAnimFrames(L, s, std::move(a));

@@ -87,6 +87,7 @@ public:
     // The song going (its countdown too), not paused, over or loading:
     // issue #197's pointer hidden and #199's screen kept on then.
     bool inSong() const override { return phase_ == Phase::Playing || phase_ == Phase::Waiting; }
+    bool renderPending() const override { return renderAsked_ && phase_ == Phase::Loading; }
     void onResume() override;
     void enter() override;
     void update(double dt) override;
@@ -248,7 +249,16 @@ private:
     // ---- Psych mode (play_psych.cpp)
     bool setupPsych();
     scene::CharacterPtr makeCharacter(const std::string& name, bool isPlayer, int slot);
+    static void codenameSide(psych::CharacterDef& def, bool isPlayer, int slot);
     void placeCharacter(scene::Character& c, int slot);
+    std::vector<std::shared_ptr<scene::Sprite>> beatSprites_;  // stage sprites that play on the beat (Codename's)
+    struct Follower {
+        scene::CharacterPtr c;
+        uint64_t seen = 0;  // the girlfriend's last pose it took
+    };
+    std::vector<Follower> followers_;  // Codename: the girlfriend's line's other characters
+    void addLineCharacters();
+    void updateFollowers();
     void loadScripts(bool afterHud);
     // The song's scripts that run for part of it (the chart's ghScriptTimes,
     // set on the advanced editor's timeline: issue #102), loaded when the
@@ -409,6 +419,8 @@ private:
     PlayRequest req_;
     const SongEntry* entry_ = nullptr;
     Phase phase_ = Phase::Loading;
+    // Recorded to a video (Render Mode, --render or Options > Rendering Mode).
+    bool renderAsked_ = false;
     std::future<Prepared> job_;
     Prepared prep_;
     std::string error_;
@@ -762,6 +774,7 @@ private:
     int splashLoc_[4] = {-1, -1, -1, -1};  // palette r, g, b; swap hsb
     bool splashShaders_ = false;
     void setupSplashes();
+    void preDrawNotes();  // Options > Pre-draw notes (issue #263)
     void builtinTypeLooks();
     int splashSheet(const std::string& key);  // -1 when there is no such atlas
     // A Psych splash on a receptor for a note of `type` (`hitColour`: the

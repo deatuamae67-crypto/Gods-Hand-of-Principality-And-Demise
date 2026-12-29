@@ -139,6 +139,8 @@ private:
     void drawSprite(const scene::Sprite& s, const scene::Camera& c);
     // One copy of the sprite, moved by (addX, addY) world pixels (a FlxBackdrop's tiles).
     void drawSpriteAt(const scene::Sprite& s, const scene::Camera& c, float addX, float addY);
+    // A frame of an Adobe Animate atlas: its pieces, each where its matrix puts it.
+    void drawAnimate(const scene::Sprite& s, const scene::Camera& c, float addX, float addY, size_t frame, float alpha);
     Texture2D* store(const std::string& file, Image img);  // uploads img (and frees it)
     void drawText(scene::Sprite& s, const scene::Camera& c);
     Font* font(const std::string& file);

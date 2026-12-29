@@ -139,7 +139,7 @@ bool chartName(const std::string& lowerName) {
 // Every chart format has one of these keys ("bpm" or "song" alone are also
 // in title screen and freeplay files).
 bool hasChartKey(std::string_view s) {
-    static const char* keys[] = {"\"notes\"", "\"sectionNotes\"", "\"scrollSpeed\"", "\"mustHitSection\""};
+    static const char* keys[] = {"\"notes\"", "\"sectionNotes\"", "\"scrollSpeed\"", "\"mustHitSection\"", "\"strumLines\""};
     for (const char* k : keys)
         if (s.find(k) != std::string_view::npos) return true;
     return false;
@@ -458,8 +458,11 @@ bool hasAudio(const fs::path& dir) {
     return false;
 }
 
+fs::path codenameCharts(const fs::path& songDir);
+
 // A content root holds data/<song>/ charts or songs/<song>/ audio (a Psych mod
-// folder, or the assets/ folder of a full game build).
+// folder, or the assets/ folder of a full game build; Codename Engine's
+// songs/<song>/charts/ too).
 bool isContentRoot(const fs::path& d) {
     const fs::path data = childDirI(d, "data");
     for (const fs::path& s : listDir(data, true)) {
@@ -467,7 +470,7 @@ bool isContentRoot(const fs::path& d) {
         if (equalsI(n, "songs") || (!notSongFolder(n) && hasChartFile(s))) return true;
     }
     for (const fs::path& s : listDir(childDirI(d, "songs"), true))
-        if (hasAudio(s) || hasChartFile(s)) return true;
+        if (hasAudio(s) || hasChartFile(s) || !codenameCharts(s).empty()) return true;
     return false;
 }
 
@@ -562,6 +565,12 @@ bool looksLikeChart(const fs::path& f, ChartPeek& pk) {
         // A loose file becomes a song of its own, so one without a single
         // note (a recovered header with only events) is left out.
         auto filled = [&](const json::Value* arr) { return arr && arr->type == json::Type::Array && d.size(*arr) > 0; };
+        if (isCodenameChart(d)) {  // Codename Engine's: notes in its strum lines
+            const json::Value* sl = d.get(d.root(), "strumLines");
+            for (size_t i = 0; sl && sl->type == json::Type::Array && i < d.size(*sl); ++i)
+                if (filled(d.get(d.at(*sl, i), "notes"))) return true;
+            return false;
+        }
         notes = d.get(sv, "notes");
         if (!notes) return filled(d.get(sv, "sectionNotes"));  // a lone section
         if (notes->type == json::Type::Object) {               // V-Slice: notes per difficulty
@@ -718,6 +727,27 @@ std::string metadataSongName(const fs::path& meta) {
     return std::string(d.strOr(d.get(d.root(), "songName"), ""));
 }
 
+// The song's audio in a folder: Inst, Voices, Voices-<who> (or Voices_<who>).
+void audioFilesInto(SongEntry& e, const fs::path& dir) {
+    for (const fs::path& f : listDir(dir, false)) {
+        const std::string n = toLower(pathStr(f.filename()));
+        if (!isAudioExt(n)) continue;
+        const std::string stem = toLower(pathStr(f.stem()));
+        const std::string p = pathStr(f);
+        if (stem == "inst") e.inst = p;
+        else if (stem == "voices") e.voices = p;
+        else if (stem.rfind("voices-", 0) == 0 || stem.rfind("voices_", 0) == 0) {
+            const std::string suf = stem.substr(7);
+            if (suf == "player" || suf == "bf" || suf == "boyfriend" || suf == "playable") e.voicesP = p;
+            else if (suf == "opponent" || suf == "dad" || suf == "opp" || suf == "enemy") e.voicesO = p;
+            else if (e.voicesO.empty()) e.voicesO = p;
+            else if (e.voicesP.empty()) e.voicesP = p;
+        } else if (e.inst.empty() && stem.rfind("inst", 0) == 0) {
+            e.inst = p;  // e.g. Inst-erect.ogg when no plain Inst exists
+        }
+    }
+}
+
 void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, const std::string& audioDirS,
                     const std::string& source, const std::string& modRoot) {
     const fs::path dir = toPath(dirS);
@@ -853,31 +883,77 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
         for (auto& f : labelled(charts)) { e.diffs.push_back(f.first); e.chartPaths.push_back(f.second); }
     }
 
-    if (!audioDirS.empty()) {
-        for (const fs::path& f : listDir(toPath(audioDirS), false)) {
-            const std::string n = toLower(pathStr(f.filename()));
-            if (!isAudioExt(n)) continue;
-            const std::string stem = toLower(pathStr(f.stem()));
-            const std::string p = pathStr(f);
-            if (stem == "inst") e.inst = p;
-            else if (stem == "voices") e.voices = p;
-            else if (stem.rfind("voices-", 0) == 0 || stem.rfind("voices_", 0) == 0) {
-                const std::string suf = stem.substr(7);
-                if (suf == "player" || suf == "bf" || suf == "boyfriend" || suf == "playable") e.voicesP = p;
-                else if (suf == "opponent" || suf == "dad" || suf == "opp" || suf == "enemy") e.voicesO = p;
-                else if (e.voicesO.empty()) e.voicesO = p;
-                else if (e.voicesP.empty()) e.voicesP = p;
-            } else if (e.inst.empty() && stem.rfind("inst", 0) == 0) {
-                e.inst = p;  // e.g. Inst-erect.ogg when no plain Inst exists
-            }
-        }
-    }
+    if (!audioDirS.empty()) audioFilesInto(e, toPath(audioDirS));
     if (e.autoChart && e.inst.empty()) {
         // Any single audio file will do as the instrumental.
         for (const fs::path& f : listDir(toPath(audioDirS.empty() ? dirS : audioDirS), false))
             if (isAudioExt(toLower(pathStr(f.filename())))) { e.inst = pathStr(f); break; }
         if (e.inst.empty()) return;
     }
+    songs.push_back(e);
+}
+
+// Codename Engine's song folder: songs/<song>/charts/ with a chart a
+// difficulty (normal.json, hard.json...), the audio in songs/<song>/song/
+// (Inst.ogg, Voices.ogg, Voices-<who>.ogg) and the song's tempo, name,
+// colour and difficulties in songs/<song>/meta.json. Its charts folder, or
+// none.
+fs::path codenameCharts(const fs::path& songDir) {
+    const fs::path c = childDirI(songDir, "charts");
+    return !c.empty() && hasChartFile(c) ? c : fs::path();
+}
+
+void scanCodenameSong(std::vector<SongEntry>& songs, const fs::path& dir, const fs::path& charts,
+                      const std::string& source, const std::string& modRoot) {
+    const std::string folder = pathStr(dir.filename());
+    SongEntry e;
+    e.title = prettyName(folder);
+    e.subtitle = source;
+    e.id = "custom:" + source + "/" + songPathName(folder);
+    e.color = colorFor(e.id);
+    e.modRoot = modRoot;
+    e.dataDir = pathStr(dir) + "/";
+    e.songKey = folder;
+    std::vector<std::string> order;  // meta.json's difficulties, in its order
+    for (const fs::path& f : listDir(dir, false)) {
+        if (!equalsI(pathStr(f.filename()), "meta.json")) continue;
+        e.metaPath = pathStr(f);  // given to the chart's parser, as V-Slice's metadata is
+        std::string text;
+        json::Document d;
+        if (!readTextFile(e.metaPath, text) || !d.parse(text) || d.root().type != json::Type::Object) break;
+        const json::Value& m = d.root();
+        const std::string t(d.strOr(d.get(m, "displayName"), d.strOr(d.get(m, "name"), "")));
+        if (!t.empty()) e.title = t;
+        if (const std::string_view c = d.strOr(d.get(m, "color"), ""); !c.empty())
+            e.color = psych::parseColor(c, 0xFF000000u | e.color) & 0xFFFFFFu;
+        if (const json::Value* df = d.get(m, "difficulties"); df && df->type == json::Type::Array)
+            for (size_t i = 0; i < d.size(*df); ++i) order.push_back(toLower(d.str(d.at(*df, i))));
+        break;
+    }
+    std::vector<std::pair<std::string, std::string>> found;
+    for (const fs::path& c : chartsIn(charts)) {
+        std::string diff = prettyName(chartStem(c));
+        for (auto& f : found)
+            if (equalsI(f.first, diff)) diff += " (2)";
+        found.push_back({diff, pathStr(c)});
+    }
+    if (found.empty()) return;
+    auto rank = [&](const std::string& d) {
+        const auto it = std::find(order.begin(), order.end(), toLower(d));
+        return size_t(it - order.begin());
+    };
+    std::stable_sort(found.begin(), found.end(), [&](const auto& a, const auto& b) {
+        const size_t ra = rank(a.first), rb = rank(b.first);
+        if (ra != rb) return ra < rb;
+        const int oa = diffOrder(a.first), ob = diffOrder(b.first);
+        return oa != ob ? oa < ob : a.first < b.first;
+    });
+    for (auto& f : found) {
+        e.diffs.push_back(f.first);
+        e.chartPaths.push_back(f.second);
+    }
+    const fs::path audio = childDirI(dir, "song");
+    audioFilesInto(e, audio.empty() ? dir : audio);
     songs.push_back(e);
 }
 
@@ -1206,7 +1282,10 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
             for (const fs::path& s : listDir(songsDir, true)) {
                 const std::string name = pathStr(s.filename());
                 if (done.count(fuzzyKey(name))) continue;
-                if (hasChartFile(s)) {
+                if (const fs::path cn = codenameCharts(s); !cn.empty()) {  // Codename Engine's songs/<song>/charts/
+                    scanCodenameSong(songs, s, cn, source, pathStr(root) + "/");
+                    done.insert(fuzzyKey(name));
+                } else if (hasChartFile(s)) {
                     scanSongFolder(songs, pathStr(s), pathStr(s), source, pathStr(root) + "/");
                     done.insert(fuzzyKey(name));
                 } else if (hasAudio(s)) {

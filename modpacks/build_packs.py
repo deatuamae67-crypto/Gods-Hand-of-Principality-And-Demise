@@ -10,7 +10,7 @@ Needs git, git-lfs and an authenticated gh. Run with --local <dir> [<out>] to
 only pack a folder that is already on disk (used for testing; a folder of
 modpacks/ with its make.txt done).
 
-Four kinds of packs:
+Five kinds of packs:
   preserve <folder>                 keep prior assets, never build from a counted source
   <folder>                          mods/<folder> of the "source" repository (Git LFS)
   drive <folder> <zip>=<id> ...     zips already built (by this script's --local mode) and
@@ -19,6 +19,12 @@ Four kinds of packs:
                                     name with spaces: drive "My Mod" ...)
   local <folder>                    modpacks/<folder> of this repository: charts made with
                                     the game itself (local "charts made in sniff")
+  archive <folder> <id>             a mod as its author shares it on Google Drive (public
+                                    link): a .7z or .zip of a Codename Engine or Psych build;
+                                    downloaded, checked (no path out of it), unpacked, and
+                                    its mod's folder (mods/<name>/) packed as the others -
+                                    the build's programs, libraries and its own assets/
+                                    are left out (issue #264)
 
 A local pack's folder can have a make.txt (not put in the zip) for what the
 repository cannot hold, made when the pack is built, one step a line:
@@ -60,7 +66,7 @@ def slug(name):
 
 
 def read_list():
-    source, commit, folders, drive, local = None, None, [], {}, set()
+    source, commit, folders, drive, local, archive = None, None, [], {}, set(), {}
     preserved = set()
     for line in open(os.path.join(HERE, 'packs.txt'), encoding='utf-8'):
         line = line.strip()
@@ -71,6 +77,12 @@ def read_list():
         elif line.startswith('drive '):
             _, folder, *zips = shlex.split(line)  # a folder name with spaces is quoted
             drive[folder] = [tuple(z.split('=', 1)) for z in zips]
+            folders.append(folder)
+        elif line.startswith('archive '):
+            _, folder, file_id = shlex.split(line)
+            if not re.fullmatch(r'[A-Za-z0-9_-]{10,}', file_id):
+                raise SystemExit('not a Drive file id: ' + line)
+            archive[folder] = file_id
             folders.append(folder)
         elif line.startswith('preserve '):
             _, folder = shlex.split(line)
@@ -86,16 +98,86 @@ def read_list():
             folders.append(line)
     if any(folders.count(f) != 1 for f in preserved):
         raise SystemExit('preserved packs must not also be scheduled')
-    return source, commit, folders, drive, local, preserved
+    return source, commit, folders, drive, local, archive, preserved
 
 
-def fetch_drive(file_id, out):
+ZIP_SIG, SEVEN_SIG = b'PK\x03\x04', b'7z\xbc\xaf\x27\x1c'
+
+
+def fetch_drive(file_id, out, kinds=(ZIP_SIG,)):
     """Downloads a publicly shared Google Drive file (large files skip the virus-scan page)."""
     url = 'https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t' % file_id
     run('curl', '-sS', '-f', '-L', '--retry', '5', '--retry-all-errors', '-o', out, url)
     with open(out, 'rb') as fh:
-        if fh.read(4) != b'PK\x03\x04':
-            raise SystemExit('not a zip (is the Drive file shared with "anyone with the link"?): ' + file_id)
+        head = fh.read(6)
+    if not any(head.startswith(k) for k in kinds):
+        raise SystemExit('not a %s (is the Drive file shared with "anyone with the link"?): %s'
+                         % (' or '.join('zip' if k == ZIP_SIG else '7z' for k in kinds), file_id))
+
+
+def seven_zip():
+    """7-Zip, for an archive pack (the runners have it; installed if not)."""
+    tool = shutil.which('7z') or shutil.which('7za')
+    if not tool:
+        run(os.path.join(os.path.dirname(HERE), 'tools', 'ci_apt_install.sh'), 'p7zip-full')
+        tool = shutil.which('7z') or shutil.which('7za')
+    if not tool:
+        raise SystemExit('7-Zip is needed for archive packs')
+    return tool
+
+
+def unpack_archive(path, out):
+    """A mod's .7z or .zip unpacked into out, its entries checked first: none
+    may go out of it (an absolute path, a drive letter, ..) or be a link."""
+    tool = seven_zip()
+    listing = run(tool, 'l', '-slt', '-ba', path, capture=True)
+    names = []
+    for block in listing.split('\n\n'):
+        fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
+        name = fields.get('Path')
+        if not name:
+            continue
+        parts = name.replace('\\', '/').split('/')
+        if name.startswith(('/', '\\')) or re.match(r'^[A-Za-z]:', name) or '..' in parts:
+            raise SystemExit('archive entry outside the archive: %r' % name)
+        attrs = fields.get('Attributes', '')
+        if fields.get('Symbolic Link') or re.search(r'(^|\s)-?l[r-][w-]', attrs):  # a Unix mode "lrwx..."
+            raise SystemExit('archive entry is a link: %r' % name)
+        names.append(name)
+    if not names:
+        raise SystemExit('empty archive: ' + path)
+    os.makedirs(out, exist_ok=True)
+    run(tool, 'x', '-y', '-o' + out, path)
+    for dp, dn, fn in os.walk(out):
+        for n in dn + fn:
+            p = os.path.join(dp, n)
+            if os.path.islink(p):
+                raise SystemExit('archive made a link: ' + p)
+
+
+SKIPPED = {'.exe', '.dll', '.ndll', '.so', '.dylib', '.bat', '.cmd', '.sh', '.ps1', '.vbs', '.lnk', '.pdb'}
+
+
+def archive_mod(top):
+    """The mod's own folder in an unpacked build: mods/<name>/ with its songs
+    or data (the first, by name, if there are several)."""
+    found = []
+    for dp, dn, fn in os.walk(top):
+        dn.sort()
+        if os.path.basename(dp).lower() == 'mods':
+            for d in dn:
+                root = os.path.join(dp, d)
+                if any(os.path.isdir(os.path.join(root, s)) for s in ('songs', 'data')):
+                    found.append(root)
+            dn[:] = []
+    if not found:
+        raise SystemExit('no mods/<name>/ with songs or data in the archive')
+    root = found[0]
+    for dp, dn, fn in os.walk(root):  # what no mod needs: programs and libraries
+        for f in fn:
+            if os.path.splitext(f)[1].lower() in SKIPPED:
+                os.remove(os.path.join(dp, f))
+    return root
 
 
 def deflated_size(path):
@@ -238,7 +320,7 @@ def main():
         out = os.path.abspath(sys.argv[3] if len(sys.argv) > 3 else '.')
         path = os.path.abspath(sys.argv[2].rstrip('/'))
         name = os.path.basename(path)
-        if os.path.dirname(path) == HERE and name in read_list()[-1]:
+        if os.path.dirname(path) == HERE and name in read_list()[-1]:  # preserved
             raise SystemExit('pack needs an explicit record source: ' + name)
         steps = read_recipe(name) if os.path.dirname(path) == HERE else []  # a folder of modpacks/: its make.txt too
         for p in pack(stage(name, steps, out) if steps else path, name, out):
@@ -246,7 +328,7 @@ def main():
         if steps:
             shutil.rmtree(os.path.join(out, 'stage'), ignore_errors=True)
         return
-    source, commit, folders, drive, local, preserved = read_list()
+    source, commit, folders, drive, local, archive, preserved = read_list()
     scheduled = [f for f in folders if f not in preserved]
     work = os.path.abspath('modpack-work')
     os.makedirs(work, exist_ok=True)
@@ -275,7 +357,7 @@ def main():
     repo = os.path.join(work, 'src')
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1', GIT_TERMINAL_PROMPT='0')
     reachable = os.path.isdir(repo)
-    if any(f not in drive and f not in local for f in scheduled) and not reachable:
+    if any(f not in drive and f not in local and f not in archive for f in scheduled) and not reachable:
         # The source repository can be private: the workflow's token reads this
         # repository only. Then the packs made from it stay as the release has
         # them, and the others (Drive, this repository's folders) are made.
@@ -290,6 +372,8 @@ def main():
     for f in scheduled:
         if f in drive:
             current[f] = 'drive:' + ' '.join('%s=%s' % z for z in drive[f])
+        elif f in archive:
+            current[f] = 'archive:' + archive[f]
         elif f in local:
             # The folder's git tree, and those of what its make.txt takes.
             trees = [(run('git', 'rev-parse', '--verify', '--quiet', 'HEAD:modpacks/' + p, capture=True, check=False, cwd=HERE) or '').strip()
@@ -308,7 +392,7 @@ def main():
         if published(f) and f not in state and current[f]:
             state[f] = current[f]  # built before the state was kept: as it is now
     todo = [f for f in scheduled if not published(f) or (current[f] and state.get(f) != current[f])]
-    unreadable = [f for f in todo if f not in drive and f not in local and not reachable]
+    unreadable = [f for f in todo if f not in drive and f not in local and f not in archive and not reachable]
     todo = [f for f in todo if f not in unreadable]
     gone = [f for f in manifest if f not in folders]
     print('packs to build:', todo or 'none', flush=True)
@@ -357,6 +441,24 @@ def main():
         state[folder] = current[folder]
         write_manifest()
         drop_unused(old)
+    for folder in [f for f in todo if f in archive]:
+        got = os.path.join(work, 'archive.bin')
+        unpacked = os.path.join(work, 'archive')
+        shutil.rmtree(unpacked, ignore_errors=True)
+        fetch_drive(archive[folder], got, kinds=(SEVEN_SIG, ZIP_SIG))
+        unpack_archive(got, unpacked)
+        os.remove(got)
+        parts = pack(archive_mod(unpacked), folder, work)
+        shutil.rmtree(unpacked, ignore_errors=True)
+        for p in parts:
+            run('gh', 'release', 'upload', TAG, p, '--clobber')
+            have.add(os.path.basename(p))
+            os.remove(p)
+        old = manifest.get(folder, [])
+        manifest[folder] = [os.path.basename(p) for p in parts]
+        state[folder] = current[folder]
+        write_manifest()
+        drop_unused(old)
     for folder in [f for f in todo if f in local]:
         steps = read_recipe(folder)
         # Its media are in Git LFS (.gitattributes): the checkout has their pointers.
@@ -374,7 +476,7 @@ def main():
         state[folder] = current[folder]
         write_manifest()
         drop_unused(old)
-    todo = [f for f in todo if f not in drive and f not in local]
+    todo = [f for f in todo if f not in drive and f not in local and f not in archive]
     if todo:
         for folder in todo:
             run('git', 'sparse-checkout', 'set', '--no-cone', '/mods/' + folder + '/', cwd=repo, env=env)

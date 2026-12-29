@@ -3,26 +3,33 @@
 # own, made once outside the workflow. The game's own .ghx writer wrote each
 # one, packed as it came, so the chart was never whole on the disk that
 # made it; the chart files are kept here as they are (the split .ghx files,
-# 1.2 MB at most, as plain files; a .ghx.zst would go in Git LFS) and
+# 3 MB at most, as plain files; a .ghx.zst would go in Git LFS) and
 # stored in the zip as they are, and the game plays them packed.
 # stream_pack.py (mod-packs.yml) builds each zip below that the release
 # lacks, and on main the ones made from another recipe; this file is not in
 # the zips.
 
 # Abode of the Dead (issue #251): the chart of "JS Bambi Fansong Charts" with
-# its spam at 10^12 and 10^24 BPM (1.04 x 10^27 notes) - its split .ghx,
-# every note a bit of its own packed by the game's context mixing (3.0.5),
-# 93 KB, and the same chart as .ghc and .ghn, its light charts - and two
-# more .ghx, its spam faster still: Googol (10^97 BPM, 1.04 x 10^100 notes)
-# and Max (10^305 BPM, 1.27 x 10^308 notes, the most the game plays) - with
-# the song's audio, stage, characters, scripts, events and note type, the
-# mod's. They need Pulseforge Rewrite 3.0.6 (tempos past 2^53 steps).
+# its spam at 10^12 and 10^24 BPM (1.04 x 10^27 notes) - its split .ghx of
+# 93 KB packed by the game's context mixing (3.0.6, version 3: each stack's
+# notes coded as one number, a count - issue #266), and the same chart as
+# .ghc and .ghn, its light charts - two more .ghx of 3.0.6 with its spam
+# faster still, as counts too: Googol (10^97 BPM, 1.04 x 10^100 notes) and
+# Max (10^305 BPM, 1.27 x 10^308 notes) - and two with every note coded on
+# its own (3.0.7, version 4: every block of 2^20 notes): Every Note (10^12
+# and 10^13 BPM, 1.06 x 10^16 notes, 79 KB) and Every Note Max (10^12 and
+# 10^15 BPM, 1.04 x 10^18 notes, 2.8 MB) - with the song's audio, stage,
+# characters, scripts, events and note type, the mod's. GHX, Googol and Max
+# need Pulseforge Rewrite 3.0.6 (tempos past 2^53 steps), Every Note and
+# Every Note Max 3.0.7.
 zip GodsHand-mod-chart-requests-abode-of-the-dead.zip
 copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHX.ghx" data/abode-of-the-dead/abode-of-the-dead-GHX.ghx
 copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHC.ghc" data/abode-of-the-dead/abode-of-the-dead-GHC.ghc
 copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-GHN.ghn" data/abode-of-the-dead/abode-of-the-dead-GHN.ghn
 copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-Googol.ghx" data/abode-of-the-dead/abode-of-the-dead-Googol.ghx
 copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-Max.ghx" data/abode-of-the-dead/abode-of-the-dead-Max.ghx
+copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note.ghx" "data/abode-of-the-dead/abode-of-the-dead-Every Note.ghx"
+copy "chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx" "data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx"
 copy "chart requests/data/abode-of-the-dead/fadeEvents.lua" data/abode-of-the-dead/fadeEvents.lua
 copy "chart requests/data/abode-of-the-dead/script.lua" data/abode-of-the-dead/script.lua
 copy "chart requests/data/abode-of-the-dead/shake.lua" data/abode-of-the-dead/shake.lua

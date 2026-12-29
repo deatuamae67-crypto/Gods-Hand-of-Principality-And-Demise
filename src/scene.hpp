@@ -15,9 +15,11 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <variant>
 #include <vector>
 
+#include "animate_atlas.hpp"
 #include "psych.hpp"
 
 namespace gh::scene {
@@ -64,7 +66,9 @@ private:
 struct Graphic {
     std::vector<std::string> files;          // PNG paths, one per texture
     std::vector<std::pair<int, int>> sizes;  // texture sizes
-    std::vector<psych::AtlasFrame> frames;
+    // Its frames; an Adobe Animate atlas's grow as animations ask for them
+    // (animFrames), so they can change on a shared, const graphic.
+    mutable std::vector<psych::AtlasFrame> frames;
     bool solid = false;
     uint32_t solidColor = 0xFFFFFFFF;        // ARGB
     // A picture from images/icons/: a health icon a script added beside
@@ -74,8 +78,21 @@ struct Graphic {
     // XML, JSON or packer text beside it: the game shows the picture whole,
     // where Flixel gives the sprite no frames at all (checkEmptyFrame).
     bool noFrameData = false;
+    // An Adobe Animate texture atlas (images/<key>/Animation.json): frame i
+    // draws pieces[i], pieces of the spritemaps (files) each with its own
+    // matrix; `made` finds a frame already made (symbol, frame, stage matrix).
+    std::shared_ptr<const psych::AnimateAtlas> animate;
+    mutable std::vector<std::vector<psych::AnimatePiece>> pieces;
+    mutable std::map<std::tuple<int, int, bool>, int> made;
 };
 using GraphicPtr = std::shared_ptr<const Graphic>;
+
+// The frames of an animation of a graphic: Flixel's addByPrefix (or
+// addByIndices, with indices) for an atlas; for an Adobe Animate atlas, the
+// frames of a label of its main timeline or of a symbol (labelsFirst: which
+// is looked for first), made as they are asked for.
+std::vector<int> animFrames(const Graphic& g, std::string_view prefix, const std::vector<int>& indices = {},
+                            bool labelsFirst = true, bool stageMatrix = false);
 
 class GraphicCache {
 public:
@@ -90,6 +107,7 @@ public:
 
 private:
     bool loadPng(const std::string& key, std::string& path, int& w, int& h);
+    bool loadAnimate(Graphic& g, const std::string& key, const std::string& animationJson);
     const Files& files_;
     std::map<std::string, GraphicPtr> cache_;
 };
@@ -169,6 +187,12 @@ public:
     bool hitboxOffset = false;
     float scaleX = 1, scaleY = 1, scrollX = 1, scrollY = 1;
     float angle = 0, alpha = 1;
+    // How much the camera's zoom reaches it: 1 all of it, 0 none (Codename
+    // Engine's zoomFactor: a sky that stays its size as the camera zooms).
+    float zoomFactor = 1;
+    // A stage sprite that plays its animation on the beat (every
+    // `beatEvery` beats; Codename's type="beat"), 0 if it does not.
+    int beatEvery = 0;
     uint32_t color = 0xFFFFFF;
     // Flixel's colorTransform: each pixel's red, green, blue and alpha times
     // a multiplier, plus an offset (-255..255). The red, green and blue
@@ -330,6 +354,7 @@ struct Camera {
     uint32_t fadeColor = 0xFF000000;
     float fadeDur = 0, fadeTime = 0, fadeAlpha = 0;
     bool fadeIn = false;
+    bool fadeClears = false;  // the fade goes at its end (Codename's reversed flash)
     uint32_t bgColor = 0;
     std::vector<ShaderPtr> filters;  // camera shaders (ShaderFilter), applied in order
     void update(double dt, unsigned seed);

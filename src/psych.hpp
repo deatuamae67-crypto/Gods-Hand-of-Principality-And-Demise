@@ -79,12 +79,22 @@ struct CharacterDef {
     // JS Engine's noteskin (issue #79): the notes and receptors of the
     // character's side drawn with images/noteskins/<noteskin>.png.
     std::string noteskin;
+    // An Adobe Animate atlas's animations: frame labels first (V-Slice's),
+    // else symbols first (Codename Engine's), placed as on Animate's stage
+    // (Codename's applyStageMatrix) or not.
+    bool animateLabels = true, stageMatrix = false;
+    // Codename Engine's XML: its camera offset is added on either side, and
+    // made for the player's side (isPlayer) or not: used on the other one,
+    // its left and right animations swap.
+    bool codename = false, codenamePlayer = false;
     const AnimDef* find(std::string_view anim) const;
 };
 
-// Psych 0.4-1.0 character JSON, plus V-Slice "data/characters" (sparrow /
-// multisparrow render types).
+// Psych 0.4-1.0 character JSON, plus V-Slice "data/characters" (sparrow,
+// multisparrow and animateatlas render types).
 bool parseCharacter(std::string_view json, CharacterDef& out, std::string& err);
+// Codename Engine's data/characters/<name>.xml (<character> with <anim>s).
+bool parseCodenameCharacter(std::string_view xml, std::string_view name, CharacterDef& out, std::string& err);
 
 // ----------------------------------------------------------------- stages --
 struct StageObject {  // Psych 0.7.3+ stage editor objects
@@ -96,6 +106,9 @@ struct StageObject {  // Psych 0.7.3+ stage editor objects
     bool flipX = false, flipY = false, antialiasing = true;
     std::vector<AnimDef> anims;
     std::string firstAnim;
+    bool animateLabels = true;  // an Adobe Animate atlas: labels before symbols (not for Codename's stages)
+    float zoomFactor = 1;       // how much the camera's zoom changes it (Codename's zoomfactor)
+    int beatEvery = 0;          // plays its first animation every this many beats (Codename's type="beat")
 };
 
 struct StageDef {
@@ -104,10 +117,14 @@ struct StageDef {
     bool pixel = false, hideGf = false;
     float bf[2] = {770, 100}, gf[2] = {400, 130}, dad[2] = {100, 100};
     float camBf[2] = {0, 0}, camGf[2] = {0, 0}, camDad[2] = {0, 0};
+    float charScroll[3] = {1, 1, 0.95f};  // the boyfriend's, the opponent's and the girlfriend's scroll factors
     double camSpeed = 1.0;
     std::vector<StageObject> objects;
 };
 bool parseStage(std::string_view json, StageDef& out, std::string& err);
+// Codename Engine's data/stages/<name>.xml: its sprites (images under its
+// folder), solids and where the characters stand, in drawing order.
+bool parseCodenameStage(std::string_view xml, StageDef& out, std::string& err);
 
 // ----------------------------------------------------------------- events --
 struct ChartEvent {

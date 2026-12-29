@@ -42,6 +42,7 @@
 #include "chart_binary.hpp"
 #include "count_charts.hpp"
 #include "common.hpp"
+#include "json.hpp"
 #include "flp_import.hpp"
 #include "flp_song.hpp"
 #include "ghx_chart.hpp"
@@ -1774,9 +1775,40 @@ bool pastGhx(Chart& c) {
 
 }  // namespace
 
+// Codename Engine's chart (songs/<song>/charts/<difficulty>.json): what its
+// song's folder adds, its meta.json (the tempo, the name) and events.json
+// (the events of every difficulty), as {"codenameSong": true, "meta": ...,
+// "events": ...} for parseChart; "" for any other chart.
+static std::string codenameSongFor(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    if (slash == std::string::npos || slash == 0) return "";
+    const size_t up = path.find_last_of("/\\", slash - 1);
+    if (up == std::string::npos || !equalsI(std::string_view(path).substr(up + 1, slash - up - 1), "charts")) return "";
+    std::string head;
+    if (!vfs::readHead(path, head, 1u << 20) || head.find("\"strumLines\"") == std::string::npos) return "";
+    const std::string song = path.substr(0, up + 1);
+    auto piece = [&](const char* name) {
+        std::string t;
+        if (!vfs::read(song + name, t, 64u << 20)) return std::string("null");
+        if (t.size() >= 3 && (unsigned char)t[0] == 0xEF && (unsigned char)t[1] == 0xBB && (unsigned char)t[2] == 0xBF) t.erase(0, 3);
+        json::Document d;  // only a whole, sound file
+        return d.parse(t) && d.root().type == json::Type::Object ? t : std::string("null");
+    };
+    const std::string meta = piece("meta.json"), events = piece("events.json");
+    if (meta == "null" && events == "null") return "";
+    return "{\"codenameSong\":true,\"meta\":" + meta + ",\"events\":" + events + "}";
+}
+
 bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Chart& out, std::string& err,
                    std::string_view vsliceMetadata, size_t streamThreshold, bool extraKeys) {
     if (hasGhxExtension(pathIn)) return loadGhxChart(pathIn,difficulty,out,err,extraKeys);  // read where it is, a zip too
+    // A Codename chart: its song's meta.json and events.json, found beside
+    // its charts/ folder (in place of the meta.json alone a song list gives).
+    std::string codenameSong;
+    if (endsWithI(pathIn, ".json")) {
+        codenameSong = codenameSongFor(pathIn);
+        if (!codenameSong.empty()) vsliceMetadata = codenameSong;
+    }
     std::string path = pathIn;
     if (vfs::inZip(pathIn)) {  // a mod read inside its zip (2.9.1)
         uint64_t size = 0;

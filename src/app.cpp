@@ -1468,9 +1468,11 @@ void App::frame() {
 void App::drawFpsPanel() {
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
+    // A song loading to be recorded (issue #263): the counter as it will be.
+    const bool pending = !rec && state_ && state_->renderPending();
     fpsPanelBottom_ = 0;
     fpsPanelRect_ = {};
-    if (!rec && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
+    if (!rec && !pending && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
     if ((s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
@@ -1501,7 +1503,9 @@ void App::drawFpsPanel() {
     // into its picture (the letters as sharp as at 100%).
     const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
-                      int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9;
+                      int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9 |
+                      int(pending) << 11 | int(s.renderFpsShow) << 12 | int(s.realFpsShow) << 13 |
+                      clampv(s.renderFpsText, 0, kRenderFpsTextCount - 1) << 14;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1567,11 +1571,15 @@ void App::refreshFpsPanel() {
     }
     // Render Mode (issue #247): the rendering speed - the video frames made
     // each real second (the loops, a subframe each, over the subframes of a
-    // frame) - against the video's frame rate, in the look's colours.
-    const int recLook = renderer.active() ? clampv(s.fpsRender, 0, 2) : -1;
+    // frame) - against the video's frame rate, in the look's colours. While
+    // a song to be recorded loads (issue #263), the game's own frame rate
+    // against the frame rate its video will have.
+    const bool recording = renderer.active();
+    const bool pendingRec = !recording && state_ && state_->renderPending();
+    const int recLook = recording || pendingRec ? clampv(s.fpsRender, 0, 2) : -1;
+    const int vf = std::max(1, recording ? renderer.options().fps : s.renderFps);
+    const int rf = recording ? int(fps / float(std::max(1, renderSubframes())) + 0.5f) : f;
     if (recLook > 0) {
-        const int vf = std::max(1, renderer.options().fps);
-        const int rf = int(fps / float(std::max(1, renderSubframes())) + 0.5f);
         if (look == kFpsLookOwn || look == kFpsLookPsych) fpsCol = rf < vf / 2 ? Color{255, 90, 90, 255} : WHITE;
         else if (look == kFpsLookHSlice) {
             auto part = [](double x, double lo, double hi) { return hi > lo ? std::clamp((x - lo) / (hi - lo), 0.0, 1.0) : 1.0; };
@@ -1581,16 +1589,22 @@ void App::refreshFpsPanel() {
         }
     }
     const Color dim = own ? Color{205, 205, 215, 255} : s.showFps || recLook > 0 ? fpsCol : WHITE;
-    if (recLook == 0) {  // recording: the video's resolution and frame rate
+    if (recLook == 0 && recording) {  // recording: the video's resolution and frame rate
         const RenderOptions& o = renderer.options();
         lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
     }
     if (recLook > 0) {
-        const int rf = int(fps / float(std::max(1, renderSubframes())) + 0.5f);
+        // Rendering Mode's words, or the counter in its look, with the
+        // video's frame rate and the real one as Render FPS Show and Real
+        // Time FPS Show say (issue #263: "FPS: 60 (43) - Rendering Mode - No GC").
         std::string l;
-        if (recLook == 1) l = TextFormat("FPS: %d - Rendering Mode - No GC", rf);
-        else l = own ? TextFormat("%d FPS", rf) : TextFormat("FPS: %d", rf);
-        lines.push_back({l, fpsCol});
+        if (recLook == 1) l = renderFpsLine(s.renderFpsText, vf, rf, s.renderFpsShow, s.realFpsShow);
+        else if (s.renderFpsShow && s.realFpsShow) l = own ? TextFormat("%d FPS (%d)", vf, rf) : TextFormat("FPS: %d (%d)", vf, rf);
+        else if (s.renderFpsShow || s.realFpsShow) {
+            const int one = s.renderFpsShow ? vf : rf;
+            l = own ? TextFormat("%d FPS", one) : TextFormat("FPS: %d", one);
+        }
+        if (!l.empty()) lines.push_back({l, fpsCol});
     } else if (s.showFps) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
         // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
@@ -1839,6 +1853,8 @@ void App::stopRender() {
     if (!renderer.active()) return;
     lastRenderReal = std::max(0.0, nowSec() - renderStartReal_);
     lastRenderVideo = double(renderer.frames()) * renderer.frameTime();
+    lastRenderFps = renderer.options().fps;
+    lastRenderFrames = (unsigned long long)renderer.frames();
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);

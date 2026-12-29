@@ -285,6 +285,98 @@ GraphicPtr GraphicCache::image(const std::string& key, int gw, int gh, bool anim
     return g;
 }
 
+// An Adobe Animate texture atlas: images/<key>/Animation.json with its
+// spritemaps (spritemap1.json and its picture, spritemap2...). Its frame 0 is
+// the first frame of its main timeline, whose size every frame takes.
+bool GraphicCache::loadAnimate(Graphic& g, const std::string& key, const std::string& animationJson) {
+    std::string anim;
+    if (!readFile(animationJson, anim)) return false;
+    std::vector<std::string> maps;
+    for (int i = 0; i <= 64; ++i) {
+        const std::string path = files_.find("images/" + key + "/spritemap" + (i ? std::to_string(i) : std::string()) + ".json");
+        if (path.empty()) {
+            if (i >= 1) break;
+            continue;
+        }
+        std::string t;
+        if (readFile(path, t)) maps.push_back(std::move(t));
+    }
+    auto a = std::make_shared<psych::AnimateAtlas>();
+    std::string err;
+    if (!a->parse(anim, maps, &err)) {
+        missing.push_back(key + " (" + err + ")");
+        return false;
+    }
+    for (const std::string& image : a->images) {
+        std::string stem = image;
+        if (endsWithI(stem, ".png")) stem.resize(stem.size() - 4);
+        std::string png;
+        int w = 0, h = 0;
+        if (!loadPng(key + "/" + stem, png, w, h)) {
+            missing.push_back(key + "/" + stem);
+            return false;
+        }
+        g.files.push_back(png);
+        g.sizes.push_back({w, h});
+    }
+    int symbol = -1;  // the main timeline, else the first symbol with frames
+    if (a->length(-1) <= 0)
+        for (int i = 0; symbol < 0 && a->length(i) > 0; ++i) symbol = i;
+    std::vector<psych::AnimatePiece> pieces;
+    a->flatten(symbol, 0, false, pieces);
+    // Its box as a trimmed frame's: drawn from (-fx, -fy) of the symbol's
+    // space, whose (0, 0) is the sprite's place.
+    psych::AtlasFrame f;
+    f.name = key;
+    float box[4];
+    if (a->bounds(pieces, box)) {
+        f.fw = std::max(1.0f, box[2] - box[0]);
+        f.fh = std::max(1.0f, box[3] - box[1]);
+        f.fx = -box[0];
+        f.fy = -box[1];
+    } else {
+        f.fw = f.fh = 1;
+    }
+    f.w = f.fw;
+    f.h = f.fh;
+    g.frames.assign(1, f);
+    g.pieces.assign(1, std::move(pieces));
+    g.made[std::make_tuple(symbol, 0, false)] = 0;
+    g.animate = std::move(a);
+    return true;
+}
+
+std::vector<int> animFrames(const Graphic& g, std::string_view prefix, const std::vector<int>& indices, bool labelsFirst,
+                            bool stageMatrix) {
+    if (!g.animate)
+        return indices.empty() ? psych::framesByPrefix(g.frames, prefix) : psych::framesByIndices(g.frames, prefix, indices);
+    psych::AnimateAtlas::Clip clip;
+    if (g.frames.empty() || !g.animate->find(prefix, labelsFirst, clip)) return {};
+    std::vector<int> out;
+    auto add = [&](int i) {
+        if (i < 0 || i >= clip.length) return;  // as addByIndices skips a frame it does not have
+        const auto key = std::make_tuple(clip.symbol, clip.start + i, stageMatrix);
+        if (auto it = g.made.find(key); it != g.made.end()) {
+            out.push_back(it->second);
+            return;
+        }
+        std::vector<psych::AnimatePiece> pieces;
+        g.animate->flatten(clip.symbol, clip.start + i, stageMatrix, pieces);
+        psych::AtlasFrame f = g.frames[0];
+        f.name = std::string(prefix) + std::to_string(i);
+        const int idx = int(g.frames.size());
+        g.frames.push_back(std::move(f));
+        g.pieces.push_back(std::move(pieces));
+        g.made.emplace(key, idx);
+        out.push_back(idx);
+    };
+    if (indices.empty())
+        for (int i = 0; i < clip.length; ++i) add(i);
+    else
+        for (int i : indices) add(i);
+    return out;
+}
+
 GraphicPtr GraphicCache::atlas(const std::string& keys) {
     const std::string ck = "atlas:" + keys;
     if (auto it = cache_.find(ck); it != cache_.end()) return it->second;
@@ -297,6 +389,15 @@ GraphicPtr GraphicCache::atlas(const std::string& keys) {
         const std::string key = trim(std::string_view(keys).substr(p, c - p));
         p = c + 1;
         if (key.empty()) continue;
+        // An Adobe Animate atlas is a graphic of its own (the first key that is one).
+        if (g->frames.empty())
+            if (const std::string anim = files_.find("images/" + key + "/Animation.json"); !anim.empty()) {
+                if (loadAnimate(*g, key, anim)) {
+                    anyData = true;
+                    break;
+                }
+                g = std::make_shared<Graphic>();
+            }
         std::string png;
         int w = 0, h = 0;
         if (!loadPng(key, png, w, h)) { missing.push_back(key); continue; }
@@ -922,6 +1023,7 @@ void Camera::update(double dt, unsigned seed) {
         fadeTime = std::min(fadeDur, fadeTime + float(dt));
         const float k = fadeTime / fadeDur;
         fadeAlpha = fadeIn ? 1.0f - k : k;
+        if (fadeClears && fadeTime >= fadeDur) fadeAlpha = 0, fadeDur = 0, fadeClears = false;
     }
 }
 

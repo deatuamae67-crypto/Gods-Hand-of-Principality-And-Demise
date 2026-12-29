@@ -577,12 +577,25 @@ void SceneRenderer::drawSprite(const Sprite& s, const Camera& cam) {
         for (double i = i0; i <= i1; ++i) drawSpriteAt(s, cam, float(i * stepX), float(j * stepY));
 }
 
+// Codename Engine's zoomFactor: the sprite drawn as if the camera's zoom
+// were 1 + (zoom - 1) * zoomFactor, by scaling it and its scroll factor.
+static void zoomFactored(const Sprite& s, const Camera& cam, float& sclX, float& sclY, float& sfX, float& sfY) {
+    if (s.zoomFactor == 1 || !(cam.zoom > 0)) return;
+    const float want = 1 + (cam.zoom - 1) * s.zoomFactor, diff = want / cam.zoom;
+    if (!(diff > 0) || !std::isfinite(diff)) return;
+    sclX *= diff, sclY *= diff, sfX /= diff, sfY /= diff;
+}
+
 void SceneRenderer::drawSpriteAt(const Sprite& s, const Camera& cam, float addX, float addY) {
     if (!s.graphic || s.graphic->frames.empty()) return;
     const float alpha = s.alpha * cam.alpha;
     if (alpha <= 0.002f || s.scaleX == 0 || s.scaleY == 0) return;
     const scene::Graphic& g = *s.graphic;
     const psych::AtlasFrame& f = g.frames[size_t(clampv(s.frame, 0, int(g.frames.size()) - 1))];
+    if (g.animate) {
+        drawAnimate(s, cam, addX, addY, size_t(clampv(s.frame, 0, int(g.frames.size()) - 1)), alpha);
+        return;
+    }
 
     Texture2D* tex = nullptr;
     bool upsideDown = false;  // a 3D view's render texture
@@ -627,11 +640,13 @@ void SceneRenderer::drawSpriteAt(const Sprite& s, const Camera& cam, float addX,
 
     // Sprite transform (Flixel drawComplex), then the camera.
     const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
-    const float px = s.x + addX - cam.scrollX * s.scrollX - s.offsetX + s.originX;
-    const float py = s.y + addY - cam.scrollY * s.scrollY - s.offsetY + s.originY;
+    float sclX = s.scaleX, sclY = s.scaleY, sfX = s.scrollX, sfY = s.scrollY;
+    zoomFactored(s, cam, sclX, sclY, sfX, sfY);
+    const float px = s.x + addX - cam.scrollX * sfX - s.offsetX + s.originX;
+    const float py = s.y + addY - cam.scrollY * sfY - s.offsetY + s.originY;
     Vector2 pts[4];
     for (int i = 0; i < 4; ++i) {
-        const float ux = (lx[i] - s.originX) * s.scaleX, uy = (ly[i] - s.originY) * s.scaleY;
+        const float ux = (lx[i] - s.originX) * sclX, uy = (ly[i] - s.originY) * sclY;
         pts[i] = camPoint(cam, px + ux * cs - uy * sn, py + ux * sn + uy * cs);
     }
 
@@ -729,6 +744,102 @@ void SceneRenderer::drawSpriteAt(const Sprite& s, const Camera& cam, float addX,
         rlVertex2f(pts[k].x, pts[k].y);
     }
     rlEnd();
+    rlSetTexture(0);
+    if (shp) {
+        rlDrawRenderBatchActive();
+        EndShaderMode();
+    }
+}
+
+void SceneRenderer::drawAnimate(const Sprite& s, const Camera& cam, float addX, float addY, size_t frame, float alpha) {
+    const scene::Graphic& g = *s.graphic;
+    if (frame >= g.pieces.size() || frame >= g.frames.size() || g.pieces[frame].empty()) return;
+    const psych::AnimateAtlas& atlas = *g.animate;
+    const psych::AtlasFrame& box = g.frames[frame];
+    const std::vector<psych::AnimatePiece>& pieces = g.pieces[frame];
+
+    // The sprite's colour (as a sprite's), each piece's multipliers on it.
+    const bool ct = s.colorTransformed();
+    const uint32_t tint = ct && s.ctOwn ? 0xFFFFFFu : s.color & 0xFFFFFF;
+    const float tc[3] = {float((tint >> 16) & 255), float((tint >> 8) & 255), float(tint & 255)};
+    CompiledShader* shp = nullptr;
+    if (s.shader && sc_) {
+        shp = shaderFor(*sc_, s.shader->name);
+        if (shp && !shp->ok) shp = nullptr;
+    }
+    if (shp) {
+        rlDrawRenderBatchActive();
+        BeginShaderMode(shp->sh);
+        const std::pair<int, int> ts = g.sizes.empty() ? std::pair<int, int>{1, 1} : g.sizes[0];
+        const bool coloured = ct || tint != 0xFFFFFFu;
+        applyUniforms(*shp, *s.shader, float(ts.first), float(ts.second), false, *sc_, coloured ? Xform::Color : Xform::Alpha);
+        if (ct) setColorTransform(*shp, &s);
+        setBlend(blend_, premulBlend(s.blend));
+    } else if (CompiledShader* cts = ct ? colorTransformShader() : nullptr) {
+        shp = cts;
+        rlDrawRenderBatchActive();
+        BeginShaderMode(shp->sh);
+        const float premul = 1.0f;
+        if (int l = loc(*shp, "gh_premul"); l >= 0) SetShaderValue(shp->sh, l, &premul, SHADER_UNIFORM_FLOAT);
+        setXform(*shp, Xform::Color);
+        setColorTransform(*shp, &s);
+        setBlend(blend_, premulBlend(s.blend));
+    } else {
+        setBlend(blend_, s.blend);
+    }
+
+    const float rad = s.angle * float(kPi) / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
+    float sclX = s.scaleX, sclY = s.scaleY, sfX = s.scrollX, sfY = s.scrollY;
+    zoomFactored(s, cam, sclX, sclY, sfX, sfY);
+    const float px = s.x + addX - cam.scrollX * sfX - s.offsetX + s.originX;
+    const float py = s.y + addY - cam.scrollY * sfY - s.offsetY + s.originY;
+    const int want = s.antialiasing && smoothScaling ? 1 : 0;
+    for (const psych::AnimatePiece& p : pieces) {
+        if (p.sprite >= atlas.sprites.size()) continue;
+        const psych::AtlasFrame& sp = atlas.sprites[p.sprite];
+        if (sp.tex >= g.files.size()) continue;
+        const std::string& file = g.files[sp.tex];
+        Texture2D* tex = texture(file);
+        if (!tex) continue;
+        int& cur = filter_[file];
+        if (cur != want) {
+            rlDrawRenderBatchActive();
+            SetTextureFilter(*tex, want ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
+            cur = want;
+        }
+        // The piece upright (fw by fh), through its matrix into the symbol's
+        // space, where the frame's box starts at (-fx, -fy) and the symbol's
+        // (0, 0) is the sprite's place; flipped within that box (it stays
+        // where it is), then scaled and turned as a sprite's frame.
+        const float lx[4] = {0, sp.fw, sp.fw, 0}, ly[4] = {0, 0, sp.fh, sp.fh};
+        Vector2 pts[4];
+        for (int k = 0; k < 4; ++k) {
+            float bx = p.m[0] * lx[k] + p.m[2] * ly[k] + p.m[4], by = p.m[1] * lx[k] + p.m[3] * ly[k] + p.m[5];
+            if (s.flipX) bx = box.fw - 2 * box.fx - bx;
+            if (s.flipY) by = box.fh - 2 * box.fy - by;
+            const float ux = (bx - s.originX) * sclX, uy = (by - s.originY) * sclY;
+            pts[k] = camPoint(cam, px + ux * cs - uy * sn, py + ux * sn + uy * cs);
+        }
+        const float tw = float(tex->width), th = float(tex->height);
+        const float x0 = sp.x / tw, y0 = sp.y / th, x1 = (sp.x + sp.w) / tw, y1 = (sp.y + sp.h) / th;
+        float u[4], v[4];
+        if (!sp.rotated) {
+            u[0] = x0; v[0] = y0; u[1] = x1; v[1] = y0; u[2] = x1; v[2] = y1; u[3] = x0; v[3] = y1;
+        } else {  // stored turned a quarter clockwise, as a Sparrow frame
+            u[0] = x1; v[0] = y0; u[1] = x1; v[1] = y1; u[2] = x0; v[2] = y1; u[3] = x0; v[3] = y0;
+        }
+        auto byte = [](float x) { return (unsigned char)clampv(x, 0.0f, 255.0f); };
+        rlSetTexture(tex->id);
+        rlBegin(RL_QUADS);
+        rlColor4ub(byte(tc[0] * p.mul[0]), byte(tc[1] * p.mul[1]), byte(tc[2] * p.mul[2]), byte(255.0f * alpha * p.mul[3]));
+        rlNormal3f(0, 0, 1);
+        const int order[4] = {0, 3, 2, 1};  // TL, BL, BR, TR (raylib's winding)
+        for (int k : order) {
+            rlTexCoord2f(u[k], v[k]);
+            rlVertex2f(pts[k].x, pts[k].y);
+        }
+        rlEnd();
+    }
     rlSetTexture(0);
     if (shp) {
         rlDrawRenderBatchActive();
