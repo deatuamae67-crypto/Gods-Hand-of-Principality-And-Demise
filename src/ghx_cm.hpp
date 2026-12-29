@@ -19,11 +19,20 @@
 // (ghx_split.hpp), whichever form its notes take: each note a bit of its
 // own (version 1, the notes as a matrix of 0s and 1s) or a record of its
 // own (version 2), a place's notes 1s or records one after another, the
-// same; the codec codes how many of them there are, as any compressor codes
-// a run of the same bytes (Zstandard's RLE blocks, LZMA's matches), so a
-// place of 2^80 notes costs about the 80 bits of its length, and a place of
-// any size is taken (count.hpp). Unpacked, every note's bit or record is
-// there again, in the form GHX notes chooses.
+// same. Unpacked, every note's bit or record is there again, in the form
+// GHX notes chooses.
+//
+// A place's notes (3.0.7, version 4, issue #266) go in blocks of at most
+// 2^20 - the notes a 128 KiB Zstandard block holds as bits - as Zstandard
+// packs a run of the same byte: how many the first block has (1 to 2^20),
+// then each block after it a decision of its own ("one more block of 2^20
+// notes"), so the file grows with the notes, as an unpacked chart does, and
+// reading it goes through every block. No number past 2^20 is coded for a
+// place, and the last place is coded as the others (not what is left of the
+// total). Version 3 (3.0.5 and 3.0.6) coded each place's notes as one number
+// of any size - a place of 2^80 notes in about 80 bits, how long the run is,
+// which works as a count: it is read as it was, and WR mode counts each
+// such place past 2^20 as the counts other files save (Chart::fileCounts).
 
 #include <cstdint>
 #include <string>
@@ -33,6 +42,23 @@
 #include "count.hpp"
 
 namespace gh::cm {
+
+// The most notes of a block (version 4): a 128 KiB Zstandard block's bits.
+constexpr uint64_t kBlockNotes = uint64_t(1) << 20;
+// The most notes a version 4 stream holds: 2^70 (1.18 x 10^21). No limit of
+// its own - each block costs at least 1/45,426 of a bit (the coder's surest
+// odds, 65,535 in 65,536), so a file of 2 GiB, the most there is of one,
+// holds at most about 8 x 10^20 notes - but a chart past it is refused at
+// once instead of after weeks of coding, and a stream that says it holds
+// more is not read. Reading takes about 1.8 ns a block (2^20 notes): 10^18
+// notes about half an hour; a stream's bytes bound it (past them nothing is
+// coded: every block a place has is in the file).
+constexpr unsigned kMostNotesBits = 70;
+// How a stream codes its places' notes.
+enum class Form : uint8_t {
+    counts,  // version 3: each place's notes as one number (read only)
+    blocks,  // version 4: in blocks of kBlockNotes, each one coded
+};
 
 // The files of a split .ghx, each with its own priming.
 enum class Part : uint8_t { other = 0, song, stage, sections, events, chart, types, channels, rows };
@@ -56,13 +82,16 @@ struct Kinds {
 // events, chart, types), kinds (channels.bin), rows (rows.bin, the arrays
 // sections.json has, and the steps of the song's BPMs: hints of the grid),
 // then each row's places, in order of kind. Throws std::runtime_error when
-// what it is given does not add up.
+// what it is given does not add up. Always version 4 (Form::blocks).
 class ChartWriter {
 public:
     ChartWriter();
     ~ChartWriter();
     ChartWriter(const ChartWriter&) = delete;
     ChartWriter& operator=(const ChartWriter&) = delete;
+    // Called as a place's blocks are coded, with the notes of 2^16 blocks
+    // (2^36): a big place's progress (it may throw to stop).
+    void onBlocks(void (*tick)(void*, uint64_t notes), void* ctx);
     void counts(const Count& notes, uint64_t cells);
     void part(Part p, std::string_view raw, bool present = true);  // events, chart: present or not
     void kinds(std::string_view channelsBin);
@@ -80,7 +109,8 @@ private:
 // damaged.
 class ChartReader {
 public:
-    explicit ChartReader(std::string_view payload);
+    ChartReader(std::string_view payload, Form form);
+    void onBlocks(void (*tick)(void*, uint64_t notes), void* ctx);
     ~ChartReader();
     ChartReader(const ChartReader&) = delete;
     ChartReader& operator=(const ChartReader&) = delete;

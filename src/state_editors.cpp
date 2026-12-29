@@ -1571,6 +1571,8 @@ private:
             status_.set(err, true);
             if (def_.images.empty()) def_.images = {"characters/" + name};
         }
+        // A Codename Engine XML is saved as a new Psych JSON (nothing of the XML kept).
+        if (endsWithI(loadedPath_, ".xml")) loadedText_.clear();
         saveName_ = name;
         auto it = std::find(names_.begin(), names_.end(), name);
         nameIdx_ = it == names_.end() ? 0 : int(it - names_.begin());
@@ -2176,8 +2178,7 @@ private:
                 if (!s->graphic) break;
                 scene::Anim an;
                 an.name = ad.anim;
-                an.frames = ad.indices.empty() ? psych::framesByPrefix(s->graphic->frames, ad.prefix)
-                                               : psych::framesByIndices(s->graphic->frames, ad.prefix, ad.indices);
+                an.frames = scene::animFrames(*s->graphic, ad.prefix, ad.indices, o.animateLabels);
                 an.fps = ad.fps;
                 an.loop = ad.loop;
                 if (!an.frames.empty()) s->addAnim(std::move(an));

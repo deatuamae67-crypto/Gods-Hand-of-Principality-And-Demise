@@ -58,6 +58,42 @@ struct ExtraSaver {
 
 }  // namespace
 
+std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal) {
+    const std::string v = std::to_string(videoFps), r = std::to_string(realFps);
+    const bool both = showVideo && showReal, one = showVideo != showReal;
+    const std::string n = showVideo ? v : r;  // the one shown, if one
+    switch (std::clamp(text, 0, kRenderFpsTextCount - 1)) {
+        case kRenderFpsRealTime:
+            if (both) return "FPS: " + v + " (" + r + " Real Time) - Rendering Mode - No GC";
+            if (one) return "FPS: " + n + (showReal ? " Real Time" : "") + " - Rendering Mode - No GC";
+            return "Rendering Mode - No GC";
+        case kRenderFpsRealFps:
+            if (both) return "FPS: " + v + " - Rendering Mode - Real FPS: " + r;
+            if (showVideo) return "FPS: " + v + " - Rendering Mode";
+            if (showReal) return "Rendering Mode - Real FPS: " + r;
+            return "Rendering Mode";
+        case kRenderFpsBar:
+            if (both) return "FPS: " + v + " (" + r + "|RENDER)";
+            if (showVideo) return "FPS: " + v + " (RENDER)";
+            if (showReal) return "(" + r + "|RENDER)";
+            return "RENDER";
+        case kRenderFpsVideo:
+            if (both) return "FPS: " + v + " | " + r + " - Video";
+            if (showVideo) return "FPS: " + v + " - Video";
+            if (showReal) return "Real FPS: " + r + " - Video";
+            return "Video";
+        case kRenderFpsCaps:
+            if (both) return "RENDER FPS: " + v + " (" + r + ")";
+            if (showVideo) return "RENDER FPS: " + v;
+            if (showReal) return "REAL FPS: " + r;
+            return "RENDER";
+        default:  // kRenderFpsParen: 3.0.3 to 3.0.6's words, the video's frame rate first
+            if (both) return "FPS: " + v + " (" + r + ") - Rendering Mode - No GC";
+            if (one) return "FPS: " + n + " - Rendering Mode - No GC";
+            return "Rendering Mode - No GC";
+    }
+}
+
 bool Settings::load(const std::string& path) {
     std::ifstream f(path);
     if (!f) {

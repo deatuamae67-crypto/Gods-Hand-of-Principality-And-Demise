@@ -257,10 +257,12 @@ public:
              "climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory "
              "and system lines in their words too.", nullptr, nullptr, 0, 0, 0, &s.fpsLook, {0, 1, 2, 3},
              {kFpsLookNames[0], kFpsLookNames[1], kFpsLookNames[2], kFpsLookNames[3]}},
-            {Row::Choice, "FPS while rendering", "In Render Mode: Rendering Mode, JS Engine's and H-Slice's \"FPS: 37 - Rendering "
-             "Mode - No GC\" (the game has no garbage collector to stop), with the video frames made each real second - the "
-             "rendering speed, red as it drops under the video's frame rate; Render speed, the FPS counter in its look with that "
-             "speed. Both show whether Show FPS is on or not. REC line: the video's size and frame rate, as before.", nullptr,
+            {Row::Choice, "FPS while rendering", "In Render Mode: Rendering Mode, JS Engine's and H-Slice's \"FPS: 60 (43) - "
+             "Rendering Mode - No GC\" (the game has no garbage collector to stop), with the video's frame rate and the video "
+             "frames made each real second - the rendering speed, red as it drops under the video's frame rate; Render speed, "
+             "the FPS counter in its look with them. Both show whether Show FPS is on or not, and while the song loads too (the "
+             "game's own frame rate as the real one then). REC line: the video's size and frame rate, as before. What they show: "
+             "RENDER MODE VIDEOS > Render FPS Show and Real Time FPS Show.", nullptr,
              nullptr, 0, 0, 0, &s.fpsRender, {1, 2, 0}, {"Rendering Mode", "Render speed", "REC line"}},
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
@@ -594,8 +596,9 @@ public:
                                    "in a file) counts once - and More spammable inputs is off. WR shows by the watermark.",
              &s.wrMode},
             {Row::Choice, "  Counts saved in a file", "How WR mode and Note multipliers OFF count a run of the same note that "
-             "a file saves as one note with how many (the .ghc, .ghn and .ghb of 2.5.0 to 2.8.x, and the light charts of Fast "
-             "boot and Abode of the Dead): not every note saved one by one, which record lists take as compressed spam. Each "
+             "a file saves as one note with how many (the .ghc, .ghn and .ghb of 2.5.0 to 2.8.x, the light charts of Fast "
+             "boot and Abode of the Dead, and each place of more than 2^20 notes in a Maximum .ghx of 3.0.5 and 3.0.6): not "
+             "every note saved one by one, which record lists take as compressed spam. Each "
              "once: each such note counts once (a .ghx of the chart lists every note, and counts every one). Every note: all "
              "the notes of the run, as in 2.8.0 to 3.0.4; WR mode then says WR Mode (counts).", nullptr, nullptr,
              0, 0, 0, &s.wrCounts, {0, 1}, {"Each once", "Every note"}},
@@ -638,6 +641,22 @@ public:
             {Row::Choice, "Pause screen song", "The pause menu's music with the Psych Engine interface.", nullptr, nullptr, 0, 0, 0,
              &s.pauseMusic, {0, 1, 2}, {"None", "Breakfast", "Tea Time"}},
             {Row::Header, "RENDER MODE VIDEOS", ""},
+            {Row::Bool, "Rendering Mode", "ON: every song you start from Freeplay or Story Mode plays by itself and is recorded to "
+             "a video, as RENDER MODE on the main menu does (not the chart editor's tries, a room's songs or replays). OFF: songs "
+             "play as always; RENDER MODE on the main menu still records the one you choose there.", &s.renderingMode},
+            {Row::Bool, "Render Mode on the main menu", "RENDER MODE on the main menu, beside STORY MODE and FREEPLAY. OFF: "
+             "left out - Rendering Mode above records the songs instead.", &s.renderMenu},
+            {Row::Bool, "Render FPS Show", "While a song is recorded (and while it loads): the video's frame rate in the FPS "
+             "counter - 60, 120... as the video has it, the same all along. Rendering Mode's text shows it first.",
+             &s.renderFpsShow},
+            {Row::Bool, "Real Time FPS Show", "While a song is recorded: the video frames made each real second, the rendering "
+             "speed (43 when 60 frames of video take 1.4 seconds); while it loads, the game's own frame rate.",
+             &s.realFpsShow},
+            {Row::Choice, "Rendering Mode text", "How FPS while rendering > Rendering Mode puts the video's frame rate (60) and "
+             "the real one (43); with one of them off, the other alone.", nullptr, nullptr, 0, 0, 0, &s.renderFpsText,
+             {kRenderFpsParen, kRenderFpsRealTime, kRenderFpsRealFps, kRenderFpsBar, kRenderFpsVideo, kRenderFpsCaps},
+             {kRenderFpsTextNames[0], kRenderFpsTextNames[1], kRenderFpsTextNames[2], kRenderFpsTextNames[3],
+              kRenderFpsTextNames[4], kRenderFpsTextNames[5]}},
             {Row::Choice, "Video size", "For RENDER MODE on the main menu: the song plays by itself and is recorded to a video in "
              "renders/, frame by frame, smooth even if the device cannot keep up. On a computer it needs ffmpeg (next to the game "
              "or installed); on Android the phone's own encoder makes it and it goes to Movies/GodsHand. Custom: the Custom "
@@ -746,6 +765,12 @@ public:
             {Row::Bool, "  Include countdown audio", "The countdown's \"3, 2, 1, Go!\" in the video, on its beats: the mod's "
              "own sounds or the Psych copy's when they have them. A song whose script skips the countdown (skipCountdown) "
              "has none.", &s.renderCountdown},
+            {Row::Header, "GODS HAND OPTIMIZATION", ""},
+            {Row::Bool, "Pre-draw notes", "ON: while a song loads, every picture its notes use - the notes, receptors, holds "
+             "and splashes of each lane, in each skin and colour shader the song takes - is drawn once out of sight, so the "
+             "graphics card has them ready before the first note (or the first spam) comes, instead of making a picture "
+             "ready the first time it is drawn, which can cost a frame. OFF: each is made ready when it first shows.",
+             &s.preDrawNotes},
             {Row::Header, "AUDIO", ""},
             {Row::Action, "Media player", "Your own songs and videos while you play, chart or look around (CTRL+M anywhere): "
              "the media folder's, or a file downloaded from its direct link. YouTube Music cannot play here: its music plays "
@@ -1344,6 +1369,7 @@ private:
         if (header.rfind("CONTROLS", 0) == 0) return "Controls";
         if (header == "INTERFACE") return "Visuals and UI";
         if (header == "RENDER MODE VIDEOS") return "Render Mode";
+        if (header == "GODS HAND OPTIMIZATION") return "Gods Hand Optimization";
         if (header == "ADJUST DELAY AND COMBO") return "Adjust Delay and Combo";
         std::string s = header;
         for (size_t i = 1; i < s.size(); ++i) s[i] = char(std::tolower((unsigned char)s[i]));

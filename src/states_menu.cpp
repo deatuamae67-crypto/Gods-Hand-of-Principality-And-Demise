@@ -248,7 +248,10 @@ std::vector<MainEntry> mainItems() {
     std::vector<MainEntry> v = {{MainItem::Story, "STORY MODE", "story_mode"}, {MainItem::Freeplay, "FREEPLAY", "freeplay"},
                                 {MainItem::Multiplayer, "MULTIPLAYER", ""},  // rooms and voice chat (issue #206)
                                 {MainItem::Mods, "MODS", "mods"}};  // Psych 1.0's Mods menu (issue #104)
-    if (!platform::kIOS) v.push_back({MainItem::Render, "RENDER MODE", ""});  // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec)
+    // iOS has no encoder the game can feed (no ffmpeg, no MediaCodec); Options >
+    // Render Mode on the main menu can leave it out (issue #263: Rendering
+    // Mode in the options records the songs of Freeplay and Story Mode).
+    if (!platform::kIOS && s.renderMenu) v.push_back({MainItem::Render, "RENDER MODE", ""});
     if (s.autoChart && kAutoChartOpen) v.push_back({MainItem::AutoChart, "AUTOCHART", ""});  // closed for now (#114)
     if (s.sniffMenu) v.push_back({MainItem::Sniff, "SNIFF", ""});
     if (s.jsonMerging) v.push_back({MainItem::JsonMerge, "JSON MERGING", ""});

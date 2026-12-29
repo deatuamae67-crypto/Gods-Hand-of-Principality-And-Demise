@@ -96,7 +96,7 @@ bool isSplitGhxFile(const std::string& path);
 // What a split .ghx says it is: its directory and its two small files.
 struct SplitGhxInfo {
     Count notes;
-    unsigned version = 1;  // 1: bits, 2: records, 3: one stream (its rows, kinds and arrays not read here: 0)
+    unsigned version = 1;  // 1: bits, 2: records, 3 and 4: one stream (its rows, kinds and arrays not read here: 0); 4: in blocks
     uint64_t rows = 0, cells = 0, channels = 0, arrays = 0;
     std::string song, stage;  // song.json, stage.json
     struct Part {
@@ -110,7 +110,9 @@ bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& e
 // The chart as reading its JSON gives it (chart_stream.hpp). Up to
 // `individual` notes each note is one of its own (preserveIndividualNotes);
 // past that each place's notes are one note counting all of them (*listed),
-// at most maxCells such notes.
+// at most maxCells such notes. A version 3 place of more than 2^20 notes is
+// one note counting them all whatever the chart's size (*listed too): one
+// number in the file for them all, so a count the file saves (fileCounts).
 bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, bool* autoChart,
                   bool* listed, uint64_t individual, uint64_t maxCells);
 // The chart's JSON without its notes, each sectionNotes array holding only

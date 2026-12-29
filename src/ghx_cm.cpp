@@ -2047,8 +2047,9 @@ private:
 
 class NotesModel {
 public:
-    explicit NotesModel(const Kinds& k)
-        : k_(k),
+    NotesModel(const Kinds& k, Form form)
+        : blocks_(form == Form::blocks),
+          k_(k),
           lanes_(uint32_t(k.laneStart.size() - 1)),
           dense_(lanes_ <= 64),
           num_(18),
@@ -2065,10 +2066,17 @@ public:
           last1_(65536, 0),
           last2_(65536, 0),
           lastDelta_(lanes_, 0),
-          lastLess_(lanes_, 0) {}
+          lastLess_(lanes_, 0),
+          lastMore_(lanes_, 0),
+          more_(14) {}
 
-    // What is left of the notes and places: the last place's notes are
-    // what is left (not coded).
+    void onBlocks(void (*tick)(void*, uint64_t), void* ctx) {
+        tick_ = tick;
+        tickCtx_ = ctx;
+    }
+
+    // What is left of the notes and places: version 3's last place's notes
+    // are what is left (not coded); version 4 codes them as any place's.
     void left(const Count& notes, uint64_t cells) {
         notesLeft_ = notes;
         cellsLeft_ = cells;
@@ -2179,7 +2187,18 @@ public:
                 const uint32_t ch = lo + uint32_t(r);
                 Count n = C::decoding ? Count(0) : pl[at + size_t(i)].n;
                 if (cellsLeft_ == 0) bad("the notes are damaged");
-                if (cellsLeft_ == 1) {
+                // Version 4: the first block's notes (1 to 2^20) as version 3
+                // codes a place's, then each block after it (moreBlocks).
+                uint64_t more = 0;
+                if (blocks_ && !C::decoding) {
+                    if (n.isZero()) bad("a place without notes");
+                    Count m = n - Count(1);
+                    const uint32_t first = m.divSmall(uint32_t(kBlockNotes));
+                    if (!m.fits64()) bad("more notes in one place than are written one by one");
+                    more = m.w[0];
+                    n = Count(uint64_t(first) + 1);
+                }
+                if (!blocks_ && cellsLeft_ == 1) {
                     if (!C::decoding && !(n == notesLeft_)) bad("the notes do not add up to their count");
                     n = notesLeft_;
                 } else {
@@ -2237,10 +2256,22 @@ public:
                     last2_[slot] = last1_[slot];
                     last1_[slot] = n.sat64();
                 }
+                const Count first = n;  // what the counts' model saw (version 4: the first block's)
+                if (blocks_) {
+                    GH_CM_CAT(10);
+                    more = moreBlocks(c, more, l, first);
+                    if (more) {
+                        Count full(more);
+                        full.shiftLeft(size_t(std::countr_zero(kBlockNotes)));
+                        n += full;
+                    }
+                    if (n > notesLeft_ || (cellsLeft_ == 1 && n != notesLeft_))
+                        bad(C::decoding ? "the notes are damaged" : "the notes do not add up to their count");
+                }
                 notesLeft_ -= n;
                 --cellsLeft_;
-                lastCount_[l] = n;
-                inRow = n;
+                lastCount_[l] = first;
+                inRow = first;
                 if (C::decoding) out.push_back({lo + uint32_t(r), n});
             }
             lastRow_[l] = row_ + 1;
@@ -2257,6 +2288,65 @@ public:
 
 private:
     static int bitAt(uint64_t m, int64_t i) { return i >= 0 && i < 64 ? int((m >> i) & 1) : 0; }
+
+    // Version 4: the blocks of 2^20 notes after a place's first, each a
+    // decision of its own - one more block, or no more - by where it is
+    // against the lane's last place: before its blocks end, at their end, or
+    // past it by about how far. One counter for each, as fast as a decision
+    // codes: a place of 10^15 notes is 953,674,316 of them, each coded and
+    // read (none counted for another), so the stream grows with the notes.
+    // first: the place's first block's notes (what is left bounds the rest).
+    template <class C>
+    uint64_t moreBlocks(C& c, uint64_t want, uint32_t l, const Count& first) {
+        const uint64_t last = lastMore_[l];
+        const uint32_t lx = hh(0xF00u, std::min<uint32_t>(l, 63));
+        uint64_t k = 0, most = 0;
+        bool bounded = false;
+        for (;;) {
+            uint32_t cx;
+            uint64_t span;  // decisions this context holds for
+            if (k < last) {
+                cx = hh(lx, 0);
+                span = last - k;
+            } else if (k == last) {
+                cx = hh(lx, 1);
+                span = 1;
+            } else {
+                const int b = bitLength(k - last);
+                cx = hh(lx, 2 + uint32_t(b));
+                span = b >= 63 ? UINT64_MAX : (uint64_t(1) << b) - (k - last);
+            }
+            uint32_t& s = more_.at(cx);
+            bool settled = false;  // another 1 leaves the counter as it is (then it is not learnt again)
+            for (; span; --span) {
+                const int y = c.code(C::decoding ? 0 : int(k < want), p16(s));
+                if (!y) {
+                    learn(s, y, 60);
+                    lastMore_[l] = k;
+                    return k;
+                }
+                if (!settled) {
+                    const uint32_t was = s;
+                    learn(s, 1, 60);
+                    settled = s == was;
+                }
+                if (!bounded) {  // the most blocks what is left of the notes has room for
+                    Count room = notesLeft_ - first;
+                    room.divSmall(uint32_t(kBlockNotes));
+                    most = room.sat64();
+                    bounded = true;
+                    if (!C::decoding && want > most) bad("the notes do not add up to their count");
+                }
+                if (k >= most) bad("the notes are damaged");
+                ++k;
+                if (++ticks_ == 65536) {
+                    ticks_ = 0;
+                    if (tick_) tick_(tickCtx_, kBlockNotes << 16);
+                }
+            }
+        }
+    }
+
     template <class C>
     int laneBit(C& c, int y, uint32_t l, uint64_t predicted) {
         const int64_t li = l;
@@ -2291,6 +2381,7 @@ private:
         return r;
     }
 
+    bool blocks_;  // version 4
     const Kinds& k_;
     uint64_t row_ = 0, keyPrev_ = 0;
     int64_t gPrev_ = -1;
@@ -2309,6 +2400,11 @@ private:
     std::vector<uint64_t> last1_, last2_;  // each kind of note's last two counts (hashed in 2^16 slots)
     std::vector<uint64_t> lastDelta_;      // each lane's last step from one big count to the next
     std::vector<uint8_t> lastLess_;
+    std::vector<uint64_t> lastMore_;  // version 4: each lane's last place's blocks after its first
+    Counters more_;
+    void (*tick_)(void*, uint64_t) = nullptr;
+    void* tickCtx_ = nullptr;
+    uint32_t ticks_ = 0;
     std::vector<uint32_t> present_;
     Count notesLeft_;
     uint64_t cellsLeft_ = 0;
@@ -2402,7 +2498,8 @@ private:
 // The rows: the grid, then each row's time, its array and its notes.
 class Track {
 public:
-    Track(const Kinds& kinds, const Grid& g) : g_(g), rows_(g), notes_(kinds) {}
+    Track(const Kinds& kinds, const Grid& g, Form form) : g_(g), rows_(g), notes_(kinds, form) {}
+    void onBlocks(void (*tick)(void*, uint64_t), void* ctx) { notes_.onBlocks(tick, ctx); }
     void left(const Count& notes, uint64_t cells) { notes_.left(notes, cells); }
     bool done() const { return notes_.done(); }
 
@@ -2484,12 +2581,31 @@ struct ChartWriter::Impl {
     Count notes;
     uint64_t cells = 0;
     std::vector<Place> scratch;
+    void (*tick)(void*, uint64_t) = nullptr;
+    void* tickCtx = nullptr;
 };
 
 ChartWriter::ChartWriter() : m_(new Impl) {}
 ChartWriter::~ChartWriter() { delete m_; }
 
+void ChartWriter::onBlocks(void (*tick)(void*, uint64_t), void* ctx) {
+    m_->tick = tick;
+    m_->tickCtx = ctx;
+    if (m_->track) m_->track->onBlocks(tick, ctx);
+}
+
+// The most notes a version 4 stream holds (kMostNotesBits).
+static const Count& mostNotes() {
+    static const Count c = [] {
+        Count v(1);
+        v.shiftLeft(kMostNotesBits);
+        return v;
+    }();
+    return c;
+}
+
 void ChartWriter::counts(const Count& notes, uint64_t cells) {
+    if (notes > mostNotes()) bad("more notes than a version 4 file holds (2^70, 1.18 x 10^21: every block of 2^20 notes is coded)");
     Count n = notes;
     BigNumbers big(10);
     // In the stream's own model: as the rest of the head.
@@ -2542,7 +2658,8 @@ void ChartWriter::rows(std::string_view raw, uint64_t arraysMeant, const std::ve
     Grid g = bestGrid(keys, rows, arrays, steps);
     codeGrid(m_->c, m_->head, g);
     m_->head.code(m_->c, keys.size(), 0x42);
-    m_->track = std::make_unique<Track>(m_->kinds, g);
+    m_->track = std::make_unique<Track>(m_->kinds, g, Form::blocks);
+    m_->track->onBlocks(m_->tick, m_->tickCtx);
     m_->track->left(m_->notes, m_->cells);
     m_->keys = std::move(keys);
     m_->inArray = std::move(rows);
@@ -2579,15 +2696,25 @@ struct ChartReader::Impl {
     uint64_t rows = 0, at = 0, arrays = 0, array = 0, lastArray = 0;
     Count notes;
     uint64_t cells = 0;
-    explicit Impl(std::string_view payload) : c{Decoder(payload)} {}
+    Form form;
+    void (*tick)(void*, uint64_t) = nullptr;
+    void* tickCtx = nullptr;
+    Impl(std::string_view payload, Form f) : c{Decoder(payload)}, form(f) {}
 };
 
-ChartReader::ChartReader(std::string_view payload) : m_(new Impl(payload)) {}
+ChartReader::ChartReader(std::string_view payload, Form form) : m_(new Impl(payload, form)) {}
 ChartReader::~ChartReader() { delete m_; }
+
+void ChartReader::onBlocks(void (*tick)(void*, uint64_t), void* ctx) {
+    m_->tick = tick;
+    m_->tickCtx = ctx;
+    if (m_->track) m_->track->onBlocks(tick, ctx);
+}
 
 void ChartReader::counts(Count& notes, uint64_t& cells) {
     BigNumbers big(10);
     big.code(m_->c, notes, 0xC0);
+    if (m_->form == Form::blocks && notes > mostNotes()) bad("more notes than a version 4 stream holds");
     cells = m_->head.code(m_->c, 0, 0xC2);
     m_->notes = notes;
     m_->cells = cells;
@@ -2619,7 +2746,8 @@ uint64_t ChartReader::rows(uint64_t arrays, uint64_t limit) {
     m_->rows = m_->head.code(m_->c, 0, 0x42);
     if (m_->rows > limit || (m_->rows && !arrays)) bad("the rows are damaged");
     m_->arrays = arrays;
-    m_->track = std::make_unique<Track>(m_->kinds, g);
+    m_->track = std::make_unique<Track>(m_->kinds, g, m_->form);
+    m_->track->onBlocks(m_->tick, m_->tickCtx);
     m_->track->left(m_->notes, m_->cells);
     return m_->rows;
 }

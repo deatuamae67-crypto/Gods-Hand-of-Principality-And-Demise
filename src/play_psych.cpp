@@ -166,17 +166,34 @@ void PlayState::placeCharacter(Character& c, int slot) {
     const psych::StageDef& st = scene_->stage;
     const float* g = slot == 0 ? st.bf : slot == 1 ? st.dad : st.gf;
     float gx = g[0], gy = g[1];
-    c.scrollX = c.scrollY = 1;
+    c.scrollX = c.scrollY = st.charScroll[slot == 0 ? 0 : slot == 1 ? 1 : 2];
     if (slot == 2 || (slot == 1 && c.name.rfind("gf", 0) == 0)) {
         gx = st.gf[0];
         gy = st.gf[1];
-        c.scrollX = c.scrollY = 0.95f;
+        c.scrollX = c.scrollY = st.charScroll[2];
         if (slot == 1) c.danceEvery = 2;
     }
     c.groupX = gx;
     c.groupY = gy;
     c.x = gx + c.posX;
     c.y = gy + c.posY;
+}
+
+// A Codename Engine character on its side of the stage, in Psych's terms:
+// its camera offset is added on either side (Psych takes a player's away)
+// from the middle Codename aims at (150 right and 100 up of the opponent's
+// and the girlfriend's middle); made for the other side (isPlayer), its left
+// and right poses swap and its offsets turn over, as Codename's do.
+void PlayState::codenameSide(psych::CharacterDef& def, bool isPlayer, int slot) {
+    if (isPlayer) def.camX = -def.camX;
+    if (slot == 2) def.camX += 150, def.camY -= 100;
+    if (def.codenamePlayer == isPlayer) return;
+    def.posX = -def.posX;
+    for (psych::AnimDef& a : def.anims) {
+        a.offX = -a.offX;
+        if (a.anim.rfind("singLEFT", 0) == 0) a.anim = "singRIGHT" + a.anim.substr(8);
+        else if (a.anim.rfind("singRIGHT", 0) == 0) a.anim = "singLEFT" + a.anim.substr(9);
+    }
 }
 
 CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, int slot) {
@@ -188,6 +205,8 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
     c->tag = slot == 0 ? "boyfriend" : slot == 1 ? "dad" : "gf";
     std::string path = sc.files.find("characters/" + name + ".json");
     if (path.empty()) path = sc.files.find("data/characters/" + name + ".json");
+    // Codename Engine's: data/characters/<name>.xml.
+    const std::string xmlPath = path.empty() ? sc.files.find("data/characters/" + name + ".xml") : std::string();
     psych::CharacterDef def;
     bool ok = false;
     std::string err;
@@ -195,6 +214,11 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
         std::string text;
         ok = scene::readFile(path, text) && psych::parseCharacter(text, def, err);
         if (!ok) debugNotice("character " + name + ": " + err, false, false);
+    } else if (!xmlPath.empty()) {
+        std::string text;
+        ok = scene::readFile(xmlPath, text) && psych::parseCodenameCharacter(text, name, def, err);
+        if (!ok) debugNotice("character " + name + ": " + err, false, false);
+        if (ok) codenameSide(def, isPlayer, slot);
     } else if (const char* base = basegame::characterJson(name)) {
         // Older engines hard-code the original characters; their images are in the mod.
         ok = psych::parseCharacter(base, def, err) && !def.images.empty() &&
@@ -213,8 +237,7 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
         for (const psych::AnimDef& ad : def.anims) {
             scene::Anim a;
             a.name = ad.anim;
-            a.frames = ad.indices.empty() ? psych::framesByPrefix(g->frames, ad.prefix)
-                                          : psych::framesByIndices(g->frames, ad.prefix, ad.indices);
+            a.frames = scene::animFrames(*g, ad.prefix, ad.indices, def.animateLabels, def.stageMatrix);
             if (a.frames.empty()) continue;
             a.fps = ad.fps;
             a.loop = ad.loop;
@@ -260,6 +283,62 @@ CharacterPtr PlayState::makeCharacter(const std::string& name, bool isPlayer, in
     return c;
 }
 
+// Codename Engine: the girlfriend's line's other characters (her speakers,
+// a crowd), each 20 pixels on from the one before (Codename's
+// charSpacingX), drawn in the line's order around her and taking her poses.
+void PlayState::addLineCharacters() {
+    scene::Scene& sc = *scene_;
+    followers_.clear();
+    if (!sc.gf) return;
+    for (const psych::ChartEvent& e : chart_.events) {
+        if (e.name != "__cne_line" || e.v1 != "gf") continue;
+        std::vector<std::string> names;
+        for (size_t p = 0; p <= e.v2.size();) {
+            size_t c = e.v2.find(',', p);
+            if (c == std::string::npos) c = e.v2.size();
+            names.push_back(trim(std::string_view(e.v2).substr(p, c - p)));
+            p = c + 1;
+        }
+        const auto it = std::find(names.begin(), names.end(), sc.gf->name);
+        if (it == names.end() || names.size() > 16) return;
+        const int mainIdx = int(it - names.begin());
+        sc.gf->x += float(mainIdx) * 20;
+        auto at = std::find(sc.order.begin(), sc.order.end(), sc.gf);
+        if (at == sc.order.end()) return;
+        size_t before = size_t(at - sc.order.begin()), after = before + 1;
+        for (int i = 0; i < int(names.size()); ++i) {
+            if (i == mainIdx || names[size_t(i)].empty()) continue;
+            CharacterPtr c = makeCharacter(names[size_t(i)], false, 2);
+            if (!c) continue;
+            c->x += float(i) * 20;
+            c->tag = "gf" + std::to_string(i);
+            if (i < mainIdx) {
+                sc.order.insert(sc.order.begin() + std::ptrdiff_t(before), c);
+                ++before, ++after;
+            } else {
+                sc.order.insert(sc.order.begin() + std::ptrdiff_t(after), c);
+                ++after;
+            }
+            sc.objects["__line_" + c->tag] = c;  // updated with the scene's other characters
+            followers_.push_back({c, 0});
+        }
+        return;
+    }
+}
+
+// The girlfriend's line's other characters take her poses as she takes them.
+void PlayState::updateFollowers() {
+    const Character* lead = scene_ ? scene_->gf.get() : nullptr;
+    if (!lead) return;
+    for (Follower& f : followers_) {
+        if (f.seen == lead->lastAnimSerial) continue;
+        f.seen = lead->lastAnimSerial;
+        const std::string& an = lead->lastAnim;
+        if (f.c->hasAnim(an)) f.c->playAnim(an, true);
+        else if (an.rfind("dance", 0) == 0 || an.rfind("idle", 0) == 0) f.c->dance();
+    }
+}
+
 // ------------------------------------- characters from files on the game's own stage --
 
 void PlayState::setupFileCharacters() {
@@ -273,7 +352,8 @@ void PlayState::setupFileCharacters() {
     sc.files.setSharedRoots(a.characterRoots());
     auto exists = [&](const char* n) {
         return n && *n && (!sc.files.find(std::string("characters/") + n + ".json").empty() ||
-                           !sc.files.find(std::string("data/characters/") + n + ".json").empty());
+                           !sc.files.find(std::string("data/characters/") + n + ".json").empty() ||
+                           !sc.files.find(std::string("data/characters/") + n + ".xml").empty());
     };
     // One of the game's figures: its spritesheet when it was written out
     // (Characters... > Export, issue #115), so what is changed there shows.
@@ -689,6 +769,7 @@ void PlayState::updateScriptSpans() {
 bool PlayState::setupPsych() {
     App& a = app();
     scene::Scene& sc = *scene_;
+    beatSprites_.clear();
     vsliceFocus_ = std::any_of(chart_.events.begin(), chart_.events.end(),
                                [](const psych::ChartEvent& e) { return e.name == "__vslice_focus"; });
     // Psych's eventEarlyTrigger: "Kill Henchmen" goes 280 ms early, so the
@@ -755,13 +836,15 @@ bool PlayState::setupPsych() {
     std::string gfName = chart_.gf.empty() ? "gf" : chart_.gf;
     if (chart_.gf.empty() && baseStageAvailable(stageName)) gfName = basegame::gfForStage(stageName);
     const std::string stageJson = sc.files.find("stages/" + stageName + ".json");
+    // Codename Engine's stages: data/stages/<name>.xml.
+    const std::string stageXml = stageJson.empty() ? sc.files.find("data/stages/" + stageName + ".xml") : std::string();
     std::string stageLua = sc.files.find("stages/" + stageName + ".lua");
     if (stageLua.empty()) stageLua = sc.files.find("stages/" + stageName + ".hx");
-    baseStage_ = stageLua.empty() && basegame::stageLua(stageName) && baseStageAvailable(stageName);
-    bool any = !stageJson.empty() || !stageLua.empty() || baseStage_ || !luaFilesIn(entry_->dataDir).empty() ||
+    baseStage_ = stageLua.empty() && stageXml.empty() && basegame::stageLua(stageName) && baseStageAvailable(stageName);
+    bool any = !stageJson.empty() || !stageXml.empty() || !stageLua.empty() || baseStage_ || !luaFilesIn(entry_->dataDir).empty() ||
                !sc.files.list("scripts", ".lua").empty() || !sc.files.list("scripts", ".hx").empty();
     for (const std::string& n : {playerName, oppName, gfName}) {
-        if (!sc.files.find("characters/" + n + ".json").empty()) any = true;
+        if (!sc.files.find("characters/" + n + ".json").empty() || !sc.files.find("data/characters/" + n + ".xml").empty()) any = true;
         if (const char* base = basegame::characterJson(n)) {
             psych::CharacterDef d;
             std::string e;
@@ -774,6 +857,10 @@ bool PlayState::setupPsych() {
     if (!stageJson.empty()) {
         std::string text, err;
         if (!scene::readFile(stageJson, text) || !psych::parseStage(text, sc.stage, err))
+            debugNotice("stage " + stageName + ": " + err, false, false);
+    } else if (!stageXml.empty()) {
+        std::string text, err;
+        if (!scene::readFile(stageXml, text) || !psych::parseCodenameStage(text, sc.stage, err))
             debugNotice("stage " + stageName + ": " + err, false, false);
     } else if (const char* bs = basegame::stageJson(stageName); bs && baseStageAvailable(stageName)) {
         std::string err;
@@ -813,8 +900,7 @@ bool PlayState::setupPsych() {
             if (!s->graphic) break;
             scene::Anim an;
             an.name = ad.anim;
-            an.frames = ad.indices.empty() ? psych::framesByPrefix(s->graphic->frames, ad.prefix)
-                                           : psych::framesByIndices(s->graphic->frames, ad.prefix, ad.indices);
+            an.frames = scene::animFrames(*s->graphic, ad.prefix, ad.indices, o.animateLabels);
             an.fps = ad.fps;
             an.loop = ad.loop;
             an.hasOffset = true;
@@ -837,6 +923,9 @@ bool PlayState::setupPsych() {
         s->flipX = o.flipX;
         s->flipY = o.flipY;
         s->antialiasing = o.antialiasing;
+        s->zoomFactor = o.zoomFactor;
+        s->beatEvery = o.beatEvery;
+        if (o.beatEvery > 0) beatSprites_.push_back(s);
         s->inScene = true;
         if (!o.name.empty()) sc.objects[o.name] = s;
         sc.order.push_back(s);
@@ -895,6 +984,7 @@ bool PlayState::setupPsych() {
     }
     scripts_->call("onCreatePost");
     scripts_->dispatchCompletions();
+    addLineCharacters();
 
     // Characters a "Change Character" event will need, created now so their
     // textures load with everything else.
@@ -966,6 +1056,7 @@ void PlayState::psychUpdate(double dt) {
     for (int l = 0; l < chart_.keys; ++l)
         holding |= heldCount_[l] > 0 || ((session_.botplay() || session_.cpu()) && session_.isHolding(1, l));
     sc.camFollowsBpm = app().settings.cameraMovement == 1;  // Options > Camera movement (issue #241), as it is now
+    if (!followers_.empty()) updateFollowers();
     sc.update(dt, chart_.stepMs(std::max(0.0, songMs_)), holding);
     if (zoomEventBoost_ && std::none_of(sc.tweens.begin(), sc.tweens.end(),
                                         [](const scene::Tween& t) { return t.tag == "__camZoomEvent"; })) {
@@ -1264,6 +1355,9 @@ void PlayState::psychBeat(int64_t b) {
         sc.camGame.zoom += float(0.015 * sc.camZoomingMult);
         sc.camHud.zoom += float(0.03 * sc.camZoomingMult);
     }
+    // Codename's type="beat" stage sprites: their first animation, from the start.
+    for (const std::shared_ptr<scene::Sprite>& s : beatSprites_)
+        if (s->beatEvery > 0 && clockMod(b, s->beatEvery) == 0 && !s->anims.empty()) s->play(s->anims[0].name, true);
     const int gfSpeed = std::max(1, int(std::lround(sc.gfSpeed)));
     if (camTwist_ && b >= 0 && b % gfSpeed == 0) doTwist();
     scripts_->call("onBeatHit", {Value(shown)});  // the beat argument is a PulseForge extension
@@ -1445,6 +1539,24 @@ void PlayState::handleBuiltinEvent(const psych::ChartEvent& e) {
         const std::string l = toLower(trim(e.v1));
         int who = l == "gf" || l == "girlfriend" ? 2 : l == "dad" || l == "opponent" ? 1 : int(numOr(l, 0));
         changeCharacter(clampv(who, 0, 2), trim(e.v2));
+    } else if (n == "__cne_flash") {
+        // Codename Engine's Camera Flash: v1 seconds, v2 "AARRGGBB|reversed|HUD".
+        // Reversed, the camera fades to the colour, which then goes at once.
+        if (!app().settings.flashing) return;
+        const uint32_t argb = uint32_t(std::strtoul(e.v2.c_str(), nullptr, 16));
+        const bool reversed = e.v2.find("|1") == 8, hud = e.v2.size() >= 12 && e.v2.compare(e.v2.size() - 2, 2, "|1") == 0;
+        scene::Camera& cam = hud ? sc.camHud : sc.camGame;
+        const float secs = float(std::max(0.01, numOr(e.v1, 0.5) / rate_));
+        if (reversed) {
+            cam.fadeColor = argb;
+            cam.fadeIn = false;
+            cam.fadeClears = true;
+            cam.fadeDur = secs;
+            cam.fadeTime = cam.fadeAlpha = 0;
+        } else {
+            cam.flashColor = argb;
+            cam.flashDur = cam.flashTime = secs;
+        }
     } else if (n == "Set Property") {
         const std::string path = trim(e.v1);
         const Value v = parseLooseValue(e.v2);

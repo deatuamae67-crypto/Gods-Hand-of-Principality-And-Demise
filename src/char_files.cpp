@@ -36,9 +36,11 @@ std::vector<CharacterFile> listCharacterFiles(const std::vector<std::string>& ro
             for (const vfs::Entry& e : vfs::list(dir)) {
                 if (e.dir) continue;
                 const std::string& n = e.name;
-                if (n.size() <= 5 || !endsWithI(n, ".json")) continue;
+                // Psych's and V-Slice's JSON; Codename Engine's XML (data/characters).
+                const size_t ext = endsWithI(n, ".json") ? 5 : endsWithI(n, ".xml") && std::string_view(sub) == "data/characters" ? 4 : 0;
+                if (ext == 0 || n.size() <= ext) continue;
                 const auto full = (p / fs::path(std::u8string(n.begin(), n.end()))).u8string();
-                here.push_back({n.substr(0, n.size() - 5), std::string(full.begin(), full.end()), root});
+                here.push_back({n.substr(0, n.size() - ext), std::string(full.begin(), full.end()), root});
             }
             // The same order on every system (a directory's own order is not).
             std::sort(here.begin(), here.end(), [](const CharacterFile& a, const CharacterFile& b) { return a.name < b.name; });
@@ -65,6 +67,14 @@ bool loadCharacterDef(const scene::Scene& sc, const std::string& name, psych::Ch
             return false;
         }
         return psych::parseCharacter(text, def, err);
+    }
+    path = sc.files.find("data/characters/" + name + ".xml");  // Codename Engine's
+    if (!path.empty()) {
+        if (!scene::readFile(path, text)) {
+            err = "could not read " + path;
+            return false;
+        }
+        return psych::parseCodenameCharacter(text, name, def, err);
     }
     if (const char* base = basegame::characterJson(name)) {  // older engines' hard-coded characters
         path.clear();
@@ -97,7 +107,7 @@ scene::CharacterPtr buildCharacter(scene::Scene& sc, const psych::CharacterDef& 
     for (const psych::AnimDef& ad : def.anims) {
         scene::Anim a;
         a.name = ad.anim;
-        a.frames = ad.indices.empty() ? psych::framesByPrefix(g->frames, ad.prefix) : psych::framesByIndices(g->frames, ad.prefix, ad.indices);
+        a.frames = scene::animFrames(*g, ad.prefix, ad.indices, def.animateLabels, def.stageMatrix);
         if (a.frames.empty()) continue;
         a.fps = ad.fps;
         a.loop = ad.loop;
@@ -134,6 +144,7 @@ bool drawnBottom(const scene::Character& c, float& cx, float& by) {
     const float x0 = -f.fx, y0 = -f.fy;
     cx = x0 + dw * 0.5f;
     by = y0 + dh;
+    if (c.graphic->animate) return true;  // an Adobe Animate frame flips where it is
     if (c.flipX) cx = f.fw - cx;
     if (c.flipY) by = f.fh - y0;
     return true;
@@ -174,12 +185,12 @@ bool drawnExtent(const scene::Character& c, float& left, float& right, float& bo
     const psych::AtlasFrame& f = c.graphic->frames[size_t(clampv(c.frame, 0, int(c.graphic->frames.size()) - 1))];
     const float dw = f.rotated ? f.h : f.w, dh = f.rotated ? f.w : f.h;
     float x0 = -f.fx, x1 = x0 + dw, y1 = -f.fy + dh;
-    if (c.flipX) {
+    if (c.flipX && !c.graphic->animate) {
         const float l = f.fw - x1;
         x1 = f.fw - x0;
         x0 = l;
     }
-    if (c.flipY) y1 = f.fh + f.fy;
+    if (c.flipY && !c.graphic->animate) y1 = f.fh + f.fy;
     auto sx = [&](float fx) { return c.x - c.offsetX + c.originX + (fx - c.originX) * c.scaleX; };
     left = std::min(sx(x0), sx(x1));
     right = std::max(sx(x0), sx(x1));

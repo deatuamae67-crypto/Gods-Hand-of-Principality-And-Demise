@@ -1740,7 +1740,7 @@ void testSplitWith(const fs::path& d, GhxSplitCodec codec, GhxSplitNotes form) {
     setGhxSplitNotes(form);
     const bool cm = codec == GhxSplitCodec::Max, stored = codec == GhxSplitCodec::None;
     const bool bits = !cm && form == GhxSplitNotes::Bits;  // Maximum: the same file for either form
-    const unsigned version = cm ? 3 : bits ? 1 : 2;
+    const unsigned version = cm ? 4 : bits ? 1 : 2;
     const std::string label = cm ? std::string("Maximum") : std::string(stored ? "None" : "Zstandard") + (bits ? ", bits" : ", records");
     const char* name = label.c_str();
     std::string err, why, saved;
@@ -1904,8 +1904,8 @@ void testSplitWith(const fs::path& d, GhxSplitCodec codec, GhxSplitNotes form) {
     // Places of many notes: about a million on either side of where they
     // go in frames of their own, and a trillion in one place (Maximum; 300
     // billion with Zstandard, 20 million unpacked) - each note a bit or a
-    // record, packed as Zstandard packs a run of the same byte, or as the
-    // codec codes a run.
+    // record, packed as Zstandard packs a run of the same byte, or in
+    // blocks of 2^20 notes, each block coded (Maximum).
     {
         StreamedNotes sn;
         StreamedNotesBuilder b(sn);
@@ -2036,6 +2036,26 @@ std::string unhex(std::string_view h) {
     return out;
 }
 
+// Charts as version 3 (Maximum, 3.0.5 and 3.0.6) wrote them, each place's
+// notes one number: the giant chart's 2^80 + 5 in a place, 1,100,000 notes
+// at one time and lane, and the chart with all there is.
+const char* kSplitV3YottaHex =
+    "47485842037aeffffa6ddbf960d8f75ebde2c3ab30ca6ba5da6eb41c8d1fcac9bfd08f96fa7a6f2570d0860dd0c6000000bbbe7223245977"
+    "511d5d9df4d9ffffff93427e0f1b";
+const char* kSplitV3CountedHex =
+    "4748584203eaf37304b4c7916034f79b33cea7825b72dfa2d51f6f59e7026c81821110fffce03b919420a02dc5500000072b1d4a7b3332e0"
+    "7e37ffffffffe40b3be3142dfffffff9b800e8f0";
+const char* kSplitV3SongHex =
+    "4748584203f4fffb5d12b06295dd6d4e203b5ab06ff7ee569e560d82b84198318f9b3a4a3be7fdcc575dc96f78857b111625ad6f563413f1"
+    "d6808fb856c367d04a1dc497bf3570a93e268a1479cbe8552cc1d0f317286e8e2cbd3576e9f310a85263599fc577db654cdaffffff793786"
+    "57aa266ea4bccb5fb69814ef8fc0b2506a804e76549c132a7000000419974ac683c514ae143ffffffe8cd0907978c333332f11f69db84aea"
+    "da4a3333326f6bbc290413694dddb01373f2d336ab2ebfbf5af0c898728cf5d3a6666669dc7434ac7268a8c5638ba2e417bb491996171999"
+    "999b2e5fbbb253f49ae177a140b19176d4b0436ee0d6f5d2180d24eca5eb645ee2c8b1352d89d0a6246bc4cc8e3c171f6ccccb472ad04e10"
+    "5d9c37ba7cf78a7ffff344238280d78c6b5dc742fc78e39426c3a3243cc718a22f99999a26332542206037a11ae4f98344a22069ae07b283"
+    "07b90294a49dab7c0fffffff78f2bcd4fee50fffffd56f221becf9de683c6aebcd8bd07bb067a9f3d30a276d58f9ecfff7cc9ea51d74f15e"
+    "81e64515a7d757ebb835c61ef483699efb54430642b17874d684cd96ee6c69c6337a739b7e2059df0c88095f7a399e2b461ba52e566c323e"
+    "a1590dee";
+
 // A chart in version 1 (GHX notes > Bits: each note a bit of notes.bin),
 // as the first 3.0.5 pull request builds wrote it with Zstandard: written
 // the same again, byte for byte.
@@ -2140,35 +2160,113 @@ void testSplit(const fs::path& base) {
                     size("max").c_str(), size("zstd-bits").c_str(), size("zstd-records").c_str(), size("none-bits").c_str(),
                     size("none-records").c_str());
     }
-    // Past 2^64 notes in one place (2^80 + 5): Maximum holds it, about 80
-    // bits of its length; versions 1 and 2 say they cannot.
+    // Past 2^70 notes (2^80 + 5 in a place, twice): not written - Maximum
+    // codes every block of 2^20 notes (version 4), each at least 1/45,426 of
+    // a bit, and a file of 2 GiB holds no more than about 8 x 10^20; versions
+    // 1 and 2 cannot hold such a place - and nothing is left behind.
+    Count huge(1);
+    huge.shiftLeft(80);
+    huge += Count(5);
     {
         StreamedNotes sn;
         StreamedNotesBuilder b(sn);
         b.beginArray();
-        Count huge(1);
-        huge.shiftLeft(80);
-        huge += Count(5);
         b.addCount(500.0, 2, 0, "", huge, false);
         b.addCount(500.0, 6, 0, "", Count(3), false);
         b.addCount(750.0, 1, 0, "", huge, false);
         b.finish();
-        setGhxSplitCodec(GhxSplitCodec::Max);
-        GhxWriteStats gs;
-        CHECK(writeSplitGhx(str(d / "yotta.ghx"), kSplitOneSection, sn, err, &gs) && gs.total == huge + huge + Count(3));
+        for (const GhxSplitCodec codec : {GhxSplitCodec::Max, GhxSplitCodec::Zstd})
+            for (const GhxSplitNotes f : {GhxSplitNotes::Bits, GhxSplitNotes::Records}) {
+                setGhxSplitCodec(codec);
+                setGhxSplitNotes(f);
+                CHECK(!writeSplitGhx(str(d / "yotta2.ghx"), kSplitOneSection, sn, err, nullptr) && !fs::exists(d / "yotta2.ghx"));
+            }
+        // As 3.0.5 and 3.0.6 wrote it (version 3: each place's notes one
+        // number, 2^80 + 5 in about 80 bits): read as it was, each such place
+        // one note with how many - a count the file saves (issue #266).
+        put(d / "yotta.ghx", unhex(kSplitV3YottaHex));
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "yotta.ghx"), info, err) && info.version == 3 && info.notes == huge + huge + Count(3));
         std::string sk;
         StreamedNotes back;
         bool listed = false;
         CHECK(readSplitGhx(str(d / "yotta.ghx"), sk, back, err, nullptr, &listed, 1000, 1000) && listed && back.notes.size() == 3 &&
-              splitNotesOf(back) == splitNotesOf(sn) && streamedTotal(back) == gs.total);
-        CHECK(fs::file_size(d / "yotta.ghx") < 256);
-        std::printf("split (Maximum): %s notes, 2^80 + 5 in a place: %s bytes\n", gs.total.grouped().c_str(),
-                    Count(uint64_t(fs::file_size(d / "yotta.ghx"))).grouped().c_str());
-        for (const GhxSplitNotes f : {GhxSplitNotes::Bits, GhxSplitNotes::Records}) {
-            setGhxSplitCodec(GhxSplitCodec::Zstd);
-            setGhxSplitNotes(f);
-            CHECK(!writeSplitGhx(str(d / "yotta2.ghx"), kSplitOneSection, sn, err, nullptr) && !fs::exists(d / "yotta2.ghx"));
+              splitNotesOf(back) == splitNotesOf(sn) && streamedTotal(back) == huge + huge + Count(3) && back.fileCounts);
+    }
+    // Version 4's blocks: a place's notes grow its stream as they grow - 2^44
+    // notes in a place (2^24 blocks) take more than 2^40 (2^20 blocks), each
+    // block at least a decision the coder codes - and are read back to the
+    // note, the last place's too (coded, not what is left of the total).
+    {
+        setGhxSplitCodec(GhxSplitCodec::Max);
+        uint64_t bytes[2] = {0, 0};
+        for (int i = 0; i < 2; ++i) {
+            StreamedNotes sn;
+            StreamedNotesBuilder b(sn);
+            b.beginArray();
+            const Count big = Count(uint64_t(1) << (i ? 44 : 40)) + Count(12345);
+            b.addCount(100.0, 0, 0, "", Count(1), false);
+            b.addCount(200.0, 1, 0, "", big, false);
+            b.addCount(300.0, 2, 0, "", Count((uint64_t(1) << 20) + 1), false);
+            b.addCount(400.0, 3, 0, "", big, false);  // the last place
+            b.finish();
+            const fs::path f = d / (i ? "blocks44.ghx" : "blocks40.ghx");
+            GhxWriteStats gs;
+            CHECK(writeSplitGhx(str(f), kSplitOneSection, sn, err, &gs) && gs.total == big + big + Count((uint64_t(1) << 20) + 2));
+            std::string sk;
+            StreamedNotes back;
+            bool listed = false;
+            CHECK(readSplitGhx(str(f), sk, back, err, nullptr, &listed, 1000, 1000) && listed && !back.fileCounts &&
+                  splitNotesOf(back) == splitNotesOf(sn) && streamedTotal(back) == gs.total);
+            bytes[i] = uint64_t(fs::file_size(f));
         }
+        CHECK(bytes[1] >= bytes[0] + 30);
+        std::printf("split (Maximum, blocks): 2^40 notes in a place %s bytes, 2^44 %s bytes\n", Count(bytes[0]).grouped().c_str(),
+                    Count(bytes[1]).grouped().c_str());
+    }
+    // A place of more than 2^20 notes in a version 3 file (1,100,000 at one
+    // time and lane, the chart ten million notes at most): one note with how
+    // many even where every note is read apart, a count the file saves (WR
+    // mode counts it once), the rest apart; written again (version 4) every
+    // block of it is coded, and it is read back apart, every note its own.
+    {
+        put(d / "counted.ghx", unhex(kSplitV3CountedHex));
+        std::string sk;
+        StreamedNotes back;
+        bool listed = false;
+        CHECK(readSplitGhx(str(d / "counted.ghx"), sk, back, err, nullptr, &listed, 10000000, 64000000) && listed && back.fileCounts);
+        CHECK(back.notes.size() == 4 && streamedTotal(back) == Count(1100003));
+        Chart c;
+        CHECK(loadGhxChart(str(d / "counted.ghx"), "Normal", c, err) && c.fileCounts && !c.compressedSpam);
+        CHECK(countsEachOnce(c, kWrCountsOnce) && !countsEachOnce(c, kWrCountsEvery) && c.playerNotes + c.opponentNotes == Count(1100003));
+        setGhxSplitCodec(GhxSplitCodec::Max);
+        GhxWriteStats gs;
+        CHECK(writeSplitGhx(str(d / "counted4.ghx"), sk, back, err, &gs) && gs.total == Count(1100003));
+        SplitGhxInfo info;
+        CHECK(readSplitGhxInfo(str(d / "counted4.ghx"), info, err) && info.version == 4 && info.notes == Count(1100003));
+        StreamedNotes again;
+        CHECK(readSplitGhx(str(d / "counted4.ghx"), sk, again, err, nullptr, &listed, 10000000, 64000000) && !listed &&
+              !again.fileCounts && again.notes.size() == 1100003 && splitNotesOf(again) == splitNotesOf(back));
+        Chart c4;
+        CHECK(loadGhxChart(str(d / "counted4.ghx"), "Normal", c4, err) && !c4.fileCounts && !countsEachOnce(c4, kWrCountsOnce) &&
+              c4.playerNotes + c4.opponentNotes == Count(1100003));
+    }
+    // The chart with all there is as version 3 wrote it (Maximum, 3.0.5 and
+    // 3.0.6): read as it was - no place past 2^20 notes, so no count the
+    // file saves - the same notes and files as version 4 writes now.
+    {
+        put(d / "song3.ghx", unhex(kSplitV3SongHex));
+        put(d / "song3.json", splitPsychJson());
+        std::string sj, sk3, sk4;
+        StreamedNotes nj, back3, back4;
+        CHECK(streamChartSkeleton(str(d / "song3.json"), sj, nj, err));
+        CHECK(readSplitGhx(str(d / "song3.ghx"), sk3, back3, err, nullptr, nullptr, 10000000, 64000000) && !back3.fileCounts &&
+              splitNotesOf(back3) == splitNotesOf(nj));
+        setGhxSplitCodec(GhxSplitCodec::Max);
+        std::string saved;
+        CHECK(writeOwnChart(str(d / "song4.ghx"), sj, nj, saved, err, nullptr));
+        CHECK(readSplitGhx(str(d / "song4.ghx"), sk4, back4, err, nullptr, nullptr, 10000000, 64000000) && sk4 == sk3 &&
+              splitNotesOf(back4) == splitNotesOf(back3));
     }
     // Version 1 (each note a bit): read as it was, and written the same,
     // byte for byte, by the bits' writer of now.

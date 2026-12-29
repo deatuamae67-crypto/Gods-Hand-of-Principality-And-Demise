@@ -25,6 +25,7 @@
 #include "common.hpp"
 #include "lua_host.hpp"
 #include "note_splash.hpp"
+#include "animate_atlas.hpp"
 #include "psych.hpp"
 #include "scene.hpp"
 #include "script3d.hpp"
@@ -1096,7 +1097,140 @@ void testScript3D() {
     PCHECK(std::find(plain.prints.begin(), plain.prints.end(), "false0false") != plain.prints.end());
 }
 
+// Issue #264: Codename Engine's characters, stages and charts, and Adobe
+// Animate texture atlases (fixtures made here, not taken from any mod).
+static void testCodenameAndAnimate() {
+    // An Animate atlas: two pieces in one spritemap, a symbol "arm" (two
+    // frames, the second moved), the main timeline (labels "idle" 0-1 and
+    // "hey" 2) placing the body and the arm.
+    const std::string spritemap = R"({"ATLAS": {"SPRITES": [
+        {"SPRITE": {"name": "0", "x": 0, "y": 0, "w": 10, "h": 20, "rotated": false}},
+        {"SPRITE": {"name": "1", "x": 10, "y": 0, "w": 4, "h": 8, "rotated": true}}]},
+        "meta": {"image": "spritemap1.png", "size": {"w": 16, "h": 32}}})";
+    const std::string animation = R"({"AN": {"N": "test", "SN": "main", "TL": {"L": [
+        {"LN": "arm", "FR": [{"I": 0, "DU": 2, "E": [{"SI": {"SN": "arm", "IN": "", "ST": "G", "FF": 0, "LP": "LP",
+            "TRP": {"x": 0, "y": 0}, "MX": [1, 0, 0, 1, 10, 5]}}]},
+                             {"I": 2, "DU": 1, "E": [{"SI": {"SN": "arm", "ST": "G", "FF": 0, "LP": "LP",
+            "MX": [1, 0, 0, 1, 10, 5], "C": {"M": "CA", "AM": 0.5}}}]}]},
+        {"LN": "body", "FR": [{"I": 0, "DU": 2, "N": "idle", "E": [{"ASI": {"N": "0", "MX": [1, 0, 0, 1, -5, -10]}}]},
+                              {"I": 2, "DU": 1, "N": "hey", "E": [{"ASI": {"N": "0", "MX": [2, 0, 0, 2, -5, -10]}}]}]}]}},
+        "SD": {"S": [{"SN": "arm", "TL": {"L": [{"LN": "a", "FR": [
+            {"I": 0, "DU": 1, "E": [{"ASI": {"N": "1", "MX": [1, 0, 0, 1, 0, 0]}}]},
+            {"I": 1, "DU": 1, "E": [{"ASI": {"N": "1", "MX": [1, 0, 0, 1, 3, 0]}}]}]}]}}]},
+        "MD": {"FRT": 30}})";
+    psych::AnimateAtlas aa;
+    std::string err;
+    PCHECK(aa.parse(animation, {spritemap}, &err));
+    PCHECK(aa.sprites.size() == 2 && aa.images.size() == 1 && aa.images[0] == "spritemap1.png" && pnear(aa.fps, 30));
+    PCHECK(aa.sprites.size() == 2 && aa.sprites[1].rotated && pnear(aa.sprites[1].fw, 8) && pnear(aa.sprites[1].fh, 4));
+    psych::AnimateAtlas::Clip clip;
+    PCHECK(aa.find("idle", true, clip) && clip.symbol == -1 && clip.start == 0 && clip.length == 2);
+    PCHECK(aa.find("HEY", true, clip) && clip.symbol == -1 && clip.start == 2 && clip.length == 1);  // any case
+    PCHECK(aa.find("arm", false, clip) && clip.symbol >= 0 && clip.length == 2 && aa.length(clip.symbol) == 2);
+    PCHECK(!aa.find("nope", true, clip));
+    std::vector<psych::AnimatePiece> pieces;
+    aa.flatten(-1, 0, false, pieces);  // the body under the arm: lower layers first
+    PCHECK(pieces.size() == 2 && pieces[0].sprite == 0 && pnear(pieces[0].m[4], -5) && pnear(pieces[0].m[5], -10));
+    PCHECK(pieces.size() == 2 && pieces[1].sprite == 1 && pnear(pieces[1].m[4], 10) && pnear(pieces[1].m[5], 5));
+    float box[4] = {0, 0, 0, 0};
+    PCHECK(aa.bounds(pieces, box) && pnear(box[0], -5) && pnear(box[1], -10) && pnear(box[2], 18) && pnear(box[3], 10));
+    pieces.clear();
+    aa.flatten(-1, 1, false, pieces);  // the arm's own second frame: moved
+    PCHECK(pieces.size() == 2 && pnear(pieces[1].m[4], 13) && pnear(pieces[1].mul[3], 1));
+    pieces.clear();
+    aa.flatten(-1, 2, false, pieces);  // "hey": the body twice as big; the arm's new keyframe from its first frame, half seen
+    PCHECK(pieces.size() == 2 && pnear(pieces[0].m[0], 2) && pnear(pieces[1].m[4], 10) && pnear(pieces[1].mul[3], 0.5f));
+    PCHECK(!aa.parse(R"({"AN": {"TL": {"L": []}}})", {spritemap}, &err));  // no frames
+    PCHECK(!aa.parse(animation, {R"({"ATLAS": {"SPRITES": []}})"}, &err));  // no pieces
+
+    // A Codename character: offsets in the frame's pixels (times its scale),
+    // indices as ranges, its camera and colour.
+    psych::CharacterDef cd;
+    PCHECK(psych::parseCodenameCharacter(R"(<!DOCTYPE codename-engine-character>
+        <character x="-20" y="35" camx="40" camy="-10" flipX="true" isPlayer="true" holdTime="6" scale="1.5"
+                   color="#31B0D1" antialiasing="false" sprite="hero/main" icon="heroic" defFps="12">
+          <!-- a comment <anim name="nope"/> -->
+          <anim name="idle" anim="Hero Idle" loop="true" x="2" y="-4"/>
+          <anim name="singLEFT" anim="Hero Left" fps="30" indices="0..2, 7, 5..4"/>
+        </character>)", "hero", cd, err));
+    PCHECK(cd.codename && cd.codenamePlayer && cd.flipX && !cd.antialiasing && !cd.animateLabels);
+    PCHECK(pnear(cd.posX, -20) && pnear(cd.posY, 35) && pnear(cd.camX, 40) && pnear(cd.camY, -10));
+    PCHECK(pnear(cd.scale, 1.5) && pnear(cd.singDuration, 6) && cd.barColor == 0x31B0D1 && cd.icon == "heroic");
+    PCHECK(cd.images.size() == 1 && cd.images[0] == "characters/hero/main");
+    PCHECK(cd.anims.size() == 2 && cd.anims[0].anim == "idle" && cd.anims[0].prefix == "Hero Idle" && cd.anims[0].loop);
+    PCHECK(cd.anims.size() == 2 && pnear(cd.anims[0].fps, 12) && pnear(cd.anims[0].offX, 3) && pnear(cd.anims[0].offY, -6));
+    PCHECK(cd.anims.size() == 2 && pnear(cd.anims[1].fps, 30) && !cd.anims[1].loop &&
+           cd.anims[1].indices == std::vector<int>({0, 1, 2, 7, 5, 4}));
+    psych::CharacterDef plain;
+    PCHECK(psych::parseCodenameCharacter(R"(<character><anim name="idle"/></character>)", "plain", plain, err));
+    PCHECK(plain.images.size() == 1 && plain.images[0] == "characters/plain" && plain.icon == "plain" && plain.anims[0].prefix == "idle");
+    PCHECK(!psych::parseCodenameCharacter("<stage/>", "x", plain, err));
+
+    // A Codename stage: its folder, sprites (one animated on the beat, one
+    // looping without anims of its own), a solid, the characters' places and
+    // what only low-memory machines show.
+    psych::StageDef sd;
+    PCHECK(psych::parseCodenameStage(R"(<stage zoom="0.6" folder="stages/park">
+        <sprite name="sky" sprite="sky" x="-100" y="-50" scroll="0" zoomfactor="0"/>
+        <sprite name="lamp" sprite="lamp" x="10" y="20" scalex="2" scaley="0.5" type="beat" beatInterval="4">
+          <anim name="bump" anim="lamp bump" fps="24"/>
+        </sprite>
+        <sprite name="fountain" sprite="fountain" type="loop" alpha="0.5" angle="15"/>
+        <solid name="floor" x="0" y="300" width="800" height="40" color="#203040"/>
+        <low-memory><sprite name="cheap" sprite="cheap"/></low-memory>
+        <girlfriend x="400" y="100" scroll="0.9"/>
+        <dad x="100" y="120" camxoffset="30"/>
+        <boyfriend x="770" y="110" camyoffset="-20"/>
+      </stage>)", sd, err));
+    PCHECK(pnear(sd.zoom, 0.6) && pnear(sd.charScroll[2], 0.9f) && pnear(sd.camDad[0], 30) && pnear(sd.camBf[1], -20));
+    PCHECK(pnear(sd.bf[0], 770) && pnear(sd.dad[1], 120) && pnear(sd.gf[0], 400));
+    auto obj = [&](const char* n) -> const psych::StageObject* {
+        for (const psych::StageObject& o : sd.objects)
+            if (o.name == n) return &o;
+        return nullptr;
+    };
+    const psych::StageObject *sky = obj("sky"), *lamp = obj("lamp"), *fountain = obj("fountain"), *floor = obj("floor");
+    PCHECK(sky && sky->image == "stages/park/sky" && pnear(sky->scrollX, 0) && pnear(sky->zoomFactor, 0) && pnear(sky->x, -100));
+    PCHECK(lamp && lamp->beatEvery == 4 && pnear(lamp->scaleX, 2) && pnear(lamp->scaleY, 0.5f) && lamp->anims.size() == 1 &&
+           lamp->firstAnim == "bump" && !lamp->animateLabels);
+    PCHECK(fountain && fountain->anims.size() == 1 && fountain->anims[0].prefix.empty() && fountain->anims[0].loop &&
+           pnear(fountain->alpha, 0.5f) && pnear(fountain->angle, 15));
+    PCHECK(floor && floor->type == "square" && pnear(floor->scaleX, 800) && pnear(floor->scaleY, 40) && floor->color == 0x203040);
+    PCHECK(!obj("cheap"));  // low-memory only
+    PCHECK(!psych::parseCodenameStage("<character/>", sd, err));
+
+    // A Codename chart with its song's meta.json and events.json: the
+    // opponent's and the player's lines, girlfriend on her speakers, the
+    // camera on the player at 1 s.
+    const std::string chart = R"({"codenameChart": true, "stage": "park", "scrollSpeed": 2.5, "noteTypes": ["Hurt"],
+        "strumLines": [
+          {"type": 0, "position": "dad", "characters": ["hero"], "visible": true, "notes": [{"time": 500, "id": 1, "sLen": 0, "type": 0}]},
+          {"type": 1, "position": "boyfriend", "characters": ["bf"], "visible": true,
+           "notes": [{"time": 750, "id": 3, "sLen": 400, "type": 0}, {"time": 1000, "id": 0, "sLen": 0, "type": 1}]},
+          {"type": 2, "position": "girlfriend", "characters": ["speakers", "gf"], "visible": false, "notes": []}],
+        "events": []})";
+    const std::string song = R"({"codenameSong": true, "meta": {"name": "test", "bpm": 150},
+        "events": {"events": [{"time": 1000, "name": "Camera Movement", "params": [1]}]}})";
+    Chart cn;
+    PCHECK(parseChart(chart, "hard", cn, err, song));
+    PCHECK(cn.notes.size() == 3 && cn.opponent == "hero" && cn.player == "bf" && cn.gf == "gf" && cn.stage == "park");
+    PCHECK(cn.notes.size() == 3 && cn.notes[0].side == 0 && cn.notes[0].lane == 1 && cn.notes[1].side == 1 && cn.notes[1].lane == 3);
+    PCHECK(cn.notes.size() == 3 && pnear(cn.notes[1].length, 400) && cn.noteTypes[cn.notes[2].type] == "Hurt");
+    PCHECK(pnear(cn.bpmAt(0), 150) && pnear(cn.speed, 2.5));
+    bool focus = false, line = false;
+    for (const psych::ChartEvent& e : cn.events) {
+        focus |= e.name == "__vslice_focus" && pnear(e.timeMs, 1000);
+        line |= e.name == "__cne_line" && e.v1 == "gf" && e.v2 == "speakers,gf";
+    }
+    PCHECK(focus && line);
+    Chart noGf;  // no girlfriend's line: no girlfriend
+    PCHECK(parseChart(R"({"codenameChart": true, "strumLines": [{"type": 0, "characters": ["a"], "notes": []},
+        {"type": 1, "characters": ["b"], "notes": [{"time": 0, "id": 0}]}]})", "hard", noGf, err));
+    PCHECK(noGf.gf == "none" && noGf.notes.size() == 1);
+}
+
 void runPsychTests() {
+    testCodenameAndAnimate();
     testAtlas();
     testCharacterAndStage();
     testEventsAndMeta();

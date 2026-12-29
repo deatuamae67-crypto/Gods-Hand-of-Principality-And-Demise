@@ -3593,6 +3593,38 @@ void testPulseForgeStyle() {
         SCHECK(kShowcaseHudLua == 13 && kShowcaseAndre == 14 && std::string(kShowcaseNames[kShowcaseHudLua]) == "HUD.lua" &&
                std::string(kShowcaseNames[kShowcaseAndre]) == "Andre's HUD");
         SCHECK(Settings().boxHud == kBoxHudOff && kBoxHudLua == 1 && kBoxHudAndre == 2);
+        // Issue #263: Rendering Mode's text with the video's frame rate (60)
+        // and the real one (43), each left out when its Show is off; the
+        // options saved and read back, Rendering Mode off by default.
+        SCHECK(renderFpsLine(kRenderFpsParen, 60, 43, true, true) == "FPS: 60 (43) - Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsRealTime, 60, 43, true, true) == "FPS: 60 (43 Real Time) - Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsRealFps, 60, 43, true, true) == "FPS: 60 - Rendering Mode - Real FPS: 43" &&
+               renderFpsLine(kRenderFpsBar, 60, 43, true, true) == "FPS: 60 (43|RENDER)" &&
+               renderFpsLine(kRenderFpsVideo, 120, 43, true, true) == "FPS: 120 | 43 - Video" &&
+               renderFpsLine(kRenderFpsCaps, 60, 43, true, true) == "RENDER FPS: 60 (43)");
+        SCHECK(renderFpsLine(kRenderFpsParen, 60, 43, true, false) == "FPS: 60 - Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsParen, 60, 43, false, true) == "FPS: 43 - Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsParen, 60, 43, false, false) == "Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsRealTime, 60, 43, false, true) == "FPS: 43 Real Time - Rendering Mode - No GC" &&
+               renderFpsLine(kRenderFpsRealFps, 60, 43, false, true) == "Rendering Mode - Real FPS: 43" &&
+               renderFpsLine(kRenderFpsCaps, 60, 43, true, false) == "RENDER FPS: 60" &&
+               renderFpsLine(99, 60, 43, true, true) == renderFpsLine(kRenderFpsCaps, 60, 43, true, true));
+        for (int k = 0; k < kRenderFpsTextCount; ++k)
+            SCHECK(renderFpsLine(k, 60, 43, true, true) == kRenderFpsTextNames[k]);
+        {
+            const Settings d;
+            SCHECK(d.renderFpsShow && d.realFpsShow && d.renderFpsText == kRenderFpsParen && !d.renderingMode && d.renderMenu &&
+                   d.preDrawNotes);
+            Settings b;
+            b.renderFpsShow = false;
+            b.renderFpsText = kRenderFpsVideo;
+            b.renderingMode = true;
+            b.renderMenu = false;
+            b.preDrawNotes = false;
+            Settings c;
+            SCHECK(b.save(str(base / "render263.cfg")) && c.load(str(base / "render263.cfg")) && !c.renderFpsShow && c.realFpsShow &&
+                   c.renderFpsText == kRenderFpsVideo && c.renderingMode && !c.renderMenu && !c.preDrawNotes);
+        }
         {
             Settings b;
             b.boxHud = kBoxHudAndre;

@@ -200,14 +200,18 @@ struct Chart {
 };
 
 // Parses an FNF-family chart: legacy/Psych 0.x ("song.notes[].sectionNotes"),
-// Psych 1.0 ("format": "psych_v1"), or V-Slice ("notes": {diff: [...]}) when
-// metadataJson (the -metadata.json text) is given.
+// Psych 1.0 ("format": "psych_v1"), V-Slice ("notes": {diff: [...]}) when
+// metadataJson (the -metadata.json text) is given, or Codename Engine's
+// ("strumLines", with its song's meta.json given the same way).
 // extraKeys = false plays every chart with 4 keys (lane = value % 4), like
 // Psych and JS Engine; the chart editor always keeps the chart's own keys.
 bool parseChart(std::string_view json, const std::string& difficulty, Chart& out, std::string& err,
                 std::string_view vsliceMetadata = {}, bool extraKeys = true);
 
 bool readTextFile(const std::string& path, std::string& out);
+
+// A Codename Engine chart ("codenameChart": true, or its "strumLines").
+bool isCodenameChart(const json::Document& doc);
 
 // A note's type by name, as charts give it: its index in the chart's types,
 // and what it does (mines for "Hurt Note" and the like, alt, GF, Hey!...).

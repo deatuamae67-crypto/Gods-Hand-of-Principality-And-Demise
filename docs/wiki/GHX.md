@@ -88,7 +88,7 @@ entry. A split `.ghx` keeps to all of it, with its notes in either form of
 
 | GHX compression | Version | What is written |
 |---|---|---|
-| **Maximum** (default) | 3 | the whole chart, the same files and the same notes, as one stream of the engine's own context mixing (`ghx_cm.hpp`): each bit predicted from many contexts, mixed by weights it learns as it goes, then arithmetic-coded; a CRC-32 at its end. A run of the same note codes as its length, as any compressor codes a run (Zstandard's RLE blocks, LZMA's matches), so a place of 2^80 notes costs about 80 bits. Either form of GHX notes packs into the same file. Read in full, never past 2 GiB. |
+| **Maximum** (default) | 4 (3 up to 3.0.6, read) | the whole chart, the same files and the same notes, as one stream of the engine's own context mixing (`ghx_cm.hpp`): each bit predicted from many contexts, mixed by weights it learns as it goes, then arithmetic-coded; a CRC-32 at its end. A place's notes go in blocks of 2^20 at most (a Zstandard block of 128 KiB as bits): the first block's notes as a number up to 2^20, then one decision for each block after it, so every block is in the file and reading goes through each one (about 1.8 ns a block); the last place is coded too. Version 3 (3.0.5 and 3.0.6) coded a place's notes as one number of any size - 2^80 notes in about 80 bits, a count in effect (issue #266): it is read as it was, each such place past 2^20 notes a count the file saves (WR mode counts it once), and never written again. Either form of GHX notes packs into the same file. Read in full, never past 2 GiB; a chart past 2^70 notes is not written. |
 | **Zstandard** | 1 (Bits) or 2 (Records) | each file in frames, each frame packed as `zstd -19` packs it (or stored, when that is smaller), with its own SHA-256; each file with the chain of them; a directory and an end holding the directory's SHA-256. A place of a million notes or more goes on in frames of its own notes alone: 0xFF again and again (eight notes a byte), or one record again and again, which Zstandard packs as runs of the same byte (4 bytes for each 1,048,576 notes as bits, each 131,072 as records). |
 | **None** | 1 or 2 | as Zstandard, nothing packed: every note's bit or record as it is, to check a chart by. |
 
@@ -114,29 +114,39 @@ Sizes (the engine's tests; bytes):
 
 | Chart | Notes | Maximum | Zstandard, bits | Zstandard, records | None, bits | None, records |
 |---|---|---|---|---|---|---|
-| a full 8-lane grid | 800,000 | 114 | 1,340 | 1,407 | 201,360 | 901,351 |
-| the tests' song (holds, types, a stack of 700) | 1,024 | 452 | 2,016 | 1,972 | 3,786 | 3,851 |
-| a trillion in one place (Zstandard: 300 billion) | 1,000,006,147,248 | 138 | 1,146,381 | 9,157,590 | - | - |
-| 2^80 + 5 in a place, twice, and 3 more | 2,417,851,639,229,258,349,412,365 | 70 | - | - | - | - |
+| a full 8-lane grid | 800,000 | 119 | 1,340 | 1,407 | 201,360 | 901,351 |
+| the tests' song (holds, types, a stack of 700) | 1,024 | 454 | 2,016 | 1,972 | 3,786 | 3,851 |
+| a trillion in one place (Zstandard: 300 billion) | 1,000,006,147,248 | 145 | 1,146,381 | 9,157,590 | - | - |
+| 2^40 + 12,345 in a place, twice, and 2^20 + 2 more | 2,199,024,328,820 | 89 | - | - | - | - |
+| 2^44 + 12,345 in a place, twice, and 2^20 + 2 more | 35,184,373,162,100 | 179 | - | - | - | - |
+| 2^80 + 5 in a place, twice, and 3 more | 2,417,851,639,229,258,349,412,365 | not written (version 3: 70) | - | - | - | - |
 
 The every-note packs' charts (the same notes, side by side; bits a note: the
 file's bits over its notes):
 
 | Chart | Notes | Records (3.0.4) | Split, Maximum | Bits a note | Split, Zstandard, bits (`.ghx.zst`) | Split, Zstandard, records |
 |---|---|---|---|---|---|---|
-| Abode of the Dead (3.0.5's: 1,000,000 and 10^12 BPM) | 1,038,194,295,406,872 | 67.9 MB | 28,006 bytes | 2.16 × 10^-10 | 3,021,163 bytes (2.33 × 10^-8 bits a note) | 5,618,782 bytes |
-| Fast boot | 463,205,366,907,408 | 130.4 MB | 414,507 bytes | 7.16 × 10^-9 | 30,474,163 bytes | 32,480,306 bytes |
-| Abode of the Dead (3.0.6: 10^12 and 10^24 BPM) | 1,038,194,059,406,176,570,297,028,926 | - | 93,016 bytes | 7.17 × 10^-22 | - | - |
-| Abode of the Dead, Googol (10^12 and 10^97 BPM) | 1.04 × 10^100 | - | 345,748 bytes | 2.66 × 10^-94 | - | - |
-| Abode of the Dead, Max (10^305 BPM) | 1.27 × 10^308 | - | 1,178,033 bytes | 7.40 × 10^-302 | - | - |
+| Abode of the Dead (3.0.5's: 1,000,000 and 10^12 BPM) | 1,038,194,295,406,872 | 67.9 MB | 50,812 bytes (version 3: 28,006) | 3.92 × 10^-10 | 3,021,163 bytes (2.33 × 10^-8 bits a note) | 5,618,782 bytes |
+| Fast boot | 463,205,366,907,408 | 130.4 MB | 415,908 bytes (version 3: 414,507) | 7.18 × 10^-9 | 30,474,163 bytes | 32,480,306 bytes |
+| Abode of the Dead, Every Note (3.0.7: 10^12 and 10^13 BPM) | 10,617,916,831,682,878 | - | 79,266 bytes | 5.97 × 10^-11 | - | - |
+| Abode of the Dead, Every Note Max (10^12 and 10^15 BPM) | 1,038,430,035,643,584,830 | - | 2,778,532 bytes | 2.14 × 10^-11 | - | - |
+| Abode of the Dead, GHX (3.0.6: 10^12 and 10^24 BPM; version 3, counts) | 1,038,194,059,406,176,570,297,028,926 | - | 93,016 bytes | (counts) | - | - |
+| Abode of the Dead, Googol (10^12 and 10^97 BPM; version 3, counts) | 1.04 × 10^100 | - | 345,748 bytes | (counts) | - | - |
+| Abode of the Dead, Max (10^305 BPM; version 3, counts) | 1.27 × 10^308 | - | 1,178,033 bytes | (counts) | - | - |
 
-The charts of 3.0.6 are made with Maximum alone: as records, or as bits packed
-by Zstandard (at the 2.33 × 10^-8 bits a note it gets for 3.0.5's chart,
-about 3 EB for 10^27 notes), they would take more than any disk and far
-longer than a lifetime to write. With Maximum they are written in 0.3 s,
-0.5 s and 0.9 s and read in 0.2 s, 0.2 s and 0.3 s.
+The charts of 3.0.6 were made with version 3, which coded each stack's
+notes as one number: a count, not every note on its own (issue #266) - so
+they were written in 0.3 s, 0.5 s and 0.9 s and read in 0.2 s, 0.2 s and
+0.3 s, the file growing with the digits of each stack's count. Every note
+on its own, they cannot be made: as records, or as bits packed by Zstandard
+(about 3 EB for 10^27 notes), they would take more than any disk, and with
+version 4's blocks some 60,000 years to code. Version 4 writes Every Note
+(10^16 notes) in 43 s with its check and reads it in about 20 s, and Every
+Note Max (10^18) in 59 minutes and about half an hour (29 minutes): each order of magnitude more
+takes ten times as long.
 
-With Maximum, 3.0.5's Abode of the Dead loads and is written again in 0.8 s.
+With Maximum, 3.0.5's Abode of the Dead loads and is written again in 4.2 s
+(0.8 s with version 3's counts).
 Zstandard writes it in 16 s with the notes as bits (Fast boot in 21 s) -
 the same bytes as the first 3.0.5 pull-request builds wrote - and in some
 90 s as records.

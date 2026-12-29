@@ -1098,14 +1098,15 @@ Value hostCall(Interp& ip, const Host& h, const std::string& m, std::vector<Valu
             scene::Anim an;
             an.name = arg(a, 0).str();
             if (m == "addByPrefix") {
-                an.frames = psych::framesByPrefix(s->graphic->frames, arg(a, 1).str());
+                an.frames = scene::animFrames(*s->graphic, arg(a, 1).str());
                 an.fps = a.size() > 2 ? arg(a, 2).num() : 24;
                 an.loop = a.size() > 3 ? arg(a, 3).truthy() : true;
             } else if (m == "addByIndices") {
                 std::vector<int> idx;
                 if (arg(a, 2).t == T::Array)
                     for (const Value& x : *arg(a, 2).arr) idx.push_back(int(x.num()));
-                an.frames = psych::framesByIndices(s->graphic->frames, arg(a, 1).str(), idx);
+                an.frames = s->graphic->animate ? scene::animFrames(*s->graphic, arg(a, 1).str(), idx)
+                                                : psych::framesByIndices(s->graphic->frames, arg(a, 1).str(), idx);
                 an.fps = a.size() > 4 ? arg(a, 4).num() : 24;
                 an.loop = a.size() > 5 ? arg(a, 5).truthy() : true;
             } else {

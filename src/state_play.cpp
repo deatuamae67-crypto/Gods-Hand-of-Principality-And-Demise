@@ -205,6 +205,11 @@ void PlayState::enter() {
         rate_ = playback_.rate;
         mirror = playback_.mirror;
     }
+    // Recorded to a video: RENDER MODE on the main menu, --render, or Options >
+    // Rendering Mode (issue #263) for the songs of Freeplay and Story Mode -
+    // not the chart editor's tries, a room's songs or a replay watched.
+    renderAsked_ = !replaying_ && (req_.render || a.wantsRender() ||
+                                   (a.settings.renderingMode && !req_.preview && !req_.mp && !platform::kIOS));
     const SongEntry copy = *entry_;
     const std::string diff = req_.diff, chartFile = req_.chartFile;
     const std::shared_ptr<const Chart> chart = req_.chart;
@@ -214,7 +219,7 @@ void PlayState::enter() {
     setGhxCheckMode(a.settings.ghxCheck);  // Options > GHX notes check (issue #228)
     if (req_.preview) mirror = false;
     // Opt into paging only for ordinary Freeplay. Editor/replay/story/render keep their old path.
-    const bool pagedGhx = !req_.preview && !req_.story && !req_.render && !a.wantsRender() &&
+    const bool pagedGhx = !req_.preview && !req_.story && !renderAsked_ &&
                           req_.replayPath.empty() && !autoChart && chartFile.empty() && !chart;
     // Play split charts together: the song's own charts only (not one given,
     // an AutoChart or a replay, which keep the chart they had).
@@ -820,7 +825,7 @@ void PlayState::setup() {
         playerLeft_ = playback_.mirror;
     }
     // Rendering mode: the song plays by itself and is recorded from here on.
-    if ((req_.render || a.wantsRender()) && !replaying_) {
+    if (renderAsked_) {
         rendering_ = a.startRender(entry_->title, req_.diff);
         if (rendering_) cfg_.botplay = true;
     }
@@ -927,7 +932,67 @@ void PlayState::setup() {
         mixer().setTracks(prep_.inst, prep_.voiceP, prep_.voiceO);
         mixer().setRate(rate_);
     }
+    if (a.settings.preDrawNotes) preDrawNotes();
     restart();
+}
+
+// Options > GODS HAND OPTIMIZATION > Pre-draw notes (issue #263): while the
+// song loads, every picture its notes use - the note skin in use and each
+// other skin its note types, sides and receptors take, under each shader
+// that colours them (the lane's, a preset's, three colours of its own, 0.6.3's
+// swap), the game's own notes, and the splashes' pictures - is drawn once to a
+// small picture out of sight. A graphics driver may make a picture or a
+// shader ready only when it is first used (on some phones a frame or more):
+// the first notes, and the first spam, no longer wait for that.
+void PlayState::preDrawNotes() {
+    if (!IsWindowReady()) return;
+    RenderTexture2D rt = LoadRenderTexture(128, 128);
+    if (!rt.id) return;
+    refreshNoteLooks();
+    const PsychUi& ui = psychUi();
+    std::vector<int> skins{-1};
+    for (const NoteLook& L : noteLooks_) skins.push_back(L.skin);
+    for (const int sk : sideSkin_) skins.push_back(sk);
+    for (const auto& kv : skinOfKey_) skins.push_back(kv.second);
+    std::sort(skins.begin(), skins.end());
+    skins.erase(std::unique(skins.begin(), skins.end()), skins.end());
+    std::vector<int> dirs;
+    for (int side = 0; side < 2; ++side)
+        for (int lane = 0; lane < chart_.keysOf(side); ++lane) dirs.push_back(gfx::laneDir(chart_.keysOf(side), lane));
+    std::sort(dirs.begin(), dirs.end());
+    dirs.erase(std::unique(dirs.begin(), dirs.end()), dirs.end());
+    const Vector2 c{64, 64};
+    const float size = 64;
+    const uint32_t colours[3] = {0xF9393Fu, 0xFFFFFFu, 0x651038u};
+    const float swap[3] = {0.1f, 0.0f, 0.0f};
+    BeginTextureMode(rt);
+    ClearBackground(BLANK);
+    for (const int dir : dirs) {
+        for (const int sk : skins) {
+            if (sk >= 0 && !ui.hasPiece(sk, dir, 0) && !ui.hasPiece(sk, dir, 1) && !ui.hasPiece(sk, dir, 2)) continue;
+            for (int pass = 0; pass < 5; ++pass) {  // as it is, the lane's, a preset's, its own three, swapped
+                if (pass == 1) ui.beginDir(dir);
+                else if (pass == 2) ui.beginTinted(dir);
+                else if (pass == 3) ui.beginColours(colours);
+                else if (pass == 4) ui.beginSwap(swap);
+                const uint32_t rgb = pass == 2 ? colours[0] : notecolor::kOwn;
+                ui.note(dir, c, size, 1.0f, 0.0f, rgb, sk);
+                for (int state = 0; state < 3; ++state) ui.strum(dir, c, size, state, 1.0f, 0.0f, 0.0, rgb, sk);
+                ui.hold(dir, c.x, 8, 120, size * 0.3f, 1.0f, rgb, true, sk);
+                if (pass == 1 || pass == 2) ui.endDir();
+                else if (pass > 2) ui.endColours();
+            }
+        }
+        gfx::drawNote(dir, c, size);  // the game's own
+        gfx::drawReceptor(dir, c, size, WHITE);
+        gfx::drawSustain(dir, c.x, 8, 120, size * 0.3f, 1.0f, true);
+    }
+    for (const SplashSheet& sheet : splashSheets_)
+        for (const std::string& file : sheet.files)
+            if (const Texture2D* t = renderer_.texture(file); t && t->id)
+                DrawTexturePro(*t, {0, 0, float(t->width), float(t->height)}, {0, 0, 128, 128}, {0, 0}, 0, WHITE);
+    EndTextureMode();
+    UnloadRenderTexture(rt);
 }
 
 void PlayState::layoutStrums() {
@@ -2397,6 +2462,8 @@ void PlayState::finish() {
     if (recorded) {
         r.renderSeconds = a.lastRenderReal;
         r.renderVideoSeconds = a.lastRenderVideo;
+        r.renderFps = a.lastRenderFps;
+        r.renderFrames = a.lastRenderFrames;
     }
     r.title = chart_.title.empty() ? entry_->title : chart_.title;
     r.diff = req_.diff;

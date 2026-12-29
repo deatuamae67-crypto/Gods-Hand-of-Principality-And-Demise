@@ -62,6 +62,9 @@ public:
     virtual bool inSong() const { return false; }
     // An editor: the mouse pointer stays (issue #197's "Always" leaves it).
     virtual bool usesMouse() const { return false; }
+    // A song loading that Render Mode will record (issue #263: the FPS
+    // counter shows the video's frame rate and the game's own meanwhile).
+    virtual bool renderPending() const { return false; }
 };
 
 // The Game Modifiers' ranges (issue #104): the arrows go from the least to
@@ -159,6 +162,8 @@ struct ResultData {
     bool cpu = false, spamAll = false;  // CPU control / Spam all keys played a part (issues #243 and #245)
     bool cpuOwn = false, spamOwn = false;  // ...and their runs keep bests of their own (issue #262)
     double renderSeconds = -1, renderVideoSeconds = 0;  // Render Mode: how long recording it took (-1: not recorded)
+    int renderFps = 0;                         // the video's frame rate (issue #263)
+    unsigned long long renderFrames = 0;       // the video frames made
     std::string replayPath;  // replay saved for this run ("" if none)
     double rate = 1.0;
     unsigned color = 0xFFFFFF;
@@ -368,6 +373,8 @@ public:
     // The last recording: how long it took (real seconds) and how long the
     // video is, for the results screen.
     double lastRenderReal = 0, lastRenderVideo = 0;
+    int lastRenderFps = 0;            // the video's frame rate (issue #263)
+    unsigned long long lastRenderFrames = 0;  // the video frames made
     // A line of text at the bottom of the screen for a few seconds (any screen).
     void notify(const std::string& text, double seconds = 6.0);
     // Auto-update (updater.hpp): a newer release, downloaded and staged at start.

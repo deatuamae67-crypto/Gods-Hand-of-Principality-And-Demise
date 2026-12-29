@@ -723,6 +723,351 @@ static bool parseVSlice(const json::Document& doc, std::string_view metaText, co
     return true;
 }
 
+// -------------------------------------------------------------- Codename ---
+// Codename Engine's charts (songs/<song>/charts/<difficulty>.json, with
+// "codenameChart": true): strum lines - type 0 the opponent's, 1 the
+// player's, 2 one more (girlfriend's) - each with its characters, key count
+// and notes (time and sustain "sLen" in ms, lane "id", "type" counting
+// "noteTypes" from 1); events in ms, with their values in "params"; the
+// tempo and the song's name in the song's meta.json (metaText), or in an
+// older chart's own "meta". A hidden strum line (girlfriend's, as a rule) is
+// neither seen nor played: its notes are left out.
+bool isCodenameChart(const json::Document& doc) {
+    const json::Value& r = doc.root();
+    if (r.type != json::Type::Object) return false;
+    if (json::Document::boolean(doc.get(r, "codenameChart"), false)) return true;
+    const json::Value* sl = doc.get(r, "strumLines");
+    return sl && sl->type == json::Type::Array && !doc.get(r, "song") && !doc.get(r, "notes");
+}
+
+static std::string paramText(const json::Document& d, const json::Value* v) {
+    if (!v) return "";
+    if (v->type == json::Type::String) return std::string(d.str(*v));
+    if (v->type == json::Type::Bool) return v->b ? "true" : "false";
+    std::string s;
+    if (v->type == json::Type::Number) json::Document::dumpNumber(v->num, s);
+    return s;
+}
+
+static bool parseCodename(const json::Document& doc, std::string_view metaText, Chart& out, std::string& err) {
+    using json::Type;
+    const json::Value& root = doc.root();
+    double bpm = 100.0;
+    auto readMeta = [&](const json::Document& md, const json::Value& m) {
+        const double b = json::Document::num(md.get(m, "bpm"), 0);
+        if (b > 0 && std::isfinite(b)) bpm = b;
+        std::string t(md.strOr(md.get(m, "displayName"), ""));
+        if (t.empty()) t = std::string(md.strOr(md.get(m, "name"), ""));
+        if (!t.empty()) out.title = t;
+    };
+    // metaText: the song's meta.json, or what loadChartFile gathers from the
+    // song's folder: {"codenameSong": true, "meta": its meta.json, "events":
+    // its events.json (the events of every difficulty)}.
+    json::Document meta;
+    const json::Value* songEvents = nullptr;
+    bool metaRead = false;
+    if (!metaText.empty() && meta.parse(metaText) && meta.root().type == Type::Object) {
+        const json::Value* m = &meta.root();
+        if (json::Document::boolean(meta.get(*m, "codenameSong"), false)) {
+            if (const json::Value* e = meta.get(*m, "events"); e && e->type == Type::Object) songEvents = meta.get(*e, "events");
+            m = meta.get(*m, "meta");
+        }
+        if (m && m->type == Type::Object) readMeta(meta, *m), metaRead = true;
+    }
+    if (!metaRead)
+        if (const json::Value* m = doc.get(root, "meta"); m && m->type == Type::Object) readMeta(doc, *m);
+
+    const json::Value* lines = doc.get(root, "strumLines");
+    if (!lines || lines->type != Type::Array || doc.size(*lines) == 0) {
+        err = "Codename chart has no strum lines";
+        return false;
+    }
+    // Each line: whose it is (0 the opponent, 1 the player, 2 girlfriend), shown or not.
+    struct Line {
+        int who = 0, keys = 4;
+        bool shown = false;
+        const json::Value* v = nullptr;
+        std::string first, gf;  // its first character, and its first "gf..." one
+        std::string all;        // every character of it, in order ("speakers,gf")
+        int count = 0;
+    };
+    std::vector<Line> ls(doc.size(*lines));
+    for (size_t i = 0; i < ls.size(); ++i) {
+        const json::Value& l = doc.at(*lines, i);
+        if (l.type != Type::Object) continue;
+        Line& L = ls[i];
+        L.v = &l;
+        const std::string pos = toLower(doc.strOr(doc.get(l, "position"), ""));
+        const int type = int(json::Document::num(doc.get(l, "type"), 0));
+        L.who = type == 1 ? 1 : (type == 2 || pos == "girlfriend" || pos == "gf") ? 2 : 0;
+        L.shown = json::Document::boolean(doc.get(l, "visible"), true);
+        const double k = json::Document::num(doc.get(l, "keyCount"), 4);
+        L.keys = k >= 1 && k <= kMaxKeys ? int(k) : 4;
+        if (const json::Value* ch = doc.get(l, "characters"); ch && ch->type == Type::Array)
+            for (size_t c = 0; c < doc.size(*ch); ++c) {
+                const std::string name(doc.str(doc.at(*ch, c)));
+                if (name.empty()) continue;
+                L.all += (L.all.empty() ? "" : ",") + name;
+                ++L.count;
+                if (L.first.empty()) L.first = name;
+                if (L.gf.empty() && toLower(name).rfind("gf", 0) == 0) L.gf = name;
+            }
+    }
+    auto pick = [&](int who) -> std::string {
+        for (int pass = 0; pass < 2; ++pass)  // a shown line's first
+            for (const Line& L : ls)
+                if (L.v && L.who == who && (pass == 1 || L.shown)) {
+                    const std::string& c = who == 2 && !L.gf.empty() ? L.gf : L.first;
+                    if (!c.empty()) return c;
+                }
+        return "";
+    };
+    out.player = pick(1);
+    out.opponent = pick(0);
+    out.gf = pick(2);
+    // No girlfriend's line: Codename puts no girlfriend on the stage.
+    if (out.gf.empty() && std::none_of(ls.begin(), ls.end(), [](const Line& L) { return L.v && L.who == 2; })) out.gf = "none";
+    out.stage = std::string(doc.strOr(doc.get(root, "stage"), ""));
+    out.speed = json::Document::num(doc.get(root, "scrollSpeed"), 1.0);
+    for (const Line& L : ls)
+        if (L.v && L.who == 1 && L.shown) {  // the player's line can have its own
+            const double s = json::Document::num(doc.get(*L.v, "scrollSpeed"), -1);
+            if (s > 0 && std::isfinite(s)) out.speed = s;
+            break;
+        }
+    if (!(out.speed > 0) || !std::isfinite(out.speed)) out.speed = 1.0;
+    out.speed = clampv(out.speed, 0.1, 20.0);
+
+    std::vector<std::string> types;
+    if (const json::Value* nt = doc.get(root, "noteTypes"); nt && nt->type == Type::Array)
+        for (size_t i = 0; i < doc.size(*nt); ++i) types.emplace_back(doc.str(doc.at(*nt, i)));
+    int sideKeys[2] = {0, 0};
+    size_t total = 0;
+    for (const Line& L : ls)
+        if (L.v && L.shown)
+            if (const json::Value* nv = doc.get(*L.v, "notes")) total += doc.size(*nv);
+    out.notes.reserve(total);
+    for (const Line& L : ls) {
+        if (!L.v || !L.shown) continue;
+        const json::Value* nv = doc.get(*L.v, "notes");
+        if (!nv || nv->type != Type::Array) continue;
+        const int side = L.who == 1 ? 1 : 0;
+        sideKeys[side] = std::max(sideKeys[side], L.keys);
+        for (size_t i = 0; i < doc.size(*nv); ++i) {
+            const json::Value& n = doc.at(*nv, i);
+            if (n.type != Type::Object) continue;
+            const double t = json::Document::num(doc.get(n, "time"), std::numeric_limits<double>::quiet_NaN());
+            const double id = json::Document::num(doc.get(n, "id"), -1);
+            if (!std::isfinite(t) || !(id >= 0) || id >= L.keys) continue;
+            Note note;
+            note.time = t;
+            const double len = json::Document::num(doc.get(n, "sLen"), 0);
+            note.length = std::isfinite(len) && len > 0 ? float(len) : 0.0f;
+            note.lane = uint16_t(id);
+            note.side = uint8_t(side);
+            const double ty = json::Document::num(doc.get(n, "type"), 0);
+            if (ty >= 1 && ty <= double(types.size())) applyNoteType(types[size_t(ty) - 1], note, out);
+            if (L.who == 2) note.flags = uint8_t(note.flags | kFlagGF);  // a shown girlfriend's line: she sings it
+            out.notes.push_back(note);
+        }
+    }
+    out.keys = std::max(sideKeys[0], sideKeys[1]);
+    if (out.keys <= 0) out.keys = 4;
+    if (sideKeys[0] && sideKeys[1] && sideKeys[0] != sideKeys[1]) {
+        out.sideKeys[0] = sideKeys[0];
+        out.sideKeys[1] = sideKeys[1];
+    }
+
+    // Events: the tempo's first (BPM Change), then the camera's and the
+    // others, as the game's own events (V-Slice's for the camera, whose
+    // values Codename's match), each one's own name and first two values
+    // else (a mod's events, for its scripts).
+    out.tempo.push_back({0, bpm, 0});
+    struct Ev {
+        double t;
+        std::string_view name;
+        const json::Value* p;
+        const json::Document* d;  // the chart's, or the song's events.json
+    };
+    std::vector<Ev> evs;
+    auto gather = [&](const json::Document& d, const json::Value* ev) {
+        if (!ev || ev->type != Type::Array) return;
+        for (size_t i = 0; i < d.size(*ev); ++i) {
+            const json::Value& e = d.at(*ev, i);
+            if (e.type != Type::Object) continue;
+            const double t = json::Document::num(d.get(e, "time"), std::numeric_limits<double>::quiet_NaN());
+            const std::string_view name = d.strOr(d.get(e, "name"), "");
+            const json::Value* p = d.get(e, "params");
+            if (std::isfinite(t) && !name.empty()) evs.push_back({std::max(0.0, t), name, p && p->type == Type::Array ? p : nullptr, &d});
+        }
+    };
+    gather(doc, doc.get(root, "events"));
+    gather(meta, songEvents);  // Codename adds the song's to each difficulty's
+    std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) { return a.t < b.t; });
+    auto P = [&](const Ev& e, size_t i) -> const json::Value* { return e.p && i < e.d->size(*e.p) ? &e.d->at(*e.p, i) : nullptr; };
+    // The tempo: BPM Change at once, Continuous BPM Change over its steps
+    // (in eight even parts, cut where the next change starts).
+    std::vector<const Ev*> tempos;
+    for (const Ev& e : evs)
+        if (e.name == "BPM Change" || e.name == "Continuous BPM Change") {
+            const double b = json::Document::num(P(e, 0), 0);
+            if (b > 0 && std::isfinite(b)) tempos.push_back(&e);
+        }
+    for (size_t i = 0; i < tempos.size(); ++i) {
+        const Ev& e = *tempos[i];
+        const double b = json::Document::num(P(e, 0), 0);
+        const double until = i + 1 < tempos.size() ? tempos[i + 1]->t : std::numeric_limits<double>::infinity();
+        const double steps = e.name == "Continuous BPM Change" ? json::Document::num(P(e, 1), 0) : 0;
+        auto add = [&](double t, double v) {
+            if (t <= 0) out.tempo[0].bpm = bpm = v;
+            else if (out.tempo.back().timeMs == t) out.tempo.back().bpm = v;
+            else out.tempo.push_back({t, v, 0});
+        };
+        if (!(steps > 0) || !std::isfinite(steps)) { add(e.t, b); continue; }
+        const double from = out.tempo.back().bpm;
+        double t = e.t;
+        for (int k = 0; k < 8 && t < until; ++k) {
+            const double v = from + (b - from) * (k + 0.5) / 8;
+            add(t, v);
+            t += steps / 8 * 15000.0 / v;  // a step: a quarter of a beat
+        }
+        if (t < until) add(t, b);
+    }
+    auto stepMsAt = [&](double t) {
+        double v = out.tempo.front().bpm;
+        for (const TempoPoint& tp : out.tempo)
+            if (tp.timeMs <= t) v = tp.bpm;
+        return 15000.0 / v;
+    };
+    // "cube" + "InOut" -> cubeInOut (FlxEase's names); CLASSIC: the camera's own follow.
+    auto T = [&](const Ev& e, size_t i) { return paramText(*e.d, P(e, i)); };
+    auto easeOf = [&](const Ev& e, size_t ease, size_t dir, const char* none) {
+        const std::string a = T(e, ease);
+        if (a.empty()) return std::string(none);
+        if (a == "CLASSIC" || a == "INSTANT") return a;
+        if (toLower(a) == "linear") return std::string("linear");
+        return a + T(e, dir);
+    };
+    auto whoOf = [&](const json::Value* v) {
+        const double i = json::Document::num(v, -1);
+        return i >= 0 && i < double(ls.size()) && ls[size_t(i)].v ? ls[size_t(i)].who : -1;
+    };
+    auto orText = [](std::string s, const char* def) { return s.empty() ? std::string(def) : s; };
+    for (const Ev& e : evs) {
+        psych::ChartEvent ce;
+        ce.timeMs = e.t;
+        if (e.name == "BPM Change" || e.name == "Continuous BPM Change") continue;
+        if (e.name == "Camera Movement") {  // values: the strum line, then tween, steps, ease, its direction
+            const int who = whoOf(P(e, 0));
+            if (who < 0) continue;
+            if (who < 2) {
+                const uint8_t side = uint8_t(who);
+                if (out.focus.empty() || out.focus.back().side != side) out.focus.push_back({e.t, side});
+            }
+            const bool tween = json::Document::boolean(P(e, 1), false);
+            ce.name = "__vslice_focus";
+            ce.v1 = who == 1 ? "0" : who == 2 ? "2" : "1";  // V-Slice's: 0 bf, 1 dad, 2 gf
+            ce.v2 = "0|0|" + (tween ? orText(T(e, 2), "4") : std::string("4")) + "|" +
+                    (tween ? easeOf(e, 3, 4, "CLASSIC") : std::string("CLASSIC"));
+        } else if (e.name == "Camera Position") {  // x, y, then tween, steps, ease, its direction
+            const bool tween = json::Document::boolean(P(e, 2), false);
+            ce.name = "__vslice_focus";
+            ce.v1 = "-1";  // a point of the stage
+            ce.v2 = orText(T(e, 0), "0") + "|" + orText(T(e, 1), "0") + "|" +
+                    (tween ? orText(T(e, 3), "4") : std::string("4")) + "|" +
+                    (tween ? easeOf(e, 4, 5, "linear") : std::string("CLASSIC"));
+        } else if (e.name == "Camera Zoom") {  // tween, zoom, camera, steps, ease, its direction, mode
+            if (toLower(T(e, 2)) == "camhud") continue;
+            const bool tween = json::Document::boolean(P(e, 0), true);
+            ce.name = "__vslice_zoom";
+            ce.v1 = orText(T(e, 1), "1");
+            ce.v2 = (tween ? orText(T(e, 3), "4") : std::string("0")) + "|" +
+                    (tween ? easeOf(e, 4, 5, "linear") : std::string("INSTANT")) + "|" +
+                    (toLower(T(e, 6)) == "direct" ? "direct" : "stage");
+        } else if (e.name == "Add Camera Zoom") {  // how much, which camera
+            const std::string amount = orText(T(e, 0), "0.015");
+            const bool hud = toLower(T(e, 1)) == "camhud";
+            ce.name = "Add Camera Zoom";
+            ce.v1 = hud ? "0" : amount;
+            ce.v2 = hud ? amount : "0";
+        } else if (e.name == "Camera Modulo Change") {  // every, how strong, BEAT, STEP or MEASURE
+            double every = json::Document::num(P(e, 0), 4);
+            const std::string unit = toLower(T(e, 2));
+            if (unit == "step") every /= 4;
+            else if (unit == "measure") every *= 4;
+            ce.name = "__vslice_bop";
+            json::Document::dumpNumber(std::isfinite(every) && every > 0 ? every : 4.0, ce.v1);
+            ce.v2 = orText(T(e, 1), "1");
+        } else if (e.name == "Camera Bop") {  // one bop this strong: the game's 0.015, the HUD's 0.03
+            const double k = json::Document::num(P(e, 0), 1);
+            if (!std::isfinite(k)) continue;
+            ce.name = "Add Camera Zoom";
+            json::Document::dumpNumber(0.015 * k, ce.v1);
+            json::Document::dumpNumber(0.03 * k, ce.v2);
+        } else if (e.name == "Camera Flash") {  // reversed (a fade to it), its colour, steps, which camera
+            const json::Value* c = P(e, 1);
+            uint32_t argb = 0xFFFFFFFFu;
+            if (c && c->type == Type::Number && std::isfinite(c->num)) argb = uint32_t(int64_t(c->num));
+            else if (c && c->type == Type::String) argb = psych::parseColor(e.d->str(*c), argb);
+            const double steps = json::Document::num(P(e, 2), 4);
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%08X|%d|%d", unsigned(argb), json::Document::boolean(P(e, 0), false) ? 1 : 0,
+                          toLower(T(e, 3)) == "camhud" ? 1 : 0);
+            ce.name = "__cne_flash";
+            json::Document::dumpNumber(std::isfinite(steps) && steps > 0 ? steps * stepMsAt(e.t) / 1000.0 : 0.5, ce.v1);
+            ce.v2 = buf;
+        } else if (e.name == "Character Change") {  // the strum line, which of its characters, the new one
+            const int who = whoOf(P(e, 0));
+            const std::string name = T(e, 2);
+            if (who < 0 || name.empty() || json::Document::num(P(e, 1), 0) != 0) continue;
+            ce.name = "Change Character";
+            ce.v1 = who == 1 ? "bf" : who == 2 ? "gf" : "dad";
+            ce.v2 = name;
+        } else if (e.name == "Time Signature Change") {
+            continue;  // only the beats' grouping
+        } else if (e.name == "Scroll Speed Change") {  // tween, speed, steps, ease, its direction, times the chart's
+            const bool tween = json::Document::boolean(P(e, 0), false);
+            ce.name = "__vslice_scroll";
+            ce.v1 = orText(T(e, 1), "1");
+            ce.v2 = (tween ? orText(T(e, 2), "4") : std::string("0")) + "|" +
+                    (tween ? easeOf(e, 3, 4, "linear") : std::string("INSTANT")) + "|" +
+                    (json::Document::boolean(P(e, 5), false) ? "false" : "true");
+        } else if (e.name == "Play Animation") {  // the strum line, the animation
+            const int who = whoOf(P(e, 0));
+            ce.name = "Play Animation";
+            ce.v1 = T(e, 1);
+            ce.v2 = who == 1 ? "bf" : who == 2 ? "gf" : "dad";
+        } else {
+            ce.name = std::string(e.name);
+            ce.v1 = T(e, 0);
+            ce.v2 = T(e, 1);
+        }
+        out.events.push_back(std::move(ce));
+    }
+    // The girlfriend's line with more than one character (her speakers:
+    // "speakers,gf"; a crowd) has them all on the stage, side by side, in its
+    // order. (More singers on a line are left to the song's scripts, which
+    // show and hide them.)
+    for (const Line& L : ls)
+        if (L.v && L.who == 2 && L.count > 1 && (L.first == out.gf || L.gf == out.gf)) {
+            psych::ChartEvent ce;
+            ce.timeMs = 0;
+            ce.name = "__cne_line";
+            ce.v1 = "gf";
+            ce.v2 = L.all;
+            out.events.push_back(std::move(ce));
+            break;
+        }
+    std::stable_sort(out.events.begin(), out.events.end(),
+                     [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
+    out.rawNoteCount = out.notes.size();
+    out.finalize(bpm);
+    // Sustains shorter than a step are taps, as in the other formats.
+    for (Note& n : out.notes)
+        if (n.length > 0 && n.length < out.stepMs(n.time) * 0.999) n.length = 0;
+    return true;
+}
+
 // ------------------------------------------------------------ PulseForge ---
 // "format": "pulseforge-chart" (exported charts) or "pulseforge-editor-chart"
 // (the chart editor's projects and autosaves): notes with their time in ms,
@@ -894,6 +1239,8 @@ bool parseChart(std::string_view text, const std::string& difficulty, Chart& out
     std::string e;
     if (!doc.parse(text, &e)) { err = "invalid JSON: " + e; return false; }
     if (isPulseForge(doc)) return parsePulseForge(doc, out, err, nullptr, extraKeys);
+    // Codename Engine's: its meta.json is given where V-Slice's metadata is.
+    if (isCodenameChart(doc)) return parseCodename(doc, vsliceMetadata, out, err);
     const json::Value* notes = doc.get(doc.root(), "notes");
     // V-Slice's chart: its notes by difficulty. One of Psych's shape (a
     // "song", or a list of sections) is Psych's, its song's V-Slice
