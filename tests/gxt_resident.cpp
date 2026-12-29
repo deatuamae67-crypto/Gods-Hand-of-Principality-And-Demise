@@ -5,6 +5,8 @@
 #include <iostream>
 int main(int argc,char** argv) {
     if(argc==3) {
+        if(!gh::isGhxChart(argv[1]) || !gh::peekGhxChart(argv[1]).isChart ||
+           std::to_string(gh::ghxDeclaredNotes(argv[1]))!=argv[2]) return 7;
         gh::Chart chart;
         std::string error;
         if(!gh::loadGhxChart(argv[1],"normal",chart,error,true)) {
@@ -26,6 +28,8 @@ int main(int argc,char** argv) {
     out.write(reinterpret_cast<const char*>(data.data()),data.size());
     out.close();
     if(!out) return 1;
+    if(!gh::isGhxChart(path) || gh::peekGhxChart(path).song!="probe" ||
+       gh::ghxDeclaredNotes(path)!=rows.size()) return 8;
     gh::Chart chart;
     std::string error;
     if(!gh::loadGhxChart(path,"normal",chart,error,true)){

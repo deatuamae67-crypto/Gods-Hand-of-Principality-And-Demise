@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
-          ref: 4524771d3c49bcd094d5dcc489102e7481359125
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
           path: external-ghx
           persist-credentials: false
       - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release

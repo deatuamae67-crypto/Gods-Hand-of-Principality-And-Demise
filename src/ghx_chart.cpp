@@ -204,12 +204,12 @@ GhxLook readLook(const std::string& path,bool names) {
     return look;
 }
 #ifdef GH_GXT_TRIAL
-static GhxLook importGxt(const std::string& path, std::string& skeleton, StreamedNotes& sn) {
+static GhxLook importGxt(const std::string& path, std::string* skeleton=nullptr, StreamedNotes* sn=nullptr) {
     std::string bytes;
     if (!vfs::read(path,bytes,UINT32_MAX-1ULL)) throw std::runtime_error("cannot read GXT bundle");
     ghx_trial::Bundle chart(std::span<const unsigned char>(
         reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size());
-    ghx_trial::import_chart(chart,skeleton,sn);
+    if(skeleton && sn) ghx_trial::import_chart(chart,*skeleton,*sn);
     json::Document d;
     if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
     GhxLook look;
@@ -222,15 +222,6 @@ static GhxLook importGxt(const std::string& path, std::string& skeleton, Streame
 }
 #endif
 GhxLook ghxLook(const std::string& path,bool names) {
-#ifdef GH_GXT_TRIAL
-    if(endsWithI(path,".gxt.ghx")) {
-        try {
-            std::string skeleton;
-            StreamedNotes sn;
-            return importGxt(path,skeleton,sn);
-        } catch(const std::exception&) { return {}; }
-    }
-#endif
     static std::mutex lock;
     static std::unordered_map<std::string,std::pair<std::string,GhxLook>> seen;  // by path: its key, its look
     std::string key;
@@ -241,7 +232,14 @@ GhxLook ghxLook(const std::string& path,bool names) {
         if(it!=seen.end() && it->second.first==key && (!names || it->second.second.named || !it->second.second.ok))
             return it->second.second;
     }
-    GhxLook look=readLook(path,names);
+    GhxLook look;
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx")) {
+        try { look=importGxt(path); }
+        catch(const std::exception&) { return {}; }
+    } else
+#endif
+    { look=readLook(path,names); }
     if(keyed) {
         std::lock_guard<std::mutex> l(lock);
         if(seen.size()>=4096)seen.clear();
@@ -294,7 +292,7 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
 #ifdef GH_GXT_TRIAL
     if(endsWithI(path,".gxt.ghx")) {
         if(autoChart)*autoChart=false;
-        try { importGxt(path,skeleton,sn); return true; }
+        try { importGxt(path,&skeleton,&sn); return true; }
         catch(const std::exception& e){err=e.what();return false;}
     }
 #endif
