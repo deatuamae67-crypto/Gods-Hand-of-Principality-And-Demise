@@ -65,7 +65,38 @@ struct SplitNames {
     uint64_t notes=0;
     std::string song,player2,stage;
 };
+#ifdef GH_GXT_TRIAL
+static SplitNames importGxt(const std::string& path, std::string* skeleton=nullptr, StreamedNotes* sn=nullptr) {
+    std::string bytes;
+    if (!vfs::read(path,bytes,UINT32_MAX-1ULL)) throw std::runtime_error("cannot read GXT bundle");
+    ghx_trial::Bundle chart(std::span<const unsigned char>(
+        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size());
+    if(skeleton && sn) ghx_trial::import_chart(chart,*skeleton,*sn);
+    json::Document d;
+    if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
+    SplitNames look;
+    look.song=d.strOr(d.get(d.root(),"song"),"");
+    look.player2=d.strOr(d.get(d.root(),"player2"),"");
+    look.stage=d.strOr(d.get(d.root(),"stage"),"");
+    look.notes=chart.count();
+    look.ok=true;
+    look.autochart=json::Document::boolean(d.get(d.root(),"autochart"),false);
+    return look;
+}
+#endif
+bool usesSplitLoader(const std::string& path) {
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx"))return true;
+#endif
+    return isSplitGhxFile(path);
+}
 SplitNames splitNames(const std::string& path) {
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx")) {
+        try { return importGxt(path); }
+        catch(const std::exception&) { return {}; }
+    }
+#endif
     SplitNames n;
     SplitGhxInfo info;std::string err;
     if(!readSplitGhxInfo(path,info,err))return n;
@@ -82,6 +113,16 @@ SplitNames splitNames(const std::string& path) {
     return n;
 }
 bool readSplit(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx")) {
+        try {
+            auto info=importGxt(path,&skeleton,&sn);
+            if(autoChart)*autoChart=info.autochart;
+            if(listed)*listed=false;
+            return true;
+        } catch(const std::exception& e){err=e.what();return false;}
+    }
+#endif
     return readSplitGhx(path,skeleton,sn,err,autoChart,listed,kSplitEach,kSplitPlaces);
 }
 }
@@ -173,7 +214,7 @@ bool lookKey(const std::string& path,std::string& key) {
 }
 GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
-    if(isSplitGhxFile(path)) {  // its directory and its song's two small files: the names at once
+    if(usesSplitLoader(path)) {  // its directory and its song's two small files: the names at once
         const SplitNames n=splitNames(path);
         look.ok=look.named=look.songOk=n.ok;look.split=true;look.notes=n.notes;
         look.song=n.song;look.player2=n.player2;look.stage=n.stage;look.autochart=n.autochart;
@@ -203,24 +244,6 @@ GhxLook readLook(const std::string& path,bool names) {
     } catch(...) {}
     return look;
 }
-#ifdef GH_GXT_TRIAL
-static GhxLook importGxt(const std::string& path, std::string* skeleton=nullptr, StreamedNotes* sn=nullptr) {
-    std::string bytes;
-    if (!vfs::read(path,bytes,UINT32_MAX-1ULL)) throw std::runtime_error("cannot read GXT bundle");
-    ghx_trial::Bundle chart(std::span<const unsigned char>(
-        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size());
-    if(skeleton && sn) ghx_trial::import_chart(chart,*skeleton,*sn);
-    json::Document d;
-    if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
-    GhxLook look;
-    look.song=d.strOr(d.get(d.root(),"song"),"");
-    look.player2=d.strOr(d.get(d.root(),"player2"),"");
-    look.stage=d.strOr(d.get(d.root(),"stage"),"");
-    look.notes=chart.count();
-    look.named=look.songOk=look.ok=true;
-    return look;
-}
-#endif
 GhxLook ghxLook(const std::string& path,bool names) {
     static std::mutex lock;
     static std::unordered_map<std::string,std::pair<std::string,GhxLook>> seen;  // by path: its key, its look
@@ -232,14 +255,7 @@ GhxLook ghxLook(const std::string& path,bool names) {
         if(it!=seen.end() && it->second.first==key && (!names || it->second.second.named || !it->second.second.ok))
             return it->second.second;
     }
-    GhxLook look;
-#ifdef GH_GXT_TRIAL
-    if(endsWithI(path,".gxt.ghx")) {
-        try { look=importGxt(path); }
-        catch(const std::exception&) { return {}; }
-    } else
-#endif
-    { look=readLook(path,names); }
+    GhxLook look=readLook(path,names);
     if(keyed) {
         std::lock_guard<std::mutex> l(lock);
         if(seen.size()>=4096)seen.clear();
@@ -289,14 +305,7 @@ ChartPeek peekGhxChart(const std::string& path) {
 }
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
     if(listed)*listed=false;
-#ifdef GH_GXT_TRIAL
-    if(endsWithI(path,".gxt.ghx")) {
-        if(autoChart)*autoChart=false;
-        try { importGxt(path,&skeleton,&sn); return true; }
-        catch(const std::exception& e){err=e.what();return false;}
-    }
-#endif
-    if(isSplitGhxFile(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
+    if(usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());
@@ -373,28 +382,28 @@ bool readGhxChartJson(const std::string& path,std::string& out){
 // No GHX library in this build: split .ghx files alone (ghx_split.hpp).
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed){
     if(listed)*listed=false;
-    if(hasGhxExtension(path)&&isSplitGhxFile(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
+    if(hasGhxExtension(path)&&usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     err="GHX support is disabled in this build";return false;
 }
 bool readGhxChartJson(const std::string& path,std::string& out){
     std::string err;return hasGhxExtension(path)&&isSplitGhxFile(path)&&readSplitGhxChartJson(path,out,err);
 }
-bool isGhxChart(const std::string& path){return hasGhxExtension(path)&&isSplitGhxFile(path)&&splitNames(path).ok;}
+bool isGhxChart(const std::string& path){return hasGhxExtension(path)&&usesSplitLoader(path)&&splitNames(path).ok;}
 bool isResidentGhxAutoChart(const std::string& path){
-    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return false;
+    if(!hasGhxExtension(path)||!usesSplitLoader(path))return false;
     const SplitNames n=splitNames(path);return n.ok&&n.notes<=kSplitEach&&n.autochart;
 }
 bool isGhxAutoChart(const std::string& path){
-    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return false;
+    if(!hasGhxExtension(path)||!usesSplitLoader(path))return false;
     return splitNames(path).autochart;
 }
 uint64_t ghxDeclaredNotes(const std::string& path){
-    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return 0;
+    if(!hasGhxExtension(path)||!usesSplitLoader(path))return 0;
     return splitNames(path).notes;
 }
 ChartPeek peekGhxChart(const std::string& path){
     ChartPeek pk;
-    if(!hasGhxExtension(path)||!isSplitGhxFile(path))return pk;
+    if(!hasGhxExtension(path)||!usesSplitLoader(path))return pk;
     const SplitNames n=splitNames(path);
     if(n.ok){pk.song=n.song;pk.player2=n.player2;pk.stage=n.stage;pk.isChart=true;}
     return pk;

@@ -29,3 +29,21 @@ jobs:
           base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
           ./build/gxt-resident-test "$base.ghx" 10617916831682878
           ./build/gxt-resident-test "$base Max.ghx" 1038430035643584830
+  minimal-reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - run: |
+          cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=OFF \
+            -DGH_GHX_PORTABLE_FULL=OFF -DGH_GHX_PORTABLE_READER=OFF \
+            -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target gxt-resident-test
+          ctest --test-dir build -R '^gxt_resident$' --no-tests=error --output-on-failure
+          ./build/gxt-resident-test "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note.ghx" 10617916831682878
