@@ -1,0 +1,22 @@
+name: GXT resident integration
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  resident:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: d5422fe5c3d9064ffe06671d70ba0fff5bcb4406
+          path: external-ghx
+          persist-credentials: false
+      - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2 --target gxt-resident-test
+      - run: ctest --test-dir build -R '^gxt_resident$' --no-tests=error --output-on-failure
+      - run: |
+          g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_scale_test.cpp src/json.cpp src/count.cpp -lz -lcrypto -o /tmp/gxt-scale
+          /tmp/gxt-scale

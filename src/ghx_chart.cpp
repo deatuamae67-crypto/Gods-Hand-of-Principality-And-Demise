@@ -206,9 +206,9 @@ GhxLook readLook(const std::string& path,bool names) {
 #ifdef GH_GXT_TRIAL
 static GhxLook importGxt(const std::string& path, std::string& skeleton, StreamedNotes& sn) {
     std::string bytes;
-    if (!vfs::read(path,bytes,64u<<20)) throw std::runtime_error("cannot read GXT bundle");
+    if (!vfs::read(path,bytes,UINT32_MAX-1ULL)) throw std::runtime_error("cannot read GXT bundle");
     ghx_trial::Bundle chart(std::span<const unsigned char>(
-        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),1000000,64u<<20);
+        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size());
     ghx_trial::import_chart(chart,skeleton,sn);
     json::Document d;
     if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
