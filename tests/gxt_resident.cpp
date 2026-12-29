@@ -3,7 +3,18 @@
 #include "gxt_writer.hpp"
 #include <fstream>
 #include <iostream>
-int main() {
+int main(int argc,char** argv) {
+    if(argc==3) {
+        gh::Chart chart;
+        std::string error;
+        if(!gh::loadGhxChart(argv[1],"normal",chart,error,true)) {
+            std::cerr<<error<<'\n';
+            return 5;
+        }
+        auto total=chart.playerNotes+chart.opponentNotes;
+        std::cout<<argv[1]<<" gameplay total "<<total.str()<<'\n';
+        return total.str()==argv[2] ? 0 : 6;
+    }
     using namespace ghx_trial;
     auto bits=[](double t){return std::bit_cast<uint64_t>(t);};
     Row hold{bits(100.25),1,bits(250.5),0,0};

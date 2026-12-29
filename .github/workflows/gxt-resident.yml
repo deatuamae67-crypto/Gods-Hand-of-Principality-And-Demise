@@ -5,13 +5,13 @@ permissions:
 jobs:
   resident:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
-          ref: d5422fe5c3d9064ffe06671d70ba0fff5bcb4406
+          ref: 4524771d3c49bcd094d5dcc489102e7481359125
           path: external-ghx
           persist-credentials: false
       - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
@@ -20,3 +20,12 @@ jobs:
       - run: |
           g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_scale_test.cpp src/json.cpp src/count.cpp -lz -lcrypto -o /tmp/gxt-scale
           /tmp/gxt-scale
+      - name: Verify native matrix round trip
+        run: |
+          g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_matrix_test.cpp src/json.cpp -lz -lcrypto -o /tmp/gxt-matrix
+          /tmp/gxt-matrix
+      - name: Load both original Maximum v4 charts through the engine
+        run: |
+          base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
+          ./build/gxt-resident-test "$base.ghx" 10617916831682878
+          ./build/gxt-resident-test "$base Max.ghx" 1038430035643584830
