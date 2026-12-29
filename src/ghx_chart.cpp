@@ -42,6 +42,9 @@
 #include <stdexcept>
 #endif
 
+#ifdef GH_GXT_TRIAL
+#include "gxt_engine.hpp"
+#endif
 namespace gh {
 bool hasGhxExtension(const std::string& path) {
 #ifdef GH_ENABLE_GHX
@@ -200,7 +203,34 @@ GhxLook readLook(const std::string& path,bool names) {
     } catch(...) {}
     return look;
 }
+#ifdef GH_GXT_TRIAL
+static GhxLook importGxt(const std::string& path, std::string& skeleton, StreamedNotes& sn) {
+    std::string bytes;
+    if (!vfs::read(path,bytes,64u<<20)) throw std::runtime_error("cannot read GXT bundle");
+    ghx_trial::Bundle chart(std::span<const unsigned char>(
+        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),1000000,64u<<20);
+    ghx_trial::import_chart(chart,skeleton,sn);
+    json::Document d;
+    if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
+    GhxLook look;
+    look.song=d.strOr(d.get(d.root(),"song"),"");
+    look.player2=d.strOr(d.get(d.root(),"player2"),"");
+    look.stage=d.strOr(d.get(d.root(),"stage"),"");
+    look.notes=chart.count();
+    look.named=look.songOk=look.ok=true;
+    return look;
+}
+#endif
 GhxLook ghxLook(const std::string& path,bool names) {
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx")) {
+        try {
+            std::string skeleton;
+            StreamedNotes sn;
+            return importGxt(path,skeleton,sn);
+        } catch(const std::exception&) { return {}; }
+    }
+#endif
     static std::mutex lock;
     static std::unordered_map<std::string,std::pair<std::string,GhxLook>> seen;  // by path: its key, its look
     std::string key;
@@ -261,6 +291,13 @@ ChartPeek peekGhxChart(const std::string& path) {
 }
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
     if(listed)*listed=false;
+#ifdef GH_GXT_TRIAL
+    if(endsWithI(path,".gxt.ghx")) {
+        if(autoChart)*autoChart=false;
+        try { importGxt(path,skeleton,sn); return true; }
+        catch(const std::exception& e){err=e.what();return false;}
+    }
+#endif
     if(isSplitGhxFile(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
