@@ -1634,5 +1634,24 @@ size_t restoreExactTimes(std::string_view list, Notes& notes, ExactTimes& ex) {
     return got;
 }
 
+size_t spamEvents(std::vector<psych::ChartEvent>& events, double startMs, const std::string& name,
+                  const std::string& v1, const std::string& v2, double count, double mult,
+                  double stepMs, size_t maxAdd) {
+    if (maxAdd == 0) return 0;
+    const size_t total = std::min(maxAdd, size_t(std::max(1.0, std::floor(count * mult))));
+    const double gap = stepMs / std::max(mult, 1e-9);
+    events.reserve(events.size() + total);
+    for (size_t i = 0; i < total; ++i) {
+        psych::ChartEvent ev;
+        ev.timeMs = startMs + double(i) * gap;
+        ev.name = name;
+        ev.v1 = v1;
+        ev.v2 = v2;
+        events.push_back(std::move(ev));
+    }
+    std::stable_sort(events.begin(), events.end(),
+                     [](const psych::ChartEvent& a, const psych::ChartEvent& b) { return a.timeMs < b.timeMs; });
+    return total;
+}
 }  // namespace edtools
 }  // namespace gh

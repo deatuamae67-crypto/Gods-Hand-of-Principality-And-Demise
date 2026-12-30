@@ -359,5 +359,10 @@ std::string exactTimesJson(const Notes& notes, const ExactTimes& ex);
 // column within a microsecond of it (the chart's six decimals). How many.
 size_t restoreExactTimes(std::string_view list, Notes& notes, ExactTimes& ex);
 
+// Event spamming (issue #269): places floor(count * mult) copies of an event
+// spaced by stepMs / mult from startMs, up to maxAdd, sorted by timeMs.
+size_t spamEvents(std::vector<psych::ChartEvent>& events, double startMs, const std::string& name,
+                  const std::string& v1, const std::string& v2, double count, double mult,
+                  double stepMs, size_t maxAdd);
 }  // namespace edtools
 }  // namespace gh
