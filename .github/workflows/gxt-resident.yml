@@ -3,6 +3,50 @@ on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  convert-full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chart: "Every Note", expected: "10617916831682878", file: "every-note" }
+          - { chart: "Every Note Max", expected: "1038430035643584830", file: "every-note-max" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: PYTHONPATH=tools python3 tests/ghx5dedup_test.py
+      - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2 --target ghx-v4-stream
+      - name: Convert the entire native v4 stream and check the archive
+        shell: bash
+        env:
+          CHART: ${{ matrix.chart }}
+          EXPECTED: ${{ matrix.expected }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          src="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-$CHART.ghx"
+          python3 tools/ghx5dedup.py "$src" "$FILE.ghx5d" --reader ./build/ghx-v4-stream
+          python3 tools/ghx5dedup.py "$FILE.ghx5d" | grep -Fx "complete $EXPECTED"
+          PYTHONPATH=tools python3 - "$FILE.ghx5d" <<'PY'
+          import sys
+          from ghx5dedup import Archive
+          chart = Archive(sys.argv[1])
+          for i in [0, chart.count//2, chart.count-1]:
+              print(i, chart.at(i))
+          PY
+          wc -c "$FILE.ghx5d"
+          sha256sum "$FILE.ghx5d" > "$FILE.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abode-${{ matrix.file }}-ghx5d
+          path: |
+            *.ghx5d
+            *.sha256
+          if-no-files-found: error
+          retention-days: 7
   resident:
     runs-on: ubuntu-24.04
     timeout-minutes: 150

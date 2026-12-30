@@ -22,3 +22,17 @@ by its compressed byte length (u64). The final SHA-256 covers header,
 framed metadata and raw columns. Verification validates all offsets and
 stream boundaries and detects accidental corruption; it cannot prove
 authorship or leaderboard eligibility. Use at(path, ordinal) after verify.
+
+## GHX5D (compressed archive, separate from GHX5S)
+
+    python3 tools/ghx5dedup.py input.ghx output.ghx5d --reader ./build/ghx-v4-stream
+    python3 tools/ghx5dedup.py output.ghx5d
+
+GHX5D stores the six metadata parts and a forest of binary trees over pages
+of 256 explicit 25-byte rows. Identical complete pages and subtrees within
+a source cell share physical storage. DEFLATE compresses the nodes and
+their 64-bit index references together. A SHA-256 trailer covers that
+uncompressed physical representation. Archive.at(i) traverses the tree
+for one logical position. Memory for the index scales with physical nodes.
+This is deduplication, not independent physical entries for all duplicates.
+It is not a WR certificate or a playable GXT2 file. Never rename it to .ghx.
