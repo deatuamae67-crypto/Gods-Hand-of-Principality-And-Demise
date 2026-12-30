@@ -1,3 +1,4 @@
 zip GodsHand-mod-abode-explicit.zip
 copy "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr" data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr
 copy "abode-explicit/README.txt" README.txt
+copy "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-absolute.ghx" data/abode-of-the-dead/abode-of-the-dead-every-note-absolute.ghx

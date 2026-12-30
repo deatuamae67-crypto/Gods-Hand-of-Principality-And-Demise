@@ -2042,8 +2042,11 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
     for (const auto& n : roots) visit(visit,n);
 }
 
+#include "ghx_absolute.inc"
+
 void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const PlaceSink& sink) {
     Source src(path);
+    if (isAbsolute(src)) return readAbsolute(src, w, &hooks, &sink);
     if (isDedup(src)) return readDedup(src, w, &hooks, &sink);
     if (isCmVersion(versionOf(src))) return readCm(src, w, &hooks, &sink, CmUpTo::all);
     w.dir = readDirectory(src);
@@ -2171,7 +2174,7 @@ bool isSplitGhxFile(const std::string& path) {
         std::string err;
         if (!b.open(path, err)) return false;
         char m[4];
-        return b.read(m, 4) && (std::memcmp(m, kMagic, 4) == 0 || std::memcmp(m, "GHX5", 4) == 0);
+        return b.read(m, 4) && (std::memcmp(m, kMagic, 4) == 0 || std::memcmp(m, "GHX5", 4) == 0 || std::memcmp(m, "GHX6", 4) == 0);
     } catch (...) {
         return false;
     }
@@ -2180,9 +2183,10 @@ bool isSplitGhxFile(const std::string& path) {
 bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& err) {
     try {
         Source src(path);
-        if (isDedup(src) || isCmVersion(versionOf(src))) {
+        if (isAbsolute(src) || isDedup(src) || isCmVersion(versionOf(src))) {
             Whole w;
-            if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
+            if (isAbsolute(src)) readAbsolute(src, w, nullptr, nullptr);
+            else if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
             else readCm(src, w, nullptr, nullptr, CmUpTo::info);
             out = SplitGhxInfo{};
             out.notes = w.dir.notes;
@@ -2318,7 +2322,8 @@ bool readSplitGhxChartJson(const std::string& path, std::string& out, std::strin
     try {
         Source src(path);
         Whole w;
-        if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
+        if (isAbsolute(src)) readAbsolute(src, w, nullptr, nullptr);
+        else if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
         else if (isCmVersion(versionOf(src))) {
             readCm(src, w, nullptr, nullptr, CmUpTo::json);
         } else {

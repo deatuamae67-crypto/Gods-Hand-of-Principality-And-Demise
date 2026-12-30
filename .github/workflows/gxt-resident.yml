@@ -51,8 +51,10 @@ jobs:
             chart="modpacks/abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr"
             echo "ab1efa383353c0eaabd9216884079ba8462ff0e1256d3aeb798715dc2a37aa44  $chart" | sha256sum -c -
             python3 tools/ghx_wr_stream.py "$chart" | grep -Fx '10000000 records verified'
-            (cd modpacks && zip -0q "../probe/mods/GodsHand-mod-abode-explicit.zip" "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr" "abode-explicit/README.txt")
+            python3 modpacks/abode-explicit/assemble.py
+            (cd modpacks && zip -0q "../probe/mods/GodsHand-mod-abode-explicit.zip" "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr" "abode-explicit/README.txt" "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-absolute.ghx")
             ./build/gxt-resident-test --zip-explicit "probe/mods/GodsHand-mod-abode-explicit.zip" "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-explicit.ghx5wr" 10000000
+            ./build/gxt-resident-test --zip "probe/mods/GodsHand-mod-abode-explicit.zip" "abode-explicit/data/abode-of-the-dead/abode-of-the-dead-every-note-absolute.ghx" 10000000000000000000
             mkdir -p probe/mods/abode-explicit/songs/abode-of-the-dead
             cp probe/songs/abode-of-the-dead/Inst.wav probe/mods/abode-explicit/songs/abode-of-the-dead/
             unzip -qo "probe/mods/GodsHand-mod-abode-explicit.zip" -d probe/mods
@@ -61,6 +63,9 @@ jobs:
             grep -F '[chart-selection] Every Note Explicit -> ' explicit.log | grep -F '/abode-of-the-dead-every-note-explicit.ghx5wr'
             grep -Fx '[ghx-explicit] records=10000000 sections=481' explicit.log
             grep -Fx '[auto-totals] processed=10000000 expected=10000000 misses=0' explicit.log
+            xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:abode-explicit/abode-of-the-dead "Every Note Absolute" --automation-wall-clock --quit-on-results --quit-after 1200 2>&1 | tee absolute.log
+            grep -F '[chart-selection] Every Note Absolute -> ' absolute.log | grep -F '/abode-of-the-dead-every-note-absolute.ghx'
+            grep -Fx '[auto-totals] processed=10000000000000000000 expected=10000000000000000000 misses=0' absolute.log
             mkdir -p probe/songs/stream
             cp probe/songs/abode-of-the-dead/Inst.wav probe/songs/stream/Inst.wav
             cat > stream.jsonl <<'JSONL'
