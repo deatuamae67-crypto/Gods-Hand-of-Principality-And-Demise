@@ -4,6 +4,7 @@
 #include "ghx_gameplay_note.hpp"
 #include "ghx_page_index.hpp"
 #include "ghx_wr_pages.hpp"
+#include <cstdio>
 #include "ghx_psych_policy.hpp"
 #include <mutex>
 #include "chart_stream.hpp"
@@ -257,6 +258,8 @@ struct GhxGameplaySource::Impl {
         require(sideCounts[0]+sideCounts[1]==total,"GHX mapped count mismatch");
         chart.playerNotes=Count(sideCounts[1]);chart.opponentNotes=Count(sideCounts[0]);
         normal[0]=Count(sideNormal[0]);normal[1]=Count(sideNormal[1]);chart.lengthMs=maxEnd;
+        if(wr) std::printf("[ghx-explicit] records=%llu sections=%llu\n",
+            static_cast<unsigned long long>(total), static_cast<unsigned long long>(expectedSections));
         reset();source->clearCache();
     }
     unsigned sideFor(int lane,bool must) const {
