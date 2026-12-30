@@ -266,6 +266,10 @@ public:
              "game's own frame rate as the real one then). REC line: the video's size and frame rate, as before. What they show: "
              "RENDER MODE VIDEOS > Render FPS Show and Real Time FPS Show.", nullptr,
              nullptr, 0, 0, 0, &s.fpsRender, {1, 2, 0}, {"Rendering Mode", "Render speed", "REC line"}},
+            {Row::Choice, "Text font", "The game's text (the HUD, the menus, the results): the game's letters, Psych's VCR, the \
+game's title letters, HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's \
+assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullptr, nullptr, 0, 0, 0, &textFontIdx_,
+             indexChoices(fpsFonts_.size()), fpsFontNames_},
             {Row::Choice, "FPS font", "The FPS counter's letters: the game's, Psych's VCR, the game's title letters, "
              "HaxePixel's pixel ones, or any .ttf or .otf put in the game's fonts/ folder, the Psych copy's assets/fonts/ or a "
              "mod's fonts/.", nullptr, nullptr, 0, 0, 0, &fpsFontIdx_, indexChoices(fpsFonts_.size()), fpsFontNames_},
@@ -654,6 +658,8 @@ public:
             {Row::Bool, "Real Time FPS Show", "While a song is recorded: the video frames made each real second, the rendering "
              "speed (43 when 60 frames of video take 1.4 seconds); while it loads, the game's own frame rate.",
              &s.realFpsShow},
+            {Row::Bool, "Render FPS after rendering", "After a song is recorded: the video's frame rate and the rendering speed \
+stay in the FPS counter (even with Show FPS off) until the next song is recorded.", &s.renderFpsAfter},
             {Row::Choice, "Rendering Mode text", "How FPS while rendering > Rendering Mode puts the video's frame rate (60) and "
              "the real one (43); with one of them off, the other alone.", nullptr, nullptr, 0, 0, 0, &s.renderFpsText,
              {kRenderFpsParen, kRenderFpsRealTime, kRenderFpsRealFps, kRenderFpsBar, kRenderFpsVideo, kRenderFpsCaps},
@@ -1321,6 +1327,7 @@ public:
                                          : ratingNameList_[size_t(ratingNameIdx_)];
             if (showcaseFontIdx_ >= 0 && size_t(showcaseFontIdx_) < showcaseFonts_.size())
                 a.settings.showcaseFont = showcaseFonts_[size_t(showcaseFontIdx_)];
+            if (textFontIdx_ >= 0 && size_t(textFontIdx_) < fpsFonts_.size()) a.settings.textFont = fpsFonts_[size_t(textFontIdx_)];
             if (fpsFontIdx_ >= 0 && size_t(fpsFontIdx_) < fpsFonts_.size()) a.settings.fpsFont = fpsFonts_[size_t(fpsFontIdx_)];
             a.applyLanguage();
             a.applyVolumes();
@@ -1885,7 +1892,7 @@ private:
     int showcaseFontIdx_ = 0;
     // Options > FPS font (issue #104): the same fonts, the game's own first.
     std::vector<std::string> fpsFonts_, fpsFontNames_;
-    int fpsFontIdx_ = 0;
+    int fpsFontIdx_ = 0, textFontIdx_ = 0;
     void findShowcaseFonts() {
         namespace fs = std::filesystem;
         App& a = app();
@@ -1937,6 +1944,7 @@ private:
         };
         showcaseFontIdx_ = pick(showcaseFonts_, showcaseFontNames_, a.settings.showcaseFont);
         fpsFontIdx_ = pick(fpsFonts_, fpsFontNames_, a.settings.fpsFont);
+        textFontIdx_ = pick(fpsFonts_, fpsFontNames_, a.settings.textFont);
     }
     // Frames per second, 1 to 1000 (issue #104), then Unlimited (0) for the frame limit.
     static std::vector<int> fpsChoices(bool unlimited) {

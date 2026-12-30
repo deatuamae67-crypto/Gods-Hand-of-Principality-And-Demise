@@ -1467,14 +1467,32 @@ void App::frame() {
 
 // ------------------------------------------------------------ FPS panel --
 
+// Text font (issue #271): the game's text in the font the setting names.
+void App::applyTextFont() {
+    const std::string& spec = settings.textFont;
+    if (spec == textFontApplied_) return;
+    textFontApplied_ = spec;
+    const Font* f = nullptr;
+    if (spec == "title") f = &gfx::fontOf(gfx::FontId::Title);
+    else if (spec == "pixel") f = &gfx::fontOf(gfx::FontId::Pixel);
+    else if (spec == "vcr") f = psychUi().font();
+    else if (!spec.empty())
+        f = gfx::fileFont(std::filesystem::path(std::u8string(spec.begin(), spec.end())).is_absolute() ? spec : base + spec);
+    gfx::setUiFont(f);
+}
+
 void App::drawFpsPanel() {
+    applyTextFont();
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
     // A song loading to be recorded (issue #263): the counter as it will be.
     const bool pending = !rec && state_ && state_->renderPending();
     fpsPanelBottom_ = 0;
     fpsPanelRect_ = {};
-    if (!rec && !pending && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
+    // Render FPS after rendering (issue #270): the last render's frame rate
+    // and speed stay in the counter until the next song is recorded.
+    const bool after = !rec && !pending && s.renderFpsAfter && afterRender_ && lastRenderFrames > 0;
+    if (!rec && !pending && !after && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
     if ((s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
@@ -1504,7 +1522,7 @@ void App::drawFpsPanel() {
     // FPS size (issue #178): the whole panel at its size, drawn at that scale
     // into its picture (the letters as sharp as at 100%).
     const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
-    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 |
+    const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 | int(s.renderFpsAfter && afterRender_) << 20 |
                       int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9 |
                       int(pending) << 11 | int(s.renderFpsShow) << 12 | int(s.realFpsShow) << 13 |
                       clampv(s.renderFpsText, 0, kRenderFpsTextCount - 1) << 14;
@@ -1578,9 +1596,12 @@ void App::refreshFpsPanel() {
     // against the frame rate its video will have.
     const bool recording = renderer.active();
     const bool pendingRec = !recording && state_ && state_->renderPending();
-    const int recLook = recording || pendingRec ? clampv(s.fpsRender, 0, 2) : -1;
-    const int vf = std::max(1, recording ? renderer.options().fps : s.renderFps);
-    const int rf = recording ? int(fps / float(std::max(1, renderSubframes())) + 0.5f) : f;
+    const bool after = !recording && !pendingRec && s.renderFpsAfter && afterRender_ && lastRenderFrames > 0;
+    const int recLook = recording || pendingRec || after ? clampv(s.fpsRender, 0, 2) : -1;
+    const int vf = std::max(1, recording ? renderer.options().fps : after ? lastRenderFps : s.renderFps);
+    const int rf = recording ? int(fps / float(std::max(1, renderSubframes())) + 0.5f)
+                   : after   ? int(double(lastRenderFrames) / std::max(1e-3, lastRenderReal) + 0.5)
+                             : f;
     if (recLook > 0) {
         if (look == kFpsLookOwn || look == kFpsLookPsych) fpsCol = rf < vf / 2 ? Color{255, 90, 90, 255} : WHITE;
         else if (look == kFpsLookHSlice) {
@@ -1828,6 +1849,7 @@ bool App::startRender(const std::string& title, const std::string& diff) {
     renderClock_ = now;
     renderT0_ = now;
     renderStartReal_ = nowSec();
+    afterRender_ = false;
     lastSwap_ = 0;
     platform::log("rendering " + title + " " + diff + TextFormat(" at %dx%d, %d fps", o.width, o.height, o.fps));
     return true;
@@ -1857,6 +1879,7 @@ void App::stopRender() {
     lastRenderVideo = double(renderer.frames()) * renderer.frameTime();
     lastRenderFps = renderer.options().fps;
     lastRenderFrames = (unsigned long long)renderer.frames();
+    afterRender_ = true;
     std::string err;
     const std::string path = renderer.finish(err);
     mixer.setOffline(false);

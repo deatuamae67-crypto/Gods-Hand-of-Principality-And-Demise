@@ -158,10 +158,14 @@ Font makePixelFont(bool smooth) {
 
 static int uiTypeface = 0;
 void setUiTypeface(int choice) { uiTypeface=choice; }
+static const Font* g_uiOverride = nullptr;
+void setUiFont(const Font* f) { g_uiOverride = f && f->texture.id ? f : nullptr; }
 const Font& fontOf(FontId f) {
-    if(f==FontId::Ui && uiTypeface==1)return g_title;
-    if(f==FontId::Ui && uiTypeface==2)return g_pixel;
-    return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
+    if (f == FontId::Ui && g_uiOverride) return *g_uiOverride;
+    if (f == FontId::Ui && uiTypeface == 1) return g_title;
+    if (f == FontId::Ui && uiTypeface == 2) return g_pixel;
+    return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui;
+}
 
 const Font* fileFont(const std::string& path) {
     auto it = g_fileFonts.find(path);

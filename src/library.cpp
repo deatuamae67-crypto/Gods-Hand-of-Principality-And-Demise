@@ -425,7 +425,6 @@ Prepared Library::prepare(const SongEntry& eBase, const std::string& diff, bool 
                 customVp_ = streamOrNull(e.voicesP);
                 customVo_ = streamOrNull(e.voicesO);
             }
-            }
             p.inst = customInst_;
             if (customVp_ || customVo_) {
                 p.voiceP = customVp_;

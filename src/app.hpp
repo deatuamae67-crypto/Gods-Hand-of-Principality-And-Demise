@@ -335,6 +335,7 @@ public:
     void applyVolumes();
     // The language Options > Language names (Auto: the device's), from assets/lang.
     void applyLanguage();
+    void applyTextFont();  // Options > Text font (issue #271)
     float effectiveVolume() const { return settings.muted ? 0.0f : settings.masterVol; }
     void saveSettings();
     void applyCountFormat();  // the options' Count style and Three digit delimiter into countFormat()
@@ -374,6 +375,8 @@ public:
     // The last recording: how long it took (real seconds) and how long the
     // video is, for the results screen.
     double lastRenderReal = 0, lastRenderVideo = 0;
+    std::string textFontApplied_ = "\x01";  // the textFont setting as last applied
+    bool afterRender_ = false;        // a render has ended: its frame rates stay in the counter (issue #270)
     int lastRenderFps = 0;            // the video's frame rate (issue #263)
     unsigned long long lastRenderFrames = 0;  // the video frames made
     // A line of text at the bottom of the screen for a few seconds (any screen).

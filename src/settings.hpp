@@ -347,6 +347,7 @@ struct Settings {
     // "vcr" Psych's, "title", "pixel", or a .ttf/.otf (under the game's
     // folder when it is there).
     std::string fpsFont;
+    std::string textFont;  // Options > Text font (issue #271): "" the game's, "vcr", "title", "pixel" or a font file
     // The FPS counter's size (issue #178): its letters, lines, box and graph,
     // in % of their own size (50 to 300).
     int fpsSize = 100;
@@ -374,6 +375,7 @@ struct Settings {
     // game's own frame rate - put as kRenderFpsTextNames says.
     bool renderFpsShow = true;
     bool realFpsShow = true;
+    bool renderFpsAfter = true;  // keep the last render's FPS in the counter after rendering (issue #270)
     int renderFpsText = kRenderFpsParen;
     // Options > RENDER MODE VIDEOS (issue #263): Rendering Mode records every
     // song started from Freeplay or Story Mode to a video, as RENDER MODE on
@@ -868,6 +870,7 @@ struct Settings {
         f("boxHud", boxHud, 0, kBoxHudCount - 1);
         f("showcaseFont", showcaseFont);
         f("fpsFont", fpsFont);
+        f("textFont", textFont);
         f("fpsSize", fpsSize, 50, 300);
         f("fpsBox", fpsBox);
         f("fpsVsync", fpsVsync, 0, 2);
@@ -877,6 +880,7 @@ struct Settings {
         f("fpsRender", fpsRender, 0, 2);
         f("renderFpsShow", renderFpsShow);
         f("realFpsShow", realFpsShow);
+        f("renderFpsAfter", renderFpsAfter);
         f("renderFpsText", renderFpsText, 0, kRenderFpsTextCount - 1);
         f("renderingMode", renderingMode);
         f("renderMenu", renderMenu);

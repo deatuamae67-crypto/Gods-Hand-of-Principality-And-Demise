@@ -3757,6 +3757,8 @@ void testPulseForgeStyle() {
             e.ytWatermarkText = "Hello \"there\" \\ ok";
             e.fpsCap = 777;
             e.fpsFont = "vcr";
+            e.textFont = "title";
+            e.renderFpsAfter = false;
             notecolor::SavedPreset sp;
             sp.name = "Mine";
             sp.colors.assign(12, 0x123456u);
@@ -3775,7 +3777,7 @@ void testPulseForgeStyle() {
             i.playerChar = "@keep";
             SCHECK(i.importJson(str(base / "settings.json"), nullptr));
             SCHECK(std::fabs(i.masterVol - 0.35f) < 1e-4f && i.downscroll && i.ytWatermarkText == e.ytWatermarkText && i.fpsCap == 777 &&
-                   i.fpsFont == "vcr" && i.colorPresets.size() == 1 && i.colorPresets[0].name == "Mine");
+                   i.fpsFont == "vcr" && i.textFont == "title" && !i.renderFpsAfter && i.colorPresets.size() == 1 && i.colorPresets[0].name == "Mine");
             std::ofstream(str(base / "part.json")) << "{\"settings\": {\"downscroll\": false, \"sfxVol\": 0.25, \"bogus\": [1, 2]}}";
             SCHECK(i.importJson(str(base / "part.json"), nullptr) && !i.downscroll && std::fabs(i.sfxVol - 0.25f) < 1e-4f &&
                    i.fpsCap == 777 && i.colorPresets.size() == 1 && i.ytWatermarkText == e.ytWatermarkText);
