@@ -319,7 +319,25 @@ namespace {
 std::string chartStem(const fs::path& c) {
     fs::path n = c.filename();
     if (zst::isPackedChart(pathStr(n)) || endsWithI(pathStr(n), ".bin.zst") || thrPackedName(pathStr(n))) n = n.stem();
+    if (endsWithI(pathStr(n), ".gxt.ghx")) {
+        n = n.stem().stem();
+        if (endsWithI(pathStr(n), ".wr")) n = n.stem();
+        return pathStr(n);
+    }
     return pathStr(n.stem());
+}
+
+static std::string chartLabel(const std::string& stem, const std::string& key) {
+    if (equalsI(stem, "chart") || songPathName(stem) == key) return "Normal";
+    // Match the song prefix across folder/file spellings. Keep the complete
+    // suffix, including spaces, when two variants end in the same word.
+    for (size_t i = 1; i < stem.size(); ++i) {
+        if (stem[i] != '-' && stem[i] != '_' && stem[i] != ' ') continue;
+        if (songPathName(stem.substr(0, i)) != key) continue;
+        const auto start = stem.find_first_not_of("-_ ", i);
+        if (start != std::string::npos) return prettyName(stem.substr(start));
+    }
+    return prettyName(stem);
 }
 
 void keepOneChartAName(std::vector<fs::path>& charts) {
@@ -792,11 +810,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
         std::vector<std::pair<std::string, std::string>> found;
         for (const fs::path& c : list) {
             std::string stem = chartStem(c);
-            const std::string ls = toLower(stem);
-            std::string diff;
-            if (ls == key || songPathName(stem) == key || ls == "chart") diff = "Normal";  // "chart": iutk's Chart.bin
-            else if (ls.rfind(key + "-", 0) == 0) diff = prettyName(stem.substr(key.size() + 1));
-            else diff = prettyName(stem);
+            std::string diff = chartLabel(stem, key);
             if (toLower(diff).rfind("autochart ", 0) == 0) diff = "AutoChart " + diff.substr(10);  // saved by AutoChart (.ghac)
             for (auto& f : found)
                 if (equalsI(f.first, diff)) diff += " (2)";
@@ -1251,7 +1265,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 if (!audio.empty() && hasChartFile(audio) && songs.size() > n0 && songs.back().songKey == name) {
                     SongEntry& e = songs.back();
                     for (const fs::path& f : chartsIn(audio)) {
-                        std::string label = prettyName(chartStem(f));
+                        std::string label = chartLabel(chartStem(f), songPathName(name));
                         for (const std::string& d : e.diffs)
                             if (equalsI(d, label)) label += " (songs)";
                         e.diffs.push_back(label);

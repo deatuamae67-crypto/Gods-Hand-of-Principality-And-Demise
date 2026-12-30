@@ -312,6 +312,11 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (e.diffs[i] == diff) idx = i;
         for (size_t i = 0; i < e.diffs.size() && idx == e.diffs.size(); ++i)
             if (equalsI(e.diffs[i], diff)) idx = i;
+        if (idx == e.diffs.size() && !given && !diff.empty()) {
+            const auto wanted = songPathName(diff);
+            for (size_t i = 0; i < e.diffs.size(); ++i)
+                if (songPathName(e.diffs[i]) == wanted) { idx = i; break; }
+        }
         if (idx == e.diffs.size()) idx = 0;
         if (idx >= e.chartPaths.size() && !given) { p.error = "no chart for difficulty " + diff; return p; }
         if (given) {
@@ -321,6 +326,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             if (!e.metaPath.empty()) readTextFile(e.metaPath, meta);
             std::string err;
             p.chartPath = e.chartPaths[idx];
+            std::printf("[chart-selection] %s -> %s\n", (idx < e.diffs.size() ? e.diffs[idx] : diff).c_str(), p.chartPath.c_str());
             // What is read: the chart picked, or all of the song's together.
             std::string from = p.chartPath;
             if (!layerCache.empty()) {
@@ -365,7 +371,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
                 return p;
             }
             if (p.chart.title.empty()) p.chart.title = e.title;
-            p.chart.difficulty = diff;
+            p.chart.difficulty = idx < e.diffs.size() ? e.diffs[idx] : diff;
         }
         // Psych keeps events in a separate events.json next to the charts.
         for (const fs::path& f : given ? std::vector<fs::path>{} : listDir(toPath(e.dataDir), false)) {

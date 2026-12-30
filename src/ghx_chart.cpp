@@ -324,10 +324,75 @@ ChartPeek peekGhxChart(const std::string& path) {
     }
     return pk;
 }
+#ifdef GH_ENABLE_GHX
+// Reuse the playback validator for editor import and conversion. Sections arrive
+// before records, including empty sections at either side of a BPM boundary.
+static std::string importWr(const std::string& path,StreamedNotes* sn) {
+    GhxPageOptions opts;
+    opts.maxNotes=residentBudget;
+    std::string result="{\"song\":{";
+    std::vector<std::string> sections;
+    json::Document d;
+    StreamedNotes unused;
+    StreamedNotesBuilder builder(sn?*sn:unused);
+    size_t opened=0;
+    GameplayPages pages(path,opts,[&](GhxPageCursor,uint32_t section,std::string_view raw){
+        auto& dst=sections.at(section);
+        if(sn){
+            while(opened<=section){builder.beginArray();++opened;}
+            const auto note=ghx_detail::parseRecord(raw,d);
+            builder.addCount(note.time,note.lane,note.length,note.type,Count(1),note.alt);
+        } else {
+            if(dst.back()!='[') dst+=',';
+            dst.append(raw.data(),raw.size());
+        }
+    },[&](std::string_view raw){
+        require(d.parse(std::string(raw)),"invalid WR header");
+        const auto& song=songOf(d);
+        bool first=true;
+        for(size_t i=0;i<d.size(song);++i){
+            auto key=d.keyAt(song,i);
+            if(key=="notes")continue;
+            member(result,key,first);
+            d.dump(d.valAt(song,i),result);
+        }
+        member(result,"notes",first);
+        result+='[';
+    },[&](uint64_t,std::string_view raw){
+        require(d.parse(std::string(raw)) && d.size(d.root())==1,"invalid WR section");
+        std::string obj;
+        d.dump(d.at(d.root(),0),obj);
+        obj.pop_back();
+        if(obj.size()>1)obj+=',';
+        sections.push_back(obj+"\"sectionNotes\":[");
+    });
+    if(sn){
+        while(opened<sections.size()){builder.beginArray();++opened;}
+        builder.finish();
+        require(sn->notes.size()==pages.notes(),"WR import count mismatch");
+    }
+    for(size_t i=0;i<sections.size();++i){
+        if(i)result+=',';
+        result+=sections[i];
+        if(sn)result+="{\"__gh_stream\":"+std::to_string(i)+"}";
+        result+="]}";
+    }
+    return result+"]}}";
+}
+#endif
 bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& sn,std::string& err,bool* autoChart,bool* listed) {
     if(listed)*listed=false;
     if(usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
+#ifdef GH_ENABLE_GHX
+        if(endsWithI(path,".ghx5wr")){
+            sn=StreamedNotes{};
+            sn.preserveIndividualNotes=true;
+            skeleton=importWr(path,&sn);
+            if(autoChart)*autoChart=false;
+            return true;
+        }
+#endif
         PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());
         if(reader.declared_notes()>residentBudget) {
@@ -396,6 +461,11 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
 }
 bool readGhxChartJson(const std::string& path,std::string& out){
     if(isSplitGhxFile(path)){std::string err;return readSplitGhxChartJson(path,out,err);}
+#ifdef GH_ENABLE_GHX
+    if(endsWithI(path,".ghx5wr")){
+        try{out=importWr(path,nullptr);return true;}catch(const std::exception&){return false;}
+    }
+#endif
     try{PreparedGhxSource source(utf8path(path),isGhxsExtension(path)?scanLimit():residentBudget);
         ghx::Reader reader(source.path());out=reader.chart_json();return true;}catch(...){return false;}
 }
@@ -434,7 +504,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     std::string skeleton;StreamedNotes sn;bool autoChart=false,listed=false;
     if(!readGhxChart(path,skeleton,sn,err,&autoChart,&listed))return false;
     Chart result;
-    if(!parseChartStreamed(skeleton,sn,difficulty,result,err,extraKeys || endsWithI(path,".wr.gxt.ghx")))return false;
+    if(!parseChartStreamed(skeleton,sn,difficulty,result,err,extraKeys || (endsWithI(path,".wr.gxt.ghx") || endsWithI(path,".ghx5wr"))))return false;
     if(listed){
         // Each run one note counting all of its records: every note there,
         // each a record of the file (WR mode counts every one).
@@ -449,7 +519,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     for(const auto& n:result.notes)if(n.count32()!=1||(n.flags&kFlagBigCount)){
         err="GHX note multiplier";return false;
     }
-    result.explicitWr=endsWithI(path,".wr.gxt.ghx");
+    result.explicitWr=(endsWithI(path,".wr.gxt.ghx") || endsWithI(path,".ghx5wr"));
     result.autoCharted=autoChart;out=std::move(result);return true;
 }
 
