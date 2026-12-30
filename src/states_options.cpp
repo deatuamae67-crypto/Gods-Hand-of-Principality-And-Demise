@@ -112,7 +112,7 @@ public:
             {Row::Choice, "Hold auto hits", "Hold all arrows: while every one of your keys is held, each note is hit as it "
              "comes, on time. Hold 1 arrow: a key held hits its own lane's notes as they come. The press still judges the note it "
              "hits; mines pass. Hold auto hits scores says where its runs are saved. Off: every note is pressed.", nullptr,
-             nullptr, 0, 0, 0, &s.holdAutoHits, {0, 1, 2}, {"Off", "Hold all arrows", "Hold 1 arrow"}},
+             nullptr, 0, 0, 0, &s.holdAutoHits, {0, 1, 2, 3}, {"Off", "Hold all arrows", "Hold 1 arrow", "One sustain hits all lanes"}},
             {Row::Choice, "  Hold auto hits scores", "Where a run with Hold auto hits is saved. The song's: as the song's "
              "score, the best Freeplay shows. Their own: bests of their own, apart from the song's, as in 3.0.2 to 3.0.4.",
              nullptr, nullptr, 0, 0, 0, &s.holdAutoScores, {0, 1}, {"The song's", "Their own"}},
@@ -257,6 +257,8 @@ public:
              "climbs) or JS Engine's (VCR letters with an outline, red, orange and yellow as the frame rate drops). The memory "
              "and system lines in their words too.", nullptr, nullptr, 0, 0, 0, &s.fpsLook, {0, 1, 2, 3},
              {kFpsLookNames[0], kFpsLookNames[1], kFpsLookNames[2], kFpsLookNames[3]}},
+            {Row::Bool, "Render FPS on results", "Show video FPS and average rendering speed after recording.", &s.resultsFps},
+            {Row::Choice, "UI text font", "Choose the typeface for standard UI text.", nullptr, nullptr, 0, 0, 0, &s.uiTypeface, {0,1,2}, {"Default","Title","Pixel"}},
             {Row::Choice, "FPS while rendering", "In Render Mode: Rendering Mode, JS Engine's and H-Slice's \"FPS: 60 (43) - "
              "Rendering Mode - No GC\" (the game has no garbage collector to stop), with the video's frame rate and the video "
              "frames made each real second - the rendering speed, red as it drops under the video's frame rate; Render speed, "

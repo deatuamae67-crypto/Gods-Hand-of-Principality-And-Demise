@@ -80,6 +80,13 @@ jobs:
           /usr/bin/time -f "Playback: %e seconds, %M KiB peak RSS" xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/abode-of-the-dead "$CHART" --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
           grep -F "[chart-selection] $CHART -> " playback.log | grep -F "/abode-of-the-dead-$CHART.ghx"
           grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" playback.log
+          song=probe/songs/abode-of-the-dead
+          mv "$song/abode-of-the-dead-$CHART.ghx" "$song/abode-of-the-dead-$FILE.ghx"
+          cp "$song/Inst.wav" "$song/Inst-$FILE.wav"
+          /usr/bin/time -f "Playback: %e seconds, %M KiB peak RSS" xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/abode-of-the-dead "abode-of-the-dead-$FILE" --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee canonical.log
+          grep -F "[chart-selection] $CHART -> " canonical.log | grep -F "/abode-of-the-dead-$FILE.ghx"
+          grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" canonical.log
+          grep -F "[difficulty-audio] $CHART -> " canonical.log | grep -F "/Inst-$FILE.wav"
 
   resident:
     runs-on: ubuntu-24.04

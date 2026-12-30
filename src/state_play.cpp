@@ -407,7 +407,7 @@ void PlayState::update(double dt) {
 #endif
     session_.update(songMs_);
     handleNoteEvents();
-    processChartEvents();
+    if (songStarted_) processChartEvents();
 #ifdef GH_ENABLE_GHX
     // Earlier note/event callbacks may have queried the pre-event scroll window.
     if(paged_){pagedScriptDirty_=true;pagedScriptRefs_.clear();}
@@ -796,7 +796,7 @@ void PlayState::setup() {
     // Options > Act as one hit for holds (issue #104); off, held notes give
     // health a step of the song at a time.
     cfg_.holdsOneHit = replaying_ ? playback_.holdsOneHit : a.settings.holdsOneHit;
-    cfg_.holdAutoHits = replaying_ ? playback_.holdAutoHits : std::clamp(a.settings.holdAutoHits, 0, 2);  // issue #242
+    cfg_.holdAutoHits = replaying_ ? playback_.holdAutoHits : std::clamp(a.settings.holdAutoHits, 0, 3);  // issue #242
     cfg_.cpuSpreadMs = replaying_ ? playback_.cpuSpread : double(std::clamp(a.settings.cpuSpread, 0, 160));  // issue #243
     cfg_.stepMsAt = [this](double ms) { return chart_.stepMs(ms); };
     playerLeft_ = freeplayMods && a.mods.mirror && !bothSides_;

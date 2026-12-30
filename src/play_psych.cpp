@@ -1677,6 +1677,7 @@ bool PlayState::handleSliceEvent(const psych::ChartEvent& e) {
         const double every = numOr(e.v1, 4), mult = numOr(e.v2, 1);
         sc.camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
         sc.camZoomingMult = std::isfinite(mult) ? mult : 1.0;
+        if (sc.camBopInterval > 0) sc.camZooming = true;
         return true;
     }
     if (n == "Target Camera" || n == "__vslice_focus") {
@@ -1893,8 +1894,10 @@ bool PlayState::handleJsEngineEvent(const psych::ChartEvent& e) {
         return true;
     }
     if (n == "Camera Bopping") {
-        scene_->camBopInterval = std::max(1, int(numOr(v1, 4)));
-        scene_->camZoomingMult = numOr(v2, 1);
+        const double every = numOr(v1, 4), mult = numOr(v2, 1);
+        scene_->camBopInterval = std::isfinite(every) ? std::max(0.0, every) : 4.0;
+        scene_->camZoomingMult = std::isfinite(mult) ? mult : 1.0;
+        if (scene_->camBopInterval > 0) scene_->camZooming = true;
         return true;
     }
     if (n == "Camera Twist") {  // JS Engine: value 1 camTwistIntensity, value 2 camTwistIntensity2 (0 stops)

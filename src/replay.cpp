@@ -107,7 +107,7 @@ bool Replay::load(const std::string& path) {
         else if (k == "perhit") notesPerHit = clampv(std::atoi(v.c_str()), 1, 1000000000);
         else if (k == "overhealth") overHealth = clampv(std::atoi(v.c_str()), 0, 3);
         else if (k == "holdonehit") holdsOneHit = v == "1";
-        else if (k == "holdauto") holdAutoHits = clampv(std::atoi(v.c_str()), 0, 2);
+        else if (k == "holdauto") holdAutoHits = clampv(std::atoi(v.c_str()), 0, 3);
         else if (k == "cpuspread") cpuSpread = clampv(std::atof(v.c_str()), 0.0, 1000.0);
         else if (k == "denpa") denpaBug = v == "1";
         else if (k == "drain") {

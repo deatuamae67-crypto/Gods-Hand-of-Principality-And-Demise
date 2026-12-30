@@ -1294,6 +1294,7 @@ void App::frame() {
     // in the window through it (what Render Mode records keeps its colours).
     const bool filterLive = settings.colorblind > 0 && gfx::colorMatrixReady() &&
                             colorblindTarget(GetScreenWidth(), GetScreenHeight());
+    gfx::setUiTypeface(settings.uiTypeface);
     BeginDrawing();
     if (filterLive) gfx::beginWindowTarget(cbFrame_);
     ClearBackground(BLACK);

@@ -114,6 +114,7 @@ enum class Align { Left, Center, Right };
 void text(FontId f, std::string_view s, float x, float y, float size, Color c, Align a = Align::Left,
           float outline = 0.0f, Color outlineColor = {10, 6, 18, 255});
 Vector2 measure(FontId f, std::string_view s, float size);
+void setUiTypeface(int choice);
 const Font& fontOf(FontId f);
 // A font of a file, a .ttf or .otf of the player's or a mod's (Options'
 // HaxePixel's font, issue #139): loaded once and kept; nullptr when it
