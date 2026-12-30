@@ -336,7 +336,11 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             // read whole when the chart can be: run by run past ten million
             // records (ghx_listed.hpp).
             std::string pagedWhy;
-            if (pagedGhx && hasGhxExtension(from) && !mirror && !isSplitGhxFile(from) &&  // a split .ghx: read whole (ghx_split.hpp)
+            if (pagedGhx && hasGhxExtension(from) && !mirror &&
+#ifdef GH_GXT_TRIAL
+                !endsWithI(from, ".gxt.ghx") &&
+#endif
+                !isSplitGhxFile(from) &&  // a split .ghx: read whole (ghx_split.hpp)
                 ghxDeclaredNotes(from) <= ghxDesktopAdmission().maxNotes) {
                 try {
                     p.paged=std::make_unique<GhxGameplaySource>(from,diff,extraKeys,ghxDesktopAdmission());
