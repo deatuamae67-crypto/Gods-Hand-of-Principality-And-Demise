@@ -336,19 +336,25 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             // read whole when the chart can be: run by run past ten million
             // records (ghx_listed.hpp).
             std::string pagedWhy;
-            if (pagedGhx && hasGhxExtension(from) && !mirror &&
+            const bool wrStream=endsWithI(from,".ghx5wr");
+            if (wrStream || (pagedGhx && hasGhxExtension(from) && !mirror &&
 #ifdef GH_GXT_TRIAL
                 !endsWithI(from, ".gxt.ghx") &&
 #endif
                 !isSplitGhxFile(from) &&  // a split .ghx: read whole (ghx_split.hpp)
-                ghxDeclaredNotes(from) <= ghxDesktopAdmission().maxNotes) {
+                ghxDeclaredNotes(from) <= ghxDesktopAdmission().maxNotes)) {
                 try {
-                    p.paged=std::make_unique<GhxGameplaySource>(from,diff,extraKeys,ghxDesktopAdmission());
+                    auto admission=ghxDesktopAdmission();
+                    if(wrStream && !std::getenv("GHX_MAX_NOTES")) admission.maxNotes=UINT64_MAX;
+                    p.paged=std::make_unique<GhxGameplaySource>(from,diff,extraKeys,admission);
                     if (!p.paged->chronological()) throw std::runtime_error("Paged GHX requires globally time-ordered records");
                     p.chart=p.paged->metadata();
                     ghxMinScrollMultiplier(p.chart);
                     loaded = true;
-                } catch(const std::exception& ex) {pagedWhy=ex.what();p.paged.reset();p.chart=Chart();}
+                } catch(const std::exception& ex) {
+                    pagedWhy=ex.what();p.paged.reset();p.chart=Chart();
+                    if(wrStream){p.error=pagedWhy;return p;}
+                }
             }
 #endif
             if (!loaded && !loadChartFile(from, diff, p.chart, err, meta, 0, extraKeys)) {

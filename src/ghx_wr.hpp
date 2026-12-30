@@ -1,5 +1,6 @@
 #pragma once
 #include "gxt_engine.hpp"
+#include "ghx_wr_fields.hpp"
 #include <set>
 #include <cmath>
 #include <cstring>
@@ -18,34 +19,9 @@ inline void validate_wr(Bundle& bundle) {
           types.parse(m.at("types.json")) && types.root().type==T::Array &&
           !types.size(types.root()) && sections.root().type==T::Array);
     uint64_t keys=4;
-    auto fields=[&](const json::Document& doc,const json::Value& obj,bool section) {
-        check(obj.type==T::Object);
-        std::set<std::string_view> seen;
-        for(size_t j=0;j<doc.size(obj);++j){
-            auto key=doc.keyAt(obj,j);
-            check(seen.insert(key).second);
-            const auto& v=doc.valAt(obj,j);
-            if(key=="bpm" || (!section && key=="speed") ||
-               (section && (key=="lengthInSteps" || key=="sectionBeats")))
-                check(v.type==T::Number && std::isfinite(v.num) && v.num>0);
-            else if(!section && key=="keyCount") {
-                check(v.type==T::Number && v.num>=1 && v.num<=gh::kMaxKeys && std::floor(v.num)==v.num);
-                keys=uint64_t(v.num);
-            }
-            else if(!section && key=="song")
-                check(v.type==T::String && !doc.str(v).empty());
-            else if((section && (key=="mustHitSection" || key=="changeBPM" ||
-                                key=="altAnim" || key=="gfSection")) ||
-                    (!section && key=="needsVoices"))
-                check(v.type==T::Bool);
-            else check(false);
-        }
-        if(!section) check(doc.get(obj,"song") && doc.get(obj,"bpm"));
-        else if(json::Document::boolean(doc.get(obj,"changeBPM"),false)) check(doc.get(obj,"bpm"));
-    };
-    fields(song,song.root(),false);
+    validate_fields(song,song.root(),false,keys);
     for(size_t i=0;i<sections.size(sections.root());++i)
-        fields(sections,sections.at(sections.root(),i),true);
+        validate_fields(sections,sections.at(sections.root(),i),true,keys);
     uint64_t previous=0;
     for(uint64_t i=0;i<bundle.count();++i){
         auto r=bundle.at(i);
