@@ -1,21 +1,7 @@
-name: Build
-
+name: Publish Pulseforge 3.0.8
 on:
   push:
-    branches: [main, "claude/**"]
-    tags: ["v*"]
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      apple:
-        description: "Also run macOS and iOS jobs (optional while Apple runners are unreliable)."
-        type: boolean
-        default: false
-        required: false
-      release:
-        description: "Publish an official release with this tag (e.g. v1.0.0). Empty: only build."
-        required: false
-        default: ""
+    branches: [release/pulseforge-3.0.8]
 
 permissions:
   contents: read
@@ -318,35 +304,65 @@ jobs:
           name: ios-simulator-screenshots
           path: ios-shots
 
+  max-playback:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: GodsHand-linux-x64
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "45583ba0c25b8174719834033341274d84071d3e"
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          unzip -q GodsHand-linux-x64.zip -d verify
+          chmod +x verify/GodsHand/godshand
+          song=probe/songs/max-check
+          mkdir -p "$song" probe/mods
+          ln -s "$PWD/assets" probe/assets
+          touch probe/portable.txt
+          cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx" "$song/max-check.ghx"
+          python3 - <<'PY'
+          import wave
+          with wave.open("probe/songs/max-check/Inst.wav","wb") as w:
+              w.setparams((1,1,8000,0,"NONE","not compressed"))
+              w.writeframes(bytes([128,150,160,150,128,106,96,106])*2000)
+          PY
+          xvfb-run -a verify/GodsHand/godshand --base "$PWD/probe" --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-on-results --quit-after 5400 2>&1 | tee max.log
+          grep -Fx '[auto-totals] processed=1038430035643584830 expected=1038430035643584830 misses=0' max.log
+
   release:
     name: Publish downloads
-    needs: [tests, build, android, android-test, ios]
+    needs: [tests, build, android, android-test, max-playback]
     # A branch merge must leave existing tags, assets and releases intact.
     permissions:
       contents: write
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.release != '') && needs.tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       # The README's version history gives the release its "What's new" (before
       # the artifacts are downloaded: a checkout cleans the folder).
       - uses: actions/checkout@v4
-        if: ${{ inputs.release != '' || startsWith(github.ref, 'refs/tags/') }}
         with:
           sparse-checkout: README.md
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.release != '' || startsWith(github.ref, 'refs/tags/') }}
         with:
           path: artifacts
           merge-multiple: true
       - name: Publish the release
         # An official release: a pushed v* tag, or a manual run with a tag to create.
         # The game's packages only: the source code is not published with them.
-        if: ${{ inputs.release != '' || startsWith(github.ref, 'refs/tags/') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release }}
+          RELEASE_TAG: v3.0.8
         run: |
           shopt -s nullglob
           # The Windows Vista build also under its name up to 2.6.0, when it was
@@ -411,7 +427,7 @@ jobs:
           # runner the first time) completes it: its packages are added or
           # replaced, and the notes and the tag stay as they are.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${files[@]}" --clobber
+            echo "Release already exists"; exit 1
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Pulseforge Rewrite $tag" --notes-file notes.md
+            gh release create "$tag" "${files[@]}" --target "45583ba0c25b8174719834033341274d84071d3e" --title "Pulseforge Rewrite $tag" --notes-file notes.md
           fi
