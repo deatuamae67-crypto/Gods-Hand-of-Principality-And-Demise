@@ -1,4 +1,5 @@
 #include "chart.hpp"
+#include "vfs.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_paged.hpp"
 #endif
@@ -8,6 +9,19 @@
 #include <iostream>
 int main(int argc,char** argv) {
 #ifdef GH_ENABLE_GHX
+    if(argc==5 && std::string(argv[1])=="--zip") {
+        gh::vfs::setMounts({{"mounted",{{argv[2],""}}}});
+        std::string path=std::string("mounted/")+argv[3];
+        gh::Chart chart;
+        std::string error;
+        if(!gh::isGhxChart(path) || !gh::loadGhxChart(path,"Zip",chart,error,true)){
+            std::cerr<<error<<'\n';
+            return 15;
+        }
+        const auto total=chart.playerNotes+chart.opponentNotes;
+        std::cout<<"ZIP gameplay total "<<total.str()<<'\n';
+        return total.str()==argv[4]?0:16;
+    }
     if(argc==3 && std::string(argv[1])=="--mirror-wr") {
         gh::GhxGameplaySource source(argv[2],"Normal",true,{},2);
         for(int pass=0;pass<3;++pass) {
@@ -36,7 +50,7 @@ int main(int argc,char** argv) {
             std::cerr<<error<<'\n';
             return 5;
         }
-        if (std::string(argv[1]).find(".wr.gxt.ghx") != std::string::npos) {
+        if (std::string(argv[1]).find(".wr.gxt.ghx") != std::string::npos || std::string(argv[1]).ends_with(".ghx5wr")) {
             if (!chart.explicitWr || !chart.preserveIndividualNotes) return 9;
             const auto before=chart.notes.size();
             chart.multiplyNotes(3);

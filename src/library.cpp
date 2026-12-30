@@ -205,7 +205,8 @@ static std::string layeredChart(const SongEntry& e, size_t picked, const std::st
 }
 
 Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
-                          const std::string& chartFile, bool pagedGhx, const Chart* chart, const std::string& layerCache) {
+                          const std::string& chartFile, bool pagedGhx, const Chart* chart, const std::string& layerCache, bool residentEditor) {
+    (void)residentEditor;
     Prepared p;
     std::vector<psych::ChartEvent> fileEvents;  // events.json's (for a .ghx read whole after all, issue #191)
     // A chart given instead of the song's own (the chart editor's preview,
@@ -343,7 +344,7 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             // records (ghx_listed.hpp).
             std::string pagedWhy;
             const bool wrStream=endsWithI(from,".ghx5wr");
-            if (wrStream || (pagedGhx && hasGhxExtension(from) && !mirror &&
+            if ((wrStream && !residentEditor) || (pagedGhx && hasGhxExtension(from) && !mirror &&
 #ifdef GH_GXT_TRIAL
                 !endsWithI(from, ".gxt.ghx") &&
 #endif

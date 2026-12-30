@@ -247,7 +247,7 @@ public:
                     return blank;
                 }
             }
-            return app().library.prepare(copy, d, false);
+            return app().library.prepare(copy, d, false, true, false, {}, false, nullptr, {}, true);
         });
     }
 
@@ -2273,7 +2273,7 @@ private:
                 // notes, issue #120): the Psych JSON beside it is what is
                 // saved (the .ghx or .ghc follows).
                 // One packed with Zstandard (x.ghx.zst): x.json, x.ghx beside it.
-                if (endsWithI(e.chartPaths[i], kGhxExt) || zst::isPackedChart(e.chartPaths[i]) || oldOwnChartName(e.chartPaths[i]) ||
+                if (hasGhxExtension(e.chartPaths[i]) || oldOwnChartName(e.chartPaths[i]) ||
                     countChartName(e.chartPaths[i]))
                     return pathStr(toPath(zst::unpackedName(e.chartPaths[i])).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
@@ -7442,7 +7442,7 @@ private:
     }
     // A chart the editor opens when dropped on it (issue #229): the formats of Open Chart.
     static bool isChartFile(const std::string& f) {
-        for (const char* e : {".json", ".ghx", ".zst", ".bin", ".thr", ".raid", ".adr", ".tbl", ".adrc", ".adrcbin", ".adrcx",
+        for (const char* e : {".json", ".ghx", ".ghx5wr", ".ghx5d", ".zst", ".bin", ".thr", ".raid", ".adr", ".tbl", ".adrc", ".adrcbin", ".adrcx",
                               ".adrcbinf", ".ghc", ".ghb", ".ghn"})
             if (endsWithI(f, e)) return true;
         return false;
@@ -7993,7 +7993,9 @@ std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::str
     // charts made in SNIFF list trillions of notes: this editor, run by run).
     if (const auto* song = app().library.find(songId))
         for (size_t i = 0; i < song->diffs.size() && i < song->chartPaths.size(); ++i)
-            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) && !isSplitGhxFile(song->chartPaths[i]) &&
+            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) &&
+                !endsWithI(song->chartPaths[i], ".ghx5wr") && !endsWithI(song->chartPaths[i], ".gxt.ghx") &&
+                !endsWithI(song->chartPaths[i], ".ghx5d") && !isSplitGhxFile(song->chartPaths[i]) &&
                 ghxDeclaredNotes(song->chartPaths[i]) <= ghxDesktopAdmission().maxNotes)
                 return makeGhxEditor(song->chartPaths[i], *song);
 #endif

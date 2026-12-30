@@ -13,6 +13,8 @@
 #endif
 int main(int argc, char** argv) {
 #ifdef GH_ENABLE_GHX
+    if(argc==4 && std::strcmp(argv[1],"--convert")==0 && gh::endsWithI(argv[2],".jsonl") && gh::endsWithI(argv[3],".ghx5wr"))
+        return gh::wrCommand(argv[2],argv[3]);
     if(argc>1 && std::strcmp(argv[1],"--create-ghxwr")==0)
         return argc==4 ? gh::wrCommand(argv[2],argv[3]) : 2;
 #endif

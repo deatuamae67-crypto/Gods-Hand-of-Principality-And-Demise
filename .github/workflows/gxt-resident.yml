@@ -29,6 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           src="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-$CHART.ghx"
+          zip -q -j chart-requests.zip "$src"
+          /usr/bin/time -f 'ZIP import: %e seconds, %M KiB peak RSS' ./build/gxt-resident-test --zip chart-requests.zip "$(basename "$src")" "$EXPECTED"
           ./build/ghx-v4-stream --fixture
           python3 tools/ghx5dedup.py fixture-v4.ghx fixture.ghx5d --reader ./build/ghx-v4-stream
           ./build/gxt-resident-test fixture.ghx5d 3
@@ -56,12 +58,20 @@ jobs:
             build/godshand --create-ghxwr stream.jsonl probe/songs/stream/stream.ghx5wr
             python3 tools/ghx_wr_stream.py probe/songs/stream/stream.ghx5wr --source stream.jsonl
             ./build/gxt-resident-test probe/songs/stream/stream.ghx5wr 3
+            zip -q -j wr.zip probe/songs/stream/stream.ghx5wr
+            ./build/gxt-resident-test --zip wr.zip stream.ghx5wr 3
+            build/godshand --convert stream.jsonl converted.ghx5wr
+            python3 tools/ghx_wr_stream.py converted.ghx5wr --source stream.jsonl
+            cp stream.jsonl invalid.jsonl
+            echo '[1,1,0]' >> invalid.jsonl
+            if build/godshand --create-ghxwr invalid.jsonl invalid.ghx5wr; then exit 1; fi
+            test ! -e invalid.ghx5wr
             ./build/gxt-resident-test --mirror-wr probe/songs/stream/stream.ghx5wr
             xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/stream Normal --automation-wall-clock --quit-on-results --quit-after 30 2>&1 | tee wr.log
             grep -F '[ghx-paged] complete=1 loaded=3 resident_chart=0' wr.log
             grep -Fx '[auto-totals] processed=3 expected=3 misses=0' wr.log
           fi
-          xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/abode-of-the-dead "$CHART" --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
+          /usr/bin/time -f "Playback: %e seconds, %M KiB peak RSS" xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/abode-of-the-dead "$CHART" --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
           grep -F "[chart-selection] $CHART -> " playback.log | grep -F "/abode-of-the-dead-$CHART.ghx"
           grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" playback.log
 
