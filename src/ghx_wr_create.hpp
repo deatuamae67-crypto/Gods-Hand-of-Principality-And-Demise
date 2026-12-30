@@ -43,10 +43,9 @@ inline void createWr(std::istream& source,std::ostream& out) {
             flush();
             section=song;
             ghx_trial::validate_fields(d,v,section,keys);
-            std::string clean;
-            d.dump(v,clean);
-            WrFrames::check(clean.size()<=1048576);
-            frame(song?'S':'H',clean);
+            if(!source.eof())line+='\n';
+            WrFrames::check(line.size()<=1048576);
+            frame(song?'S':'H',line);
             song=true;
             continue;
         }

@@ -810,7 +810,7 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
         std::vector<std::pair<std::string, std::string>> found;
         for (const fs::path& c : list) {
             std::string stem = chartStem(c);
-            std::string diff = chartLabel(stem, key);
+            std::string diff = songPathName(pathStr(c.stem())) == key ? "Normal" : chartLabel(stem, key);
             if (toLower(diff).rfind("autochart ", 0) == 0) diff = "AutoChart " + diff.substr(10);  // saved by AutoChart (.ghac)
             for (auto& f : found)
                 if (equalsI(f.first, diff)) diff += " (2)";
