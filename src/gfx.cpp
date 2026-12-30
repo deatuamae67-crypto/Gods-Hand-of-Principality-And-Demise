@@ -156,7 +156,12 @@ Font makePixelFont(bool smooth) {
 
 }  // namespace
 
-const Font& fontOf(FontId f) { return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
+static int uiTypeface = 0;
+void setUiTypeface(int choice) { uiTypeface=choice; }
+const Font& fontOf(FontId f) {
+    if(f==FontId::Ui && uiTypeface==1)return g_title;
+    if(f==FontId::Ui && uiTypeface==2)return g_pixel;
+    return f == FontId::Title ? g_title : f == FontId::Pixel ? g_pixel : g_ui; }
 
 const Font* fileFont(const std::string& path) {
     auto it = g_fileFonts.find(path);

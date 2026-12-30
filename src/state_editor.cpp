@@ -1933,7 +1933,11 @@ private:
                 e.name = eventNames_.empty() ? std::string("Hey!") : eventNames_[size_t(eventIdx_)];
                 e.v1 = eventV1_;
                 e.v2 = eventV2_;
-                events_.push_back(e);
+                const int copies = eventSpam_ ? int(std::clamp(eventCopies_, 1.0, 10000.0)) : 1;
+                for (int k = 0; k < copies; ++k) {
+                    e.timeMs = et + k * eventSpacingMs_;
+                    events_.push_back(e);
+                }
                 sortEvents();
                 selEvent_ = findEvent(et, 0.01);
                 dirty_ = statsDirty_ = true;
@@ -4462,7 +4466,12 @@ private:
                     y += 4;
                 }
                 heading("Note Spamming (as in JS Engine)");
-                ui_.check(row(), "Enable EZ Spam Mode", ezMode_);
+                ui_.check(row(), "Event spam", eventSpam_);
+        if (eventSpam_) {
+            ui_.stepper(row(), "Event count", eventCopies_, 1, 1, 10000, "%.0f");
+            ui_.stepper(row(), "Event spacing (ms)", eventSpacingMs_, 1, 0, 60000, "%.2f");
+        }
+        ui_.check(row(), "Enable EZ Spam Mode", ezMode_);
                 auto twoButtons = [&](const char* a, const char* b, double& v, double lo, double hi) {
                     if (ui_.button(half(0), a)) v = clampv(v * 2, lo, hi);
                     if (ui_.button(half(1), b)) v = clampv(v / 2, lo, hi);
@@ -7817,6 +7826,8 @@ private:
     int keys_ = 4, snapIdx_ = 3, typeIdx_ = 0, tab_ = 2, eventIdx_ = 0, fillPattern_ = 1, fillSide_ = 1, fillLane_ = 0;
     // EZ Spam (JS Engine's Note Spamming tab)
     bool ezMode_ = false;
+    bool eventSpam_ = false;
+    double eventCopies_ = 4, eventSpacingMs_ = 10;
     double ezCount_ = 1, ezMult_ = 1, ezScroll_ = 0, ezStretch_ = 1, ezShift_ = 1, ezDupes_ = 1, ezPerHit_ = 2;
     // Patterns (as in ADR Engine, issue #233): EZ Spam's notes on a pattern's
     // lanes, the gaps evenly apart or shrinking; a click on a note erasing

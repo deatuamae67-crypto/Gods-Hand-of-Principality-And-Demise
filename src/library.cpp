@@ -314,7 +314,9 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         for (size_t i = 0; i < e.diffs.size() && idx == e.diffs.size(); ++i)
             if (equalsI(e.diffs[i], diff)) idx = i;
         if (idx == e.diffs.size() && !given && !diff.empty()) {
-            const auto wanted = songPathName(diff);
+            auto wanted = songPathName(diff);
+            const auto prefix = songPathName(e.songKey) + "-";
+            if (wanted.rfind(prefix, 0) == 0) wanted.erase(0, prefix.size());
             for (size_t i = 0; i < e.diffs.size(); ++i)
                 if (songPathName(e.diffs[i]) == wanted) { idx = i; break; }
         }
@@ -400,13 +402,29 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         }
         {
             std::lock_guard<std::mutex> lk(customMtx_);
-            if (customCacheKey_ != e.id) {
-                customCacheKey_ = e.id;
-                if (customInstKey_ != e.id) customInst_ = streamOrNull(e.inst);
-                customInstKey_ = e.id;
-                customVoices_ = streamOrNull(e.voices);
-                customVp_ = streamOrNull(e.voicesP);
-                customVo_ = streamOrNull(e.voicesO);
+            // Resolve difficulty tracks on disk and in mounted mod archives.
+            const auto selected = idx < e.diffs.size() ? e.diffs[idx] : diff;
+            const auto key = e.id + "\n" + songPathName(selected);
+            if (customCacheKey_ != key) {
+                std::string inst=e.inst, voices;
+                if(!e.inst.empty()){
+                    const auto folder=toPath(e.inst).parent_path();
+                    const auto suffix="-"+songPathName(selected);
+                    for(const auto& file:listDir(folder,false)){
+                        const auto ext=toLower(pathStr(file.extension()));
+                        if(ext!=".ogg" && ext!=".wav" && ext!=".mp3" && ext!=".flac")continue;
+                        const auto stem=songPathName(pathStr(file.stem()));
+                        if(stem=="inst"+suffix)inst=pathStr(file);
+                        if(stem=="voices"+suffix)voices=pathStr(file);
+                    }
+                }
+                std::printf("[difficulty-audio] %s -> %s\n",selected.c_str(),inst.c_str());
+                customCacheKey_ = key;
+                if (customInstKey_ != key) customInst_ = streamOrNull(inst);
+                customInstKey_ = key;
+                customVoices_ = streamOrNull(voices.empty()?e.voices:voices);
+                customVp_ = voices.empty()?streamOrNull(e.voicesP):nullptr;
+                customVo_ = voices.empty()?streamOrNull(e.voicesO):nullptr;
             }
             p.inst = customInst_;
             if (customVp_ || customVo_) {

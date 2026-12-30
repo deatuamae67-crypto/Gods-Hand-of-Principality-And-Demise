@@ -457,7 +457,19 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
     // has held, from when the last of them went down.
     bool allHeld = cfg_.holdAutoHits == 1 && !cfg_.botplay && !cpu_;
     double allSince = -std::numeric_limits<double>::infinity();
-    if (allHeld) {
+    if (cfg_.holdAutoHits == 3 && !cfg_.botplay && !cpu_) {
+        // Only a manually held, active sustain can enable the other lanes.
+        allSince = std::numeric_limits<double>::infinity();
+        for (int l=0;l<keys_;++l) {
+            const auto h=activeHold_[1][l];
+            if (botLane(l) || !held_[l] || h<0) continue;
+            const auto& note=lanes_[1][l][size_t(h)];
+            if (songMs < note.t + note.len) {
+                allHeld=true;
+                allSince=std::min(allSince,std::max(heldSince_[l],double(note.t)));
+            }
+        }
+    } else if (allHeld) {
         int keyed = 0;
         for (int l = 0; l < keys_ && allHeld; ++l) {
             if (botLane(l)) continue;
@@ -489,7 +501,7 @@ void Session::updateImpl(double songMs,const EventVisitor* visitor) {
             }
         } else if (cpu_) {
             cpuHits(lane, songMs, visitor);
-        } else if (held_[lane] && (allHeld || cfg_.holdAutoHits == 2)) {
+        } else if (allHeld || (held_[lane] && cfg_.holdAutoHits == 2)) {
             // Hold auto hits: the held key's notes as they come, each on
             // time; a mine (or a note to leave) passes, as a held key does not press it.
             const double since = allHeld ? allSince : heldSince_[lane];

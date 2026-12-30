@@ -133,7 +133,7 @@ private:
                          290, ly, 0.95f, p.muted, Align::Center);
             // Issue #263: the video's own frame rate, and the frames made each
             // real second on average (short: the column is 280 pixels wide).
-            if (r_.renderFps > 0 && r_.renderSeconds > 0.01 && r_.renderFrames) {
+            if (a.settings.resultsFps && r_.renderFps > 0 && r_.renderSeconds > 0 && r_.renderFrames) {
                 ly += 20;
                 pf::text(TextFormat(i18n::trf("%d FPS video, made at %.1f FPS"), r_.renderFps,
                                     double(r_.renderFrames) / r_.renderSeconds),

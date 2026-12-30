@@ -365,6 +365,8 @@ struct Settings {
     // H-Slice's "FPS: 37 - Rendering Mode - No GC", 37 the video frames made
     // each real second; 2 the counter in its look with that speed. 1 and 2
     // show whether Show FPS is on or not.
+    bool resultsFps = true;
+    int uiTypeface = 0;
     int fpsRender = 1;
     // What Rendering Mode's text and Render speed show (issue #263): the
     // video's frame rate, constant (Render FPS Show), and the frames made
@@ -870,6 +872,8 @@ struct Settings {
         f("fpsBox", fpsBox);
         f("fpsVsync", fpsVsync, 0, 2);
         f("fpsLook", fpsLook, 0, 3);
+        f("resultsFps", resultsFps);
+        f("uiTypeface", uiTypeface, 0, 2);
         f("fpsRender", fpsRender, 0, 2);
         f("renderFpsShow", renderFpsShow);
         f("realFpsShow", realFpsShow);
@@ -927,7 +931,7 @@ struct Settings {
         f("camBopAfterNotes", camBopAfterNotes);
         f("cameraMovement", cameraMovement, 0, 1);
         f("editorType", editorType, 0, 1);
-        f("holdAutoHits", holdAutoHits, 0, 2);
+        f("holdAutoHits", holdAutoHits, 0, 3);
         f("holdAutoScores", holdAutoScores, 0, 1);
         f("cpuControl", cpuControl, 0, 2);
         f("cpuKey", cpuKey, 1, 511);
