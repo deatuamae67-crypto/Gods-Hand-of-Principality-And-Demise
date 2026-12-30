@@ -146,6 +146,21 @@ with voice chat), and installs mods from `.zip`, reading them inside their zips.
 - **Credits with pictures**: the owners and contributors with their own profile pictures, as Psych lays its credits out.
 - **A title screen with a background** in the Psych look: menuDesat in a deep violet bumping on the beat, with Principal P dancing where Psych's GF stands when the Psych copy has no GF.
 
+## GHX v5 explicit profile (experimental, GXT2 container)
+
+Run `python ghx_explicit.py source.json song.gxt.ghx` from the desktop package.
+Add `--verify` to compare the decompressed bytes with the original chart.
+In a source checkout the script is under `tools/`. Requires Python 3.9+.
+
+Use classic FNF JSON with a song object and sectionNotes arrays containing
+[timeMs, lane, sustainMs] and an optional string type. Each occurrence occupies
+40 bytes before DEFLATE (binary64 time, uint64 lane, binary64 duration,
+uint64 section index and uint64 type ID, little endian). Type zero is normal.
+Rows remain in input order. Section metadata includes BPM changes and empty
+sections. Durations must round-trip through the engine's float field.
+The script uses memory proportional to the uncompressed chart. It does not
+expand Maximum v4 counts or certify leaderboard eligibility.
+
 ## Version history
 
 - **3.0.8** (2026-12-30) – **Faster Maximum v4 chart loading.** Updated the arithmetic decoder used by Abode of the Dead's Every Note and Every Note Max. Freeplay automation now reports the combined player and opponent totals and can exit on completion with `--quit-on-results`. Windows, Linux and Android builds now include experimental GXT2 playback for resident `.gxt.ghx` charts.

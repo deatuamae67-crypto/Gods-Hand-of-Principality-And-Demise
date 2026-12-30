@@ -23,12 +23,18 @@ jobs:
         run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
+      - name: Verify explicit records against source and engine
+        run: |
+          PYTHONPATH=tools python3 tests/explicit_records.py
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx --verify
+          ./build/gxt-resident-test explicit.gxt.ghx 3
       - name: Verify the bundled GXT2 importer
         run: ./build/gxt-resident-test
       - uses: actions/upload-artifact@v4
         with:
           name: gxt-probe
-          path: probe.gxt.ghx
+          path: explicit.gxt.ghx
           if-no-files-found: error
       - name: Test GHX reading, writing, editing and paging in the default build
         run: |
@@ -349,7 +355,7 @@ jobs:
           ln -s "$PWD/assets" probe/assets
           touch probe/portable.txt
           if [[ "$SONG" == probe.gxt ]]; then
-            cp probe.gxt.ghx "$song/$SONG.ghx"
+            cp explicit.gxt.ghx "$song/$SONG.ghx"
           else
             cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note${SUFFIX}.ghx" "$song/$SONG.ghx"
           fi

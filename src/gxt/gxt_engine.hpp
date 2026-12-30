@@ -55,8 +55,8 @@ inline void import_chart(Bundle& b, std::string& skeleton, gh::StreamedNotes& de
             check(row[3]>=i);
             if(row[3]!=i) break;
             gh::StreamedNote note;
-            note.time=std::bit_cast<double>(row[0]);
-            double length=std::bit_cast<double>(row[2]);
+            note.time=row_double(row[0]);
+            double length=row_double(row[2]);
             check(std::isfinite(note.time) && std::isfinite(length) && length>=0 &&
                   length<=std::numeric_limits<float>::max() && double(float(length))==length &&
                   row[1]<2048);

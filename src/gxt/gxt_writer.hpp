@@ -8,6 +8,12 @@
 namespace ghx_trial {
 // Resident writer. Rows are binary64 milliseconds, raw lane, binary64
 // duration in milliseconds, section ordinal and type ID.
+inline double row_double(uint64_t bits) noexcept {
+    static_assert(sizeof(double)==sizeof(bits));
+    double value;
+    std::memcpy(&value,&bits,sizeof(value));
+    return value;
+}
 using Row = std::array<uint64_t,5>;
 using Buffer = std::vector<unsigned char>;
 inline Buffer write_chart(std::span<const Row> rows, const std::map<std::string,std::string>& meta) {
@@ -20,8 +26,8 @@ inline Buffer write_chart(std::span<const Row> rows, const std::map<std::string,
     }
     for(size_t i=0;i<rows.size();++i) {
         auto r=rows[i];
-        double d=std::bit_cast<double>(r[2]);
-        check(std::isfinite(std::bit_cast<double>(r[0])) && std::isfinite(d) &&
+        double d=row_double(r[2]);
+        check(std::isfinite(row_double(r[0])) && std::isfinite(d) &&
               d>=0 && d<=std::numeric_limits<float>::max() && double(float(d))==d &&
               r[1]<2048 && r[4]<=4095 && (!i || rows[i-1][3]<=r[3]));
     }
