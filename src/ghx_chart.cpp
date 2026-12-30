@@ -46,9 +46,34 @@
 #include "ghx_wr.hpp"
 #endif
 #ifdef GH_ENABLE_GHX
-#include "ghx_wr_pages.hpp"
+#include "ghx_wr_create.hpp"
 #endif
 namespace gh {
+#ifdef GH_ENABLE_GHX
+void exportWrSnapshot(const std::string& path,const std::string& lines,size_t expected) {
+    namespace fs=std::filesystem;
+    const auto dest=fs::u8path(path);
+    auto dir=dest;
+    dir+=".writing";
+    if(!endsWithI(path,".ghx5wr") || fs::exists(fs::symlink_status(dest)) || !fs::create_directory(dir))
+        throw std::runtime_error("Choose a new GHX5WR destination");
+    const auto temp=dir/"check.ghx5wr";
+    struct Cleanup {
+        fs::path file,folder;
+        ~Cleanup(){std::error_code ec;fs::remove(file,ec);fs::remove(folder,ec);}
+    } cleanup{temp,dir};
+    std::istringstream source(lines);
+    std::ofstream out(temp,std::ios::binary);
+    out.exceptions(std::ios::badbit|std::ios::failbit);
+    createWr(source,out);
+    out.close();
+    const auto bytes=temp.u8string();
+    if(!expected || ghxDeclaredNotes(std::string(bytes.begin(),bytes.end()))!=expected)
+        throw std::runtime_error("GHX5WR verification failed");
+    if(fs::exists(fs::symlink_status(dest)))throw std::runtime_error("GHX5WR destination exists");
+    fs::rename(temp,dest);
+}
+#endif
 bool hasGhxExtension(const std::string& path) {
 #ifdef GH_ENABLE_GHX
     if(isGhxsExtension(path)||endsWithI(path,".ghx5wr"))return true;
