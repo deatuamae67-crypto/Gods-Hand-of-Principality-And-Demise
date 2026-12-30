@@ -23,6 +23,13 @@ jobs:
         run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel
+      - name: Verify the bundled GXT2 importer
+        run: ./build/gxt-resident-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gxt-probe
+          path: probe.gxt.ghx
+          if-no-files-found: error
       - name: Test GHX reading, writing, editing and paging in the default build
         run: |
           ./build/ghx_codec_test
@@ -306,6 +313,13 @@ jobs:
 
   max-playback:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { song: max-check, suffix: " Max", expected: "1038430035643584830" }
+          - { song: every-check, suffix: "", expected: "10617916831682878" }
+          - { song: probe.gxt, suffix: "", expected: "3" }
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     steps:
@@ -316,27 +330,37 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: GodsHand-linux-x64
-      - shell: bash
+      - uses: actions/download-artifact@v4
+        with:
+          name: gxt-probe
+      - env:
+          SONG: ${{ matrix.song }}
+          SUFFIX: ${{ matrix.suffix }}
+          EXPECTED: ${{ matrix.expected }}
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "45583ba0c25b8174719834033341274d84071d3e"
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libopengl0 libglx0 libglu1-mesa libasound2t64 libxrandr2 libxi6 libxcursor1 libxinerama1
           unzip -q GodsHand-linux-x64.zip -d verify
           chmod +x verify/GodsHand/godshand
-          song=probe/songs/max-check
+          song="probe/songs/$SONG"
           mkdir -p "$song" probe/mods
           ln -s "$PWD/assets" probe/assets
           touch probe/portable.txt
-          cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx" "$song/max-check.ghx"
+          if [[ "$SONG" == probe.gxt ]]; then
+            cp probe.gxt.ghx "$song/$SONG.ghx"
+          else
+            cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note${SUFFIX}.ghx" "$song/$SONG.ghx"
+          fi
           python3 - <<'PY'
-          import wave
-          with wave.open("probe/songs/max-check/Inst.wav","wb") as w:
+          import wave, os
+          with wave.open("probe/songs/"+os.environ["SONG"]+"/Inst.wav","wb") as w:
               w.setparams((1,1,8000,0,"NONE","not compressed"))
               w.writeframes(bytes([128,150,160,150,128,106,96,106])*2000)
           PY
-          xvfb-run -a verify/GodsHand/godshand --base "$PWD/probe" --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-on-results --quit-after 5400 2>&1 | tee max.log
-          grep -Fx '[auto-totals] processed=1038430035643584830 expected=1038430035643584830 misses=0' max.log
+          xvfb-run -a verify/GodsHand/godshand --base "$PWD/probe" --autoplay "custom:songs/$SONG" Normal --automation-wall-clock --quit-on-results --quit-after 5400 2>&1 | tee max.log
+          grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" max.log
 
   release:
     name: Publish downloads
@@ -429,5 +453,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists"; exit 1
           else
-            gh release create "$tag" "${files[@]}" --target "45583ba0c25b8174719834033341274d84071d3e" --title "Pulseforge Rewrite $tag" --notes-file notes.md
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Pulseforge Rewrite $tag" --notes-file notes.md
           fi
