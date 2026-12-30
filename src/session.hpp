@@ -313,6 +313,7 @@ private:
     bool paged_=false, pagedInputComplete_=true;
     size_t pagedResident_=0;
     SessionConfig cfg_;
+    bool explicitWr_ = false;
     int keys_ = 4;
     std::vector<LaneNote> lanes_[2][kMaxKeys];
     size_t cursor_[2][kMaxKeys]{};

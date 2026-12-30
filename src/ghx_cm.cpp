@@ -206,6 +206,24 @@ public:
         return y;
     }
 
+    // Exact fast path for a settled v4 continuation context. Stop before
+    // either a zero or a byte renormalization; code() handles both.
+    uint32_t settledOnes(uint32_t limit) {
+        const uint32_t floor = std::max(x_, (x1_ & 0xFF000000u) + 0x01000000u);
+        uint32_t distance = x2_ - x1_;
+        const uint32_t minimum = floor - x1_;
+        uint32_t used = 0;
+        while (used < limit) {
+            // floor(d * 65535 / 65536) = d - 1 - ((d - 1) >> 16).
+            const uint32_t next = (distance - 1) - ((distance - 1) >> 16);
+            if (next < minimum) break;
+            distance = next;
+            ++used;
+        }
+        x2_ = x1_ + distance;
+        return used;
+    }
+
     // Every byte read (and the 255s past them the encoder left out): nothing
     // follows what was coded.
     bool spent() const { return p_ == e_; }
@@ -2319,6 +2337,16 @@ private:
             uint32_t& s = more_.at(cx);
             bool settled = false;  // another 1 leaves the counter as it is (then it is not learnt again)
             for (; span; --span) {
+                if constexpr (C::decoding) {
+                    if (settled && p16(s) == 65535 && k < most && ticks_ < 65535) {
+                        const uint64_t room = std::min<uint64_t>(most - k, 65535 - ticks_);
+                        const uint32_t skipped = c.d.settledOnes(uint32_t(std::min(span, room)));
+                        ticks_ += skipped;
+                        k += skipped;
+                        span -= skipped;
+                        if (!span) break;
+                    }
+                }
                 const int y = c.code(C::decoding ? 0 : int(k < want), p16(s));
                 if (!y) {
                     learn(s, y, 60);

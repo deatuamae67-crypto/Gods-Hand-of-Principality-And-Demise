@@ -671,6 +671,7 @@ bool PlayState::beatBops() const {
 }
 
 bool PlayState::noMultipliers() const {
+    if (chart_.explicitWr) return true;
     if(pagedMode())return true;
     // A replay plays as it was recorded: the chart's totals, its Change Note
     // Multiplier events and so its score follow the run's own mode.
@@ -750,7 +751,7 @@ void PlayState::setup() {
     bothSides_ = replaying_ ? playback_.bothSides && !pagedChart : chartMods && a.mods.bothSides;
     jacks_ = replaying_ ? playback_.jacks : chartMods ? a.mods.jacks : 0;
     notesPerHit_ = replaying_ ? playback_.notesPerHit : chartMods ? a.mods.notesPerHit : 1;
-    if (pagedChart) jacks_ = 0, notesPerHit_ = 1;
+    if (pagedChart || chart_.explicitWr) jacks_ = 0, notesPerHit_ = 1;
     if (bothSides_) chart_.playBothSides();
     if (jacks_ > 0) {
         const int want = jacks_;
@@ -2567,6 +2568,13 @@ void PlayState::finish() {
                     int(paged_->allResolved()),static_cast<unsigned long long>(paged_->loadedNotes()),
                     chart_.notes.size(),paged_->peakActiveNotes(),session_.score.str().c_str(),session_.misses.str().c_str());
 #endif
+    if (a.autoRun.enabled) {
+        if (a.autoRun.quitOnResults) a.quit = true;
+        const auto resolved = session_.judged() + session_.opponentHits;
+        const auto expected = session_.totalPlayerNotes + session_.totalOpponentNotes;
+        std::printf("[auto-totals] processed=%s expected=%s misses=%s\n",
+                    resolved.str().c_str(), expected.str().c_str(), session_.misses.str().c_str());
+    }
     if (a.autoRun.enabled)
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
                     r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),

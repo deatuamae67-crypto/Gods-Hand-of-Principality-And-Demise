@@ -130,6 +130,7 @@ struct Chart {
     // Every note (as 2.8.0 to 3.0.4 counted them, issue #124). Notes a file
     // lists apart, which the game stacks as they come, leave it false.
     bool fileCounts = false;
+    bool explicitWr = false;
     bool preserveIndividualNotes = false; // GHX: never merge distinct physical records
     std::vector<Note> notes;   // sorted by time
     std::vector<TempoPoint> tempo;

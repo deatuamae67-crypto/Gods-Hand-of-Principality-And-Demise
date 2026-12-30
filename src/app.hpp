@@ -276,6 +276,7 @@ public:
         std::string song, diff = "Hard", state;
         std::vector<double> shots;
         std::string shotPrefix = "shot";
+        bool quitOnResults = false;
         double quitAfter = -1;
         bool botplay = true;
         bool practice = false;  // --practice: no game over (a --human run that keeps playing)

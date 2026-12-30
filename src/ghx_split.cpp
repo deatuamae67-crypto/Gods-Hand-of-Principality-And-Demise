@@ -6,6 +6,8 @@
 #include "ghx_split.hpp"
 
 #include <algorithm>
+#include <ostream>
+#include <deque>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -1850,8 +1852,199 @@ void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink
     r.finish();
 }
 
+// GHX5D01: DEFLATE over a forest of single-use byte pages. Never expand a
+// homogeneous subtree into its logical leaves during large-chart playback.
+bool isDedup(Source& src) {
+    char magic[8];
+    if (src.size() < sizeof magic) return false;
+    src.read(0, magic, sizeof magic);
+    return std::memcmp(magic, "GHX5D01", 8) == 0;
+}
+
+void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink) {
+    auto check = [](bool ok) { if (!ok) bad("invalid GHX5D archive"); };
+    check(src.size() > 40);
+    mz_stream z{};
+    check(mz_inflateInit(&z) == MZ_OK);
+    struct Guard { mz_stream* z; ~Guard() { mz_inflateEnd(z); } } guard{&z};
+    std::array<unsigned char, 32768> input{}, output{};
+    uint64_t pos = 8, end = src.size()-32;
+    Sha256 sha;
+    size_t cursor = 0, available = 0;
+    bool ended = false;
+    auto refill = [&]() {
+        while (!ended && cursor == available) {
+            if (!z.avail_in && pos < end) {
+                size_t k = size_t(std::min<uint64_t>(input.size(), end-pos));
+                src.read(pos, input.data(), k);
+                pos += k;
+                z.next_in = input.data();
+                z.avail_in = unsigned(k);
+            }
+            z.next_out = output.data();
+            z.avail_out = unsigned(output.size());
+            unsigned before = z.avail_in;
+            int status = mz_inflate(&z, MZ_NO_FLUSH);
+            cursor = 0;
+            available = output.size()-z.avail_out;
+            sha.update(output.data(), available);
+            ended = status == MZ_STREAM_END;
+            check(ended || (status == MZ_OK && (available || before != z.avail_in)));
+        }
+    };
+    auto read = [&](void* dst, size_t n) {
+        auto p = static_cast<unsigned char*>(dst);
+        while (n) {
+            refill();
+            size_t k = std::min(n,available-cursor);
+            check(k != 0);
+            std::memcpy(p,output.data()+cursor,k);
+            cursor += k;
+            p += k;
+            n -= k;
+        }
+    };
+    std::array<unsigned char,6400> scratch{};
+    auto take = [&](size_t n) {
+        check(n <= scratch.size());
+        read(scratch.data(),n);
+        return scratch.data();
+    };
+    const uint64_t total = get64(take(8));
+    w.version = w.dir.version = 5;
+    w.dir.notes = Count(total);
+    for (auto* part : {&w.song,&w.stage,&w.sections,&w.events,&w.chart,&w.types}) {
+        auto n = get64(take(8));
+        check(n <= kRawCap);
+        part->resize(size_t(n));
+        read(part->data(),size_t(n));
+    }
+    parsedTypes(w.types, w.typeNames);
+    json::Document sec;
+    check(sec.parse(w.sections) && sec.root().type == json::Type::Array);
+    w.dir.arrays = markersIn(sec);
+    struct Node {
+        uint64_t size = 0, cost = 0, start = 0;
+        const unsigned char* bytes = nullptr;
+        const unsigned char* uniform = nullptr;
+        unsigned level = 0;
+    };
+    std::deque<std::array<unsigned char,25>> records;
+    std::deque<std::array<unsigned char,16>> pairs;
+    struct Run { const unsigned char* row; unsigned count; };
+    std::vector<Run> runs;
+    std::vector<Node> nodes(1);
+    auto ref = [&](uint64_t id) -> const Node& {
+        check(id && id < nodes.size());
+        return nodes[size_t(id)];
+    };
+    std::vector<bool> used(1);
+    auto claim = [&](uint64_t id) -> const Node& {
+        const auto& node = ref(id);
+        if (used[size_t(id)]) bad("GHX5D reuses a note block; explicit records required");
+        used[size_t(id)] = true;
+        return node;
+    };
+    uint32_t len;
+    for (;;) {
+        unsigned level = *take(1);
+        len = get32(take(4));
+        if (level == 255) break;
+        check(level <= 56 && nodes.size() < kRawCap/sizeof(Node));
+        Node n;
+        n.level = level;
+        const auto* payload = take(len);
+        if (!level) {
+            check(len && len <= 6400 && len%25 == 0);
+            n.size = len/25;
+            n.start = runs.size();
+            for (unsigned j=0; j<len; j+=25) {
+                if (j && !std::memcmp(payload+j,payload+j-25,25)) {
+                    ++runs.back().count;
+                    continue;
+                }
+                check(runs.size() < 64000000);
+                records.emplace_back();
+                std::memcpy(records.back().data(),payload+j,25);
+                runs.push_back({records.back().data(),1});
+            }
+            n.cost = runs.size()-n.start;
+            if (n.cost == 1) n.uniform = runs.back().row;
+        } else {
+            check(len == 16);
+            pairs.emplace_back();
+            std::memcpy(pairs.back().data(), payload, 16);
+            n.bytes = pairs.back().data();
+            const Node& a = claim(get64(n.bytes));
+            const Node& b = claim(get64(n.bytes+8));
+            check(a.level+1 == level && b.level+1 == level &&
+                  a.size == (uint64_t(1) << (level+7)) && b.size <= UINT64_MAX-a.size);
+            n.size = a.size+b.size;
+            if (a.uniform && b.uniform && !std::memcmp(a.uniform,b.uniform,25)) n.uniform=a.uniform;
+            n.cost = n.uniform ? 1 : a.cost+b.cost;
+        }
+        nodes.push_back(n);
+        used.push_back(false);
+    }
+    uint64_t pages = total/256 + (total%256 != 0), left = total;
+    std::vector<Node> roots;
+    for (int level=56; level>=0; --level) {
+        if (!(pages & (uint64_t(1)<<level))) continue;
+        const Node& n = claim(get64(take(8)));
+        check(n.level == unsigned(level) && n.size == (level==56 ? left :
+              std::min(left,uint64_t(256)<<level)));
+        left -= n.size;
+        w.dir.cells += n.cost;
+        roots.push_back(n);
+    }
+    refill();
+    check(std::all_of(used.begin()+1, used.end(), [](bool v){return v;}));
+    check(!left && len == roots.size()*8 && cursor == available && ended && pos == end && !z.avail_in);
+    std::array<unsigned char,32> expected{};
+    src.read(end, expected.data(), expected.size());
+    check(sha.finish() == expected);
+    if (!hooks || !sink) return;
+    if (hooks->directory) hooks->directory(w.dir);
+    if (hooks->ready) hooks->ready(w);
+    w.channels.resize(1);
+    uint64_t previous = 0;
+    auto emit = [&](const unsigned char* p, uint64_t count) {
+        PlaceRead place;
+        const auto bits = get64(p);
+        double t;
+        std::memcpy(&t,&bits,8);
+        place.key = keyOf(t);
+        place.array = get64(p+14);
+        place.n = Count(count);
+        auto& c = w.channels.front();
+        c.data = p[8] | (int(p[9])<<8);
+        c.lengthBits = get32(p+10);
+        c.type = p[22] | (unsigned(p[23])<<8);
+        c.alt = p[24] != 0;
+        check(std::isfinite(t) && place.array >= previous && place.array < w.dir.arrays &&
+              c.data < 2048 && c.type <= w.typeNames.size() && p[24] <= 1 &&
+              bitsFloat(c.lengthBits) >= 0);
+        previous = place.array;
+        (*sink)(place);
+    };
+    auto visit = [&](auto&& self, const Node& n) -> void {
+        if (n.uniform) emit(n.uniform,n.size);
+        else if (!n.level) {
+            for (size_t i=0; i<n.cost; ++i) {
+                const auto& run = runs[size_t(n.start)+i];
+                emit(run.row,run.count);
+            }
+        } else {
+            self(self,ref(get64(n.bytes)));
+            self(self,ref(get64(n.bytes+8)));
+        }
+    };
+    for (const auto& n : roots) visit(visit,n);
+}
+
 void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const PlaceSink& sink) {
     Source src(path);
+    if (isDedup(src)) return readDedup(src, w, &hooks, &sink);
     if (isCmVersion(versionOf(src))) return readCm(src, w, &hooks, &sink, CmUpTo::all);
     w.dir = readDirectory(src);
     if (hooks.directory) hooks.directory(w.dir);
@@ -1975,7 +2168,7 @@ bool isSplitGhxFile(const std::string& path) {
         std::string err;
         if (!b.open(path, err)) return false;
         char m[4];
-        return b.read(m, 4) && std::memcmp(m, kMagic, 4) == 0;
+        return b.read(m, 4) && (std::memcmp(m, kMagic, 4) == 0 || std::memcmp(m, "GHX5", 4) == 0);
     } catch (...) {
         return false;
     }
@@ -1984,9 +2177,10 @@ bool isSplitGhxFile(const std::string& path) {
 bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& err) {
     try {
         Source src(path);
-        if (isCmVersion(versionOf(src))) {
+        if (isDedup(src) || isCmVersion(versionOf(src))) {
             Whole w;
-            readCm(src, w, nullptr, nullptr, CmUpTo::info);
+            if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
+            else readCm(src, w, nullptr, nullptr, CmUpTo::info);
             out = SplitGhxInfo{};
             out.notes = w.dir.notes;
             out.cells = w.dir.cells;
@@ -2012,6 +2206,42 @@ bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& e
         err = readError(e);
         return false;
     }
+}
+
+// Binary pipe for ghx5stream.py. Source multiplicities never enter the archive.
+void streamMaximumV4(const std::string& path, std::ostream& out) {
+    auto put = [&](uint64_t value, unsigned bytes) {
+        for (unsigned j = 0; j < bytes; ++j) out.put(char((value >> (8*j)) & 255));
+    };
+    Whole w;
+    ReadHooks hooks;
+    hooks.ready = [&](const Whole& src) {
+        if (src.version != kVersionBlocks || !src.dir.notes.fits64())
+            bad("expected Maximum v4 with a 64-bit total");
+        out.write("V4IN", 4);
+        put(src.dir.notes.w[0], 8);
+        for (const auto* part : {&src.song, &src.stage, &src.sections, &src.events, &src.chart, &src.types}) {
+            put(part->size(), 8);
+            out.write(part->data(), std::streamsize(part->size()));
+        }
+    };
+    readWhole(path, w, hooks, [&](const PlaceRead& p) {
+        const auto& c = w.channels.at(p.ch);
+        if (!p.n.fits64() || p.n.isZero() || c.data < 0 || c.data >= 2048 || c.type > 4095)
+            bad("invalid v4 cell");
+        double time = timeOf(p.key);
+        uint64_t bits;
+        static_assert(sizeof(time) == sizeof(bits));
+        std::memcpy(&bits, &time, sizeof(bits));
+        put(p.n.w[0], 8);
+        put(bits, 8);
+        put(uint64_t(c.data), 2);
+        put(c.lengthBits, 4);
+        put(p.array, 8);
+        put(c.type, 2);
+        put(c.alt, 1);
+    });
+    out.write("DONE", 4);
 }
 
 bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, bool* autoChart,
@@ -2085,7 +2315,8 @@ bool readSplitGhxChartJson(const std::string& path, std::string& out, std::strin
     try {
         Source src(path);
         Whole w;
-        if (isCmVersion(versionOf(src))) {
+        if (isDedup(src)) readDedup(src, w, nullptr, nullptr);
+        else if (isCmVersion(versionOf(src))) {
             readCm(src, w, nullptr, nullptr, CmUpTo::json);
         } else {
             w.dir = readDirectory(src);

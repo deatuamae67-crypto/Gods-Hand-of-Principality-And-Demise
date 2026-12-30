@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GodsHand VERSION 3.0.7 LANGUAGES C CXX)
+project(GodsHand VERSION 3.0.8 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -145,13 +145,13 @@ else()
 endif()
 
 # ---- zstd (reading .thr charts packed with Zstandard) ------------------------------
-# Only its decompressor, in portable C. Set FETCHCONTENT_SOURCE_DIR_ZSTD to use a
+# Portable C decoder and compressor. Set FETCHCONTENT_SOURCE_DIR_ZSTD to use a
 # local checkout.
 FetchContent_Declare(zstd
   GIT_REPOSITORY https://github.com/facebook/zstd.git
   GIT_TAG v1.5.6
   GIT_SHALLOW TRUE
-  SOURCE_SUBDIR do-not-add)  # we compile the decompressor's sources ourselves
+  SOURCE_SUBDIR do-not-add)  # we compile the sources ourselves
 FetchContent_MakeAvailable(zstd)
 add_library(gh_zstd STATIC
   ${zstd_SOURCE_DIR}/lib/common/debug.c ${zstd_SOURCE_DIR}/lib/common/entropy_common.c
@@ -161,15 +161,10 @@ add_library(gh_zstd STATIC
   ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress.c ${zstd_SOURCE_DIR}/lib/decompress/zstd_decompress_block.c)
 target_include_directories(gh_zstd PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(gh_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0)
-if(GH_GHX_FULL)
-  # The upstream target is decoder-only. GHX editing requires the complete
-  # pinned single-threaded compressor; Writer parallelizes across blocks.
-  file(GLOB GH_ZSTD_COMPRESS CONFIGURE_DEPENDS "${zstd_SOURCE_DIR}/lib/compress/*.c")
-  target_sources(gh_zstd PRIVATE ${GH_ZSTD_COMPRESS}
-    ${zstd_SOURCE_DIR}/lib/common/pool.c ${zstd_SOURCE_DIR}/lib/common/threading.c)
-else()
-  target_compile_definitions(gh_zstd PRIVATE ZSTD_MULTITHREAD=0)
-endif()
+# ghx_split.cpp uses compression contexts even in minimal reader builds.
+file(GLOB GH_ZSTD_COMPRESS CONFIGURE_DEPENDS "${zstd_SOURCE_DIR}/lib/compress/*.c")
+target_sources(gh_zstd PRIVATE ${GH_ZSTD_COMPRESS}
+  ${zstd_SOURCE_DIR}/lib/common/pool.c ${zstd_SOURCE_DIR}/lib/common/threading.c)
 if(MSVC)
   target_compile_options(gh_zstd PRIVATE /W0)
 else()
@@ -397,7 +392,9 @@ elseif(GH_GHX_PORTABLE_FULL)
   target_link_libraries(gh_core PUBLIC ghx_portable)
   target_compile_definitions(gh_core PUBLIC GH_ENABLE_GHX=1)
   target_sources(gh_core PRIVATE src/ghx_paged.cpp src/ghx_paged_session.cpp src/session_paged.cpp src/ghx_view.cpp src/ghx_editor.cpp)
-elseif(GH_GHX_PORTABLE_READER)
+else()
+  # ghx_listed.cpp always needs Reader and decode_block, even when
+  # ordinary GHX playback is disabled. Keep playback opt-in below.
   # The full target above owns the only reader if requested. Keep the
   # decoder shims out of the rest of the game's include search path.
   set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
@@ -407,7 +404,13 @@ elseif(GH_GHX_PORTABLE_READER)
     ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
   target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
   target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+  # Always compile the decoder with its lightweight JSON implementation.
+  # Only advertise ordinary playback to consumers when requested.
+  # miniz needs the portable preset-dictionary decoder in reader.cpp.
+  target_compile_definitions(ghx_portable PRIVATE GH_GHX_PORTABLE_READER=1 GHX_PORTABLE_CODECS=1)
+  if(GH_GHX_PORTABLE_READER)
+    target_compile_definitions(ghx_portable INTERFACE GH_GHX_PORTABLE_READER=1)
+  endif()
   target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
   if(MSVC)
     target_compile_options(ghx_portable PRIVATE /utf-8)
@@ -1044,7 +1047,7 @@ if(GH_BUILD_GAME)
     # raylib's library and headers for programmers stay out.
     install(TARGETS godshand RUNTIME DESTINATION . COMPONENT game)
     install(DIRECTORY assets songs DESTINATION . COMPONENT game)
-    install(FILES README.md LICENSE DESTINATION . COMPONENT game)
+    install(FILES README.md LICENSE tools/ghx_explicit.py tools/ghx_wr_stream.py DESTINATION . COMPONENT game)
     install(DIRECTORY licenses DESTINATION . COMPONENT game)  # third-party license texts (Apache 2.0)
   endif()
 endif()
@@ -1086,4 +1089,31 @@ if(GH_LTO)
   else()
     message(STATUS "Link-time optimisation: not with this compiler (${GH_IPO_WHY})")
   endif()
+endif()
+
+# Bundled GXT2 playback. An explicit checkout overrides the bundled headers.
+set(GH_GXT_INTEROP_DIR "" CACHE PATH "GHX checkout interop directory for experimental .gxt.ghx playback")
+if(GH_GXT_INTEROP_DIR)
+  find_package(ZLIB 1.2.9 REQUIRED)
+  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+  target_include_directories(gh_core PRIVATE "${GH_GXT_INTEROP_DIR}")
+  target_compile_definitions(gh_core PRIVATE GH_GXT_TRIAL=1)
+  target_link_libraries(gh_core PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
+  set(GXT_LIBS OpenSSL::Crypto ZLIB::ZLIB)
+else()
+  set(GH_GXT_INTEROP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gxt")
+  set(GXT_LIBS gh_miniz)
+  target_include_directories(gh_core PRIVATE "${GH_GXT_INTEROP_DIR}")
+  target_compile_definitions(gh_core PRIVATE GH_GXT_TRIAL=1)
+endif()
+if(GH_BUILD_TESTS)
+  add_executable(gxt-resident-test tests/gxt_resident.cpp)
+  target_include_directories(gxt-resident-test PRIVATE "${GH_GXT_INTEROP_DIR}")
+  target_link_libraries(gxt-resident-test PRIVATE gh_core ${GXT_LIBS})
+  add_test(NAME gxt_resident COMMAND gxt-resident-test)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING AND NOT ANDROID AND NOT IOS)
+  add_executable(ghx-v4-stream EXCLUDE_FROM_ALL tools/ghx_v4_stream.cpp)
+  target_link_libraries(ghx-v4-stream PRIVATE gh_core)
 endif()

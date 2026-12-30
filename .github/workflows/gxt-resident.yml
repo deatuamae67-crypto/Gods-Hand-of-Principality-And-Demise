@@ -1,0 +1,191 @@
+name: GXT resident integration
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chart: "Every Note", expected: "10617916831682878", file: "every-note" }
+          - { chart: "Every Note Max", expected: "1038430035643584830", file: "every-note-max" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: PYTHONPATH=tools python3 tests/ghx5dedup_test.py
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev libasound2-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev xvfb xauth
+      - run: cmake -S . -B build -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2 --target ghx-v4-stream godshand gxt-resident-test
+      - name: Verify explicit GHX5D fixture and play the original Maximum chart
+        shell: bash
+        env:
+          CHART: ${{ matrix.chart }}
+          EXPECTED: ${{ matrix.expected }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          src="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-$CHART.ghx"
+          ./build/ghx-v4-stream --fixture
+          python3 tools/ghx5dedup.py fixture-v4.ghx fixture.ghx5d --reader ./build/ghx-v4-stream
+          ./build/gxt-resident-test fixture.ghx5d 3
+          mkdir -p probe/songs/check probe/mods
+          ln -s "$PWD/assets" probe/assets
+          touch probe/portable.txt
+          cp "$src" probe/songs/check/check.ghx
+          python3 - <<'PY'
+          import wave
+          with wave.open("probe/songs/check/Inst.wav","wb") as w:
+              w.setparams((1,1,8000,0,"NONE","not compressed"))
+              w.writeframes(bytes([128,150,160,150,128,106,96,106])*2000)
+          PY
+          xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/check Normal --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
+          grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" playback.log
+
+  resident:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2 --target gxt-resident-test ghx-v4-stream
+      - name: Verify explicit records against source and engine
+        run: |
+          PYTHONPATH=tools python3 tests/explicit_records.py
+          PYTHONPATH=tools python3 tests/ghx_wr_stream_test.py
+          PYTHONPATH=tools python3 tests/ghx_wr_test.py ./build/gxt-resident-test tests/explicit_probe.json
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx --verify
+          ./build/gxt-resident-test explicit.gxt.ghx 3
+      - run: ctest --test-dir build -R '^gxt_resident$' --no-tests=error --output-on-failure
+      - run: |
+          g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_scale_test.cpp src/json.cpp src/count.cpp -lz -lcrypto -o /tmp/gxt-scale
+          /tmp/gxt-scale
+      - name: Verify native matrix round trip
+        run: |
+          g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_matrix_test.cpp src/json.cpp -lz -lcrypto -o /tmp/gxt-matrix
+          /tmp/gxt-matrix
+      - name: Load both original Maximum v4 charts through the engine
+        run: |
+          base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
+          ./build/gxt-resident-test "$base.ghx" 10617916831682878
+          ./build/gxt-resident-test "$base Max.ghx" 1038430035643584830
+      - name: Check streaming conversion and both real source totals
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 tests/ghx5stream_test.py
+          ./build/ghx-v4-stream --fixture
+          python3 tools/ghx5stream.py fixture-v4.ghx fixture.ghx5s --reader ./build/ghx-v4-stream | grep -Fx 'complete 3 of 3'
+          PYTHONPATH=tools python3 -c 'from ghx5stream import at; assert [at("fixture.ghx5s",i)[:2] for i in range(3)] == [(100.125,3),(100.125,3),(100.25,2)]'
+          base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
+          python3 tools/ghx5stream.py "$base.ghx" first.partial.ghx5s --reader ./build/ghx-v4-stream --prefix 1048576 | grep -Fx 'partial 1048576 of 10617916831682878'
+          python3 tools/ghx5stream.py "$base Max.ghx" max.partial.ghx5s --reader ./build/ghx-v4-stream --prefix 1048576 | grep -Fx 'partial 1048576 of 1038430035643584830'
+  minimal-reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - run: |
+          cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=OFF \
+            -DGH_GHX_PORTABLE_FULL=OFF -DGH_GHX_PORTABLE_READER=OFF \
+            -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target gxt-resident-test
+          ctest --test-dir build -R '^gxt_resident$' --no-tests=error --output-on-failure
+          ./build/gxt-resident-test "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note.ghx" 10617916831682878
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - name: Install GHX dependencies (static MSVC)
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install zlib:x64-windows-static bzip2:x64-windows-static liblzma:x64-windows-static openssl:x64-windows-static rapidjson:x64-windows-static brotli:x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure full GHX game
+        shell: pwsh
+        run: |
+          cmake -S . -B build/ghx -A x64 "-DGH_GXT_INTEROP_DIR=$PWD/external-ghx/interop" -DGH_ENABLE_GHX=ON -DGH_BUILD_TESTS=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - run: cmake --build build/ghx --config Release --target godshand gxt-resident-test --parallel 2
+      - run: ctest --test-dir build/ghx -C Release -R '^gxt_resident$' --no-tests=error --output-on-failure
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - run: brew install ninja zlib bzip2 xz openssl@3 rapidjson brotli
+      - run: |
+          cmake -S . -B build/ghx -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_QUIET=OFF "-DCMAKE_PREFIX_PATH=$(brew --prefix zlib);$(brew --prefix bzip2);$(brew --prefix xz);$(brew --prefix openssl@3);$(brew --prefix rapidjson);$(brew --prefix brotli)" -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop"
+      - run: cmake --build build/ghx --target godshand gxt-resident-test --parallel 2
+      - run: ctest --test-dir build/ghx -R '^gxt_resident$' --no-tests=error --output-on-failure
+  graphical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: deatuamae67-crypto/GHX---Gods-Hand-Extreme-Chart
+          ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
+          path: external-ghx
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev libasound2-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev xvfb xauth
+      - run: cmake -S . -B build -G Ninja -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DGH_ENABLE_GHX=ON -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2 --target godshand gxt-resident-test
+      - name: Play duplicate holds through Freeplay and capture ALSA output
+        run: |
+          mkdir -p build/probe/mods build/probe/songs/probe.gxt
+          ln -s "$PWD/assets" build/probe/assets
+          touch build/probe/portable.txt
+          (cd build/probe/songs/probe.gxt && ../../../gxt-resident-test)
+          python3 - <<'PY'
+          import wave
+          with wave.open("build/probe/songs/probe.gxt/Inst.wav","wb") as w:
+              w.setparams((1,1,8000,0,"NONE","not compressed"))
+              w.writeframes(bytes([128,150,160,150,128,106,96,106])*2000)
+          PY
+          echo "pcm.!default { type file slave.pcm { type null } file \"$PWD/build/output.raw\" format raw }" > build/asound.conf
+          export ALSA_CONFIG_PATH="$PWD/build/asound.conf"
+          xvfb-run -a build/godshand --base build/probe --autoplay custom:songs/probe.gxt Normal --quit-after 18 2>&1 | tee build/probe.log
+          grep -E '\[auto\].*misses 0,.*notes 3($| )' build/probe.log
+          python3 - <<'PY'
+          with open("build/output.raw","rb") as f:
+              assert any(len(set(chunk)) > 4 for chunk in iter(lambda:f.read(65536), b"")), "silent ALSA output"
+          PY
+      - name: Complete Every Note Max in Freeplay with synthetic audio
+        shell: bash
+        run: |
+          set -euo pipefail
+          song=build/probe/songs/max-check
+          mkdir -p "$song"
+          cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx" "$song/max-check.ghx"
+          cp build/probe/songs/probe.gxt/Inst.wav "$song/Inst.wav"
+          echo 'pcm.!default { type null }' > build/null.conf
+          export ALSA_CONFIG_PATH="$PWD/build/null.conf"
+          xvfb-run -a build/godshand --base build/probe --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-on-results --quit-after 5400 2>&1 | tee build/max.log
+          grep -Fx '[auto-totals] processed=1038430035643584830 expected=1038430035643584830 misses=0' build/max.log

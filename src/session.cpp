@@ -26,6 +26,7 @@ void Session::init(const Chart& chart, const SessionConfig& cfg) {
     if (!(cfg_.rate > 0)) cfg_.rate = 1.0;
     for (double& w : cfg_.windows)
         if (!(w > 0)) w = 1.0;
+    explicitWr_ = chart.explicitWr;
     keys_ = chart.keys;
     for (int s = 0; s < 2; ++s)
         for (int l = 0; l < kMaxKeys; ++l) {
@@ -671,7 +672,7 @@ Count Session::countsIn(int side, int lane, size_t from, size_t to) const {
 }
 
 void Session::setNoteMultiplier(int side, long long m, double atMs) {
-    m = std::max(1LL, m);
+    m = explicitWr_ ? 1 : std::max(1LL, m);
     if (paged_ && m != 1) throw std::runtime_error("multipliers forbidden in paged GHX");
     std::vector<MultStep>& v = multSteps_[side & 1];
     auto it = std::lower_bound(v.begin(), v.end(), atMs, [](const MultStep& s, double t) { return s.t < t; });
