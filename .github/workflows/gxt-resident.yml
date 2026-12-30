@@ -14,8 +14,14 @@ jobs:
           ref: 68fcc86e3f8baf0da51defc1ac3e39a991ef031a
           path: external-ghx
           persist-credentials: false
-      - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DGH_GXT_INTEROP_DIR="$PWD/external-ghx/interop" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2 --target gxt-resident-test
+      - name: Verify explicit records against source and engine
+        run: |
+          PYTHONPATH=tools python3 tests/explicit_records.py
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx
+          python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx --verify
+          ./build/gxt-resident-test explicit.gxt.ghx 3
       - run: ctest --test-dir build -R '^gxt_resident$' --no-tests=error --output-on-failure
       - run: |
           g++ -std=c++20 -O2 -Isrc external-ghx/interop/gxt_scale_test.cpp src/json.cpp src/count.cpp -lz -lcrypto -o /tmp/gxt-scale
