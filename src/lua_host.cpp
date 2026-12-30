@@ -1429,7 +1429,10 @@ int l_stringEndsWith(lua_State* L) {
     const std::string a = str(L, 1), b = str(L, 2);
     return retBool(L, a.size() >= b.size() && a.compare(a.size() - b.size(), b.size(), b) == 0);
 }
-int l_stringTrim(lua_State* L) { return ret(L, Value(trim(str(L, 1)))); }
+int l_stringTrim(lua_State* L) {
+    if (lua_isnoneornil(L, 1)) { lua_pushnil(L); return 1; }  // Psych: stringTrim(nil) is nil, so `x or 0` works
+    return ret(L, Value(trim(str(L, 1))));
+}
 int l_stringSplit(lua_State* L) {
     const std::string s = str(L, 1), sep = str(L, 2);
     lua_newtable(L);

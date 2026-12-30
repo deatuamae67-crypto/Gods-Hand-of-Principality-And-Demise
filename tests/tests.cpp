@@ -1522,6 +1522,13 @@ static void testSession() {
     s.release(3, 1100);
     for (double t = 1100; t <= 1800; t += 16.6) s.update(t);
     CHECK(s.counts[kDivine] == 1 && s.misses == 1);  // lane 1 held, its note at 1500 missed
+    // Hold 1 note, all arrows (issue #274): one key held hits every lane.
+    SessionConfig holdAny;
+    holdAny.holdAutoHits = 3;
+    s.init(c, holdAny);
+    s.press(0, 700);
+    for (double t = 700; t <= 8000; t += 16.6) s.update(t);
+    CHECK(s.counts[kDivine] > 1 && s.misses == 0);
     // Off, as before: a held key hits nothing.
     s.init(c, SessionConfig{});
     s.press(0, 700);
