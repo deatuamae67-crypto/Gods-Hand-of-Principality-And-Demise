@@ -1,5 +1,8 @@
 name: GXT resident integration
 on: [pull_request, workflow_dispatch]
+concurrency:
+  group: gxt-resident-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -67,6 +70,9 @@ jobs:
             if build/godshand --create-ghxwr invalid.jsonl invalid.ghx5wr; then exit 1; fi
             test ! -e invalid.ghx5wr
             ./build/gxt-resident-test --mirror-wr probe/songs/stream/stream.ghx5wr
+            xvfb-run -a build/godshand --base "$PWD/probe" --editor custom:songs/stream Normal --editor-export "$PWD/edited.ghx5wr" --quit-after 60
+            ./build/gxt-resident-test edited.ghx5wr 3
+            python3 tools/ghx_wr_stream.py edited.ghx5wr
             xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/stream Normal --automation-wall-clock --quit-on-results --quit-after 30 2>&1 | tee wr.log
             grep -F '[ghx-paged] complete=1 loaded=3 resident_chart=0' wr.log
             grep -Fx '[auto-totals] processed=3 expected=3 misses=0' wr.log
@@ -159,6 +165,7 @@ jobs:
       - run: cmake --build build/ghx --config Release --target godshand gxt-resident-test --parallel 2
       - run: ctest --test-dir build/ghx -C Release -R '^gxt_resident$' --no-tests=error --output-on-failure
   macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

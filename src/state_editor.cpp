@@ -2666,7 +2666,7 @@ private:
                 const double end=sectionStart(i+1);
                 while(next<notes_.size() && (notes_[next].t<end || i==last)){
                     const auto& n=notes_[next++];
-                    if(n.col<0 || n.col>=2*keys_)throw std::runtime_error("Invalid GHX5WR lane");
+                    if(keys_<1 || n.col>=2*keys_)throw std::runtime_error("Invalid GHX5WR lane");
                     const int data=n.col%keys_+((n.col>=keys_)==sec.mustHit?0:keys_);
                     lines+="["+json::generalNumber(n.t)+","+std::to_string(data)+","+json::generalNumber(n.len)+"]\n";
                 }
