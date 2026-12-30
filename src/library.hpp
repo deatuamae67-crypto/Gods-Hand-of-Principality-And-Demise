@@ -78,7 +78,7 @@ public:
     // time); "" plays the chart picked alone.
     Prepared prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys = true, bool forceAutoChart = false,
                      const std::string& chartFile = std::string(), bool pagedGhx = false, const Chart* chart = nullptr,
-                     const std::string& layerCache = std::string());
+                     const std::string& layerCache = std::string(), bool residentEditor = false);
     // Instrumental only, for menus; decoded from `startFraction` of it first
     // (the part played first).
     PcmPtr preview(const SongEntry& e, double startFraction = 0.3);

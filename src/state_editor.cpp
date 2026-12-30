@@ -247,7 +247,7 @@ public:
                     return blank;
                 }
             }
-            return app().library.prepare(copy, d, false);
+            return app().library.prepare(copy, d, false, true, false, {}, false, nullptr, {}, true);
         });
     }
 
@@ -347,7 +347,7 @@ public:
             return;
         }
         if (!a.autoRun.editorExport.empty()) {  // testing: write the chart and quit
-            if (isWritableGhxName(a.autoRun.editorExport)) {
+            if (isWritableGhxName(a.autoRun.editorExport) || endsWithI(a.autoRun.editorExport,".ghx5wr")) {
 #ifdef GH_ENABLE_GHX
                 exportGhxCopy(toPath(a.autoRun.editorExport));
                 if (ghxExport_.valid()) return;
@@ -2273,7 +2273,7 @@ private:
                 // notes, issue #120): the Psych JSON beside it is what is
                 // saved (the .ghx or .ghc follows).
                 // One packed with Zstandard (x.ghx.zst): x.json, x.ghx beside it.
-                if (endsWithI(e.chartPaths[i], kGhxExt) || zst::isPackedChart(e.chartPaths[i]) || oldOwnChartName(e.chartPaths[i]) ||
+                if (hasGhxExtension(e.chartPaths[i]) || oldOwnChartName(e.chartPaths[i]) ||
                     countChartName(e.chartPaths[i]))
                     return pathStr(toPath(zst::unpackedName(e.chartPaths[i])).replace_extension(".json"));
                 // FL Studio / PulseForge: a Psych chart next to the original.
@@ -2633,7 +2633,54 @@ private:
 #ifdef GH_ENABLE_GHX
     std::shared_ptr<GhxProgress> ghxProgress_;
     std::future<std::string> ghxExport_;
+    // A WR copy carries timing and unit notes only. Keep the editable project.
+    void exportWrCopy(fs::path dest={}) {
+        if(ghxExport_.valid())return;
+        if(autoCharted_ || compressedSpam_ || notes_.empty() || !events_.empty() ||
+           std::any_of(notes_.begin(),notes_.end(),[](const EdNote& n){return n.stack!=1 || n.type!=0;})){
+            flash("GHX5WR requires individual normal notes without events");
+            return;
+        }
+        try {
+            if(dest.empty()){
+                const auto base=toPath(savePath());
+                dest=base.parent_path()/toPath(pathStr(base.stem())+"-WR.ghx5wr");
+            }
+            if(dest.has_parent_path())fs::create_directories(dest.parent_path());
+            std::string lines="{\"song\":"+jsonStr(title_)+",\"bpm\":"+json::generalNumber(section(0).bpm)+
+                ",\"speed\":"+json::generalNumber(speed_)+",\"keyCount\":"+std::to_string(keys_)+
+                ",\"needsVoices\":"+(needsVoices_?"true":"false")+"}\n";
+            size_t next=0;
+            const int last=std::max(int(sections_.size())-1,sectionAt(notes_.back().t));
+            double previous=section(0).bpm;
+            for(int i=0;i<=last;++i){
+                EdSection sec=i<int(sections_.size())?sections_[size_t(i)]:sections_.back();
+                if(i>=int(sections_.size())){sec.altAnim=sec.gf=false;sec.extras.clear();}
+                if(!sec.extras.empty())throw std::runtime_error("Unsupported GHX5WR section fields");
+                lines+="{\"sectionBeats\":"+json::generalNumber(sec.beats)+",\"bpm\":"+json::generalNumber(sec.bpm)+
+                       ",\"changeBPM\":"+(sec.bpm!=previous?"true":"false")+
+                       ",\"mustHitSection\":"+(sec.mustHit?"true":"false")+
+                       ",\"altAnim\":"+(sec.altAnim?"true":"false")+
+                       ",\"gfSection\":"+(sec.gf?"true":"false")+"}\n";
+                previous=sec.bpm;
+                const double end=sectionStart(i+1);
+                while(next<notes_.size() && (notes_[next].t<end || i==last)){
+                    const auto& n=notes_[next++];
+                    if(keys_<1 || n.col>=2*keys_)throw std::runtime_error("Invalid GHX5WR lane");
+                    const int data=n.col%keys_+((n.col>=keys_)==sec.mustHit?0:keys_);
+                    lines+="["+json::generalNumber(n.t)+","+std::to_string(data)+","+json::generalNumber(n.len)+"]\n";
+                }
+            }
+            ghxProgress_=std::make_shared<GhxProgress>();
+            ghxProgress_->total=notes_.size();
+            ghxExport_=std::async(std::launch::async,[dest,lines=std::move(lines),expected=notes_.size()]{
+                exportWrSnapshot(pathStr(dest),lines,expected);
+                return std::string("GHX5WR: ")+pathStr(dest.filename());
+            });
+        } catch(const std::exception& ex){flash(std::string("GHX5WR: ")+ex.what());}
+    }
     void exportGhxCopy(fs::path dest={}) {
+        if(endsWithI(pathStr(dest),".ghx5wr")){exportWrCopy(dest);return;}
         if(ghxExport_.valid())return;
         // The ordinary editor merges/edits stack counts. Only an ungrouped
         // chart is eligible; do not expand stacks to manufacture occurrences.
@@ -3887,6 +3934,7 @@ private:
                 y += 30 + gap;
 #ifdef GH_ENABLE_GHX
                 if (ui_.button(row(), "Export GHX copy (unit notes only)")) exportGhxCopy();
+                if (ui_.button(row(), "Export GHX5WR (notes and timing)")) exportWrCopy();
 #endif
                 {  // a MIDI file of the chart, at the PPQ chosen (issue #233)
                     double ppq = midiPpq();
@@ -7394,7 +7442,7 @@ private:
     }
     // A chart the editor opens when dropped on it (issue #229): the formats of Open Chart.
     static bool isChartFile(const std::string& f) {
-        for (const char* e : {".json", ".ghx", ".zst", ".bin", ".thr", ".raid", ".adr", ".tbl", ".adrc", ".adrcbin", ".adrcx",
+        for (const char* e : {".json", ".ghx", ".ghx5wr", ".ghx5d", ".zst", ".bin", ".thr", ".raid", ".adr", ".tbl", ".adrc", ".adrcbin", ".adrcx",
                               ".adrcbinf", ".ghc", ".ghb", ".ghn"})
             if (endsWithI(f, e)) return true;
         return false;
@@ -7945,7 +7993,9 @@ std::unique_ptr<State> makeChartEditor(const std::string& songId, const std::str
     // charts made in SNIFF list trillions of notes: this editor, run by run).
     if (const auto* song = app().library.find(songId))
         for (size_t i = 0; i < song->diffs.size() && i < song->chartPaths.size(); ++i)
-            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) && !isSplitGhxFile(song->chartPaths[i]) &&
+            if (song->diffs[i] == diff && hasGhxExtension(song->chartPaths[i]) &&
+                !endsWithI(song->chartPaths[i], ".ghx5wr") && !endsWithI(song->chartPaths[i], ".gxt.ghx") &&
+                !endsWithI(song->chartPaths[i], ".ghx5d") && !isSplitGhxFile(song->chartPaths[i]) &&
                 ghxDeclaredNotes(song->chartPaths[i]) <= ghxDesktopAdmission().maxNotes)
                 return makeGhxEditor(song->chartPaths[i], *song);
 #endif

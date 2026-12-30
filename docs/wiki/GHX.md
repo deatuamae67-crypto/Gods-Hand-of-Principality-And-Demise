@@ -1,4 +1,48 @@
-# GHX in Pulseforge Rewrite 2.8.0 (GHX)
+# GHX in Pulseforge Rewrite 3.0.9
+
+## GHX5WR note and timing copies
+
+In the chart editor, use **Export GHX5WR (notes and timing)** to create a
+separate `-WR.ghx5wr` difficulty. Keep your original project for characters,
+stage, scripts and custom gameplay metadata. The copy contains the song name,
+speed, voice flag, key count, tempo, section focus, animation flags, section
+lengths and individual normal notes. AutoChart, stacks, events, typed notes
+and unsupported section fields are refused. Each lane is relative to the
+side focused by the section. A BPM change starts a new section. Duplicates
+must still exist as individual records when exporting.
+
+For larger sources use one UTF-8 JSON object or array per line. Start with
+the song object, then a section and its chronological [ms, lane, duration]
+records. Use a new destination. A duration must round-trip through float32.
+
+```jsonl
+{"song":"demo","keyCount":4,"bpm":120,"speed":1}
+{"mustHitSection":true,"lengthInSteps":16}
+[100,0,0]
+[100,3,0]
+{"changeBPM":true,"bpm":180,"mustHitSection":false}
+[2000,2,0]
+```
+
+```sh
+godshand --convert demo.jsonl demo-hard.ghx5wr
+python3 tools/ghx_wr_stream.py demo-hard.ghx5wr --source demo.jsonl
+```
+
+`--create-ghxwr` is the equivalent dedicated command. Freeplay uses paged
+playback. The ordinary editor and JSON import materialize at most 10 million
+records. The editor builds an in-memory snapshot. Large sources should use
+the streaming command. Do not rename a Maximum v4 file to convert it.
+
+### Abode of the Dead
+
+The chart requests pack already supplies **Every Note** and **Every Note Max**
+in Maximum v4. Keep both original filenames alongside **Max**, **Googol**
+and **GHX**. These are separate selections. No new pack is required for 3.0.9.
+The counts on the older stacked difficulties do not establish WR eligibility.
+
+## Earlier GHX formats
+
 
 Every build (Windows, Linux, macOS, Android and iOS) reads and writes GHX:
 resident and paged playback at any size, GHXS v10 playback, the GHX

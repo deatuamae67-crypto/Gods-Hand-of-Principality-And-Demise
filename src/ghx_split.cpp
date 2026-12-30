@@ -2163,6 +2163,9 @@ void setGhxSplitNotes(GhxSplitNotes n) { gNotes.store(int(n), std::memory_order_
 GhxSplitNotes ghxSplitNotes() { return GhxSplitNotes(gNotes.load(std::memory_order_relaxed)); }
 
 bool isSplitGhxFile(const std::string& path) {
+    // GHX5WR01 is a sequential authenticated archive, not the GHX5 split
+    // container. Both begin with "GHX5", so extension handling must win.
+    if (endsWithI(path, ".ghx5wr")) return false;
     try {
         zst::ChartBytes b;
         std::string err;

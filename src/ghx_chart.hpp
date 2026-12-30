@@ -27,6 +27,9 @@
 #include <atomic>
 
 namespace gh {
+#ifdef GH_ENABLE_GHX
+void exportWrSnapshot(const std::string& path, const std::string& lines, size_t expected);
+#endif
 constexpr const char* kGhxExt=".ghx";
 // The most notes a .ghx is written with by writeGhx (each a record): a
 // billion. Past that, written only when asked to list them all (writeOwnChart).
