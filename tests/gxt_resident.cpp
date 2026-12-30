@@ -9,6 +9,13 @@
 #include <iostream>
 int main(int argc,char** argv) {
 #ifdef GH_ENABLE_GHX
+    if(argc==5 && std::string(argv[1])=="--zip-explicit") {
+        gh::vfs::setMounts({{"mounted",{{argv[2],""}}}});
+        std::string path=std::string("mounted/")+argv[3];
+        gh::GhxGameplaySource source(path,"Every Note Explicit",true,{},8192);
+        return source.metadata().explicitWr && source.chronological() &&
+               std::to_string(source.count())==argv[4] ? 0 : 17;
+    }
     if(argc==5 && std::string(argv[1])=="--zip") {
         gh::vfs::setMounts({{"mounted",{{argv[2],""}}}});
         std::string path=std::string("mounted/")+argv[3];
