@@ -26,3 +26,27 @@ video with a visible note counter. The exporter cannot establish authorship,
 musical alignment, the absence of generation before export, or compliance
 with an external list's interpretation of compressed spam. Renaming GHX5D or
 Maximum v4 does not convert it to this profile.
+
+## Sequential archive (.ghx5wr)
+
+This separate archival profile has no fixed total note count. It is not
+loaded by Freeplay. Each JSONL line is a song header, a section object or
+a single note belonging to the current section. Example:
+
+    {"song":"probe","keyCount":1024,"bpm":120}
+    {"mustHitSection":true}
+    [100,2047,0]
+    [100,2047,0]
+    {"changeBPM":true,"bpm":180}
+    [200,0,0]
+
+    python tools/ghx_wr_stream.py song.ghx5wr --source song.jsonl --create
+    python tools/ghx_wr_stream.py song.ghx5wr --source song.jsonl
+
+The file starts with GHX5WR01. Each zlib frame has a one-byte tag
+(H song, S section, N notes), then two little-endian uint32 byte sizes
+(raw, compressed). Note frames store up to 8192 consecutive binary64
+timestamps, uint16 raw lanes and binary64 durations as interleaved triples.
+E with zero sizes ends the stream followed by SHA-256 over the magic and
+every nonterminal frame header and its uncompressed payload. No count,
+back-reference between frames or note generator is used.

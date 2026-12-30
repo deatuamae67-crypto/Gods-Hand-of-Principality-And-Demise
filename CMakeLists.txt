@@ -1047,7 +1047,7 @@ if(GH_BUILD_GAME)
     # raylib's library and headers for programmers stay out.
     install(TARGETS godshand RUNTIME DESTINATION . COMPONENT game)
     install(DIRECTORY assets songs DESTINATION . COMPONENT game)
-    install(FILES README.md LICENSE tools/ghx_explicit.py DESTINATION . COMPONENT game)
+    install(FILES README.md LICENSE tools/ghx_explicit.py tools/ghx_wr_stream.py DESTINATION . COMPONENT game)
     install(DIRECTORY licenses DESTINATION . COMPONENT game)  # third-party license texts (Apache 2.0)
   endif()
 endif()
