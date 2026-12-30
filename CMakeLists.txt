@@ -397,7 +397,9 @@ elseif(GH_GHX_PORTABLE_FULL)
   target_link_libraries(gh_core PUBLIC ghx_portable)
   target_compile_definitions(gh_core PUBLIC GH_ENABLE_GHX=1)
   target_sources(gh_core PRIVATE src/ghx_paged.cpp src/ghx_paged_session.cpp src/session_paged.cpp src/ghx_view.cpp src/ghx_editor.cpp)
-elseif(GH_GHX_PORTABLE_READER)
+else()
+  # ghx_listed.cpp always needs Reader and decode_block, even when
+  # ordinary GHX playback is disabled. Keep playback opt-in below.
   # The full target above owns the only reader if requested. Keep the
   # decoder shims out of the rest of the game's include search path.
   set(GHX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ghx)
@@ -407,7 +409,9 @@ elseif(GH_GHX_PORTABLE_READER)
     ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
   target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
   target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+  if(GH_GHX_PORTABLE_READER)
+    target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+  endif()
   target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
   if(MSVC)
     target_compile_options(ghx_portable PRIVATE /utf-8)
