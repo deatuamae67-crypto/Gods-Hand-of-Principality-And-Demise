@@ -312,7 +312,7 @@ public:
         require(file.size()>=28 && !std::memcmp(file.data(),"GXT2",4));
         width=get(file,4,4);
         words=get(file,8);
-        require(width && width<=65536 && words && words<=width*65536 &&
+        require(width && width<=65536 && words && count()<=UINT32_MAX &&
                 (words-1)%5==0 && count()<=max_notes);
         const U blocks=1+(words-1)/width, payload=get(file,16), dir=get(file,24,4);
         require(dir<=5+8*(blocks+1) && payload<=file.size()-28 &&

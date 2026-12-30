@@ -43,3 +43,24 @@ with tempfile.TemporaryDirectory() as work:
         dest.write_bytes(data)
         code = subprocess.run([reader, dest, "4"]).returncode
         assert code == (0 if key == "ok" else 7), (key,code)
+
+    for keys in (1, 4, 1024, 0, 1025, 1.5):
+        chart = copy.deepcopy(base)
+        chart["song"]["keyCount"] = keys
+        valid = keys in (1, 4, 1024)
+        for section in chart["song"]["notes"]:
+            for note in section["sectionNotes"]:
+                note[1] = 2*keys-1 if valid else 0
+        src.write_text(json.dumps(chart))
+        try:
+            raw, meta = source(src, strict=True)
+        except ValueError:
+            assert not valid
+            raw, meta = source(src)
+        else:
+            assert valid
+        data = encode(raw, meta)
+        verify(data, raw, meta)
+        dest.write_bytes(data)
+        code = subprocess.run([reader, dest, "4"]).returncode
+        assert code == (0 if valid else 7), (keys, code)

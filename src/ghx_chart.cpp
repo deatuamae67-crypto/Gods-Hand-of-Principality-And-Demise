@@ -422,7 +422,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     std::string skeleton;StreamedNotes sn;bool autoChart=false,listed=false;
     if(!readGhxChart(path,skeleton,sn,err,&autoChart,&listed))return false;
     Chart result;
-    if(!parseChartStreamed(skeleton,sn,difficulty,result,err,extraKeys))return false;
+    if(!parseChartStreamed(skeleton,sn,difficulty,result,err,extraKeys || endsWithI(path,".wr.gxt.ghx")))return false;
     if(listed){
         // Each run one note counting all of its records: every note there,
         // each a record of the file (WR mode counts every one).

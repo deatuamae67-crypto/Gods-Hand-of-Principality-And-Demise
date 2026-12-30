@@ -35,7 +35,9 @@ def strict_fields(obj, section):
     if not section or obj.get("changeBPM"):
         require("bpm" in obj, "missing bpm")
     for key, value in obj.items():
-        if key in numbers:
+        if not section and key == "keyCount":
+            require(type(value) is int and 1 <= value <= 1024, key)
+        elif key in numbers:
             require(type(value) in (float, int) and math.isfinite(value) and value > 0, key)
         elif key in flags:
             require(type(value) is bool, key)
@@ -58,6 +60,7 @@ def source(path, strict=False):
     sections = song.pop("notes")
     if strict:
         strict_fields(song, False)
+        keys = song.get("keyCount", 4)
     require(isinstance(sections, list), "expected sections")
     types = {}
     raw = bytearray(b"GXNOTES1")
@@ -78,12 +81,12 @@ def source(path, strict=False):
                 require(type(x) in (float, int) and math.isfinite(x) and float(x) == x, where)
             require(length >= 0 and struct.unpack("<f", struct.pack("<f", length))[0] == length, where)
             if strict:
-                require(t >= 0 and lane < 8 and not kind, where)
+                require(t >= 0 and lane < 2*keys and not kind, where)
             tid = types.setdefault(kind, len(types)+1) if kind else 0
             require(tid <= 4095, "too many note types")
             raw.extend(ROW.pack(t, lane, length, section, tid))
     if strict:
-        require(8 < len(raw) <= 8+10_000_000*ROW.size, "WR resident capacity")
+        require(len(raw) > 8, "empty chart")
     meta = {k+".json": json.dumps(v, allow_nan=False, separators=(",", ":")).encode()
             for k, v in (("song", song), ("sections", sections), ("types", list(types)))}
     require(sum(map(len, meta.values())) <= 8 << 20, "metadata too large")
@@ -98,7 +101,7 @@ def encode(raw, meta):
     width = WIDTH
     while width < 65536 and len(raw) > width*8*65536:
         width = min(65536, width*2)
-    require(len(raw) <= width*8*65536, "resident profile capacity exceeded")
+    require(len(raw) <= 8+0xffffffff*ROW.size, "section index exceeds uint32")
     payload, hashes, offsets = bytearray(), bytearray(), [0]
     for i, start in enumerate(range(0, len(raw), width*8)):
         chunk = raw[start:start+width*8]
@@ -128,7 +131,7 @@ def verify(data, raw, meta):
     require(magic == b"GXT2" and 0 < width <= 65536 and words*8 == len(raw), "header")
     n = (words+width-1)//width
     end = 28+size
-    require(n <= 65536 and ds == 5+8*(n+1) and len(b) == end+ds+32*n, "layout")
+    require(n <= 0xffffffff and ds == 5+8*(n+1) and len(b) == end+ds+32*n, "layout")
     require(struct.unpack_from("<BIQ", b, end) == (0, n, 0), "directory")
     pos = 0
     for i in range(n):

@@ -7,12 +7,14 @@ Use the bundled GXT2 reader and Python 3.9 or later.
 
 Keep the full suffix. Verification compares each decompressed 40-byte record
 with the supplied source in order, including identical rows. Blocks use
-standard zlib DEFLATE without a note-specific transform. Only classic four-key
-charts with ordinary notes and holds are supported. Raw lanes 0–7 cover both
-sides. The resident limit is 10 million rows. Use positive BPM values and
+standard zlib DEFLATE without a note-specific transform. Classic charts support 1 to 1024 keys per side. Set song.keyCount
+(default 4). Raw lanes range from 0 to twice the key count minus one.
+Strict playback honours the chart key count even with extra keys disabled.
+There is no ten-million-note cutoff. The resident reader still requires
+enough RAM, 32-bit section offsets and a GXT2 file smaller than 4 GiB. Use positive BPM values and
 nonnegative timestamps. Hold lengths must survive conversion to float32.
 
-Song fields: song, bpm, speed, needsVoices and notes. Section fields:
+Song fields: song, keyCount, bpm, speed, needsVoices and notes. Section fields:
 sectionNotes, mustHitSection, lengthInSteps, sectionBeats, changeBPM, bpm,
 altAnim and gfSection. Unknown fields, events, custom note types and extra
 note fields fail export. The engine independently validates the stored profile

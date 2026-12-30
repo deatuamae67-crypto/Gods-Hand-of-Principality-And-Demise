@@ -18,7 +18,7 @@ using Row = std::array<uint64_t,5>;
 using Buffer = std::vector<unsigned char>;
 inline Buffer write_chart(std::span<const Row> rows, const std::map<std::string,std::string>& meta) {
     auto check=[](bool ok){if(!ok) throw std::invalid_argument("invalid GXT export");};
-    check(rows.size()<=(uint64_t(65536)*65536-1)/5 && meta.size()<=6 && !meta.contains("GXNOTES1.gxt"));
+    check(rows.size()<=UINT32_MAX && rows.size()<=(SIZE_MAX-65536)/5 && meta.size()<=6 && !meta.contains("GXNOTES1.gxt"));
     size_t budget=8u<<20;
     for(const auto& [name,text]:meta) {
         check(name.size()<=16 && text.size()<=budget);
@@ -36,7 +36,7 @@ inline Buffer write_chart(std::span<const Row> rows, const std::map<std::string,
     };
     auto append=[](Buffer& out,const auto& data){out.insert(out.end(),data.begin(),data.end());};
     size_t width=1280;
-    while (5*rows.size()/width>=65536) width=std::min<size_t>(width*2,65536);
+    while (width<65536 && 5*rows.size()/width>=65536) width=std::min<size_t>(width*2,65536);
     size_t words=1+5*rows.size(), blocks=(words+width-1)/width;
     Buffer payload, hashes, directory;
     put(directory,0,1); put(directory,blocks,4); put(directory,0,8);
