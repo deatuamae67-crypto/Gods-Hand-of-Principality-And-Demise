@@ -298,6 +298,26 @@ bool isGhxChart(const std::string& path) {
 }
 uint64_t ghxDeclaredNotes(const std::string& path) {
     if(!hasGhxExtension(path)||isGhxsExtension(path))return 0;
+#ifdef GH_ENABLE_GHX
+    // Sequential archives do not declare a total. Only an explicit count
+    // request pays for checking the complete frame digest.
+    if(endsWithI(path,".ghx5wr")){
+        try {
+            WrFrames input(path);
+            if(input.frame()!='H')return 0;
+            uint64_t count=0;
+            bool section=false;
+            for(;;){
+                const char tag=input.frame();
+                if(tag=='E')return count;
+                if(tag=='S'){section=true;continue;}
+                const size_t n=input.raw.size();
+                if(tag!='N'||!section||n%18||n>8192*18||n/18>UINT64_MAX-count)return 0;
+                count+=n/18;
+            }
+        } catch(const std::exception&){return 0;}
+    }
+#endif
     const GhxLook look=ghxLook(path,false);
     return look.ok?look.notes:0;
 }
