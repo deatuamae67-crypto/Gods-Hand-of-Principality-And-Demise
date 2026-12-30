@@ -61,6 +61,7 @@ jobs:
       - name: Verify explicit records against source and engine
         run: |
           PYTHONPATH=tools python3 tests/explicit_records.py
+          PYTHONPATH=tools python3 tests/ghx_wr_test.py ./build/gxt-resident-test tests/explicit_probe.json
           python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx
           python3 tools/ghx_explicit.py tests/explicit_probe.json explicit.gxt.ghx --verify
           ./build/gxt-resident-test explicit.gxt.ghx 3

@@ -289,6 +289,7 @@ void Chart::playBothSides() {
 }
 
 int Chart::addJacks(int copies, size_t maxNotes) {
+    if (explicitWr) return 0;
     if (copies <= 0 || notes.empty()) return 0;
     const size_t fit = maxNotes / notes.size();  // what each note may become
     if (fit < size_t(copies) + 1) copies = fit > 1 ? int(fit - 1) : 0;
@@ -309,6 +310,7 @@ int Chart::addJacks(int copies, size_t maxNotes) {
 }
 
 void Chart::multiplyNotes(uint64_t times) {
+    if (explicitWr) return;
     if (times <= 1 || notes.empty()) return;
     // A note of a .ghx is drawn and played as one record: now it is a stack.
     preserveIndividualNotes = false;

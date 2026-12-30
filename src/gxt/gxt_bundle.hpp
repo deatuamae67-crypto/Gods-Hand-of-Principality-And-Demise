@@ -44,7 +44,8 @@ class Bundle {
         return out;
     }
 public:
-    explicit Bundle(Bytes zip, U max_notes, U max_bytes) {
+#define GH_GXT_STRICT_READER 1
+    explicit Bundle(Bytes zip, U max_notes, U max_bytes, bool strict=false) {
         check(zip.size()>=22 && zip.size()<=max_bytes && zip.size()<UINT32_MAX);
         auto end=zip.last(22);
         check(field(end,0,4)==0x06054b50 && !field(end,4,4) && !field(end,20));
@@ -80,7 +81,7 @@ public:
             check(local<=start && (method==8 || (method==0 && size==compressed)));
             if (name=="GXNOTES1.gxt") {
                 check(!notes && method==0 && mz_crc32(0,data.data(),data.size())==crc);
-                notes.emplace(data,max_notes);
+                notes.emplace(data,max_notes,strict);
                 continue;
             }
             check(name=="sections.json" || name=="types.json" || name=="song.json" ||

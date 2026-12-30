@@ -13,6 +13,13 @@ int main(int argc,char** argv) {
             std::cerr<<error<<'\n';
             return 5;
         }
+        if (std::string(argv[1]).find(".wr.gxt.ghx") != std::string::npos) {
+            if (!chart.explicitWr || !chart.preserveIndividualNotes) return 9;
+            const auto before=chart.notes.size();
+            chart.multiplyNotes(3);
+            if (chart.addJacks(2,1000)!=0 || chart.notes.size()!=before) return 10;
+            for (const auto& note:chart.notes) if(note.count32()!=1) return 11;
+        }
         auto total=chart.playerNotes+chart.opponentNotes;
         std::cout<<argv[1]<<" gameplay total "<<total.str()<<'\n';
         return total.str()==argv[2] ? 0 : 6;

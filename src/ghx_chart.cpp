@@ -43,7 +43,7 @@
 #endif
 
 #ifdef GH_GXT_TRIAL
-#include "gxt_engine.hpp"
+#include "ghx_wr.hpp"
 #endif
 namespace gh {
 bool hasGhxExtension(const std::string& path) {
@@ -69,8 +69,17 @@ struct SplitNames {
 static SplitNames importGxt(const std::string& path, std::string* skeleton=nullptr, StreamedNotes* sn=nullptr) {
     std::string bytes;
     if (!vfs::read(path,bytes,UINT32_MAX-1ULL)) throw std::runtime_error("cannot read GXT bundle");
+    const bool strict=endsWithI(path,".wr.gxt.ghx");
+#ifndef GH_GXT_STRICT_READER
+    if(strict) throw std::runtime_error("WR validation requires bundled GXT reader");
+#endif
     ghx_trial::Bundle chart(std::span<const unsigned char>(
-        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size());
+        reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size()),UINT32_MAX,bytes.size()
+#ifdef GH_GXT_STRICT_READER
+        ,strict
+#endif
+    );
+    if(strict) ghx_trial::validate_wr(chart);
     if(skeleton && sn) ghx_trial::import_chart(chart,*skeleton,*sn);
     json::Document d;
     if(!d.parse(chart.metadata().at("song.json"))) throw std::runtime_error("invalid GXT song");
@@ -428,6 +437,7 @@ bool loadGhxChart(const std::string& path,const std::string& difficulty,Chart& o
     for(const auto& n:result.notes)if(n.count32()!=1||(n.flags&kFlagBigCount)){
         err="GHX note multiplier";return false;
     }
+    result.explicitWr=endsWithI(path,".wr.gxt.ghx");
     result.autoCharted=autoChart;out=std::move(result);return true;
 }
 

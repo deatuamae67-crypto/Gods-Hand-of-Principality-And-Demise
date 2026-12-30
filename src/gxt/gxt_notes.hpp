@@ -23,6 +23,7 @@ class Notes {
     using U = std::uint64_t;
     using Bytes = std::span<const unsigned char>;
     Bytes file;
+    bool plainOnly = false;
     std::vector<U> offsets, cache;
     U width, words, digest_start, cached = UINT64_MAX;
 
@@ -265,6 +266,7 @@ class Notes {
         const auto size = offsets[block+1]-offsets[block];
         const auto data = file.subspan(28+offsets[block],size);
         const U n=std::min(width,words-block*width);
+        require(data.size()>=6 && (!plainOnly || (!data[0] && !data[1])));
         require(data[0]<=7 && (data[1]<=5 || (data[0]==0 && data[1]==6)) && get(data,2,4)==n);
         constexpr char label[]="GHX-trial-block";
         std::vector<unsigned char> input(label,label+sizeof label);
@@ -306,7 +308,7 @@ class Notes {
         return cache[index%width];
     }
 public:
-    explicit Notes(Bytes bytes, U max_notes) : file(bytes) {
+    explicit Notes(Bytes bytes, U max_notes, bool strict=false) : file(bytes), plainOnly(strict) {
         require(file.size()>=28 && !std::memcmp(file.data(),"GXT2",4));
         width=get(file,4,4);
         words=get(file,8);

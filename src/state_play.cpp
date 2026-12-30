@@ -671,6 +671,7 @@ bool PlayState::beatBops() const {
 }
 
 bool PlayState::noMultipliers() const {
+    if (chart_.explicitWr) return true;
     if(pagedMode())return true;
     // A replay plays as it was recorded: the chart's totals, its Change Note
     // Multiplier events and so its score follow the run's own mode.
@@ -750,7 +751,7 @@ void PlayState::setup() {
     bothSides_ = replaying_ ? playback_.bothSides && !pagedChart : chartMods && a.mods.bothSides;
     jacks_ = replaying_ ? playback_.jacks : chartMods ? a.mods.jacks : 0;
     notesPerHit_ = replaying_ ? playback_.notesPerHit : chartMods ? a.mods.notesPerHit : 1;
-    if (pagedChart) jacks_ = 0, notesPerHit_ = 1;
+    if (pagedChart || chart_.explicitWr) jacks_ = 0, notesPerHit_ = 1;
     if (bothSides_) chart_.playBothSides();
     if (jacks_ > 0) {
         const int want = jacks_;
