@@ -1112,3 +1112,8 @@ if(GH_BUILD_TESTS)
   target_link_libraries(gxt-resident-test PRIVATE gh_core ${GXT_LIBS})
   add_test(NAME gxt_resident COMMAND gxt-resident-test)
 endif()
+
+if(NOT CMAKE_CROSSCOMPILING AND NOT ANDROID AND NOT IOS)
+  add_executable(ghx-v4-stream EXCLUDE_FROM_ALL tools/ghx_v4_stream.cpp)
+  target_link_libraries(ghx-v4-stream PRIVATE gh_core)
+endif()

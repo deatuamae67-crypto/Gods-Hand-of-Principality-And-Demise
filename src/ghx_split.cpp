@@ -6,6 +6,7 @@
 #include "ghx_split.hpp"
 
 #include <algorithm>
+#include <ostream>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -2012,6 +2013,42 @@ bool readSplitGhxInfo(const std::string& path, SplitGhxInfo& out, std::string& e
         err = readError(e);
         return false;
     }
+}
+
+// Binary pipe for ghx5stream.py. Source multiplicities never enter the archive.
+void streamMaximumV4(const std::string& path, std::ostream& out) {
+    auto put = [&](uint64_t value, unsigned bytes) {
+        for (unsigned j = 0; j < bytes; ++j) out.put(char((value >> (8*j)) & 255));
+    };
+    Whole w;
+    ReadHooks hooks;
+    hooks.ready = [&](const Whole& src) {
+        if (src.version != kVersionBlocks || !src.dir.notes.fits64())
+            bad("expected Maximum v4 with a 64-bit total");
+        out.write("V4IN", 4);
+        put(src.dir.notes.w[0], 8);
+        for (const auto* part : {&src.song, &src.stage, &src.sections, &src.events, &src.chart, &src.types}) {
+            put(part->size(), 8);
+            out.write(part->data(), std::streamsize(part->size()));
+        }
+    };
+    readWhole(path, w, hooks, [&](const PlaceRead& p) {
+        const auto& c = w.channels.at(p.ch);
+        if (!p.n.fits64() || p.n.isZero() || c.data < 0 || c.data >= 2048 || c.type > 4095)
+            bad("invalid v4 cell");
+        double time = timeOf(p.key);
+        uint64_t bits;
+        static_assert(sizeof(time) == sizeof(bits));
+        std::memcpy(&bits, &time, sizeof(bits));
+        put(p.n.w[0], 8);
+        put(bits, 8);
+        put(uint64_t(c.data), 2);
+        put(c.lengthBits, 4);
+        put(p.array, 8);
+        put(c.type, 2);
+        put(c.alt, 1);
+    });
+    out.write("DONE", 4);
 }
 
 bool readSplitGhx(const std::string& path, std::string& skeleton, StreamedNotes& sn, std::string& err, bool* autoChart,

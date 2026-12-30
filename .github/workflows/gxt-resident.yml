@@ -5,7 +5,7 @@ permissions:
 jobs:
   resident:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
           path: external-ghx
           persist-credentials: false
       - run: cmake -S . -B build -DGH_BUILD_GAME=OFF -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --parallel 2 --target gxt-resident-test
+      - run: cmake --build build --parallel 2 --target gxt-resident-test ghx-v4-stream
       - name: Verify explicit records against source and engine
         run: |
           PYTHONPATH=tools python3 tests/explicit_records.py
@@ -35,6 +35,16 @@ jobs:
           base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
           ./build/gxt-resident-test "$base.ghx" 10617916831682878
           ./build/gxt-resident-test "$base Max.ghx" 1038430035643584830
+      - name: Check streaming conversion and both real source totals
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 tests/ghx5stream_test.py
+          ./build/ghx-v4-stream --fixture
+          python3 tools/ghx5stream.py fixture-v4.ghx fixture.ghx5s --reader ./build/ghx-v4-stream | grep -Fx 'complete 3 of 3'
+          PYTHONPATH=tools python3 -c 'from ghx5stream import at; assert [at("fixture.ghx5s",i)[:2] for i in range(3)] == [(100.125,3),(100.125,3),(100.25,2)]'
+          base="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note"
+          python3 tools/ghx5stream.py "$base.ghx" first.partial.ghx5s --reader ./build/ghx-v4-stream --prefix 1048576 | grep -Fx 'partial 1048576 of 10617916831682878'
+          python3 tools/ghx5stream.py "$base Max.ghx" max.partial.ghx5s --reader ./build/ghx-v4-stream --prefix 1048576 | grep -Fx 'partial 1048576 of 1038430035643584830'
   minimal-reader:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
