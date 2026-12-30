@@ -3343,6 +3343,7 @@ bool PlayState::noteGet(std::string_view group, int index, std::string_view f, V
     if (f == "gfNote") { out = (n->flags & kFlagGF) != 0; return true; }
     if (f == "animSuffix") { out = std::string((n->flags & kFlagAlt) ? "-alt" : ""); return true; }
     if (f == "wasGoodHit") { out = n->state == kHit || n->state == kHolding || n->state == kHeldDone; return true; }
+    if (f == "rating") { out = std::string(n->state == kHit || n->state == kHolding || n->state == kHeldDone ? "sick" : ""); return true; }
     if (f == "tooLate") { out = n->state == kMissed; return true; }
     if (f == "hitByOpponent") { out = side == 0 && n->state != kPending; return true; }
     if (f == "canBeHit") { out = std::fabs(n->t - songMs_) <= cfg_.windows[kSinful] * rate_; return true; }
