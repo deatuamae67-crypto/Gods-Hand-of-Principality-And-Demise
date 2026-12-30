@@ -411,7 +411,8 @@ else()
   target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   # Always compile the decoder with its lightweight JSON implementation.
   # Only advertise ordinary playback to consumers when requested.
-  target_compile_definitions(ghx_portable PRIVATE GH_GHX_PORTABLE_READER=1)
+  # miniz needs the portable preset-dictionary decoder in reader.cpp.
+  target_compile_definitions(ghx_portable PRIVATE GH_GHX_PORTABLE_READER=1 GHX_PORTABLE_CODECS=1)
   if(GH_GHX_PORTABLE_READER)
     target_compile_definitions(ghx_portable INTERFACE GH_GHX_PORTABLE_READER=1)
   endif()
