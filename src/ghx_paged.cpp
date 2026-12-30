@@ -3,6 +3,7 @@
 #include "ghx/reader.hpp"
 #include "ghx_gameplay_note.hpp"
 #include "ghx_page_index.hpp"
+#include "ghx_wr_pages.hpp"
 #include "ghx_psych_policy.hpp"
 #include <mutex>
 #include "chart_stream.hpp"
@@ -102,7 +103,7 @@ void fingerprint(Sha256& hash,size_t block,uint64_t row,uint32_t section,std::st
 }
 }
 struct GhxGameplaySource::Impl {
-    std::unique_ptr<GhxPageSource> source;
+    std::unique_ptr<GameplayPages> source;
     Chart chart;
     GhxPageOptions options;
     size_t rows;
@@ -114,7 +115,7 @@ struct GhxGameplaySource::Impl {
     json::Document noteDoc;
     uint64_t current=0;
     uint64_t ordinal=0;
-    bool sorted=true,v1=false,finished=false;
+    bool sorted=true,v1=false,finished=false,wrMirrored=false;
     Count normal[2];
     void reset() {
         source->reset("-1e309","1e309");current=0;ordinal=0;finished=false;cache.clear();
@@ -147,7 +148,9 @@ struct GhxGameplaySource::Impl {
             pageCount=pageBytes=0;firstId=total;
             maxStart=-std::numeric_limits<double>::infinity();hash=Sha256{};
         };
-        source=std::make_unique<GhxPageSource>(path,opts,[&](GhxPageCursor address,uint32_t section,std::string_view raw){
+        const bool wr=endsWithI(path,".ghx5wr");
+        if(wr) opts.diskSectionTimeline=true;
+        source=std::make_unique<GameplayPages>(path,opts,[&](GhxPageCursor address,uint32_t section,std::string_view raw){
             // The same limits and boundary semantics as GhxPageSource::next.
             const size_t cost=8+raw.size();
             require(cost<=(8u<<20),"GHX gameplay record exceeds page budget");
@@ -224,7 +227,8 @@ struct GhxGameplaySource::Impl {
         require(total==source->notes(),"GHX count mismatch");
         stats.rawCount=total;
         std::string err;
-        if(!parseChartStreamed(skeleton,stats,difficulty,chart,err,extraKeys))throw std::runtime_error(err);
+        if(!parseChartStreamed(skeleton,stats,difficulty,chart,err,extraKeys||wr))throw std::runtime_error(err);
+        chart.explicitWr=wr;
         require(chart.preserveIndividualNotes&&chart.notes.empty(),"unsupported GHX chart metadata");
         if(diskTimeline){
             diskTimeline->seal();
@@ -271,6 +275,8 @@ struct GhxGameplaySource::Impl {
         if(!r.type.empty())applyNoteType(r.type,n,chart);
         if(r.alt||(sec.alt&&n.side==0))n.flags|=kFlagAlt;
         if(sec.gf&&r.lane<chart.keys)n.flags|=kFlagGF;
+        // Match Chart::mirror after original-side animation flags are assigned.
+        if(wrMirrored)n.side^=1;
         return n;
     }
     const std::vector<GhxPageNote>& load() {
@@ -302,6 +308,13 @@ Count GhxGameplaySource::normalPlayerNotes() const{return impl_->normal[1];}
 Count GhxGameplaySource::normalOpponentNotes() const{return impl_->normal[0];}
 const std::vector<GhxPageNote>& GhxGameplaySource::next(){return impl_->load();}
 bool GhxGameplaySource::done() const{return impl_->finished;}
+void GhxGameplaySource::mirrorWr() {
+    require(impl_->chart.explicitWr,"expected a sequential WR source");
+    impl_->chart.mirror();
+    std::swap(impl_->normal[0],impl_->normal[1]);
+    impl_->wrMirrored=!impl_->wrMirrored;
+    restart();
+}
 void GhxGameplaySource::restart(){impl_->reset();impl_->source->clearCache();}
 uint64_t GhxGameplaySource::nextPageIndex() const{return impl_->current;}
 const std::vector<GhxPageNote>& GhxGameplaySource::restorePage(uint64_t index) {

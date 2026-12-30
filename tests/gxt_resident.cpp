@@ -1,9 +1,32 @@
 #include "chart.hpp"
+#ifdef GH_ENABLE_GHX
+#include "ghx_paged.hpp"
+#endif
 #include "ghx_chart.hpp"
 #include "gxt_writer.hpp"
 #include <fstream>
 #include <iostream>
 int main(int argc,char** argv) {
+#ifdef GH_ENABLE_GHX
+    if(argc==3 && std::string(argv[1])=="--mirror-wr") {
+        gh::GhxGameplaySource source(argv[2],"Normal",true,{},2);
+        for(int pass=0;pass<3;++pass) {
+            unsigned side=pass==1 ? 0 : 1;
+            const auto& chart=source.metadata();
+            if(chart.playerNotes.str()!=(side?"3":"0") ||
+               chart.opponentNotes.str()!=(side?"0":"3") ||
+               source.normalPlayerNotes().str()!=chart.playerNotes.str() ||
+               source.normalOpponentNotes().str()!=chart.opponentNotes.str()) return 12;
+            size_t seen=0;
+            while(!source.done()) for(const auto& row:source.next()) {
+                if(row.note.side!=side || row.id!=seen++) return 13;
+            }
+            if(seen!=3) return 14;
+            if(pass<2) source.mirrorWr();
+        }
+        return 0;
+    }
+#endif
     if(argc==3) {
         if(!gh::isGhxChart(argv[1]) || !gh::peekGhxChart(argv[1]).isChart ||
            std::to_string(gh::ghxDeclaredNotes(argv[1]))!=argv[2]) return 7;

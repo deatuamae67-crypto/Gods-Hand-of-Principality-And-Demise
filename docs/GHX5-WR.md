@@ -29,8 +29,13 @@ Maximum v4 does not convert it to this profile.
 
 ## Sequential archive (.ghx5wr)
 
-This separate archival profile has no fixed total note count. It is not
-loaded by Freeplay. Each JSONL line is a song header, a section object or
+Full GHX builds load this profile in Freeplay. Put song.ghx5wr beside
+Inst.wav in songs/song/. Keep notes globally ordered by time. Equal times
+are allowed. Opening verifies the complete stream before playback and
+indexes compressed frames. Section and page indexes can spill to disk.
+The file does not declare a total. Gameplay uses 64-bit note ordinals and
+32-bit section indexes, and still enforces active-window memory budgets.
+An explicit GHX_MAX_NOTES setting is respected. Each JSONL line is a song header, a section object or
 a single note belonging to the current section. Example:
 
     {"song":"probe","keyCount":1024,"bpm":120}

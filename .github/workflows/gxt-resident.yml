@@ -42,6 +42,23 @@ jobs:
               w.setparams((1,1,8000,0,"NONE","not compressed"))
               w.writeframes(bytes([128,150,160,150,128,106,96,106])*2000)
           PY
+          if [[ "$FILE" == every-note ]]; then
+            mkdir -p probe/songs/stream
+            cp probe/songs/check/Inst.wav probe/songs/stream/Inst.wav
+            cat > stream.jsonl <<'JSONL'
+          {"song":"stream","keyCount":4,"bpm":120,"speed":1}
+          {"mustHitSection":true,"lengthInSteps":16}
+          [100,1,0]
+          [100,1,0]
+          {"changeBPM":true,"bpm":180,"mustHitSection":true}
+          [500,3,0]
+          JSONL
+            python3 tools/ghx_wr_stream.py probe/songs/stream/stream.ghx5wr --source stream.jsonl --create
+            ./build/gxt-resident-test --mirror-wr probe/songs/stream/stream.ghx5wr
+            xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/stream Normal --automation-wall-clock --quit-on-results --quit-after 30 2>&1 | tee wr.log
+            grep -F '[ghx-paged] complete=1 loaded=3 resident_chart=0' wr.log
+            grep -Fx '[auto-totals] processed=3 expected=3 misses=0' wr.log
+          fi
           xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/check Normal --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
           grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" playback.log
 

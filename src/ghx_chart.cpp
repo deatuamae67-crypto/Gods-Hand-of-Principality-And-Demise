@@ -45,10 +45,13 @@
 #ifdef GH_GXT_TRIAL
 #include "ghx_wr.hpp"
 #endif
+#ifdef GH_ENABLE_GHX
+#include "ghx_wr_pages.hpp"
+#endif
 namespace gh {
 bool hasGhxExtension(const std::string& path) {
 #ifdef GH_ENABLE_GHX
-    if(isGhxsExtension(path))return true;
+    if(isGhxsExtension(path)||endsWithI(path,".ghx5wr"))return true;
 #endif
     // <chart>.ghx.zst: packed with Zstandard, read where it is (zst_file.hpp).
     return endsWithI(path,".ghx5d") || endsWithI(path,".ghx") || zst::isPackedChart(path);
@@ -223,6 +226,15 @@ bool lookKey(const std::string& path,std::string& key) {
 }
 GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
+#ifdef GH_ENABLE_GHX
+    if(endsWithI(path,".ghx5wr")){
+        try {
+            look.song=wrStreamTitle(path);
+            look.ok=look.songOk=look.named=true;
+        } catch(const std::exception&) {}
+        return look;
+    }
+#endif
     if(usesSplitLoader(path)) {  // its directory and its song's two small files: the names at once
         const SplitNames n=splitNames(path);
         look.ok=look.named=look.songOk=n.ok;look.split=true;look.notes=n.notes;
