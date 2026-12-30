@@ -3,7 +3,7 @@ on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  convert-full:
+  playback:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -20,7 +20,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev libbz2-dev liblzma-dev libbrotli-dev libssl-dev rapidjson-dev libasound2-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev xvfb xauth
       - run: cmake -S . -B build -DGH_BUILD_GAME=ON -DGH_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2 --target ghx-v4-stream godshand gxt-resident-test
-      - name: Convert the entire native v4 stream and check the archive
+      - name: Verify explicit GHX5D fixture and play the original Maximum chart
         shell: bash
         env:
           CHART: ${{ matrix.chart }}
@@ -29,20 +29,13 @@ jobs:
         run: |
           set -euo pipefail
           src="modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-$CHART.ghx"
-          python3 tools/ghx5dedup.py "$src" "$FILE.ghx5d" --reader ./build/ghx-v4-stream
-          python3 tools/ghx5dedup.py "$FILE.ghx5d" | grep -Fx "complete $EXPECTED"
-          PYTHONPATH=tools python3 - "$FILE.ghx5d" <<'PY'
-          import sys
-          from ghx5dedup import Archive
-          chart = Archive(sys.argv[1])
-          for i in [0, chart.count//2, chart.count-1]:
-              print(i, chart.at(i))
-          PY
-          ./build/gxt-resident-test "$FILE.ghx5d" "$EXPECTED"
+          ./build/ghx-v4-stream --fixture
+          python3 tools/ghx5dedup.py fixture-v4.ghx fixture.ghx5d --reader ./build/ghx-v4-stream
+          ./build/gxt-resident-test fixture.ghx5d 3
           mkdir -p probe/songs/check probe/mods
           ln -s "$PWD/assets" probe/assets
           touch probe/portable.txt
-          cp "$FILE.ghx5d" probe/songs/check/check.ghx5d
+          cp "$src" probe/songs/check/check.ghx
           python3 - <<'PY'
           import wave
           with wave.open("probe/songs/check/Inst.wav","wb") as w:
@@ -51,16 +44,7 @@ jobs:
           PY
           xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/check Normal --automation-wall-clock --quit-on-results --quit-after 3200 2>&1 | tee playback.log
           grep -Fx "[auto-totals] processed=$EXPECTED expected=$EXPECTED misses=0" playback.log
-          wc -c "$FILE.ghx5d"
-          sha256sum "$FILE.ghx5d" > "$FILE.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: abode-${{ matrix.file }}-ghx5d
-          path: |
-            *.ghx5d
-            *.sha256
-          if-no-files-found: error
-          retention-days: 7
+
   resident:
     runs-on: ubuntu-24.04
     timeout-minutes: 150

@@ -1852,7 +1852,7 @@ void readCm(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* sink
     r.finish();
 }
 
-// GHX5D01: DEFLATE over a forest of shared byte pages. Never expand a
+// GHX5D01: DEFLATE over a forest of single-use byte pages. Never expand a
 // homogeneous subtree into its logical leaves during large-chart playback.
 bool isDedup(Source& src) {
     char magic[8];
@@ -1938,6 +1938,13 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
         check(id && id < nodes.size());
         return nodes[size_t(id)];
     };
+    std::vector<bool> used(1);
+    auto claim = [&](uint64_t id) -> const Node& {
+        const auto& node = ref(id);
+        if (used[size_t(id)]) bad("GHX5D reuses a note block; explicit records required");
+        used[size_t(id)] = true;
+        return node;
+    };
     uint32_t len;
     for (;;) {
         unsigned level = *take(1);
@@ -1968,8 +1975,8 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
             pairs.emplace_back();
             std::memcpy(pairs.back().data(), payload, 16);
             n.bytes = pairs.back().data();
-            const Node& a = ref(get64(n.bytes));
-            const Node& b = ref(get64(n.bytes+8));
+            const Node& a = claim(get64(n.bytes));
+            const Node& b = claim(get64(n.bytes+8));
             check(a.level+1 == level && b.level+1 == level &&
                   a.size == (uint64_t(1) << (level+7)) && b.size <= UINT64_MAX-a.size);
             n.size = a.size+b.size;
@@ -1977,12 +1984,13 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
             n.cost = n.uniform ? 1 : a.cost+b.cost;
         }
         nodes.push_back(n);
+        used.push_back(false);
     }
     uint64_t pages = total/256 + (total%256 != 0), left = total;
     std::vector<Node> roots;
     for (int level=56; level>=0; --level) {
         if (!(pages & (uint64_t(1)<<level))) continue;
-        const Node& n = ref(get64(take(8)));
+        const Node& n = claim(get64(take(8)));
         check(n.level == unsigned(level) && n.size == (level==56 ? left :
               std::min(left,uint64_t(256)<<level)));
         left -= n.size;
@@ -1990,6 +1998,7 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
         roots.push_back(n);
     }
     refill();
+    check(std::all_of(used.begin()+1, used.end(), [](bool v){return v;}));
     check(!left && len == roots.size()*8 && cursor == available && ended && pos == end && !z.avail_in);
     std::array<unsigned char,32> expected{};
     src.read(end, expected.data(), expected.size());

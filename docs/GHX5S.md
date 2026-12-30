@@ -29,12 +29,13 @@ authorship or leaderboard eligibility. Use at(path, ordinal) after verify.
     python3 tools/ghx5dedup.py output.ghx5d
 
 GHX5D stores the six metadata parts and a forest of binary trees over pages
-of 256 explicit 25-byte rows. Identical complete pages and subtrees within
-a source cell share physical storage. DEFLATE compresses the nodes and
+of 256 explicit 25-byte rows. Every page and subtree has exactly one parent or root reference.
+Repeated references and orphan nodes are rejected, including old archives
+that shared pages. Keep the original v4 charts for those large inputs. DEFLATE compresses the nodes and
 their 64-bit index references together. A SHA-256 trailer covers that
 uncompressed physical representation. Archive.at(i) traverses the tree
 for one logical position. Memory for the index scales with physical nodes.
-This is deduplication, not independent physical entries for all duplicates.
+Each duplicate occupies its own row before DEFLATE compression.
 The engine reads .ghx5d directly in Freeplay. It verifies the archive digest
 and index before playback. Large charts use aggregate gameplay counts for
 equal records. This is not a WR certificate. Keep the .ghx5d extension.

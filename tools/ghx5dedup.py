@@ -1,4 +1,4 @@
-"""GHX5D: deduplicated storage of fixed-size explicit rows. Not a WR certification."""
+"""GHX5D: single-use pages of fixed-size explicit rows. Not a WR certification."""
 import argparse
 import hashlib
 import os
@@ -19,6 +19,8 @@ HEAD = struct.Struct("<BI")
 def encode(src, out):
     check(take(src, 4) == b"V4IN")
     total = number(src)
+    if (total+PAGE-1)//PAGE >= (1 << 30)//48:
+        raise ValueError("explicit pages alone exceed the engine node budget; keep the v4 source")
     compressor = zlib.compressobj(6)
     digest = hashlib.sha256()
 
@@ -57,7 +59,7 @@ def encode(src, out):
         stack[level] = ref
 
     pending = bytearray()
-    seen = pages = 0
+    seen = 0
     while seen < total:
         count, *fields = CELL.unpack(take(src, CELL.size))
         check(0 < count <= total-seen)
@@ -69,21 +71,12 @@ def encode(src, out):
             count -= k
             if len(pending) == PAGE*ROW.size:
                 push(0, node(0, pending))
-                pages += 1
                 pending.clear()
         full, tail = divmod(count, PAGE)
         if full:
-            # Hash-cons equal byte pages and their complete binary subtrees.
-            powers = [node(0, row*PAGE)]
-            while full:
-                level = full.bit_length()-1
-                if pages:
-                    level = min(level, (pages & -pages).bit_length()-1)
-                while len(powers) <= level:
-                    powers.append(join(len(powers), powers[-1], powers[-1]))
-                push(level, powers[level])
-                pages += 1 << level
-                full -= 1 << level
+            page = row*PAGE
+            for _ in range(full):
+                push(0, node(0, page))
         pending.extend(row*tail)
     check(take(src, 4) == b"DONE" and not src.read(1))
     if pending:
@@ -135,6 +128,12 @@ class Archive:
                 check(size <= 1 << 30)
                 self.metadata.append(get(size))
             self.nodes = [None]
+            used = bytearray(1)
+
+            def claim(ref):
+                check(0 < ref < len(used) and not used[ref])
+                used[ref] = 1
+
             sizes = [0]
             levels = [-1]
             while True:
@@ -149,9 +148,11 @@ class Archive:
                 else:
                     check(length == 16)
                     item = a, b = PAIR.unpack(get(16))
-                    check(0 < a < len(sizes) and 0 < b < len(sizes))
+                    claim(a)
+                    claim(b)
                     check(levels[a] == levels[b] == level-1 and sizes[a] == PAGE << (level-1))
                     size = sizes[a]+sizes[b]
+                used.append(0)
                 levels.append(level)
                 sizes.append(size)
                 self.nodes.append(item)
@@ -161,10 +162,12 @@ class Archive:
             for level in reversed(range(pages.bit_length())):
                 if pages & (1 << level):
                     ref = u()
-                    check(0 < ref < len(sizes) and levels[ref] == level)
+                    claim(ref)
+                    check(levels[ref] == level)
                     check(sizes[ref] == min(left, PAGE << level))
                     left -= sizes[ref]
                     self.roots.append((sizes[ref], ref))
+            check(used.count(0) == 1)
             check(not left and length == 8*len(self.roots))
             check(not buf and not any(it))
 
