@@ -6,6 +6,10 @@
 #include "sha256.hpp"
 #include "zst_file.hpp"
 #include "vfs.hpp"
+// External GXT builds already include system zlib. Use only mz_* here.
+#ifndef MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#endif
 #include "miniz.h"
 #include <cstring>
 #include <sstream>

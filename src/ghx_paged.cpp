@@ -115,7 +115,7 @@ struct GhxGameplaySource::Impl {
     json::Document noteDoc;
     uint64_t current=0;
     uint64_t ordinal=0;
-    bool sorted=true,v1=false,finished=false;
+    bool sorted=true,v1=false,finished=false,wrMirrored=false;
     Count normal[2];
     void reset() {
         source->reset("-1e309","1e309");current=0;ordinal=0;finished=false;cache.clear();
@@ -275,6 +275,8 @@ struct GhxGameplaySource::Impl {
         if(!r.type.empty())applyNoteType(r.type,n,chart);
         if(r.alt||(sec.alt&&n.side==0))n.flags|=kFlagAlt;
         if(sec.gf&&r.lane<chart.keys)n.flags|=kFlagGF;
+        // Match Chart::mirror after original-side animation flags are assigned.
+        if(wrMirrored)n.side^=1;
         return n;
     }
     const std::vector<GhxPageNote>& load() {
@@ -306,6 +308,13 @@ Count GhxGameplaySource::normalPlayerNotes() const{return impl_->normal[1];}
 Count GhxGameplaySource::normalOpponentNotes() const{return impl_->normal[0];}
 const std::vector<GhxPageNote>& GhxGameplaySource::next(){return impl_->load();}
 bool GhxGameplaySource::done() const{return impl_->finished;}
+void GhxGameplaySource::mirrorWr() {
+    require(impl_->chart.explicitWr,"expected a sequential WR source");
+    impl_->chart.mirror();
+    std::swap(impl_->normal[0],impl_->normal[1]);
+    impl_->wrMirrored=!impl_->wrMirrored;
+    restart();
+}
 void GhxGameplaySource::restart(){impl_->reset();impl_->source->clearCache();}
 uint64_t GhxGameplaySource::nextPageIndex() const{return impl_->current;}
 const std::vector<GhxPageNote>& GhxGameplaySource::restorePage(uint64_t index) {

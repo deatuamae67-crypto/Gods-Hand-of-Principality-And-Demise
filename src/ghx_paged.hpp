@@ -19,6 +19,7 @@ public:
     Count normalOpponentNotes() const;
     const std::vector<GhxPageNote>& next();
     bool done() const;
+    void mirrorWr(); // toggle sides and restart the strict sequential source
     void restart(); // retain verified metadata; reread and fingerprint pages
     uint64_t nextPageIndex() const;
     const std::vector<GhxPageNote>& restorePage(uint64_t pageIndex);

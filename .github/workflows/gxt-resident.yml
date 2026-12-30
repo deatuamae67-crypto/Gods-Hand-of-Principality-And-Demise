@@ -54,6 +54,7 @@ jobs:
           [500,3,0]
           JSONL
             python3 tools/ghx_wr_stream.py probe/songs/stream/stream.ghx5wr --source stream.jsonl --create
+            ./build/gxt-resident-test --mirror-wr probe/songs/stream/stream.ghx5wr
             xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:songs/stream Normal --automation-wall-clock --quit-on-results --quit-after 30 2>&1 | tee wr.log
             grep -F '[ghx-paged] complete=1 loaded=3 resident_chart=0' wr.log
             grep -Fx '[auto-totals] processed=3 expected=3 misses=0' wr.log

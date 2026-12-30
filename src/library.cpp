@@ -412,6 +412,9 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
     }
     if (mirror) {
         p.chart.mirror();
+#ifdef GH_ENABLE_GHX
+        if (p.paged && p.chart.explicitWr) p.paged->mirrorWr();
+#endif
         if (p.voiceO) std::swap(p.voiceP, p.voiceO);
     }
 #ifdef GH_ENABLE_GHX
