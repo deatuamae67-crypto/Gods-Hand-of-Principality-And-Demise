@@ -530,6 +530,7 @@ int App::run(int argc, char** argv) {
             if (c != std::string::npos) autoRun.typing.push_back({std::atof(item.substr(0, c).c_str()), item.substr(c + 1)});
         }
         else if (!std::strcmp(a, "--shot-prefix")) autoRun.shotPrefix = next();
+        else if (!std::strcmp(a, "--quit-on-results")) autoRun.quitOnResults = true;
         else if (!std::strcmp(a, "--quit-after")) autoRun.quitAfter = std::atof(next());
         else if (!std::strcmp(a, "--rate")) mods.rate = clampv(std::atof(next()), kRateMin, kRateTyped);
         else if (!std::strcmp(a, "--mirror")) mods.mirror = true;

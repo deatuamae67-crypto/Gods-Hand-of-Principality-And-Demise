@@ -2568,6 +2568,7 @@ void PlayState::finish() {
                     chart_.notes.size(),paged_->peakActiveNotes(),session_.score.str().c_str(),session_.misses.str().c_str());
 #endif
     if (a.autoRun.enabled) {
+        if (a.autoRun.quitOnResults) a.quit = true;
         const auto resolved = session_.judged() + session_.opponentHits;
         const auto expected = session_.totalPlayerNotes + session_.totalOpponentNotes;
         std::printf("[auto-totals] processed=%s expected=%s misses=%s\n",

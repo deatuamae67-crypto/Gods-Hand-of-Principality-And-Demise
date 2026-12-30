@@ -127,5 +127,5 @@ jobs:
           cp build/probe/songs/probe.gxt/Inst.wav "$song/Inst.wav"
           echo 'pcm.!default { type null }' > build/null.conf
           export ALSA_CONFIG_PATH="$PWD/build/null.conf"
-          xvfb-run -a build/godshand --base build/probe --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-after 5400 2>&1 | tee build/max.log
+          xvfb-run -a build/godshand --base build/probe --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-on-results --quit-after 5400 2>&1 | tee build/max.log
           grep -Fx '[auto-totals] processed=1038430035643584830 expected=1038430035643584830 misses=0' build/max.log
