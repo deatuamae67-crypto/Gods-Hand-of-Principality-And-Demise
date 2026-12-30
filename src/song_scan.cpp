@@ -305,7 +305,7 @@ int chartFormatRank(const std::string& name) {
                                              ".json", ".thr",      ".adr",     ".tbl",    ".adrcbinf", ".adrcbin",
                                              ".adrcx", ".adrc",    ".bin.zst", ".bin",    ".raid"};
     static_assert(kLastOldRank == 3 && kGhxRank == 4 && kGhxsRank == 5 && kJsonRank == 6 && std::size(kOrder) == size_t(kRankCount));
-    if (zst::isPackedChart(name)) return kGhxRank;  // a .ghx packed with Zstandard, read where it is
+    if (endsWithI(name, ".ghx5d") || zst::isPackedChart(name)) return kGhxRank;  // a .ghx packed with Zstandard, read where it is
     if (thrPackedName(name)) return chartFormatRank(zst::unpackedName(name));  // a .thr.zst (issue #246): as its .thr
     for (size_t i = 0; i < std::size(kOrder); ++i)
         if (endsWithI(name, kOrder[i])) return int(i);

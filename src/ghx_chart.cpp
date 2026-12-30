@@ -51,7 +51,7 @@ bool hasGhxExtension(const std::string& path) {
     if(isGhxsExtension(path))return true;
 #endif
     // <chart>.ghx.zst: packed with Zstandard, read where it is (zst_file.hpp).
-    return endsWithI(path,".ghx") || zst::isPackedChart(path);
+    return endsWithI(path,".ghx5d") || endsWithI(path,".ghx") || zst::isPackedChart(path);
 }
 bool isWritableGhxName(const std::string& path) {return endsWithI(path,".ghx")||zst::isPackedChart(path);}
 namespace {

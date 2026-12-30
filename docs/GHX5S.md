@@ -35,4 +35,6 @@ their 64-bit index references together. A SHA-256 trailer covers that
 uncompressed physical representation. Archive.at(i) traverses the tree
 for one logical position. Memory for the index scales with physical nodes.
 This is deduplication, not independent physical entries for all duplicates.
-It is not a WR certificate or a playable GXT2 file. Never rename it to .ghx.
+The engine reads .ghx5d directly in Freeplay. It verifies the archive digest
+and index before playback. Large charts use aggregate gameplay counts for
+equal records. This is not a WR certificate. Keep the .ghx5d extension.
