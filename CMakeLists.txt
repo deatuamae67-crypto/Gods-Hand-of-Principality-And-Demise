@@ -409,8 +409,11 @@ else()
     ${GHX_DIR}/shim/bzip2.cpp ${GHX_DIR}/shim/lzma.cpp ${GHX_DIR}/shim/openssl.cpp)
   target_include_directories(ghx_portable BEFORE PRIVATE ${GHX_DIR}/shim)
   target_include_directories(ghx_portable PUBLIC ${GHX_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  # Always compile the decoder with its lightweight JSON implementation.
+  # Only advertise ordinary playback to consumers when requested.
+  target_compile_definitions(ghx_portable PRIVATE GH_GHX_PORTABLE_READER=1)
   if(GH_GHX_PORTABLE_READER)
-    target_compile_definitions(ghx_portable PUBLIC GH_GHX_PORTABLE_READER=1)
+    target_compile_definitions(ghx_portable INTERFACE GH_GHX_PORTABLE_READER=1)
   endif()
   target_link_libraries(ghx_portable PRIVATE Threads::Threads gh_miniz gh_zstd)
   if(MSVC)

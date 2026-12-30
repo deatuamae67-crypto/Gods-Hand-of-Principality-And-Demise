@@ -2567,6 +2567,12 @@ void PlayState::finish() {
                     int(paged_->allResolved()),static_cast<unsigned long long>(paged_->loadedNotes()),
                     chart_.notes.size(),paged_->peakActiveNotes(),session_.score.str().c_str(),session_.misses.str().c_str());
 #endif
+    if (a.autoRun.enabled) {
+        const auto resolved = session_.judged() + session_.opponentHits;
+        const auto expected = session_.totalPlayerNotes + session_.totalOpponentNotes;
+        std::printf("[auto-totals] processed=%s expected=%s misses=%s\n",
+                    resolved.str().c_str(), expected.str().c_str(), session_.misses.str().c_str());
+    }
     if (a.autoRun.enabled)
         std::printf("[auto] %s (%s): score %s, accuracy %.2f%%, misses %s, max combo %s, notes %s%s\n", r.title.c_str(),
                     r.diff.c_str(), r.score.shown(80, 0).c_str(), r.acc * 100.0, r.misses.shown(80, 0).c_str(), r.maxCombo.shown(80, 0).c_str(),

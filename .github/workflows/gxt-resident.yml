@@ -85,7 +85,7 @@ jobs:
       - run: ctest --test-dir build/ghx -R '^gxt_resident$' --no-tests=error --output-on-failure
   graphical:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -117,3 +117,15 @@ jobs:
           with open("build/output.raw","rb") as f:
               assert any(len(set(chunk)) > 4 for chunk in iter(lambda:f.read(65536), b"")), "silent ALSA output"
           PY
+      - name: Complete Every Note Max in Freeplay with synthetic audio
+        shell: bash
+        run: |
+          set -euo pipefail
+          song=build/probe/songs/max-check
+          mkdir -p "$song"
+          cp "modpacks/chart requests/data/abode-of-the-dead/abode-of-the-dead-Every Note Max.ghx" "$song/max-check.ghx"
+          cp build/probe/songs/probe.gxt/Inst.wav "$song/Inst.wav"
+          echo 'pcm.!default { type null }' > build/null.conf
+          export ALSA_CONFIG_PATH="$PWD/build/null.conf"
+          xvfb-run -a build/godshand --base build/probe --autoplay custom:songs/max-check Normal --automation-wall-clock --quit-after 5400 2>&1 | tee build/max.log
+          grep -Fx '[auto-totals] processed=1038430035643584830 expected=1038430035643584830 misses=0' build/max.log
