@@ -2850,6 +2850,30 @@ void testMaxNotesCharts() {
 // Freeplay's icons (issue #36): the chart's "player2", that character's
 // "healthicon", then images/icons/icon-<icon>.png or <icon>.png, in the
 // song's own folders first and the shared ones after.
+// Per-difficulty audio (issue #275): Inst-<diff> and Voices-<diff> next to the plain ones.
+void testPerDiffAudio() {
+    const fs::path base = fs::temp_directory_path() / "gh_perdiff_audio";
+    fs::remove_all(base);
+    const fs::path assets = base / "mods" / "pk" / "Game Build" / "assets";
+    for (const char* f : {"Inst.ogg", "Inst-spammier.ogg", "Voices.ogg", "Voices-spammier.ogg", "Voices-Player.ogg"})
+        put(assets / "songs" / "dsong" / f, "x");
+    put(assets / "preload" / "data" / "dsong" / "dsong.json", legacyChart("DSong", 8));
+    put(assets / "preload" / "data" / "dsong" / "dsong-spammier.json", legacyChart("DSong", 12));
+    SongScan s;
+    scanModsDir(str(base / "mods"), s);
+    const SongEntry* e = byTitle(s, "DSong");
+    SCHECK(e && endsWith(e->inst, "Inst.ogg") && endsWith(e->voices, "Voices.ogg") && endsWith(e->voicesP, "Voices-Player.ogg"));
+    SCHECK(e && e->voicesO.empty());  // Voices-spammier is a difficulty's, not the opponent's
+    if (e) {
+        SCHECK(diffKey("Very Hard") == "veryhard" && diffKey("very-hard") == "veryhard");
+        const SongEntry sp = songForDiff(*e, "Spammier");
+        SCHECK(endsWith(sp.inst, "Inst-spammier.ogg") && endsWith(sp.voices, "Voices-spammier.ogg") && sp.voicesP.empty());
+        const SongEntry hard = songForDiff(*e, "Hard");
+        SCHECK(endsWith(hard.inst, "Inst.ogg") && endsWith(hard.voices, "Voices.ogg"));
+    }
+    fs::remove_all(base);
+}
+
 void testSongIcons() {
     const fs::path base = fs::temp_directory_path() / "gh_song_icons";
     fs::remove_all(base);
@@ -5621,6 +5645,7 @@ const ScanCase scanCases[] = {
     {"testCompressedJson", &testCompressedJson},
     {"testPulseForgeCharts", &testPulseForgeCharts},
     {"testSongIcons", &testSongIcons},
+    {"testPerDiffAudio", &testPerDiffAudio},
     {"testIutkCharts", &testIutkCharts},
     {"testRaidCharts", &testRaidCharts},
     {"testGhnCharts", &testGhnCharts},

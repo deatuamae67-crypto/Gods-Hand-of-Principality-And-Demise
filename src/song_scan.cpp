@@ -645,26 +645,17 @@ std::string stripVariant(std::string stem) {
     return stem;
 }
 
-struct AudioSet { std::string inst, voices, voicesP, voicesO; };
+struct AudioSet { std::string inst, voices, voicesP, voicesO; std::map<std::string, DiffAudio> per; };
+void audioFilesInto(SongEntry& e, const fs::path& dir);
 
 AudioSet audioIn(const fs::path& dir, std::string_view preferKey = {}) {
     AudioSet a;
     std::vector<fs::path> files;
     for (const fs::path& f : listDir(dir, false))
         if (isAudioExt(toLower(pathStr(f.filename())))) files.push_back(f);
-    for (const fs::path& f : files) {
-        const std::string stem = toLower(pathStr(f.stem()));
-        const std::string p = pathStr(f);
-        if (stem == "inst") a.inst = p;
-        else if (stem == "voices") a.voices = p;
-        else if (stem.rfind("voices-", 0) == 0 || stem.rfind("voices_", 0) == 0) {
-            const std::string suf = stem.substr(7);
-            if (suf == "player" || suf == "bf" || suf == "boyfriend" || suf == "playable") a.voicesP = p;
-            else if (suf == "opponent" || suf == "dad" || suf == "opp" || suf == "enemy") a.voicesO = p;
-            else if (a.voicesO.empty()) a.voicesO = p;
-            else if (a.voicesP.empty()) a.voicesP = p;
-        }
-    }
+    SongEntry tmp;  // the same sorting as a song folder's, per difficulty files included (issue #275)
+    audioFilesInto(tmp, dir);
+    a.inst = tmp.inst; a.voices = tmp.voices; a.voicesP = tmp.voicesP; a.voicesO = tmp.voicesO; a.per = tmp.diffAudio;
     if (a.inst.empty())
         for (const fs::path& f : files)
             if (toLower(pathStr(f.stem())).rfind("inst", 0) == 0) { a.inst = pathStr(f); break; }
@@ -745,19 +736,89 @@ std::string metadataSongName(const fs::path& meta) {
     return std::string(d.strOr(d.get(d.root(), "songName"), ""));
 }
 
-// The song's audio in a folder: Inst, Voices, Voices-<who> (or Voices_<who>).
+}  // namespace
+
+std::string diffKey(std::string_view diff) {
+    std::string k;
+    for (char c : diff)
+        if (c != ' ' && c != '-' && c != '_') k += char(std::tolower((unsigned char)c));
+    return k;
+}
+
+SongEntry songForDiff(const SongEntry& e, const std::string& diff) {
+    SongEntry r = e;
+    const auto it = e.diffAudio.find(diffKey(diff));
+    if (it == e.diffAudio.end()) return r;
+    const DiffAudio& d = it->second;
+    if (!d.inst.empty()) r.inst = d.inst;
+    if (!d.voices.empty()) { r.voices = d.voices; r.voicesP.clear(); r.voicesO.clear(); }
+    if (!d.voicesP.empty() || !d.voicesO.empty()) {
+        r.voices.clear();
+        if (!d.voicesP.empty()) r.voicesP = d.voicesP;
+        if (!d.voicesO.empty()) r.voicesO = d.voicesO;
+    }
+    return r;
+}
+
+namespace {
+bool isPlayerRole(const std::string& s) { return s == "player" || s == "bf" || s == "boyfriend" || s == "playable"; }
+bool isOpponentRole(const std::string& s) { return s == "opponent" || s == "dad" || s == "opp" || s == "enemy"; }
+
+// Voices-<diff>, Voices-<role>-<diff>, Voices-<diff>-<role>: true when the
+// stem is a difficulty's (the difficulties being the ones that have an Inst-<diff>).
+bool diffVoicesStem(const std::string& stem, const std::map<std::string, std::string>& diffs, DiffAudio& slot,
+                    const std::string& p, std::string& key) {
+    if (stem.rfind("voices-", 0) != 0 && stem.rfind("voices_", 0) != 0) return false;
+    const std::string r = stem.substr(7);
+    for (const auto& [k, raw] : diffs) {
+        std::string role;
+        bool hit = false;
+        if (diffKey(r) == k) hit = true;
+        else if (r.size() > raw.size() + 1 && r.compare(r.size() - raw.size(), raw.size(), raw) == 0 &&
+                 (r[r.size() - raw.size() - 1] == '-' || r[r.size() - raw.size() - 1] == '_')) {
+            role = r.substr(0, r.size() - raw.size() - 1);
+            hit = true;
+        } else if (r.size() > raw.size() + 1 && r.compare(0, raw.size(), raw) == 0 && (r[raw.size()] == '-' || r[raw.size()] == '_')) {
+            role = r.substr(raw.size() + 1);
+            hit = true;
+        }
+        if (!hit) continue;
+        key = k;
+        if (isPlayerRole(role)) slot.voicesP = p;
+        else if (isOpponentRole(role)) slot.voicesO = p;
+        else slot.voices = p;
+        return true;
+    }
+    return false;
+}
+
+// The song's audio in a folder: Inst, Voices, Voices-<who> (or Voices_<who>),
+// and per difficulty Inst-<diff>, Voices-<diff> (issue #275).
 void audioFilesInto(SongEntry& e, const fs::path& dir) {
+    std::vector<std::pair<std::string, std::string>> files;  // lowercase stem, path
     for (const fs::path& f : listDir(dir, false)) {
-        const std::string n = toLower(pathStr(f.filename()));
-        if (!isAudioExt(n)) continue;
-        const std::string stem = toLower(pathStr(f.stem()));
-        const std::string p = pathStr(f);
+        if (!isAudioExt(toLower(pathStr(f.filename())))) continue;
+        files.emplace_back(toLower(pathStr(f.stem())), pathStr(f));
+    }
+    // A difficulty is a name an Inst-<diff> exists for, next to a plain Inst.
+    std::map<std::string, std::string> diffs;
+    bool plainInst = false;
+    for (const auto& [stem, p] : files) {
+        if (stem == "inst") plainInst = true;
+        else if ((stem.rfind("inst-", 0) == 0 || stem.rfind("inst_", 0) == 0) && stem.size() > 5) diffs[diffKey(stem.substr(5))] = stem.substr(5);
+    }
+    if (!plainInst) diffs.clear();  // Inst-erect alone is the song's only Inst
+    for (const auto& [stem, p] : files) {
         if (stem == "inst") e.inst = p;
         else if (stem == "voices") e.voices = p;
-        else if (stem.rfind("voices-", 0) == 0 || stem.rfind("voices_", 0) == 0) {
+        else if (!diffs.empty() && (stem.rfind("inst-", 0) == 0 || stem.rfind("inst_", 0) == 0) && stem.size() > 5) {
+            e.diffAudio[diffKey(stem.substr(5))].inst = p;
+        } else if (DiffAudio probe; !diffs.empty() && [&] { std::string k; const bool h = diffVoicesStem(stem, diffs, probe, p, k); if (h) { DiffAudio& d = e.diffAudio[k]; if (!probe.voices.empty()) d.voices = p; if (!probe.voicesP.empty()) d.voicesP = p; if (!probe.voicesO.empty()) d.voicesO = p; } return h; }()) {
+            // stored under its difficulty
+        } else if (stem.rfind("voices-", 0) == 0 || stem.rfind("voices_", 0) == 0) {
             const std::string suf = stem.substr(7);
-            if (suf == "player" || suf == "bf" || suf == "boyfriend" || suf == "playable") e.voicesP = p;
-            else if (suf == "opponent" || suf == "dad" || suf == "opp" || suf == "enemy") e.voicesO = p;
+            if (isPlayerRole(suf)) e.voicesP = p;
+            else if (isOpponentRole(suf)) e.voicesO = p;
             else if (e.voicesO.empty()) e.voicesO = p;
             else if (e.voicesP.empty()) e.voicesP = p;
         } else if (e.inst.empty() && stem.rfind("inst", 0) == 0) {
@@ -1323,6 +1384,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                     e.voices = a.voices;
                     e.voicesP = a.voicesP;
                     e.voicesO = a.voicesO;
+                    e.diffAudio = a.per;
                     if (e.inst.empty()) {
                         e.noAudio = true;
                         e.subtitle += " - no audio";
@@ -1462,6 +1524,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
             e.voices = a.voices;
             e.voicesP = a.voicesP;
             e.voicesO = a.voicesO;
+            e.diffAudio = a.per;
             if (e.inst.empty()) {
                 e.noAudio = true;
                 e.subtitle += " - no audio";
