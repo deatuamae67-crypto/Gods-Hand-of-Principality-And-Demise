@@ -14,6 +14,7 @@
 
 #include "audio.hpp"
 #include "count_charts.hpp"
+#include "flp_song.hpp"
 #include "frame_pacer.hpp"
 #include "input.hpp"
 #include "library.hpp"
@@ -220,6 +221,8 @@ public:
     double convertBpm = 0;              // --bpm <bpm>: an FL Studio project's song tempo (SNIFF's BPM)
     std::string convertTitle;           // --title <name>: the converted chart's song title
     double convertOffsetMs = 0;         // --offset <ms>: the converted chart, moved later
+    FlpSongOptions convertFlpOpt;       // --flp-accurate, --player-channels, --opponent-channels, --off-channels, --key-channels, --alt-channels
+    bool convertFlpOptSet = false;
     // --count-flp <project.flp> [--with-muted] [--sha256] [--no-patterns]: the
     // notes an FL Studio project plays (issue #97), without the window.
     std::string countFlp;

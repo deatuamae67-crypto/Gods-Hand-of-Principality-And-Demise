@@ -170,8 +170,9 @@ int makeMaxNotesChartFile(const std::string& out, const MaxNotesSpec& spec);
 // (--offset) moves the whole chart later (or earlier), to where its audio has it;
 // `bpm` (--bpm) is an FL Studio project's song tempo, as SNIFF asks for it,
 // when the project keeps another (FL Studio's own 120).
+struct FlpSongOptions;
 int convertChartFile(const std::string& in, const std::string& out, const std::string& title = "", double offsetMs = 0,
-                     double bpm = 0);
+                     double bpm = 0, const FlpSongOptions* flpOpt = nullptr);
 // The same, quietly (the chart converter's screen, issue #78), and to Psych's
 // JSON as well (.json): what was written, or why not.
 struct ChartConvertInfo {
@@ -183,6 +184,7 @@ struct ChartConvertInfo {
     bool rustBin = false;   // asked for: a .bin written as the Rust Editor's FNFEBIN3, not iutk's (issue #238)
 };
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info = nullptr,
-                  const std::string& title = "", double offsetMs = 0, double bpm = 0);
+                  const std::string& title = "", double offsetMs = 0, double bpm = 0,
+                  const FlpSongOptions* flpOpt = nullptr);
 
 }  // namespace gh

@@ -579,6 +579,34 @@ int App::run(int argc, char** argv) {
         else if (!std::strcmp(a, "--offset")) convertOffsetMs = std::atof(next());  // ms: the converted chart, moved later
         else if (!std::strcmp(a, "--bpm")) convertBpm = std::atof(next());  // an FL Studio project's song tempo
         else if (!std::strcmp(a, "--ppq")) setMidiPpq(std::atoi(next()));
+        else if (!std::strcmp(a, "--flp-accurate")) {
+            convertFlpOpt.flpAccurate = true;
+            convertFlpOptSet = true;
+        } else if (!std::strcmp(a, "--player-channels") || !std::strcmp(a, "--opponent-channels") ||
+                   !std::strcmp(a, "--off-channels") || !std::strcmp(a, "--key-channels") ||
+                   !std::strcmp(a, "--alt-channels")) {
+            std::vector<int>& dst = !std::strcmp(a, "--player-channels")   ? convertFlpOpt.playerChannels
+                                  : !std::strcmp(a, "--opponent-channels") ? convertFlpOpt.opponentChannels
+                                  : !std::strcmp(a, "--off-channels")      ? convertFlpOpt.offChannels
+                                  : !std::strcmp(a, "--key-channels")      ? convertFlpOpt.keyChannels
+                                                                           : convertFlpOpt.altChannels;
+            const std::string raw = next();
+            if (raw.empty()) {
+                std::fprintf(stderr, "%s: expected a comma-separated list of 0-based channel numbers\n", a);
+                return 2;
+            }
+            for (const std::string& item : splitCommas(raw)) {
+                const std::string t = trim(item);
+                char* end = nullptr;
+                const long v = t.empty() ? -1 : std::strtol(t.c_str(), &end, 10);
+                if (t.empty() || !std::isdigit(static_cast<unsigned char>(t.front())) || end != t.c_str() + t.size() || v < 0 || v > 65535) {
+                    std::fprintf(stderr, "%s: invalid channel index '%s'\n", a, t.c_str());
+                    return 2;
+                }
+                dst.push_back(int(v));
+            }
+            convertFlpOptSet = true;
+        }
         else if (!std::strcmp(a, "--ghx-layout")) {  // records | split: how .ghx charts are written (3.0.5)
             const std::string v = next();
             if (v != "records" && v != "split") {
@@ -668,7 +696,9 @@ int App::run(int argc, char** argv) {
         for (const std::string& line : flpCountReport(r, name, countPatterns)) std::printf("%s\n", line.c_str());
         return 0;
     }
-    if (!convertIn.empty()) return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>] [--ppq <96..15630>]
+    if (!convertIn.empty())
+        return convertChartFile(convertIn, convertOut, convertTitle, convertOffsetMs, convertBpm,
+                                convertFlpOptSet ? &convertFlpOpt : nullptr);  // --convert <chart> <out> [--title <name>] [--offset <ms>] [--bpm <bpm>] [--flp-accurate] [--*-channels <list>] [--ppq <96..15630>]
     if (!maxNotesOut.empty()) {  // --max-notes <out> <from> <to> [bpm] [title] [--notes <total>]
         if (!maxNotesTotal.empty() && !Count::parseExpr(maxNotesTotal, maxNotes.total)) {
             std::fprintf(stderr, "--notes %s: a number of notes is digits, or a power and what is added or taken away (2^65536-1, 10^100)\n",

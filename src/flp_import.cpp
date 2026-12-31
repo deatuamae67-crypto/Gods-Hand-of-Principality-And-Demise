@@ -204,6 +204,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                             c.length = rd32(r + 8);
                             c.track = 499 - int(rd16(r + 12));
                             c.start = flpClipOffset(r + 24);
+                            c.muted = (rd16(r + 18) & 0x2000) != 0;
                             out.playlist.push_back(c);
                         }
                         break;
@@ -251,7 +252,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
     return true;
 }
 
-std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
+std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel, bool flpAccurate) {
     std::vector<FlpNote> out;
     auto patternOf = [&](int number) -> const FlpPattern* {
         for (const FlpPattern& q : p.patterns)
@@ -262,6 +263,36 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel) {
         for (const FlpPattern& q : p.patterns)
             for (const FlpNote& n : q.notes)
                 if (channel < 0 || n.channel == channel) out.push_back(n);
+    } else if (flpAccurate) {
+        std::vector<FlpClip> ordered = p.playlist;
+        std::sort(ordered.begin(), ordered.end(), [](const FlpClip& a, const FlpClip& b) {
+            if (a.pattern != b.pattern) return a.pattern < b.pattern;
+            if (a.position != b.position) return a.position < b.position;
+            return a.length > b.length;
+        });
+        size_t i = 0;
+        while (i < ordered.size()) {
+            const int pat = ordered[i].pattern;
+            const FlpPattern* q = patternOf(pat);
+            int64_t prev = -1;
+            while (i < ordered.size() && ordered[i].pattern == pat) {
+                const FlpClip& c = ordered[i++];
+                if (c.muted) continue;
+                const int64_t fromPos = int64_t(c.position), toPos = fromPos + int64_t(c.length), eff = std::max(fromPos, prev);
+                if (q && toPos > eff) {
+                    const double startOff = std::ceil(c.start);
+                    const double from = startOff + double(eff - fromPos), to = startOff + double(c.length);
+                    for (const FlpNote& n : q->notes) {
+                        if (channel >= 0 && n.channel != channel) continue;
+                        if (double(n.time) < from || double(n.time) >= to) continue;
+                        FlpNote m = n;
+                        m.time = uint32_t(double(eff) + double(n.time) - from);
+                        out.push_back(m);
+                    }
+                }
+                prev = std::max(prev, toPos);
+            }
+        }
     } else {
         for (const FlpClip& c : p.playlist) {
             const FlpPattern* q = patternOf(c.pattern);

@@ -268,9 +268,9 @@ struct Settings {
     // instrument holds (1 each note its length, 2 none), stacks (1 spread
     // inside their tick), the velocity cutoff (0 none), the offset in ms, an
     // empty section's camera (1 where it was), the files' roles (1 a side a
-    // file).
+    // file), and FL Studio playlist playback (1 muted skipped, overlaps cut).
     int sniffLanes = 0, sniffKeys = 4, sniffHolds = 0, sniffStacks = 0, sniffVelocity = 0, sniffOffsetMs = 0, sniffCamera = 0,
-        sniffRoles = 0;
+        sniffRoles = 0, sniffAccurate = 0;
     int editorNoteOpacity = 100;
     bool editorLowLatency = false;
     // CTRL+SHIFT+Z redoes as well (issue #229, as patch.aul's redo.shift), in
@@ -957,6 +957,7 @@ struct Settings {
         f("sniffOffsetMs", sniffOffsetMs, -60000, 60000);
         f("sniffCamera", sniffCamera, 0, 1);
         f("sniffRoles", sniffRoles, 0, 1);
+        f("sniffAccurate", sniffAccurate, 0, 1);
         f("rustEditorPath", rustEditorPath);
         f("editorNoteOpacity", editorNoteOpacity, 0, 100);
         f("editorLowLatency", editorLowLatency);
