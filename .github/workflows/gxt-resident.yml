@@ -66,6 +66,16 @@ jobs:
             xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:abode-explicit/abode-of-the-dead "Every Note Absolute" --automation-wall-clock --quit-on-results --quit-after 1200 2>&1 | tee absolute.log
             grep -F '[chart-selection] Every Note Absolute -> ' absolute.log | grep -F '/abode-of-the-dead-every-note-absolute.ghx'
             grep -Fx '[auto-totals] processed=10000000000000000000 expected=10000000000000000000 misses=0' absolute.log
+            python3 modpacks/abode-zenith/assemble.py
+            python3 tools/abode_absolute/zenith.py 0 9223372036854775808 18446744073709551614
+            (cd modpacks && zip -0q ../zenith.zip abode-zenith/data/abode-of-the-dead/abode-of-the-dead-every-note-zenith.ghx abode-zenith/README.txt)
+            ./build/gxt-resident-test --zip zenith.zip abode-zenith/data/abode-of-the-dead/abode-of-the-dead-every-note-zenith.ghx 18446744073709551615
+            unzip -qo zenith.zip -d probe/mods
+            mkdir -p probe/mods/abode-zenith/songs/abode-of-the-dead
+            cp probe/songs/abode-of-the-dead/Inst.wav probe/mods/abode-zenith/songs/abode-of-the-dead/
+            xvfb-run -a build/godshand --base "$PWD/probe" --autoplay custom:abode-zenith/abode-of-the-dead "Every Note Zenith" --automation-wall-clock --quit-on-results --quit-after 1500 2>&1 | tee zenith.log
+            grep -F '[chart-selection] Every Note Zenith -> ' zenith.log | grep -F '/abode-of-the-dead-every-note-zenith.ghx'
+            grep -Fx '[auto-totals] processed=18446744073709551615 expected=18446744073709551615 misses=0' zenith.log
             mkdir -p probe/songs/stream
             cp probe/songs/abode-of-the-dead/Inst.wav probe/songs/stream/Inst.wav
             cat > stream.jsonl <<'JSONL'

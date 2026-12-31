@@ -51,4 +51,5 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zv"
           "$RUNNER_TEMP/zv/bin/pip" install zstandard==0.26.0
           python3 modpacks/abode-explicit/assemble.py
+          python3 modpacks/abode-zenith/assemble.py
           "$RUNNER_TEMP/zv/bin/python" modpacks/stream_pack.py

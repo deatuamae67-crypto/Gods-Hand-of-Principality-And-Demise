@@ -1,4 +1,4 @@
-// GHX6ABS1 trial. Only admit the audited archive, before doing nested decompression.
+// GHX6ABS1 trial. Only admit audited archives, before doing nested decompression.
 // A cache hit requires byte equality to a fully decoded homogeneous frame.
 struct AbsoluteIndex {
 static void check(bool ok){if(!ok)bad("invalid GHX6ABS1");}
@@ -75,12 +75,22 @@ explicit AbsoluteIndex(const std::string& file) {
 bool isAbsolute(Source& src){return src.size()>=8 && src.read(0,8)=="GHX6ABS1";}
 void readAbsolute(Source& src,Whole& w,const ReadHooks* hooks,const PlaceSink* sink){
  auto check=[](bool ok){if(!ok)bad("invalid absolute chart");};
- check(src.size()==13037252);
+ check(src.size()==13037252 || src.size()==14783348);
  auto bytes=src.read(0,size_t(src.size()));
  Sha256 hash;hash.update(bytes.data(),bytes.size());
- check(hash.finishHex()=="70eaea88e36aa67932adab1985f0cf9823001616b3bedfcef535d3454b303c6f");
- // Only the pinned digest reaches this thread-safe, process-wide index.
- static const AbsoluteIndex index(bytes);
+ const auto digest=hash.finishHex();
+ const bool zenith=digest=="a94aef86b9e1e3fad04676422af3abd1ea2457558d37e7aad24c465b27215f1d";
+ check(zenith || digest=="70eaea88e36aa67932adab1985f0cf9823001616b3bedfcef535d3454b303c6f");
+ // Each pinned file has its own lazily initialized index, independent of scan order.
+ const AbsoluteIndex& index=[&]() -> const AbsoluteIndex& {
+  if(zenith){
+   static const AbsoluteIndex larger(bytes);
+   return larger;
+  }
+  static const AbsoluteIndex original(bytes);
+  return original;
+ }();
+ check(index.ordinal==(zenith ? UINT64_MAX : 10000000000000000000ULL));
  json::Document d;check(d.parse(index.metadata));
  auto field=[&](const char* name)->const json::Value&{
   auto v=d.get(d.root(),name);check(v!=nullptr);return *v;
