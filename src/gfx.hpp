@@ -116,6 +116,8 @@ void text(FontId f, std::string_view s, float x, float y, float size, Color c, A
 Vector2 measure(FontId f, std::string_view s, float size);
 void setUiTypeface(int choice);
 const Font& fontOf(FontId f);
+// Options > Text font (issue #271): the font FontId::Ui draws with (nullptr: the game's own).
+void setUiFont(const Font* f);
 // A font of a file, a .ttf or .otf of the player's or a mod's (Options'
 // HaxePixel's font, issue #139): loaded once and kept; nullptr when it
 // cannot be read.

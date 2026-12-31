@@ -438,6 +438,7 @@ if(GH_BUILD_TESTS)
   add_test(NAME core COMMAND gh_tests --no-scan-tests)
   foreach(scan_case IN ITEMS
       testBinaryChartsInMods
+      testPerDiffAudio
       testOldChartsPastGhx
       testFlStudio
       testSniffScreen

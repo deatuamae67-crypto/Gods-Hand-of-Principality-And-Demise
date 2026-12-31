@@ -1799,6 +1799,32 @@ static std::string codenameSongFor(const std::string& path) {
     return "{\"codenameSong\":true,\"meta\":" + meta + ",\"events\":" + events + "}";
 }
 
+// Split JSON charts (issue #285): merge <base>-1.json, <base>-2.json, ... into out.
+static void mergeNumericSplitJsonParts(const std::string& pathIn, const std::string& difficulty,
+                                       Chart& out, bool extraKeys) {
+    if (!equalsI(std::filesystem::path(pathIn).filename().string(), "chart.json")) return;
+    const std::string base = pathIn.substr(0, pathIn.size() - 5);
+    std::error_code ec;
+    int merged = 0;
+    for (int n = 1;; ++n) {
+        const std::string partPath = base + "-" + std::to_string(n) + ".json";
+        std::string text;
+        if (vfs::inZip(partPath)) {
+            if (!vfs::read(partPath, text)) break;
+        } else {
+            if (!std::filesystem::is_regular_file(std::filesystem::path(partPath), ec)) break;
+            if (!readTextFile(partPath, text)) break;
+        }
+        Chart part;
+        std::string perr;
+        if (!parseChart(text, difficulty, part, perr, {}, extraKeys)) break;
+        out.notes.insert(out.notes.end(), part.notes.begin(), part.notes.end());
+        out.events.insert(out.events.end(), part.events.begin(), part.events.end());
+        ++merged;
+    }
+    if (merged > 0) out.finalize(out.bpmAt(0) > 0 ? out.bpmAt(0) : 100.0);
+}
+
 bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Chart& out, std::string& err,
                    std::string_view vsliceMetadata, size_t streamThreshold, bool extraKeys) {
     if (hasGhxExtension(pathIn)) return loadGhxChart(pathIn,difficulty,out,err,extraKeys);  // read where it is, a zip too
@@ -1816,7 +1842,9 @@ bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Cha
             size < (streamThreshold ? streamThreshold : kStreamThreshold)) {
             std::string text;  // a chart as most are: unpacked in memory
             if (!vfs::read(pathIn, text)) { err = "cannot read " + pathIn; return false; }
-            return parseChart(text, difficulty, out, err, vsliceMetadata, extraKeys);
+            if (!parseChart(text, difficulty, out, err, vsliceMetadata, extraKeys)) return false;
+            mergeNumericSplitJsonParts(pathIn, difficulty, out, extraKeys);
+            return true;
         }
         std::string why;  // the game's old formats, a huge JSON: read from their copy in the cache
         path = vfs::localPath(pathIn, &why);
@@ -1875,7 +1903,9 @@ bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Cha
     if (!vsliceMetadata.empty() || (!pipe && size < (streamThreshold ? streamThreshold : kStreamThreshold))) {
         std::string text;
         if (!readTextFile(path, text)) { err = "cannot read " + path; return false; }
-        return parseChart(text, difficulty, out, err, vsliceMetadata, extraKeys);
+        if (!parseChart(text, difficulty, out, err, vsliceMetadata, extraKeys)) return false;
+        mergeNumericSplitJsonParts(pathIn, difficulty, out, extraKeys);
+        return true;
     }
     std::string skeleton;
     StreamedNotes sn;
@@ -1885,11 +1915,16 @@ bool loadChartFile(const std::string& pathIn, const std::string& difficulty, Cha
     int64_t srcTime = 0;
     const bool cacheable = !dir.empty() && sourceStamp(path, srcSize, srcTime);
     const std::string cached = cacheable ? cacheFileFor(dir, path) : std::string();
-    if (cacheable && readCache(cached, srcSize, srcTime, skeleton, sn))
-        return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+    if (cacheable && readCache(cached, srcSize, srcTime, skeleton, sn)) {
+        if (!parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys)) return false;
+        mergeNumericSplitJsonParts(pathIn, difficulty, out, extraKeys);
+        return true;
+    }
     if (!streamChartSkeleton(path, skeleton, sn, err)) return false;
     if (cacheable) writeCache(dir, cached, srcSize, srcTime, skeleton, sn);
-    return parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys);
+    if (!parseChartStreamed(skeleton, sn, difficulty, out, err, extraKeys)) return false;
+    mergeNumericSplitJsonParts(pathIn, difficulty, out, extraKeys);
+    return true;
 }
 
 bool fileExistsAt(const std::string& path) {

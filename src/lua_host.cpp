@@ -887,6 +887,15 @@ int l_createInstance(lua_State* L) {
         scene::initBackdrop(*sp, rest);
         return retBool(L, true);
     }
+    if (cls == "FlxObject") {
+        SpritePtr sp = newSprite(L, tag);
+        sp->visible = false;
+        sp->x = float(argNum(0));
+        sp->y = float(argNum(1));
+        sp->width = float(argNum(2, 0));
+        sp->height = float(argNum(3, 0));
+        return retBool(L, true);
+    }
     if (cls == "FlxSprite" || cls == "ModchartSprite" || cls == "FlxSkewedSprite") {
         SpritePtr sp = newSprite(L, tag);
         sp->x = float(argNum(0));
@@ -1429,7 +1438,10 @@ int l_stringEndsWith(lua_State* L) {
     const std::string a = str(L, 1), b = str(L, 2);
     return retBool(L, a.size() >= b.size() && a.compare(a.size() - b.size(), b.size(), b) == 0);
 }
-int l_stringTrim(lua_State* L) { return ret(L, Value(trim(str(L, 1)))); }
+int l_stringTrim(lua_State* L) {
+    if (lua_isnoneornil(L, 1)) { lua_pushnil(L); return 1; }  // Psych: stringTrim(nil) is nil, so `x or 0` works
+    return ret(L, Value(trim(str(L, 1))));
+}
 int l_stringSplit(lua_State* L) {
     const std::string s = str(L, 1), sep = str(L, 2);
     lua_newtable(L);
@@ -3169,6 +3181,8 @@ bool ScriptHost::loadString(const std::string& path, const std::string& code, bo
         return 1;
     });
     lua_setfield(L, -2, "clock");
+    lua_pushcfunction(L, [](lua_State* L2) { G(L2).exitSong(); return 0; });
+    lua_setfield(L, -2, "exit");
     lua_pushcfunction(L, [](lua_State* L2) { lua_pushinteger(L2, lua_Integer(std::time(nullptr))); return 1; });
     lua_setfield(L, -2, "time");
     lua_pushcfunction(L, [](lua_State* L2) {

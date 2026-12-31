@@ -1,3 +1,4 @@
+#include <fstream>
 // God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
@@ -1528,6 +1529,24 @@ static void testSession() {
     for (double t = 700; t <= 1300; t += 16.6) s.update(t);
     CHECK(s.counts[kDivine] == 0 && s.misses == 1);
 
+    // Split JSON charts (issue #285): <base>.json + <base>-1.json + <base>-2.json
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gh_split_json_test";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        auto writeF = [&](const char* name, const char* body) {
+            std::ofstream f(dir / name);
+            f << body;
+        };
+        writeF("Chart.json", R"({"song":{"song":"Split","bpm":120,"speed":2,"notes":[{"mustHitSection":true,"sectionNotes":[[100,0,0]]}]}})");
+        writeF("Chart-1.json", R"({"song":{"song":"Split","bpm":120,"speed":2,"notes":[{"mustHitSection":true,"sectionNotes":[[200,1,0]]}]}})");
+        writeF("Chart-2.json", R"({"song":{"song":"Split","bpm":120,"speed":2,"notes":[{"mustHitSection":true,"sectionNotes":[[300,2,0]]}]}})");
+        Chart sc;
+        std::string serr;
+        CHECK(loadChartFile((dir / "Chart.json").string(), "Normal", sc, serr));
+        CHECK(sc.notes.size() == 3);
+        std::filesystem::remove_all(dir);
+    }
     // CPU control (issue #243): the CPU plays every note on time, as the
     // bot; a key pressed meanwhile (the mine at 5000) presses nothing.
     s.init(c, SessionConfig{});

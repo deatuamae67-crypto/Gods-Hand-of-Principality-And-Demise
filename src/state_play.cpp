@@ -1875,6 +1875,7 @@ void PlayState::handleNoteEvents() {
 }
 
 void PlayState::processChartEvents() {
+    if (songMs_ < 0) return;  // defer chart events until the song starts (#273)
     while (eventIdx_ < chart_.events.size() && chart_.events[eventIdx_].timeMs <= songMs_) {
         const psych::ChartEvent e = chart_.events[eventIdx_++];
         handleBuiltinEvent(e);
@@ -1910,8 +1911,10 @@ void PlayState::onStep(int64_t s) {
     const double shown = clockShown(s, decStep);
     scripts_->setGlobal("curStep", shown);
     scripts_->setGlobal("curDecStep", decStep);
-    scripts_->call("onStepHit", {scene::Value(shown)});
-    if (scripts_->kadeMode) scripts_->call("stepHit", {scene::Value(shown)});
+    if (s > 0) {  // Psych only fires stepHit for curStep > 0: nothing runs during the countdown (#273)
+        scripts_->call("onStepHit", {scene::Value(shown)});
+        if (scripts_->kadeMode) scripts_->call("stepHit", {scene::Value(shown)});
+    }
     if (!chart_.hasSections() && s >= 0 && s < kFarClock && s % 16 == 0) onSection(s / 16);
 }
 

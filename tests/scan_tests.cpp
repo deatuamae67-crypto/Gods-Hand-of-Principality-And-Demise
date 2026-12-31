@@ -2850,6 +2850,30 @@ void testMaxNotesCharts() {
 // Freeplay's icons (issue #36): the chart's "player2", that character's
 // "healthicon", then images/icons/icon-<icon>.png or <icon>.png, in the
 // song's own folders first and the shared ones after.
+// Per-difficulty audio (issue #275): Inst-<diff> and Voices-<diff> next to the plain ones.
+void testPerDiffAudio() {
+    const fs::path base = fs::temp_directory_path() / "gh_perdiff_audio";
+    fs::remove_all(base);
+    const fs::path assets = base / "mods" / "pk" / "Game Build" / "assets";
+    for (const char* f : {"Inst.ogg", "Inst-spammier.ogg", "Voices.ogg", "Voices-spammier.ogg", "Voices-Player.ogg"})
+        put(assets / "songs" / "dsong" / f, "x");
+    put(assets / "preload" / "data" / "dsong" / "dsong.json", legacyChart("DSong", 8));
+    put(assets / "preload" / "data" / "dsong" / "dsong-spammier.json", legacyChart("DSong", 12));
+    SongScan s;
+    scanModsDir(str(base / "mods"), s);
+    const SongEntry* e = byTitle(s, "DSong");
+    SCHECK(e && endsWith(e->inst, "Inst.ogg") && endsWith(e->voices, "Voices.ogg") && endsWith(e->voicesP, "Voices-Player.ogg"));
+    SCHECK(e && e->voicesO.empty());  // Voices-spammier is a difficulty's, not the opponent's
+    if (e) {
+        SCHECK(diffKey("Very Hard") == "veryhard" && diffKey("very-hard") == "veryhard");
+        const SongEntry sp = songForDiff(*e, "Spammier");
+        SCHECK(endsWith(sp.inst, "Inst-spammier.ogg") && endsWith(sp.voices, "Voices-spammier.ogg") && sp.voicesP.empty());
+        const SongEntry hard = songForDiff(*e, "Hard");
+        SCHECK(endsWith(hard.inst, "Inst.ogg") && endsWith(hard.voices, "Voices.ogg"));
+    }
+    fs::remove_all(base);
+}
+
 void testSongIcons() {
     const fs::path base = fs::temp_directory_path() / "gh_song_icons";
     fs::remove_all(base);
@@ -3733,6 +3757,8 @@ void testPulseForgeStyle() {
             e.ytWatermarkText = "Hello \"there\" \\ ok";
             e.fpsCap = 777;
             e.fpsFont = "vcr";
+            e.textFont = "title";
+            e.renderFpsAfter = false;
             notecolor::SavedPreset sp;
             sp.name = "Mine";
             sp.colors.assign(12, 0x123456u);
@@ -3751,7 +3777,7 @@ void testPulseForgeStyle() {
             i.playerChar = "@keep";
             SCHECK(i.importJson(str(base / "settings.json"), nullptr));
             SCHECK(std::fabs(i.masterVol - 0.35f) < 1e-4f && i.downscroll && i.ytWatermarkText == e.ytWatermarkText && i.fpsCap == 777 &&
-                   i.fpsFont == "vcr" && i.colorPresets.size() == 1 && i.colorPresets[0].name == "Mine");
+                   i.fpsFont == "vcr" && i.textFont == "title" && !i.renderFpsAfter && i.colorPresets.size() == 1 && i.colorPresets[0].name == "Mine");
             std::ofstream(str(base / "part.json")) << "{\"settings\": {\"downscroll\": false, \"sfxVol\": 0.25, \"bogus\": [1, 2]}}";
             SCHECK(i.importJson(str(base / "part.json"), nullptr) && !i.downscroll && std::fabs(i.sfxVol - 0.25f) < 1e-4f &&
                    i.fpsCap == 777 && i.colorPresets.size() == 1 && i.ytWatermarkText == e.ytWatermarkText);
@@ -5621,6 +5647,7 @@ const ScanCase scanCases[] = {
     {"testCompressedJson", &testCompressedJson},
     {"testPulseForgeCharts", &testPulseForgeCharts},
     {"testSongIcons", &testSongIcons},
+    {"testPerDiffAudio", &testPerDiffAudio},
     {"testIutkCharts", &testIutkCharts},
     {"testRaidCharts", &testRaidCharts},
     {"testGhnCharts", &testGhnCharts},

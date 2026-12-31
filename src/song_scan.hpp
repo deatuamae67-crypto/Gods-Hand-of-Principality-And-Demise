@@ -26,6 +26,9 @@ struct SongDef;
 constexpr int kLastOldRank = 3, kGhxRank = 4, kGhxsRank = 5, kJsonRank = 6, kRankCount = 17;
 int chartFormatRank(const std::string& name);
 
+// A difficulty's own audio (issue #275): Inst-<diff>, Voices-<diff>, ...
+struct DiffAudio { std::string inst, voices, voicesP, voicesO; };
+
 struct SongEntry {
     std::string id;        // stable key for scores
     std::string title;
@@ -36,6 +39,7 @@ struct SongEntry {
     std::vector<std::string> chartPaths;  // parallel to diffs (custom songs)
     std::string metaPath;                 // V-Slice metadata
     std::string inst, voices, voicesP, voicesO;
+    std::map<std::string, DiffAudio> diffAudio;  // by diffKey(), only the files a difficulty has of its own
     uint32_t color = 0xB48CDC;
     std::string opponent;  // built-in character id, "" for custom
     // Psych content: the mod folder (or the song folder for songs/), the
@@ -69,6 +73,12 @@ void scanSongsDir(const std::string& songsDir, SongScan& out);
 // charted song's audio by - <dir>/Inst.<ext>, a hard link where the disk has
 // them, else a copy - unless it is in `dir` already by such a name (Inst...,
 // or Voices..., which is read as the voices). False when it could not be put there.
+// A difficulty's name as a key: lowercase, without spaces, '-' or '_'.
+std::string diffKey(std::string_view diff);
+// The song with the audio of a difficulty (Inst-<diff> and so on) in place of
+// its base audio, where it has any (issue #275).
+SongEntry songForDiff(const SongEntry& e, const std::string& diff);
+
 bool keepSongAudio(const std::string& audio, const std::string& dir);
 // Every enabled mod folder in modsDir (zips are unpacked before this).
 void scanModsDir(const std::string& modsDir, SongScan& out);

@@ -771,6 +771,14 @@ void testExactTimes() {
     CHECK(found);
 }
 
+void testEventSpam() {
+    std::vector<psych::ChartEvent> evs;
+    const size_t added = gh::edtools::spamEvents(evs, 1000.0, "Add Camera Zoom", "0.05", "0.02", 3.0, 2.0, 125.0, 1000);
+    CHECK(added == 6 && evs.size() == 6);
+    CHECK(evs[0].timeMs == 1000.0 && evs[1].timeMs == 1062.5 && evs[5].timeMs == 1312.5);
+    CHECK(evs[0].name == "Add Camera Zoom" && evs[0].v1 == "0.05" && evs[0].v2 == "0.02");
+}
+
 void runEditorTests() {
     testPreciseTime();
     testExactTimes();
@@ -791,4 +799,5 @@ void runEditorTests() {
     testLengths();
     testViews();
     testVSlice();
+    testEventSpam();
 }

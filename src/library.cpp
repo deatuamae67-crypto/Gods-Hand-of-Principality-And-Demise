@@ -204,9 +204,13 @@ static std::string layeredChart(const SongEntry& e, size_t picked, const std::st
     return out;
 }
 
-Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
+Prepared Library::prepare(const SongEntry& eBase, const std::string& diff, bool mirror, bool extraKeys, bool forceAutoChart,
                           const std::string& chartFile, bool pagedGhx, const Chart* chart, const std::string& layerCache, bool residentEditor) {
     (void)residentEditor;
+    // The audio of the difficulty (Inst-<diff> and so on), and a cache key
+    // that tells it from the song's other difficulties (issue #275).
+    const SongEntry e = songForDiff(eBase, diff);
+    const std::string cacheId = eBase.diffAudio.count(diffKey(diff)) ? e.id + "|" + diffKey(diff) : e.id;
     Prepared p;
     std::vector<psych::ChartEvent> fileEvents;  // events.json's (for a .ghx read whole after all, issue #191)
     // A chart given instead of the song's own (the chart editor's preview,
@@ -259,8 +263,8 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         } else {
             std::lock_guard<std::mutex> lk(customMtx_);
             // A streamed copy (the menu's preview) does not hold all the samples.
-            if (customInstKey_ != e.id || !customInst_ || customInst_->stream) {
-                customInstKey_ = e.id;
+            if (customInstKey_ != cacheId || !customInst_ || customInst_->stream) {
+                customInstKey_ = cacheId;
                 customInst_ = loadOrNull(e.inst);
             }
             customCacheKey_.clear();
@@ -377,8 +381,19 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
             p.chart.difficulty = idx < e.diffs.size() ? e.diffs[idx] : diff;
         }
         // Psych keeps events in a separate events.json next to the charts.
+        const auto isDiffEvents = [&](const std::string& fn) {
+            return fn.size() > 12 && equalsI(fn.substr(0, 7), "events-") && equalsI(fn.substr(fn.size() - 5), ".json") &&
+                   diffKey(fn.substr(7, fn.size() - 12)) == diffKey(diff);
+        };
+        bool hasOwnEvents = false;
+        if (!given)
+            for (const fs::path& f : listDir(toPath(e.dataDir), false))
+                if (isDiffEvents(pathStr(f.filename()))) hasOwnEvents = true;
         for (const fs::path& f : given ? std::vector<fs::path>{} : listDir(toPath(e.dataDir), false)) {
-            if (!equalsI(pathStr(f.filename()), "events.json")) continue;
+            const std::string fn = pathStr(f.filename());
+            // events-<diff>.json is the difficulty's own (issue #275); it stands in for events.json.
+            const bool own = isDiffEvents(fn);
+            if (own ? false : (!equalsI(fn, "events.json") || hasOwnEvents)) continue;
             if (!p.eventsPath.empty()) p.ambiguousEvents = true;
             p.eventsPath = pathStr(f);
             p.eventsHash.clear();
@@ -402,29 +417,13 @@ Prepared Library::prepare(const SongEntry& e, const std::string& diff, bool mirr
         }
         {
             std::lock_guard<std::mutex> lk(customMtx_);
-            // Resolve difficulty tracks on disk and in mounted mod archives.
-            const auto selected = idx < e.diffs.size() ? e.diffs[idx] : diff;
-            const auto key = e.id + "\n" + songPathName(selected);
-            if (customCacheKey_ != key) {
-                std::string inst=e.inst, voices;
-                if(!e.inst.empty()){
-                    const auto folder=toPath(e.inst).parent_path();
-                    const auto suffix="-"+songPathName(selected);
-                    for(const auto& file:listDir(folder,false)){
-                        const auto ext=toLower(pathStr(file.extension()));
-                        if(ext!=".ogg" && ext!=".wav" && ext!=".mp3" && ext!=".flac")continue;
-                        const auto stem=songPathName(pathStr(file.stem()));
-                        if(stem=="inst"+suffix)inst=pathStr(file);
-                        if(stem=="voices"+suffix)voices=pathStr(file);
-                    }
-                }
-                std::printf("[difficulty-audio] %s -> %s\n",selected.c_str(),inst.c_str());
-                customCacheKey_ = key;
-                if (customInstKey_ != key) customInst_ = streamOrNull(inst);
-                customInstKey_ = key;
-                customVoices_ = streamOrNull(voices.empty()?e.voices:voices);
-                customVp_ = voices.empty()?streamOrNull(e.voicesP):nullptr;
-                customVo_ = voices.empty()?streamOrNull(e.voicesO):nullptr;
+            if (customCacheKey_ != cacheId) {
+                customCacheKey_ = cacheId;
+                if (customInstKey_ != cacheId) customInst_ = streamOrNull(e.inst);
+                customInstKey_ = cacheId;
+                customVoices_ = streamOrNull(e.voices);
+                customVp_ = streamOrNull(e.voicesP);
+                customVo_ = streamOrNull(e.voicesO);
             }
             p.inst = customInst_;
             if (customVp_ || customVo_) {
