@@ -1802,7 +1802,7 @@ static std::string codenameSongFor(const std::string& path) {
 // Split JSON charts (issue #285): merge <base>-1.json, <base>-2.json, ... into out.
 static void mergeNumericSplitJsonParts(const std::string& pathIn, const std::string& difficulty,
                                        Chart& out, bool extraKeys) {
-    if (!endsWithI(pathIn, ".json") || pathIn.size() <= 5) return;
+    if (!equalsI(std::filesystem::path(pathIn).filename().string(), "chart.json")) return;
     const std::string base = pathIn.substr(0, pathIn.size() - 5);
     std::error_code ec;
     int merged = 0;
