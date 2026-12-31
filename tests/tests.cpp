@@ -26,7 +26,9 @@
 #include <unistd.h>
 #endif
 
+#include "zstd.h"
 #include "hud_text.hpp"
+#include "ghx_chart.hpp"
 #include "ghx_split.hpp"
 #include "chart.hpp"
 #include "chart_binary.hpp"
@@ -1529,6 +1531,127 @@ static void testSession() {
     for (double t = 700; t <= 1300; t += 16.6) s.update(t);
     CHECK(s.counts[kDivine] == 0 && s.misses == 1);
 
+    // GHX7BIG1 arbitrary-precision BigInt nested Zstd container (> 2^64 notes)
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gh7_big_test";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        auto zpack = [](const std::string& raw, int lvl) -> std::string {
+            std::string out(ZSTD_compressBound(raw.size()) + 64, '\0');
+            size_t n = ZSTD_compress(out.data(), out.size(), raw.data(), raw.size(), lvl);
+            CHECK(!ZSTD_isError(n));
+            out.resize(n);
+            return out;
+        };
+        auto mkRec = [](double t, uint8_t lane, float hold = 0.0f) {
+            std::string r(16, '\0');
+            std::memcpy(r.data(), &t, 8);
+            r[8] = char(lane);
+            std::memcpy(r.data() + 9, &hold, 4);
+            return r;
+        };
+        const int leafBits = 12, fanBits = 8, depth = 8; // 2^12 leaf, 2^76 top block capacity
+        const size_t leafCap = size_t(1) << leafBits;
+        const size_t fanout = size_t(1) << fanBits;
+        Count totalSpam(1);
+        totalSpam.shiftLeft(76); // 75,557,863,725,914,323,419,136 (> 2^64)
+        const Count expectedTotal = Count(3) + totalSpam;
+
+        const std::string recA = mkRec(100.0, 0);
+        const std::string recB = mkRec(200.0, 1);
+        const std::string recC = mkRec(300.0, 2);
+        const std::string recSpam = mkRec(500.0, 4);
+
+        // Leaf 0: [3 explicit notes in section 0, leafCap-3 copies of spam note in section 1]
+        std::string raw0;
+        raw0.reserve(leafCap * 16);
+        raw0 += recA + recB + recC;
+        for (size_t i = 3; i < leafCap; ++i) raw0 += recSpam;
+        const std::string zLeaf0 = zpack(raw0, 3);
+
+        // Uniform spam leaf (leafCap copies of recSpam) and pure uniform internal frames u[0..7]
+        std::string rawSpam;
+        rawSpam.reserve(leafCap * 16);
+        for (size_t i = 0; i < leafCap; ++i) rawSpam += recSpam;
+        std::vector<std::string> u(depth + 1);
+        u[0] = zpack(rawSpam, 3);
+        for (int d = 1; d <= depth; ++d) {
+            std::string inner;
+            inner.reserve(fanout * u[d - 1].size());
+            for (size_t k = 0; k < fanout; ++k) inner += u[d - 1];
+            u[d] = zpack(inner, 3);
+        }
+        // Build leading mixed branch [leaf0, (fanout-1) * u] up to depth
+        std::string lead = zLeaf0;
+        for (int d = 1; d <= depth; ++d) {
+            std::string inner = lead;
+            for (size_t k = 1; k < fanout; ++k) inner += u[d - 1];
+            lead = zpack(inner, 3);
+        }
+        // Block 1 has count = totalSpam (1 uniform u[depth]) except offset by 3 -> 2 top blocks:
+        // Block 0 covers [0, 2^76): lead
+        // Block 1 covers [2^76, 2^76 + 3): just 3 notes in trailing partial leaf
+        std::string rawTail = recSpam + recSpam + recSpam;
+        std::string tail = zpack(rawTail, 3);
+        for (int d = 1; d <= depth; ++d) tail = zpack(tail, 3);
+
+        const std::string metaJson =
+            std::string(R"({"song":{"song":"BigTest","bpm":120,"speed":4,"needsVoices":false},)") +
+            R"("types":[],"stage":{"player1":"bf","player2":"dad","gfVersion":"gf","stage":"stage"},)" +
+            R"("events":[],"sections":[{"lengthInSteps":16,"mustHitSection":true},)" +
+            R"({"lengthInSteps":16,"mustHitSection":false,"changeBPM":true,"bpm":120000,"sectionBeats":4000}],)" +
+            R"("starts":["0","3",")" + expectedTotal.str() + R"("]})";
+        const std::string metaZ = zpack(metaJson, 3);
+
+        auto writeGhx7File = [&](const std::filesystem::path& p, const std::string& b0, const std::string& b1, uint32_t tailTerm) {
+            std::ofstream f(p, std::ios::binary);
+            f.write("GHX7BIG1", 8);
+            const uint8_t hdr[4] = {uint8_t(leafBits), uint8_t(fanBits), uint8_t(depth), 0};
+            f.write(reinterpret_cast<const char*>(hdr), 4);
+            auto w32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            w32(uint32_t(metaZ.size()));
+            f.write(metaZ.data(), metaZ.size());
+            w32(uint32_t(b0.size()));
+            f.write(b0.data(), b0.size());
+            w32(uint32_t(b1.size()));
+            f.write(b1.data(), b1.size());
+            w32(tailTerm);
+        };
+
+        const std::filesystem::path okPath = dir / "big7.ghx";
+        writeGhx7File(okPath, lead, tail, 0);
+        CHECK(isSplitGhxFile(okPath.string()));
+        CHECK(isGhxChart(okPath.string()));
+        SplitGhxInfo binfo;
+        std::string berr;
+        CHECK(readSplitGhxInfo(okPath.string(), binfo, berr) && binfo.version == 7 && binfo.notes == expectedTotal);
+
+        std::string bsk;
+        StreamedNotes bsn;
+        bool bListed = false;
+        CHECK(readSplitGhx(okPath.string(), bsk, bsn, berr, nullptr, &bListed, 1000, 1000) && bListed);
+        CHECK(streamedTotal(bsn) == expectedTotal);
+
+        Chart bigChart;
+        CHECK(loadChartFile(okPath.string(), "Normal", bigChart, berr));
+        CHECK((bigChart.playerNotes + bigChart.opponentNotes) == expectedTotal);
+        CHECK(!bigChart.compressedSpam && bigChart.notes.size() == 4);
+
+        Session bigSess;
+        bigSess.init(bigChart, SessionConfig{});
+        bigSess.setCpu(true, -1e9);
+        for (double t = 0; t <= 1000; t += 16.6) bigSess.update(t);
+        CHECK((bigSess.judged() + bigSess.opponentHits) == expectedTotal && bigSess.misses == 0);
+
+        // Tamper checks: corrupt block 1 count mismatch and trailing non-zero terminator must be rejected
+        const std::filesystem::path badPath1 = dir / "bad1.ghx";
+        writeGhx7File(badPath1, lead, zpack(recSpam, 3), 0);
+        CHECK(!readSplitGhx(badPath1.string(), bsk, bsn, berr, nullptr, &bListed, 1000, 1000));
+        const std::filesystem::path badPath2 = dir / "bad2.ghx";
+        writeGhx7File(badPath2, lead, tail, 1);
+        CHECK(!readSplitGhxInfo(badPath2.string(), binfo, berr));
+        std::filesystem::remove_all(dir);
+    }
     // Split JSON charts (issue #285): <base>.json + <base>-1.json + <base>-2.json
     {
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gh_split_json_test";
