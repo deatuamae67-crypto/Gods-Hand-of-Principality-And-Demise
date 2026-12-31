@@ -89,6 +89,12 @@ void Library::scan(const std::string& baseDir, const std::function<void(const st
 const SongEntry* Library::find(const std::string& id) const {
     for (const SongEntry& e : songs_)
         if (e.id == id) return &e;
+    if (id.rfind("custom:", 0) == 0) {
+        const size_t slash = id.rfind('/');
+        const std::string key = slash != std::string::npos ? id.substr(slash + 1) : id.substr(7);
+        for (const SongEntry& e : songs_)
+            if (!e.builtin && e.songKey == key) return &e;
+    }
     return nullptr;
 }
 
