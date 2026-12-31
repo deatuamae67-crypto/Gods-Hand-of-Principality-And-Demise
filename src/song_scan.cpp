@@ -1662,7 +1662,7 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         if (merged[i] || songs[i].autoChart || songs[i].songKey.empty() || songs[i].inst.empty()) continue;
         SongEntry& a = songs[i];
         for (size_t j = 0; j < songs.size(); ++j) {
-            if (i == j || merged[j] || songs[j].autoChart || songs[j].songKey != a.songKey) continue;
+            if (i == j || merged[j] || songs[j].autoChart || (songs[j].songKey != a.songKey && fuzzyKey(songs[j].title) != fuzzyKey(a.title))) continue;
             const SongEntry& b = songs[j];
             if (!b.inst.empty() && b.inst != a.inst) continue;
             for (size_t k = 0; k < b.diffs.size() && k < b.chartPaths.size(); ++k) {
