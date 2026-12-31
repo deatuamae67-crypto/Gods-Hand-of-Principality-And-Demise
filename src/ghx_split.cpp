@@ -2043,6 +2043,7 @@ void readDedup(Source& src, Whole& w, const ReadHooks* hooks, const PlaceSink* s
 }
 
 #include "ghx_absolute.inc"
+#include "ghx_big.inc"
 
 void readWhole(const std::string& path, Whole& w, const ReadHooks& hooks, const PlaceSink& sink) {
     Source src(path);
@@ -2174,7 +2175,7 @@ bool isSplitGhxFile(const std::string& path) {
         std::string err;
         if (!b.open(path, err)) return false;
         char m[4];
-        return b.read(m, 4) && (std::memcmp(m, kMagic, 4) == 0 || std::memcmp(m, "GHX5", 4) == 0 || std::memcmp(m, "GHX6", 4) == 0);
+        return b.read(m, 4) && (std::memcmp(m, kMagic, 4) == 0 || std::memcmp(m, "GHX5", 4) == 0 || std::memcmp(m, "GHX6", 4) == 0 || std::memcmp(m, "GHX7", 4) == 0);
     } catch (...) {
         return false;
     }

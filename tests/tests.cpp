@@ -1,4 +1,5 @@
 #include <fstream>
+#include "ghx_big.inc"
 // God's Hand of Principality and Demise. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 
@@ -1529,6 +1530,24 @@ static void testSession() {
     for (double t = 700; t <= 1300; t += 16.6) s.update(t);
     CHECK(s.counts[kDivine] == 0 && s.misses == 1);
 
+    // GHX7BIG1 arbitrary-precision BigInt container: 2^64 (18446744073709551616)
+    {
+        struct MemSrc {
+            std::string data;
+            uint64_t size() const { return data.size(); }
+            std::string read(uint64_t off, size_t n) const {
+                return off < data.size() ? data.substr(size_t(off), n) : std::string();
+            }
+        } src;
+        src.data = "GHX7BIG1";
+        // uint32_t len = 9 (big-endian 2^64: 0x01 followed by 8 zero bytes)
+        src.data.append("\x09\x00\x00\x00", 4);
+        src.data.push_back('\x01');
+        src.data.append(8, '\x00');
+        CHECK(ghxbig::isBigGhx(src));
+        const std::string tot = ghxbig::readBigGhxTotal(src);
+        CHECK(tot == "18446744073709551616");
+    }
     // Split JSON charts (issue #285): <base>.json + <base>-1.json + <base>-2.json
     {
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gh_split_json_test";
