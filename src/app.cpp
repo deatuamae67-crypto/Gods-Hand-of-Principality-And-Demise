@@ -1350,7 +1350,11 @@ void App::frame() {
         const size_t at = renderAudio_.size();
         renderAudio_.resize(at + size_t(to - from) * 2);
         mixer.mixOffline(renderAudio_.data() + at, to - from);
-        if (whole && settings.renderFpsInVideo) drawFpsPanel();
+        if (whole && settings.renderFpsInVideo) {
+            BeginTextureMode(renderer.target());
+            drawFpsPanel();
+            EndTextureMode();
+        }
         if (!whole) {
         } else if (!renderer.captureFrame()) {
             stopRender();
