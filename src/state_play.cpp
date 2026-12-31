@@ -1875,6 +1875,7 @@ void PlayState::handleNoteEvents() {
 }
 
 void PlayState::processChartEvents() {
+    if (songMs_ < 0) return;  // defer chart events until the song starts (#273)
     while (eventIdx_ < chart_.events.size() && chart_.events[eventIdx_].timeMs <= songMs_) {
         const psych::ChartEvent e = chart_.events[eventIdx_++];
         handleBuiltinEvent(e);

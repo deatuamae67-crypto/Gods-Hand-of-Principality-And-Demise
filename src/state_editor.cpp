@@ -1933,9 +1933,10 @@ private:
                 e.name = eventNames_.empty() ? std::string("Hey!") : eventNames_[size_t(eventIdx_)];
                 e.v1 = eventV1_;
                 e.v2 = eventV2_;
-                const int copies = eventSpam_ ? int(std::clamp(eventCopies_, 1.0, 10000.0)) : 1;
-                for (int k = 0; k < copies; ++k) {
-                    e.timeMs = et + k * eventSpacingMs_;
+                if (eventSpam_) {
+                    const double stepMs = std::max(1.0, eventSpacingMs_);
+                    edtools::spamEvents(events_, et, e.name, e.v1, e.v2, std::clamp(eventCopies_, 1.0, 10000.0), 1.0, stepMs, 10000);
+                } else {
                     events_.push_back(e);
                 }
                 sortEvents();
