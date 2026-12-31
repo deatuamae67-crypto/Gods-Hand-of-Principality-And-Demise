@@ -1,4 +1,4 @@
-# Pulseforge Rewrite 3.0.9 (GHX)
+# Pulseforge Rewrite 3.1.0 (GHX)
 
 *Called God's Hand of Principality and Demise up to 2.7.0 (renamed in 2.8.0, issue #114).*
 

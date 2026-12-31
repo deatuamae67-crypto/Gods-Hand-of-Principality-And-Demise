@@ -1771,3 +1771,6 @@ ON: while a song loads, every picture its notes use - the notes, receptors, hold
 
 Export GHX5WR (notes and timing)	Exporter GHX5WR (notes et temps)
 GHX5WR requires individual normal notes without events	GHX5WR exige des notes normales individuelles sans événements
+Render FPS after rendering	FPS de rendu après le rendu
+Text font	Police du texte
+Show FPS in rendered video	Afficher les FPS dans la vidéo rendue
