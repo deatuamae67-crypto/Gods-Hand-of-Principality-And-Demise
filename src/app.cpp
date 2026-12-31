@@ -1352,7 +1352,7 @@ void App::frame() {
         mixer.mixOffline(renderAudio_.data() + at, to - from);
         if (whole && settings.renderFpsInVideo) {
             BeginTextureMode(renderer.target());
-            drawFpsPanel();
+            drawFpsPanel(renderer.target().texture.width, renderer.target().texture.height);
             EndTextureMode();
         }
         if (!whole) {
@@ -1387,7 +1387,8 @@ void App::frame() {
     }
     gfx::endCanvas();
     gfx::drawLetterbox(!(state_ && state_->wide()));  // issue #200: a screen across the whole window
-    drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
+    if (!(renderer.active() && settings.renderFpsInVideo))
+        drawFpsPanel();  // the window's own top left corner, over everything (issue #36)
     if (touchMode) {
         TouchLook look;  // Options > MOBILE CONTROLS (issue #221)
         look.style = settings.hitboxStyle;
@@ -1486,7 +1487,7 @@ void App::applyTextFont() {
     gfx::setUiFont(f);
 }
 
-void App::drawFpsPanel() {
+void App::drawFpsPanel(int targetW, int targetH) {
     applyTextFont();
     const Settings& s = settings;
     const bool rec = renderer.active();  // Render Mode: the video's size and frame rate in the corner
@@ -1550,7 +1551,8 @@ void App::drawFpsPanel() {
         // corner, a little in from it, is always on the screen - beside the
         // touch buttons in the black bar (issue #239, iPhones as Android).
         const Vector2 o = gfx::canvasOrigin();
-        const float m = std::max(8.0f, float(GetScreenHeight()) * 0.03f);
+        const int sh = targetH > 0 ? targetH : GetScreenHeight();
+        const float m = std::max(8.0f, float(sh) * 0.03f);
         px = std::max(px, o.x + m);
         py = std::max(py, o.y + m);
     }

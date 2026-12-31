@@ -453,7 +453,7 @@ private:
     std::string startNotice_;
     // The FPS counter and what Options adds under it (memory, frame times,
     // processor use, hardware), sampled twice a second.
-    void drawFpsPanel();
+    void drawFpsPanel(int targetW = 0, int targetH = 0);
     double statsAt_ = -10, cpuAt_ = 0, cpuSecs_ = 0;
     float fpsPanelW_ = 0, fpsPanelH_ = 0;  // the FPS panel's size (it fits its lines)
     float fpsPanelBottom_ = 0;             // fpsPanelBottom()
