@@ -375,7 +375,8 @@ struct Settings {
     // game's own frame rate - put as kRenderFpsTextNames says.
     bool renderFpsShow = true;
     bool realFpsShow = true;
-    bool renderFpsAfter = true;  // keep the last render's FPS in the counter after rendering (issue #270)
+    bool renderFpsAfter = true;
+    bool renderFpsInVideo = false;  // draw the FPS panel inside the rendered video (issue #283)  // keep the last render's FPS in the counter after rendering (issue #270)
     int renderFpsText = kRenderFpsParen;
     // Options > RENDER MODE VIDEOS (issue #263): Rendering Mode records every
     // song started from Freeplay or Story Mode to a video, as RENDER MODE on
@@ -881,6 +882,7 @@ struct Settings {
         f("renderFpsShow", renderFpsShow);
         f("realFpsShow", realFpsShow);
         f("renderFpsAfter", renderFpsAfter);
+        f("renderFpsInVideo", renderFpsInVideo);
         f("renderFpsText", renderFpsText, 0, kRenderFpsTextCount - 1);
         f("renderingMode", renderingMode);
         f("renderMenu", renderMenu);

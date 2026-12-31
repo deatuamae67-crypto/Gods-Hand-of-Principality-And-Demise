@@ -660,6 +660,7 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
              &s.realFpsShow},
             {Row::Bool, "Render FPS after rendering", "After a song is recorded: the video's frame rate and the rendering speed \
 stay in the FPS counter (even with Show FPS off) until the next song is recorded.", &s.renderFpsAfter},
+            {Row::Bool, "Show FPS in rendered video", "Include the FPS counter inside the rendered video itself.", &s.renderFpsInVideo},
             {Row::Choice, "Rendering Mode text", "How FPS while rendering > Rendering Mode puts the video's frame rate (60) and "
              "the real one (43); with one of them off, the other alone.", nullptr, nullptr, 0, 0, 0, &s.renderFpsText,
              {kRenderFpsParen, kRenderFpsRealTime, kRenderFpsRealFps, kRenderFpsBar, kRenderFpsVideo, kRenderFpsCaps},

@@ -2213,6 +2213,8 @@ void PlayState::changeCharacter(int who, const std::string& name) {
         sc.order.insert(it == sc.order.end() ? sc.order.end() : it + 1, next);
     }
     charCache_[std::to_string(who) + ":" + (slot ? slot->name : "")] = slot;
+    next->holdTimer = 0;
+    next->dance();
     slot = next;
     renderer_.preload(sc);
     if (!customBarColors_ && who < 2) {
