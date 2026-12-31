@@ -1655,35 +1655,6 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
         }
     }
 
-    // Merge add-on difficulties (e.g. abode-explicit) into the main song entry
-    // when they share the same songKey and have no separate audio of their own.
-    std::vector<bool> merged(songs.size(), false);
-    for (size_t i = 0; i < songs.size(); ++i) {
-        if (merged[i] || songs[i].autoChart || songs[i].songKey.empty() || songs[i].inst.empty()) continue;
-        SongEntry& a = songs[i];
-        for (size_t j = 0; j < songs.size(); ++j) {
-            if (i == j || merged[j] || songs[j].autoChart || songs[j].songKey != a.songKey) continue;
-            const SongEntry& b = songs[j];
-            if (!b.inst.empty() && b.inst != a.inst) continue;
-            for (size_t k = 0; k < b.diffs.size() && k < b.chartPaths.size(); ++k) {
-                bool dup = false;
-                for (const std::string& d : a.diffs)
-                    if (equalsI(d, b.diffs[k])) { dup = true; break; }
-                if (!dup) {
-                    a.diffs.push_back(b.diffs[k]);
-                    a.chartPaths.push_back(b.chartPaths[k]);
-                }
-            }
-            merged[j] = true;
-        }
-    }
-    if (std::any_of(merged.begin(), merged.end(), [](bool m) { return m; })) {
-        std::vector<SongEntry> kept;
-        kept.reserve(songs.size());
-        for (size_t i = 0; i < songs.size(); ++i)
-            if (!merged[i]) kept.push_back(std::move(songs[i]));
-        songs.swap(kept);
-    }
 }
 
 std::vector<std::string> sharedRootsFor(const SongScan& scan, const SongEntry& e) {
