@@ -92,3 +92,5 @@ preserve "chart requests"
 
 # Chart-only add-on. Uses the locally installed Chart Requests audio.
 preserve "abode-explicit"
+# Separate chart-only pack, using Chart Requests audio.
+preserve "abode-zenith"
