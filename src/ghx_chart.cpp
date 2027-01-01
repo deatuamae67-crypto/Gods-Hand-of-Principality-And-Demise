@@ -264,9 +264,9 @@ GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
     if(endsWithI(path,"-layered.ghx") && isLayeredSource(path)) {
         try {
-            auto stream=vfs::openStreambuf(path);
-            layered::check(bool(stream));
-            std::istream in(stream.get());
+            std::string payload;
+            layered::check(vfs::read(path,payload,32ULL<<20));
+            std::istringstream in(std::move(payload));
             json::Document doc;
             if(!doc.parse(layered::header(in)))return look;
             const auto& song=layeredSongOf(doc);
@@ -458,9 +458,9 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
     if(usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
         if(endsWithI(path,"-layered.ghx") && isLayeredSource(path)) {
-            auto stream=vfs::openStreambuf(path);
-            layered::check(bool(stream));
-            std::istream in(stream.get());
+            std::string payload;
+            layered::check(vfs::read(path,payload,32ULL<<20));
+            std::istringstream in(std::move(payload));
             auto text=layered::header(in);
             json::Document d;
             layered::check(d.parse(text));
