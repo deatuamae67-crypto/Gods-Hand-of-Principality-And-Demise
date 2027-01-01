@@ -357,7 +357,11 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
             const SniffSource& s = sources[i];
             if (s.midi || s.streamed || !s.project || s.pattern != kFlpWholeSong || !s.project->arranged()) continue;
             useAcc[i] = true;
-            for (const FlpNote& n : flpSongNotes(*s.project, -1, true)) accNotes[i][n.channel].push_back(n);
+            for (const auto& channel : s.channels) {
+                if (channel.role == SniffRole::Off || channel.index < 0) continue;
+                if (!accNotes[i].count(channel.index))
+                    accNotes[i].emplace(channel.index, flpSongNotes(*s.project, channel.index, true));
+            }
         }
     }
     auto chanNotes = [&](size_t i, const SniffChannel& c) -> const std::vector<FlpNote>* {
