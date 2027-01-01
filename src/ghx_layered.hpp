@@ -1,5 +1,6 @@
 #pragma once
 #include "count.hpp"
+#include <map>
 #include "zstd.h"
 #include <algorithm>
 #include <type_traits>
@@ -56,7 +57,9 @@ void blocks(std::istream& f, size_t sections, Emit emit) {
     check(dctx.p != nullptr);
     const size_t maxFrameComp = ZSTD_compressBound(kMaxFrameUncompressed);
     size_t prev = 0, steps = 0, rows = 0;
-    uint64_t budget = uint64_t(64) << 30;
+    uint64_t budget = uint64_t(1) << 30;
+    std::map<std::pair<size_t,std::string>,std::pair<unsigned,Count>> taps;
+    size_t cached = 0;
     std::string y;
     while (f.peek() != EOF) {
         size_t s = le(bytes(f, 2, 2)), width = le(bytes(f, 1, 1)), depth = le(bytes(f, 2, 2));
@@ -68,6 +71,16 @@ void blocks(std::istream& f, size_t sections, Emit emit) {
         prev = s;
         const size_t origDepth = depth;
         auto x = bytes(f, n, maxFrameComp);
+        std::pair<size_t,std::string> key;
+        if (depth > 1) {
+            key = {depth,x};
+            auto it = taps.find(key);
+            if (it != taps.end()) {
+                check(++rows <= 1000000);
+                emit(s,t,it->second.first,0,0,false,it->second.second);
+                continue;
+            }
+        }
         Count copies(1);
         while (depth--) {
             auto len = ZSTD_getFrameContentSize(x.data(), x.size());
@@ -99,7 +112,12 @@ void blocks(std::istream& f, size_t sections, Emit emit) {
                      Count(1));
             }
         } else if ((unsigned char)x.front() < 8 && std::all_of(x.begin(), x.end(), [&](char c) { return c == x.front(); })) {
-            send(static_cast<unsigned char>(x.front()), 0, 0, false, copies.times(x.size()));
+            auto count = copies.times(x.size());
+            if (origDepth > 1 && cached + key.second.size() <= (8u<<20) && taps.size()<4096) {
+                cached += key.second.size();
+                taps.emplace(std::move(key), std::make_pair(unsigned(x.front()), count));
+            }
+            send(static_cast<unsigned char>(x.front()), 0, 0, false, count);
         } else {
             check(origDepth == 1 && copies == Count(1));
             for (unsigned char c : x) {
