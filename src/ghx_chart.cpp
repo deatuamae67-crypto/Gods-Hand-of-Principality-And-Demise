@@ -1,6 +1,8 @@
 // Pulseforge Rewrite. Copyright (c) 2026 deatuamae67-crypto.
 // All rights reserved; see LICENSE. Forking is not allowed: contribute through issues.
 #include "ghxs_source.hpp"
+#include "ghx_layered.hpp"
+#include "chart_stream.hpp"
 #include "ghx_chart.hpp"
 #include "ghx_listed.hpp"
 #include "ghx_split.hpp"
@@ -251,6 +253,20 @@ bool lookKey(const std::string& path,std::string& key) {
 }
 GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
+    if(endsWithI(path,"-layered.ghx") && layered::probe(utf8path(path))) {
+        try {
+            std::ifstream in(utf8path(path),std::ios::binary);
+            json::Document doc;
+            if(!doc.parse(layered::header(in)))return look;
+            const auto& song=songOf(doc);
+            look.song=doc.strOr(doc.get(song,"song"),"");
+            look.player2=doc.strOr(doc.get(song,"player2"),"");
+            look.stage=doc.strOr(doc.get(song,"stage"),"");
+            look.ok=look.named=look.songOk=look.split=true;
+            look.notes=0; // no total declared in this format
+        } catch(const std::exception&) {}
+        return look;
+    }
 #ifdef GH_ENABLE_GHX
     if(endsWithI(path,".ghx5wr")){
         try {
@@ -429,6 +445,42 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
     if(listed)*listed=false;
     if(usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
+        if(endsWithI(path,"-layered.ghx") && layered::probe(utf8path(path))) {
+            std::ifstream in(utf8path(path),std::ios::binary);
+            auto text=layered::header(in);
+            json::Document d;
+            layered::check(d.parse(text));
+            auto sections=d.get(songOf(d),"notes");
+            auto types=d.get(d.root(),"types");
+            layered::check(sections && sections->type==json::Type::Array && d.size(*sections)<=65536 &&
+                           types && types->type==json::Type::Array && d.size(*types)<=255);
+            for(size_t i=0;i<d.size(*sections);++i) {
+                auto a=d.get(d.at(*sections,i),"sectionNotes");
+                layered::check(a && a->type==json::Type::Array && d.size(*a)==1 &&
+                    json::Document::num(d.get(d.at(*a,0),"__gh_stream"),-1)==double(i));
+            }
+            StreamedNotes loaded;
+            StreamedNotesBuilder builder(loaded);
+            size_t opened=0;
+            layered::blocks(in,d.size(*sections),[&](size_t s,double t,unsigned lane,double h,unsigned type,bool alt,const Count& copies){
+                while(opened<=s){builder.beginArray();++opened;}
+                layered::check(type<=d.size(*types));
+                std::string name;
+                if(type) {
+                    auto label=d.str(d.at(*types,type-1));
+                    layered::check(label.size()<=256);
+                    name.assign(label);
+                }
+                builder.addCount(t,int(lane),h,name,copies,alt);
+            });
+            while(opened<d.size(*sections)){builder.beginArray();++opened;}
+            builder.finish();
+            skeleton=std::move(text);
+            sn=std::move(loaded);
+            if(autoChart)*autoChart=false;
+            if(listed)*listed=true;
+            return true;
+        }
 #ifdef GH_ENABLE_GHX
         if(endsWithI(path,".ghx5wr")){
             sn=StreamedNotes{};
