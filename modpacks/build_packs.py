@@ -43,13 +43,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def packed_ghx(path):
-    """A split .ghx packed with the engine's own context mixing (3.0.5: "GHXB",
-    version 3) packs no smaller: stored, read where it is."""
+    """A .ghx packed with the engine's context mixing ("GHXB", versions 3 and 4)
+    or nested Zstd containers ("GHX5".."GHX7") packs no smaller: stored, read where it is."""
     if not path.lower().endswith('.ghx'):
         return False
     try:
         with open(path, 'rb') as f:
-            return f.read(5) == b'GHXB\x03'
+            head = f.read(5)
+        return len(head) >= 5 and ((head[:4] == b'GHXB' and head[4] in (3, 4)) or head[:4] in (b'GHX5', b'GHX6', b'GHX7'))
     except OSError:
         return False
 

@@ -94,3 +94,5 @@ preserve "chart requests"
 preserve "abode-explicit"
 # Separate chart-only pack, using Chart Requests audio.
 preserve "abode-zenith"
+# Siphon Feeder (FL Studio-accurate SNIFF chart, audio and synced BGA video).
+local siphon-feeder
