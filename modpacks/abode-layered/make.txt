@@ -1,0 +1,3 @@
+zip GodsHand-mod-abode-layered.zip
+copy "abode-layered/data/abode-of-the-dead/abode-of-the-dead-layered.ghx" data/abode-of-the-dead/abode-of-the-dead-layered.ghx
+copy "abode-layered/README.txt" README.txt
