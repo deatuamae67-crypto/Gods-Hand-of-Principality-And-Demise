@@ -50,7 +50,7 @@ def packed_ghx(path):
     try:
         with open(path, 'rb') as f:
             head = f.read(5)
-        return len(head) >= 5 and ((head[:4] == b'GHXB' and head[4] in (3, 4)) or head[:4] in (b'GHX5', b'GHX6', b'GHX7'))
+        return len(head) >= 5 and ((head[:4] == b'GHXB' and head[4] in (3, 4)) or head[:4] in (b'GHX5', b'GHX6', b'GHX7', b'GHXL'))
     except OSError:
         return False
 
