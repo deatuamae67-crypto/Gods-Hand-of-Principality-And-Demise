@@ -2331,7 +2331,7 @@ void testLayered(const fs::path& base) {
         appendLe(out, width, 1);
         appendLe(out, depth, 2);
         appendLe(out, frame.size(), 4);
-        appendLe(out, std::bit_cast<uint64_t>(anchor), 8);
+        appendLe(out, layered::bitCast<uint64_t>(anchor), 8);
         out.append(frame);
     };
     auto makeHeader = [&](std::string_view manifest) {
@@ -2342,9 +2342,9 @@ void testLayered(const fs::path& base) {
     };
     auto makeWidth16 = [&](double t, uint8_t noteData, float hold, uint8_t typeId, uint8_t alt) {
         std::string r;
-        appendLe(r, std::bit_cast<uint64_t>(t), 8);
+        appendLe(r, layered::bitCast<uint64_t>(t), 8);
         r += char(noteData);
-        appendLe(r, std::bit_cast<uint32_t>(hold), 4);
+        appendLe(r, layered::bitCast<uint32_t>(hold), 4);
         r += char(typeId);
         r += char(alt);
         r += char(0);

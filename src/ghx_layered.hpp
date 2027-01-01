@@ -2,7 +2,7 @@
 #include "count.hpp"
 #include "zstd.h"
 #include <algorithm>
-#include <bit>
+#include <type_traits>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -14,6 +14,14 @@
 namespace gh::layered {
 inline constexpr size_t kMaxManifestBytes = size_t(64) << 20;
 inline constexpr size_t kMaxFrameUncompressed = size_t(1) << 20;
+
+template <class To, class From>
+inline To bitCast(const From& src) noexcept {
+    static_assert(sizeof(To) == sizeof(From) && std::is_trivially_copyable_v<To> && std::is_trivially_copyable_v<From>);
+    To dst{};
+    std::memcpy(&dst, &src, sizeof(To));
+    return dst;
+}
 inline void check(bool valid) {
     if (!valid) throw std::runtime_error("Invalid GHXL0001 stream or budget exceeded");
 }
@@ -53,7 +61,7 @@ void blocks(std::istream& f, size_t sections, Emit emit) {
     while (f.peek() != EOF) {
         size_t s = le(bytes(f, 2, 2)), width = le(bytes(f, 1, 1)), depth = le(bytes(f, 2, 2));
         auto n = le(bytes(f, 4, 4));
-        double t = std::bit_cast<double>(le(bytes(f, 8, 8)));
+        double t = bitCast<double>(le(bytes(f, 8, 8)));
         steps += depth;
         check(s >= prev && s < sections && depth && depth <= 512 && steps <= 600000 && std::isfinite(t) && t >= 0 && t < 1e12 &&
               (width == 1 || (width == 16 && depth == 1)));
@@ -85,9 +93,9 @@ void blocks(std::istream& f, size_t sections, Emit emit) {
         if (width == 16) {
             check(x.size() % 16 == 0);
             for (std::string_view v = x; !v.empty(); v.remove_prefix(16)) {
-                t = std::bit_cast<double>(le(v.substr(0, 8)));
+                t = bitCast<double>(le(v.substr(0, 8)));
                 check((unsigned char)v[14] <= 1 && !v[15]);
-                send((unsigned char)v[8], std::bit_cast<float>(uint32_t(le(v.substr(9, 4)))), (unsigned char)v[13], v[14] != 0,
+                send((unsigned char)v[8], bitCast<float>(uint32_t(le(v.substr(9, 4)))), (unsigned char)v[13], v[14] != 0,
                      Count(1));
             }
         } else if ((unsigned char)x.front() < 8 && std::all_of(x.begin(), x.end(), [&](char c) { return c == x.front(); })) {
