@@ -272,6 +272,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
 
     std::map<int, PatternNotes> patterns;
     std::vector<Clip> clips;
+    std::vector<std::pair<int,std::vector<Clip>>> lists;
+    int arrangement=0, selected=-1;
     std::vector<std::string> channelNames;
     std::vector<int> nameRank;  // 2: the channel's own name, 1: its plugin's
     std::vector<bool> channelUsed;
@@ -381,7 +383,9 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             if (!cut && left && !in.skip(left)) cut = true;
             continue;
         }
-        if (isData && id == 0xE9 && !havePlaylist) {
+        if (id==0x63) arrangement=int(value);
+        if (id==0x64) selected=int(value);
+        if (isData && id == 0xE9) {
             // The playlist (the first arrangement's), a piece at a time: a
             // project of millions of clips (issue #36's 467 GB one) keeps a
             // playlist of gigabytes. Its records are 88 bytes from FL Studio
@@ -427,7 +431,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
                 left -= n;
                 report();
             }
-            st.playlistClips = clips.size();
+            lists.emplace_back(arrangement,std::move(clips));
+            clips.clear();
             havePlaylist = true;
             continue;
         }
@@ -472,6 +477,13 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         }
     }
     closeFile(f);
+    if (!lists.empty()) {
+        auto* chosen=&lists.front();
+        for(auto& list:lists) if(list.first==selected) chosen=&list;
+        clips=std::move(chosen->second);
+        lists.clear();
+        st.playlistClips=clips.size();
+    }
     if (stopped()) {
         err = "stopped";
         return false;
