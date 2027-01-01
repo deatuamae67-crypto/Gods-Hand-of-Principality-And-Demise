@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "common.hpp"
+#include "flp_song.hpp"
 #include "json_merge.hpp"
 
 namespace gh {
@@ -221,14 +222,21 @@ void sniffDefaultRoles(SniffSource& s) {
                 return;
             }
     }
-    // Instruments: the first the player's, the second the opponent's, the others the player's.
+    // Named channels (Opp/Dad/Enemy vs Player/BF) override positional side;
+    // otherwise the first instrument is the player's, the second the opponent's
+    // (swapping fallback if instrument 0 already claimed Opponent).
     std::vector<std::string> instruments;
+    bool firstOpp = false;
     for (SniffChannel& c : s.channels) {
-        const std::string b = toLower(baseName(c.name));
+        const std::string rawBase = baseName(c.name);
+        const std::string b = toLower(rawBase);
         auto it = std::find(instruments.begin(), instruments.end(), b);
         const size_t k = size_t(it - instruments.begin());
         if (it == instruments.end()) instruments.push_back(b);
-        c.role = k == 1 ? SniffRole::Opponent : SniffRole::Player;
+        const int named = flpChannelNamedSide(rawBase);
+        if (k == 0 && named == 0) firstOpp = true;
+        if (named >= 0) c.role = named == 0 ? SniffRole::Opponent : SniffRole::Player;
+        else c.role = (firstOpp ? k == 0 : k == 1) ? SniffRole::Opponent : SniffRole::Player;
         c.alt = altName(c.name);
     }
 }
@@ -340,6 +348,26 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     for (const TempoPoint& t : tempo) grid.tempo.push_back({t.timeMs, std::clamp(std::isfinite(t.bpm) ? t.bpm : 120.0, 1.0, 100000.0), 0});
     grid.finalize(grid.tempo.front().bpm);
 
+    // When flpAccurate is set, FL Studio whole-song sources skip muted clips and
+    // cut overlapping clips of the same pattern instead of stacking them.
+    std::vector<std::map<int, std::vector<FlpNote>>> accNotes(sources.size());
+    std::vector<bool> useAcc(sources.size(), false);
+    if (opt.flpAccurate) {
+        for (size_t i = 0; i < sources.size(); ++i) {
+            const SniffSource& s = sources[i];
+            if (s.midi || s.streamed || !s.project || s.pattern != kFlpWholeSong || !s.project->arranged()) continue;
+            useAcc[i] = true;
+            for (const FlpNote& n : flpSongNotes(*s.project, -1, true)) accNotes[i][n.channel].push_back(n);
+        }
+    }
+    auto chanNotes = [&](size_t i, const SniffChannel& c) -> const std::vector<FlpNote>* {
+        if (useAcc[i]) {
+            const auto it = accNotes[i].find(c.index);
+            return it == accNotes[i].end() ? nullptr : &it->second;
+        }
+        return c.notes.get();
+    };
+
     // Where each file starts: overlaid, or one after another.
     inf.startBeat.assign(sources.size(), 0.0);
     std::vector<double> firstBeat(sources.size(), 0), lastBeat(sources.size(), 0), span(sources.size(), 0);
@@ -348,11 +376,12 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
         const SniffSource& s = sources[i];
         const double tpb = std::max(1.0, s.ticksPerBeat());
         for (const SniffChannel& c : s.channels) {
-            if (c.role == SniffRole::Off || !c.notes || c.notes->empty()) continue;
-            const double f = c.notes->front().time / tpb, l = c.notes->back().time / tpb;
+            const auto* cn = chanNotes(i, c);
+            if (c.role == SniffRole::Off || !cn || cn->empty()) continue;
+            const double f = cn->front().time / tpb, l = cn->back().time / tpb;
             firstBeat[i] = counted[i] ? std::min(firstBeat[i], f) : f;
             lastBeat[i] = counted[i] ? std::max(lastBeat[i], l) : l;
-            counted[i] += c.notes->size();
+            counted[i] += cn->size();
         }
         span[i] = s.lengthBeats();
     }
@@ -402,11 +431,12 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
     if (opt.lanes == 1) {
         std::array<uint64_t, 256> low[2] = {};
         std::unordered_map<uint32_t, uint64_t> high[2];  // pitches past 255 (never in a MIDI file)
-        for (const SniffSource& s : sources)
-            for (const SniffChannel& c : s.channels) {
-                if ((c.role != SniffRole::Player && c.role != SniffRole::Opponent) || !c.notes) continue;
+        for (size_t i = 0; i < sources.size(); ++i)
+            for (const SniffChannel& c : sources[i].channels) {
+                const auto* cn = chanNotes(i, c);
+                if ((c.role != SniffRole::Player && c.role != SniffRole::Opponent) || !cn) continue;
                 const int side = c.role == SniffRole::Player ? 1 : 0;
-                for (const FlpNote& fn : *c.notes) {
+                for (const FlpNote& fn : *cn) {
                     if (!kept(fn)) continue;
                     if (fn.pitch < 256) ++low[side][fn.pitch];
                     else ++high[side][fn.pitch];
@@ -444,8 +474,9 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
         const double tpb = std::max(1.0, s.ticksPerBeat());
         const int ppqn = std::max(1, s.ppqn());
         for (const SniffChannel& c : s.channels) {
-            if (c.role == SniffRole::Off || !c.notes) continue;
-            for (const FlpNote& fn : *c.notes) {
+            const auto* cn = chanNotes(i, c);
+            if (c.role == SniffRole::Off || !cn) continue;
+            for (const FlpNote& fn : *cn) {
                 const double beat = inf.startBeat[i] + fn.time / tpb;
                 Note n;
                 double hold = 0;

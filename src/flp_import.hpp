@@ -47,6 +47,7 @@ struct FlpClip {
     int pattern = 0;
     double start = 0;
     int track = 0;
+    bool muted = false;
 };
 
 struct FlpProject {
@@ -72,8 +73,9 @@ struct FlpProject {
 
 // Every note of a channel as the song plays it, times in ticks from the
 // song's start: the playlist's clips in place, or - with no playlist - the
-// patterns' own notes. channel -1: every channel's.
-std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel);
+// patterns' own notes. channel -1: every channel's. flpAccurate: skip muted
+// clips and trim overlapping clips of each pattern so a pattern plays once at a time.
+std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel, bool flpAccurate = false);
 
 bool readFlp(std::string_view bytes, FlpProject& out, std::string& err);
 // A name as FL Studio saves it (UTF-16 from FL Studio 12, ASCII before), as UTF-8.

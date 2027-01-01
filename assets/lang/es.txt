@@ -1797,3 +1797,7 @@ GHX5WR requires individual normal notes without events	GHX5WR requiere notas nor
 Render FPS after rendering	FPS de renderizado al terminar
 Text font	Fuente del texto
 Show FPS in rendered video	Mostrar FPS en el vídeo renderizado
+Playlist	Playlist
+Every clip (SNIFF)	Cada clip (SNIFF)
+FL Studio (once at a time)	FL Studio (uno a la vez)
+An FL Studio project's whole song: every playlist clip counted as SNIFF reads it, or FL Studio's way - muted clips skipped and overlapping clips of the same pattern cut to play once at a time.	La canción entera de un proyecto de FL Studio: cada clip de la playlist contado como lo lee SNIFF, o a la manera de FL Studio - los clips silenciados se omiten y los clips superpuestos del mismo patrón se cortan para sonar uno a la vez.

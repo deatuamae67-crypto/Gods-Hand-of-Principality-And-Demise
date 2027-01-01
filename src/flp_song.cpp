@@ -122,6 +122,7 @@ struct Clip {
     int pattern = 0;
     double start = 0;
     uint64_t times = 1;  // the same clip this many times (stacked on the playlist's tracks)
+    bool muted = false;
     bool sameAs(const Clip& o) const { return position == o.position && length == o.length && pattern == o.pattern && start == o.start; }
     bool operator<(const Clip& o) const {
         if (pattern != o.pattern) return pattern < o.pattern;
@@ -203,6 +204,27 @@ std::string baseName(std::string n) {
 bool isAltName(const std::string& n) { return n.size() >= 6 && n.compare(n.size() - 6, 6, " (Alt)") == 0; }
 
 }  // namespace
+
+int flpChannelNamedSide(std::string_view name) {
+    const std::string base = baseName(std::string(name));
+    bool opp = false, player = false;
+    for (size_t i = 0; i < base.size();) {
+        const unsigned char c = static_cast<unsigned char>(base[i]);
+        if (!std::isalpha(c)) {
+            ++i;
+            continue;
+        }
+        size_t j = i;
+        std::string tok;
+        while (j < base.size() && std::isalpha(static_cast<unsigned char>(base[j])))
+            tok += char(std::tolower(static_cast<unsigned char>(base[j++])));
+        if (tok == "opp" || tok == "opponent" || tok == "dad" || tok == "enemy" || tok == "foe") opp = true;
+        else if (tok == "player" || tok == "bf" || tok == "boyfriend") player = true;
+        i = j;
+    }
+    if (opp != player) return opp ? 0 : 1;
+    return -1;
+}
 
 bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const FlpSongOptions& opt, FlpSongStats* stats,
                     const std::function<void(double)>& progress) {
@@ -389,6 +411,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
                     c.pattern = int(item - 20480);
                     c.length = rd32(r + 8);
                     c.start = flpClipOffset(r + 24);
+                    c.muted = (rd16(r + 18) & 0x2000) != 0;
                     clips.push_back(c);
                 }
             };
@@ -472,6 +495,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
     channelUsed.resize(nch, false);
     std::vector<uint8_t> side(nch, 1), alt(nch, 0);
     std::vector<std::string> instruments;
+    bool firstOpp = false;
     for (size_t c = 0; c < nch; ++c) {
         alt[c] = opt.altByName && isAltName(channelNames[c]) ? 1 : 0;
         if (!channelUsed[c]) continue;
@@ -479,7 +503,10 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         auto it = std::find(instruments.begin(), instruments.end(), b);
         size_t k = size_t(it - instruments.begin());
         if (it == instruments.end()) instruments.push_back(b);
-        side[c] = k == 1 ? 0 : 1;
+        const int named = flpChannelNamedSide(b);
+        if (k == 0 && named == 0) firstOpp = true;
+        if (named >= 0) side[c] = uint8_t(named);
+        else side[c] = (firstOpp ? k == 0 : k == 1) ? 0 : 1;
     }
     auto listed = [](const std::vector<int>& v, size_t c) { return std::find(v.begin(), v.end(), int(c)) != v.end(); };
     if (!opt.playerChannels.empty() || !opt.opponentChannels.empty())
@@ -570,16 +597,52 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
             at += c.length;
         }
     }
-    // The same clip at the same place (stacked on the playlist's tracks):
-    // played once, its notes counted as many times.
-    std::sort(clips.begin(), clips.end());
-    {
-        size_t w = 0;
-        for (size_t r = 0; r < clips.size(); ++r) {
-            if (w && clips[w - 1].sameAs(clips[r])) clips[w - 1].times += clips[r].times;
-            else clips[w++] = clips[r];
+    if (havePlaylist && opt.flpAccurate) {
+        // FL Studio's rule (flp_count.cpp): each pattern plays once at a time;
+        // muted clips play nothing, and a clip of the same pattern starting
+        // under an earlier one yields until that earlier clip finishes.
+        std::sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) {
+            if (a.pattern != b.pattern) return a.pattern < b.pattern;
+            if (a.position != b.position) return a.position < b.position;
+            return a.length > b.length;
+        });
+        std::vector<Clip> acc;
+        acc.reserve(clips.size());
+        size_t i = 0;
+        while (i < clips.size()) {
+            const int pat = clips[i].pattern;
+            uint64_t prev = 0;
+            while (i < clips.size() && clips[i].pattern == pat) {
+                const Clip& k = clips[i++];
+                if (k.muted) continue;
+                const uint64_t from = k.position;
+                const uint64_t to = from + uint64_t(k.length);
+                const uint64_t eff = std::max(from, prev);
+                if (to > eff) {
+                    Clip t;
+                    t.position = uint32_t(std::min<uint64_t>(eff, UINT32_MAX));
+                    t.length = uint32_t(std::min<uint64_t>(to - eff, UINT32_MAX));
+                    t.pattern = k.pattern;
+                    t.start = std::ceil(k.start) + double(eff - from);
+                    t.times = 1;
+                    acc.push_back(t);
+                }
+                prev = std::max(prev, to);
+            }
         }
-        clips.resize(w);
+        clips.swap(acc);
+    } else {
+        // The same clip at the same place (stacked on the playlist's tracks):
+        // played once, its notes counted as many times.
+        std::sort(clips.begin(), clips.end());
+        {
+            size_t w = 0;
+            for (size_t r = 0; r < clips.size(); ++r) {
+                if (w && clips[w - 1].sameAs(clips[r])) clips[w - 1].times += clips[r].times;
+                else clips[w++] = clips[r];
+            }
+            clips.resize(w);
+        }
     }
     // SNIFF's marks as the playlist plays them, by section: the camera from
     // the section's last F3 / F#3, its alt from A3 (the opponent's) and A#3

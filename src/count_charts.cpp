@@ -1985,7 +1985,7 @@ namespace {
 // An FL Studio project's whole song (SNIFF over the playlist), with what it
 // holds on the way: how far it is (projects of hundreds of gigabytes take a
 // while), then its tempo, notes, clips and the side of each channel.
-bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err, double bpm) {
+bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err, double bpm, const FlpSongOptions* flpOpt = nullptr) {
     const auto t0 = std::chrono::steady_clock::now();
     auto lastShown = t0;
     FlpSongStats st;
@@ -1997,8 +1997,8 @@ bool loadFlpSongReporting(const std::string& file, Chart& c, std::string& err, d
         if (p >= 0) std::fprintf(stderr, "  reading the project: %.0f%% (%.0f s)\n", p * 100, secs);
         else std::fprintf(stderr, "  reading the project: %s bytes (%.0f s)\n", Count(uint64_t(-p)).grouped().c_str(), secs);
     };
-    FlpSongOptions opt;
-    opt.bpm = bpm;
+    FlpSongOptions opt = flpOpt ? *flpOpt : FlpSongOptions{};
+    if (bpm > 0) opt.bpm = bpm;
     if (!flpSongToChart(file, c, err, opt, &st, progress)) return false;
     std::printf("FL Studio %s, PPQ %d, %d steps a beat, %.6g BPM", st.version.c_str(), st.ppq, st.stepsPerBeat, st.bpm);
     if (st.bpm != st.projectBpm) std::printf(" (given; the project's is %.6g)", st.projectBpm);
@@ -2069,7 +2069,7 @@ static bool splitGhxToRewrite(const std::string& path) {
 }
 
 bool convertChart(const std::string& in, const std::string& out, std::string& err, ChartConvertInfo* info, const std::string& title,
-                  double offsetMs, double bpm) {
+                  double offsetMs, double bpm, const FlpSongOptions* flpOpt) {
     const auto t0 = std::chrono::steady_clock::now();
     std::string written = out;
     auto done = [&](const Count& notes, std::string detail) {
@@ -2082,6 +2082,9 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         }
         return true;
     };
+    const bool hasFlpOpt = flpOpt && (flpOpt->flpAccurate || !flpOpt->playerChannels.empty() ||
+                                      !flpOpt->opponentChannels.empty() || !flpOpt->offChannels.empty() ||
+                                      !flpOpt->keyChannels.empty() || !flpOpt->altChannels.empty());
     // Every format the game has read and written (2.9.0), every note listed
     // in each: no file the game writes keeps notes counting for more.
     // (A .ghx packed with Zstandard, x.ghx.zst, is a .ghx written so: 2.9.1.)
@@ -2089,7 +2092,8 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
                toGhb = endsWithI(out, kBigitChartExt);
     const bool toGhac = endsWithI(out, kAutoChartExt);
     // A .ghx into x.ghx.zst, the chart unchanged: its bytes packed as they are.
-    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0 && !splitGhxToRewrite(in)) {
+    if (zst::isPackedChart(out) && endsWithI(in, kGhxExt) && title.empty() && offsetMs == 0 && bpm <= 0 && !hasFlpOpt &&
+        !splitGhxToRewrite(in)) {
         if (!packGhxFile(in, out, err)) return false;
         Count notes(ghxDeclaredNotes(in));
         if (SplitGhxInfo si; isSplitGhxFile(in) && readSplitGhxInfo(in, si, err)) notes = si.notes;  // past 2^64 too
@@ -2098,7 +2102,8 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
     // A .thr into x.thr.zst (issue #246) likewise: the archive packed as it is,
     // every chart of a bundle (a song's difficulties) and every record kept.
     if (thrPackedName(out) && thrBundleName(in) && !thrPackedName(in) && in.find('#') == std::string::npos &&
-        endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4)) && title.empty() && offsetMs == 0 && bpm <= 0) {
+        endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4)) && title.empty() && offsetMs == 0 && bpm <= 0 &&
+        !hasFlpOpt) {
         Chart c;  // its notes, for the count shown
         if (!loadThrChart(in, c, err)) return false;
         if (!packGhxFile(in, out, err)) return false;
@@ -2120,9 +2125,14 @@ bool convertChart(const std::string& in, const std::string& out, std::string& er
         err = "--bpm is the tempo of an FL Studio project's song (song.flp#playlist)";
         return false;
     }
+    if (hasFlpOpt && !(fromFlp && flpPattern == kFlpWholeSong)) {
+        err = "--flp-accurate and --*-channels apply to an FL Studio project's song (song.flp#playlist)";
+        return false;
+    }
     const bool edit = !title.empty() || offsetMs != 0;  // the chart is changed on the way: read whole
     auto load = [&](Chart& c) {
-        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm) : loadChartFile(in, "Normal", c, err)))
+        if (!(fromFlp && flpPattern == kFlpWholeSong ? loadFlpSongReporting(flpFile, c, err, bpm, flpOpt)
+                                                     : loadChartFile(in, "Normal", c, err)))
             return false;
         if (!title.empty()) c.title = title;
         shiftChart(c, offsetMs);
@@ -2302,7 +2312,20 @@ static int unpackChartFile(const std::string& in, const std::string& out) {
     return 0;
 }
 
-int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm) {
+int convertChartFile(const std::string& in, const std::string& out, const std::string& title, double offsetMs, double bpm,
+                     const FlpSongOptions* flpOpt) {
+    const bool hasFlpOpt = flpOpt && (flpOpt->flpAccurate || !flpOpt->playerChannels.empty() ||
+                                      !flpOpt->opponentChannels.empty() || !flpOpt->offChannels.empty() ||
+                                      !flpOpt->keyChannels.empty() || !flpOpt->altChannels.empty());
+    if (hasFlpOpt) {
+        std::string flpFile;
+        int flpPat = -1;
+        if (!(flpChartPath(in, flpFile, flpPat) && flpPat == kFlpWholeSong)) {
+            std::fprintf(stderr, "%s -> %s: --flp-accurate and --*-channels apply to an FL Studio project's song (song.flp#playlist)\n",
+                         in.c_str(), out.c_str());
+            return 1;
+        }
+    }
     // A .zst to what it holds (x.ghx.zst to a .ghx): unpacked, byte for
     // byte. A .ghx packed so to any other format: read where it is, every
     // note, nothing unpacked to the disk (zst_file.hpp).
@@ -2318,7 +2341,8 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     // A .thr into x.thr.zst, or a .ghx into x.ghx.zst, the chart unchanged: packed byte for byte.
     const bool thrToPacked = thrPackedName(out) && thrBundleName(in) && !thrPackedName(in) && in.find('#') == std::string::npos &&
                              endsWithI(in, zst::unpackedName(out).substr(zst::unpackedName(out).size() - 4));
-    if (((zst::isPackedChart(out) && endsWithI(in, kGhxExt)) || thrToPacked) && title.empty() && offsetMs == 0 && bpm <= 0 && !oldSplit) {
+    if (((zst::isPackedChart(out) && endsWithI(in, kGhxExt)) || thrToPacked) && title.empty() && offsetMs == 0 && bpm <= 0 &&
+        !hasFlpOpt && !oldSplit) {
         // A .ghx into x.ghx.zst (2.9.1): packed byte for byte, as it is.
         namespace fs = std::filesystem;
         auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
@@ -2347,7 +2371,7 @@ int convertChartFile(const std::string& in, const std::string& out, const std::s
     }
     std::string err;
     ChartConvertInfo info;
-    if (!convertChart(in, out, err, &info, title, offsetMs, bpm)) {
+    if (!convertChart(in, out, err, &info, title, offsetMs, bpm, flpOpt)) {
         std::fprintf(stderr, "%s -> %s: %s\n", in.c_str(), out.c_str(), err.c_str());
         return 1;
     }

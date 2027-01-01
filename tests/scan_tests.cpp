@@ -5625,6 +5625,196 @@ void testGhxWithoutJson() {
     fs::remove_all(base);
 }
 
+void testFlpAccurateAndNaming() {
+    // Channel-name side detection (Opp/Dad/Enemy vs Player/BF) and positional fallback swap.
+    SCHECK(flpChannelNamedSide("Opp1") == 0 && flpChannelNamedSide("opponent") == 0 && flpChannelNamedSide("Dad") == 0 &&
+           flpChannelNamedSide("Enemy Lead") == 0 && flpChannelNamedSide("Foe #2") == 0);
+    SCHECK(flpChannelNamedSide("Player1") == 1 && flpChannelNamedSide("PLAYER") == 1 && flpChannelNamedSide("BF") == 1 &&
+           flpChannelNamedSide("Boyfriend (Alt)") == 1 && flpChannelNamedSide("bf #2") == 1);
+    SCHECK(flpChannelNamedSide("DirectWave") == -1 && flpChannelNamedSide("Harmor") == -1 &&
+           flpChannelNamedSide("Opp vs Player") == -1 && flpChannelNamedSide("OppBF") == -1 && flpChannelNamedSide("") == -1);
+
+    auto le = [](uint32_t v, int n) {
+        std::string r;
+        for (int i = 0; i < n; ++i) r += char((v >> (8 * i)) & 255);
+        return r;
+    };
+    auto utf16 = [](const std::string& a) {
+        std::string w;
+        for (char c : a) { w += c; w += char(0); }
+        return w + std::string(2, '\0');
+    };
+    auto makeAccFlp = [&](const std::string& ch0, const std::string& ch1, const std::vector<FlpCountClip>& clips) {
+        std::string ev;
+        auto array = [&](uint8_t id, const std::string& data) {
+            ev += char(id);
+            size_t n = data.size();
+            do {
+                uint8_t c = uint8_t(n & 0x7F);
+                n >>= 7;
+                if (n) c |= 0x80;
+                ev += char(c);
+            } while (n);
+            ev += data;
+        };
+        auto note = [&](uint32_t t, uint16_t ch, uint8_t pitch) {
+            std::string r(24, '\0');
+            r.replace(0, 4, le(t, 4));
+            r.replace(6, 2, le(ch, 2));
+            r.replace(8, 4, le(24, 4));
+            r[12] = char(pitch);
+            r[21] = char(100);
+            return r;
+        };
+        array(0xC7, "26.1.6.5639");
+        array(0xC2, utf16("NamedSong"));
+        ev += char(0x9C) + le(150000, 4);  // 150 BPM
+        ev += char(0x12);
+        ev += char(4);
+        const std::string names[2] = {ch0, ch1};
+        for (uint16_t ch = 0; ch < 2; ++ch) {
+            ev += char(0x40) + le(ch, 2);
+            array(0xC9, utf16("DirectWave"));
+            array(0xCB, utf16(names[ch]));
+        }
+        // Pattern 1: Opp (ch 0) has 2 notes in [0, 96); Player (ch 1) has 2 notes in [96, 192).
+        ev += char(0x41) + le(1, 2);
+        array(0xE0, note(0, 0, 60) + note(48, 0, 61) + note(96, 1, 48) + note(144, 1, 49));
+        std::string pl;
+        for (size_t i = 0; i < clips.size(); ++i) {
+            std::string r(88, '\0');
+            r.replace(0, 4, le(clips[i].pos, 4));
+            r.replace(4, 2, le(20480, 2));
+            r.replace(6, 2, le(clips[i].item, 2));
+            r.replace(8, 4, le(clips[i].len, 4));
+            r.replace(12, 2, le(499 - uint32_t(i), 2));
+            if (clips[i].muted) r.replace(18, 2, le(0x2000, 2));
+            r.replace(24, 4, le(clips[i].start < 0 ? 0xFFFFFFFFu : uint32_t(clips[i].start), 4));
+            pl += r;
+        }
+        array(0xE9, pl);
+        array(0xE1, std::string(16, '\0'));  // mixer
+        return "FLhd" + le(6, 4) + std::string("\0\0\x04\0", 4) + char(96) + char(0) + "FLdt" + le(uint32_t(ev.size()), 4) + ev;
+    };
+
+    const fs::path base = fs::temp_directory_path() / "gh_flp_acc";
+    fs::remove_all(base);
+    const std::vector<FlpCountClip> oneClip = {{0, 192, 20481, -1, false}};
+    put(base / "opp_first.flp", makeAccFlp("Opp1", "Player1", oneClip));
+    put(base / "dad_generic.flp", makeAccFlp("Dad", "DirectWave", oneClip));
+
+    // Opp1 + Player1: channel 0 is Opponent, channel 1 is Player in both flpSongToChart and sniffLoad.
+    std::string err;
+    {
+        Chart c;
+        FlpSongStats st;
+        SCHECK(flpSongToChart(str(base / "opp_first.flp"), c, err, {}, &st) && st.opponent == Count(2) && st.player == Count(2) &&
+               c.opponentNotes == Count(2) && c.playerNotes == Count(2) && !c.notes.empty() && c.notes.front().side == 0 &&
+               c.notes.back().side == 1);
+        SniffSource s;
+        SCHECK(sniffLoad(str(base / "opp_first.flp"), s, err) && s.channels.size() == 2 &&
+               s.channels[0].role == SniffRole::Opponent && s.channels[1].role == SniffRole::Player);
+    }
+    // Dad + DirectWave: channel 0 claimed Opponent so generic DirectWave flips fallback to Player.
+    {
+        Chart c;
+        FlpSongStats st;
+        SCHECK(flpSongToChart(str(base / "dad_generic.flp"), c, err, {}, &st) && st.opponent == Count(2) && st.player == Count(2) &&
+               !c.notes.empty() && c.notes.front().side == 0 && c.notes.back().side == 1);
+        SniffSource s;
+        SCHECK(sniffLoad(str(base / "dad_generic.flp"), s, err) && s.channels.size() == 2 &&
+               s.channels[0].role == SniffRole::Opponent && s.channels[1].role == SniffRole::Player);
+    }
+    // Explicit channel override flips opp_first sides back through convertChartFile.
+    {
+        FlpSongOptions ov;
+        ov.playerChannels = {0};
+        ov.opponentChannels = {1};
+        const fs::path outGhx = base / "swapped.ghx";
+        Chart back;
+        SCHECK(convertChartFile(str(base / "opp_first.flp") + "#playlist", str(outGhx), "", 0, 0, &ov) == 0 &&
+               loadChartFile(str(outGhx), "Normal", back, err) && back.playerNotes == Count(2) && back.opponentNotes == Count(2) &&
+               !back.notes.empty() && back.notes.front().side == 1 && back.notes.back().side == 0);
+        SCHECK(convertChartFile(str(outGhx), str(base / "bad.ghx.zst"), "", 0, 0, &ov) != 0);
+    }
+
+    // flpAccurate on stacked + overlapping + muted clips:
+    // Clip 1: [0,192) -> 4 notes (2 Opp, 2 Player).
+    // Clip 2: [0,192) stacked copy -> skipped in flpAccurate, counted in SNIFF mode.
+    // Clip 3: [96,288) overlapping -> only tail [192,288) (pattern ticks [96,192)) plays -> 2 Player notes.
+    // Clip 4: [384,576) muted -> skipped in flpAccurate, counted in SNIFF mode.
+    const std::vector<FlpCountClip> accClips = {
+        {0, 192, 20481, -1, false},
+        {0, 192, 20481, -1, false},
+        {96, 192, 20481, -1, false},
+        {384, 192, 20481, -1, true},
+    };
+    put(base / "acc.flp", makeAccFlp("Opp1", "Player1", accClips));
+    FlpCountResult cnt;
+    SCHECK(flpCountNotes(str(base / "acc.flp"), cnt, err) && cnt.played == Count(6));
+    {
+        FlpProject fp;
+        SCHECK(readFlpFile(str(base / "acc.flp"), fp, err) && flpSongNotes(fp, -1, false).size() == 16 &&
+               flpSongNotes(fp, -1, true).size() == 6);
+    }
+    // Non-accurate default preserves SNIFF stacked behavior (16 notes: 8 Opp, 8 Player).
+    {
+        Chart legacy;
+        FlpSongStats st;
+        SCHECK(flpSongToChart(str(base / "acc.flp"), legacy, err, {}, &st) && st.playlistClips == 4 &&
+               legacy.opponentNotes == Count(8) && legacy.playerNotes == Count(8));
+    }
+    // Accurate mode matches flpCountNotes (6 notes: 2 Opp, 4 Player) across flpSongToChart, sniffToChart, and convertChartFile.
+    {
+        FlpSongOptions fopt;
+        fopt.flpAccurate = true;
+        Chart acc;
+        FlpSongStats st;
+        SCHECK(flpSongToChart(str(base / "acc.flp"), acc, err, fopt, &st) && st.playlistClips == 4 && st.clips == 2 &&
+               acc.notes.size() == 6 && acc.opponentNotes == Count(2) && acc.playerNotes == Count(4));
+
+        SniffSource src;
+        SCHECK(sniffLoad(str(base / "acc.flp"), src, err));
+        SniffOptions sopt;
+        sopt.flpAccurate = true;
+        Chart sc;
+        SCHECK(sniffToChart({src}, sopt, sc, err) && sc.notes.size() == 6 && sc.opponentNotes == Count(2) &&
+               sc.playerNotes == Count(4));
+
+        const fs::path accGhx = base / "acc.ghx";
+        Chart back;
+        SCHECK(convertChartFile(str(base / "acc.flp") + "#playlist", str(accGhx), "", 0, 0, &fopt) == 0 &&
+               loadChartFile(str(accGhx), "Normal", back, err) && back.opponentNotes == Count(2) && back.playerNotes == Count(4));
+    }
+    // All clips muted in flpAccurate: sniffToChart fails cleanly instead of falling back to unmuted notes.
+    {
+        put(base / "all_muted.flp", makeAccFlp("Opp1", "Player1", {{0, 192, 20481, -1, true}}));
+        SniffSource src;
+        SCHECK(sniffLoad(str(base / "all_muted.flp"), src, err));
+        SniffOptions sopt;
+        sopt.flpAccurate = true;
+        Chart sc;
+        SCHECK(!sniffToChart({src}, sopt, sc, err) && !err.empty());
+    }
+    // Settings::sniffAccurate default, roundtrip, and clamping.
+    {
+        const Settings d;
+        SCHECK(d.sniffAccurate == 0);
+        Settings w;
+        w.sniffAccurate = 1;
+        SCHECK(w.save(str(base / "settings.cfg")));
+        Settings r;
+        SCHECK(r.load(str(base / "settings.cfg")) && r.sniffAccurate == 1);
+        put(base / "clamp.cfg", "sniffAccurate=9\n");
+        Settings c1;
+        SCHECK(c1.load(str(base / "clamp.cfg")) && c1.sniffAccurate == 1);
+        put(base / "clamp0.cfg", "sniffAccurate=-3\n");
+        Settings c0;
+        SCHECK(c0.load(str(base / "clamp0.cfg")) && c0.sniffAccurate == 0);
+    }
+    fs::remove_all(base);
+}
+
 namespace {
 struct ScanCase { const char* name; void (*run)(); };
 const ScanCase scanCases[] = {
@@ -5639,6 +5829,7 @@ const ScanCase scanCases[] = {
     {"testSniffOptions", &testSniffOptions},
     {"testFlpSong", &testFlpSong},
     {"testFlpWholeSong", &testFlpWholeSong},
+    {"testFlpAccurateAndNaming", &testFlpAccurateAndNaming},
     {"testFlpCount", &testFlpCount},
     {"testLzmaAndThreadripper", &testLzmaAndThreadripper},
     {"testLanguages", &testLanguages},

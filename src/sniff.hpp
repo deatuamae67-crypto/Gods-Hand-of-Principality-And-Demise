@@ -139,6 +139,9 @@ struct SniffOptions {
     double offsetMs = 0;
     // A section with no notes and no camera marks: 0 the player's; 1 the camera stays where it was.
     int emptyCamera = 0;
+    // FL Studio playlist playback: false counts stacked clips as SNIFF does;
+    // true skips muted clips and cuts overlaps of the same pattern ("once at a time").
+    bool flpAccurate = false;
 };
 struct SniffInfo {
     bool appended = false;               // the files went one after another
