@@ -127,12 +127,22 @@ bool readFnc1V2(InFile& f, Chart& out, std::string& err) {
 
 void foldIfLarge(Chart& c, size_t& foldedAt);
 
-bool readFnc1V3(InFile& f, Chart& out, std::string& err) {
+bool readFnc1V3(InFile& f, Chart& out, std::string& err, bool v5=false) {
     unsigned char h[12];
     if (!f.read(h, 12)) { err = "iutk chart: cut short"; return false; }
     const uint32_t cells = le32(h);
     const uint64_t declared = le64(h + 4);
-    if (cells > 0x7FFFFFFFu || 17 + uint64_t(cells) * 13 > f.size()) { err = "iutk chart: cut short (cells)"; return false; }
+    const uint64_t base = v5 ? 29 : 17;
+    if (v5) {
+        // #294: only the single-page variant verified with the provided V5.bin.
+        unsigned char ext[12], tail[16];
+        if (!f.read(ext,12) || le64(ext)!=0 || le32(ext+8)!=1 ||
+            f.size()!=base+uint64_t(cells)*13+16 || !f.seek(f.size()-16) ||
+            !f.read(tail,16) || le64(tail) || le64(tail+8)) {
+            err="Unsupported IUTK v5 layout"; return false;
+        }
+    }
+    if (cells > 0x7FFFFFFFu || base + uint64_t(cells) * 13 > f.size()) { err = "iutk chart: cut short (cells)"; return false; }
     // In parts (a chart of a cell a note can be gigabytes): each column's
     // cells of the part; cells of one time and lane in a row are one note
     // counting all of them, as finalize stacks them.
@@ -160,8 +170,8 @@ bool readFnc1V3(InFile& f, Chart& out, std::string& err) {
         times.resize(size_t(k) * 4);
         lanes.resize(k);
         counts.resize(size_t(k) * 8);
-        if (!f.seek(17 + uint64_t(at) * 4) || !f.read(times.data(), times.size()) || !f.seek(17 + uint64_t(cells) * 4 + at) ||
-            !f.read(lanes.data(), lanes.size()) || !f.seek(17 + uint64_t(cells) * 5 + uint64_t(at) * 8) ||
+        if (!f.seek(base + uint64_t(at) * 4) || !f.read(times.data(), times.size()) || !f.seek(base + uint64_t(cells) * 4 + at) ||
+            !f.read(lanes.data(), lanes.size()) || !f.seek(base + uint64_t(cells) * 5 + uint64_t(at) * 8) ||
             !f.read(counts.data(), counts.size())) {
             err = "iutk chart: cut short";
             return false;
@@ -392,6 +402,7 @@ bool loadFnc1(const std::string& path, Chart& out, std::string& err) {
     bool ok = false;
     switch (head[4]) {
         case 2: ok = readFnc1V2(f, out, err); break;
+        case 5: ok = readFnc1V3(f, out, err, true); break;
         case 3: ok = readFnc1V3(f, out, err); break;
         case 4: ok = readFnc1V4(f, out, err); break;
         default: err = "iutk chart version " + std::to_string(head[4]) + " is not known"; return false;
@@ -1585,7 +1596,7 @@ CountChartKind countChartKind(const std::string& path) {
     unsigned char m[5] = {};
     const size_t n = std::min<size_t>(head.size(), 5);
     std::memcpy(m, head.data(), n);
-    if (n == 5 && std::memcmp(m, "FNC1", 4) == 0 && m[4] >= 2 && m[4] <= 4) return CountChartKind::Fnc1;
+    if (n == 5 && std::memcmp(m, "FNC1", 4) == 0 && m[4] >= 2 && m[4] <= 5) return CountChartKind::Fnc1;
     if (n >= 4 && std::memcmp(m, "RAID", 4) == 0) return CountChartKind::Raid;
     if (n >= 4 && (std::memcmp(m, "GHN1", 4) == 0 || std::memcmp(m, "GHAC", 4) == 0)) return CountChartKind::Ghn;
     return CountChartKind::None;
