@@ -444,6 +444,7 @@ if(GH_BUILD_TESTS)
       testSniffScreen
       testFlpSong
       testFlpWholeSong
+      testFlpAccurateAndNaming
       testFlpCount
       testLzmaAndThreadripper
       testLanguages

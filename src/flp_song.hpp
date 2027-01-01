@@ -43,6 +43,9 @@ struct FlpSongOptions {
     // sniffToChart reads them; their other keys left out).
     std::vector<int> offChannels, altChannels, keyChannels;
     bool altByName = true;  // false: only altChannels (and portamento notes) take the alt animation
+    // True: skip muted clips (0x2000) and clip overlapping clips of the same
+    // pattern so each pattern plays once at a time (as flpCountNotes / FL Studio).
+    bool flpAccurate = false;
     // The song's tempo, as SNIFF asks for it: a project often keeps FL Studio's
     // own 120 while its song runs at another (0: the project's tempo).
     double bpm = 0;
@@ -53,6 +56,10 @@ struct FlpSongOptions {
     // Set from another thread: the conversion stops ("stopped") as soon as it sees it.
     const std::atomic<bool>* stop = nullptr;
 };
+
+// Infer side (0: opponent, 1: player, -1: neutral) from explicit channel naming
+// tokens like "Opp1"/"Dad" or "Player1"/"BF".
+int flpChannelNamedSide(std::string_view name);
 
 // A channel of the rack with notes, as the conversion gave it a side.
 struct FlpSongChannel {

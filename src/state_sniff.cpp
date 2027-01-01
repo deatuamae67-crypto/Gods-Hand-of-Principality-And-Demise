@@ -912,6 +912,7 @@ private:
             opt.minVelocity = st.sniffVelocity;
             opt.offsetMs = st.sniffOffsetMs;
             opt.emptyCamera = st.sniffCamera;
+            opt.flpAccurate = st.sniffAccurate != 0;
         }
         opt.title = entry_ ? entry_->title : std::string();
         opt.player = meta_.player;
@@ -938,6 +939,7 @@ private:
                     if (c.alt) fo.altChannels.push_back(c.index);
                 }
                 fo.altByName = s.channels.empty();  // the first reading: as the project names them
+                fo.flpAccurate = opt.flpAccurate;
                 fo.bpm = opt.tempo.empty() ? 0 : opt.tempo.front().bpm;
                 fo.tempo = opt.tempo;  // with its BPM changes
                 fo.stop = &stop_;
@@ -1354,11 +1356,11 @@ private:
     // OPTIONS (M, issue #235 - after MegaOllz's MIDI-to-chart converter): how
     // the instruments' notes and MIDI files become a chart, each first choice
     // SNIFF's own way (sniff.hpp). Kept in the settings.
-    static constexpr int kOptRows = 9;
+    static constexpr int kOptRows = 10;
     static const char* optionName(int row) {
         static const char* const names[kOptRows] = {"Instrument lanes", "Lanes a side", "Instrument holds",
                                                     "Notes at one tick", "Velocity cutoff", "Offset",
-                                                    "Empty sections", "Files' roles", "Tempo lane"};
+                                                    "Empty sections", "Files' roles", "Playlist", "Tempo lane"};
         return names[std::clamp(row, 0, kOptRows - 1)];
     }
     static const char* optionHelp(int row) {
@@ -1377,6 +1379,8 @@ private:
             "player, or the camera stays where it was.",
             "By instrument (the first the player's, the second the opponent's, the others the player's), or a side a file (the "
             "first file the player's, the second the opponent's). A change gives every file's channels these roles again.",
+            "An FL Studio project's whole song: every playlist clip counted as SNIFF reads it, or FL Studio's way - muted clips "
+            "skipped and overlapping clips of the same pattern cut to play once at a time.",
             "Every BPM of the tempo lane halved (LEFT) or doubled (RIGHT), its changes kept on their beats: for a MIDI file made "
             "at another tempo. FILE BPM takes the file's again."};
         return help[std::clamp(row, 0, kOptRows - 1)];
@@ -1385,7 +1389,7 @@ private:
     bool sniffOptionsSet() const {
         const Settings& s = app().settings;
         return s.sniffLanes || s.sniffKeys != 4 || s.sniffHolds || s.sniffStacks || s.sniffVelocity || s.sniffOffsetMs ||
-               s.sniffCamera || s.sniffRoles;
+               s.sniffCamera || s.sniffRoles || s.sniffAccurate;
     }
     std::string optionValue(int row) const {
         const Settings& s = app().settings;
@@ -1399,6 +1403,7 @@ private:
             case 5: return s.sniffOffsetMs ? std::string(TextFormat("%+d ms", s.sniffOffsetMs)) : tr("0 ms (SNIFF)");
             case 6: return tr(s.sniffCamera ? "The camera stays" : "The player's (SNIFF)");
             case 7: return tr(s.sniffRoles ? "A side a file" : "By instrument (SNIFF)");
+            case 8: return tr(s.sniffAccurate ? "FL Studio (once at a time)" : "Every clip (SNIFF)");
             default: {
                 const std::vector<TempoPoint> t = tempoShown();
                 return TextFormat("%.2f BPM%s   (x0.5  x2)", t.front().bpm, t.size() > 1 ? " +" : "");
@@ -1455,13 +1460,14 @@ private:
                 done = cycle(s.sniffRoles, 2);
                 applyRoles();
                 break;
+            case 8: done = cycle(s.sniffAccurate, 2); break;
             default:
                 scaleTempo(dir > 0 ? 2.0 : 0.5);
                 done = true;
                 break;
         }
         if (!done) return;
-        if (row != 7 && row != 8) changed();
+        if (row != 7 && row != 9) changed();
         sfxPlay(Sfx::Scroll);
     }
     void resetOption(int row) {
@@ -1481,6 +1487,7 @@ private:
                     applyRoles();
                 }
                 break;
+            case 8: s.sniffAccurate = d.sniffAccurate; break;
             default: {  // the file's tempo again
                 std::lock_guard<std::mutex> lk(mtx_);
                 tempo_.clear();
@@ -1511,19 +1518,19 @@ private:
         gfx::text(FontId::Title, "OPTIONS", p.x + 18, p.y + 10, 26, kGold, Align::Left, 2.0f);
         gfx::text(FontId::Ui, "how instruments and MIDI files become a chart - after MegaOllz's MIDI-to-chart converter", p.x + p.width - 18,
                   p.y + 18, 14, fade(kIvory, 0.55f), Align::Right);
-        const float top = p.y + 54, rowH = 40;
+        const float top = p.y + 54, rowH = 36;
         for (int r = 0; r < kOptRows; ++r) {
             const float y = top + float(r) * rowH;
             const Rectangle line{p.x + 12, y, p.width - 24, rowH - 4};
             const bool on = r == optSel_;
             DrawRectangleRec(line, on ? Color{58, 50, 80, 255} : Color{44, 40, 58, 255});
             if (ui_.click && !ui_.used && CheckCollisionPointRec(ui_.mouse, {line.x, line.y, 300, line.height})) optSel_ = r;
-            gfx::text(FontId::Ui, optionName(r), line.x + 14, y + 9, 17, on ? kGold : kIvory);
+            gfx::text(FontId::Ui, optionName(r), line.x + 14, y + 7, 17, on ? kGold : kIvory);
             const float vx = line.x + 330, vw = line.width - 330 - 12;
             if (button({vx, y + 3, 30, rowH - 10}, "<")) later([this, r] { changeOption(r, -1, 1); });
             {
                 const i18n::Untranslated asIs;  // already in the game's language
-                gfx::text(FontId::Ui, optionValue(r), vx + vw / 2, y + 9, 17, kIvory, Align::Center);
+                gfx::text(FontId::Ui, optionValue(r), vx + vw / 2, y + 7, 17, kIvory, Align::Center);
             }
             if (button({vx + vw - 30, y + 3, 30, rowH - 10}, ">")) later([this, r] { changeOption(r, 1, 1); });
         }
