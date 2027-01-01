@@ -1,0 +1,28 @@
+name: Retire obsolete downloads
+on:
+  push:
+    branches: [maintenance/retire-307-308]
+    paths: [.github/workflows/retire-307-308.yml]
+permissions:
+  contents: write
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove the two releases only and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for tag in v3.0.7 v3.0.8; do
+            gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha > before
+            if gh release view "$tag" --json tagName --jq .tagName; then
+              gh release delete "$tag" --yes
+            fi
+            gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha > after
+            cmp before after
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > releases
+            if grep -Fxq "$tag" releases; then exit 1; fi
+            echo "Confirmed $tag release absent and tag preserved"
+          done
