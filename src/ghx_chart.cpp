@@ -262,11 +262,12 @@ bool isLayeredSource(const std::string& path) {
 }
 GhxLook readLook(const std::string& path,bool names) {
     GhxLook look;
-    if(endsWithI(path,"-layered.ghx") && isLayeredSource(path)) {
+    if(isLayeredSource(path)) {
         try {
-            std::string payload;
-            layered::check(vfs::read(path,payload,32ULL<<20));
-            std::istringstream in(std::move(payload));
+            auto stream=vfs::openStreambuf(path);
+            std::ifstream disk;
+            if(!stream)disk.open(utf8path(path),std::ios::binary);
+            std::istream in(stream ? stream.get() : static_cast<std::streambuf*>(disk.rdbuf()));
             json::Document doc;
             if(!doc.parse(layered::header(in)))return look;
             const auto& song=layeredSongOf(doc);
@@ -457,10 +458,11 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
     if(listed)*listed=false;
     if(usesSplitLoader(path))return readSplit(path,skeleton,sn,err,autoChart,listed);
     try {
-        if(endsWithI(path,"-layered.ghx") && isLayeredSource(path)) {
-            std::string payload;
-            layered::check(vfs::read(path,payload,32ULL<<20));
-            std::istringstream in(std::move(payload));
+        if(isLayeredSource(path)) {
+            auto stream=vfs::openStreambuf(path);
+            std::ifstream disk;
+            if(!stream)disk.open(utf8path(path),std::ios::binary);
+            std::istream in(stream ? stream.get() : static_cast<std::streambuf*>(disk.rdbuf()));
             auto text=layered::header(in);
             json::Document d;
             layered::check(d.parse(text));
