@@ -199,6 +199,11 @@ const json::Value& songOf(const json::Document& doc) {
     require(song && song->type==json::Type::Object,"missing GHX song");
     return *song;
 }
+const json::Value& layeredSongOf(const json::Document& doc) {
+    auto song=doc.get(doc.root(),"song");
+    require(song && song->type==json::Type::Object,"missing GHX song");
+    return *song;
+}
 void member(std::string& out,std::string_view name,bool& first) {
     if(!first)out+=',';
     first=false;json::Document::dumpString(name,out);out+=':';
@@ -258,10 +263,11 @@ GhxLook readLook(const std::string& path,bool names) {
             std::ifstream in(utf8path(path),std::ios::binary);
             json::Document doc;
             if(!doc.parse(layered::header(in)))return look;
-            const auto& song=songOf(doc);
-            look.song=doc.strOr(doc.get(song,"song"),"");
+            const auto& song=layeredSongOf(doc);
+            look.song=doc.strOr(doc.get(song,"song"),doc.strOr(doc.get(song,"songName"),""));
             look.player2=doc.strOr(doc.get(song,"player2"),"");
             look.stage=doc.strOr(doc.get(song,"stage"),"");
+            look.autochart=json::Document::boolean(doc.get(song,"autochart"),false);
             look.ok=look.named=look.songOk=look.split=true;
             look.notes=0; // no total declared in this format
         } catch(const std::exception&) {}
@@ -450,7 +456,7 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
             auto text=layered::header(in);
             json::Document d;
             layered::check(d.parse(text));
-            auto sections=d.get(songOf(d),"notes");
+            auto sections=d.get(layeredSongOf(d),"notes");
             auto types=d.get(d.root(),"types");
             layered::check(sections && sections->type==json::Type::Array && d.size(*sections)<=65536 &&
                            types && types->type==json::Type::Array && d.size(*types)<=255);
@@ -460,6 +466,7 @@ bool readGhxChart(const std::string& path,std::string& skeleton,StreamedNotes& s
                     json::Document::num(d.get(d.at(*a,0),"__gh_stream"),-1)==double(i));
             }
             StreamedNotes loaded;
+            loaded.preserveIndividualNotes=true;
             StreamedNotesBuilder builder(loaded);
             size_t opened=0;
             layered::blocks(in,d.size(*sections),[&](size_t s,double t,unsigned lane,double h,unsigned type,bool alt,const Count& copies){

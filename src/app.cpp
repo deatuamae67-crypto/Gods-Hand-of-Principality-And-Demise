@@ -1381,9 +1381,9 @@ void App::frame() {
         renderAudio_.resize(at + size_t(to - from) * 2);
         mixer.mixOffline(renderAudio_.data() + at, to - from);
         if (whole && settings.renderFpsInVideo) {
-            BeginTextureMode(renderer.target());
+            gfx::beginFrameTarget(renderer.target());
             drawFpsPanel(renderer.target().texture.width, renderer.target().texture.height);
-            EndTextureMode();
+            gfx::endFrameTarget();
         }
         if (!whole) {
         } else if (!renderer.captureFrame()) {
@@ -1557,11 +1557,14 @@ void App::drawFpsPanel(int targetW, int targetH) {
     // and graph cost nothing per frame, however many lines it shows.
     // FPS size (issue #178): the whole panel at its size, drawn at that scale
     // into its picture (the letters as sharp as at 100%).
-    const float cs = gfx::canvasScale() * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
+    const bool inVideo = targetW > 0 && targetH > 0;
+    const float baseScale = inVideo ? std::min(float(targetW) / gfx::W, float(targetH) / gfx::H) : gfx::canvasScale();
+    const float cs = baseScale * float(clampv(s.fpsSize, 50, 300)) / 100.0f;
     const int flags = int(s.showFps) | int(s.fpsMemory) << 1 | int(s.fpsFrameTimes) << 2 | int(s.fpsUsage) << 3 | int(s.fpsHardware) << 4 | int(s.renderFpsAfter && afterRender_) << 20 |
                       int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9 |
                       int(pending) << 11 | int(s.renderFpsShow) << 12 | int(s.realFpsShow) << 13 |
-                      clampv(s.renderFpsText, 0, kRenderFpsTextCount - 1) << 14;
+                      clampv(s.renderFpsText, 0, kRenderFpsTextCount - 1) << 14 |
+                      int(s.wrMode) << 21 | int(wrCountsTag) << 22 | int(s.vsync) << 23 | clampv(s.fpsVsync, 0, 2) << 24;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1572,26 +1575,30 @@ void App::drawFpsPanel(int targetW, int targetH) {
     // The window's top left corner on computers (not the game picture's,
     // which sits between black bars on screens of other shapes), in window
     // pixels; the game picture's on phones; below the touch buttons when they
-    // sit in that corner.
+    // sit in that corner. Inside a rendered video there are neither phone
+    // bezels nor touch buttons, so it sits at the video's own top-left corner.
     const float pw = fpsPanelW_ * cs, ph = fpsPanelH_ * cs;
-    float px = 2, py = 2;
-    if (platform::kMobile) {
+    float px = inVideo ? std::max(2.0f, std::round(2.0f * baseScale)) : 2.0f;
+    float py = inVideo ? std::max(2.0f, std::round(2.0f * baseScale)) : 2.0f;
+    if (!inVideo && platform::kMobile) {
         // A phone's corners are round and its edges can hold a camera: the
         // window's corner may be out of sight (issue #36). The game picture's
         // corner, a little in from it, is always on the screen - beside the
         // touch buttons in the black bar (issue #239, iPhones as Android).
         const Vector2 o = gfx::canvasOrigin();
-        const int sh = targetH > 0 ? targetH : GetScreenHeight();
+        const int sh = GetScreenHeight();
         const float m = std::max(8.0f, float(sh) * 0.03f);
         px = std::max(px, o.x + m);
         py = std::max(py, o.y + m);
     }
-    if (touchMode) {
+    if (!inVideo && touchMode) {
         std::vector<Rectangle> keys;
         touch.buttonRects(keys);
         for (const Rectangle& r : keys)
             if (r.x < px + pw && r.x + r.width > px && r.y < py + ph && r.y + r.height > py) py = std::max(py, r.y + r.height + 4);
     }
+    px = std::round(px);
+    py = std::round(py);
     // A render texture holds its picture upside down, at its top: what was
     // drawn at its top is its last rows. The panel is read from there,
     // whatever size the texture was made at.
@@ -1651,21 +1658,32 @@ void App::refreshFpsPanel() {
     const Color dim = own ? Color{205, 205, 215, 255} : s.showFps || recLook > 0 ? fpsCol : WHITE;
     if (recLook == 0 && recording) {  // recording: the video's resolution and frame rate
         const RenderOptions& o = renderer.options();
-        lines.push_back({TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps), Color{255, 110, 110, 255}});
+        std::string recLine = TextFormat("REC %dx%d  %d FPS", o.width, o.height, o.fps);
+        if (s.wrMode) recLine += wrCountsTag ? " - WR Mode (counts)" : " - WR Mode";
+        lines.push_back({recLine, Color{255, 110, 110, 255}});
     }
     if (recLook > 0) {
         // Rendering Mode's words, or the counter in its look, with the
         // video's frame rate and the real one as Render FPS Show and Real
-        // Time FPS Show say (issue #263: "FPS: 60 (43) - Rendering Mode - No GC").
+        // Time FPS Show say (issue #263: "FPS: 60 (43) - Rendering Mode - No GC"),
+        // and WR mode when enabled (issue #296).
         std::string l;
-        if (recLook == 1) l = renderFpsLine(s.renderFpsText, vf, rf, s.renderFpsShow, s.realFpsShow);
-        else if (s.renderFpsShow && s.realFpsShow) l = own ? TextFormat("%d FPS (%d)", vf, rf) : TextFormat("FPS: %d (%d)", vf, rf);
-        else if (s.renderFpsShow || s.realFpsShow) {
-            const int one = s.renderFpsShow ? vf : rf;
-            l = own ? TextFormat("%d FPS", one) : TextFormat("FPS: %d", one);
+        if (recLook == 1) l = renderFpsLine(s.renderFpsText, vf, rf, s.renderFpsShow, s.realFpsShow, s.wrMode, wrCountsTag);
+        else {
+            if (s.renderFpsShow && s.realFpsShow) l = own ? TextFormat("%d FPS (%d)", vf, rf) : TextFormat("FPS: %d (%d)", vf, rf);
+            else if (s.renderFpsShow || s.realFpsShow) {
+                const int one = s.renderFpsShow ? vf : rf;
+                l = own ? TextFormat("%d FPS", one) : TextFormat("FPS: %d", one);
+            }
+            if (s.wrMode) {
+                const char* w = wrCountsTag ? "WR Mode (counts)" : "WR Mode";
+                if (l.empty()) l = w;
+                else if (look == kFpsLookHSlice || (s.renderFpsShow && s.realFpsShow)) l += std::string(" - ") + w;
+                else l += std::string(" (") + w + ")";
+            }
         }
         if (!l.empty()) lines.push_back({l, fpsCol});
-    } else if (s.showFps) {
+    } else if (s.showFps && !(recLook == 0 && recording)) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),
         // and so does the frames' pacing (issue #203: "240 FPS (No V-Sync)";
         // H-Slice's look says it its own way, as FPS: V-Sync asks, issue
@@ -1781,7 +1799,7 @@ void App::refreshFpsPanel() {
     const bool panel = look == kFpsLookHSlice || graphH > 0 || s.fpsBox || (own && lines.size() > 1);
     // It grows at once and shrinks only by more than a few pixels, so that
     // numbers whose width changes do not make it twitch.
-    const float wantW = w + 12, wantH = textH + graphH + 6;
+    const float wantW = std::ceil(w + 12.0f), wantH = std::ceil(textH + graphH + 6.0f);
     if (wantW > fpsPanelW_ || fpsPanelW_ - wantW > 24) fpsPanelW_ = wantW;
     fpsPanelH_ = wantH;
     const float cs = fpsPanelScale_;

@@ -58,40 +58,50 @@ struct ExtraSaver {
 
 }  // namespace
 
-std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal) {
+std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal,
+                          bool wrMode, bool wrCounts) {
     const std::string v = std::to_string(videoFps), r = std::to_string(realFps);
     const bool both = showVideo && showReal, one = showVideo != showReal;
     const std::string n = showVideo ? v : r;  // the one shown, if one
+    std::string line;
     switch (std::clamp(text, 0, kRenderFpsTextCount - 1)) {
         case kRenderFpsRealTime:
-            if (both) return "FPS: " + v + " (" + r + " Real Time) - Rendering Mode - No GC";
-            if (one) return "FPS: " + n + (showReal ? " Real Time" : "") + " - Rendering Mode - No GC";
-            return "Rendering Mode - No GC";
+            if (both) line = "FPS: " + v + " (" + r + " Real Time) - Rendering Mode - No GC";
+            else if (one) line = "FPS: " + n + (showReal ? " Real Time" : "") + " - Rendering Mode - No GC";
+            else line = "Rendering Mode - No GC";
+            break;
         case kRenderFpsRealFps:
-            if (both) return "FPS: " + v + " - Rendering Mode - Real FPS: " + r;
-            if (showVideo) return "FPS: " + v + " - Rendering Mode";
-            if (showReal) return "Rendering Mode - Real FPS: " + r;
-            return "Rendering Mode";
+            if (both) line = "FPS: " + v + " - Rendering Mode - Real FPS: " + r;
+            else if (showVideo) line = "FPS: " + v + " - Rendering Mode";
+            else if (showReal) line = "Rendering Mode - Real FPS: " + r;
+            else line = "Rendering Mode";
+            break;
         case kRenderFpsBar:
-            if (both) return "FPS: " + v + " (" + r + "|RENDER)";
-            if (showVideo) return "FPS: " + v + " (RENDER)";
-            if (showReal) return "(" + r + "|RENDER)";
-            return "RENDER";
+            if (both) line = "FPS: " + v + " (" + r + "|RENDER)";
+            else if (showVideo) line = "FPS: " + v + " (RENDER)";
+            else if (showReal) line = "(" + r + "|RENDER)";
+            else line = "RENDER";
+            break;
         case kRenderFpsVideo:
-            if (both) return "FPS: " + v + " | " + r + " - Video";
-            if (showVideo) return "FPS: " + v + " - Video";
-            if (showReal) return "Real FPS: " + r + " - Video";
-            return "Video";
+            if (both) line = "FPS: " + v + " | " + r + " - Video";
+            else if (showVideo) line = "FPS: " + v + " - Video";
+            else if (showReal) line = "Real FPS: " + r + " - Video";
+            else line = "Video";
+            break;
         case kRenderFpsCaps:
-            if (both) return "RENDER FPS: " + v + " (" + r + ")";
-            if (showVideo) return "RENDER FPS: " + v;
-            if (showReal) return "REAL FPS: " + r;
-            return "RENDER";
+            if (both) line = "RENDER FPS: " + v + " (" + r + ")";
+            else if (showVideo) line = "RENDER FPS: " + v;
+            else if (showReal) line = "REAL FPS: " + r;
+            else line = "RENDER";
+            break;
         default:  // kRenderFpsParen: 3.0.3 to 3.0.6's words, the video's frame rate first
-            if (both) return "FPS: " + v + " (" + r + ") - Rendering Mode - No GC";
-            if (one) return "FPS: " + n + " - Rendering Mode - No GC";
-            return "Rendering Mode - No GC";
+            if (both) line = "FPS: " + v + " (" + r + ") - Rendering Mode - No GC";
+            else if (one) line = "FPS: " + n + " - Rendering Mode - No GC";
+            else line = "Rendering Mode - No GC";
+            break;
     }
+    if (wrMode) line += wrCounts ? " - WR Mode (counts)" : " - WR Mode";
+    return line;
 }
 
 bool Settings::load(const std::string& path) {

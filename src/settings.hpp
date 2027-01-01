@@ -173,8 +173,9 @@ inline constexpr const char* kRenderFpsTextNames[kRenderFpsTextCount] = {
     "FPS: 60 (43) - Rendering Mode - No GC", "FPS: 60 (43 Real Time) - Rendering Mode - No GC",
     "FPS: 60 - Rendering Mode - Real FPS: 43", "FPS: 60 (43|RENDER)", "FPS: 60 | 43 - Video", "RENDER FPS: 60 (43)"};
 // That text with these frame rates, either left out when its Show is off
-// (both off: the words alone).
-std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal);
+// (both off: the words alone), and optional WR mode tag (issue #296).
+std::string renderFpsLine(int text, int videoFps, int realFps, bool showVideo, bool showReal,
+                          bool wrMode = false, bool wrCounts = false);
 inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "AMZ",
                                                                "JS (V1)",

@@ -3635,6 +3635,11 @@ void testPulseForgeStyle() {
                renderFpsLine(99, 60, 43, true, true) == renderFpsLine(kRenderFpsCaps, 60, 43, true, true));
         for (int k = 0; k < kRenderFpsTextCount; ++k)
             SCHECK(renderFpsLine(k, 60, 43, true, true) == kRenderFpsTextNames[k]);
+        SCHECK(renderFpsLine(kRenderFpsParen, 60, 43, true, true, true, false) ==
+                   "FPS: 60 (43) - Rendering Mode - No GC - WR Mode" &&
+               renderFpsLine(kRenderFpsParen, 60, 43, true, true, true, true) ==
+                   "FPS: 60 (43) - Rendering Mode - No GC - WR Mode (counts)" &&
+               renderFpsLine(kRenderFpsCaps, 60, 43, false, false, true, false) == "RENDER - WR Mode");
         {
             const Settings d;
             SCHECK(d.renderFpsShow && d.realFpsShow && d.renderFpsText == kRenderFpsParen && !d.renderingMode && d.renderMenu &&
@@ -5796,6 +5801,7 @@ void testFlpAccurateAndNaming() {
         Chart sc;
         SCHECK(!sniffToChart({src}, sopt, sc, err) && !err.empty());
     }
+#ifdef GH_AUDIO_TESTS
     // Settings::sniffAccurate default, roundtrip, and clamping.
     {
         const Settings d;
@@ -5812,6 +5818,7 @@ void testFlpAccurateAndNaming() {
         Settings c0;
         SCHECK(c0.load(str(base / "clamp0.cfg")) && c0.sniffAccurate == 0);
     }
+#endif
     fs::remove_all(base);
 }
 

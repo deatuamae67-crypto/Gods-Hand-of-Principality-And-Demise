@@ -33,6 +33,7 @@
 #include "common.hpp"
 #include "count_charts.hpp"
 #include "ghx_chart.hpp"
+#include "ghx_layered.hpp"
 #ifdef GH_ENABLE_GHX
 #include "ghx_editor.hpp"
 #endif
@@ -46,6 +47,7 @@
 #include "zst_file.hpp"
 #include "zst_pack.hpp"
 #include "miniz.h"
+#include "zstd.h"
 
 using namespace gh;
 namespace fs = std::filesystem;
@@ -2310,6 +2312,107 @@ void testSplit(const fs::path& base) {
     setGhxSplitNotes(wasNotes);
     setGhxLayout(was);
 }
+
+void testLayered(const fs::path& base) {
+    const fs::path d = base / "layered";
+    fs::create_directories(d);
+    auto zcomp = [](std::string_view src) {
+        std::string out(ZSTD_compressBound(src.size()), '\0');
+        const size_t n = ZSTD_compress(out.data(), out.size(), src.data(), src.size(), 1);
+        CHECK(!ZSTD_isError(n));
+        out.resize(n);
+        return out;
+    };
+    auto appendLe = [](std::string& out, uint64_t v, int width) {
+        for (int i = 0; i < width; ++i) out += char((v >> (8 * i)) & 0xFFu);
+    };
+    auto appendBlock = [&](std::string& out, uint16_t sec, uint8_t width, uint16_t depth, double anchor, std::string_view frame) {
+        appendLe(out, sec, 2);
+        appendLe(out, width, 1);
+        appendLe(out, depth, 2);
+        appendLe(out, frame.size(), 4);
+        appendLe(out, std::bit_cast<uint64_t>(anchor), 8);
+        out.append(frame);
+    };
+    auto makeHeader = [&](std::string_view manifest) {
+        std::string out = "GHXL0001";
+        appendLe(out, manifest.size(), 4);
+        out.append(manifest);
+        return out;
+    };
+    auto makeWidth16 = [&](double t, uint8_t noteData, float hold, uint8_t typeId, uint8_t alt) {
+        std::string r;
+        appendLe(r, std::bit_cast<uint64_t>(t), 8);
+        r += char(noteData);
+        appendLe(r, std::bit_cast<uint32_t>(hold), 4);
+        r += char(typeId);
+        r += char(alt);
+        r += char(0);
+        return r;
+    };
+
+    const std::string manifest =
+        R"({"song":{"song":"Layered Song","player2":"dad","stage":"stage","bpm":120,"speed":2,"keyCount":6,)"
+        R"("notes":[{"mustHitSection":true,"sectionNotes":[{"__gh_stream":0}]},{"mustHitSection":true,"sectionNotes":[{"__gh_stream":1}]}]},)"
+        R"("types":["Hurt Note"]})";
+    {
+        std::string file = makeHeader(manifest);
+        const std::string w16 = makeWidth16(100.0, 10, 25.0f, 1, 1) + makeWidth16(100.4, 10, 0.0f, 0, 0);
+        appendBlock(file, 0, 16, 1, 100.0, zcomp(w16));
+        const std::string inner = zcomp(std::string(2, '\x05'));
+        appendBlock(file, 1, 1, 2, 2500.0, zcomp(inner + inner + inner));
+        const fs::path p = d / "valid-layered.ghx";
+        put(p, file);
+        CHECK(isGhxChart(str(p)));
+        const ChartPeek pk = peekGhxChart(str(p));
+        CHECK(pk.isChart && pk.song == "Layered Song" && pk.player2 == "dad" && pk.stage == "stage");
+        Chart c;
+        std::string err;
+        CHECK(loadChartFile(str(p), "Normal", c, err) && err.empty() && c.keys == 6 && c.notes.size() == 3);
+        if (c.notes.size() == 3) {
+            CHECK(c.notes[0].time == 100.0 && c.notes[0].lane == 4 && c.notes[0].side == 0 && c.notes[0].length == 25.0f &&
+                  c.notes[0].type < c.noteTypes.size() && c.noteTypes[c.notes[0].type] == "Hurt Note" &&
+                  (c.notes[0].flags & kFlagAlt) != 0);
+            CHECK(c.notes[1].time == 100.4 && c.notes[1].lane == 4 && c.notes[1].side == 0 && c.notes[1].length == 0.0f);
+            CHECK(c.notes[2].time == 2500.0 && c.countOf(c.notes[2]) == Count(6));
+        }
+        CHECK(c.opponentNotes + c.playerNotes == Count(8));
+    }
+
+    // Valid empty GHXL chart (0 blocks) must load cleanly.
+    {
+        const fs::path p = d / "empty-layered.ghx";
+        put(p, makeHeader(manifest));
+        Chart c;
+        std::string err;
+        CHECK(loadChartFile(str(p), "Normal", c, err) && (c.opponentNotes + c.playerNotes) == Count(0));
+    }
+
+    // Manifest > 1 MiB must be accepted cleanly.
+    {
+        const std::string bigManifest =
+            R"({"song":{"song":"Big Manifest","bpm":120,"speed":2,"notes":[{"mustHitSection":true,"sectionNotes":[{"__gh_stream":0}]}]},)"
+            R"("pad":")" + std::string(1100000, 'a') + R"(","types":[]})";
+        std::string file = makeHeader(bigManifest);
+        appendBlock(file, 0, 1, 1, 500.0, zcomp(std::string(1, '\x02')));
+        const fs::path p = d / "bigmanifest-layered.ghx";
+        put(p, file);
+        std::string sk, err;
+        StreamedNotes sn;
+        CHECK(readGhxChart(str(p), sk, sn, err) && sn.notes.size() == 1);
+    }
+
+    // Malformed nested width-1 block with nonzero delta (even with 1 copy per layer) must be rejected.
+    {
+        std::string file = makeHeader(manifest);
+        appendBlock(file, 0, 1, 2, 100.0, zcomp(zcomp(std::string(1, '\x08'))));
+        const fs::path p = d / "badnested-layered.ghx";
+        put(p, file);
+        std::string sk, err;
+        StreamedNotes sn;
+        CHECK(!readGhxChart(str(p), sk, sn, err));
+    }
+}
 }  // namespace
 
 void runGhxTests() {
@@ -2333,6 +2436,7 @@ void runGhxTests() {
     testPackedWrite(base);
     testPast64(base);
     testSplit(base);
+    testLayered(base);
     fs::remove_all(base);
 }
 
