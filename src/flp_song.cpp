@@ -118,7 +118,7 @@ struct NoteKeyHash {
 using PatternNotes = std::unordered_map<NoteKey, uint64_t, NoteKeyHash>;
 
 struct Clip {
-    uint32_t position = 0, length = 0;
+    uint64_t position = 0, length = 0;
     int pattern = 0;
     double start = 0;
     uint64_t times = 1;  // the same clip this many times (stacked on the playlist's tracks)
@@ -589,7 +589,7 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
         uint64_t at = 0;
         for (const auto& [num, end] : patternEnd) {
             Clip c;
-            c.position = uint32_t(std::min<uint64_t>(at, UINT32_MAX));
+            c.position = at;
             c.pattern = num;
             const uint32_t bar = std::max<uint32_t>(1, uint32_t(std::lround(beatTicks * 4)));
             c.length = (end + bar - 1) / bar * bar;
@@ -620,8 +620,8 @@ bool flpSongToChart(const std::string& path, Chart& out, std::string& err, const
                 const uint64_t eff = std::max(from, prev);
                 if (to > eff) {
                     Clip t;
-                    t.position = uint32_t(std::min<uint64_t>(eff, UINT32_MAX));
-                    t.length = uint32_t(std::min<uint64_t>(to - eff, UINT32_MAX));
+                    t.position = eff;
+                    t.length = to - eff;
                     t.pattern = k.pattern;
                     t.start = std::ceil(k.start) + double(eff - from);
                     t.times = 1;
