@@ -836,7 +836,15 @@ void scanSongFolder(std::vector<SongEntry>& songs, const std::string& dirS, cons
     fs::path meta, vsliceChart;
     for (const fs::path& f : listDir(dir, false)) {
         const std::string n = toLower(pathStr(f.filename()));
-        if (hasGhxExtension(n)) { if (isGhxChart(pathStr(f))) charts.push_back(f); continue; }
+        if (hasGhxExtension(n)) { if (isGhxChart(pathStr(f))) charts.push_back(f);
+            else {
+                // Keep recognized archived difficulties visible even when the preview cannot open a slice.
+                std::string magic;
+                if (vfs::readHead(pathStr(f),magic,8) && (magic=="GHXL0001" ||
+                    magic.rfind("GHX5",0)==0 || magic.rfind("GHX6",0)==0 ||
+                    magic.rfind("GHX7",0)==0 || magic.rfind("GHXB",0)==0))
+                    charts.push_back(f);
+            } continue; }
         if (endsWithI(n, kBinaryChartExt)) {  // God's Hand's binary chart (.ghc)
             if (isBinaryChart(pathStr(f))) charts.push_back(f);
             continue;
@@ -1371,6 +1379,8 @@ void scanModsDir(const std::string& modsDirS, SongScan& out) {
                 SongEntry& e = songs[i];
                 e.assetRoots = assetRoots;
                 e.pack = m.folder;
+                if (e.songKey == "abode-of-the-dead" && m.folder.rfind("abode-",0)==0)
+                    e.title += " [" + prettyName(m.folder.substr(6)) + "]";
                 // Ids follow the folder (display names can repeat between mods).
                 std::string id = "custom:" + m.folder + "/" + songPathName(e.songKey) + (e.autoChart ? "~auto" : "");
                 if (ri > 0) id += "~" + std::to_string(ri);
