@@ -357,7 +357,11 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
             const SniffSource& s = sources[i];
             if (s.midi || s.streamed || !s.project || s.pattern != kFlpWholeSong || !s.project->arranged()) continue;
             useAcc[i] = true;
-            for (const FlpNote& n : flpSongNotes(*s.project, -1, true)) accNotes[i][n.channel].push_back(n);
+            for (const auto& channel : s.channels) {
+                if (channel.role == SniffRole::Off || channel.index < 0) continue;
+                if (!accNotes[i].count(channel.index))
+                    accNotes[i].emplace(channel.index, flpSongNotes(*s.project, channel.index, true));
+            }
         }
     }
     auto chanNotes = [&](size_t i, const SniffChannel& c) -> const std::vector<FlpNote>* {
@@ -383,7 +387,13 @@ bool sniffToChart(const std::vector<SniffSource>& sources, const SniffOptions& o
             lastBeat[i] = counted[i] ? std::max(lastBeat[i], l) : l;
             counted[i] += cn->size();
         }
-        span[i] = s.lengthBeats();
+        if (useAcc[i]) {
+            double end=0;
+            for (const auto& channel : accNotes[i])
+                for (const auto& n : channel.second)
+                    end=std::max(end,(double(n.time)+double(std::max<uint32_t>(n.duration,1)))/tpb);
+            span[i]=std::ceil(end/4.0-1e-9)*4.0;
+        } else span[i] = s.lengthBeats();
     }
     if (sources.size() > 1) {
         std::vector<MergePart> parts(sources.size());

@@ -108,7 +108,9 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
     i += 8;
     int prevId = -1;
     uint32_t prevValue = 0, lastChannel = 0;
-    bool fpcFound = false, inMixer = false, havePlaylist = false;
+    bool fpcFound = false, inMixer = false; 
+    int arrangement=0, selected=-1;
+    std::vector<std::pair<int,std::vector<FlpClip>>> lists;
     // A channel's name: the one the user gave it, else its plugin's, else its sample's.
     std::vector<int> nameRank;
     auto nameChannel = [&](const std::string& name, int rank) {
@@ -182,9 +184,10 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                 nameChannel(f, 1);
                 break;
             }
+            case 0x63: arrangement=int(value); break;
+            case 0x64: selected=int(value); break;
             case kPlaylist:
-                if (!havePlaylist && data) {
-                    havePlaylist = true;
+                if (data) {
                     // Clips of 32 bytes (60 from FL Studio 21, 88 in FL Studio
                     // 26), each with 20480 in its bytes 4-5: the size whose
                     // clips all have it.
@@ -194,6 +197,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                         for (size_t k = 0; k + size <= len && all; k += size) all = rd16(data + k + 4) == 20480;
                         if (!all) continue;
                         out.hasPlaylist = true;
+                        lists.emplace_back(); lists.back().first=arrangement;
                         for (size_t k = 0; k + size <= len; k += size) {
                             const unsigned char* r = data + k;
                             const uint16_t item = rd16(r + 6);
@@ -205,7 +209,7 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
                             c.track = 499 - int(rd16(r + 12));
                             c.start = flpClipOffset(r + 24);
                             c.muted = (rd16(r + 18) & 0x2000) != 0;
-                            out.playlist.push_back(c);
+                            lists.back().second.push_back(c);
                         }
                         break;
                     }
@@ -248,6 +252,11 @@ bool readFlp(std::string_view bytes, FlpProject& out, std::string& err) {
         prevId = id;
         prevValue = value;
     }
+    if (!lists.empty()) {
+        auto* chosen=&lists.front();
+        for(auto& list:lists) if(list.first==selected) chosen=&list;
+        out.playlist=std::move(chosen->second);
+    }
     std::sort(out.patterns.begin(), out.patterns.end(), [](const FlpPattern& a, const FlpPattern& c) { return a.number < c.number; });
     return true;
 }
@@ -286,7 +295,7 @@ std::vector<FlpNote> flpSongNotes(const FlpProject& p, int channel, bool flpAccu
                         if (channel >= 0 && n.channel != channel) continue;
                         if (double(n.time) < from || double(n.time) >= to) continue;
                         FlpNote m = n;
-                        m.time = uint32_t(double(eff) + double(n.time) - from);
+                        m.time = uint32_t(std::min<double>(UINT32_MAX, double(eff) + double(n.time) - from));
                         out.push_back(m);
                     }
                 }

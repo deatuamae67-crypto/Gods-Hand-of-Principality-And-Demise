@@ -222,6 +222,11 @@ def made_otherwise(folder, steps, asset):
     _, size, url = asset
     with zipfile.ZipFile(io.BufferedReader(RemoteFile(url, size), 1 << 20)) as zf:
         names = set(zf.namelist())
+        for entry in zf.infolist():
+            if entry.filename.lower().endswith('.ghx') and entry.compress_type != zipfile.ZIP_STORED:
+                with zf.open(entry) as src:
+                    if src.read(4) in (b'GHXB', b'GHX5', b'GHX6', b'GHX7', b'GHXL'):
+                        return True
     for kind, src, to in steps:
         entry = folder + '/' + to
         if kind == 'copy' and os.path.isdir(os.path.join(bp.HERE, src)):

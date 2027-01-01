@@ -45,7 +45,8 @@ def packed_ghx(path):
         return False
     try:
         with open(path, 'rb') as f:
-            return f.read(5) == b'GHXB\x03'
+            head = f.read(5)
+            return head in (b'GHXB\x03', b'GHXB\x04') or head[:4] in (b'GHX5', b'GHX6', b'GHX7', b'GHXL')
     except OSError:
         return False
 
