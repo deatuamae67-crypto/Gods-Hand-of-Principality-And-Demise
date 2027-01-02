@@ -239,6 +239,23 @@ void PlayState::update(double dt) {
         infoFrameGap_ = infoFrameStart_ > 0 ? t - infoFrameStart_ : 0.0;
         infoFrameStart_ = t;
         ++infoFrames_;
+        if (showcase_ == kShowcaseThreadV2 && infoFrameGap_ > 0) {
+            threadFrameTimes_.push_back(infoFrameGap_);
+            if (threadFrameTimes_.size() > 2000) threadFrameTimes_.pop_front();
+            if (t - threadStatsAt_ >= 0.5) {
+                threadStatsAt_ = t;
+                std::vector<double> times(threadFrameTimes_.begin(), threadFrameTimes_.end());
+                std::sort(times.rbegin(), times.rend());
+                auto low = [&](size_t divisor) {
+                    const size_t count = (times.size() + divisor - 1) / divisor;
+                    double duration = 0;
+                    for (size_t i = 0; i < count; ++i) duration += times[i];
+                    return double(count) / duration;
+                };
+                lowOne_ = low(100);
+                lowTenth_ = low(1000);
+            }
+        }
     }
     // Poses as long in the song at any rate, and JS Engine's singDurMult:
     // the GF speed from 500 BPM (issue #167).
@@ -659,13 +676,25 @@ void PlayState::draw() {
         if (compact) rows = {row("Opp", opp), row("BF", bf), row("Total", 2)};
         else {
             rows = {TextFormat("FPS: %d   Frame: %.2f ms", GetFPS(), GetFrameTime() * 1000.0),
+                    TextFormat("1%% low: %.1f   0.1%% low: %.1f", lowOne_, lowTenth_),
                     "NOTES", "Passed: " + fmtThousands(hits[2]),
                     "BF: " + fmtThousands(hits[bf]) + "   Opp: " + fmtThousands(hits[opp])};
             if (prefs.npsText) {
                 rows.insert(rows.end(), {"NPS / MAX", "BF: " + pairText(bf), "Opp: " + pairText(opp), "Total: " + pairText(2)});
             }
-            rows.insert(rows.end(), {"RENDER / MAX", "Rendered: " + fmtThousands(rendered_) + " / " + fmtThousands(maxRendered_),
-                "Skipped: " + fmtThousands(skippedNow_) + " / " + fmtThousands(maxSkipped_), "SYSTEM",
+            rows.push_back("RENDER / MAX");
+            rows.push_back("Drawn heads: " + std::to_string(drawnNotes_));
+            rows.insert(rows.end(), {"Rendered: " + fmtThousands(rendered_) + " / " + fmtThousands(maxRendered_),
+                "Skipped: " + fmtThousands(skippedNow_) + " / " + fmtThousands(maxSkipped_)});
+            rows.push_back("STREAM");
+#ifdef GH_ENABLE_GHX
+            if (paged_) {
+                rows.push_back("Buffer: " + std::to_string(paged_->activeNotes()) + " notes");
+                rows.emplace_back(TextFormat("Ahead target: %.0f ms", threadAheadMs_));
+            } else
+#endif
+            rows.push_back("Buffer: -   Ahead: -");
+            rows.insert(rows.end(), {"SYSTEM",
                 TextFormat("RAM: %.1f MiB   CPU: %.1f%%", app().processMiB(), double(app().processCpuPercent()))});
             if (app().graphicsPercent() >= 0) rows.emplace_back(TextFormat("GPU: %.1f%%", app().graphicsPercent()));
         }
@@ -914,6 +943,7 @@ void PlayState::setup() {
         // Prepared source has already passed the explicit admission budget.
         paging.sourceOptions.maxNotes=std::max(paging.sourceOptions.maxNotes,prep_.paged->count());
         paging.lookAheadMs=std::max(2000.0,reach+100);
+        threadAheadMs_ = paging.lookAheadMs;
         paging.retentionMs=std::max(500.0,reach*0.5+100);
         paged_=std::make_unique<GhxPagedSession>(std::move(prep_.paged),session_,cfg_,paging);
         notices_.push_back({"GHX experimental",pagedLenient_?"Paged practice; no saved scores. The song's scripts run on the notes near the screen.":"Paged practice; no saved scores. Adapted scripts only.",a.now,1});

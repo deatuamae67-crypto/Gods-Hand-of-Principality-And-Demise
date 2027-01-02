@@ -191,6 +191,8 @@ private:
     static constexpr int kInfoPages = 5;
     int infoPage_ = 0;            // Debug Info's page
     uint64_t infoFrames_ = 0;     // frames drawn in this song (Video Info)
+    std::deque<double> threadFrameTimes_;
+    double threadStatsAt_ = -1, lowOne_ = 0, lowTenth_ = 0, threadAheadMs_ = 0;
     double infoFrameStart_ = 0;   // when this frame's update began (real time)
     double infoFrameGap_ = 0;     // and how long after the last one's (seconds)
     // part 0: all of it; 1: the health bar alone; 2: the icons and what
