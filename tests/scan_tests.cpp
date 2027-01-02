@@ -3611,7 +3611,21 @@ void testPulseForgeStyle() {
         SCHECK(r.load(str(base / "settings.cfg")) && r.showcase == kShowcaseJsV2White);
         // Issue #109's seven after them, in its order; MegaOllz's rendered
         // notes line and JS (V2)'s shrinking middle (#104) on by default.
-        SCHECK(kShowcaseNotesOnly == 6 && kShowcaseJsV1Colored == 12 && kShowcaseCount == 15);
+        SCHECK(kShowcaseNotesOnly == 6 && kShowcaseJsV1Colored == 12 && kShowcaseCount == 17);
+        {
+            Settings custom, roundtrip;
+            custom.npsText = false;
+            custom.removeNoGc = custom.renderVsyncLabel = custom.multikeySkin = true;
+            custom.noteMotion = 2;
+            custom.showcase = kShowcaseThreadV2;
+            custom.invisibleOverlap = 25;
+            custom.offsetMs = -1000;
+            SCHECK(custom.save(str(base / "display.cfg")));
+            SCHECK(roundtrip.load(str(base / "display.cfg")));
+            SCHECK(!roundtrip.npsText && roundtrip.removeNoGc && roundtrip.renderVsyncLabel && roundtrip.multikeySkin);
+            SCHECK(roundtrip.noteMotion == 2 && roundtrip.showcase == kShowcaseThreadV2);
+            SCHECK(roundtrip.invisibleOverlap == 25 && roundtrip.offsetMs == -1000);
+        }
         // The box HUDs' presets after them (HUD.lua's, ADR Engine's Andre's
         // HUD), and Options > Box HUD (off by default), saved and read back.
         SCHECK(kShowcaseHudLua == 13 && kShowcaseAndre == 14 && std::string(kShowcaseNames[kShowcaseHudLua]) == "HUD.lua" &&

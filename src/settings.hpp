@@ -153,6 +153,7 @@ enum Showcase : int {
     kShowcaseJsV1Colored,
     kShowcaseHudLua,
     kShowcaseAndre,
+    kShowcaseThreadV1, kShowcaseThreadV2,
     kShowcaseCount
 };
 // Options > Box HUD: the HUD.lua script's row of boxes (LostAm's HaxePixel
@@ -190,7 +191,7 @@ inline constexpr const char* kShowcaseNames[kShowcaseCount] = {"Off",
                                                                "H-Slice+JS Version Colored",
                                                                "JS (V1) Colored",
                                                                "HUD.lua",
-                                                               "Andre's HUD"};
+                                                               "Andre's HUD", "Threadripper V1", "Threadripper V2"};
 
 // JS Engine's CrossFade modes (issue #74), in its order: how the faded
 // copies a Cross Fade section or note leaves of its singer move.
@@ -375,6 +376,10 @@ struct Settings {
     // each real second (Real Time FPS Show) - while the song loads, the
     // game's own frame rate - put as kRenderFpsTextNames says.
     bool renderFpsShow = true;
+    bool removeNoGc = false, renderVsyncLabel = false, npsText = true;
+    bool multikeySkin = false;
+    int noteMotion = 0;
+    float invisibleOverlap = 0;  // physical pixels, display only
     bool realFpsShow = true;
     bool renderFpsAfter = true;
     bool renderFpsInVideo = false;  // draw the FPS panel inside the rendered video (issue #283)  // keep the last render's FPS in the counter after rendering (issue #270)
@@ -881,6 +886,12 @@ struct Settings {
         f("uiTypeface", uiTypeface, 0, 2);
         f("fpsRender", fpsRender, 0, 2);
         f("renderFpsShow", renderFpsShow);
+        f("removeNoGc", removeNoGc);
+        f("renderVsyncLabel", renderVsyncLabel);
+        f("noteMotion", noteMotion, 0, 2);
+        f("multikeySkin", multikeySkin);
+        f("npsText", npsText);
+        f("invisibleOverlap", invisibleOverlap, 0.0f, 256.0f);
         f("realFpsShow", realFpsShow);
         f("renderFpsAfter", renderFpsAfter);
         f("renderFpsInVideo", renderFpsInVideo);

@@ -410,6 +410,9 @@ public:
     // 0 when it is off, and while a song is recorded (the video has none).
     float fpsPanelBottom() const { return fpsPanelBottom_; }
     // The counter's box on the window last frame (window pixels; empty when it is off or recording).
+    float processCpuPercent() const { return cpuUse_; }
+    double processMiB() const { return double(memNow_) / 1048576.0; }
+    double graphicsPercent() const { return gpuBusy_; }
     Rectangle fpsPanelRect() const { return fpsPanelRect_; }
 
 private:

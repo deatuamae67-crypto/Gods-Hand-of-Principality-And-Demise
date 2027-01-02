@@ -442,6 +442,9 @@ Prepared Library::prepare(const SongEntry& eBase, const std::string& diff, bool 
     }
     if (mirror) {
         p.chart.mirror();
+        // Input, camera focus and vocal buses follow the mirrored lanes.
+        // Scene slots stay in chart order. PlayState routes input to dad.
+        std::swap(p.chart.player, p.chart.opponent);
 #ifdef GH_ENABLE_GHX
         if (p.paged && p.chart.explicitWr) p.paged->mirrorWr();
 #endif

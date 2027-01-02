@@ -750,11 +750,15 @@ void Mixer::mixHitsPoly(float* out, unsigned frames, double pos0, double rate, c
         for (unsigned i = 0; i < len; ++i) bus[from + i] += src[i] * v.vol;
         v.pos += len;
     };
+    const bool singleOnset = hitMode_.load() == kHitLimiter;
     for (PolyVoice& v : poly_) play(v, 0);
     for (int s = 0; s < 2; ++s)
         for (const Grain& g : due_[s]) {
             const double f = std::ceil((g.at - pos0) / rate);
-            poly_.push_back(PolyVoice{0, float(double(g.vol) * g.count)});
+            // A simultaneous stack is one acoustic onset in limiter mode.
+            // Keep unlimited mode polyphonic and leave the score untouched.
+            const double voices = singleOnset ? 1.0 : g.count;
+            poly_.push_back(PolyVoice{0, float(double(g.vol) * voices)});
             play(poly_.back(), unsigned(std::clamp(f, 0.0, double(frames - 1))));
         }
     poly_.erase(std::remove_if(poly_.begin(), poly_.end(), [n](const PolyVoice& v) { return v.pos >= double(n); }), poly_.end());

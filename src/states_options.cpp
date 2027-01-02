@@ -330,6 +330,9 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
              "high scroll speeds look smoother (the same at any frame rate). Rendering mode: real motion blur, each video frame "
              "the average of 2, 4 or 8 drawn between it and the next (that many times slower to record).",
              nullptr, nullptr, 0, 0, 0, &s.motionBlur, {0, 1, 2, 3}, {"Off", "Light", "Medium", "Strong"}},
+            {Row::Choice, "Note motion", "Trail leaves spaced echoes. Blur blends close samples along the direction of travel. Works with the selected skin and video recording.", nullptr, nullptr, 0, 0, 0, &s.noteMotion, {0, 1, 2}, {"Off", "Trail", "Blur"}},
+            {Row::Bool, "Multikey skin", "Repeat the selected skin's four directions across extra lanes, including center lanes. Does not change bindings.", &s.multikeySkin},
+            {Row::Number, "Invisible Overlapped Notes", "Hide matching tap heads closer than this many screen pixels in a lane. 0 disables extra filtering. Up to 256 px. Scoring is unchanged.", nullptr, &s.invisibleOverlap, 0, 256, 1},
             {Row::Choice, "Note detail", "Spam charts. Full: every note as dense as the chart has it, whatever it costs - only a note "
              "less than a pixel of the screen from the one drawn is left out, as the two look the same, at any scroll speed. "
              "Adaptive: notes stacked a few pixels apart are drawn once while the frame rate is under 60. Every note is played "
@@ -353,6 +356,7 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
             {Row::Header, "INTERFACE", ""},
             {Row::Choice, "Language", "The game's language. Auto: the device's own (English when the game does not speak it).",
              nullptr, nullptr, 0, 0, 0, &langIndex_, langChoices(), langNames()},
+            {Row::Bool, "NPS Text", "Show current and peak notes per second in counters and showcase layouts.", &s.npsText},
             {Row::Choice, "Note counter", "Notes hit so far, under the score: your side only, or both sides added up.", nullptr,
              nullptr, 0, 0, 0, &s.noteCounter, {0, 1, 2}, {"Off", "Your side", "Both sides"}},
             {Row::Choice, "  Rendered notes", "The notes coming on screen, every note of a stack times the note multiplier, as H-Slice "
@@ -498,10 +502,10 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
              "+ yours = all | HP\" under it (Colored: each side's in its colour); HUD.lua and Andre's HUD the health bar and "
              "those HUDs' five boxes along the top (as Box HUD draws them). HaxePixel's, MegaOllz's and the box HUDs go over the "
              "whole picture as the watermark: fades and HUD zooms leave them be. Scores are not saved.", nullptr, nullptr, 0, 0, 0,
-             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 13, 14, 6, 7, 8, 9, 10, 11},
+             &s.showcase, {0, 1, 2, 12, 3, 5, 4, 13, 14, 6, 7, 8, 9, 10, 11, 15, 16},
              {"Off", "AMZ", "JS (V1)", "JS (V1) Colored", "JS (V2)", "JS (V2 White Text)", "HaxePixel's Version", "HUD.lua",
               "Andre's HUD", "Notes Only", "Notes and Time Only", "MegaOllz's Version", "MegaOllz's Version (White Text)",
-              "H-Slice+JS Version", "H-Slice+JS Version Colored"}},
+              "H-Slice+JS Version", "H-Slice+JS Version Colored", "Threadripper V1", "Threadripper V2"}},
             {Row::Bool, "  Showcase green screen", "In Showcase Mode: a green screen in place of the stage and the characters, with "
              "the notes hit, the notes per second and the video speed-up on the left (with every preset: Notes Only and Notes "
              "and Time Only show them only here), as JS Engine's showcase with Characters and BG off - to key the notes over a "
@@ -650,6 +654,8 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
              "play as always; RENDER MODE on the main menu still records the one you choose there.", &s.renderingMode},
             {Row::Bool, "Render Mode on the main menu", "RENDER MODE on the main menu, beside STORY MODE and FREEPLAY. OFF: "
              "left out - Rendering Mode above records the songs instead.", &s.renderMenu},
+            {Row::Bool, "Remove No GC", "Hide the No GC suffix in the render FPS display.", &s.removeNoGc},
+            {Row::Bool, "Render FPS V-Sync", "Append V-Sync or No V-Sync to the rendering overlay using the current display setting.", &s.renderVsyncLabel},
             {Row::Bool, "Render FPS Show", "While a song is recorded (and while it loads): the video's frame rate in the FPS "
              "counter - 60, 120... as the video has it, the same all along. Rendering Mode's text shows it first.",
              &s.renderFpsShow},
@@ -3703,7 +3709,7 @@ public:
         if (delay_) {
             if (in.pressed(KEY_R)) s.offsetMs = 0;
             const int dir = in.left() ? -1 : in.right() ? 1 : 0;
-            if (dir) s.offsetMs = std::clamp(s.offsetMs + float(dir) * step, -300.0f, 300.0f);
+            if (dir) s.offsetMs = std::clamp(s.offsetMs + float(dir) * step, -1000.0f, 1000.0f);
             return;
         }
         float* off = s.comboOffset;

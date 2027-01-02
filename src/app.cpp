@@ -1528,10 +1528,11 @@ void App::drawFpsPanel(int targetW, int targetH) {
     // Render FPS after rendering (issue #270): the last render's frame rate
     // and speed stay in the counter until the next song is recorded.
     const bool after = !rec && !pending && s.renderFpsAfter && afterRender_ && lastRenderFrames > 0;
-    if (!rec && !pending && !after && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
+    const bool threadStats = s.showcase == kShowcaseThreadV2;
+    if (!threadStats && !rec && !pending && !after && !s.showFps && !s.fpsMemory && !s.fpsFrameTimes && !s.fpsUsage && !s.fpsHardware) return;
     // Memory and processor use change slowly and cost a system call to read:
     // twice a second is enough.
-    if ((s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
+    if ((threadStats || s.fpsMemory || s.fpsUsage) && now - statsAt_ >= 0.5) {
         const double cpu = sysinfo::processCpuSeconds(), wall = nowSec();
         if (statsAt_ > 0 && wall > cpuAt_) {
             const int threads = std::max(1, sysinfo::hardware().threads);
@@ -1541,7 +1542,7 @@ void App::drawFpsPanel(int targetW, int targetH) {
         cpuAt_ = wall;
         memNow_ = sysinfo::processMemory();
         memPeak_ = std::max<unsigned long long>(sysinfo::peakProcessMemory(), memNow_);
-        if (s.fpsUsage) {
+        if (threadStats || s.fpsUsage) {
             sysUsed_ = sysinfo::systemMemoryUsed();
             const sysinfo::GpuUse g = sysinfo::gpuUse();
             gpuBusy_ = g.busy;
@@ -1564,7 +1565,8 @@ void App::drawFpsPanel(int targetW, int targetH) {
                       int(rec) << 5 | int(s.fpsBox) << 6 | clampv(s.fpsLook, 0, 3) << 7 | clampv(s.fpsRender, 0, 2) << 9 |
                       int(pending) << 11 | int(s.renderFpsShow) << 12 | int(s.realFpsShow) << 13 |
                       clampv(s.renderFpsText, 0, kRenderFpsTextCount - 1) << 14 |
-                      int(s.wrMode) << 21 | int(wrCountsTag) << 22 | int(s.vsync) << 23 | clampv(s.fpsVsync, 0, 2) << 24;
+                      int(s.wrMode) << 21 | int(wrCountsTag) << 22 | int(s.vsync) << 23 | clampv(s.fpsVsync, 0, 2) << 24 |
+                      int(s.removeNoGc) << 26 | int(s.renderVsyncLabel) << 27;
     if (now - fpsPanelAt_ >= 0.1 || now < fpsPanelAt_ || cs != fpsPanelScale_ || flags != fpsPanelFlags_) {
         fpsPanelAt_ = now;
         fpsPanelScale_ = cs;
@@ -1682,6 +1684,11 @@ void App::refreshFpsPanel() {
                 else l += std::string(" (") + w + ")";
             }
         }
+        if (s.removeNoGc) {
+            const auto pos = l.find(" - No GC");
+            if (pos != std::string::npos) l.erase(pos, 8);
+        }
+        if (s.renderVsyncLabel && !l.empty()) l += s.vsync ? " - V-Sync" : " - No V-Sync";
         if (!l.empty()) lines.push_back({l, fpsCol});
     } else if (s.showFps && !(recLook == 0 && recording)) {
         // WR mode says so by the frame rate (issue #104: "240 FPS (WR Mode)"),

@@ -277,7 +277,7 @@ bool Settings::loadFrom(std::istream& f) {
         else if (k == "showTimings") showTimings = b;
         else if (k == "opponentStrums") opponentStrums = b;
         else if (k == "fpsCap") fpsCap = clampv(int(d), 0, 1000);
-        else if (k == "offsetMs") offsetMs = clampv(float(d), -500.0f, 500.0f);
+        else if (k == "offsetMs") offsetMs = clampv(float(d), -1000.0f, 1000.0f);
         else if (k == "scrollSpeed") scrollSpeed = clampv(float(d), 0.0f, 10.0f);
         else if (k == "masterVol") masterVol = clampv(float(d), 0.0f, 1.0f);
         else if (k == "musicVol") musicVol = clampv(float(d), 0.0f, 1.0f);

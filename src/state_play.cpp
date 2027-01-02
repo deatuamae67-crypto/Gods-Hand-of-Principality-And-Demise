@@ -413,7 +413,7 @@ void PlayState::update(double dt) {
     if(paged_){pagedScriptDirty_=true;pagedScriptRefs_.clear();}
 #endif
     adaptNoteGap();
-    if (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff || scripts_) {  // notes per second of each side
+    if (scripts_ || (a.settings.npsText && (a.settings.noteCounter > 0 || showcase_ != kShowcaseOff || boxHud_ != 0))) {
         npsWindow_.push_back({now, session_.judged(), session_.opponentHits});
         while (npsWindow_.size() > 1 && now - npsWindow_.front().t > 1.0) npsWindow_.pop_front();
         nps_ = session_.judged() - npsWindow_.front().player;
@@ -425,7 +425,7 @@ void PlayState::update(double dt) {
     // Rendered/Skipped: each lane's notes from its first unplayed one to as
     // far as H-Slice spawns them (1500 ms at a scroll speed of 1: the screen).
     skippedNow_ = session_.takeSkipped();
-    if (a.settings.renderedNotes > 0) {
+    if (a.settings.renderedNotes > 0 || showcase_ == kShowcaseThreadV2) {
         const double ahead = songMs_ + 1500.0 * rate_ / std::max(1e-3, scrollSpeed());
         rendered_ = session_.pendingUntil(0, ahead);
         rendered_ += session_.pendingUntil(1, ahead);
@@ -642,6 +642,42 @@ void PlayState::draw() {
     // watermark - the HUD camera's fades, alpha, zoom and shaders, and
     // whatever camOther covers the screen with, leave them be. Before the
     // visualizer, which steps aside for them.
+    if (!cutscene_ && (showcase_ == kShowcaseThreadV1 || showcase_ == kShowcaseThreadV2)) {
+        const bool compact = showcase_ == kShowcaseThreadV1;
+        const int bf = playerLeft_ ? 0 : 1, opp = 1 - bf;
+        const Count hits[] = {session_.opponentHits, session_.judged(), session_.opponentHits + session_.judged()};
+        const Count rate[] = {npsOpp_, nps_, npsOpp_ + nps_};
+        const Count peak[] = {maxNpsOpp_, maxNps_, maxNpsBoth_};
+        const auto& prefs = app().settings;
+        auto pairText = [&](int i) { return fmtThousands(rate[i]) + " / " + fmtThousands(peak[i]); };
+        auto row = [&](const char* label, int i) {
+            std::string t = label;
+            if (prefs.npsText) t += " NPS: " + pairText(i);
+            return t + "  Notes: " + fmtThousands(hits[i]);
+        };
+        std::vector<std::string> rows;
+        if (compact) rows = {row("Opp", opp), row("BF", bf), row("Total", 2)};
+        else {
+            rows = {TextFormat("FPS: %d   Frame: %.2f ms", GetFPS(), GetFrameTime() * 1000.0),
+                    "NOTES", "Passed: " + fmtThousands(hits[2]),
+                    "BF: " + fmtThousands(hits[bf]) + "   Opp: " + fmtThousands(hits[opp])};
+            if (prefs.npsText) {
+                rows.insert(rows.end(), {"NPS / MAX", "BF: " + pairText(bf), "Opp: " + pairText(opp), "Total: " + pairText(2)});
+            }
+            rows.insert(rows.end(), {"RENDER / MAX", "Rendered: " + fmtThousands(rendered_) + " / " + fmtThousands(maxRendered_),
+                "Skipped: " + fmtThousands(skippedNow_) + " / " + fmtThousands(maxSkipped_), "SYSTEM",
+                TextFormat("RAM: %.1f MiB   CPU: %.1f%%", app().processMiB(), double(app().processCpuPercent()))});
+            if (app().graphicsPercent() >= 0) rows.emplace_back(TextFormat("GPU: %.1f%%", app().graphicsPercent()));
+        }
+        if (showcaseNm(0) || showcaseNm(1)) rows.push_back("NM: " + fmtThousands(session_.noteMultiplier(opp)) + " / " + fmtThousands(session_.noteMultiplier(bf)));
+        float y = compact ? gfx::H - 12 - float(rows.size()) * 21 : 100;
+        for (const auto& t : rows) {
+            const float w = gfx::measure(FontId::Ui, t, 17).x;
+            const float px = 17 * std::min(1.0f, (gfx::W - 32.0f) / std::max(1.0f, w));
+            gfx::text(FontId::Ui, t, 16, y, px, WHITE, Align::Left, 2.0f, BLACK);
+            y += 21;
+        }
+    }
     if (showcase_ == kShowcaseHaxePixel && !cutscene_) drawShowcaseBoxes();
     if (showcaseMega() && !cutscene_) drawShowcaseMega();  // MegaOllz's Version too (issue #109)
     // The box HUDs too (HUD.lua's script draws them on camOther); while you
@@ -2988,7 +3024,7 @@ void PlayState::drawLanes() {
                 const float sc = st.scaleX / 0.7f;
                 const float size = ns * std::fabs(sc);
                 const float alphaStrum = st.alpha;
-                const int dir = gfx::laneDir(chart_.keysOf(side), lane);
+                const int dir = s.multikeySkin && chart_.keysOf(side) > 4 ? lane % 4 : gfx::laneDir(chart_.keysOf(side), lane);
                 const bool rotated = std::fabs(st.direction - 90.0f) > 0.01f;
                 // Notes come along the strum's direction (Psych's noteTweenDirection);
                 // the receptor itself keeps its own angle.
@@ -3183,6 +3219,8 @@ void PlayState::drawLanes() {
                     // keeps its notes, so the same ones stay drawn and a spam
                     // chart does not flicker (issue #104).
                     const double gapsPerMs = pxPerMs / std::max(1e-3f, noteGap_);
+                    const float hideGap = s.invisibleOverlap / std::max(0.25f, gfx::canvasScale());
+                    float headY = 0;
                     double lastGap = std::numeric_limits<double>::quiet_NaN();
                     float lastY1 = 1e9f;
                     // The last head drawn. The notes less than a millisecond from
@@ -3191,7 +3229,7 @@ void PlayState::drawLanes() {
                     // not "skipped", and, of its look, not drawn again (a hold's
                     // head too: its trail is drawn once above).
                     const LaneNote* head = nullptr;
-                    auto drawHead = [&](const LaneNote& n, const NoteVis* nv, Vector2 p, float al) {
+                    auto drawSample = [&](const LaneNote& n, const NoteVis* nv, Vector2 p, float al) {
                         const NoteLook* look = lookFor(side, n);
                         if (look && !ui.hasPiece(look->skin, dir, 0)) look = nullptr;
                         if (n.kind == kMine && !look) {  // the game's own mine, in its own colours
@@ -3216,6 +3254,17 @@ void PlayState::drawLanes() {
                             }
                         }
                     };
+                    auto drawHead = [&](const LaneNote& n, const NoteVis* nv, Vector2 p, float al) {
+                        if (s.noteMotion && n.kind != kMine) {
+                            const bool trail = s.noteMotion == 1;
+                            const float speed = float(pxPerMs * (nv ? nv->multSpeed : 1.0));
+                            const float dy = dirSign * std::clamp(speed * (trail ? 18.f : 3.f), -size, size);
+                            const int samples = trail ? 3 : 5;
+                            for (int j = samples; j > 0; --j)
+                                drawSample(n, nv, {p.x, p.y + dy * float(j)}, al * (trail ? 0.42f : 0.24f) * float(samples + 1 - j) / float(samples));
+                        }
+                        drawSample(n, nv, p, al);
+                    };
                     sortedHeads_.clear();
                     for (auto it = hi; it != lo;) {
                         --it;
@@ -3236,8 +3285,12 @@ void PlayState::drawLanes() {
                             continue;
                         }
                         const bool stacked = head && head->t - n.t < 1.0;
-                        const bool sameLook = stacked && !anyVis && (adaptive || n.len <= 0) && n.kind == head->kind &&
-                                              n.type == head->type && n.state == head->state && n.flags == head->flags;
+                        const bool matches = head && !anyVis && n.kind == head->kind && n.type == head->type &&
+                                             n.state == head->state && n.flags == head->flags;
+                        const float distance = std::fabs(y - headY);
+                        // Time proximity alone is insufficient at high scroll speeds.
+                        const bool sameLook = matches && stacked && distance < noteGap_ && (adaptive || n.len <= 0);
+                        if (matches && distance < hideGap && n.len <= 0 && head->len <= 0) continue;
                         if (std::fabs(y - lastY1) >= 1.0f || (n.len > 0 && !sameLook)) {
                             ++candidateNotes_;  // what every pixel would draw
                             lastY1 = y;
@@ -3255,6 +3308,7 @@ void PlayState::drawLanes() {
                         const bool shown = al > 0.002f || !chart_.preserveIndividualNotes;
                         if (shown) session_.markRendered(side, lane, size_t(it - v.begin()));
                         head = shown ? &n : nullptr;  // the notes under a head not shown are not seen
+                        headY = y;
                         if (al <= 0.002f) continue;
                         batch.submitted(n);
                         const Vector2 p{c.x + (nv ? nv->offsetX : 0.0f), y + (nv ? nv->offsetY : 0.0f)};
@@ -3461,6 +3515,8 @@ bool PlayState::showcaseHides(const char* n) const {
         case kShowcaseJsV1Colored: return any({"scoreTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseJsV2:
         case kShowcaseJsV2White: return any({"scoreTxt", "botplayTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
+        case kShowcaseThreadV1:
+        case kShowcaseThreadV2:
         case kShowcaseHaxePixel:
             return any({"scoreTxt", "botplayTxt", "timeBar", "timeBarBG", "timeTxt", "healthBar", "healthBarBG", "iconP1", "iconP2"});
         case kShowcaseMegaOllz:  // the time bar over its counts, as in MegaOllz's videos (issue #145)
@@ -3480,8 +3536,10 @@ std::vector<PlayState::Pieces> PlayState::showcaseBotLines(bool coloured) const 
     const Color opp = coloured ? sideColour(0) : WHITE, mine = coloured ? sideColour(1) : WHITE;
     std::vector<Pieces> v;
     v.push_back({{fmtThousands(session_.opponentHits), opp}, {"/", WHITE}, {fmtThousands(session_.judged()), mine}});
-    v.push_back({{"NPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_), mine}});
-    v.push_back({{"Opp NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), opp}});
+    if (app().settings.npsText) {
+        v.push_back({{"NPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_), mine}});
+        v.push_back({{"Opp NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_), opp}});
+    }
     const long long o = session_.noteMultiplier(0), m = session_.noteMultiplier(1);
     if (o == m && m != 1) v.push_back({{"Note Multiplier: " + fmtThousands(m), WHITE}});
     else if (o != m) v.push_back({{"Note Multiplier: ", WHITE}, {fmtThousands(o), opp}, {"/", WHITE}, {fmtThousands(m), mine}});
@@ -3582,9 +3640,10 @@ void PlayState::drawShowcase() {
         const bool totals = s.noteTotals;
         std::string t = "Notes Hit: " + fmtThousands(mine);
         if (totals) t += " / " + fmtThousands(session_.totalPlayerNotes);
-        t += "\nNPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_) + "\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits) +
-             (totals ? " / " + fmtThousands(session_.totalOpponentNotes) : std::string()) + "\nOpponent NPS: " + fmtThousands(npsOpp_) + "/" +
-             fmtThousands(maxNpsOpp_);
+        if (s.npsText) t += "\nNPS: " + fmtThousands(nps_) + "/" + fmtThousands(maxNps_);
+        t += "\nOpponent Notes Hit: " + fmtThousands(session_.opponentHits);
+        if (totals) t += " / " + fmtThousands(session_.totalOpponentNotes);
+        if (s.npsText) t += "\nOpponent NPS: " + fmtThousands(npsOpp_) + "/" + fmtThousands(maxNpsOpp_);
         t += "\nTotal Note Hits: " + fmtThousands(mine + session_.opponentHits) + "\nVideo Speedup: " +
              TextFormat("%.15g", 1.0 / std::max(0.01, rate_)) + "x";
         const float lh = vcr ? ui.lineHeight(42) : 40.0f;
@@ -3689,9 +3748,10 @@ void PlayState::drawShowcaseSides() {
          "NM: " + totalMultiplierText(fmtThousands(mult[playerLeft_ ? 1 : 0]), fmtThousands(mult[playerLeft_ ? 0 : 1]), "/")}};
     int n[3], first[3];  // each block's lines, and its hits' line: NM goes first in downscroll
     for (int b = 0; b < 3; ++b) {
-        n[b] = nm[b] ? 3 : 2;
+        if (!s.npsText) lines[b][1] = lines[b][2];
+        n[b] = 1 + int(s.npsText) + int(nm[b]);
         first[b] = nm[b] && s.downscroll ? 1 : 0;
-        if (first[b]) std::rotate(lines[b], lines[b] + 2, lines[b] + 3);  // NM, hits, notes per second
+        if (first[b]) std::rotate(lines[b], lines[b] + n[b] - 1, lines[b] + n[b]);
     }
     // A block's first line's top: under the receptors, or over them in downscroll.
     auto blockTop = [&](const Group& G, int b) { return s.downscroll ? G.top - kGap - float(n[b]) * lh : G.bottom + kGap; };
@@ -3792,6 +3852,7 @@ void PlayState::drawShowcaseBoxes() {
     boxAt_ = now;
     float tw[5], nw[5] = {};
     for (int i = 0; i < 5; ++i) {
+        if (!s.npsText && (i == 0 || i == 4)) { boxW_[i] = 0; continue; }
         tw[i] = measureText(box[i]);
         if (!nmText[i].empty()) nw[i] = measureText(nmText[i]);
         const float need = std::max(tw[i], nw[i]) + 2 * kPadX;
@@ -3819,6 +3880,7 @@ void PlayState::drawShowcaseBoxes() {
     xs[3] = xs[2] + (boxW_[2] + kGap) * k;
     xs[4] = xs[3] + (boxW_[3] + kGap) * k;
     for (int i = 0; i < 5; ++i) {
+        if (!s.npsText && (i == 0 || i == 4)) continue;
         const float x = xs[i], w = boxW_[i] * k;
         DrawRectangleRounded({x, kMargin, w, h}, 0.2f, 4, kBox);
         drawText(box[i], x + (w - tw[i] * k) * 0.5f, kMargin + (h - text) * 0.5f, text);
@@ -3845,6 +3907,7 @@ void PlayState::drawShowcaseBoxes() {
 // row gets smaller around its middle (as HaxePixel's boxes).
 void PlayState::drawBoxHud() {
     const bool five = boxRowOnTop();
+    const bool npsOn = app().settings.npsText;
     const int L = playerLeft_ ? 1 : 0, R = 1 - L;  // the side on the left (the opponent's, unless mirrored)
     // Each side's combo: the opponent's hits (it never misses) and yours
     // since your last miss; in the middle both together (HUD.lua) or every
@@ -3854,11 +3917,11 @@ void PlayState::drawBoxHud() {
     const Count* most[2] = {&maxNpsOpp_, &maxNps_};
     std::string text[5];
     if (five) {
-        text[0] = fmtThousands(*nps[L]) + " / " + fmtThousands(*most[L]);
+        if (npsOn) text[0] = fmtThousands(*nps[L]) + " / " + fmtThousands(*most[L]);
         text[1] = fmtThousands(combo[L]);
         text[2] = fmtThousands(boxHud_ == kBoxHudLua ? combo[0] + combo[1] : session_.opponentHits + session_.judged());
         text[3] = fmtThousands(combo[R]);
-        text[4] = fmtThousands(*nps[R]) + " / " + fmtThousands(*most[R]);
+        if (npsOn) text[4] = fmtThousands(*nps[R]) + " / " + fmtThousands(*most[R]);
     } else {
         text[2] = i18n::trText("[Score: " + fmtThousands(session_.score) + "] [Misses: " + fmtThousands(session_.misses) +
                                "] [Accuracy: " + std::to_string(int(std::floor(session_.accuracy() * 100.0 + 0.5))) + "%]");
@@ -3891,7 +3954,7 @@ void PlayState::drawBoxHud() {
     constexpr float kH = 35, kGap = 8, kPad = 28, kTop = 10, kMargin = 10;
     float w[5] = {};
     for (int i = 0; i < 5; ++i)
-        if (five || i == 2) w[i] = width(text[i], 1.0f) + kPad;
+        if (!text[i].empty()) w[i] = width(text[i], 1.0f) + kPad;
     float top = kTop;
     if (!five) top = std::clamp((scoreTopNow_ >= 0 ? scoreTopNow_ : gfx::H * 0.89f + 40.0f) - 6.0f, 4.0f, gfx::H - 4.0f - kH);
     // The middle box in the middle; the room on its wider side, up to the
@@ -3914,7 +3977,7 @@ void PlayState::drawBoxHud() {
     xs[4] = xs[3] + (w[3] + kGap) * k;
     const float h = kH * k, t2 = 2.0f * k, b8 = 8.0f * k, size = px * k;
     for (int i = 0; i < 5; ++i) {
-        if (!(five || i == 2)) continue;
+        if (text[i].empty()) continue;
         const float x = xs[i], bw = w[i] * k;
         const Look& lk = *look[i];
         DrawRectangleRec({x, top, bw, h}, fade(lk.fill, lk.alpha));
@@ -3980,7 +4043,7 @@ void PlayState::drawShowcaseMega() const {
     std::string mid[4];
     int nMid = 0;
     mid[nMid++] = "TOTAL NOTES: " + fmtThousands(hits[0] + hits[1]);
-    mid[nMid++] = "TOTAL NPS: " + fmtThousands(npsOpp_ + nps_) + " / " + fmtThousands(maxNpsBoth_);
+    if (s.npsText) mid[nMid++] = "TOTAL NPS: " + fmtThousands(npsOpp_ + nps_) + " / " + fmtThousands(maxNpsBoth_);
     if (showcaseNm(0) || showcaseNm(1)) mid[nMid++] = "TOTAL NM: " + totalMultiplierText(m[L], m[R], " / ");
     if (s.showcaseRendered && s.renderedNotes > 0) mid[nMid++] = renderedLineText();
     const PsychUi& ui = psychUi();
@@ -4010,10 +4073,10 @@ void PlayState::drawShowcaseMega() const {
         const float x = k == 0 ? kMargin : gfx::W - kMargin;
         const int align = k == 0 ? -1 : 1;
         const bool nm = showcaseNm(sd);
-        const float top = blockTop(kSideTop, nm ? 3 : 2, lhSide);
+        const float top = blockTop(kSideTop, 1 + int(nm) + int(s.npsText), lhSide);
         line("NOTES: " + fmtThousands(hits[sd]), x, top, kSide, c, align);
-        line("NPS: " + fmtThousands(*nps[sd]) + " | " + fmtThousands(*most[sd]), x, top + lhSide, kSide, c, align);
-        if (nm) line("NM: " + m[sd], x, top + 2.0f * lhSide, kSide, c, align);
+        if (s.npsText) line("NPS: " + fmtThousands(*nps[sd]) + " | " + fmtThousands(*most[sd]), x, top + lhSide, kSide, c, align);
+        if (nm) line("NM: " + m[sd], x, top + (s.npsText ? 2.0f : 1.0f) * lhSide, kSide, c, align);
     }
 }
 
@@ -4584,10 +4647,10 @@ void PlayState::drawHud(int part) {
             line = "Notes " + fmtThousands(session_.judged());
             if (totals) line += " / " + fmtThousands(session_.totalPlayerNotes);
         }
-        if (s.noteCounter == 2)  // each side on its own: opponent / yours
+        if (s.npsText && s.noteCounter == 2)
             line += "   |   NPS " + fmtThousands(npsOpp_) + " / " + fmtThousands(nps_) + " (max " + fmtThousands(maxNpsOpp_) + " / " +
                     fmtThousands(maxNps_) + ")";
-        else
+        else if (s.npsText)
             line += "   |   NPS " + fmtThousands(nps_) + " (max " + fmtThousands(maxNps_) + ")";
         if (s.renderedNotes == 1) line += "   |   Rendered " + fmtThousands(rendered_) + "/" + fmtThousands(maxRendered_) + renderedTail("   |   ");
         if (cfg_.practice && !replaying_) line += "   |   PRACTICE MODE";
@@ -4724,7 +4787,7 @@ void PlayState::drawHud(int part) {
     // Info goes past it (issue #220).
     float stackTop = renderedBottom > renderedTop ? renderedTop : frame.y - 4.0f;
     float stackBottom = std::max(renderedBottom > renderedTop ? renderedBottom : frame.y + frame.height + 4.0f, blockBottom + 2.0f);
-    if (hslice) {
+    if (hslice && s.npsText) {
         const std::string now3[3] = {fmtThousands(npsOpp_), fmtThousands(nps_), fmtThousands(npsOpp_ + nps_)};
         const std::string most3[3] = {fmtThousands(maxNpsOpp_), fmtThousands(maxNps_), fmtThousands(maxNpsBoth_)};
         const Color col3[3] = {hsOpp, hsMine, WHITE};
