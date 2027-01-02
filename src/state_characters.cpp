@@ -4,11 +4,6 @@
 // Options > Characters... (issues #107, #115): who stands on the game's own
 // stage in songs without characters of their own (the game's songs, charts
 // with no stage or script). Yours on the right, the opponent on the left:
-// Auto / the song's own, the game's own figures, and every character of the
-// Psych copy and of the installed mods, the chosen one on show, bouncing to
-// a beat and singing. F2 writes the game's figures out as Psych Engine
-// characters (mods/Pulseforge Cast/) to be changed; the songs then draw
-// them from those files.
 
 #include <algorithm>
 #include <cmath>
@@ -47,14 +42,6 @@ struct Pick {
     std::string from;   // where it was found ("" for the game's own)
 };
 
-struct FigureRow {
-    CharId id;
-    const char* value;
-};
-const FigureRow kFigureRows[] = {
-    {CharId::Herald, "@herald"}, {CharId::Principality, "@principality"}, {CharId::Hand, "@hand"}, {CharId::Demise, "@demise"}};
-
-std::filesystem::path toPath(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
 
 // The preview's beat: 120 BPM, eight beats looped - four bounces, the four
 // directions sung an eighth apart, two bounces.
@@ -67,7 +54,7 @@ class CharactersState : public State {
 public:
     TouchLayout touchLayout() const override {
         TouchLayout t;
-        t.keys = {{side_ == 1 ? "YOURS" : "OPPONENT", KEY_TAB}, {"WRITE OUT", KEY_F2}};
+        t.keys = {{side_ == 1 ? "YOURS" : "OPPONENT", KEY_TAB}};
         return t;
     }
     void enter() override {
@@ -84,10 +71,6 @@ public:
             a.saveSettings();
             sfxPlay(in.accept() ? Sfx::Confirm : Sfx::Cancel);
             a.change(makeOptions());
-            return;
-        }
-        if (in.pressed(KEY_F2)) {
-            writeOut();
             return;
         }
         // Yours or the opponent's: LEFT/RIGHT, TAB or a click on the tabs.
@@ -150,7 +133,7 @@ public:
         gfx::beginCanvas();
         const bool forge = pf::on();
         const pf::Palette fp = pf::palette();
-        const char* keys = "LEFT/RIGHT yours or the opponent's   UP/DOWN, a letter or click: character   F2 write the figures out   "
+        const char* keys = "LEFT/RIGHT side   UP/DOWN, a letter or click: character   "
                            "ENTER/ESC back";
         const std::string summary = std::string(i18n::tr("Yours:")) + " " + shownValue(1) + "   //   " +
                                     std::string(i18n::tr("Opponent:")) + " " + shownValue(0);
@@ -287,7 +270,6 @@ private:
     double start_ = 0;
     bool pending_ = false;
     double pendingAt_ = 0;
-    double confirmAt_ = -10;  // F2 once with figures written out already: again to write over them
     std::string notice_;
     double noticeAt_ = -10;
 
@@ -335,10 +317,9 @@ private:
         scene_ = std::make_unique<scene::Scene>();
         scene_->files.setSharedRoots(a.characterRoots());
         picks_.clear();
-        picks_.push_back({side_ == 1 ? "Auto" : "The song's own", "", ""});
-        for (const FigureRow& f : kFigureRows) picks_.push_back({charDisplayName(f.id), f.value, ""});
+        picks_.push_back({side_ == 1 ? "bf" : "dad", "", ""});
         for (const CharacterFile& c : listCharacterFiles(scene_->files.sharedRoots())) {
-            if (castIdOfFile(c.name) >= 0) continue;  // the figures' spritesheets: the rows above
+            if (castIdOfFile(c.name) >= 0 || toLower(c.name) == (side_ == 1 ? "bf" : "dad")) continue;
             picks_.push_back({c.name, c.name, sourceOf(c.root)});
         }
         const std::string& cur = side_ == 1 ? a.settings.playerChar : a.settings.opponentChar;
@@ -352,7 +333,7 @@ private:
     }
     std::string shownValue(int side) const {
         const std::string& v = side == 1 ? app().settings.playerChar : app().settings.opponentChar;
-        if (v.empty()) return std::string(i18n::tr(side == 1 ? "Auto" : "The song's own"));
+        if (v.empty()) return side == 1 ? "bf" : "dad";
         if (v[0] == '@') return charDisplayName(charFromName(v.substr(1)));
         return v;
     }
@@ -360,7 +341,6 @@ private:
     // What the chosen row shows, as a song would.
     void loadPreview() {
         pending_ = false;
-        const App& a = app();
         shown_.reset();
         error_.clear();
         const Pick& p = picks_[size_t(clampv(sel_, 0, int(picks_.size()) - 1))];
@@ -368,12 +348,7 @@ private:
         std::string file;
         shownFrom_ = p.from;
         if (p.value.empty()) {
-            if (side_ == 1) {
-                file = !a.psychFolderInUse.empty() && exists("bf") ? std::string("bf") : castFile(CharId::Herald);
-            } else {
-                file = castFile(CharId::Principality);
-                shownFrom_ = i18n::tr("Principal P's song; each song its own");
-            }
+            file = side_ == 1 ? "bf" : "dad";
         } else if (p.value[0] == '@') {
             fig = charFromName(p.value.substr(1));
             file = castFile(fig);
@@ -435,54 +410,6 @@ private:
             scene::Character::setPoseTiming(1, 1);  // not a song's rate
             shown_->updateChar(dt, kBeat * 1000.0 / 4.0, false);
         }
-    }
-    void say(const std::string& s) {
-        notice_ = s;
-        noticeAt_ = app().now;
-    }
-    // F2: the game's figures as Psych characters in mods/Pulseforge Cast/,
-    // once more over what is there after a second F2.
-    void writeOut() {
-        App& a = app();
-        const std::string dir = a.base + "mods/" + kCastModFolder + "/";
-        std::error_code ec;
-        const bool there = std::filesystem::exists(toPath(dir + "characters"), ec);
-        if (there && a.now - confirmAt_ > 4.0) {
-            confirmAt_ = a.now;
-            say(std::string(i18n::tr("F2 again to write them over: what was changed in mods/Pulseforge Cast is replaced.")));
-            sfxPlay(Sfx::Scroll);
-            return;
-        }
-        confirmAt_ = -10;
-        auto screen = [](const std::string& line, double f) {
-            BeginDrawing();
-            ClearBackground(Color{12, 8, 20, 255});
-            const int w = GetScreenWidth(), h = GetScreenHeight();
-            DrawText(line.c_str(), (w - MeasureText(line.c_str(), 24)) / 2, h / 2 - 30, 24, RAYWHITE);
-            if (f >= 0) {
-                DrawRectangle(w / 4, h / 2 + 10, w / 2, 10, Color{60, 50, 80, 255});
-                DrawRectangle(w / 4, h / 2 + 10, int(w / 2 * f), 10, Color{200, 160, 255, 255});
-            }
-            EndDrawing();
-            SwapScreenBuffer();  // raylib's custom frame control: EndDrawing() does not show it (issue #205)
-            PollInputEvents();
-        };
-        std::string report;
-        const bool ok = exportCast(dir, report, [&](const std::string& what, double f) {
-            screen(what.empty() ? std::string(i18n::tr("Done")) : TextFormat(i18n::trf("Drawing %s"), what.c_str()), f);
-        });
-        if (ok) {
-            // The new mod's folders, for the songs and this list.
-            a.rescanLibrary();  // behind the loading screen
-            psychUi().setSkinRoots(a.skinRoots());
-        }
-        sfxPlay(ok ? Sfx::Confirm : Sfx::Cancel);
-        say(ok ? std::string(i18n::tr("Written to mods/Pulseforge Cast: the songs draw the figures from those files now.")) +
-                     (report.find("edge") != std::string::npos ? " (" + report + ")" : std::string())
-               : std::string(i18n::tr("Not written:")) + " " + report);
-        list();
-        anim_ = float(sel_);
-        loadPreview();
     }
     std::vector<std::string> wrapLines(const std::string& s, float width) const {
         std::vector<std::string> lines;

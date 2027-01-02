@@ -543,7 +543,7 @@ bool PsychUi::loadNotes(const scene::Files& f) {
         if (notePng.empty()) notePng = findNoteSkin(skinRoots_, skin_);  // a skin another mod brings, or the game's own
     }
     if (notePng.empty())
-        notePng = findAny(f, {"images/noteskins/NOTE_assets.png", "images/noteSkins/NOTE_assets.png", "images/NOTE_assets.png"}, ownRoots_);
+        notePng = findAny(f, {"images/NOTE_assets.png", "images/noteSkins/NOTE_assets.png", "images/noteskins/NOTE_assets.png"}, ownRoots_);
     if (!notePng.empty()) {
         std::string xml;
         psych::Atlas atlas;

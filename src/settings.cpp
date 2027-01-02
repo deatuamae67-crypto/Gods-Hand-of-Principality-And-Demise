@@ -250,7 +250,7 @@ bool Settings::loadFrom(std::istream& f) {
         else if (k == "antialiasing") antialiasing = b;
         else if (k == "splashAlpha") splashAlpha = clampv(float(d), 0.0f, 1.0f);
         else if (k == "comboOffset") std::sscanf(v.c_str(), "%f,%f,%f,%f", &comboOffset[0], &comboOffset[1], &comboOffset[2], &comboOffset[3]);
-        else if (k == "noteSkin") noteSkin = v;
+        else if (k == "noteSkin") noteSkin = (v == "Default" || v == "default") ? "" : v;
         else if (k == "quantColors") {
             std::vector<uint32_t> c;
             if (notecolor::parseHexColors(v, c) && c.size() == size_t(notecolor::kQuantCount * 3))

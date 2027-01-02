@@ -190,19 +190,13 @@ private:
             for (int i = left ? 0 : 15; i <= (left ? 14 : 29); ++i) idx.push_back(i);
             const int k = idx[size_t(std::min(int(sinceBeat * 24.0), int(idx.size()) - 1))];
             if (!all.empty()) pa.gfTitle.draw(all[size_t(std::min(k, int(all.size()) - 1))], {512, 40}, 1.0f, WHITE);
-        } else {  // without the copy's GF: Principal P dancing where she stands
-            CharacterState p;
-            p.id = CharId::Principality;
-            p.beatAt = lastBeatTime();
-            drawCharacter(p, {1030, 700}, 0.95f, now, true);
         }
         if (pa.logo.ok()) {
             const int f = pa.logo.frameAt(pa.logo.anim("logo bumpin"), sinceBeat, false);
             pa.logo.draw(f, {-150, -100}, 1.0f, WHITE);
         } else {
             const float s = 1.0f + 0.06f * menuPulse();
-            gfx::text(FontId::Title, "GOD'S HAND", 330, 210 - 50 * s, 110 * s, WHITE, Align::Center, 9.0f, BLACK);
-            gfx::text(FontId::Title, "of Principality and Demise", 330, 300, 34, Color{255, 196, 56, 255}, Align::Center, 4.0f, BLACK);
+            gfx::text(FontId::Title, "PULSEFORGE", 330, 210 - 50 * s, 90 * s, WHITE, Align::Center, 9.0f, BLACK);
         }
         if (pa.enter.ok()) {
             std::vector<int> f = pa.enter.anim(leaving_ ? "ENTER PRESSED" : "ENTER IDLE");
@@ -488,16 +482,6 @@ struct StoryWeek {
 std::vector<std::unique_ptr<StoryWeek>> storyWeeks() {
     App& a = app();
     std::vector<std::unique_ptr<StoryWeek>> out;
-    {
-        auto own = std::make_unique<StoryWeek>();
-        own->builtin = true;
-        own->w.file = "ascension";
-        own->w.storyName = "THE BIG SHOW";
-        own->songIds = {"builtin:principality", "builtin:godshand", "builtin:demise"};
-        own->tracks = {"Principality", "Godshand", "Demise"};
-        own->diffs = {"Easy", "Normal", "Hard"};
-        out.push_back(std::move(own));
-    }
     std::vector<weeks::Root> roots;
     std::set<std::string> packs;
     for (const SongEntry& e : a.library.songs())
@@ -547,6 +531,7 @@ public:
     StoryState() {
         App& a = app();
         weeks_ = storyWeeks();
+        if (weeks_.empty()) return;
         for (size_t i = 0; i < weeks_.size(); ++i)
             if (weeks_[i]->scoreKey() == "week:" + a.storyWeekId) sel_ = int(i);
         float targetY = 0;
@@ -566,6 +551,10 @@ public:
     void presence(discord::Activity& a) const override { a.details = "Choosing a week (Story Mode)"; }
     void update(double dt) override {
         App& a = app();
+        if (weeks_.empty()) {
+            if (a.input.back() || a.input.accept()) a.change(makeMainMenu());
+            return;
+        }
         StoryWeek& w = cur();
         loadPictures(w);
         for (int i = 0; i < 3; ++i)
@@ -630,6 +619,10 @@ public:
         a.change(makePlay(r));
     }
     void draw() override {
+        if (weeks_.empty()) {
+            gfx::text(FontId::Ui, "No story weeks installed. Press Back to return.", 640, 360, 28, WHITE, Align::Center);
+            return;
+        }
         if (pm::on()) drawPsych();
         else drawPulseForge();  // the engine's own look (issue #114)
     }
@@ -801,16 +794,7 @@ private:
             pf::text(std::string(i18n::trText("WEEK SCORE:")) + " " + (best ? fmtScore(best->score) : std::string("-")), x0, 490, 1.45f, p.accent);
         }
         // The week's three, small, at the bottom right of the panel.
-        if (w.builtin) {
-            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-            const double bt = lastBeatTime();
-            for (int i = 0; i < 3; ++i) {
-                CharacterState c;
-                c.id = ids[i];
-                c.beatAt = bt;
-                drawCharacter(c, {700.0f + float(i) * 140.0f, 645}, 0.3f, now, false);
-            }
-        } else {
+        {
             drawMenuChars(w, {x0 - 20, 520}, 0.38f);
         }
         {
@@ -888,16 +872,7 @@ private:
         }
         DrawRectangleRec({0, 56, gfx::W, 386}, Color{0xF9, 0xCF, 0x51, 255});
         if (w.bg.graphic) renderer_.drawLoose(w.bg);
-        if (w.builtin) {
-            const CharId ids[3] = {CharId::Principality, CharId::Hand, CharId::Demise};
-            const double bt = lastBeatTime();
-            for (int i = 0; i < 3; ++i) {  // Psych: at a quarter of the width apart
-                CharacterState c;
-                c.id = ids[i];
-                c.beatAt = bt;
-                drawCharacter(c, {gfx::W * 0.25f * float(i + 1), 420}, i == 2 ? 0.56f : 0.6f, now, false);
-            }
-        } else {
+        {
             for (size_t i = 0; i < 3; ++i)
                 if (w.shown[i]) renderer_.drawLoose(w.chars[i]);
         }
@@ -1709,11 +1684,6 @@ private:
         {"License", "", 0},
         {"All rights reserved", "Every version (see LICENSE). Play it, record it and make mods for it. No forks, copies or "
                                 "rebrands: contribute through issues", 0xE04848},
-        {"The Cast", "", 0},
-        {"Hype", "The hype man with the mic", 0x5CC8FF},
-        {"Principal P", "No rapping in the halls", 0xB48CDC},
-        {"DJ Hand", "The hand on the decks", 0xF4C76B},
-        {"D-Mize", "King of the underground", 0xFF5C8A},
     };
     // Psych's CreditsState: sections in bold letters, centred; people in the
     // plain ones from the middle, 156 pixels apart; menuDesat in the chosen

@@ -289,9 +289,7 @@ assets/fonts/ or a mod's fonts/. The FPS counter has its own: FPS font.", nullpt
              "the HUD over black, as JS Engine's Characters and BG (lighter on slow machines; scripts still run).", &s.charsAndBg},
             {Row::Bool, "Taunt on 'Go'", "The characters cheer on the countdown's \"Go!\" (their hey or cheer animation, else "
              "their up pose), as JS Engine's Taunt on 'GO'.", &s.tauntOnGo},
-            {Row::Action, "Characters...", "Who stands on the stage in songs without characters of their own (the game's songs): "
-             "yours and the opponent, on show. Auto is BF from your Psych copy (else Hype); also the game's own figures and every "
-             "character of the Psych copy and the mods. F2 there writes the game's figures out as Psych characters to change."},
+            {Row::Action, "Characters...", "Choose player (bf) and opponent (dad) from installed character files."},
             {Row::Bool, "Flashing lights", "Screen flashes on some beats.", &s.flashing},
             {Row::Choice, "Colorblind filter", "For colour blindness: the whole screen's colours shifted so those you mix up "
              "can be told apart - red and green for Protanopia (red-blind) and Deuteranopia (green-blind), blue and yellow for "
@@ -919,7 +917,7 @@ stay in the FPS counter (even with Show FPS off) until the next song is recorded
             }
             if (r.label == "Note skin...") {
                 r.action = [] { app().change(makeNoteSkins()); };
-                r.value = [&s] { return s.noteSkin.empty() ? std::string("Default") : s.noteSkin; };
+        r.value = [&s] { return s.noteSkin.empty() ? std::string("Classic (FNF)") : s.noteSkin; };
             }
             if (r.label == "Media player") {
                 r.value = [] { return std::string("CTRL+M"); };
@@ -3317,7 +3315,7 @@ public:
             if (b.y < top - 4 || b.y + b.height > bottom + 4) continue;
             const bool on = i == sel_;
             const float alpha = saturate(1.0f - std::fabs(b.y - mid) / (bottom - top) * 1.2f) * 0.7f + 0.3f;
-            const std::string name = i == 0 ? std::string(i18n::tr("Default")) : skins_[size_t(i - 1)];
+            const std::string name = i == 0 ? std::string(i18n::tr("Classic (FNF)")) : skins_[size_t(i - 1)];
             if (forge) {  // PulseForge's lit row
                 if (on) {
                     DrawRectangleRec(b, fp.selected);
@@ -3489,6 +3487,7 @@ private:
     void listSkins() {
         const App& a = app();
         skins_ = psychNoteSkins(a.psychFolderInUse, a.skinRoots());
+        std::erase_if(skins_, [](const std::string& n) { return noteSkinKey(n) == "default"; });
         sel_ = 0;
         for (size_t k = 0; k < skins_.size(); ++k)
             if (noteSkinKey(skins_[k]) == noteSkinKey(a.settings.noteSkin)) sel_ = int(k) + 1;

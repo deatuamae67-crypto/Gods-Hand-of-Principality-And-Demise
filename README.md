@@ -31,17 +31,14 @@ with voice chat), and installs mods from `.zip`, reading them inside their zips.
 ## The game
 
 - **An FNF-style rhythm duel**: the opponent sings, you answer. Arrows going up (or down), holds, a health bar, combo, score, accuracy and ranks. Ratings are **SICK! / GOOD / BAD / WACK** (45 / 90 / 135 / 166 ms); clears are named as in Psych Engine: **SFC** (all SICK!), **GFC**, **FC**, **SDCB** (under 10 misses) and **Clear**.
-- **4 original songs** synthesized in C++ when the game starts (drums, bass, pads, bells and "sung" voices), with charts made from their own melodies. The built-in cast is drawn in code in Friday Night Funkin's style — Hype (the player), Principal P, DJ Hand and D-Mize — on a school rooftop at sunset, in a club and in a punk alley.
+- The tutorial uses `bf` and `dad` from installed character files. The Classic (FNF) skin prefers `images/NOTE_assets.png` and its XML atlas.
 - **Fast and exact**: the song's clock comes from the audio mixer, the keys are read about 1000 times a second with timestamps, and judging does not depend on the frame rate.
 
 ## Songs and modes
 
 | Song | Opponent | BPM | Difficulties |
 |---|---|---|---|
-| Vigil (tutorial) | Principal P | 96 | Easy, Normal, Hard |
-| Principality | Principal P | 118 | Easy, Normal, Hard |
-| Godshand | DJ Hand | 146 | Easy, Normal, Hard, **Infernal** |
-| Demise | D-Mize | 176 | Easy, Normal, Hard, **Infernal** |
+| Vigil (tutorial) | dad | 96 | Easy, Normal, Hard |
 
 **Story mode**, **Freeplay** with previews, **Options**, **offset calibration**, results with a timing graph, and **modifiers** (speed 0.05×–100×, botplay, practice, play as the opponent, note multipliers off, health gain and loss, instakill on miss, play both sides, jacks, notes per hit).
 

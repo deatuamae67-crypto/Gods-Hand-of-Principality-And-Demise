@@ -350,40 +350,15 @@ void PlayState::setupFileCharacters() {
     // The song's own folders first (a chart with no stage of its own), then
     // the Psych copy's and every mod's.
     sc.files.setSharedRoots(a.characterRoots());
-    auto exists = [&](const char* n) {
-        return n && *n && (!sc.files.find(std::string("characters/") + n + ".json").empty() ||
-                           !sc.files.find(std::string("data/characters/") + n + ".json").empty() ||
-                           !sc.files.find(std::string("data/characters/") + n + ".xml").empty());
-    };
-    // One of the game's figures: its spritesheet when it was written out
-    // (Characters... > Export, issue #115), so what is changed there shows.
-    auto figure = [&](CharId id) -> std::string {
-        const char* f = castFileName(int(id));
-        return exists(f) ? std::string(f) : std::string();
-    };
-    std::string want[2];
+    std::string want[2] = {s.opponentChar, s.playerChar};
     for (int i = 0; i < 2; ++i) {
-        const std::string& v = i == 1 ? s.playerChar : s.opponentChar;
-        CharacterState& cs = i == 1 ? right_ : left_;
-        if (v.size() > 1 && v[0] == '@') {  // a figure of the game's, chosen
-            cs.id = charFromName(v.substr(1));
-            cs.tint = gfx::rgb(entry_->color);
-            (i == 1 ? rightColor_ : leftColor_) = cs.id == CharId::Shade ? gfx::rgb(entry_->color) : charColor(cs.id);
-            want[i] = figure(cs.id);
-        } else if (!v.empty()) {
-            want[i] = v;
-        } else if (i == 1) {
-            // Auto: the Psych copy's BF (issue #107), else Hype.
-            want[i] = !a.psychFolderInUse.empty() && exists("bf") ? std::string("bf") : figure(CharId::Herald);
-        } else {
-            want[i] = figure(cs.id);  // the song's own
-        }
+        if (want[i].empty() || want[i][0] == '@') want[i] = i ? "bf" : "dad";
     }
     for (int i = 0; i < 2; ++i) {
         if (want[i].empty()) continue;
         CharacterPtr c = makeCharacter(want[i], i == 1, i == 1 ? 0 : 1);
         if (!c || c->builtin) {
-            debugNotice("character " + want[i] + " not found: the game's own figure stands in", false, false);
+            debugNotice("character " + want[i] + " not found: showing beat indicator", false, false);
             continue;
         }
         const Vector2 feet = i == 1 ? Vector2{960, 652} : Vector2{320, 640};
